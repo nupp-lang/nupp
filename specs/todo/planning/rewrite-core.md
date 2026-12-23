@@ -17,9 +17,8 @@ semantics through one edition flip.
   derived from those handlers, and nothing restates their semantics by hand.
 - Carry what the checker proves into typed bytecode, so no tier rediscovers a
   type, a layout, a bound or an effect the checker already knew.
-- Match the peak throughput of HotSpot C2 and the tail latency of Rust, as
-  [Gates](#gates) measures them, by proving lifetimes and eliding the
-  collector wherever a proof exists.
+- Meet the throughput and tail-latency bars in [Gates](#gates) by proving
+  lifetimes and eliding the collector wherever a proof exists.
 - Rebuild after a body edit in about the time it takes to start, by
   invalidating per declaration and building dev binaries from stencils.
 - Keep the stage-zero rules in [AGENTS.md](../../../AGENTS.md#the-stage-zero-compiler):
@@ -50,19 +49,22 @@ replaces.
 ### Gates
 
 A gate is a hard stop. The phase that owns it lands only when it passes,
-and new language and runtime features wait for the Java gate.
-[Performance gates](../performance/performance-gates.md) builds the
-fixtures, the measurement method and the scripts that report each one.
+and new language and runtime features wait for the throughput gate. A
+throughput or latency bar is a ratio against a reference implementation of
+the same program run on the same machine.
+[Performance gates](../performance/performance-gates.md#toolchains) names
+the references and builds the fixtures, the measurement method and the
+scripts that report each gate.
 
-| Gate | Compared against | Bar | Owning phase |
+| Gate | Measured on | Bar | Owning phase |
 | --- | --- | --- | --- |
 | Rebuild | The baseline measured in phase 0 | About 100 ms from a body edit to the first diagnostic and about 500 ms to a runnable dev binary; cold self-build and peak memory as ratios against the baseline | `core-rebuild-gate` |
-| LuaJIT checkpoint | LuaJIT on Are We Fast Yet | At or above LuaJIT. A checkpoint at the start of the optimizing tier, not a goal | `core-java-gate` |
+| Throughput checkpoint | Are We Fast Yet | Geometric mean at or below 1.0 of the dynamic-language reference. A checkpoint at the start of the optimizing tier | `core-throughput-gate` |
 | Stencil speedup | The generated interpreter on the same fixtures | At least 2x the interpreter, or tier 1 is dropped. The earlier stitching attempt recorded in partial-evaluation-compiler Decision 11 was no faster than the interpreter because untyped operands went through frame memory | `core-rebuild-gate` |
-| Java throughput | The latest JDK LTS with C2, and GraalVM, after warm-up | Geometric mean at or above Java on Are We Fast Yet | `core-java-gate` |
-| Rust throughput | `rustc -O` on idiomatic Benchmarks Game programs | Within about 1.2x | `core-java-gate` |
-| Rust tail latency | Rust equivalents of the 60 Hz game fixture and a libuv server under load | p99 and p999 within about 1.1x | `core-rust-gate` |
-| Collector fallbacks | The fallback report | Zero fallbacks on the hot paths of the idiomatic fixtures, without annotations | `core-rust-gate` |
+| Throughput | Are We Fast Yet, at steady state | Geometric mean at or below 1.0 of the managed-runtime reference | `core-throughput-gate` |
+| Native throughput | Idiomatic Benchmarks Game programs | Geometric mean within about 1.2 of the native reference | `core-throughput-gate` |
+| Tail latency | The 60 Hz game fixture and a libuv server under load | p99 and p999 within about 1.1 of the native reference | `core-latency-gate` |
+| Collector fallbacks | The fallback report | Zero fallbacks on the hot paths of the idiomatic fixtures, without annotations | `core-latency-gate` |
 
 The gates run on two machines: an Apple M5 Pro and one x86-64 Linux host.
 
@@ -78,8 +80,8 @@ core has replaced by then.
 | 2 | Conformance suite in Nupp, Lua tests retired or ported, runner ported, suite budgets | The suite is smaller, faster and in Nupp |
 | 3 | Typed bytecode, handlers, generated interpreter, placement in bytecode, comptime on the interpreter, incremental queries | The conformance suite passes on the interpreter |
 | 4 | Clang-built stencils on both architectures, dev builds from stencils, the compiler built by the new core | Rebuild gate |
-| 5 | Optimizing tier from staged handlers, partial escape analysis, profile-guided ahead-of-time builds, the arm64 owned backend | LuaJIT checkpoint, then the Java and Rust throughput gates on both machines |
-| 6 | Shared barrier, untraced storage, frozen region, time-sliced collection, safepoint elision | Rust tail-latency gate and zero collector fallbacks |
+| 5 | Optimizing tier from staged handlers, partial escape analysis, profile-guided ahead-of-time builds, the arm64 owned backend | Throughput checkpoint, then the throughput and native throughput gates on both machines |
+| 6 | Shared barrier, untraced storage, frozen region, time-sliced collection, safepoint elision | Tail-latency gate and zero collector fallbacks |
 
 Phases 0 to 2 have member specs now. Each later phase starts with a task
 that writes its member spec, so the spec reflects what the earlier phases
@@ -115,7 +117,7 @@ the waits its own spec names are met.
 | Stage | Specs | Why this place |
 | --- | --- | --- |
 | 1 | rewrite-core and its member specs: performance-gates, editions-and-migration, test-suite-reset, then core-interpreter, incremental-core, stencil-tier, optimizing-tier, owned-backend-arm64 and collector-and-barrier as their phases write them | Every later task runs on the new core and is measured by its gates. |
-| 2 | snapshot-policies (except dirty tracking and delta capture), nupp-language-contract's library and diagnostic tasks, associated-types-adoption, nupp-workspaces, nupp-api-on-main, nupp-direct-module-exports, os-filesystem, compression, copy-reduction | They do not depend on the route being replaced. |
+| 2 | nupp-text-patterns (except specialization), snapshot-policies (except dirty tracking and delta capture), nupp-language-contract's library and diagnostic tasks, associated-types-adoption, nupp-workspaces, nupp-api-on-main, nupp-direct-module-exports, os-filesystem, compression, copy-reduction | They do not depend on the route being replaced. |
 | 3 | vectorization, x64-register-allocation, nupp-text-patterns specialization, parallel-game-storage worker-lane jobs, simd-and-wasm-packs, math-everyday-geometry, task-queues-and-progress, workers-and-channels | They wait to be re-pointed at the optimizing tier and the new collector. |
 
 device-track has no stage. Take it whenever someone is free for it.
@@ -126,9 +128,9 @@ These are the waits between specs beyond each member spec's own:
 - snapshot-policies' `snapshot-dirty-tracking` and `snapshot-delta-capture`
   wait on collector-and-barrier, which builds the barrier they mark. A note
   in its Design says so until collector-and-barrier exists.
-- nupp-text-patterns, parallel-game-storage, vectorization and
-  x64-register-allocation wait on rewrite-core where they named graph-stage,
-  compiled-tiers or `guest-aot`. A wait on a spec that does not exist yet
+- nupp-text-patterns' regex specialization, parallel-game-storage,
+  vectorization and x64-register-allocation wait on rewrite-core where they
+  named graph-stage, compiled-tiers or `guest-aot`. A wait on a spec that does not exist yet
   fails the graph lint, so each moves to optimizing-tier or
   collector-and-barrier once that spec is written.
 
@@ -151,28 +153,31 @@ graph TD
 
 ### Spec triage
 
-The triage PR applies these actions to the specs that exist today, separate
-from the PR that adds this spec and its contracts.
+These actions apply to the specs that exist today. A spec this plan replaces
+is deleted, not kept as a pointer.
 
 | Spec | Action |
 | --- | --- |
-| compiled-tiers, owned-runtime, shared-incremental-compiler, nupp-allocation-elimination, core-design-collector | Replaced by the member specs above. Their open tasks are removed, their landed tasks stay, and each moves to `specs/done/` saying where its work went. |
+| compiled-tiers, owned-runtime, shared-incremental-compiler, nupp-allocation-elimination, core-design-collector | Deleted. The member specs above replace them. |
+| core-design-tables-and-objects, struct-references | Deleted. The language core replaces them. |
 | nupp-native-runtime | Narrowed. Its core tasks (values, records, numbers, image, collector, tiers, `hot-reload`, `benchmark-suite`, `target-parity`) leave it for the phase 5 and 6 specs. Its TLS, task, reactor, process, I/O, HTTP, snapshot history and LSP tasks stay. |
-| rewrite-nupp | Replaced by this spec, which takes over the landing order and folds in `rewrite-nupp-runtime`. |
+| rewrite-nupp | Deleted. This spec takes over the landing order and folds in `rewrite-nupp-runtime`. |
 | vectorization, x64-register-allocation | Wait on rewrite-core, and are rewritten against the optimizing tier's graph first. Register allocation is re-scoped to the allocator that release builds need on both architectures. |
 | nupp-language-contract | Revised. Its requirement to keep tables, dynamic values and protected calls, and its `.lua` input, give way to the language core. Its library and diagnostic tasks continue. |
-| nupp-runtime-contracts, vm-snapshots-rewind-tecs | Amended. Their bytecode, value, collector and dirty-tracking sections point at the contracts. Suspension and snapshot policy sections stay. |
+| nupp-runtime-contracts, vm-snapshots-rewind-tecs | Kept as the records of the current core, which source comments cite. The contracts replace their bytecode, value, collector and dirty-tracking sections when the current core is deleted. |
 | snapshot-policies | Continues, except `snapshot-dirty-tracking` and `snapshot-delta-capture`, which wait on collector-and-barrier. |
-| nupp-text-patterns, parallel-game-storage, simd-and-wasm-packs | Their waits on graph-stage, compiled-tiers and `guest-aot` wait on rewrite-core until optimizing-tier exists, then move to it. Specialization tasks pause. |
-| compiler-checks | Folded into test-suite-reset. |
+| nupp-text-patterns | Rewritten as text matching: the string helpers and `regex` on UTF-8 strings, the retirement of Lua patterns at edition 2, and regex specialization, which waits on rewrite-core. |
+| parallel-game-storage, simd-and-wasm-packs | Their waits on graph-stage, compiled-tiers and `guest-aot` wait on rewrite-core until optimizing-tier exists, then move to it. Specialization tasks pause. |
+| compiler-checks | Deleted. Its goal is folded into test-suite-reset. |
 | nupp-workspaces | Continues. editions-and-migration owns the manifest format. |
 | associated-types-adoption, copy-reduction, device-track and the other standard library specs | Continue unchanged. |
 
 Two branches carry work the rewrite builds on and land before phase 1:
 `retire-metatables`, with its examples moved off `number` and its built-in
 table keying replaced by the explicit collections, and `utf8-text`, whose
-regex and string helpers land while the language core takes over string
-semantics.
+regex and string helpers land as
+[text matching](../standard-library/nupp-text-patterns.md#tasks) phase
+`text-regex` while the language core takes over string semantics.
 
 ### Rejected alternatives
 
@@ -225,7 +230,7 @@ graph TD
     owned_backend_arm64_spec["owned-backend-arm64-spec Write the arm64 owned backend spec"]
     core_runtime_tasks_moved["core-runtime-tasks-moved Take over the native runtime's core tasks"]
   end
-  subgraph phase_core_java_gate["core-java-gate Pass the throughput gates"]
+  subgraph phase_core_throughput_gate["core-throughput-gate Pass the throughput gates"]
     core_optimizing_landed["core-optimizing-landed Land the optimizing tier"]
     core_arm64_landed["core-arm64-landed Land the arm64 owned backend"]
     core_throughput_measured["core-throughput-measured Measure the throughput gates"]
@@ -233,7 +238,7 @@ graph TD
   subgraph phase_core_collector_plan["core-collector-plan Write the collector and barrier spec"]
     core_collector_plan["core-collector-plan Write the collector and barrier spec"]
   end
-  subgraph phase_core_rust_gate["core-rust-gate Pass the tail-latency gate"]
+  subgraph phase_core_latency_gate["core-latency-gate Pass the tail-latency gate"]
     core_collector_landed["core-collector-landed Land the collector and barrier"]
     core_latency_measured["core-latency-measured Measure the tail-latency gate"]
     core_structure_pass["core-structure-pass Check the new core's size and structure"]
@@ -300,7 +305,7 @@ graph TD
     - Every link to the old landing order points at [Landing order](#landing-order).
 - [ ] `core-baselines` Record the gates' baselines (**PHASE**)
   - Depends on spec: `performance-gates`
-  - Every gate in [Gates](#gates) reports a result for today's compiler, with LuaJIT, Java and Rust beside it on both machines.
+  - Every gate in [Gates](#gates) reports a result for today's compiler, with each reference implementation beside it on both machines.
 - [ ] `core-edition` Move the repository to the new edition (**PHASE**)
   - Depends on spec: `editions-and-migration`
   - Every package in the repository declares the new edition, the old edition is deleted, and the stage-zero pin names a seed that understands the new one.
@@ -334,33 +339,33 @@ graph TD
 - [ ] `core-optimizing-plan` Write the optimizing tier specs (**PHASE**) (**PARALLEL**)
   - [ ] `optimizing-tier-spec` Write the optimizing tier spec
     - Writes spec: `specs/todo/compiler/optimizing-tier.md`
-    - The spec has `## Requirements`, `## Design` and `## Tasks`, builds the optimizing tier from staged handlers with partial escape analysis, profile-driven inlining and profile-guided ahead-of-time builds, and takes over the rewrite of vectorization and x64-register-allocation.
+    - The spec has `## Requirements`, `## Design` and `## Tasks`, builds the optimizing tier from staged handlers with partial escape analysis, profile-driven inlining and profile-guided ahead-of-time builds, takes over the rewrite of vectorization and x64-register-allocation, and specializes a regex with a constant pattern, as [text matching](../standard-library/nupp-text-patterns.md#tasks)' `text-regex-specialized` asks.
     - Its last phase deletes the core-form route and generated C.
   - [ ] `owned-backend-arm64-spec` Write the arm64 owned backend spec
     - Writes spec: `specs/todo/compiler/owned-backend-arm64.md`
     - The spec has `## Requirements`, `## Design` and `## Tasks`, and holds arm64 output to `clang -O2` on the same graph as the x86-64 backend's spec does.
   - [ ] `core-runtime-tasks-moved` Take over the native runtime's core tasks
     - Each core task the triage removed from `nupp-native-runtime` (values, records, numbers, image, collector, tiers, `hot-reload`, `benchmark-suite`, `target-parity`) and `rewrite-nupp-runtime` is a task of optimizing-tier or collector-and-barrier, or is recorded in this spec as not needed with the reason.
-    - Paused waits on rewrite-core in nupp-text-patterns, parallel-game-storage, vectorization and x64-register-allocation name optimizing-tier instead.
-- [ ] `core-java-gate` Pass the throughput gates (**PHASE**)
+    - Paused waits on rewrite-core in nupp-text-patterns' `text-regex-specialized`, parallel-game-storage, vectorization and x64-register-allocation name optimizing-tier instead.
+- [ ] `core-throughput-gate` Pass the throughput gates (**PHASE**)
   - [ ] `core-optimizing-landed` Land the optimizing tier
     - Depends on spec: `optimizing-tier`
-    - The LuaJIT checkpoint passes before the rest of the tier lands.
+    - The throughput checkpoint passes before the rest of the tier lands.
   - [ ] `core-arm64-landed` Land the arm64 owned backend
     - Depends on spec: `owned-backend-arm64`
     - The optimizing tier runs on arm64 with the same graph as on x86-64.
   - [ ] `core-throughput-measured` Measure the throughput gates
-    - The Java and Rust throughput gates in [Gates](#gates) pass on both machines.
+    - The throughput and native throughput gates in [Gates](#gates) pass on both machines.
 - [ ] `core-collector-plan` Write the collector and barrier spec (**PHASE**)
   - Writes spec: `specs/todo/runtime/collector-and-barrier.md`
   - The spec has `## Requirements`, `## Design` and `## Tasks`, and builds the shared barrier, untraced storage, the frozen start-up region, time-sliced collection and safepoint elision the placement contract fixes.
   - Its tasks include what `snapshot-dirty-tracking` and `snapshot-delta-capture` need from the barrier.
-- [ ] `core-rust-gate` Pass the tail-latency gate (**PHASE**)
+- [ ] `core-latency-gate` Pass the tail-latency gate (**PHASE**)
   - [ ] `core-collector-landed` Land the collector and barrier
     - Depends on spec: `collector-and-barrier`
     - The fallback report lists no collector fallback on the hot paths of the idiomatic fixtures.
   - [ ] `core-latency-measured` Measure the tail-latency gate
-    - The Rust tail-latency gate in [Gates](#gates) passes on both machines.
+    - The tail-latency gate in [Gates](#gates) passes on both machines.
   - [ ] `core-structure-pass` Check the new core's size and structure
     - `./bin/nupp duplicates` over the new core reports no duplication that should be shared, and the new core is within [Line budget](#line-budget).
     - Every piece in [Deletion schedule](#deletion-schedule) is gone from `main`.

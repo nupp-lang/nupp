@@ -4,14 +4,13 @@ category: Performance
 
 # Performance gates
 
-The core rewrite stops at gates: peak throughput against Java, throughput
-and tail latency against Rust, collector fallbacks, and rebuild time. This
-spec builds the fixtures, the measurement method and the scripts that
+The core rewrite stops at gates: throughput, native throughput, tail
+latency, collector fallbacks and rebuild time. This spec builds the fixtures, the measurement method and the scripts that
 report each gate as passed, failed or unavailable, and records today's
 numbers as the baseline every later phase is judged against.
 
 ```sh
-bench/gates/run --machine m5-pro --gate java-throughput build/gates
+bench/gates/run --machine m5-pro --gate throughput build/gates
 ```
 
 ## Requirements
@@ -20,11 +19,11 @@ bench/gates/run --machine m5-pro --gate java-throughput build/gates
   [rewrite plan's gates](../planning/rewrite-core.md#gates) from one
   command, as pass, fail or unavailable, with the numbers behind the
   verdict.
-- Compare Nupp with LuaJIT, Java and Rust on the same algorithms, each
+- Run reference implementations of the same programs beside Nupp's, each
   checked against the others' results, so no column wins by computing
   something else.
 - Measure throughput at steady state and latency without coordinated
-  omission, so the comparison with a warmed JVM and a Rust binary is fair.
+  omission, so a warmed JIT and an ahead-of-time binary are measured alike.
 - Measure compile time the way a developer feels it: a cold self-build, a
   body edit, an interface edit, and peak memory.
 - Record a baseline for today's compiler before the rewrite changes it.
@@ -44,30 +43,30 @@ compiler emits one, is unavailable, and an unavailable gate is not a pass.
 
 | Gate | Fixtures | Bar |
 | --- | --- | --- |
-| `luajit-checkpoint` | Are We Fast Yet, Nupp against LuaJIT | Geometric mean of Nupp's time over LuaJIT's at or below 1.0 |
-| `java-throughput` | Are We Fast Yet, Nupp against HotSpot C2 and GraalVM | Geometric mean at or below 1.0 against the faster Java on each benchmark |
-| `rust-throughput` | Benchmarks Game subset, Nupp against `rustc -O` | Geometric mean at or below 1.2 |
-| `rust-latency` | Frame and server fixtures, Nupp against Rust | p99 and p999 each at or below 1.1 times Rust's |
+| `throughput-checkpoint` | Are We Fast Yet, with the dynamic-language reference | Geometric mean of Nupp's time over the reference's at or below 1.0 |
+| `throughput` | Are We Fast Yet, with the managed-runtime references | Geometric mean at or below 1.0 against the faster reference on each benchmark |
+| `native-throughput` | Benchmarks Game subset, with the native reference | Geometric mean at or below 1.2 |
+| `tail-latency` | Frame and server fixtures, with the native reference | p99 and p999 each at or below 1.1 times the reference's |
 | `collector-fallbacks` | Fallback report of the idiomatic fixtures | No fallback on a hot path |
 | `rebuild` | Compile fixtures | The budgets the owner fixes in `gates-bars-approval` |
 
-Every ratio is Nupp over the comparison, so lower is better, and the report
+Every ratio is Nupp over the reference, so lower is better, and the report
 gives each ratio's 95% confidence interval beside the point estimate. The
 bars are the plan's; this spec only measures against them.
 
 ### Toolchains
 
-The comparison toolchains are pinned in `scripts/toolchain.pins` with a
+The reference toolchains are pinned in `scripts/toolchain.pins` with a
 digest per host, as LuaJIT already is, and `scripts/toolchain` prints each
 one's prefix:
 
-| Toolchain | Pin |
-| --- | --- |
-| LuaJIT | The existing pin |
-| HotSpot | The newest JDK LTS release (JDK 25 at the time of writing), run with C2 and default flags apart from a fixed heap size |
-| GraalVM | GraalVM Community for the same JDK, its JIT on the JVM |
-| Rust | The newest stable `rustc`, built with `-O` (`--release`) and no target-specific flags |
-| Load generator | An open-loop HTTP generator that records HdrHistogram output with coordinated-omission correction |
+| Toolchain | Reference role | Pin |
+| --- | --- | --- |
+| LuaJIT | Dynamic language | The existing pin |
+| HotSpot | Managed runtime | The newest JDK LTS release (JDK 25 at the time of writing), run with C2 and default flags apart from a fixed heap size |
+| GraalVM | Managed runtime | GraalVM Community for the same JDK, its JIT on the JVM |
+| Rust | Native | The newest stable `rustc`, built with `-O` (`--release`) and no target-specific flags |
+| Load generator | Harness | An open-loop HTTP generator that records HdrHistogram output with coordinated-omission correction |
 
 ### Are We Fast Yet
 
@@ -85,8 +84,8 @@ Richards.
   as idiomatic typed Nupp: records and structural interfaces where the
   original uses classes, typed collections where it uses arrays.
 - Rust versions are written to the same rules and reported beside the
-  others. They inform the Rust comparison but are not gated, since the
-  Rust throughput gate uses the Benchmarks Game.
+  others. They are reported but not gated, since the native throughput
+  gate uses the Benchmarks Game.
 - Each version runs the benchmark's own `verifyResult`, and the run stops
   when any version's answer differs.
 
@@ -191,7 +190,7 @@ baseline run replaces them with gate reports.
 
 | Measure | Today | Source |
 | --- | --- | --- |
-| JIT against LuaJIT on six loop workloads | 5.3x to 39.3x slower | `bench/compare/results.md`, Graviton3, 16 December 2026 |
+| JIT on six loop workloads, relative to LuaJIT | 5.3x to 39.3x the time | `bench/compare/results.md`, Graviton3, 16 December 2026 |
 | Cold self-build | 238 s wall, 609 s CPU | `bench/compiler-reuse/baseline.md`, M5 Pro, 12 December 2026 |
 | Self-build after a private body edit | 67.6 s wall, 1 of 663 modules redone | Same |
 | Self-build after an exported layout edit | 95.5 s wall, 70 of 663 modules redone | Same |

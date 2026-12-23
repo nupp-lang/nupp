@@ -15,9 +15,8 @@ implementation of the language exists.
 
 This contract supersedes the design in the
 [partial-evaluation compiler](../../../done/compiler/partial-evaluation-compiler.md#design)
-and absorbs the
-[recovery and partial escape contracts](../../../done/performance/nupp-allocation-elimination.md#recovery-and-partial-escape-contracts)
-of allocation elimination. The [rewrite plan](../../../todo/planning/rewrite-core.md#phases)
+and absorbs the recovery and partial escape contracts of allocation
+elimination. The [rewrite plan](../../../todo/planning/rewrite-core.md#phases)
 builds it across `core-interpreter`, `stencil-tier` and `optimizing-tier`.
 
 ### Decisions kept and changed
@@ -224,7 +223,7 @@ tables to flat arrays, as
 [incremental compiler](incremental-compiler.md) requires, and parameters
 default to typed classes instead of the boxed `v` class.
 
-To meet the [Java gate](../../../todo/planning/rewrite-core.md#gates), tier
+To meet the [throughput gate](../../../todo/planning/rewrite-core.md#gates), tier
 2 carries:
 
 - inlining driven by profiles, with speculative devirtualization of calls
@@ -284,8 +283,7 @@ so a run-time tier there is a later option and is not part of this plan.
 
 Counters on function entry and loop headers in tiers 0 and 1 request
 compilation. A background worker compiles each request
-([`graph-background-jit`](../../../done/compiler/compiled-tiers.md#tasks)'s
-role, rebuilt in `optimizing-tier`), and the bridge publishes the code
+(built in `optimizing-tier`), and the bridge publishes the code
 (Decision 12). A long-running loop moves into tier 2 at its header by
 on-stack replacement ([Fink and Qian](#sources)).
 
