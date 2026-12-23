@@ -341,21 +341,36 @@ local function putText(e: voidptr, s: uint64): nil
     putBytes(e, strings.bytes(s), strings.length(s))
 end
 
--- A reference to `value`, numbering an object met for the first time;
--- answers its number, or NONE for an immediate.
-local function putRef(e: voidptr, value: uint64): uint64
-    local at = native.pointer(room(e, REF_BYTES))
+-- Writes a reference to immediate or object `value` at `at`, which has
+-- room for one, numbering an object met for the first time; answers the
+-- bytes written. Numbering grows nothing in the body, so `at` holds.
+local function refAt(e: voidptr, at: uint64, value: uint64): uint64
+    local target = native.pointer(at)
     if immediate(value) then
-        native.store8(at, 0, REF_BITS)
-        native.store64(at, 1, immediateBits(value))
-        wrote(e, REF_BYTES)
+        native.store8(target, 0, REF_BITS)
+        native.store64(target, 1, immediateBits(value))
+
+        return REF_BYTES
+    end
+    native.store8(target, 0, REF_OBJ)
+    native.store32(target, 1, native.index(number(e, value) & 0xffffffffULL))
+
+    return 5ULL
+end
+
+-- A reference to `value`; answers the number of the object it names, or
+-- NONE for an immediate.
+local function putRef(e: voidptr, value: uint64): uint64
+    local at = room(e, REF_BYTES)
+    if immediate(value) then
+        wrote(e, refAt(e, at, value))
 
         return NONE
     end
     local id = number(e, value)
-    -- Numbering can grow nothing in the body, so `at` still holds.
-    native.store8(at, 0, REF_OBJ)
-    native.store32(at, 1, native.index(id & 0xffffffffULL))
+    local target = native.pointer(at)
+    native.store8(target, 0, REF_OBJ)
+    native.store32(target, 1, native.index(id & 0xffffffffULL))
     wrote(e, 5ULL)
 
     return id
@@ -428,8 +443,13 @@ local function fieldName(e: voidptr, key: uint64, count: uint64): boolean
     local index: uint64 = 0ULL
     while index < count do
         local name = scratch.wordAt(slots, count + index)
-        if name == key
-            or (strings.header(name) ~= 0ULL and strings.equal(name & values.PAYLOAD, key & values.PAYLOAD))
+        if name == key then
+            return true
+        end
+        -- Two interned strings are equal only when they are the same.
+        if strings.header(name) ~= 0ULL
+            and not (interned(name & values.PAYLOAD) and interned(key & values.PAYLOAD))
+            and strings.equal(name & values.PAYLOAD, key & values.PAYLOAD)
         then
             return true
         end
@@ -467,7 +487,8 @@ local function putPairs(e: voidptr, t: uint64, length: uint64, fields: uint64): 
     local body = tableBody(t)
     if tables.packedkind(t) ~= 0ULL then
         local packed = tables.length(t)
-        local index: uint64 = 1ULL
+        -- The keys up to `length` are the array part's.
+        local index: uint64 = length + 1ULL
         while index <= packed do
             local key = values.TAG_INTEGER | index
             count = count + putPair(e, key, tables.get(t, key), length, fields)
@@ -476,7 +497,7 @@ local function putPairs(e: voidptr, t: uint64, length: uint64, fields: uint64): 
     else
         local base = native.load64(body, native.fieldOffset<heap.TableBody>("arrayPtr"))
         local extent = native.load64(body, native.fieldOffset<heap.TableBody>("arrayLen"))
-        local index: uint64 = 0ULL
+        local index: uint64 = length
         while index < extent do
             local value = native.load64(native.pointer(base), native.index(index * 8ULL))
             if value ~= values.NIL then
@@ -509,18 +530,61 @@ end
 -- The array part, the pairs and, but for a record, the metatable of `t`,
 -- whose record slots, if any, are written and whose `fields` names the slots
 -- run holds after them.
+-- Writes the references of the array of `t`, its values from 1 up to the
+-- first nil; answers how many. The part that holds them is read in place.
+local function putArray(e: voidptr, t: uint64): uint64
+    local length: uint64 = 0ULL
+    local packed = tables.packedkind(t) ~= 0ULL
+    local bound = native.chooseWord(
+        packed,
+        tables.length(t),
+        native.load64(tableBody(t), native.fieldOffset<heap.TableBody>("arrayLen"))
+    )
+    if bound ~= 0ULL then
+        local start = room(e, bound * REF_BYTES)
+        local at = start
+        if packed then
+            while length < bound do
+                local item = tables.get(t, values.TAG_INTEGER | (length + 1ULL))
+                if item == values.NIL then
+                    break
+                end
+                at = at + refAt(e, at, item)
+                length = length + 1ULL
+            end
+        else
+            local base = native.pointer(native.load64(tableBody(t), native.fieldOffset<heap.TableBody>("arrayPtr")))
+            while length < bound do
+                local item = native.load64(base, native.index(length * 8ULL))
+                if item == values.NIL then
+                    break
+                end
+                at = at + refAt(e, at, item)
+                length = length + 1ULL
+            end
+        end
+        wrote(e, at - start)
+        if length < bound then
+            return length
+        end
+    end
+    while true do
+        local item = tables.get(t, values.TAG_INTEGER | (length + 1ULL))
+        if item == values.NIL then
+            break
+        end
+        local _ = putRef(e, item)
+        length = length + 1ULL
+    end
+
+    return length
+end
+
 local function writeTableParts(e: voidptr, kind: uint64, t: uint64, meta: uint64, fields: uint64): nil
     local lengthAt = placeholder(e)
     local length: uint64 = 0ULL
     if kind ~= KIND_SET then
-        while true do
-            local item = tables.get(t, values.TAG_INTEGER | (length + 1ULL))
-            if item == values.NIL then
-                break
-            end
-            local _ = putRef(e, item)
-            length = length + 1ULL
-        end
+        length = putArray(e, t)
     end
     patch(e, lengthAt, length)
     local pairsAt = placeholder(e)
@@ -580,10 +644,15 @@ local function writeRecord(e: voidptr, t: uint64, shape: uint64, count: uint64):
     writeTableParts(e, KIND_RECORD, t, values.NIL, count)
 end
 
--- Reads the slots of record `t` of `shape` into the slots run, checked as
--- the configuration says; ASK when one fails or the shape is not
--- configured.
-local function nativeRecord(e: voidptr, t: uint64, shape: uint64): uint64
+-- How many fields records of `shape` have, with their names and then their
+-- checks in the shape words run; NONE when the shape is not configured. The
+-- run keeps the last shape read.
+local function shapeFields(e: voidptr, shape: uint64): uint64
+    local words = run(e, native.fieldOffset<scratch.Encoder>("shapeWords"))
+    if native.load64(e, native.fieldOffset<scratch.Encoder>("shape")) == shape then
+        return scratch.words(words) // 2ULL
+    end
+    native.store64(e, native.fieldOffset<scratch.Encoder>("shape"), NONE)
     local names = tables.get(
         native.load64(e, native.fieldOffset<scratch.Encoder>("fields")) & values.PAYLOAD,
         values.TAG_INTEGER | (shape + 1ULL)
@@ -593,27 +662,52 @@ local function nativeRecord(e: voidptr, t: uint64, shape: uint64): uint64
         values.TAG_INTEGER | (shape + 1ULL)
     )
     if guestvalues.objkind(names) ~= heap.KIND_TABLE or guestvalues.objkind(checks) ~= heap.KIND_TABLE then
-        return ASK
+        return NONE
     end
     local count = tables.length(names & values.PAYLOAD)
-    local slots = slotsOf(e)
-    scratch.setRunLength(slots, 0ULL)
+    scratch.setRunLength(words, 0ULL)
     local index: uint64 = 1ULL
     while index <= count do
         local name = tables.get(names & values.PAYLOAD, values.TAG_INTEGER | index)
         if strings.header(name) == 0ULL then
-            return ASK
+            return NONE
         end
-        local value = tables.get(t, name)
-        if not passes(value, tables.get(checks & values.PAYLOAD, values.TAG_INTEGER | index)) then
+        local _ = scratch.push(words, name)
+        index = index + 1ULL
+    end
+    index = 1ULL
+    while index <= count do
+        local _ = scratch.push(words, tables.get(checks & values.PAYLOAD, values.TAG_INTEGER | index))
+        index = index + 1ULL
+    end
+    native.store64(e, native.fieldOffset<scratch.Encoder>("shape"), shape)
+
+    return count
+end
+
+-- Reads the slots of record `t` of `shape` into the slots run, checked as
+-- the configuration says; ASK when one fails or the shape is not
+-- configured.
+local function nativeRecord(e: voidptr, t: uint64, shape: uint64): uint64
+    local count = shapeFields(e, shape)
+    if count == NONE then
+        return ASK
+    end
+    local words = run(e, native.fieldOffset<scratch.Encoder>("shapeWords"))
+    local slots = slotsOf(e)
+    scratch.setRunLength(slots, 0ULL)
+    local index: uint64 = 0ULL
+    while index < count do
+        local value = tables.get(t, scratch.wordAt(words, index))
+        if not passes(value, scratch.wordAt(words, count + index)) then
             return ASK
         end
         local _ = scratch.push(slots, value)
         index = index + 1ULL
     end
-    index = 1ULL
-    while index <= count do
-        local _ = scratch.push(slots, tables.get(names & values.PAYLOAD, values.TAG_INTEGER | index))
+    index = 0ULL
+    while index < count do
+        local _ = scratch.push(slots, scratch.wordAt(words, index))
         index = index + 1ULL
     end
     writeRecord(e, t, shape, count)
@@ -640,7 +734,11 @@ local function asked(e: voidptr, value: uint64): boolean
     local index: uint64 = 1ULL
     while index <= count do
         local map = tables.get(asks, values.TAG_INTEGER | index)
-        if guestvalues.objkind(map) == heap.KIND_TABLE and tables.get(map & values.PAYLOAD, value) ~= values.NIL then
+        -- Its keys are tables, all in its hash part.
+        if guestvalues.objkind(map) == heap.KIND_TABLE
+            and native.load64(tableBody(map & values.PAYLOAD), native.fieldOffset<heap.TableBody>("hashLen")) ~= 0ULL
+            and tables.get(map & values.PAYLOAD, value) ~= values.NIL
+        then
             return true
         end
         index = index + 1ULL
@@ -857,6 +955,7 @@ local function begin(ctx: voidptr, root: uint64, config: uint64): uint64
     local _ = scratch.reserveBytes(body, GAP)
     scratch.setRunLength(body, GAP)
     native.store64(e, native.fieldOffset<scratch.Encoder>("cursor"), 0ULL)
+    native.store64(e, native.fieldOffset<scratch.Encoder>("shape"), NONE)
     native.store64(e, native.fieldOffset<scratch.Encoder>("legacy"), 0ULL)
     native.store64(e, native.fieldOffset<scratch.Encoder>("executable"), 0ULL)
     native.store64(e, native.fieldOffset<scratch.Encoder>("failed"), 0ULL)

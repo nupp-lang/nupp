@@ -62,6 +62,9 @@ export struct Encoder
     objects: Run
     marks: Run
     slots: Run
+    -- The field names and checks of the record shape `shape` names.
+    shapeWords: Run
+    shape: uint64
     ids: WordMap
     texts: WordMap
     body: Run
@@ -338,6 +341,7 @@ export function release(slot: voidptr): nil
     releaseRun(native.offset(e, native.fieldOffset<Encoder>("objects")))
     releaseRun(native.offset(e, native.fieldOffset<Encoder>("marks")))
     releaseRun(native.offset(e, native.fieldOffset<Encoder>("slots")))
+    releaseRun(native.offset(e, native.fieldOffset<Encoder>("shapeWords")))
     releaseRun(native.offset(e, native.fieldOffset<Encoder>("body")))
     releaseMap(native.offset(e, native.fieldOffset<Encoder>("ids")))
     releaseMap(native.offset(e, native.fieldOffset<Encoder>("texts")))
