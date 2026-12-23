@@ -1,0 +1,224 @@
+---
+repo: nupp
+category: Compiler
+---
+
+# Incremental compiler
+
+The new core compiles, caches and invalidates one declaration at a time, over
+flat interned data that a function's arena frees once its code is built. This
+record decides the query graph, the data layout, the memory model and the
+language rules that keep a rebuild after an edit proportional to the edit.
+
+```text
+edit a private body of nupp.cli.internal.terminal
+  parse(terminal.nupp)          reruns
+  signature(render)             reruns, equal to the last one: cutoff
+  body(render)                  reruns
+  lowering(render)              reruns
+  code(render, stencil)         reruns, patched into the dev image
+  every other query             reused
+```
+
+## Design
+
+### Baseline
+
+Today's [query graph](../../../../src/nupp/compiler/project/incremental.nupp)
+works per file, with cutoff at the interface: a body edit rechecks its file,
+and its dependents validate against the identical interned interface. An edit
+to an exported type changes that interface and rechecks every reader, which
+AGENTS.md's "Speed" section names as the usual reason a check is slow. The
+[edge-keyed compile cache](../../../done/compiler/edge-keyed-compile-cache.md#design)
+keeps a record of what each module's check read, so a new process reuses a
+module whose reads still hold.
+
+The [reuse benchmark](../../../../bench/compiler-reuse/baseline.md) measured
+the self-build on one macOS trial: 238 s cold with 90.5 s in the parallel
+check, 85.6 s with nothing changed and a warm cache, 67.6 s after a private
+body edit that redid 1 of 663 modules, 95.5 s after an exported field reorder
+that redid 70, and 2.3 GiB peak RSS. An unchanged build costs more than a
+minute because the work that remains is per build, not per change: catalog
+description, preparation and emission over the whole program.
+
+### Queries per declaration
+
+Each result the compiler produces is a query whose key names one declaration,
+or one file for parsing, and whose record lists the inputs it read with the
+value each had.
+
+| Query | Key | Result |
+| --- | --- | --- |
+| Parse | File | Tokens and syntax nodes |
+| Declarations | File | The file's declarations and their source ranges |
+| Signature | Declaration | Its checked type, built from syntax and the signatures it names |
+| Facts | Declaration | Its inferred effect summary, suspension, return aliases and bounds relationships |
+| Body | Function | Its checked body |
+| Lowering | Function | Its [typed bytecode](typed-bytecode.md) |
+| Instantiation | Generic declaration and type arguments | The specialized signature and lowering |
+| Code | Function and tier | Its stencil code or optimized code |
+| Comptime | Block or call and its static arguments | Its frozen result |
+
+The edges are the edge-keyed cache's kinds at a finer key: own text, compiler
+identity, the signatures and facts of the declarations a query named, project
+index reads, external inputs and settings. A query that read a declaration
+records that declaration, not its module.
+
+### Early cutoff
+
+A query reruns when an input it recorded changed. When its new result equals
+the old one, every query that read it keeps its result without rerunning.
+Editing a function body reruns its body, lowering and code. Its signature
+reruns too, from the same syntax, and comes out equal, so no caller reruns.
+
+Facts are separate from signatures. A body edit that changes an inferred
+effect, such as a function that now allocates, reruns the callers that read
+that fact and no others. Callers that read only the signature keep their
+results. This is the per-fact keying effect summaries already use across
+modules, applied to every reader.
+
+### Interfaces from syntax
+
+Exports carry explicit types, so a module's signatures come from its syntax
+and the signatures they name, never from a body. Signatures are checked
+before any body, and every body is checked against immutable signatures. Facts
+are the exception that bodies produce, and they are computed per function in
+dependency order, with a recursive group solved to one fixed point as the
+effect system does today.
+
+### Parallel checking
+
+Bodies, lowerings and code run on worker threads, one function at a time,
+against immutable signatures and facts. The intern pool is sharded by hash, so
+workers intern without a global lock.
+
+Output never depends on scheduling. Interned IDs are dense integers local to
+one session and are never written out. Anything that reaches an image, a cache
+or a diagnostic is keyed by content, and the order of anything written is the
+order of declarations in source, so `nupp fixpoint` stays byte-identical
+whatever the thread count.
+
+### Compilation units
+
+The function is the unit of compilation and caching. A dev build re-stitches
+the stencils of the functions whose code query reran and patches their entries
+into the image in place, so a body edit relinks nothing.
+Stencil tier builds the patching.
+
+Optimized code inlines across functions, so an optimized function's code query
+records every callee it inlined as an input. Editing an inlined callee reruns
+its inliners and nothing else. Release builds link the whole image.
+
+### Flat data
+
+Compiler data lives in arrays of structs indexed by 32-bit IDs, not in trees of
+tables:
+
+- Tokens are parallel arrays of kind and source offset.
+- Syntax nodes are a postorder array of kind, token and child count, so a
+  subtree is a contiguous range.
+- Lowered IR and graphs are arrays of instructions, operands and blocks.
+- Types, strings, symbols and paths are interned. Type equality is an integer
+  comparison.
+- Whether a record satisfies a structural interface is cached by the pair of
+  their type IDs.
+- Effect paths are interned IDs rather than strings.
+
+A node costs a few 32-bit fields, where a table node costs a header, a hash
+part and a pointer per child.
+
+### Memory
+
+Each phase and each function gets an arena. A function's syntax, checked form
+and IR live in its arena, and the arena is freed once its lowering and code
+are kept. Only signatures, facts and outputs outlive a phase. Peak memory is
+then roughly all signatures and facts plus, per worker, the largest function's
+working set, rather than the whole program's trees.
+
+The disk cache stores the in-memory format, mapped and read lazily, so a warm
+start touches only the signatures and facts it reads. The cache stays plain
+data and never load-bearing: deleting it, or finding it corrupt, costs one slow
+command and changes no answer.
+
+### Language rules
+
+The language keeps rebuilds proportional to edits by rule, and the rules hold
+across the rewrite's [language core](language-core.md):
+
+- Inference stays inside a function. Every export's signature is written.
+- No signature depends on another module's body. Modules may import each other
+  in a cycle as long as their signatures do not.
+- Comptime blocks and type functions record every input they read, including
+  files, as edges. A type function that shapes an exported signature is an
+  ordinary input to that signature.
+- Generic instantiations are cached across the whole build by generic and type
+  arguments, under a code-size budget that falls back to dictionary passing.
+- Static and dynamic values are declared, never inferred, so specialization
+  never searches. [Handlers and staging](handlers-and-staging.md) owns the
+  rule.
+
+### Timing and budgets
+
+Every query reports its time and whether it reran. `nupp check --json`'s
+`timing.compiledModules` and `timing.slowest` become per-query counts and the
+slowest queries, so a slow command names the edit that invalidated it.
+
+| Budget | Target |
+| --- | --- |
+| Rebuild after a private body edit, to the first diagnostic | About 100 ms, proposed |
+| Rebuild after a private body edit, to a runnable dev binary | About 500 ms, proposed |
+| Rebuild after an exported signature edit | Proportional to the declarations that read it |
+| Cold self-build | A ratio against the baseline [performance gates](../../../todo/performance/performance-gates.md) record |
+| Peak memory during a cold self-build | A ratio against the same baseline |
+
+CI holds these budgets on the self-build, and a regression fails the run. The
+rebuild targets are part of the rebuild-time gate in
+[the rewrite plan](../../../todo/planning/rewrite-core.md#gates), and
+incremental core builds this
+record.
+
+### First workload
+
+The compiler is the first program that needs the language's data features:
+arrays of structs stored inline, fixed-width integers, interning maps and arena
+allocation with proven lifetimes. The new core builds those first, because a
+compiler that falls back to maps of maps cannot meet the memory budget above.
+
+### Changes to existing records
+
+| Record | Change |
+| --- | --- |
+| [Shared incremental compiler](../../../done/compiler/shared-incremental-compiler.md#design) | Replaced. Its baseline measurements remain the controls. Sharing compiler state across CLI, LSP and hot reload stays a measured experiment: a daemon is built only if retained queries beat a cold process with a warm disk cache by its gates |
+| [Edge-keyed compile cache](../../../done/compiler/edge-keyed-compile-cache.md#design) | Built on. Its edge kinds, its rule that a miss recomputes and its plain-data records carry over, keyed per declaration instead of per module |
+| [Query graph](../../../../src/nupp/compiler/project/incremental.nupp) | Its interface cutoff becomes per-declaration cutoff, with facts keyed apart from signatures |
+
+### Rejected alternatives
+
+- **Invalidation per module.** It is today's design, and an exported type edit
+  reran 70 of 663 modules in the baseline. Declaration keys rerun only the
+  declarations that read what changed.
+- **Inference across module boundaries.** A signature inferred from a body
+  turns every body edit into a possible interface edit, so nothing could be
+  checked in parallel or cut off early.
+- **A long-lived daemon as the way to be fast.** A daemon hides a slow cold
+  path rather than removing it. The disk cache in the in-memory format makes a
+  fresh process cheap, and a daemon is measured against that.
+- **Content hashes as in-memory IDs.** They make every comparison and table
+  lookup wider. Dense session-local integers are compared in one instruction,
+  and content keys are computed only for what is written out.
+- **Trees of collected nodes.** They cost a header and pointers per node,
+  scatter one function across the heap, and hand the collector the compiler's
+  largest data structures.
+
+### Sources
+
+- Mokhov, Mitchell and Peyton Jones, "Build Systems à la Carte", ICFP 2018
+  (PACMPL 2). The vocabulary of early cutoff and recorded dependencies.
+- Hammer, Phang, Hicks and Foster, "Adapton: Composable, Demand-Driven
+  Incremental Computation", PLDI 2014.
+
+The design also follows working compilers that have no paper of their own:
+rust-analyzer's salsa for demand-driven queries with early cutoff, Zig's
+InternPool and incremental compilation for interned data and in-place binary
+patching, the Carbon toolchain for postorder syntax arrays, and Go's export
+data for interfaces read without bodies.

@@ -1,0 +1,511 @@
+---
+repo: nupp
+category: Language
+---
+
+# Language core
+
+The language core is the set of semantics the rewritten compiler core
+implements: values, types, dispatch, errors, effects and compile-time
+evaluation. Typed bytecode, the handlers, placement and the collector are
+written against this contract and cite its sections.
+
+## Design
+
+Status: adopted design for the
+[core rewrite](../../../todo/planning/rewrite-core.md#phases). The
+[editions spec](../../../todo/language/editions-and-migration.md) brings the
+current compiler and every package onto these semantics; the core
+interpreter spec of phase 3 (`specs/todo/compiler/core-interpreter.md`) is its
+first complete implementation.
+
+Date: 2026-12-23
+
+Related: [typed bytecode](typed-bytecode.md#design),
+[handlers and staging](handlers-and-staging.md#design),
+[placement and collector](placement-and-collector.md#design),
+[incremental compiler](incremental-compiler.md#design).
+
+### Scope
+
+This contract replaces the language rules of the
+[language contract](../../../todo/language/nupp-language-contract.md#requirements),
+whose requirement to keep tables, dynamic values and protected calls no
+longer holds, and the
+[tables and objects design](../../runtime/nupp-native-runtime/core-design-tables-and-objects.md#design).
+It folds in [byte types](../../runtime/nupp-native-runtime/byte-types.md#design)
+and replaces the reference rules of
+[struct references](../../runtime/nupp-native-runtime/struct-references.md#decision)
+with value semantics. It absorbs the method protocol of the
+`retire-metatables` spec on the `retire-metatables` branch.
+
+Nupp defines these semantics on its own terms. A difference from Lua is
+never a bug, and `.lua` input is retired with the old edition.
+
+### Numbers
+
+The numeric types are fixed width, and every one is a value type with
+arithmetic:
+
+| Type | Values |
+| --- | --- |
+| `int8`, `int16`, `int32`, `int64` | Two's complement signed integers |
+| `uint8`, `uint16`, `uint32`, `uint64` | Unsigned integers |
+| `float32`, `float64` | IEEE 754 binary floats |
+| `boolean` | `true` and `false`, never a number |
+
+`number` and `integer` are retired. No width is storage-only: `int8` and
+`uint16` are ordinary locals, parameters and results, and arithmetic on them
+stays in their width. No integer is boxed.
+
+```nupp
+local count: int32 = 3
+local scale: float32 = 0.5
+local total = count * 4          -- int32
+local half = float32(count) * scale
+```
+
+#### Untyped constants
+
+A numeric literal, and an expression built only from literals and named
+constants, is an untyped constant. It is exact, takes the type its context
+expects, and defaults to `int64` for an integer constant and `float64` for one
+with a fraction or exponent when the context expects none. A constant that does
+not fit the type it meets is a compile error, not a wrap:
+
+```nupp
+local small: uint8 = 255
+const MASK = 1 << 40             -- exact until used
+local wide = MASK                -- int64
+local ratio = 1 / 3.0            -- float64
+```
+
+```nupp:refused
+local tooBig: uint8 = 256        -- the constant does not fit uint8
+```
+
+The `LL` and `ULL` suffixes are retired: the expected type, or an explicit
+conversion, states the width.
+
+#### Arithmetic and conversion
+
+Arithmetic takes two operands of one type and produces that type. Mixing
+widths, signedness or integer with float is a compile error that names the
+conversion. Conversions are explicit calls, and each width offers three forms:
+
+- checked, which traps when the value does not fit;
+- wrapping, which keeps the low bits;
+- saturating, which clamps to the type's range.
+
+A float to integer conversion truncates toward zero and traps on NaN or an
+out-of-range value in its checked form.
+
+Integer `+`, `-`, `*` and unary `-` trap on overflow. The explicit wrapping and
+saturating operations are the way to ask for modular or clamped arithmetic.
+Integer division by zero traps.
+
+#### Floats
+
+Floats follow IEEE 754 exactly: no fused multiply-add contraction, no
+reassociation and no flush to zero unless code asks for it. A loop may opt into
+reassociation for reductions with an annotation, which the vectorizer reads.
+`==` on floats is IEEE equality, so NaN is unequal to itself, and a NaN key is
+refused by a hashed collection at insertion.
+
+### Indexing
+
+Every index is 0-based: `Array<T>`, `Span<T>`, `T[N]`, `Columns<T>`, string
+byte offsets and every library function that takes or returns a position.
+`#value` is a length and never a last index.
+
+```nupp
+local scores: Array<int32> = {10, 20, 30}
+assert(scores[0] == 10)
+assert(scores[#scores - 1] == 30)
+
+for index, score in scores do
+    print(index, score)          -- 0 10, 1 20, 2 30
+end
+```
+
+Indexing out of bounds traps unless a refinement proves the index in range, in
+which case the check is not emitted. See
+[predicate refinements](#predicate-refinements).
+
+### Nil and optionals
+
+A type does not include `nil`. `T?` is `T` or `nil`, and narrowing a `T?` to
+`T` follows the existing flow rules. A record reference, interface value,
+string or collection held as `T?` uses a spare bit pattern for `nil`, so
+optionality costs no extra word where the layout has one.
+
+### Strings and bytes
+
+A `string` is an immutable sequence of bytes that is always valid UTF-8. Every
+constructor validates: a literal whose escapes produce invalid UTF-8 is a
+compile error, and building a string from `bytes` returns a result that fails
+on invalid input. `#s` is the byte length in constant time, and positions are
+byte offsets from 0. Slicing at an offset that is not a code point boundary
+traps.
+
+```nupp
+local name = "café"
+assert(#name == 5)
+for offset, point in name:codes() do
+    print(offset, point)         -- byte offset, code point
+end
+```
+
+`bytes` holds arbitrary binary data, and `Span<uint8>` views either one.
+Binary data never travels as a `string`. Validation is a vector routine on
+every target that has one.
+
+### Records, structs and interfaces
+
+Records and structs are nominal; interfaces are structural.
+
+| Declaration | Identity | Storage | Assignment and passing |
+| --- | --- | --- | --- |
+| `record` | Each instance has identity | Placed by the compiler, a reference | Copies the reference |
+| `struct` | None, a value | Inline, with a guaranteed layout | Copies the contents |
+| `interface` | None, a contract | Interface values are a data pointer and a method table | Copies both |
+
+A struct is a value. Passing one to a function or assigning it to a local
+copies it, and a callee that must change the caller's struct takes it as a
+writable borrow. The compiler passes a struct by address whenever the effects
+show the callee neither writes nor retains it, so the copy is a semantic rule
+rather than a cost. Reading a nested struct field or an array element in place
+remains a borrow of its owner, as today.
+
+#### Declarations hold their bodies
+
+A record or interface declares every field, method and associated type inside
+its declaration. Nothing outside the declaration adds a method, implements an
+interface or attaches behavior; there are no extension methods. An interface
+may give a default implementation in its own body, which applies when the
+method is called through the interface value or a bounded generic. A record
+never gains a method by satisfying an interface.
+
+```nupp
+local record Vec
+    x: float64
+    y: float64
+
+    function length(self): float64
+        return math.sqrt(self.x * self.x + self.y * self.y)
+    end
+end
+```
+
+#### Interface satisfaction
+
+A type satisfies an interface when it has every member the interface names,
+with compatible signatures and effects, checked where the value meets the
+interface. No `is` clause is needed, and an `is` clause is a checked claim.
+
+An associated type is answered by the satisfying type. A record or struct may
+bind it explicitly in its declaration. Otherwise the checker infers it from the
+signatures of the methods that match the interface, and two different answers
+are an error that asks for the explicit binding. An anonymous structural type
+answers only by inference.
+
+#### Generics
+
+A generic function or type is specialized for each instantiation. A cold or
+very large instantiation may share one body that takes its type arguments as a
+dictionary of operations. Which one a build uses is the compiler's choice under
+a size budget, never a semantic difference. Type parameters are invariant.
+
+#### Inference stops at exports
+
+Locals and private functions infer their types. An exported function, field,
+constant or type states its full type, so a module's interface is known from
+its syntax without checking a body.
+
+### Method protocol
+
+Operators and builtin behavior are methods with reserved names written in the
+declaration. The checker binds each from the declaration at compile time, and
+a call through a known type is a direct call.
+
+| Method | Used by | Signature and rules |
+| --- | --- | --- |
+| `__eq` | `==`, `~=` | `(self, other: self): boolean`. `~=` is its negation |
+| `__hash` | Keys of `Map` and `Set` | `(self): uint64`. Defined together with `__eq` |
+| `__cmp` | `<`, `<=`, `>`, `>=`, sorting | `(self, other: self): int32`, negative, zero or positive. Requires `__eq` |
+| `__add`, `__sub`, `__mul`, `__div`, `__idiv`, `__mod`, `__pow` | Arithmetic | `(self, other: R): O` |
+| `__unm` | Unary `-` | `(self): O` |
+| `__band`, `__bor`, `__bxor`, `__shl`, `__shr` | Bitwise | `(self, other: R): O` |
+| `__bnot` | Unary `~` | `(self): O` |
+| `__concat` | `..` | `(self, other: R): O` |
+| `__len` | `#` | `(self): int64` |
+| `__index` | `x[k]` | `(self, key: K): V`. Real indexing, not a fallback lookup |
+| `__newindex` | `x[k] = v` | `(self, key: K, value: V)` |
+| `__call` | `x(...)` | Any signature |
+| `__iter` | `for a, b in x` | `(self): I`, where `I` has `__next` |
+| `__next` | Each step of a loop | `(self): (A?, B?)`. The loop ends when the first result is `nil` |
+| `__tostring` | `tostring`, `print`, formatting | `(self): string` |
+| `__literal` | `{...}` where the type is expected | Static `(count: int64): self`, then `__push` for positional entries and `__newindex` for keyed ones |
+| `__close` | End of the owning scope | `(takes self)`. The value is affine with `__close` as its cleanup |
+| `__drop` | Release by the owner | `(takes self)`, exactly once |
+
+An operator tries the left operand's method, then the right operand's, so
+`2 * v` uses `v`'s `__mul`. `nupp.protocol` publishes the methods as structural
+interfaces: `Eq`, `Hash`, `Ord`, `Add<R, O>` and its siblings, `Neg<O>`,
+`Numeric`, `Bits`, `Concat<R, O>`, `Len`, `Index<K, V>`, `IndexMut<K, V>`,
+`Iterator<A, B>`, `Iterable<A, B>`, `ToString`, `FromLiteral<T>`,
+`FromMapLiteral<K, V>`, `Close` and `Drop`.
+
+```nupp
+local protocol = require("nupp.protocol")
+
+local struct Vec2
+    x: float32
+    y: float32
+
+    function __add(self, other: Vec2): Vec2
+        return Vec2(x = self.x + other.x, y = self.y + other.y)
+    end
+end
+
+local function sum<T is protocol.Add<T, T>>(items: Span<T>, zero: T): T
+    local total = zero
+    for _, item in items do
+        total = total + item
+    end
+    return total
+end
+```
+
+`__lt`, `__le`, `__gc`, `__mode`, `__pairs`, truthiness overloading and
+`setmetatable` are retired. Metatables do not exist.
+
+### Equality and hashing
+
+A record without `__eq` compares by identity and hashes by identity. A struct
+compares and hashes field by field unless it defines `__eq` and `__hash` or
+opts out. Numbers, booleans and strings satisfy `Eq`, `Hash` and `Ord` without
+methods; floats order by IEEE comparison and refuse NaN as a key. Hashing and
+iteration order never depend on addresses: `Map` and `Set` iterate in
+insertion order.
+
+### Collections
+
+The collections are library types over the same layout features any user type
+can use:
+
+| Type | Meaning |
+| --- | --- |
+| `Array<T>` | Owning, growable, contiguous. Elements are stored by their layout: a struct or number inline, a record as a reference |
+| `Span<T>` | A borrowed view, readonly or writable: a pointer and a length |
+| `T[N]` | A fixed-size value stored inline, for struct fields, locals and C layouts |
+| `Columns<T>` | Structure-of-arrays storage of a struct type, one column per field |
+| `Map<K, V>` | Hashed by `K`'s `Hash`, insertion ordered |
+| `Set<T>` | Hashed by `T`'s `Hash`, insertion ordered |
+
+Every array-like value coerces to `Span<T>`: an `Array<T>`, a `T[N]`, a
+`string` or `bytes` as `Span<uint8>`, and a foreign pointer with a length.
+Library code that only reads or writes elements takes a `Span<T>`. A
+`Columns<T>` cannot give out element addresses, so it shares the indexing and
+iteration interfaces but not `Span<T>`.
+
+A fixed length is a refinement on `#a` together with a no-grow constraint, not
+a type. Ownership of an array's storage comes from placement and the existing
+`affine` and borrow qualifiers, not from a separate array type. When `T` is
+plain data an `Array<T>`'s elements are C compatible, and passing one to C
+borrows a `Span<T>` that stops the array from growing while C holds the
+pointer.
+
+#### Typed literals
+
+A `{...}` literal takes the type its context expects through that type's
+`__literal`. With no expected type, a non-empty literal infers the collection
+its entries name: positional entries an `Array`, keyed entries a `Map`. An
+empty `{}` with no expected type is a compile error. There is no untyped table.
+
+```nupp
+local names: Set<string> = {"ada", "grace"}
+local ages: Map<string, uint8> = {["ada"] = 36}
+local origin: Vec2 = {x = 0, y = 0}
+```
+
+```nupp:refused
+local nothing = {}               -- no expected type for an empty literal
+```
+
+#### Handlers and library code
+
+Element access and length are core operations with handlers, specialized by
+element layout. Growth, insertion, removal, sorting, searching and iteration
+are library code compiled through the ordinary pipeline. The features that
+library code relies on, inline struct storage, untraced allocation, length
+refinements and unchecked access where a refinement proves the index, are open
+to user types under the same rules.
+
+### Errors
+
+A function that can fail in an expected way returns a result type, and the
+caller handles it with the existing narrowing rules. A panic is for a broken
+invariant: `error`, `assert`, a failed checked conversion, an overflow or an
+out-of-bounds index. A panic unwinds to the nearest task or worker boundary,
+runs the cleanups of the scopes it leaves, and is reported there. General
+`pcall` is retired; a task boundary is where a program contains a panic. The
+existing `raises` effect and `@raises` documentation describe which calls can
+panic.
+
+### Closures and module state
+
+A closure captures a variable by value unless the variable is assigned after
+capture, in which case it captures a shared cell. A module's top-level
+bindings are constants unless declared mutable. Mutable module state belongs to
+one worker: each worker gets its own instance, and snapshot, hot reload and
+partial evaluation treat it as explicit state.
+
+### Dynamic values
+
+`any` remains for the edges: the foreign function interface, serde and plugin
+boundaries. An `any` is boxed with its type, nothing converts from `any`
+implicitly, and reaching a typed value from one is a checked narrowing.
+Ordinary code never sees `any` in a hot path.
+
+### Coroutines
+
+Coroutines keep their frames on the heap, so a suspended coroutine is data a
+snapshot can capture. The checker already infers which functions may suspend
+([suspension](../../../../docs/learn/runtime/concurrency/suspension.md),
+[`nosuspend`](../../../../src/nupp/compiler/check/nosuspend.nupp)), and a
+function type's `noYield` qualifier carries the fact across a module boundary.
+That fact is part of a module's interface and of each function's bytecode, so
+only a function that may suspend gets a resumable frame. A coroutine may not
+yield across a foreign call.
+
+### Effects
+
+The [effect system](../../../../docs/learn/language/effects.md) stays inferred,
+with `@effects` as an optional checked contract. The core adds four rules.
+
+1. **Interface methods and function types carry effect bounds.** A bound is an
+   upper limit on the effects of any implementation. A record satisfies an
+   interface only if each matching method stays within the bound, as `noYield`
+   already works for suspension. Most bounds are inferred from the interface's
+   own uses, and a call through an interface value or a function parameter
+   then has the bound's effects instead of unknown ones.
+2. **Effects follow their callbacks.** A higher-order function's summary is its
+   own effects plus those of each function it calls through a parameter, so
+   `map(items, f)` has `map`'s effects joined with `f`'s at each call site.
+3. **Lua vocabulary is retired.** The `metatables` member, table `shapes`,
+   name-based recognition of builtins such as `rawget` and `pairs`, and
+   `.d.nupp` trusted declarations go. `shapes` remains only for a length
+   change of `Array`, `Map` and `Set`. A trusted contract lives on a `cdef`
+   declaration.
+4. **Paths are interned.** Effect paths are identifiers interned with the
+   module's other names, keyed in the incremental cache like any other fact.
+
+`@noalloc`, `@noraise` and `@nosuspend` keep their meaning. `@nogc do ... end`
+is a new compile-time check: allocation is allowed inside it, but every
+allocation must be placed off the collected heap, and a fallback is a compile
+error with its reason. It adds no runtime behavior.
+
+### Predicate refinements
+
+A predicate refinement constrains a value with a predicate the compiler can
+prove or check. The predicates are limited to:
+
+- integer ranges;
+- lengths of arrays, spans, strings and collections;
+- non-nil;
+- linear integer constraints between values, such as `i < #a`.
+
+The checker proves them by abstract interpretation over the function's SSA
+form, with no solver, and caches each function's obligations so they
+invalidate incrementally. A predicate it cannot prove becomes a runtime check
+at the point it is needed, never an assumption. A proved bound removes the
+corresponding bounds or overflow check in every tier.
+
+The surface syntax for predicate refinements is owned by the language owner
+and written in its own spec. The existing interface `satisfies` tests, which
+[refinements](../../../../docs/learn/language/types/refinements.md) documents
+today, are a separate feature and keep their name.
+
+### Compile-time evaluation
+
+A `comptime do ... end` block whose every value is known runs on the
+interpreter derived from the handlers, under a fuel limit and with no I/O
+outside declared inputs. A function parameter declared `comptime` takes a value
+known at compile time, and the function is specialized per distinct value,
+cached by the value's hash, with a cap per function reported as a diagnostic.
+Static and dynamic values are declared and type checked: a runtime value never
+flows into a `comptime` parameter.
+
+A comptime result crosses into the program as frozen heap data in the image,
+written in the snapshot's typed encoding. Sharing, cycles, NaN, records, maps
+and sets are allowed, and a value that cannot be snapshotted, such as a file
+handle, cannot cross. Target facts such as pointer size, endianness and vector
+width are passed in as known values, never read from the build machine. A
+comptime block records what it read, so it reruns only when that changes.
+
+### Run-time evaluation
+
+Compiling and evaluating Nupp source while a program runs stays. The evaluated
+code is checked against the signature the caller declares for it, and values
+cross that boundary typed. Where machine code cannot be generated at run time,
+as on consoles and Wasm, evaluated code runs on the interpreter.
+
+### Deferred decisions
+
+These are settled before the feature that needs them, with the defaults below
+unless that spec decides otherwise:
+
+| Decision | Default | Before |
+| --- | --- | --- |
+| Worker memory model | One heap per worker; owned values transfer, immutable data is shared through the frozen region; shared buffers allow atomics | Workers and the collector |
+| Data races | Only types marked sendable cross workers, a nominal marker even under structural typing | Workers |
+| Capabilities | Authority is handed in as values, with no ambient `io` or `os` | Porting the standard library |
+| Plugin ABI | Versioned typed bytecode, verified at load | Plugins |
+| SIMD types | Fixed widths such as `float32x4` and `float32x8`, a native-width type, and 128 bits as the portable floor | Vectorization |
+| GPU subset | Plain data only: no collected heap, closures or strings | WebGPU kernels |
+| Hot reload | Bodies change freely; a type change needs a migration | Hot reload |
+| Integer `/` | Defined only on floats; `//` and `%` are floor division and modulo on both | Editions phase 1 |
+| Half-open ranges | The numeric `for` keeps inclusive bounds; a half-open range form is a separate proposal | Editions phase 1 |
+
+### Rejected alternatives
+
+- **A generic `number`.** It hides width and boxing from the compiler and
+  makes every arithmetic site a type test.
+- **1-based indexing.** It disagrees with C, every native layout and every
+  foreign API Nupp binds.
+- **Nullable by default.** Every reference would carry a check the types
+  could have removed.
+- **Untyped `{}` tables.** A table that is any collection defeats layout,
+  placement and the element handlers.
+- **Struct reference semantics inherited from LuaJIT.** Assignment that
+  sometimes copies and sometimes aliases was the main surprise
+  [struct references](../../runtime/nupp-native-runtime/struct-references.md#decision)
+  worked around.
+- **Extension methods.** They make satisfaction and dispatch depend on which
+  modules are loaded, which breaks per-declaration invalidation and static
+  dispatch.
+- **Erased generics.** They lose the types the specialized handlers need.
+- **A solver for refinements.** It makes compile time unpredictable and
+  conflicts with the incremental budget.
+- **Separate stacks for coroutines.** A native stack cannot be snapshotted,
+  and Wasm has no portable way to switch one.
+- **Quoting comptime results as source literals.** It refuses sharing, cycles
+  and NaN, and ties the result set to what a literal can spell.
+- **General `pcall`.** It turns every call into a possible catch site and
+  hides broken invariants.
+
+### Sources
+
+- Patrick Cousot and Radhia Cousot. "Abstract Interpretation: A Unified
+  Lattice Model for Static Analysis of Programs by Construction or
+  Approximation of Fixpoints." POPL 1977.
+- Rastislav Bodík, Rajiv Gupta and Vivek Sarkar. "ABCD: Eliminating Array
+  Bounds Checks on Demand." PLDI 2000.
+- J. M. Lucassen and D. K. Gifford. "Polymorphic Effect Systems." POPL 1988.
+- Philip Wadler and Stephen Blott. "How to Make Ad-hoc Polymorphism Less Ad
+  Hoc." POPL 1989.
+- Manuel M. T. Chakravarty, Gabriele Keller, Simon Peyton Jones and Simon
+  Marlow. "Associated Types with Class." POPL 2005.
+- John Keiser and Daniel Lemire. "Validating UTF-8 in Less Than One
+  Instruction per Byte." Software: Practice and Experience 51(5), 2021.
