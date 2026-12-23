@@ -282,13 +282,13 @@ graph TD
   - [ ] `gates-awfy` Port Are We Fast Yet
     - `bench/awfy/` holds the fourteen benchmarks in Nupp and Rust, and the Lua and Java versions vendored from a pinned commit with the MIT license under `notices/`.
     - Every version passes `verifyResult` at the default and the smallest input size, and a run stops when two versions disagree.
-  - [ ] `gates-benchmarks-game` Write the Benchmarks Game subset
+  - [x] `gates-benchmarks-game` Write the Benchmarks Game subset
     - `bench/benchmarks-game/` holds binary-trees, fannkuch-redux, fasta, k-nucleotide, mandelbrot, n-body, reverse-complement and spectral-norm in Nupp, Java and Rust, single-threaded, without explicit SIMD or `unsafe`.
     - Each program's output matches the reference output for its input size.
-  - [ ] `gates-frame-fixture` Build the frame fixture
+  - [x] `gates-frame-fixture` Build the frame fixture
     - The Nupp and Rust versions run 36,000 frames after 600 frames of warm-up and report p50, p99, p999 and max frame time, with snapshot capture as a separate configuration.
     - Both versions reach the same world checksum after the last frame.
-  - [ ] `gates-server-fixture` Build the server fixture
+  - [x] `gates-server-fixture` Build the server fixture
     - The Nupp server on libuv and the Rust server on tokio and hyper answer the same requests with byte-identical responses.
     - A run measures the Rust server's saturation throughput, then reports p50, p99, p999 and max at 50% and 80% of it for both servers from coordinated-omission-corrected histograms.
   - [x] `gates-compile-fixtures` Add compile-time fixtures
