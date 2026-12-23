@@ -579,6 +579,19 @@ local function ask(task: any, command: any): (any, string?)
 end
 
 --- Whether `value` is a worker task this instance started.
+--- Whether any dedicated worker is still running, so a checkpoint has workers
+--- to find and stop.
+export function anyLive(): boolean
+    refresh()
+    for _, task in ipairs(live) do
+        if not final(task.state) then
+            return true
+        end
+    end
+
+    return false
+end
+
 export function isTask(value: any): boolean
     return type(value) == "table" and getmetatable(value) == Task
 end

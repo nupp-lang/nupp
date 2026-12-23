@@ -804,15 +804,18 @@ export function saveThread(value: thread): string
     -- The dedicated workers the checkpoint reaches stop for the capture, so
     -- their continuations and the channels between them describe one moment.
     -- A first pass, which checks nothing it captures, finds them.
-    -- shortcut: walks the graph twice; one walk would need the workers
-    -- stopped as the walk first meets each.
+    -- shortcut: walks the graph twice when a worker runs; one walk would need
+    -- the workers stopped as the walk first meets each. With none running
+    -- there is nothing to find.
     local active = checkpointing as Checkpointing
     local reached: {any} = {}
-    active.reached = reached
-    active.checked = true
-    pcall(saveGraph, value, nil, nil, true, nil, nil, true)
-    active.reached = nil
-    active.checked = false
+    if workers.anyLive() then
+        active.reached = reached
+        active.checked = true
+        pcall(saveGraph, value, nil, nil, true, nil, nil, true)
+        active.reached = nil
+        active.checked = false
+    end
     local saved, bytes = pcall(function(): string
         workers.pauseAll(reached)
 
