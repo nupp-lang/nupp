@@ -213,11 +213,14 @@ runs:
         bash .github/scripts/restore-queue-artifact.sh "$PIECES_ARTIFACT" \
           "$RUNNER_TEMP/nupp-pieces-handoff" compiler-key "$COMPILER_RECEIPT" pieces.tar
 
+    # A merge candidate whose tree is the PR head's starts from the PR's
+    # stage-zero compiler. Without a second stage that is the compiler the
+    # queue would build; Windows rebuilds it with its own lowering.
     - name: Recover the PR compiler for the identical merge candidate
       if: >-
         env.NUPP_CI_COMPILER_HANDOFF == 'true' && inputs.save == 'true'
         && steps.keys.outputs.mode != 'cold' && steps.corecli.outputs.cache-hit != 'true'
-        && env.NUPP_CORE_SECOND_STAGE != '0' && github.event_name == 'merge_group'
+        && github.event_name == 'merge_group'
         && inputs.windows-arm64-current == ''
       shell: bash
       continue-on-error: true
