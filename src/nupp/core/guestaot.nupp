@@ -4,6 +4,8 @@ module nupp.core.guestaot
 
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local guestlayout = require("nupp.core.guestlayout")
+local corelibrary = require("nupp.compiler.vm.corelibrary")
+local tierup = require("nupp.compiler.pe.tierup")
 local graphstage = require("nupp.compiler.pe.graphstage")
 local hash = require("nupp.compiler.hash")
 local runtimegraphs = require("nupp.compiler.pe.runtimegraphs")
@@ -14,6 +16,9 @@ export const VERSION = 4
 export const KEY_WORDS = 8
 -- A long compilation says how far it is each this many functions.
 const PROGRESS = 512
+-- The most arena bytes a native entry may spill. The handlers its code
+-- calls spill below it, within what the guest's scratch leaves them.
+const FRAME_BYTES = 16384
 
 export type Refusal = {
     owner: integer,
@@ -122,6 +127,21 @@ export function compile(source: any, requested: {integer}): ({any}, {Refusal})
     local functions = source.executable.functions
     local callK = bytecode.describe("CallK")
     local calleeAt: integer = callK.fields[1].offset
+    -- A shortcut library call is compiled as the instructions it stands
+    -- for (`tierup.unchained`), unless the body is then too tall.
+    local shortcuts = {
+        shortcuts = {
+            opcode = bytecode.describe("LibCall").id,
+            ids = {[corelibrary.id("EXACT_INTEGER_CHAIN") as integer] = true},
+            none = bytecode.describe("Nil").id
+        }
+    }
+    local unchain = true
+
+    local function shorten(code: string): string
+        return unchain and tierup.unchained(shortcuts, code) or code
+    end
+
     local options = {
         effects = runtime.effects,
         reread = true,
@@ -143,7 +163,7 @@ export function compile(source: any, requested: {integer}): ({any}, {Refusal})
                 return nil
             end
 
-            return {address = id, code = body.code, count = body.instructionCount, id = id}
+            return {address = id, code = shorten(body.code), count = body.instructionCount, id = id}
         end
     }
     local target = {
@@ -196,18 +216,27 @@ export function compile(source: any, requested: {integer}): ({any}, {Refusal})
             }
             -- Code the graph stage cannot make of a body leaves it bytecode,
             -- and says why.
+            local last = (body.instructionCount as integer) - 1
+            unchain = true
             local built, compiled = pcall(
                 graphstage.compile,
                 runtime.graphs,
-                body.code,
+                shorten(body.code),
                 0,
-                (body.instructionCount as integer) - 1,
+                last,
                 options,
                 target
             )
+            if built and (compiled.code.frameBytes as integer) > FRAME_BYTES then
+                unchain = false
+                built, compiled = pcall(graphstage.compile, runtime.graphs, body.code, 0, last, options, target)
+            end
             local linked = built
             if not built then
                 refuse(body, "compiler-error", tostring(compiled))
+            elseif (compiled.code.frameBytes as integer) > FRAME_BYTES then
+                refuse(body, "frame", tostring(compiled.code.frameBytes))
+                linked = false
             end
             for _, call in ipairs(built and compiled.code.calls or {}) do
                 if source.selected[call.name] == nil then
