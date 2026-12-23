@@ -372,6 +372,7 @@ export function save]],
     testAssert.eq(#captureDiags(covered), 0, "a covered type is captured")
 end
 
+-- base-passes: it holds the capture check to no false refusals of what needs no policy.
 function M.capturesPlainRecordsClosuresCoroutinesAndKnownLayoutsWithNoCode()
     local plain = [[
 module game.net
