@@ -144,7 +144,7 @@ end
 
 function suite.rebuildsHoldToTheOwnersBudgets(): nil
     local compile = function(seconds: number): {[string]: any}
-        return {compile = {measures = {{name = "edit-body", seconds = seconds}}}}
+        return {compile = {measures = {{name = "edit-body", value = seconds, unit = "s"}}}}
     end
     local budgets = {["edit-body"] = 0.5}
     expect(status("rebuild", compile(0.5), budgets), "passed", "at")

@@ -405,7 +405,9 @@ local function rebuild(gate: Gate, result: any, budgets: any): Verdict
         if budget == nil then
             return verdict(gate, "unavailable", "no budget for " .. tostring(entry.name), {}, {})
         end
-        measures[#measures + 1] = exact(entry.name, entry.seconds as number, budget as number)
+        measures[
+            #measures + 1
+        ] = exact(entry.name .. " (" .. tostring(entry.unit) .. ")", entry.value as number, budget as number)
     end
     if #measures == 0 then
         return verdict(gate, "unavailable", "the compile fixtures recorded no measure", {}, {})

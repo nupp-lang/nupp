@@ -68,7 +68,7 @@ sides, since every gate compares ratios.
 | `awfy`, `benchmarks-game` | `benchmarks[]` of `name` and `runs`, where `runs.IMPLEMENTATION` lists one series of iteration times per process, for `nupp` and each reference that ran |
 | `frame`, `server` | `configurations[]` of `name`, `gated` (false for a configuration reported but not gated) and `runs.nupp` and `runs.rust`, each a list of runs of `[value, count]` histogram rows |
 | `fallbacks` | `fixtures[]` of `name`, `report` and `profile`, as [Collector fallbacks](#collector-fallbacks) describes |
-| `compile` | `measures[]` of `name` and `seconds`, checked against the budget of the same name in `bench/gates/budgets.json` |
+| `compile` | `measures[]` of `name`, `value` and `unit`, checked against the budget of the same name in `bench/gates/budgets.json`: `cold-self-build`, `body-self-build`, `layout-self-build`, `first-diagnostic` and `dev-binary` in seconds and `peak-rss` in GiB |
 
 ### Toolchains
 
@@ -291,7 +291,7 @@ graph TD
   - [ ] `gates-server-fixture` Build the server fixture
     - The Nupp server on libuv and the Rust server on tokio and hyper answer the same requests with byte-identical responses.
     - A run measures the Rust server's saturation throughput, then reports p50, p99, p999 and max at 50% and 80% of it for both servers from coordinated-omission-corrected histograms.
-  - [ ] `gates-compile-fixtures` Add compile-time fixtures
+  - [x] `gates-compile-fixtures` Add compile-time fixtures
     - `bench/gates/run --gate rebuild` reports the cold self-build, body-edit and layout-edit self-builds and peak RSS from `bench/compiler-reuse`, plus time to first diagnostic and time to a runnable dev binary after a private body edit.
   - [x] `gates-fallback-reader` Read the collector fallback report
     - The `collector-fallbacks` gate counts fallbacks on hot paths from a recorded report in an in-process test, and reports unavailable when no compiler emits the report.
