@@ -535,6 +535,7 @@ local CASES: {[string]: {
         instances = {"catalog-instance-inherits"}
     },
     associateddefaults = {fixture = "catalog-associated-defaults", version = 8},
+    packedreserve = {fixture = "catalog-packed-reserve", version = 8},
     osfilesystem = {fixture = "catalog-os-filesystem", version = 8},
     -- The compiler's lexer and parser on the core.
     compilerfront = {fixture = "catalog-compiler-front", version = 8, follow = true},

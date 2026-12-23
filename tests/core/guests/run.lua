@@ -488,6 +488,7 @@ local CASES = {
     {"instancedefaults", 0x7FFF000000000003},
     -- An interface default method calling through an associated type.
     {"associateddefaults", 0x7FFF000000000003},
+    {"packedreserve", 0x7FFF000000000003},
     -- The bench harness's own entry (bench/vm/workloads.bench.nupp under
     -- debug.bench), measuring fib: its record is checked (OUTPUT); the
     -- entry exports nothing.
