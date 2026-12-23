@@ -268,7 +268,7 @@ graph TD
 
 ## Tasks
 
-- [ ] `gates-harness` Build the gate harness (**PHASE**)
+- [x] `gates-harness` Build the gate harness (**PHASE**)
   - [x] `gates-toolchains` Pin the comparison toolchains
     - `bench/gates/toolchain.pins` pins HotSpot, GraalVM, Rust and the load generator with a SHA-256 per host for the M5 Pro, x86-64 Linux and arm64 Linux, and `bench/gates/toolchain java`, `graalvm`, `rust` and `loadgen` print each prefix after verifying its digest.
   - [x] `gates-statistics` Implement the throughput and latency statistics
@@ -278,8 +278,8 @@ graph TD
     - `bench/gates/run --gate NAME OUT` writes `report.json` and `report.md` with each fixture's numbers, ratio, interval and verdict, and `--schema` prints the JSON Schema of `report.json`.
     - A gate missing a fixture result reports unavailable, and an in-process test holds each gate in [Gate harness](#gate-harness) to its bar on recorded inputs at, just under and just over it.
     - The run refuses to start on a loaded machine, as [Machine control](#machine-control) says.
-- [ ] `gates-fixtures` Build the fixtures (**PHASE**) (**PARALLEL**)
-  - [ ] `gates-awfy` Port Are We Fast Yet
+- [x] `gates-fixtures` Build the fixtures (**PHASE**) (**PARALLEL**)
+  - [x] `gates-awfy` Port Are We Fast Yet
     - `bench/awfy/` holds the fourteen benchmarks in Nupp and Rust, and the Lua and Java versions vendored from a pinned commit with the MIT license under `notices/`.
     - Every version passes `verifyResult` at the default and the smallest input size, and a run stops when two versions disagree.
   - [x] `gates-benchmarks-game` Write the Benchmarks Game subset
