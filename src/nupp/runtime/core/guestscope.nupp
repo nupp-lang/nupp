@@ -905,7 +905,7 @@ end
 
 -- The Scratch a snapshot keeps between calls (snapshotscratch), mapped on
 -- first use.
-export function snapshotScratch(ctx: voidptr): voidptr
+export function snapshotScratch(ctx: voidptr): uint64
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
 
     return snapshotscratch.at(native.offset(services, native.fieldOffset<Services>("snapshots")))

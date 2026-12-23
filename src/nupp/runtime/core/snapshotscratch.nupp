@@ -123,19 +123,16 @@ local function unmap(base: uint64, bytes: uint64): nil
     end
 end
 
--- The Scratch whose address `slot` holds, mapped on first use.
-export function at(slot: voidptr): voidptr
+-- The address of the Scratch whose address `slot` holds, mapped on first
+-- use.
+export function at(slot: voidptr): uint64
     local address = native.load64(slot, 0)
     if address == 0ULL then
         address = mapped(native.sizeOf<Scratch>() + IDENTITY_HEX)
         native.store64(slot, 0, address)
     end
 
-    return native.pointer(address)
-end
-
-export function encoder(scratch: voidptr): voidptr
-    return native.offset(scratch, native.fieldOffset<Scratch>("encoder"))
+    return address
 end
 
 export function identity(scratch: voidptr): voidptr
@@ -336,7 +333,7 @@ export function release(slot: voidptr): nil
     if address == 0ULL then
         return
     end
-    local e = encoder(native.pointer(address))
+    local e = native.offset(native.pointer(address), native.fieldOffset<Scratch>("encoder"))
     releaseRun(native.offset(e, native.fieldOffset<Encoder>("objects")))
     releaseRun(native.offset(e, native.fieldOffset<Encoder>("marks")))
     releaseRun(native.offset(e, native.fieldOffset<Encoder>("slots")))

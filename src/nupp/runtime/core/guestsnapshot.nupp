@@ -115,9 +115,10 @@ end
 
 -- The hex digits of the code identity, kept in the instance's scratch: they
 -- are hashed again only once the catalog admits a chunk or publishes a route.
-export function identityDigits(ctx: voidptr): voidptr
+-- Answers their address.
+export function identityDigits(ctx: voidptr): uint64
     local c = native.loadPointer(ctx, context.CATALOG)
-    local kept = scope.snapshotScratch(ctx)
+    local kept = native.pointer(scope.snapshotScratch(ctx))
     local known = scratch.identity(kept)
     local digits = scratch.identityHex(kept)
     if not sameState(c, known) then
@@ -129,11 +130,11 @@ export function identityDigits(ctx: voidptr): voidptr
         remember(c, known)
     end
 
-    return digits
+    return native.address(digits)
 end
 
 export function codeIdentity(ctx: voidptr): uint64
-    local made = scope.makeString(ctx, native.address(identityDigits(ctx)), scratch.IDENTITY_HEX)
+    local made = scope.makeString(ctx, identityDigits(ctx), scratch.IDENTITY_HEX)
     if made == 0ULL then
         error("snapshot: cannot copy the code identity")
     end

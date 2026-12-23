@@ -149,8 +149,9 @@ const NONE: uint64 = 0xffffffffffffffffULL
 const EXPONENT_BITS: uint64 = 0x7ff0000000000000ULL
 const MANTISSA_BITS: uint64 = 0x000fffffffffffffULL
 
-local function encoderOf(ctx: voidptr): voidptr
-    return scratch.encoder(scope.snapshotScratch(ctx))
+-- The address of the instance's encoder.
+local function encoderOf(ctx: voidptr): uint64
+    return scope.snapshotScratch(ctx) + native.word(native.fieldOffset<scratch.Scratch>("encoder"))
 end
 
 local function run(e: voidptr, field: int64): voidptr
@@ -276,12 +277,12 @@ end
 
 -- ---- writing ----------------------------------------------------------------
 
--- Room for `count` more bytes; answers where they go.
-local function room(e: voidptr, count: uint64): voidptr
+-- Room for `count` more bytes; answers the address they go at.
+local function room(e: voidptr, count: uint64): uint64
     local body = bodyOf(e)
     local base = scratch.reserveBytes(body, count)
 
-    return native.pointer(base + scratch.runLength(body))
+    return base + scratch.runLength(body)
 end
 
 local function wrote(e: voidptr, count: uint64): nil
@@ -290,12 +291,12 @@ local function wrote(e: voidptr, count: uint64): nil
 end
 
 local function putByte(e: voidptr, byte: uint64): nil
-    native.store8(room(e, 1ULL), 0, byte)
+    native.store8(native.pointer(room(e, 1ULL)), 0, byte)
     wrote(e, 1ULL)
 end
 
 local function putWord(e: voidptr, word: uint64): nil
-    native.store32(room(e, 4ULL), 0, native.index(word & 0xffffffffULL))
+    native.store32(native.pointer(room(e, 4ULL)), 0, native.index(word & 0xffffffffULL))
     wrote(e, 4ULL)
 end
 
@@ -312,8 +313,7 @@ local function patch(e: voidptr, at: uint64, word: uint64): nil
 end
 
 local function putBytes(e: voidptr, source: uint64, count: uint64): nil
-    local target = room(e, count)
-    scratch.copy(native.address(target), source, count)
+    scratch.copy(room(e, count), source, count)
     wrote(e, count)
 end
 
@@ -326,7 +326,7 @@ end
 -- A reference to `value`, numbering an object met for the first time;
 -- answers its number, or NONE for an immediate.
 local function putRef(e: voidptr, value: uint64): uint64
-    local at = room(e, REF_BYTES)
+    local at = native.pointer(room(e, REF_BYTES))
     if immediate(value) then
         native.store8(at, 0, REF_BITS)
         native.store64(at, 1, immediateBits(value))
@@ -371,7 +371,7 @@ end
 local function writeInteger(e: voidptr, value: uint64): nil
     putByte(e, KIND_INTEGER)
     putByte(e, 0ULL)
-    local at = room(e, 8ULL)
+    local at = native.pointer(room(e, 8ULL))
     native.store64(
         at,
         0,
@@ -802,7 +802,7 @@ local function begin(ctx: voidptr, root: uint64, config: uint64): uint64
     if guestvalues.objkind(config) ~= heap.KIND_TABLE then
         error("snapshot: an encoding takes a configuration table")
     end
-    local e = encoderOf(ctx)
+    local e = native.pointer(encoderOf(ctx))
     if native.load64(e, native.fieldOffset<scratch.Encoder>("active")) ~= 0ULL then
         error("snapshot: a checkpoint encoding is already running")
     end
@@ -936,7 +936,7 @@ local function writeAnswer(ctx: voidptr, e: voidptr, answer: uint64): uint64
 end
 
 local function resume(ctx: voidptr, answer: uint64): uint64
-    local e = encoderOf(ctx)
+    local e = native.pointer(encoderOf(ctx))
     if native.load64(e, native.fieldOffset<scratch.Encoder>("active")) == 0ULL
         or guestvalues.objkind(answer) ~= heap.KIND_TABLE
     then
@@ -971,7 +971,7 @@ end
 -- The frame around the written objects, behind the code digest, the guest's
 -- record schema section `schemas` and the root.
 local function finish(ctx: voidptr, schemas: uint64): uint64
-    local e = encoderOf(ctx)
+    local e = native.pointer(encoderOf(ctx))
     local section = strings.header(schemas)
     if native.load64(e, native.fieldOffset<scratch.Encoder>("active")) == 0ULL or section == 0ULL then
         error("snapshot: no checkpoint encoding to finish")
@@ -1009,7 +1009,7 @@ local function finish(ctx: voidptr, schemas: uint64): uint64
     native.store64(frame, FRAME_LENGTH_AT, payload)
     local at = native.pointer(base + start + FRAME_HEADER)
     if native.load64(e, native.fieldOffset<scratch.Encoder>("executable")) == 1ULL then
-        local digits = guestsnapshot.identityDigits(ctx)
+        local digits = native.pointer(guestsnapshot.identityDigits(ctx))
         native.store8(at, 0, 1ULL)
         local index: uint64 = 0ULL
         while index < DIGEST_BYTES do
@@ -1049,7 +1049,7 @@ local function finish(ctx: voidptr, schemas: uint64): uint64
 end
 
 local function release(ctx: voidptr): uint64
-    local e = encoderOf(ctx)
+    local e = native.pointer(encoderOf(ctx))
     if native.load64(e, native.fieldOffset<scratch.Encoder>("active")) == 0ULL then
         return values.NIL
     end
