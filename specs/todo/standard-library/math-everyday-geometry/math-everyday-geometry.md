@@ -416,7 +416,7 @@ report the measurements.
       - Compiled and interpreted runs of each batch form agree bit for bit on the `geometry-batch-edge-cases` inputs, and a benchmark reports each batch form against the scalar operation applied to each element.
   - [x] `geometry-scalar-routes` Exercise the supported scalar library on the current native routes
     - The scalar library tests pass on the native routes.
-  - [ ] `geometry-gpu-prototype` Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts
+  - [x] `geometry-gpu-prototype` Prototype a small already-admissible GPU transform/dot subset with validated buffer layouts
     - Depends on spec: `gpu-kernels`
     - A GPU transform/dot subset with validated buffer layouts matches the CPU results under its numeric contract, or the subset is refused with a precise unsupported capability.
     - Kernels are emitted by `gpu-map-kernels` in [gpu-kernels](../../../done/compiler/gpu-kernels.md#tasks). The refusal is for a capability the rebuilt emitters lack, not for their absence.

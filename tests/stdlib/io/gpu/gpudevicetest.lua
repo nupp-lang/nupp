@@ -88,6 +88,10 @@ function M.generatedMapsCarryScalarAndVectorElements()
     require("stdlib.io.gpu.gpumapcases").elements(open, check, upload, readdownload, dispatch)
 end
 
+function M.generatedGeometryProjectionAgreesWithCpu()
+    require("stdlib.io.gpu.gpumapcases").geometryProjection(open, check, upload, readdownload, dispatch)
+end
+
 function M.generatedSpecsCompileBindAndDispatchThroughPublicContext()
     require("stdlib.io.gpu.gpumapcases").publicContext(open, check)
 end
