@@ -749,7 +749,7 @@ export function compose(
     -- new block: through the call `options.callee` expects into its code,
     -- back into the caller's code where `c` is a callee returning, and
     -- otherwise to the interpreter.
-    local function leave(c: any, i: integer, term: any, args: {integer}): integer
+    local function follow(c: any, i: integer, term: any, args: {integer}): integer
         local out = graph.block(g)
         out.term = term
         local fallback = out.id
@@ -829,6 +829,37 @@ export function compose(
         end
 
         return fallback
+    end
+
+    -- Where each instruction's dispatches of unknown target meet.
+    local sites: {[integer]: integer} = {}
+
+    -- The block a dispatch of `args` out of context `c` at instruction `i`
+    -- continues from. An instruction's handler may dispatch in several
+    -- places; they meet in one block, which takes what each dispatches as
+    -- its parameters, so the code a call continues into is made once for
+    -- the call and not once for each place.
+    local function leave(c: any, i: integer, term: any, args: {integer}): integer
+        local key: integer = (c.id as integer) * 0x100000000 + i
+        if sites[key] == nil then
+            local join = graph.block(g)
+            local params: {integer} = {}
+            for p = 1, PARAMS do
+                params[p] = graph.nativeValue(g, g.exactTypes[args[p]] as string)
+                join.params[p] = params[p]
+            end
+            local met: any = {}
+            for k, v in pairs(term) do
+                met[k] = v
+            end
+            met.args = params
+            join.term = {kind = "jump", edges = {{target = follow(c, i, met, params), args = {}}}, pos = 0}
+            sites[key] = join.id
+        end
+        local from = graph.block(g)
+        from.term = {kind = "jump", edges = {{target = sites[key] as integer, args = args}}, pos = 0}
+
+        return from.id
     end
 
     if exitAt == origin then

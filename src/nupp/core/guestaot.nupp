@@ -87,7 +87,8 @@ local OPCODES: {
     "SetCell",
     "NewClosure",
     "CallK",
-    "RetN"
+    "RetN",
+    "LibCall"
 }
 
 --- Emits a sorted set of native entries for the requested catalog owners.

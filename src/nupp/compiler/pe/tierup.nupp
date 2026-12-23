@@ -53,9 +53,14 @@ handed no kit does not tier up. It holds:
   instruction's address below its entry's number; `pc` and `info`, an
   entry's key and function info; `code`, `count` and `id`, a function
   info's bytecode, instruction count and id; and `depth`, how many calls
-  deep the code continues, 2 when absent. The pages of a loop's code end
+  deep the code continues, 2 when absent; and `opcodes`, where given, the
+  opcodes that call a function, by number. The pages of a loop's code end
   with the ids of the functions it continued into, then their count, a
   word each, for a reload to find the loops it breaks (tiering.invalidate).
+- `again`, where given, the answer that has a header ask again
+  (tiering.AGAIN): a loop left with no loop while the call cache held
+  nothing for a call of its function is answered so, twice at most, since
+  the cache is the interpreter's and another call may have taken the entry.
 ]]
 module nupp.compiler.pe.tierup
 
@@ -69,6 +74,12 @@ local storage = require("nupp.runtime.storage")
 -- addresses as the words they are.
 cdef function nupp_core_code(operation: uint64, code: uint64, bytes: uint64): uint64
 cdef function memcpy(borrows target: voidptr, borrows source: voidptr, count: uint64): voidptr
+
+-- Why a span whose code leaves on every turn is refused.
+const NO_LOOP = "no loop is left in the code"
+
+-- How often a header is answered to ask again.
+const RETRIES = 2
 
 -- nupp_core_code's operations (`enum codeoperation` in main.c).
 const MAP = 0
@@ -194,20 +205,24 @@ local function compileSpan(
         eagerCallSaves = true
     })
     if compiled == nil then
-        return nil, "no loop is left in the code"
+        return nil, NO_LOOP
     end
     local emitted = compiled.code
-    local deepest = 0
+    local deepest, tallest = 0, "no call"
     for _, call in ipairs(emitted.calls) do
         local name = call.name as string
         if kit.symbols[name] == nil or kit.heights[name] == nil then
             return nil, "a call of " .. name .. ", which the kit does not place"
         end
-        deepest = math.max(deepest, kit.heights[name] as integer)
+        if (kit.heights[name] as integer) > deepest then
+            deepest, tallest = kit.heights[name] as integer, name
+        end
     end
     local need = (emitted.frameBytes as integer) + deepest
     if need > (kit.extent as integer) then
-        return nil, ("a frame of %d bytes, past the handlers' %d"):format(need, kit.extent as integer)
+        return nil, (
+            "a frame of %d bytes, %d of them under %s, past the handlers' %d"
+        ):format(need, deepest, tallest, kit.extent as integer)
     end
 
     return compiled, nil
@@ -252,6 +267,7 @@ export function compile(kit: any, code: string, count: integer, header: integer,
 end
 
 --- A compiler for the requests of the program it is in, with `kit`.
+--- `retried` counts the requests answered to ask again (`kit.again`),
 --- `compiled` counts the loops it has answered with code, `compiles` holds
 --- what `compile` made for each, oldest first, and `refusals` why each
 --- other request was refused.
@@ -265,6 +281,9 @@ export function open(kit: any): any
         compiled = 0,
         compiles = {},
         refusals = {},
+        -- How often each record was answered to ask again, and in all.
+        tries = {},
+        retried = 0,
         pending = nil,
         held = {},
         staged = {},
@@ -367,13 +386,21 @@ local function snapshot(kit: any, record: integer): (any, string?)
         local scope = load(context + (kit.calls.scope as integer))
         calls = {address = code, calls = callees(kit, scope, code, count, kit.calls.depth or 2)}
     end
+    local text = bytes(code, count * INSTRUCTION_BYTES)
+    -- The calls of the function the cache holds nothing for.
+    local missed = 0
+    local calling = kit.calls ~= nil and kit.calls.opcodes or nil
+    if calling ~= nil then
+        for i = 0, count - 1 do
+            if calling[string.byte(text, i * INSTRUCTION_BYTES + 1)]
+                and (calls.calls == nil or calls.calls[i] == nil)
+            then
+                missed = missed + 1
+            end
+        end
+    end
 
-    return {
-        code = bytes(code, count * INSTRUCTION_BYTES),
-        count = count,
-        header = (pc - code) // INSTRUCTION_BYTES,
-        calls = calls
-    }, nil
+    return {code = text, count = count, header = (pc - code) // INSTRUCTION_BYTES, calls = calls, missed = missed}, nil
 end
 
 -- Ends the `size` bytes of pages at `at` with the ids of the functions
@@ -427,6 +454,21 @@ local function refuseRecord(state: any, record: integer, reason: string): nil
     nupp_core_code(STORE64, record + (state.kit.record.answer as integer), state.kit.refused)
 end
 
+-- Answers a request the compiler made no code for: the header asks again
+-- where the loop was left with no loop while the cache held nothing for
+-- `missed` of its function's calls, and is refused otherwise.
+local function unmade(state: any, record: integer, reason: string, missed: integer): nil
+    local kit = state.kit
+    local tries: integer = state.tries[record] or 0
+    if kit.again ~= nil and missed > 0 and reason == NO_LOOP and tries < RETRIES then
+        state.tries[record] = tries + 1
+        state.retried = state.retried + 1
+        nupp_core_code(STORE64, record + (kit.record.answer as integer), kit.again)
+        return
+    end
+    refuseRecord(state, record, reason)
+end
+
 local function publish(state: any, record: integer, made: any): nil
     local kit = state.kit
     local ok, at, size = pcall(place, kit, made.code, record, made.assumed)
@@ -456,7 +498,7 @@ local function synchronous(state: any, record: integer): nil
     end
     local made, why = compile(state.kit, request.code, request.count, request.header, request.calls)
     if made == nil then
-        refuseRecord(state, record, why as string)
+        unmade(state, record, why as string, request.missed as integer)
         return
     end
     publish(state, record, made)
@@ -504,15 +546,19 @@ local function resumeCollection(paused: boolean): nil
     end
 end
 
-local function submit(kit: any, record: integer, borrows output: coroutine.Sender<string>): (boolean, string?)
+-- Offers the request of `record`. Answers whether it was sent, and why not
+-- or how many of its function's calls the cache held nothing for.
+local function submit(kit: any, record: integer, borrows output: coroutine.Sender<string>): (boolean, any)
     local request, reason = snapshot(kit, record)
     if request == nil then
         return false, reason
     end
     local status = output:trysend(background.tierRequest(request.header, request.code, request.calls))
-    local sent = status == "sent"
+    if status ~= "sent" then
+        return false, "the background compiler cannot take the request"
+    end
 
-    return sent, not sent and "the background compiler cannot take the request" or nil
+    return true, request.missed
 end
 
 local function offerOne(state: any, record: integer, borrows output: coroutine.Sender<string>): nil
@@ -525,6 +571,7 @@ local function offerOne(state: any, record: integer, borrows output: coroutine.S
     resumeCollection(paused)
     if ok and sent then
         state.pending = record
+        state.missed = reason as integer
     else
         refuseRecord(state, record, tostring(ok and reason or sent))
     end
@@ -564,7 +611,7 @@ local function receiveOne(state: any, record: integer, borrows input: coroutine.
     else
         local response = background.decode(text)
         if response.made == nil then
-            refuseRecord(state, record, response.reason)
+            unmade(state, record, response.reason, state.missed or 0)
         else
             publish(state, record, response.made)
         end
