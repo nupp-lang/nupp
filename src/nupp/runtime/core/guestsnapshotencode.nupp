@@ -148,6 +148,8 @@ const ASK: uint64 = 1ULL
 const REFUSED: uint64 = 2ULL
 
 const NONE: uint64 = 0xffffffffffffffffULL
+-- The bytes at each end of a long string its dedupe key reads.
+const SAMPLE: uint64 = 64ULL
 const EXPONENT_BITS: uint64 = 0x7ff0000000000000ULL
 const MANTISSA_BITS: uint64 = 0x000fffffffffffffULL
 
@@ -232,9 +234,23 @@ end
 
 -- The number of a string the intern table does not hold: strings compare by
 -- their bytes, so equal ones share a number.
+-- A key for string `s` that reads at most its first and last SAMPLE bytes:
+-- equal strings share it, and their bytes decide the rest.
+local function textKey(s: uint64): uint64
+    local count = strings.length(s)
+    local bytes = native.pointer(strings.bytes(s))
+    if count <= SAMPLE * 2ULL then
+        return objecthash.stringHash(bytes, count, 0ULL) | 1ULL
+    end
+    local head = objecthash.stringHash(bytes, SAMPLE, count)
+    local tail = objecthash.stringHash(native.offset(bytes, native.index(count - SAMPLE)), SAMPLE, head)
+
+    return tail | 1ULL
+end
+
 local function textNumber(e: voidptr, value: uint64): uint64
     local s = value & values.PAYLOAD
-    local key = objecthash.stringHash(native.pointer(strings.bytes(s)), strings.length(s), 0ULL) | 1ULL
+    local key = textKey(s)
     local map = run(e, native.fieldOffset<scratch.Encoder>("texts"))
     local slot = scratch.first(map, key)
     while true do
