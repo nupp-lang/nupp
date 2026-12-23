@@ -149,11 +149,11 @@ $paths
 EOF
 }
 
-# Installs RUNTIME and COMPILER as a generation and selects it, with the
+# Installs RUNTIME and COMPILER as a generation, with the
 # libraries the compiler loads relative to itself (`lib` beside it). SOURCE and
 # BUILDER say what it was built from; a pair installed by hand says neither.
 install_pair() (
-    runtime=$1 compiler=$2 source=${3:-} builder=${4:-} lowering=${5:-}
+    runtime=$1 compiler=$2 source=${3:-} builder=${4:-} lowering=${5:-} mode=${6:-select}
     libraries=$(dirname "$compiler")/lib
     runtime_dir=$(dirname "$runtime")
     # A Windows bridge is an .exe whose DLLs sit beside it; it is installed
@@ -207,8 +207,10 @@ install_pair() (
             || die "$runtime could not load from its installed location"
         printf '%s\n' "$FORMAT" > "$destination/format" || return 1
     fi
-    printf '%s\n' "$key" > "$CLI/current.$$" \
-        && mv -f "$CLI/current.$$" "$CLI/current" || return 1
+    if [ "$mode" = select ]; then
+        printf '%s\n' "$key" > "$CLI/current.$$" \
+            && mv -f "$CLI/current.$$" "$CLI/current" || return 1
+    fi
     printf '%s\n' "$destination"
 )
 
@@ -355,6 +357,8 @@ prune() {
         read -r ignored_pin kept_builder < "$CLI/builder" || kept_builder=
     fi
     for directory in "$CLI"/* "$CLI"/chunks/*; do
+        # A repair keeps its producer before the caller records the new pin.
+        [ "$directory" != "${repair_builder:-}" ] || continue
         name=$(basename "$directory")
         case "$name" in *[!0-9a-f]*) continue ;; esac
         [ "${#name}" -eq 64 ] && [ "$name" != "$1" ] && [ "$name" != "$2" ] && [ "$name" != "$kept_builder" ] || continue
@@ -388,13 +392,11 @@ build_with() {
     runtime=$1 compiler=$2
     mkdir -p "$CLI"
     output="$CLI/.build.$$"
-    private="$CLI/.contract-builder.$$"
-    rm -rf "$output" "$private"
+    rm -rf "$output"
     : > "$CLI/.started.$$"
     source=$(source_fingerprint)
     lowering=$(lowering_fingerprint)
     builder="core $(cat "$runtime" "$compiler" | digest_stdin)"
-    first_builder=$builder
     repaired_contract=no
     repair_builder=
     status=0
@@ -404,11 +406,16 @@ build_with() {
     if [ "$status" -eq 0 ] && [ -f "$output/.catalog-facts-incompatible" ] && [ "${3:-}" != external ]; then
         note "the compiler and its runtime disagree; rebuilding with the new compiler"
         cat "$output/.catalog-facts-incompatible" >> "$CLI/build.log"
-        mv "$output" "$private" || status=$?
+        # The piece store keys a producer by its installed generation.
+        # Use that path for the repair and the next edit. Never select
+        # the incompatible generation, even while the repair runs.
+        repair_builder=$(install_pair "$output/runtime" "$output/compiler.bundle" \
+            "$source" "$builder" "$lowering" unselected 2>> "$CLI/build.log") || status=$?
         if [ "$status" -eq 0 ]; then
-            runtime="$private/runtime"
+            rm -rf "$output"
+            runtime="$repair_builder/runtime"
             [ ! -f "$runtime.exe" ] || runtime="$runtime.exe"
-            compiler="$private/compiler.bundle"
+            compiler="$repair_builder/compiler.bundle"
             builder="core $(cat "$runtime" "$compiler" | digest_stdin)"
             build_core_stage "$runtime" "$compiler" "$output" >> "$CLI/build.log" 2>&1 || status=$?
         fi
@@ -425,7 +432,7 @@ build_with() {
     report_stage
     if [ "$status" -ne 0 ]; then
         mv -f "$CLI/.started.$$" "$CLI/failed"
-        rm -rf "$output" "$private"
+        rm -rf "$output"
         return 1
     fi
     # A cold build whose compiler workers fail still succeeds, on the serial
@@ -443,24 +450,14 @@ build_with() {
     if [ "$source" != "$(source_fingerprint)" ]; then
         note "sources changed during the build; discarding this generation" >> "$CLI/build.log"
         mv -f "$CLI/.started.$$" "$CLI/failed"
-        rm -rf "$output" "$private"
+        rm -rf "$output"
         return 1
     fi
     if ! install_built "$output" "$source" "$builder" "$lowering" >> "$CLI/build.log" 2>&1; then
         mv -f "$CLI/.started.$$" "$CLI/failed"
-        rm -rf "$output" "$private"
+        rm -rf "$output"
         return 1
     fi
-    # The repair's pieces are the private compiler's: it is the one builder
-    # whose next build reuses them, where the repaired generation made none.
-    # Keep it, unselected, for the caller to remember as the builder.
-    if [ "$repaired_contract" = yes ]; then
-        repaired=$(cat "$CLI/current")
-        repair_builder=$(install_pair "$private/runtime" "$private/compiler.bundle" \
-            "$source" "$first_builder" "$lowering" 2>> "$CLI/build.log") || repair_builder=
-        printf '%s\n' "$repaired" > "$CLI/current.$$" && mv -f "$CLI/current.$$" "$CLI/current"
-    fi
-    rm -rf "$private"
     mv -f "$CLI/.started.$$" "$CLI/stamp"
     rm -f "$CLI/failed"
     rm -rf "$output"
