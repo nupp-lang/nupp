@@ -1,0 +1,59 @@
+module nupp.core.everyfunction
+
+-- A program whose every function gets a native entry (petieruptest.lua):
+-- returns, captured cells, closures, tables and calls between them. The
+-- answer folds each result, so the compiled run must repeat the
+-- interpreter's.
+local function sum(n: integer): integer
+    local s: integer = 0
+    local i: integer = 1
+    while i <= n do
+        s = s + i
+        i = i + 1
+    end
+
+    return s
+end
+
+local function counter(step: integer): function(): integer
+    local held: integer = 0
+
+    return function(): integer
+        held = held + step
+        return held
+    end
+end
+
+local function squares(n: integer): {integer}
+    local out: {integer} = {}
+    for i = 1, n do
+        out[i] = i * i
+    end
+
+    return out
+end
+
+local function total(values: {integer}): integer
+    local s: integer = 0
+    for i = 1, #values do
+        s = s + values[i]
+    end
+
+    return s
+end
+
+local function pick(n: integer): integer
+    if n % 2 == 0 then
+        return sum(n)
+    end
+
+    return total(squares(n))
+end
+
+local next = counter(3)
+local answer: integer = 0
+for i = 1, 40 do
+    answer = answer + pick(i) % 1009 + next()
+end
+
+export = answer
