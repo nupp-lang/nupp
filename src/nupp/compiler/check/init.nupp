@@ -38,6 +38,7 @@ local unused = require("nupp.compiler.check.unused")
 local discard = require("nupp.compiler.check.discard")
 local privateexport = require("nupp.compiler.check.privateexport")
 local inlinepath = require("nupp.compiler.check.inlinepath")
+local editions = require("nupp.compiler.check.editions")
 local nativeonly = require("nupp.compiler.check.nativeonly")
 local nosuspendMod = require("nupp.compiler.check.nosuspend")
 local aotMod = require("nupp.compiler.check.aot")
@@ -1086,6 +1087,7 @@ function checkMod.check(
         env = env,
         opts = opts,
         edition = result.edition,
+        retiredNumbers = {},
         reducerMemo = {},
         comptimeDepth = 0,
         comptimeFunctionDepth = 0,
@@ -3676,6 +3678,7 @@ function checkMod.check(
         ] = name .. "=" .. tostring(c.moduleExports.comptimeFunctions[name].identity)
     end
     c.moduleExports.comptimeFunctionFingerprint = table.concat(comptimeIdentities, "\0")
+    editions.report(c)
     -- By position, and at one position in the order they were reported: a sort
     -- that is not stable answered differently on LuaJIT and the VM.
     local reported: {[any]: integer} = {}

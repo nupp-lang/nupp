@@ -245,6 +245,10 @@ export function install(c: state.Checker): state.StatHandlers
             local initializer = initializers[index]
             if initializer ~= nil then
                 (initializer as any).expectedResult = annotation
+                if c.edition == 2 then
+                    -- What an edition 2 `number` annotation is replaced by.
+                    (typeNode as any).numberInitializer = initializer
+                end
             end
             if initializer and initializer.kind == "comptimeExpr" then
                 initializer.materializationExpected = annotation

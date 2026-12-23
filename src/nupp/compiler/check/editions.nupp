@@ -1,0 +1,33 @@
+--[[
+What an edition 2 file is told once it has been typed.
+
+Edition 2's refusals are decided while the file is checked but reported after
+it, because each fix names a type only the rest of the file settles, such as
+the type an initializer has.
+]]
+module nupp.compiler.check.editions
+
+local state = require("nupp.compiler.check.state")
+local editiontypes = require("nupp.compiler.check.editiontypes")
+
+--- Each `number` annotation, with the type its binding's initializer implies.
+local function reportNumbers(c: state.Checker): nil
+    for _, annotation in ipairs(c.retiredNumbers) do
+        local initializer: any = annotation.numberInitializer
+        local implied = editiontypes.impliedName(initializer and initializer.inferredType or nil)
+        local edit = c.edits.replaceToken(annotation.base, implied)
+        c.diag(
+            "NUPP2152",
+            annotation.base,
+            "edition 2 has no number; name an integer or a float type",
+            {c.edits.fix(("write `%s`"):format(implied), edit)},
+            {help = ("`%s` is what initializes this binding; a float that holds integers is `f64`"):format(implied)}
+        )
+    end
+end
+
+--- Report what the file's edition refuses. An edition 1 file records nothing,
+--- so this reports nothing for it.
+export function report(c: state.Checker): nil
+    reportNumbers(c)
+end

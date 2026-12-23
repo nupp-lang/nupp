@@ -1,0 +1,78 @@
+--[[
+The builtin type names edition 2 spells differently.
+
+Edition 2 has no `number`: a value is an integer or a float of a stated width,
+and the checker offers the one a binding's initializer implies. The sized types
+take short names, `i8` to `i64`, `u8` to `u64`, `f32` and `f64`, and the long
+names edition 1 writes, `integer` and `float` among them, report a fix that
+writes the short one. Edition 1 keeps
+every name it had, and the short names mean nothing in it.
+]]
+module nupp.compiler.check.editiontypes
+
+local T = require("nupp.compiler.types")
+local relations = require("nupp.compiler.types.relations")
+
+--- The edition the short names belong to.
+local SHORT_EDITION: integer = 2
+
+--- Edition 1's long name for each sized type, by its edition 2 name.
+local LONG: {
+    [string]: string
+} = {
+    i8 = "int8",
+    i16 = "int16",
+    i32 = "int32",
+    i64 = "int64",
+    u8 = "uint8",
+    u16 = "uint16",
+    u32 = "uint32",
+    u64 = "uint64",
+    f32 = "float32",
+    f64 = "float64",
+}
+
+--- Edition 2's short name for each long one.
+local SHORT: {[string]: string} = {}
+
+for short, long in pairs(LONG) do
+    SHORT[long] = short
+end
+-- Edition 1's unsized names for the two widths it defaults to.
+SHORT.integer = "i64"
+SHORT.float = "f64"
+
+--- The integer and float types an edition 2 `number` is replaced by.
+local INTEGER_NAME: string = "i64"
+
+local FLOAT_NAME: string = "f64"
+
+--- The edition 2 name of a long sized type name, or nil.
+export function shortName(name: string): string?
+    return SHORT[name]
+end
+
+--- The builtin a name means in `edition`, before any declared type is looked up:
+--- the sized type a short name stands for in edition 2, or the ordinary builtin.
+export function builtin(edition: integer, name: string): T.Type?
+    local long = edition == SHORT_EDITION and LONG[name] or nil
+    if long then
+        return T.builtins[long]
+    end
+
+    return T.builtins[name]
+end
+
+--- The sized type an edition 2 binding annotated `number` should name, from the
+--- type of what initializes it: `i64` for an integer, and `f64` otherwise, since
+--- a `number` with no integer evidence may hold a fraction.
+export function impliedName(initialized: T.Type?): string
+    if initialized ~= nil then
+        local base = initialized.tag == "literal" and initialized.base or initialized
+        if base ~= nil and base ~= T.number and relations.isA(base, T.integer) then
+            return INTEGER_NAME
+        end
+    end
+
+    return FLOAT_NAME
+end

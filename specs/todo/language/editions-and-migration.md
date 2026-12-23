@@ -258,7 +258,7 @@ graph TD
   - [ ] `edition-metatables-landed` Wait for retire-metatables on main (**MANUAL**)
     - `specs/todo/language/retire-metatables.md` or its `done` copy exists
       on `main`, and its first phase has landed.
-  - [ ] `edition-manifest-key` Declare a package's edition (R1)
+  - [x] `edition-manifest-key` Declare a package's edition (R1)
     - Door: one-way: `edition` becomes a manifest key that packages outside this repository write.
     - `nupp.tools.build.manifest` accepts `edition = 1` and `edition = 2`,
       refuses any other value with the key's path, and treats a missing key
@@ -284,7 +284,7 @@ graph TD
     - Numeric literals are untyped constants with `i64` and `f64` defaults,
       exact over the full `i64` and `u64` range, and an out-of-range
       constant is an error at the literal.
-  - [ ] `edition-no-number` Refuse `number` in edition 2 (R2)
+  - [x] `edition-no-number` Refuse `number` in edition 2 (R2)
     - `number` in an edition 2 module reports a diagnostic whose fix names
       the integer or float type the binding's uses imply.
     - An edition 2 module spells sized types `i8` to `i64`, `u8` to `u64`,

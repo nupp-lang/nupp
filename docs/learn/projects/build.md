@@ -87,6 +87,13 @@ chooses its own. A dependency, a declaration package and the standard library
 are each checked by their own edition, so a package moves to edition 2 without
 waiting for the code it calls.
 
+Edition 2 has no `number`. A binding is an integer or a float of a named width,
+and the checker refuses `number` with a fix that writes the type its
+initializer implies: `i64` for an integer and `f64` otherwise (`NUPP2152`). The
+sized types take short names, `i8` to `i64`, `u8` to `u64`, `f32` and `f64`,
+and the edition 1 names such as `int32`, `float64`, `integer` and `float` are
+refused with a fix that writes the short one (`NUPP2153`).
+
 ## Targets and outputs
 
 A target names its kind, where execution starts, and the inputs it needs:

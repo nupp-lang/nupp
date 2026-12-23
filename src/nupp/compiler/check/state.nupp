@@ -383,6 +383,11 @@ export record Checker
     --- The language edition the file is checked by, its package's: 1 or 2.
     edition: integer
 
+    --- The `number` annotations an edition 2 file wrote, reported once the
+    --- bindings they annotate have been typed, so the fix can name the type the
+    --- initializer implies.
+    retiredNumbers: {any}
+
     --- Dependency-sensitive type reductions cached only for this checker revision.
     reducerMemo: any
 
