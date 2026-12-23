@@ -1,0 +1,75 @@
+--[=[
+Runs one benchmark and prints each iteration's time the way the suite's own
+harnesses do:
+
+    awfy BENCHMARK [NUM_ITERATIONS [INNER_ITERATIONS]]
+
+prints `BENCHMARK: iterations=1 runtime: Nus` per iteration and exits nonzero
+when an iteration's answer is wrong. Ported from Are We Fast Yet's harness
+(MIT, see bench/awfy/notices/).
+]=]
+module awfy.harness
+
+local {type Runnable} = require("awfy.benchmark")
+local {Bounce} = require("awfy.bounce")
+local {CD} = require("awfy.cd")
+local {DeltaBlue} = require("awfy.deltablue")
+local {Havlak} = require("awfy.havlak")
+local {Json} = require("awfy.json")
+local {List} = require("awfy.list")
+local {Mandelbrot} = require("awfy.mandelbrot")
+local {NBody} = require("awfy.nbody")
+local {Permute} = require("awfy.permute")
+local {Queens} = require("awfy.queens")
+local {Richards} = require("awfy.richards")
+local {Sieve} = require("awfy.sieve")
+local {Storage} = require("awfy.storage")
+local {Towers} = require("awfy.towers")
+
+local function suite(name: string): Runnable?
+    return switch name do
+        case "Bounce" -> Bounce()
+        case "CD" -> CD()
+        case "DeltaBlue" -> DeltaBlue()
+        case "Havlak" -> Havlak()
+        case "Json" -> Json()
+        case "List" -> List()
+        case "Mandelbrot" -> Mandelbrot()
+        case "NBody" -> NBody()
+        case "Permute" -> Permute()
+        case "Queens" -> Queens()
+        case "Richards" -> Richards()
+        case "Sieve" -> Sieve()
+        case "Storage" -> Storage()
+        case "Towers" -> Towers()
+        else -> nil
+    end
+end
+
+local function fail(message: string): never
+    io.stderr:write(message, "\n")
+    os.exit(1)
+end
+
+const args = io.cli.args
+local name = args[1] or fail("usage: awfy BENCHMARK [NUM_ITERATIONS [INNER_ITERATIONS]]")
+local numIterations: integer = math.tointeger(tonumber(args[2] or "1")) or fail("NUM_ITERATIONS is not an integer")
+local innerIterations: integer = math.tointeger(tonumber(args[3] or "1")) or fail("INNER_ITERATIONS is not an integer")
+local bench = suite(name) or fail("No benchmark found with the name: " .. name)
+
+print("Starting " .. name .. " benchmark ...")
+local total: integer = 0
+for _ = 1, numIterations do
+    local startTime = os.monotonic()
+    if not bench:innerBenchmarkLoop(innerIterations) then
+        fail("Benchmark failed with incorrect result")
+    end
+    local runTime = math.floor((os.monotonic() - startTime) * 1000) as integer
+    print(name .. ": iterations=1 runtime: " .. runTime .. "us")
+    total += runTime
+end
+print(
+    name .. ": iterations=" .. numIterations .. " average: " .. total // numIterations .. "us total: " .. total .. "us"
+)
+print("")
+print("Total Runtime: " .. total .. "us")

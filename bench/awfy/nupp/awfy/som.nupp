@@ -1,0 +1,507 @@
+--[[
+The collections every benchmark shares, as Are We Fast Yet's SOM core library
+defines them (MIT, see bench/awfy/notices/). Their storage is a fixed-size
+array grown by copying, as the suite's rules say, so every language does the
+same work.
+
+A record compares by identity under `==`, so one `Set` serves both of the
+suite's `Set` and `IdentitySet`, and `IdentityDictionary` is its only
+dictionary.
+]]
+module awfy.som
+
+--- The capacity a collection starts with when none is given.
+export const INITIAL_SIZE: integer = 10
+
+--- The bucket count a dictionary starts with when none is given.
+export const INITIAL_CAPACITY: integer = 16
+
+--- An array of `size` empty slots.
+local function allocate<E>(size: integer): {E}
+    return table.new(size, 0)
+end
+
+--- A growable array over fixed-size storage.
+export record Vector<E>
+    storage: {E}?
+
+    --- How many slots `storage` holds.
+    length: integer
+
+    firstIdx: integer
+
+    lastIdx: integer
+
+    constructor(self, size: integer?)
+        local wanted = size ?? INITIAL_SIZE
+        self.storage = wanted > 0 ? allocate<E>(wanted) : nil
+        self.length = wanted
+        self.firstIdx = 1
+        self.lastIdx = 1
+    end
+
+    --- A vector holding `elem` alone.
+    function with(elem: E): Vector<E>
+        local v = Vector<E>(1)
+        v:append(elem)
+
+        return v
+    end
+
+    function at(self, idx: integer): E?
+        local storage = self.storage
+        if storage == nil or idx > self.length then
+            return nil
+        end
+
+        return storage[idx]
+    end
+
+    function atPut(self, idx: integer, val: E): nil
+        local storage = self.storage
+        if storage == nil then
+            local length: integer = math.max(idx, INITIAL_SIZE)
+            storage = allocate<E>(length)
+            self.storage = storage
+            self.length = length
+        elseif idx > self.length then
+            local length = self.length
+            while idx > length do
+                length *= 2
+            end
+            storage = self:grown(storage, length)
+        end
+        storage[idx] = val
+        if self.lastIdx < idx + 1 then
+            self.lastIdx = idx + 1
+        end
+    end
+
+    function append(self, elem: E): nil
+        local storage = self.storage
+        if storage == nil then
+            storage = allocate<E>(INITIAL_SIZE)
+            self.storage = storage
+            self.length = INITIAL_SIZE
+        elseif self.lastIdx > self.length then
+            storage = self:grown(storage, 2 * self.length)
+        end
+        storage[self.lastIdx] = elem
+        self.lastIdx += 1
+    end
+
+    --- Copies `storage` into an array of `length` slots and keeps that.
+    function grown(self, storage: {E}, length: integer): {E}
+        local copy: {E} = allocate(length)
+        for i = 1, self.length do
+            copy[i] = storage[i]
+        end
+        self.storage = copy
+        self.length = length
+
+        return copy
+    end
+
+    function isEmpty(self): boolean
+        return self.lastIdx == self.firstIdx
+    end
+
+    function forEach(self, fn: function(E): nil): nil
+        local storage = self.storage
+        if storage == nil then
+            return
+        end
+        for i = self.firstIdx, self.lastIdx - 1 do
+            fn(storage[i])
+        end
+    end
+
+    function hasSome(self, fn: function(E): boolean): boolean
+        local storage = self.storage
+        if storage == nil then
+            return false
+        end
+        for i = self.firstIdx, self.lastIdx - 1 do
+            if fn(storage[i]) then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    function getOne(self, fn: function(E): boolean): E?
+        local storage = self.storage
+        if storage == nil then
+            return nil
+        end
+        for i = self.firstIdx, self.lastIdx - 1 do
+            local e = storage[i]
+            if fn(e) then
+                return e
+            end
+        end
+
+        return nil
+    end
+
+    function first(self): E?
+        local storage = self.storage
+        if storage == nil or self:isEmpty() then
+            return nil
+        end
+
+        return storage[self.firstIdx]
+    end
+
+    function removeFirst(self): E?
+        local storage = self.storage
+        if storage == nil or self:isEmpty() then
+            return nil
+        end
+        self.firstIdx += 1
+
+        return storage[self.firstIdx - 1]
+    end
+
+    function remove(self, obj: E): boolean
+        if self.storage == nil or self:isEmpty() then
+            return false
+        end
+        local newArray: {E} = allocate(self:capacity())
+        local newLast: integer = 1
+        local found = false
+        self:forEach(function(it: E): nil
+            if it == obj then
+                found = true
+            else
+                newArray[newLast] = it
+                newLast += 1
+            end
+        end)
+        self.storage = newArray
+        self.lastIdx = newLast
+        self.firstIdx = 1
+
+        return found
+    end
+
+    function removeAll(self): nil
+        self.firstIdx = 1
+        self.lastIdx = 1
+        if self.storage ~= nil then
+            self.storage = allocate(self.length)
+        end
+    end
+
+    function size(self): integer
+        return self.lastIdx - self.firstIdx
+    end
+
+    function capacity(self): integer
+        return self.storage == nil ? 0 : self.length
+    end
+
+    --- Sorts in place; `precedes(a, b)` says whether `a` may come first.
+    function sort(self, precedes: function(E, E): boolean): nil
+        if self:size() > 0 then
+            self:sortRange(self.firstIdx, self.lastIdx - 1, precedes)
+        end
+    end
+
+    function sortRange(self, i: integer, j: integer, precedes: function(E, E): boolean): nil
+        local n = j + 1 - i
+        local storage = self.storage
+        if n <= 1 or storage == nil then
+            return
+        end
+        local di = storage[i]
+        local dj = storage[j]
+        if not precedes(di, dj) then
+            storage[i], storage[j] = storage[j], storage[i]
+            di, dj = dj, di
+        end
+        if n > 2 then
+            local ij = (i + j) // 2
+            local dij = storage[ij]
+            if precedes(di, dij) then
+                if not precedes(dij, dj) then
+                    storage[j], storage[ij] = storage[ij], storage[j]
+                    dij = dj
+                end
+            else
+                storage[i], storage[ij] = storage[ij], storage[i]
+                dij = di
+            end
+            if n > 3 then
+                local k = i
+                local l = j - 1
+                while true do
+                    while k <= l and precedes(dij, storage[l]) do
+                        l -= 1
+                    end
+                    k += 1
+                    while k <= l and precedes(storage[k], dij) do
+                        k += 1
+                    end
+                    if k > l then
+                        break
+                    end
+                    storage[k], storage[l] = storage[l], storage[k]
+                end
+                self:sortRange(i, l, precedes)
+                self:sortRange(k, j, precedes)
+            end
+        end
+    end
+end
+
+--- A set of distinct elements, kept in the order they were added.
+export record Set<E>
+    items: Vector<E>
+
+    constructor(self, size: integer?)
+        self.items = Vector<E>(size ?? INITIAL_SIZE)
+    end
+
+    function size(self): integer
+        return self.items:size()
+    end
+
+    function forEach(self, fn: function(E): nil): nil
+        self.items:forEach(fn)
+    end
+
+    function hasSome(self, fn: function(E): boolean): boolean
+        return self.items:hasSome(fn)
+    end
+
+    function getOne(self, fn: function(E): boolean): E?
+        return self.items:getOne(fn)
+    end
+
+    function add(self, obj: E): nil
+        if not self:contains(obj) then
+            self.items:append(obj)
+        end
+    end
+
+    function contains(self, obj: E): boolean
+        return self:hasSome(|it: E| -> it == obj)
+    end
+
+    function removeAll(self): nil
+        self.items:removeAll()
+    end
+end
+
+--- What a dictionary key hashes by.
+export interface CustomHash
+    customHash: function(self): integer
+end
+
+--- One key and its value in a bucket's chain.
+export record Entry<K, V>
+    hash: integer
+
+    key: K
+
+    value: V
+
+    next: Entry<K, V>?
+
+    function match(self, hash: integer, key: K): boolean
+        return self.hash == hash and self.key == key
+    end
+end
+
+--- A hash table keyed by identity, with buckets split as it grows.
+export record IdentityDictionary<K is CustomHash, V>
+    buckets: {Entry<K, V>?}
+
+    --- How many slots `buckets` holds, a power of two.
+    length: integer
+
+    count: integer
+
+    constructor(self, size: integer?)
+        local length = size ?? INITIAL_CAPACITY
+        self.buckets = allocate(length)
+        self.length = length
+        self.count = 0
+    end
+
+    function hash(self, key: K): integer
+        local hash = key:customHash()
+
+        return hash ~ (hash >> 16)
+    end
+
+    function size(self): integer
+        return self.count
+    end
+
+    function isEmpty(self): boolean
+        return self.count == 0
+    end
+
+    function getBucketIdx(self, hash: integer): integer
+        return ((self.length - 1) & hash) + 1
+    end
+
+    function at(self, key: K): V?
+        local hash = self:hash(key)
+        local e = self.buckets[self:getBucketIdx(hash)]
+        while e ~= nil do
+            if e:match(hash, key) then
+                return e.value
+            end
+            e = e.next
+        end
+
+        return nil
+    end
+
+    function containsKey(self, key: K): boolean
+        local hash = self:hash(key)
+        local e = self.buckets[self:getBucketIdx(hash)]
+        while e ~= nil do
+            if e:match(hash, key) then
+                return true
+            end
+            e = e.next
+        end
+
+        return false
+    end
+
+    function atPut(self, key: K, value: V): nil
+        local hash = self:hash(key)
+        local i = self:getBucketIdx(hash)
+        local current = self.buckets[i]
+        if current == nil then
+            self.buckets[i] = Entry<K, V>(hash = hash, key = key, value = value, next = nil)
+            self.count += 1
+        else
+            self:insertBucketEntry(key, value, hash, current)
+        end
+        if self.count > self.length then
+            self:resize()
+        end
+    end
+
+    function insertBucketEntry(self, key: K, value: V, hash: integer, head: Entry<K, V>): nil
+        local current = head
+        while true do
+            if current:match(hash, key) then
+                current.value = value
+                return
+            end
+            local following = current.next
+            if following == nil then
+                self.count += 1
+                current.next = Entry<K, V>(hash = hash, key = key, value = value, next = nil)
+                return
+            end
+            current = following
+        end
+    end
+
+    function resize(self): nil
+        local oldStorage = self.buckets
+        local oldLength = self.length
+        self.buckets = allocate(oldLength * 2)
+        self.length = oldLength * 2
+        self:transferEntries(oldStorage, oldLength)
+    end
+
+    function transferEntries(self, oldStorage: {Entry<K, V>?}, oldLength: integer): nil
+        for i = 1, oldLength do
+            local current = oldStorage[i]
+            if current ~= nil then
+                oldStorage[i] = nil
+                if current.next == nil then
+                    self.buckets[(current.hash & (self.length - 1)) + 1] = current
+                else
+                    self:splitBucket(oldLength, i, current)
+                end
+            end
+        end
+    end
+
+    function splitBucket(self, oldLength: integer, i: integer, head: Entry<K, V>): nil
+        local loHead: Entry<K, V>? = nil
+        local loTail: Entry<K, V>? = nil
+        local hiHead: Entry<K, V>? = nil
+        local hiTail: Entry<K, V>? = nil
+        local current: Entry<K, V>? = head
+        while current ~= nil do
+            if (current.hash & oldLength) == 0 then
+                if loTail == nil then
+                    loHead = current
+                else
+                    loTail.next = current
+                end
+                loTail = current
+            else
+                if hiTail == nil then
+                    hiHead = current
+                else
+                    hiTail.next = current
+                end
+                hiTail = current
+            end
+            current = current.next
+        end
+        if loTail ~= nil then
+            loTail.next = nil
+            self.buckets[i] = loHead
+        end
+        if hiTail ~= nil then
+            hiTail.next = nil
+            self.buckets[i + oldLength] = hiHead
+        end
+    end
+
+    function removeAll(self): nil
+        self.buckets = allocate(self.length)
+        self.count = 0
+    end
+
+    function getKeys(self): Vector<K>
+        local keys = Vector<K>(self.count)
+        for i = 1, self.length do
+            local current = self.buckets[i]
+            while current ~= nil do
+                keys:append(current.key)
+                current = current.next
+            end
+        end
+
+        return keys
+    end
+
+    function getValues(self): Vector<V>
+        local values = Vector<V>(self.count)
+        for i = 1, self.length do
+            local current = self.buckets[i]
+            while current ~= nil do
+                values:append(current.value)
+                current = current.next
+            end
+        end
+
+        return values
+    end
+end
+
+--- The suite's deterministic pseudo-random sequence.
+export record Random
+    seed: integer = 74755
+
+    function next(self): integer
+        self.seed = ((self.seed * 1309) + 13849) & 65535
+
+        return self.seed
+    end
+end
