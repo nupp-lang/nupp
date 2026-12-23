@@ -66,6 +66,14 @@ export record Prefilter
     from: {integer}
 
     found: {integer}
+
+    --- How often a search over the current subject has asked, how many
+    --- bytes the answers skipped, and whether that proved too few to be
+    --- worth asking.
+    calls: integer = 0
+
+    skipped: integer = 0
+    useless: boolean = false
 end
 
 -- How common a byte is in typical text, higher for more common.
@@ -221,6 +229,9 @@ end
 local function forget(filter: Prefilter, s: string): nil
     if filter.subject ~= s then
         filter.subject = s
+        filter.calls = 0
+        filter.skipped = 0
+        filter.useless = false
         for index = 1, #filter.from do
             filter.from[index] = 0
         end

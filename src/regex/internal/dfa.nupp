@@ -52,7 +52,7 @@ export const GAVEUP: integer = -2
 local STRIDE: integer = 262
 
 -- The table value of a transition that gives up.
-local QUIT: integer = 0x7fffffff
+local QUIT: integer = 0
 
 -- The dead state, which every transition leaves where it is.
 local DEAD: integer = 1
@@ -77,15 +77,18 @@ export record Dfa
     --- Whether each state has seen a match.
     matched: {boolean}
 
-    --- Whether each state holds no thread but the one starting here.
-    idle: {boolean}
+    --- Whether each state holds no thread but the one starting here, by
+    --- the state's offset in `transitions`.
+    idle: {[integer]: boolean}
 
     keys: {[string]: integer}
 
-    --- Each transition, `(state - 1) * STRIDE` plus the byte plus one, or
-    --- plus 257 to 262 for the final one by class: the next state, negative
-    --- when a match ends before the byte, zero when not yet computed.
-    transitions: {integer}
+    --- Each transition, at the state's offset `(state - 1) * STRIDE` plus
+    --- the byte plus one, or plus 257 to 262 for the final one by class:
+    --- the next state's offset plus one, negative when a match ends before
+    --- the byte, zero when the search must give up and nil when not yet
+    --- computed.
+    transitions: {[integer]: integer}
 
     --- The state a search starts in, by the class behind its start.
     starts: {[integer]: integer}
@@ -111,13 +114,13 @@ local function clear(dfa: Dfa): nil
     dfa.entries = {{}}
     dfa.behind = {CLASSEND}
     dfa.matched = {true}
-    dfa.idle = {false}
+    dfa.idle = {}
     dfa.keys = {}
     dfa.transitions = {}
     dfa.starts = {}
     dfa.count = DEAD
     for index = 1, STRIDE do
-        dfa.transitions[index] = DEAD
+        dfa.transitions[index] = 1
     end
 end
 
@@ -200,12 +203,8 @@ local function intern(dfa: Dfa, entries: {integer}, behind: integer, matched: bo
     dfa.entries[state] = entries
     dfa.behind[state] = behind
     dfa.matched[state] = matched
-    dfa.idle[state] = #entries == 1 and entries[1] == 0
+    dfa.idle[(state - 1) * STRIDE] = #entries == 1 and entries[1] == 0
     dfa.keys[key] = state
-    local base = (state - 1) * STRIDE
-    for index = base + 1, base + STRIDE do
-        dfa.transitions[index] = 0
-    end
 
     return state
 end
@@ -358,8 +357,16 @@ local function stepback(dfa: Dfa, list: {integer}, byte: integer): {integer}
     return entries
 end
 
+-- The code of a transition into `state`, negative when a match ends
+-- before the byte: one more than the state's offset in the table, so a
+-- search moves between offsets and reads each transition with one lookup.
+local function code(state: integer, matches: boolean): integer
+    local value = (state - 1) * STRIDE + 1
+    return matches and -value or value
+end
+
 -- Computes the transition of `state` on `byte`, or with `byte` negative
--- the final transition before a side of class `-byte`.
+-- the final transition before a side of class `-byte`, and answers its code.
 local function compute(dfa: Dfa, state: integer, byte: integer): integer
     local ahead = byte < 0 and -byte or CLASSES[byte + 1]
     local list: {integer} = {}
@@ -375,7 +382,7 @@ local function compute(dfa: Dfa, state: integer, byte: integer): integer
         dfa.transitions[index] = QUIT
         return QUIT
     end
-    local value: integer = DEAD
+    local target: integer = DEAD
     if byte >= 0 then
         local entries: {integer}
         if dfa.backward then
@@ -388,14 +395,12 @@ local function compute(dfa: Dfa, state: integer, byte: integer): integer
             entries[#entries + 1] = 0
         end
         local clears = dfa.clears
-        value = intern(dfa, entries, ahead, matched)
+        target = intern(dfa, entries, ahead, matched)
         if dfa.clears ~= clears then
-            return matches and -value or value
+            return code(target, matches)
         end
     end
-    if matches then
-        value = -value
-    end
+    local value = code(target, matches)
     dfa.transitions[index] = value
 
     return value
@@ -418,10 +423,17 @@ local function spend(account: Account?, amount: integer): nil
     end
 end
 
+-- How many prefilter calls a search makes before judging it, and how many
+-- bytes each must skip on average to be kept.
+local JUDGEAFTER: integer = 64
+local MINSKIP: integer = 4
+
 --- Searches `s` forward from `at` for the end of the leftmost-first match:
 --- the position after its last byte, `NOMATCH` or `GAVEUP`. With `earliest`
 --- it answers the first position where any match ends instead. A `filter`
---- lets it jump over bytes where no match can start while no thread runs.
+--- lets it jump over bytes where no match can start while no thread runs,
+--- when it searches with `string.find` and until it proves to skip too
+--- little to pay for itself.
 export function forward(
     dfa: Dfa,
     s: string,
@@ -432,30 +444,45 @@ export function forward(
 ): integer
     local n = #s
     local clears = dfa.clears
-    local state = start(dfa, looks.classat(s, at - 1))
+    local transitions = dfa.transitions
+    local idle = dfa.idle
+    local byteat = string.byte
+    local base = (start(dfa, looks.classat(s, at - 1)) - 1) * STRIDE
     local position = at
     local last: integer = NOMATCH
     local counted = at
+    if filter ~= nil and (filter.useless or filter.kind == prefilter.SCAN) then
+        -- A byte-by-byte scan costs what a transition does.
+        filter = nil
+    end
     while position <= n do
-        if filter ~= nil and dfa.idle[state] then
+        if filter ~= nil and idle[base] == true then
             local candidate = prefilter.find(filter, s, position)
             if candidate == 0 then
                 spend(account, position - counted)
                 return last
             end
+            filter.calls += 1
+            filter.skipped += candidate - position
+            if filter.calls >= JUDGEAFTER and filter.skipped < MINSKIP * filter.calls then
+                filter.useless = true
+                filter = nil
+            end
             if candidate > position then
                 position = candidate
                 counted = candidate
-                state = start(dfa, looks.classat(s, position - 1))
+                base = (start(dfa, looks.classat(s, position - 1)) - 1) * STRIDE
             end
         end
-        local byte = string.byte(s, position) ?? 0
-        local value = dfa.transitions[(state - 1) * STRIDE + byte + 1]
-        if value == 0 then
-            value = compute(dfa, state, byte)
+        local byte = byteat(s, position) ?? 0
+        local value = transitions[base + byte + 1]
+        if value == nil then
+            value = compute(dfa, base // STRIDE + 1, byte)
             if dfa.clears - clears > MAXCLEARS then
                 return GAVEUP
             end
+            transitions = dfa.transitions
+            idle = dfa.idle
         end
         if value == QUIT then
             return GAVEUP
@@ -466,11 +493,11 @@ export function forward(
             end
             value = -value
         end
-        if value == DEAD then
+        base = value - 1
+        if base == 0 then
             spend(account, position - counted)
             return last
         end
-        state = value
         position += 1
         if position - counted >= 65536 then
             spend(account, position - counted)
@@ -478,9 +505,9 @@ export function forward(
         end
     end
     spend(account, position - counted)
-    local value = dfa.transitions[(state - 1) * STRIDE + 256 + CLASSEND]
-    if value == 0 then
-        value = compute(dfa, state, -CLASSEND)
+    local value = transitions[base + 256 + CLASSEND]
+    if value == nil then
+        value = compute(dfa, base // STRIDE + 1, -CLASSEND)
     end
     if value == QUIT then
         return GAVEUP
@@ -491,22 +518,25 @@ export function forward(
     return last
 end
 
---- Searches `s` back from `stop` to no earlier than `at`: the earliest position a match
---- ending at `stop` starts from, `NOMATCH` or `GAVEUP`.
+--- Searches `s` back from `stop` to no earlier than `at`: the earliest
+--- position a match ending at `stop` starts from, `NOMATCH` or `GAVEUP`.
 export function backward(dfa: Dfa, s: string, stop: integer, at: integer, account: Account?): integer
     local clears = dfa.clears
-    local state = start(dfa, looks.classat(s, stop))
+    local transitions = dfa.transitions
+    local byteat = string.byte
+    local base = (start(dfa, looks.classat(s, stop)) - 1) * STRIDE
     local position = stop
     local first: integer = NOMATCH
     spend(account, stop - at)
     while position > at do
-        local byte = string.byte(s, position - 1) ?? 0
-        local value = dfa.transitions[(state - 1) * STRIDE + byte + 1]
-        if value == 0 then
-            value = compute(dfa, state, byte)
+        local byte = byteat(s, position - 1) ?? 0
+        local value = transitions[base + byte + 1]
+        if value == nil then
+            value = compute(dfa, base // STRIDE + 1, byte)
             if dfa.clears - clears > MAXCLEARS then
                 return GAVEUP
             end
+            transitions = dfa.transitions
         end
         if value == QUIT then
             return GAVEUP
@@ -514,16 +544,16 @@ export function backward(dfa: Dfa, s: string, stop: integer, at: integer, accoun
             first = position
             value = -value
         end
-        if value == DEAD then
+        base = value - 1
+        if base == 0 then
             return first
         end
-        state = value
         position -= 1
     end
     local class = looks.classat(s, at - 1)
-    local value = dfa.transitions[(state - 1) * STRIDE + 256 + class]
-    if value == 0 then
-        value = compute(dfa, state, -class)
+    local value = transitions[base + 256 + class]
+    if value == nil then
+        value = compute(dfa, base // STRIDE + 1, -class)
     end
     if value == QUIT then
         return GAVEUP
