@@ -286,6 +286,7 @@ export const implementations: {
     ["nupp.runtime.setoperations"] = "/nupp/runtime/setoperations.nupp",
     ["nupp.runtime.setoperators"] = "/nupp/runtime/setoperators.nupp",
     ["nupp.runtime.snapshotobjects"] = "/nupp/runtime/snapshotobjects.nupp",
+    ["nupp.runtime.stringfallback"] = "/nupp/runtime/stringfallback.nupp",
     ["nupp.runtime.tableprotocol"] = "/nupp/runtime/tableprotocol.nupp",
     ["nupp.runtime.provider.coretaskownership"] = "/nupp/runtime/provider/coretaskownership.nupp",
     ["nupp.tasks"] = "/nupp/tasks.nupp",

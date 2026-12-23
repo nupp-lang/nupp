@@ -25,7 +25,8 @@ const stringlibrary = require("nupp.runtime.core.stringlibrary")
 const WORD: uint64 = 8ULL
 const ONES: uint64 = 0x0101010101010101ULL
 const HIGHS: uint64 = 0x8080808080808080ULL
-const BYTE_SHIFT: uint64 = 3ULL
+-- How far the top byte of a word is from its bottom.
+const TOP_SHIFT: uint64 = 56ULL
 -- What a search answers when the needle does not occur: no string's address.
 const MISSING: uint64 = 0xffffffffffffffffULL
 -- What `limit` is when a call gives none.
@@ -96,6 +97,16 @@ local function byteat(at: uint64): uint64
     end
 end
 
+-- The index of the lowest byte of `flags` with its high bit set. The bits
+-- below that one are the bytes before it, all ones, and seven ones of its
+-- own; one low bit from each of those bytes, summed by multiplying by ONES
+-- into the top byte, counts them and that byte too.
+local function firstflagged(flags: uint64): uint64
+    local below = (flags & (0ULL - flags)) - 1ULL
+
+    return (((below & ONES) * ONES) >> TOP_SHIFT) - 1ULL
+end
+
 -- The first address in [at, finish) holding byte `c`, or `finish`: eight
 -- bytes at a time while a word fits. A byte equal to `c` is zero in
 -- `x = word ~ pattern`, and the lowest byte with its high bit set in
@@ -108,7 +119,7 @@ local function scanbyte(at: uint64, finish: uint64, c: uint64): uint64
             local x = native.load64(native.pointer(scan), 0) ~ pattern
             local found = (x - ONES) & ~x & HIGHS
             if found ~= 0ULL then
-                return scan + (native.popcount((found & (0ULL - found)) - 1ULL) >> BYTE_SHIFT)
+                return scan + firstflagged(found)
             end
             scan = scan + WORD
         end
