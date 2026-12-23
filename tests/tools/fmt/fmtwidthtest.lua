@@ -5,6 +5,11 @@ local formatter = fmt.new()
 local lexer = require("nupp.compiler.syntax.lexer")
 local displayWidth = require("nupp.tools.fmt.displaywidth")
 
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[[^\n]+]])
+local BODYPATTERN = regex.compile([=[(?s)^---[[:space:]]*(.*)$]=])
+local THESECONDPATTERN = regex.compile([[\n*?-*? - the second option\n]])
+
 local function fmt1(src)
     local text, errors = formatter:format(src, "test")
     assert(#errors == 0, "unexpected format errors: " .. (errors[1] and errors[1].msg or ""))
@@ -138,8 +143,8 @@ function M.reusableInstanceAppliesTheSameWidthToEveryCall()
         "local function g(firstParameter: number, secondParameter: string): number\n" .. "return 2\nend\n",
         "b"
     )
-    assert(a:find("\n    firstParameter", 1, true), "first call broke at width 40: " .. a)
-    assert(b:find("\n    firstParameter", 1, true), "second call broke at width 40 too, from the same instance: " .. b)
+    assert(a:has("\n    firstParameter"), "first call broke at width 40: " .. a)
+    assert(b:has("\n    firstParameter"), "second call broke at width 40 too, from the same instance: " .. b)
 end
 
 function M.tableConstructorsBreak()
@@ -417,12 +422,13 @@ function M.docblockRewrapsAtEightyEight()
         .. "formatter has to rewrap it at the documentation width rather than "
         .. "the code width at all.\nlocal x = 1\n"
     )
-    for line in got:gmatch("[^\n]+") do
+    for linematch in LINEPATTERN:each(got) do
+        local line = linematch.text
         if line:sub(1, 3) == "---" then
             assert(#line <= 88, "doc line over 88 columns: " .. line)
         end
     end
-    assert(got:find("--- This description", 1, true), "prefix preserved")
+    assert(got:has("--- This description"), "prefix preserved")
     testAssert.eq(fmt1(got), got, "doc idempotency")
 end
 
@@ -436,14 +442,15 @@ function M.docblockRefillsTheParagraphRatherThanTheLine()
         "local x = 1"
     )
     local got = fmt1(src)
-    for line in got:gmatch("[^\n]+") do
+    for linematch2 in LINEPATTERN:each(got) do
+        local line = linematch2.text
         if line:sub(1, 3) == "---" then
             assert(#line <= 88, "doc line over 88 columns: " .. line)
-            local body = line:match("^%-%-%-%s*(.*)$")
-            assert(body == "" or body:find(" "), "a word was stranded alone:\n" .. got)
+            local body = BODYPATTERN:find(line)?.:get(1)
+            assert(body == "" or body:has(" "), "a word was stranded alone:\n" .. got)
         end
     end
-    assert(got:find("takes `targetName` instead.", 1, true), "the paragraph is intact")
+    assert(got:has("takes `targetName` instead."), "the paragraph is intact")
     testAssert.eq(fmt1(got), got, "refill idempotency")
 end
 
@@ -468,9 +475,10 @@ function M.docblockDoesNotJoinAListIntoAParagraph()
         "local x = 1"
     )
     local got = fmt1(src)
-    assert(got:find("\n--- %- the second option\n"), "the second bullet stays a bullet:\n" .. got)
-    assert(got:find("--- - the first option", 1, true), "the first bullet keeps its marker")
-    for line in got:gmatch("[^\n]+") do
+    assert(THESECONDPATTERN:test(got), "the second bullet stays a bullet:\n" .. got)
+    assert(got:has("--- - the first option"), "the first bullet keeps its marker")
+    for linematch3 in LINEPATTERN:each(got) do
+        local line = linematch3.text
         if line:sub(1, 3) == "---" then
             assert(#line <= 88, "doc line over 88 columns: " .. line)
         end
@@ -486,9 +494,9 @@ function M.docblockAnnotationsHangUnderTheirTag()
         .. "--- @return the weighted mean\n"
         .. "local function f(samples) return samples end\n"
     )
-    assert(got:find("--- @param samples the samples", 1, true), "annotation kept on its own line:\n" .. got)
-    assert(got:find("\n---     ", 1, true), "continuation hangs under the tag:\n" .. got)
-    assert(got:find("--- @return the weighted mean", 1, true), "second annotation intact")
+    assert(got:has("--- @param samples the samples"), "annotation kept on its own line:\n" .. got)
+    assert(got:has("\n---     "), "continuation hangs under the tag:\n" .. got)
+    assert(got:has("--- @return the weighted mean"), "second annotation intact")
     testAssert.eq(fmt1(got), got, "annotation idempotency")
 end
 
@@ -515,7 +523,7 @@ end
 function M.docblockCodeBlocksStayVerbatim()
     local src = lines("--- Example:", "---", "---     local x = compute(1)", "---", "--- Done.", "local x = 1")
     local got = fmt1(src)
-    assert(got:find("---     local x = compute(1)", 1, true), "indented code preserved:\n" .. got)
+    assert(got:has("---     local x = compute(1)"), "indented code preserved:\n" .. got)
     testAssert.eq(fmt1(got), got, "verbatim idempotency")
 end
 
@@ -523,7 +531,7 @@ function M.tildeDocFencesKeepTagShapedExamplesVerbatim()
     local example = "@param this line is example source and stays exactly as authored"
     local src = lines("--- Example:", "--- ~~~~nupp", "--- " .. example, "--- ~~~", "--- ~~~~", "local x = 1")
     local got = fmt1(src)
-    assert(got:find("--- " .. example, 1, true), got)
+    assert(got:has("--- " .. example), got)
     testAssert.eq(fmt1(got), got, "tilde fence idempotency")
 end
 
@@ -537,7 +545,8 @@ function M.commentsBreakOnlyWhenSafeAndNeeded()
     local prose = "-- " .. ("ordinary prose words "):rep(5) .. "ordinary prose words\nlocal x = 1\n"
     local got = fmt1(prose)
     assert(got ~= prose, "an over-width prose line should break")
-    for line in got:gmatch("[^\n]+") do
+    for linematch4 in LINEPATTERN:each(got) do
+        local line = linematch4.text
         if line:sub(1, 2) == "--" then
             assert(#line <= 88, "safe prose line over 88 columns: " .. line)
         end
@@ -563,7 +572,7 @@ function M.unicodeUsesDisplayColumns()
     local combining = "local result = wrap('" .. ("é"):rep(52) .. "')\n"
     check(combining, combining, "combining width")
 
-    local words = (("é "):rep(40)):gsub(" $", "")
+    local words = (("é "):rep(40)):cutsuffix(" ")
     check("--- " .. words .. "\nlocal x = 1\n", lines("--- " .. words, "local x = 1"), "docblock display width")
 
     -- East Asian wide characters occupy two columns, so merely counting code

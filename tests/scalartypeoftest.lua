@@ -32,7 +32,7 @@ end
 
 local function actualmodule(name)
     if actualModules[name] == nil then
-        local path = root .. "/src/" .. name:gsub("%.", "/") .. ".nupp"
+        local path = root .. "/src/" .. name:replace(".", "/") .. ".nupp"
         local file = assert(io.open(path, "rb"))
         local source = file:read("*a")
         file:close()
@@ -159,14 +159,14 @@ export function entry(): ctype<uint16> return ffi.typeof<uint16>() end]])
     assert(
         refused(function()
             program.verify(described)
-        end):find("scalar witness lacks its checked callsite", 1, true)
+        end):has("scalar witness lacks its checked callsite")
     )
     local canonical = described.calls[site.id + 1]
     described.calls[site.id + 1] = nil
     assert(
         refused(function()
             program.verify(described)
-        end):find("scalar witness lacks its checked callsite", 1, true)
+        end):has("scalar witness lacks its checked callsite")
     )
     described.calls[site.id + 1] = canonical
     described.callByNode[witness.call] = site
@@ -176,13 +176,13 @@ export function entry(): ctype<uint16> return ffi.typeof<uint16>() end]])
     assert(
         refused(function()
             program.verify(described)
-        end):find("scalar witness callsite differs", 1, true)
+        end):has("scalar witness callsite differs")
     )
     witness.owner = site.owner
     assert(
         refused(function()
             program.verify(described)
-        end):find("scalar callsite lacks its checked source witness", 1, true)
+        end):has("scalar callsite lacks its checked source witness")
     )
     site.owner, witness.owner = owner, owner
 
@@ -191,7 +191,7 @@ export function entry(): ctype<uint16> return ffi.typeof<uint16>() end]])
     assert(
         refused(function()
             program.verify(described)
-        end):find("scalar witness identity differs", 1, true)
+        end):has("scalar witness identity differs")
     )
     witness.base = base
 
@@ -200,7 +200,7 @@ export function entry(): ctype<uint16> return ffi.typeof<uint16>() end]])
     assert(
         refused(function()
             program.verify(described)
-        end):find("scalar witness callsite differs", 1, true)
+        end):has("scalar witness callsite differs")
     )
     site.definition = definition
 
@@ -208,7 +208,7 @@ export function entry(): ctype<uint16> return ffi.typeof<uint16>() end]])
     assert(
         refused(function()
             program.verify(described)
-        end):find("scalar witness callsite differs", 1, true)
+        end):has("scalar witness callsite differs")
     )
     site.scalarWitness = witness
 
@@ -217,7 +217,7 @@ export function entry(): ctype<uint16> return ffi.typeof<uint16>() end]])
     assert(
         refused(function()
             program.verify(described)
-        end):find("scalar witness callsite differs", 1, true)
+        end):has("scalar witness callsite differs")
     )
     site.node = node
 
@@ -225,7 +225,7 @@ export function entry(): ctype<uint16> return ffi.typeof<uint16>() end]])
     assert(
         refused(function()
             program.verify(described)
-        end):find("scalar witness callsite differs", 1, true)
+        end):has("scalar witness callsite differs")
     )
     described.calls[site.id + 1] = site
     assert(program.verify(described))
@@ -345,7 +345,7 @@ export function entry(): ctype<Row> return ffi.typeof<Row>() end]]
         local problem = refused(function()
             validated(module)
         end)
-        assert(problem:find(missing, 1, true), "control " .. index .. ": " .. problem)
+        assert(problem:has(missing), "control " .. index .. ": " .. problem)
     end
 end
 
@@ -440,7 +440,7 @@ function M.implicitTypeofKeepsCheckerSemanticsWithoutInventingAnImport()
     local problem = refused(function()
         validated(module)
     end)
-    assert(problem:find("unresolved executable reference ffi at ", 1, true))
+    assert(problem:has("unresolved executable reference ffi at "))
 end
 
 return M

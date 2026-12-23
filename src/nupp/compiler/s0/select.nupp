@@ -4,6 +4,11 @@ local ir = require("nupp.compiler.s0.ir")
 local allocate = require("nupp.compiler.s0.allocate")
 local arm = require("nupp.compiler.s0.arm64")
 local target = require("nupp.compiler.s0.arm64target")
+
+local regex = require("regex")
+local RELATIVEPATTERN = regex.compile([[^/+]])
+local TABLESLOTPATTERN = regex.compile([[(?s)^foreign\x00([0-9]+)\x00([0-9]+)\x00([0-9]+)\x00(.*?)\x00(.*)$]])
+local INTEGERSPATTERN = regex.compile([[^routine\x00call\x00([0-9]+)\x00([0-9]+)\x00([0-9]+)\x00([A-Za-z0-9]+)$]])
 local selector = {}
 
 const BORROW_ICMP: 20 = ir.OP_ICMP as 20
@@ -1442,7 +1447,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
         emit(arm.ldr(8, 9, 0, 0))
         local unset = #code.words + 1
         emit(arm.cbz(64, 9, 0))
-        local relative = library:sub(2):gsub("^/+", "")
+        local relative = RELATIVEPATTERN:replace(library:sub(2), "")
         local bytes = pushText(relative)
         emit(arm.sub_imm(64, 31, 31, ARTIFACT_PATH_BYTES >> 12, 1))
         emit(arm.add_imm(64, 10, 31, 0, 0))
@@ -1499,9 +1504,10 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
     -- itself for "", and finds the symbol with dlsym. A symbol that is not
     -- there traps rather than being called.
     local function resolve(name: string): nil
-        local tableSlot, openSlot, symbolSlot, library, symbol = name:match(
-            "^foreign\0(%d+)\0(%d+)\0(%d+)\0(.-)\0(.*)$"
-        )
+        local tableSlotmatch = TABLESLOTPATTERN:find(name)
+        local tableSlot, openSlot, symbolSlot, library, symbol = tableSlotmatch?.:get(
+            1
+        ), tableSlotmatch?.:get(2), tableSlotmatch?.:get(3), tableSlotmatch?.:get(4), tableSlotmatch?.:get(5)
         assert(symbol ~= nil, "S0 select: foreign import name")
         local tableAt = (tonumber(tableSlot) as integer) * 8
         local symbolKey, libraryKey = "symbol\0" .. library .. "\0" .. symbol, "library\0" .. library
@@ -1920,7 +1926,10 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
             assert(not tail and nargs == 1, "S0 select: a foreign call takes its block")
             foreignCall(CALL_REGISTERS, CALL_REGISTERS, CALL_STACK_WORDS, true)
         elseif name:sub(1, #ROUTINE_CALL + 1) == ROUTINE_CALL .. "\0" then
-            local integers, floats, words, answer = name:match("^routine\0call\0(%d+)\0(%d+)\0(%d+)\0(%w+)$")
+            local integersmatch = INTEGERSPATTERN:find(name)
+            local integers, floats, words, answer = integersmatch?.:get(
+                1
+            ), integersmatch?.:get(2), integersmatch?.:get(3), integersmatch?.:get(4)
             assert(not tail and nargs <= 1 and answer ~= nil, "S0 select: a foreign call takes its block")
             local counted = {tonumber(integers) as integer, tonumber(floats) as integer, tonumber(words) as integer}
             assert(

@@ -81,6 +81,9 @@ local physical = require("nupp.compiler.vm.nativephysical")
 local service = require("nupp.compiler.vm.nativeservice")
 local unit = require("nupp.compiler.vm.nativeunit")
 
+local regex = require("regex")
+local NATIVEPATTERN = regex.compile([[^native [A-Za-z]+: ]])
+
 local function need(ok: any, message: string): any
     if not ok then
         error("evaluate: " .. message, 0)
@@ -393,9 +396,9 @@ end
 local function profileRefusal(why: any): boolean
     return type(why) == "string"
         and (
-            why:find("^native graph: ") ~= nil
-            or why:find("^native physical: ") ~= nil
-            or why:find("^native cleanup: ") ~= nil
+            why:startswith("native graph: ")
+            or why:startswith("native physical: ")
+            or why:startswith("native cleanup: ")
         )
 end
 
@@ -407,7 +410,7 @@ local function hooked(rules: any, what: string, lower: any, ...: any): any
         return made
     elseif profileRefusal(made) then
         return rules.refuse(
-            what .. " the native profile refuses (" .. (tostring(made):gsub("^native %a+: ", "")) .. ")"
+            what .. " the native profile refuses (" .. (NATIVEPATTERN:replace(tostring(made), "")) .. ")"
         )
     end
     error(made, 0)
@@ -1044,7 +1047,7 @@ end
 -- path.
 local function refusal(why: any): boolean
     return type(why) == "string"
-        and (why:find("^evaluate: unsupported ") ~= nil or why:find("^core form: unsupported ") ~= nil)
+        and (why:startswith("evaluate: unsupported ") or why:startswith("core form: unsupported "))
 end
 
 --- The graph of unit `owner` under `options` and native `profile`: the

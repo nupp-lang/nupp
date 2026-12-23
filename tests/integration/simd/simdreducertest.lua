@@ -60,7 +60,7 @@ function M.theElementWitnessDecidesHowAnIntegerReducerWraps()
     test.eq(wide:value(), 0ULL, "uint64 wraps modulo 2^64")
     local ok, problem = pcall(simd.reducer.orbits, array.float, 0)
     test.eq(ok, false, "a float witness names no integer reducer")
-    assert(tostring(problem):find("array witness", 1, true), tostring(problem))
+    assert(tostring(problem):has("array witness"), tostring(problem))
 end
 
 -- The `float` witness selects binary32 accumulation in the Lua bodies too:
@@ -93,7 +93,7 @@ function M.theFloatWitnessRoundsEveryOperationToBinary32()
     test.eq(low:value(), f32.narrow(0.1), "an extremum keeps the rounded seed")
     local ok, problem = pcall(simd.reducer.orderedsum, array.int32, 0)
     test.eq(ok, false, "an integer witness names no floating reducer")
-    assert(tostring(problem):find("array witness", 1, true), tostring(problem))
+    assert(tostring(problem):has("array witness"), tostring(problem))
 end
 
 -- As ordinary Lua the species is one lane wide, a vector is that lane's

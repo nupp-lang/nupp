@@ -22,7 +22,7 @@ end
 function M.matchesWholeFunctionsAcrossFilesAndIgnoresTrivia()
     local report = audit({
         ["a.nupp"] = fn("first", BODY),
-        ["b.nupp"] = fn("second", "-- comment\n" .. (BODY:gsub(" = ", "=")))
+        ["b.nupp"] = fn("second", "-- comment\n" .. (BODY:replace(" = ", "=")))
     })
     assert(#report.groups == 1)
     local group = report.groups[1]
@@ -34,7 +34,7 @@ function M.matchesWholeFunctionsAcrossFilesAndIgnoresTrivia()
 end
 
 function M.renamesLocalsConsistentlyButExactModeKeepsNames()
-    local other = BODY:gsub("value", "input"):gsub("total", "sum"):gsub("twice", "result")
+    local other = BODY:replace("value", "input"):replace("total", "sum"):replace("twice", "result")
     local sources = {["a.nupp"] = fn("first", BODY), ["b.nupp"] = fn("second", other, "input")}
     assert(#audit(sources).groups == 1)
     assert(#audit(sources, {mode = "exact", minTokens = 10, minLines = 2}).groups == 0)
@@ -55,15 +55,15 @@ end
 function M.keepsMembersGlobalsTypesAndLiteralValues()
     local body = 'local result: string = api.read(value)\nreturn result .. "suffix"\n'
     for _, other in ipairs({
-        body:gsub("read", "write"),
-        body:gsub("api", "other"),
-        body:gsub("string", "number"),
-        (body:gsub("suffix", "prefix"))
+        body:replace("read", "write"),
+        body:replace("api", "other"),
+        body:replace("string", "number"),
+        (body:replace("suffix", "prefix"))
     }) do
         assert(#audit({["a.nupp"] = fn("first", body), ["b.nupp"] = fn("second", other)}).groups == 0)
     end
     assert(
-        #audit({["a.nupp"] = fn("first", body), ["b.nupp"] = fn("second", (body:gsub("suffix", "prefix")))}, {
+        #audit({["a.nupp"] = fn("first", body), ["b.nupp"] = fn("second", (body:replace("suffix", "prefix")))}, {
             minTokens = 10,
             minLines = 2,
             ignoreLiterals = true
@@ -76,10 +76,10 @@ function M.respectsShadowedBindingsAndInitializerScope()
     local right = "local outer = input\ndo\nlocal inner = outer + 1\nprint(inner, input)\nend\nreturn outer\n"
     local report = audit({["a.nupp"] = fn("first", left), ["b.nupp"] = fn("second", right, "input")})
     assert(#report.groups == 1 and report.groups[1].occurrences[1].kind == "function")
-    right = right:gsub("return outer", "return input")
+    right = right:replace("return outer", "return input")
     report = audit({["a.nupp"] = fn("first", left), ["b.nupp"] = fn("second", right, "input")})
     assert(report.groups[1].occurrences[1].kind == "block")
-    assert(report.groups[1].snippet:find("return", 1, true) == nil)
+    assert(not report.groups[1].snippet:has("return"))
 end
 
 function M.includesThirdCopiesWhenTwoShareALongerPrefix()
@@ -138,7 +138,7 @@ function M.budgetAndOutputLimitAreExplicit()
     local sources = {{file = "a.nupp", text = fn("first", BODY)}, {file = "b.nupp", text = fn("second", BODY)}}
     local report = duplicates.scan(sources, {budget = 1})
     assert(not report.ok and not report.complete)
-    assert(report.diagnostics[1].message:find("budget", 1, true))
+    assert(report.diagnostics[1].message:has("budget"))
     local common = "local total = value + 1\nlocal twice = total * 2\n"
     report = audit(
         {

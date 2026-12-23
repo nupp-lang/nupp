@@ -39,7 +39,7 @@ function M.boundsFieldsAndSemanticRecipeNodesAtTheirExactLimits()
     local _, beyondNode = compileAt(fixture(8, 8), "bounded.nupp", {deriveLimits = limits})
     local nodeLimited = false
     for _, diagnostic in ipairs(beyondNode) do
-        nodeLimited = nodeLimited or diagnostic.code == "NUPP2808" and diagnostic.msg:find("semantic nodes", 1, true)
+        nodeLimited = nodeLimited or diagnostic.code == "NUPP2808" and diagnostic.msg:index("semantic nodes")
     end
     assert(nodeLimited, "the semantic-node boundary has no direct NUPP2808 fixture")
 
@@ -51,7 +51,7 @@ function M.boundsFieldsAndSemanticRecipeNodesAtTheirExactLimits()
     local _, beyondFields = compileAt(table.concat(fields, "\n"), "bounded.nupp", {deriveLimits = limits})
     local fieldLimited = false
     for _, diagnostic in ipairs(beyondFields) do
-        fieldLimited = fieldLimited or diagnostic.code == "NUPP2808" and diagnostic.msg:find("fields", 1, true)
+        fieldLimited = fieldLimited or diagnostic.code == "NUPP2808" and diagnostic.msg:index("fields")
     end
     assert(fieldLimited, "the field boundary has no direct NUPP2808 fixture")
 end
@@ -92,7 +92,7 @@ end
     local budgetDiagnostics = check.check(budgetParsed, "budget.nupp", env, {deriveBudget = 10})
     local exhausted = false
     for _, diagnostic in ipairs(budgetDiagnostics) do
-        exhausted = exhausted or diagnostic.code == "NUPP2808" and diagnostic.msg:find("work budget", 1, true)
+        exhausted = exhausted or diagnostic.code == "NUPP2808" and diagnostic.msg:index("work budget")
     end
     assert(
         exhausted and not firstDeclaration(budgetParsed).deriveRecipe,
@@ -136,7 +136,7 @@ end
     local _, diagnostics, parsed = compileAt(hugeSource, "huge.nupp", {deriveLimits = {canonicalBytes = 256},})
     local limited = false
     for _, diagnostic in ipairs(diagnostics) do
-        limited = limited or diagnostic.code == "NUPP2808" and diagnostic.msg:find("canonical bytes", 1, true)
+        limited = limited or diagnostic.code == "NUPP2808" and diagnostic.msg:index("canonical bytes")
     end
     assert(limited, "an over-limit canonical plan did not report NUPP2808")
     assert(not firstDeclaration(parsed).deriveRecipe, "an over-limit plan reached lowering")

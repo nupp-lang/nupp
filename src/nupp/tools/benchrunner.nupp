@@ -39,6 +39,14 @@ local type Bench = {
 local bench = require("debug.bench") as Bench
 local recordio = require("nupp.bench.internal.record")
 
+local regex = require("regex")
+local ANSWERPATTERN = regex.compile([[[^A-Za-z0-9\-._]+]])
+local LINEPATTERN = regex.compile([[[^\n\r]+]])
+local DIGITSPATTERN = regex.compile([[[0-9]+]])
+local LINEPATTERN2 = regex.compile([[[^\n]+]])
+local ANSWERPATTERN2 = regex.compile([[^-+]])
+local ANSWERPATTERN3 = regex.compile([[-+$]])
+
 local function compare(record: any, baseline: any): ({string}, {string})
     return bench.compare(recordio.read(record), recordio.read(baseline))
 end
@@ -210,7 +218,7 @@ local function selected(
 end
 
 local function slug(name: string): string
-    local answer = name:gsub("[^%w%-_.]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
+    local answer = ANSWERPATTERN3:replace(ANSWERPATTERN2:replace(ANSWERPATTERN:replace(name, "-"), ""), "")
 
     return answer ~= "" and answer or "benchmark"
 end
@@ -309,7 +317,7 @@ export function splitRss(errorOutput: string, wrapper: any): (string, integer?)
         if errorOutput:find(wrapper.header, lineStart) ~= nil then
             at = lineStart
         end
-        local newline = errorOutput:find("\n", lineStart, true)
+        local newline = errorOutput:index("\n", lineStart)
         if newline == nil then
             break
         end
@@ -432,7 +440,8 @@ end
 local function parseListing(text: string): ({Benchmark}, string?)
     local names: {Benchmark} = {}
     local seen: {[string]: boolean} = {}
-    for line in text:gmatch("[^\r\n]+") do
+    for linematch in LINEPATTERN:each(text) do
+        local line = linematch.text
         local decoded, invalid = json.decodevalue(line)
         if invalid ~= nil then
             return {}, "wrote an invalid case listing"
@@ -712,7 +721,7 @@ local function casesFor(
             -- A missing status file is a job the shell could not start at all, which is
             -- this module failing rather than the listing failing; it reads as a
             -- nonzero exit so the caller says what it always says about one.
-            local status = tonumber((readFile(job.status) or ""):match("%d+") or "")
+            local status = tonumber(DIGITSPATTERN:find(readFile(job.status) or "")?.text or "")
             accept(
                 job.path,
                 job.listing,
@@ -1185,7 +1194,7 @@ local function machineKey(): string?
     local path = directory .. "/" .. MACHINE_KEY_FILE
     local existing = readFile(path)
     if existing then
-        local trimmed = existing:gsub("%s+$", "")
+        local trimmed = existing:trimend()
         if trimmed ~= "" then
             return trimmed
         end
@@ -1304,7 +1313,8 @@ local function formatVerdicts(verdicts: {any}, margin: number, source: string, p
         counts[item.verdict] = ((counts[item.verdict] or 0) + 1) as integer
     end
     const table_ = output:tostring()
-    for line in table_:gmatch("[^\n]+") do
+    for linematch2 in LINEPATTERN2:each(table_) do
+        local line = linematch2.text
         lines[#lines + 1] = line
     end
     lines[#lines + 1] = ""

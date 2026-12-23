@@ -119,9 +119,9 @@ local invalid, invalidReason = load(assert(malformed), "=bad-window", "b")
 check(
     10,
     refused == nil
-    and tostring(reason):find("bad binary format", 1, true) ~= nil
+    and tostring(reason):has("bad binary format")
     and invalid == nil
-    and tostring(invalidReason):find("bad binary format", 1, true) ~= nil
+    and tostring(invalidReason):has("bad binary format")
 )
 check(11, run(0) == 8)
 

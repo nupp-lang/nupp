@@ -4,6 +4,9 @@ local host = require("nupp.vm.process")
 local shared = require("io.internal.process.types")
 const byteio = require("nupp.io.internal.bytes")
 const span = require("bytes.span")
+
+local regex = require("regex")
+local LEGACYPATTERN = regex.compile([[\(os error (-?[0-9]+)\)$]])
 local provider = {}
 const SIGNAL_BASE = 128
 const INT32_MIN = -2147483648
@@ -32,7 +35,7 @@ function provider.spawn(_: any, options: shared.SpawnOptions): (any?, any?, any?
     if child == nil and code == nil and problem ~= nil then
         -- The frozen host kept std::io::Error's complete display text, whose
         -- final suffix retains raw_os_error even though the result omitted it.
-        local legacy = tonumber(problem:match("%(os error (%-?%d+)%)$"))
+        local legacy = tonumber(LEGACYPATTERN:find(problem)?.:get(1))
         if legacy ~= nil and legacy ~= 0 and legacy >= INT32_MIN and legacy <= INT32_MAX then
             code = legacy as integer
         elseif problem == WINDOWS_PROGRAM_NOT_FOUND then

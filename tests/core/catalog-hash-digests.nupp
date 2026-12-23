@@ -14,6 +14,9 @@ local corehash = require("nupp.compiler.corehash")
 local hash = require("nupp.compiler.hash")
 local sha256 = require("nupp.digest.internal.sha256")
 
+local regex = require("regex")
+local DIGITSPATTERN = regex.compile([[[0-9]+]])
+
 local score = 0
 local bit = 1
 
@@ -58,7 +61,7 @@ check(hash.digest(BASE) == corehash.digest(BASE))
 
 -- A string argument is required.
 local ok, message = pcall(corehash.digest, 7 as any)
-check(not ok and tostring(message):find("string", 1, true) ~= nil)
+check(not ok and tostring(message):has("string"))
 
 const MEGABYTE = 1024 * 1024
 
@@ -84,12 +87,13 @@ local function measure(label: string, text: string): nil
     end
 end
 
-for setting in string.gmatch(os.getenv("NUPP_HASH_BENCH") or "", "%d+") do
+for settingmatch in DIGITSPATTERN:each(os.getenv("NUPP_HASH_BENCH") or "") do
+    local setting = settingmatch.text
     local megabytes = math.tointeger(tonumber(setting)) as integer
     measure("repeated", string.rep("abcdefgh", megabytes * MEGABYTE // 8))
 end
 
-for path in string.gmatch(os.getenv("NUPP_HASH_FILES") or "", "%S+") do
+for _, path in ipairs((os.getenv("NUPP_HASH_FILES") or ""):fields()) do
     local started = os.clock()
     local file = assert(io.open(path, "rb"))
     local text = file:read("a") as string

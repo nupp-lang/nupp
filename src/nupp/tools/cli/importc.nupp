@@ -11,6 +11,18 @@ local usageError = require("nupp.tools.cli.error").forCommand("import-c")
 local cliModule = require("io.cli")
 local report = require("nupp.tools.cli.report")
 
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[(?s)^[^:]+:([0-9]+): (.*)$]])
+local BASEPATTERN = regex.compile([[([^/\\]+)$]])
+local NAMEPATTERN = regex.compile([=[[^a-z0-9]]=])
+local HEADERMODULENAMEPATTERN = regex.compile([=[^[a-z]]=])
+local FOLDOUTPUTPATTERN = regex.compile([[^[A-Za-z]:/]])
+local PARTPATTERN = regex.compile([[[^/]+]])
+local SEGMENTPATTERN = regex.compile([[[^.]+]])
+local RUNPATTERN = regex.compile([[^[a-z][a-z0-9]*$]])
+local ESCAPEDPATTERN = regex.compile([=[[[:punct:]]]=])
+local BASEPATTERN2 = regex.compile([[\.[^.]*$]])
+
 local REPORT_SCHEMA = {
     type = "object",
     properties = {
@@ -38,16 +50,17 @@ local REPORT_SCHEMA = {
 --- An importer message as a diagnostic: a warning at the header line it names, when
 --- it names one.
 local function warningDiagnostic(header: string, warning: string): {[string]: any}
-    local line, message = warning:match("^[^:]+:(%d+): (.*)$")
+    local linematch = LINEPATTERN:find(warning)
+    local line, message = linematch?.:get(1), linematch?.:get(2)
     return {filename = header, line = line and tonumber(line) or nil, severity = "warning", msg = message or warning,}
 end
 
 -- An inspection writes nothing, so a header outside every root still names a
 -- module: its basename in the lowercase luacase a module segment is held to.
 local function headerModuleName(header: string): string
-    local base = (header:match("([^/\\]+)$") or header):gsub("%.[^.]*$", "")
-    local name = base:lower():gsub("[^a-z0-9]", "")
-    if not name:match("^[a-z]") then
+    local base = BASEPATTERN2:replace(BASEPATTERN:find(header)?.:get(1) or header, "")
+    local name = NAMEPATTERN:replace(base:lower(), "")
+    if not HEADERMODULENAMEPATTERN:test(name) then
         name = "c" .. name
     end
 
@@ -63,12 +76,13 @@ end
 --- path that climbs out of the working directory keeps its leading `..`, which
 --- is what refuses it below.
 local function foldOutput(path: string): string
-    local normalized = (path:gsub("\\", "/"))
-    if normalized:sub(1, 1) == "/" or normalized:match("^[A-Za-z]:/") then
+    local normalized = (path:replace("\\", "/"))
+    if normalized:sub(1, 1) == "/" or FOLDOUTPUTPATTERN:test(normalized) then
         return path
     end
     local parts: {string} = {}
-    for part in normalized:gmatch("[^/]+") do
+    for partmatch in PARTPATTERN:each(normalized) do
+        local part = partmatch.text
         if part == ".." and #parts > 0 and parts[#parts] ~= ".." then
             parts[#parts] = nil
         elseif part ~= "." then
@@ -104,9 +118,10 @@ local function run(options: any): integer
     -- The path names the module, and a module segment is lowercase luacase, so a path
     -- that spells anything else names a module no build accepts.
     if not options.inspect then
-        for segment in (moduleName as string):gmatch("[^.]+") do
-            if not segment:match("^[a-z][a-z0-9]*$") then
-                local escaped = segment:gsub("%p", "%%%0")
+        for segmentmatch in SEGMENTPATTERN:each(moduleName as string) do
+            local segment = segmentmatch.text
+            if not RUNPATTERN:test(segment) then
+                local escaped = ESCAPEDPATTERN:replace(segment, "%${0}")
                 local suggested = out:gsub(escaped .. "(%.nupp)$", headerModuleName(segment) .. "%1")
                 local problem = (
                     "%s names module segment %q; module segments are lowercase luacase"
@@ -135,7 +150,7 @@ local function run(options: any): integer
         -- could not be read, or the C preprocessor produced nothing from it.
         if asJson then
             local reason = tostring(warnings[1] or "cannot import " .. header)
-            local code = reason:find("^cannot read ") and report.UNREADABLE or report.TOOL_FAILED
+            local code = reason:startswith("cannot read ") and report.UNREADABLE or report.TOOL_FAILED
             return report.failure(REPORT_SCHEMA, {report.runDiagnostic(code, reason, nil, header)})
         end
         for _, warning in ipairs(warnings) do

@@ -89,7 +89,7 @@ local function refuses(action, expected)
     local ok, message = pcall(action)
     test.eq(ok, false)
     if expected then
-        assert(tostring(message):find(expected, 1, true), tostring(message))
+        assert(tostring(message):has(expected), tostring(message))
     end
 end
 

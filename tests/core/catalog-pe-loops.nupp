@@ -187,7 +187,7 @@ assert(strided(10) == 1480)
 assert(falling(7) == 7531)
 assert(leaping(math.maxinteger - 3) == 2)
 local stopped, problem = pcall(stalled, 3)
-assert(not stopped and tostring(problem):find("'for' step is zero", 1, true) ~= nil, tostring(problem))
+assert(not stopped and tostring(problem):has("'for' step is zero"), tostring(problem))
 
 export const result = sum(100) + countdown(3) + odd(9) + kept(4) + edge(math.maxinteger) + none(1) + listed({
     1,

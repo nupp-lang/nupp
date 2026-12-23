@@ -28,7 +28,7 @@ local function assertSuggested(src, label)
     local found = lint(src)
     testAssert.eq(#found, 1, (label or "expected one suggestion") .. "\n" .. src)
     testAssert.eq(found[1].lint, "reifiable-record", "lint name")
-    local asStruct = src:gsub("record ", "struct ", 1)
+    local asStruct = src:replace("record ", "struct ", 1)
     local result = parser.parse(asStruct, "test")
     testAssert.eq(#result.errors, 0, "the suggested source does not parse\n" .. asStruct)
     local diags = check.check(result, "test.nupp", envMod.new("."), {})
@@ -57,7 +57,7 @@ end
 ]])
     testAssert.eq(d.severity, "warning", "reported at the configured level")
     testAssert.eq(d.line, 1, "reported on the declaration")
-    testAssert.eq(d.msg:find("Vec2", 1, true) ~= nil, true, "names the record")
+    testAssert.eq(d.msg:has("Vec2"), true, "names the record")
     testAssert.eq(d.help ~= nil, true, "says what the change costs")
 end
 
@@ -335,8 +335,8 @@ end
 ]]
     -- Offsets are 1-based, as everywhere else in the toolchain.
     local applied = src:sub(1, edit.offset - 1) .. edit.newText .. src:sub(edit.offset + edit.length)
-    assert(applied:find("^local struct Holder"), "the keyword was replaced, not the field:\n" .. applied)
-    assert(applied:find("record: int32", 1, true), "the field called record survives:\n" .. applied)
+    assert(applied:startswith("local struct Holder"), "the keyword was replaced, not the field:\n" .. applied)
+    assert(applied:has("record: int32"), "the field called record survives:\n" .. applied)
 end
 
 return test

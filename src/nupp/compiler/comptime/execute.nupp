@@ -8,6 +8,9 @@ local materializeProviders = require("nupp.compiler.comptime.materialize.provide
 local interpret = require("nupp.compiler.pe.interpret")
 local policy = require("nupp.compiler.pe.policy")
 
+local regex = require("regex")
+local SPACESPATTERN = regex.compile([=[[[:space:]]+]=])
+
 local isToken = cst.isToken
 
 export const MAX_RESULT_BYTES: integer = 524288
@@ -737,13 +740,13 @@ local EXPRESSION_REFUSALS = {
 local function numberForm(node)
     local text = node.token and node.token.text or "0"
     local lower = text:lower()
-    if lower:find("ll", 1, true) or lower:sub(-1) == "i" then
+    if lower:has("ll") or lower:sub(-1) == "i" then
         return operation(function()
             unsupported(node, "a boxed integer literal")
         end)
     end
 
-    return constant(tonumber((text:gsub("_", ""))))
+    return constant(tonumber((text:replace("_", ""))))
 end
 
 local function binaryForm(state, node)
@@ -858,7 +861,7 @@ local function typePath(value)
     if not value then
         return nil
     elseif value.kind and value.kind:sub(1, 1) == "t" then
-        return cst.textOf(value):gsub("%s+", "")
+        return SPACESPATTERN:replace(cst.textOf(value), "")
     elseif value.kind == "name" then
         return value.token and value.token.text or nil
     elseif value.kind == "dotIndex" then
@@ -895,7 +898,7 @@ evalMulti = function(state, node)
             fail("NUPP2810", node, "derive.helper needs the provider module and one exported helper name")
         end
         local callee = evalExpr(state, node.obj)
-        local modulePath = cst.textOf(arguments[1]):gsub("%s+", "")
+        local modulePath = SPACESPATTERN:replace(cst.textOf(arguments[1]), "")
         local member = evalExpr(state, arguments[2])
         local descriptor = state.deriveHelpers and state.deriveHelpers[modulePath .. "." .. tostring(member)] or nil
         values = call(state, node, callee, {

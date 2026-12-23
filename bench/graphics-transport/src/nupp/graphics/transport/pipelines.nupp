@@ -5,6 +5,9 @@ local memory = require("nupp.runtime.provider.wgpumemory")
 local resources = require("nupp.graphics.transport.resources")
 local json = require("nupp.codec.json.provider")
 
+local regex = require("regex")
+local VISIBILITYPATTERN = regex.compile([[[A-Za-z0-9_]+]])
+
 local value = resources.value
 local named = resources.named
 local handle = resources.handle
@@ -23,7 +26,8 @@ local function bindLayout(registry: resources.Registry, action: any): nil
         local entry = @unsafe entries[i - 1]
         entry.binding = input.binding
         entry.visibility = 0
-        for visibility in input.visibility:gmatch("[%w_]+") do
+        for visibilitymatch in VISIBILITYPATTERN:each(input.visibility) do
+            local visibility = visibilitymatch.text
             entry.visibility = (entry.visibility | named("shader stage", visibility)) as uint64
         end
         assert(value(input.count) == nil, "GPU binding arrays are outside the fixture format")

@@ -64,7 +64,7 @@ function M.theContractRefusesWhatItCannotLayOut()
     local two = vector("aarch64-apple-darwin", 8, 1)
     test.eq(two.alignment, 8)
     local none, why = targetLayout.vector("m68k-unknown-none", 4, 4)
-    assert(none == nil and why:find("unknown target"), tostring(why))
+    assert(none == nil and why:has("unknown target"), tostring(why))
     local bad, badWhy = targetLayout.vector("aarch64-apple-darwin", 4, 0)
     assert(bad == nil and badWhy, tostring(badWhy))
 end
@@ -123,14 +123,14 @@ end
 function M.tierDependentFieldsHaveNoLayout()
     local mask = {tag = "nominal", origin = {moduleName = "simd", name = "Mask"}, typeArgs = {{tag = "float32"}}}
     local _, why = targetLayout.of(struct{{"hit", mask}}, "aarch64-apple-darwin")
-    assert(why and why:find("a mask has no storage layout", 1, true), tostring(why))
+    assert(why and why:has("a mask has no storage layout"), tostring(why))
     local preferred = {
         tag = "nominal",
         origin = {moduleName = "simd", name = "Vector"},
         typeArgs = {{tag = "float32"}, {tag = "nominal", origin = {moduleName = "simd", name = "Preferred"}}},
     }
     local _, reason = targetLayout.of(struct{{"v", preferred}}, "aarch64-apple-darwin")
-    assert(reason and reason:find("tier-dependent species", 1, true), tostring(reason))
+    assert(reason and reason:has("tier-dependent species"), tostring(reason))
 end
 
 return M

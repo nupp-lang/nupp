@@ -40,6 +40,33 @@ local handlers = require("nupp.compiler.pe.handlers")
 local graphstage = require("nupp.compiler.pe.graphstage")
 local background = require("nupp.compiler.pe.background")
 local tierup = require("nupp.compiler.pe.tierup")
+
+local regex = require("regex")
+local STATUSPATTERN = regex.compile([=[status=([0-9]+)[[:space:]]*$]=])
+local STATUSPATTERN2 = regex.compile([=[status=[0-9]+[[:space:]]*$]=])
+local ARMPATTERN = regex.compile([[arm64]])
+local AARCHPATTERN = regex.compile([[aarch64]])
+local PUNCTPATTERN = regex.compile([=[[[:punct:]]]=])
+local WHYPATTERN = regex.compile([[tierup refused: ([^\n]*)]])
+local NAMEPATTERN = regex.compile([=[tierup loops of ([^[:space:]]+) ([0-9]+) of ([0-9]+)]=])
+local SAMPLEPATTERN = regex.compile([[tierup schedule ([0-9.]+)]])
+local SIZEPATTERN = regex.compile([[tierup code words ([0-9]+)]])
+local COUNTPATTERN = regex.compile([[gc jitcode ([0-9]+)]])
+local COUNTPATTERN2 = regex.compile([[gc jitenter ([0-9]+)]])
+local CONCURRENTPATTERN = regex.compile([[tierup concurrent work ([0-9]+)]])
+local ANSWEREDPATTERN = regex.compile([[tierup compiled ([0-9]+)]])
+local LIBRARYPATTERN = regex.compile([[(?s)^(.*)[/\\][^/\\]+$]])
+local LIBRARYPATTERN2 = regex.compile([[([^\n\r]+)\r?\n?$]])
+local FILENAMEPATTERN = regex.compile([[([^/]+)$]])
+local LINEPATTERN = regex.compile([[([^\n]*)\n]])
+local NAMEPATTERN2 = regex.compile([[^local function ([A-Za-z0-9_]+)\(]])
+local DEFINITIONSPATTERN = regex.compile([[(?s)^(.*)\nreturn \{\n]])
+local MODULEPATTERN = regex.compile([[[A-Za-z0-9]+$]])
+local NAMEPATTERN3 = regex.compile([=[passes ([^[:space:]]+) ([0-9]+) ([^\n]*)]=])
+local PASSPATTERN = regex.compile([=[([^[:space:]]+)=([0-9.]+)]=])
+local NAMEPATTERN4 = regex.compile([=[code ([^[:space:]]+) ([0-9]+) ([A-Fa-f0-9]+)]=])
+local COUNTPATTERN3 = regex.compile([[scale ([0-9]+) ([0-9]+) ([0-9.]+) ([0-9.]+)]])
+local NAMEPATTERN5 = regex.compile([=[measure ([^[:space:]]+) ([0-9]+) ([0-9.]+) ([0-9.]+) ([0-9.]+)]=])
 local M = {}
 
 function M.guestWordsKeepAllFourBytesInLittleEndianOrder()
@@ -63,7 +90,7 @@ function M.theGuestPrefixUsesTheMeasuredCallExtent()
     local callee = {frameBytes = 32, words = {42}, fixupWord = {}, fixupKind = {}, fixupName = {}, fixupAddend = {},}
     local functions = {callee = callee}
     local ok, err = pcall(link.prepareTrusted, {root}, functions, 47)
-    test(not ok and tostring(err):find("core link call-chain spill extent", 1, true), "reject before emitting")
+    test(not ok and tostring(err):has("core link call-chain spill extent"), "reject before emitting")
     local extent, finish = link.prepareTrusted({root}, functions, 48)
     test.eq(extent, 48)
     local linked = finish({99, extent})
@@ -80,7 +107,7 @@ local MEASURE = os.getenv("NUPP_PE_MEASURE") == "1"
 local REPORT = paths.root .. "/build/pe-tierup-measure.md"
 
 local function quote(value)
-    return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+    return "'" .. tostring(value):replace("'", "'\\''") .. "'"
 end
 
 local function write(path, bytes)
@@ -104,15 +131,15 @@ local function shellRun(command)
     local pipe = assert(io.popen(command .. " 2>&1; echo status=$?"))
     local text = pipe:read("a")
     pipe:close()
-    local status = tonumber(text:match("status=(%d+)%s*$"))
+    local status = tonumber(STATUSPATTERN:find(text)?.:get(1))
 
-    return status, (text:gsub("status=%d+%s*$", ""))
+    return status, (STATUSPATTERN2:replace(text, ""))
 end
 
 local function arm64()
     local status, text = shellRun("uname -m")
 
-    return status == 0 and (text:match("arm64") or text:match("aarch64")) ~= nil
+    return status == 0 and (ARMPATTERN:find(text)?.text or AARCHPATTERN:find(text)?.text) ~= nil
 end
 
 local function bridge(target)
@@ -183,7 +210,7 @@ local function derived(names)
     end
     local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
     local build = service.buildUnits(fixtures, roots, handlerRoots)
-    local path = paths.root .. "/src/" .. handlers.STEP_MODULE:gsub("%.", "/") .. ".nupp"
+    local path = paths.root .. "/src/" .. handlers.STEP_MODULE:replace(".", "/") .. ".nupp"
     local step = coreform.desugar(build.session.tree(handlers.STEP_MODULE).root, path)
     local made = {}
 
@@ -195,7 +222,7 @@ local function derived(names)
             local module = build.session.module(declaration.moduleName)
             local owner = module.exports[declaration.name] or module.functions[declaration.name]
             local ok, g = pcall(units.graph, owner, service.options(build.catalog, owner), nativegraph)
-            if not ok and not tostring(g):find("^unit " .. key:gsub("%p", "%%%0") .. " is not built: ") then
+            if not ok and not tostring(g):find("^unit " .. PUNCTPATTERN:replace(key, "%${0}") .. " is not built: ") then
                 error(g, 0)
             end
             made[key] = ok and g or false
@@ -413,28 +440,34 @@ local function run(tool, dir, jit, options)
         result = readWord(out, 1)
     end
     local refusals = {}
-    for why in text:gmatch("tierup refused: ([^\n]*)") do
+    for whymatch in WHYPATTERN:each(text) do
+        local why = whymatch:get(1)
         refusals[#refusals + 1] = why
     end
     local loops = {}
     local asked = {}
-    for name, count, of in text:gmatch("tierup loops of (%S+) (%d+) of (%d+)") do
+    for namematch in NAMEPATTERN:each(text) do
+        local name, count, of = namematch:get(1), namematch:get(2), namematch:get(3)
         loops[name], asked[name] = tonumber(count), tonumber(of)
     end
 
     local scheduling, words = {}, {}
-    for sample in text:gmatch("tierup schedule ([%d.]+)") do
+    for samplematch in SAMPLEPATTERN:each(text) do
+        local sample = samplematch:get(1)
         scheduling[#scheduling + 1] = assert(tonumber(sample))
     end
-    for size in text:gmatch("tierup code words (%d+)") do
+    for sizematch in SIZEPATTERN:each(text) do
+        local size = sizematch:get(1)
         words[#words + 1] = assert(tonumber(size))
     end
     -- The joined worker prints its counters before the guest's last summary.
     local compiled, entered
-    for count in text:gmatch("gc jitcode (%d+)") do
+    for countmatch in COUNTPATTERN:each(text) do
+        local count = countmatch:get(1)
         compiled = tonumber(count)
     end
-    for count in text:gmatch("gc jitenter (%d+)") do
+    for countmatch2 in COUNTPATTERN2:each(text) do
+        local count = countmatch2:get(1)
         entered = tonumber(count)
     end
 
@@ -442,12 +475,12 @@ local function run(tool, dir, jit, options)
         status = status,
         result = result,
         text = text,
-        concurrent = tonumber(text:match("tierup concurrent work (%d+)")),
+        concurrent = tonumber(CONCURRENTPATTERN:find(text)?.:get(1)),
         scheduling = scheduling,
         words = words,
         compiled = compiled,
         entered = entered,
-        answered = tonumber(text:match("tierup compiled (%d+)")),
+        answered = tonumber(ANSWEREDPATTERN:find(text)?.:get(1)),
         refusals = refusals,
         loops = loops,
         asked = asked
@@ -474,11 +507,11 @@ local function stageLibrary(dir, target)
         library = os.getenv("NUPP_TEST_WIN64_LIBFFI")
     elseif target then
         local runtimePath = assert(os.getenv("NUPP_CORE_RUNTIME"), "the core runtime is not installed")
-        library = assert(runtimePath:match("^(.*)[/\\][^/\\]+$")) .. "/lib/" .. libffi
+        library = assert(LIBRARYPATTERN:find(runtimePath)?.:get(1)) .. "/lib/" .. libffi
     else
         local status, output = shellRun("sh " .. quote(paths.root .. "/scripts/native-libraries") .. " libffi")
         assert(status == 0, "libffi did not build: " .. output)
-        library = assert(output:match("([^\r\n]+)\r?\n?$")) .. "/lib/" .. libffi
+        library = assert(LIBRARYPATTERN2:find(output)?.:get(1)) .. "/lib/" .. libffi
     end
     assert(fs.mkdir(dir .. "/lib"))
     assert(fs.copyFile(library, dir .. "/lib/" .. libffi), "cannot stage libffi")
@@ -606,12 +639,13 @@ end
 
 -- Linked guest bodies keep the positions of their source definitions.
 local function bodiesFor(source, fixture, names)
-    local filename = assert(fixture:match("([^/]+)$")) .. ".nupp"
+    local filename = assert(FILENAMEPATTERN:find(fixture)?.:get(1)) .. ".nupp"
     local definitions = {}
     local line = 0
-    for text in (assert(read(paths.root .. "/" .. fixture .. ".nupp")) .. "\n"):gmatch("([^\n]*)\n") do
+    for textmatch in LINEPATTERN:each(assert(read(paths.root .. "/" .. fixture .. ".nupp")) .. "\n") do
+        local text = textmatch:get(1)
         line = line + 1
-        local name = text:match("^local function ([%w_]+)%(")
+        local name = NAMEPATTERN2:find(text)?.:get(1)
         if name and names[name] then
             definitions[line] = name
         end
@@ -619,7 +653,7 @@ local function bodiesFor(source, fixture, names)
     local bodies = {}
     for _, fn in ipairs(source.executable.functions) do
         local name = fn.defined and definitions[fn.defined[1]]
-        if name and fn.source and fn.source:gsub("^@", ""):match("([^/]+)$") == filename then
+        if name and fn.source and FILENAMEPATTERN:find((fn.source:cutprefix("@")))?.:get(1) == filename then
             assert(not bodies[name], "multiple checked bodies for " .. name)
             bodies[name] = fn
         end
@@ -700,7 +734,7 @@ local SCALAR_CORPUS = paths.tests .. "/compiler/pe/corpus/"
 -- keeps the guest entry from treating those calls as compile-time constants.
 local function scalarFixture(fixture, module, names, cases, target)
     local original = assert(read(SCALAR_CORPUS .. "scalar.nupp"))
-    local definitions = assert(original:match("^(.*)\nreturn {\n"))
+    local definitions = assert(DEFINITIONSPATTERN:find(original)?.:get(1))
     local source = {
         "module " .. module,
         definitions,
@@ -758,7 +792,7 @@ function M.theScalarCorpusResumesAtEachBoundary()
     if target then
         stageLibrary(dir, target)
     end
-    local module = "pegraphscalar" .. assert(dir:match("[%w]+$")):lower()
+    local module = "pegraphscalar" .. assert(MODULEPATTERN:find(dir)?.text):lower()
     local fixture = "build/" .. module
     local inputs = scalarFixture(fixture, module, names, cases, target)
     local original, kit, _, source = program(fixture, nil, opcodes, target)
@@ -948,17 +982,23 @@ function M.measuredLoops()
             local r = run(tool, dir, true, {kit = variant[1] .. ".bin"})
             test.eq(r.status, 0, r.text)
             if variant[1] == "plain" then
-                for name, count, fields in r.text:gmatch("passes (%S+) (%d+) ([^\n]*)") do
+                for namematch2 in NAMEPATTERN3:each(r.text) do
+                    local name, count, fields = namematch2:get(1), namematch2:get(2), namematch2:get(3)
                     local row = passes[name] or {}
                     passes[name], instructions[name] = row, tonumber(count)
-                    for pass, ms in fields:gmatch("(%S+)=([%d.]+)") do
+                    for passmatch in PASSPATTERN:each(fields) do
+                        local pass, ms = passmatch:get(1), passmatch:get(2)
                         row[pass] = math.min(row[pass] or math.huge, tonumber(ms))
                     end
                 end
-                for name, words, hash in r.text:gmatch("code (%S+) (%d+) (%x+)") do
+                for namematch3 in NAMEPATTERN4:each(r.text) do
+                    local name, words, hash = namematch3:get(1), namematch3:get(2), namematch3:get(3)
                     codes[name] = words .. " words, " .. hash
                 end
-                for count, made, allocation, whole in r.text:gmatch("scale (%d+) (%d+) ([%d.]+) ([%d.]+)") do
+                for countmatch3 in COUNTPATTERN3:each(r.text) do
+                    local count, made, allocation, whole = countmatch3:get(
+                        1
+                    ), countmatch3:get(2), countmatch3:get(3), countmatch3:get(4)
                     local key = tonumber(count)
                     local size = sizes[key] or {instructions = tonumber(made), allocate = math.huge, whole = math.huge}
                     size.allocate = math.min(size.allocate, tonumber(allocation))
@@ -966,9 +1006,10 @@ function M.measuredLoops()
                     sizes[key] = size
                 end
             end
-            for name, iterations, cold, hot, compile in r.text:gmatch(
-                "measure (%S+) (%d+) ([%d.]+) ([%d.]+) ([%d.]+)"
-            ) do
+            for namematch4 in NAMEPATTERN5:each(r.text) do
+                local name, iterations, cold, hot, compile = namematch4:get(
+                    1
+                ), namematch4:get(2), namematch4:get(3), namematch4:get(4), namematch4:get(5)
                 local row = best[name] or {iterations = tonumber(iterations), cold = math.huge, hot = math.huge}
                 row.cold = math.min(row.cold, tonumber(cold))
                 row.hot = math.min(row.hot, tonumber(hot))

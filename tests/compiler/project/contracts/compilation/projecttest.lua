@@ -11,6 +11,9 @@ local remove = fixture.remove
 local hostSystem = require("helpers.projectfixture").hostSystem
 local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
 
+local regex = require("regex")
+local FUNCTIONANSWERPATTERN = regex.compile([[(?s)function M.answer]])
+
 local M = {}
 
 -- A docs target with no outDir does not land in the manifest's default
@@ -226,7 +229,7 @@ return {
     testAssert.eq(warm.generatedModules, 0, "warm build generates no modules")
     testAssert.eq(warm.reusedModules, 2 + runtime, "warm build reuses the project and runtime closure")
 
-    write(dir .. "/src/lib.nupp", depV1:gsub("return 1", "return 2"))
+    write(dir .. "/src/lib.nupp", depV1:replace("return 1", "return 2"))
     local bodyEdit = {}
     testAssert.eq(project.build(dir, {stats = bodyEdit}), 0)
     testAssert.eq(bodyEdit.checkedModules, 1, "body edit checks only the changed dependency")
@@ -240,12 +243,12 @@ return {
         dir .. "/src/lib.nupp",
         table.concat(
             {
-                depV1:gsub("return 1", "return 2"),
+                depV1:replace("return 1", "return 2"),
                 "-- Change the returned module interface without breaking consumers.",
             },
             "\n"
         )
-            :gsub("return { answer = answer }", "return { answer = answer, label = 'answer' }")
+            :replace("return { answer = answer }", "return { answer = answer, label = 'answer' }")
     )
     local interfaceEdit = {}
     testAssert.eq(project.build(dir, {stats = interfaceEdit}), 0)
@@ -274,7 +277,7 @@ return {
     testAssert.eq(project.check(dir, {stats = {}, diagnostics = {}}), 0)
     write(
         dir .. "/src/lib.nupp",
-        lib:gsub("function M.answer", '@deprecated(replacement = "lib.currentAnswer")\nfunction M.answer')
+        FUNCTIONANSWERPATTERN:replace(lib, "@deprecated(replacement = \"lib.currentAnswer\")\nfunction M.answer")
     )
     local stats, diagnostics = {}, {}
     testAssert.eq(project.check(dir, {stats = stats, diagnostics = diagnostics}), 0)
@@ -325,13 +328,13 @@ return {
     testAssert.eq(project.build(dir, {stats = warm}), 0)
     testAssert.eq(warm.checkedModules, 0, "unchanged project is warm")
 
-    write(dir .. "/src/unrelated.nupp", unrelated:gsub("value: number", "value: string"))
+    write(dir .. "/src/unrelated.nupp", unrelated:replace("value: number", "value: string"))
     local unrelatedEdit = {}
     testAssert.eq(project.build(dir, {stats = unrelatedEdit}), 0)
     testAssert.eq(unrelatedEdit.checkedModules, 1, "unrelated export edit checks only its declaring module")
     testAssert.eq(unrelatedEdit.reusedModules, 2 + runtime, "the reflecting module and runtime remain reusable")
 
-    write(dir .. "/src/model.nupp", model:gsub("name: string", "name: string\n   count: integer"))
+    write(dir .. "/src/model.nupp", model:replace("name: string", "name: string\n   count: integer"))
     local reflectedEdit = {}
     testAssert.eq(project.build(dir, {stats = reflectedEdit}), 0)
     testAssert.eq(reflectedEdit.checkedModules, 2, "reflected field edit checks its declaration and reader")

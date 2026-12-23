@@ -4,6 +4,9 @@ local arm = require("nupp.compiler.s0.arm64")
 local selector = require("nupp.compiler.s0.select")
 local nativeos = require("nupp.compiler.vm.nativeos")
 
+local regex = require("regex")
+local COREPATTERN = regex.compile([[^core_os_([0-9]+)$]])
+
 -- Where an unsigned-offset load or store keeps its scaled offset.
 const SCALED_OFFSET: integer = 10
 
@@ -210,7 +213,7 @@ export function prepareTrusted(
         for at, kind in ipairs(code.fixupKind) do
             if kind == selector.IMPORT_LOAD then
                 local name = code.fixupName[at]
-                slots[name] = tonumber((assert(name:match("^core_os_(%d+)$"), "core link import name")))
+                slots[name] = tonumber((assert(COREPATTERN:find(name)?.:get(1), "core link import name")))
             end
         end
         imports[code] = slots

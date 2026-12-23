@@ -117,7 +117,7 @@ function M.interpretationAnswersTheFixture()
     test.eq(run("falling", 7), 7531)
     test.eq(run("leaping", math.maxinteger - 3), 2)
     local ok, problem = pcall(run, "stalled", 3)
-    assert(not ok and tostring(problem):find("'for' step is zero", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("'for' step is zero"), tostring(problem))
 end
 
 -- A step the evaluator knows settles the loop's direction: no test of the

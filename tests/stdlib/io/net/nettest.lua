@@ -238,7 +238,7 @@ function M.readReportsWhyItCouldNotRead()
     local stream = connected({readFails = "connection reset"})
     local got, why = stream:read(4)
     testAssert.eq(got, nil, "a failed read answers nil")
-    assert(why ~= nil and why:find("connection reset", 1, true) ~= nil, "and carries what the platform said")
+    assert(why ~= nil and why:has("connection reset"), "and carries what the platform said")
     stream:close()
 end
 
@@ -315,16 +315,16 @@ function M.directionViewsExposeOnlyTheirOwnHalf()
     local reader = stream:asreader()
     local wrote, writeWhy = reader:write("wrong way")
     testAssert.eq(wrote, false, "a reading view cannot write")
-    assert(tostring(writeWhy):find("read-only", 1, true) ~= nil, "and says which direction it has")
+    assert(tostring(writeWhy):has("read-only"), "and says which direction it has")
     local flushed, flushWhy = reader:flush()
     testAssert.eq(flushed, false, "a reading view cannot flush writes")
-    assert(tostring(flushWhy):find("read-only", 1, true) ~= nil, "and gives the same direction reason")
+    assert(tostring(flushWhy):has("read-only"), "and gives the same direction reason")
     reader:close()
 
     local writer = stream:aswriter()
     local bytes, readWhy = writer:read(1)
     testAssert.eq(bytes, nil, "a writing view cannot read")
-    assert(tostring(readWhy):find("write-only", 1, true) ~= nil, "and says which direction it has")
+    assert(tostring(readWhy):has("write-only"), "and says which direction it has")
     writer:close()
     stream:close()
 end
@@ -363,20 +363,14 @@ function M.listenReportsWhyItCouldNotBind()
     install((fakeBackend({listenFails = "address already in use"})))
     local listener, why = net.listen({host = "127.0.0.1", port = 80})
     testAssert.eq(listener, nil, "a refused bind answers nil")
-    assert(
-        why ~= nil and tostring(why):find("address already in use", 1, true) ~= nil,
-        "and carries what the platform said"
-    )
+    assert(why ~= nil and tostring(why):has("address already in use"), "and carries what the platform said")
 end
 
 function M.connectReportsWhyItCouldNotConnect()
     install((fakeBackend({connectFails = "connection refused"})))
     local stream, why = net.connect({host = "example", port = 80})
     testAssert.eq(stream, nil, "a refused connect answers nil")
-    assert(
-        why ~= nil and tostring(why):find("connection refused", 1, true) ~= nil,
-        "and carries what the platform said"
-    )
+    assert(why ~= nil and tostring(why):has("connection refused"), "and carries what the platform said")
     testAssert.eq(why.kind, "refused", "as a refusal a caller can branch on")
 end
 
@@ -429,7 +423,7 @@ function M.abandoningAConnectReleasesItsRequest()
     local connected, why = pcall(net.connect, {host = "example", port = 80})
     installation:close()
     testAssert.eq(connected, false, "a forbidden park refuses the connect")
-    assert(tostring(why):find("cannot suspend", 1, true) ~= nil, "and reports the refused suspension")
+    assert(tostring(why):has("cannot suspend"), "and reports the refused suspension")
     assert(state.closedConnect, "and releases the in-flight connection request")
 end
 
@@ -441,7 +435,7 @@ function M.aFailedConnectPollReleasesItsRequest()
     install(backend)
     local connected, why = pcall(net.connect, {host = "example", port = 80})
     testAssert.eq(connected, false, "a provider exception refuses the connect")
-    assert(tostring(why):find("broken poll", 1, true) ~= nil, "and preserves the provider failure")
+    assert(tostring(why):has("broken poll"), "and preserves the provider failure")
     assert(state.closedConnect, "and releases the in-flight connection request")
 end
 
@@ -518,10 +512,7 @@ function M.bindReportsWhyItCouldNotBind()
     install((fakeBackend({bindFails = "address already in use"})))
     local socket, why = net.bind({host = "0.0.0.0", port = 53})
     testAssert.eq(socket, nil, "a refused bind answers nil")
-    assert(
-        why ~= nil and tostring(why):find("address already in use", 1, true) ~= nil,
-        "and carries what the platform said"
-    )
+    assert(why ~= nil and tostring(why):has("address already in use"), "and carries what the platform said")
 end
 
 function M.flushWaitsForTheQueueToEmpty()
@@ -636,7 +627,7 @@ function M.aSocketPathMayBeAPathValue()
     assert(why ~= nil, "and says why")
     local ok, problem = pcall(net.listen, {path = 42})
     testAssert.eq(ok, false, "a number is not a path")
-    assert(tostring(problem):find("path", 1, true) ~= nil, tostring(problem))
+    assert(tostring(problem):has("path"), tostring(problem))
 end
 
 function M.keepAliveDelayIsMilliseconds()
@@ -659,7 +650,7 @@ function M.providerByteCountsCannotExceedTheRequest()
     local stream = assert(net.connect({host = "example", port = 80}))
     local bytes, why = stream:read(2)
     testAssert.eq(bytes, nil, "an oversized provider read is refused")
-    assert(tostring(why):find("more bytes", 1, true) ~= nil, "and says which contract was broken")
+    assert(tostring(why):has("more bytes"), "and says which contract was broken")
     stream:close()
 
     backend = fakeBackend({})
@@ -670,7 +661,7 @@ function M.providerByteCountsCannotExceedTheRequest()
     stream = assert(net.connect({host = "example", port = 80}))
     local wrote, writeWhy = stream:write("short")
     testAssert.eq(wrote, false, "an oversized provider write count is refused")
-    assert(tostring(writeWhy):find("invalid write count", 1, true) ~= nil, "and says which contract was broken")
+    assert(tostring(writeWhy):has("invalid write count"), "and says which contract was broken")
     stream:close()
 
     backend = fakeBackend({})
@@ -682,7 +673,7 @@ function M.providerByteCountsCannotExceedTheRequest()
     local destination = require("bytes").Buffer.create()
     local message, datagramWhy = socket:receivefrom(destination, 4)
     testAssert.eq(message, nil, "an oversized datagram with no peer is refused")
-    assert(tostring(datagramWhy):find("invalid datagram", 1, true) ~= nil, "and reports the malformed result")
+    assert(tostring(datagramWhy):has("invalid datagram"), "and reports the malformed result")
     destination:close()
     socket:close()
 end

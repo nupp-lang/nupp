@@ -7,6 +7,21 @@
 -- wall and CPU time, and the case it ran in. Two lines with the same kind and
 -- key are the same work done twice. Nothing reads these during the run.
 
+local regex = require("regex")
+local PRIVATEVARPATTERN = regex.compile([[/private/var/folders/[^[:space:]"']+]])
+local HEXPATTERN = regex.compile([[^([A-Fa-f0-9]+)]])
+local COMMANDDIRECTORYPATTERN = regex.compile([=[^[[:space:]]*cd[[:space:]]+'([^']+)']=])
+local COMMANDDIRECTORYPATTERN2 = regex.compile([=[^[[:space:]]*cd[[:space:]]+"([^"]+)"]=])
+local COMMANDDIRECTORYPATTERN3 = regex.compile([=[^[[:space:]]*cd[[:space:]]+([^[:space:]\&;]+)]=])
+local OUTPATTERN = regex.compile([=[[^A-Za-z0-9]]=])
+local TRIVIALPATTERN = regex.compile([=[^[[:space:]]*mkdir ]=])
+local INSTALLPATTERN = regex.compile([=[^[[:space:]]*rm ]=])
+local KILLPATTERN = regex.compile([=[^[[:space:]]*kill ]=])
+local TESTPATTERN = regex.compile([=[^[[:space:]]*test ]=])
+local VARFOLDERSPATTERN = regex.compile([[/var/folders/[^[:space:]"']+]])
+local TMPLUAPATTERN = regex.compile([[/tmp/lua_[A-Za-z0-9_]+[^[:space:]"']*]])
+local TMPPATTERN = regex.compile([[/tmp/[A-Za-z0-9\-._]+]])
+
 local M = {}
 
 local unpack = table.unpack or unpack
@@ -147,10 +162,13 @@ end
 -- Temporary names differ on every call; the work does not.
 local function normalized(command)
     return (
-        command:gsub("/private/var/folders/[^%s'\"]+", "<tmp>")
-            :gsub("/var/folders/[^%s'\"]+", "<tmp>")
-            :gsub("/tmp/lua_[%w_]+[^%s'\"]*", "<tmp>")
-            :gsub("/tmp/[%w_.-]+", "<tmp>")
+        TMPPATTERN:replace(
+            TMPLUAPATTERN:replace(
+                VARFOLDERSPATTERN:replace(PRIVATEVARPATTERN:replace(command, "<tmp>"), "<tmp>"),
+                "<tmp>"
+            ),
+            "<tmp>"
+        )
     )
 end
 
@@ -175,13 +193,13 @@ local function treeDigest(directory)
     local text = pipe:read("*a") or ""
     pipe:close()
 
-    return text:match("^(%x+)") or ""
+    return HEXPATTERN:find(text)?.:get(1) or ""
 end
 
 local function commandDirectory(command)
-    return command:match("^%s*cd%s+'([^']+)'")
-        or command:match('^%s*cd%s+"([^"]+)"')
-        or command:match("^%s*cd%s+([^%s;&]+)")
+    return COMMANDDIRECTORYPATTERN:find(command)?.:get(1)
+        or COMMANDDIRECTORYPATTERN2:find(command)?.:get(1)
+        or COMMANDDIRECTORYPATTERN3:find(command)?.:get(1)
 end
 
 function M.case(suite, case)
@@ -197,7 +215,7 @@ function M.install(directory)
     end
     processTag = pid .. "-" .. tostring(os.time())
     os.execute("mkdir -p '" .. directory .. "'")
-    out = io.open(directory .. "/trace-" .. processTag .. "-" .. tostring({}):gsub("%W", "") .. ".jsonl", "ab")
+    out = io.open(directory .. "/trace-" .. processTag .. "-" .. OUTPATTERN:replace(tostring({}), "") .. ".jsonl", "ab")
     if not out then
         return
     end
@@ -333,10 +351,10 @@ function M.install(directory)
             return originalExecute(command, ...)
         end
         local text = normalized(tostring(command))
-        local trivial = text:match("^%s*mkdir ")
-            or text:match("^%s*rm ")
-            or text:match("^%s*kill ")
-            or text:match("^%s*test ")
+        local trivial = TRIVIALPATTERN:find(text)?.text
+            or INSTALLPATTERN:find(text)?.text
+            or KILLPATTERN:find(text)?.text
+            or TESTPATTERN:find(text)?.text
         local key = not trivial and digest(text .. "\0" .. treeDigest(commandDirectory(tostring(command)))) or nil
         local began, cpu = wall(), os.clock()
         local results = pack(originalExecute(command, ...))

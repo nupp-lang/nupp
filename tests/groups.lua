@@ -156,19 +156,22 @@ local groups = {
 -- Scope is a coverage obligation, independent of execution lanes.
 -- A new repository suite must choose an obligation here.
 local scopes = {}
-for name in (
-    [[
+for _, name in ipairs(
+    (
+        [[
 asserttest base64test bitsettest bufferapitest compressiondifferentialtest compressionprovidertest
 digestprovidertest digesttest sustest taskfailuretest taskstest
 workerstartuptest workersupporttest boundedcachetest portablefiletest
 processfiletest processprovidertest processtest scalaradapterstest jsonfuseddifferentialtest
 jsonpolicytest valuebuildertest standardtabletest typefactoriestest
 ]]
-):gmatch("%S+") do
+    ):fields()
+) do
     scopes[name] = "unit"
 end
-for name in (
-    [[
+for _, name in ipairs(
+    (
+        [[
 allocatorcontracttest aotinstructionstest aotrelationstest aotsimdindicestest aottest aottexttest
 aotverifytest aotvisittest allowtest apishortnamestest argumentplucktest
 associatedcompletetest associatedcomposetest associatedconformancetest associatedcycletest associateddecltest
@@ -195,11 +198,13 @@ docheadingstest doclinkstest overloaddoctest duplicatestest fmtfuzztest
 fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest authorcheckstest
 toollayeringtest testrunnertest
 ]]
-):gmatch("%S+") do
+    ):fields()
+) do
     scopes[name] = "component"
 end
-for name in (
-    [[
+for _, name in ipairs(
+    (
+        [[
 aotblockguardtest aotbudgettest aotbuildtest aotchecktest aotclitest
 aotdifferentialtest aotexpressiontest aotincrementaltest aotmixedwidthtest aotnativeonlytest
 aotsimdconditiontest aotsymboltest aotvectorfieldtest apiidentitytest 
@@ -225,34 +230,43 @@ referencetest fmtclitest fmtcorpustest inlinepathtest fmttreetest
 associatedtoolingtest lspclitest lsptest sharedservertest sharedstatetest repositoryscriptstest
 runnertest testtimingstest buildprogresstest buildtest
 ]]
-):gmatch("%S+") do
+    ):fields()
+) do
     scopes[name] = "integration"
 end
-for name in (
-    [[
+for _, name in ipairs(
+    (
+        [[
 hostbinarytest hostembeddingtest spitest bootstraptest bundletest
 releasetest rocktest spipackagetest worktreetest
 rusttoolchaintest toolchaintest
 ]]
-):gmatch("%S+") do
+    ):fields()
+) do
     scopes[name] = "delivery"
 end
 
-for name in (
-    "compressiontest digestboundarytest eventstest gpudevicetest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest sdlgamepadtest sdlpumptest sdlruntimetest sdlwindowtest streamadapterstest"
-):gmatch("%S+") do
+for _, name in ipairs(
+    (
+        "compressiontest digestboundarytest eventstest gpudevicetest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest sdlgamepadtest sdlpumptest sdlruntimetest sdlwindowtest streamadapterstest"
+    ):fields()
+) do
     scopes[name] = "integration"
 end
-for name in (
-    "pooltest structpooltest randomtest stringhelperstest stringfallbacktest nuppsuitetest windowtest gamepadtest"
-):gmatch("%S+") do
+for _, name in ipairs(
+    (
+        "pooltest structpooltest randomtest stringhelperstest stringfallbacktest nuppsuitetest windowtest gamepadtest"
+    ):fields()
+) do
     scopes[name] = "component"
 end
 scopes.serdecheckcontracttest = "component"
-for name in (
-    "xmlreadertest xmlcodecdecodetest xmlcodecencodetest xmlstreamingtest xmlnamespacestest xmlencodingtest"
-    .. " xmltreetest xmlwritertest xmldifferentialtest xmlfeedstest"
-):gmatch("%S+") do
+for _, name in ipairs(
+    (
+        "xmlreadertest xmlcodecdecodetest xmlcodecencodetest xmlstreamingtest xmlnamespacestest xmlencodingtest"
+        .. " xmltreetest xmlwritertest xmldifferentialtest xmlfeedstest"
+    ):fields()
+) do
     scopes[name] = "component"
 end
 scopes.xmlconformancetest = "integration"
@@ -268,15 +282,18 @@ scopes.bigbackingstest = "integration"
 scopes.testcachetest = "integration"
 scopes.modulecachetest = "unit"
 scopes.sharedcachetest = "integration"
-for name in (
-    "serdecapabilitycontracttest serdedocumentcontracttest serdeprotocolcontracttest serdebindingcontracttest"
-):gmatch("%S+") do
+for _, name in ipairs(
+    (
+        "serdecapabilitycontracttest serdedocumentcontracttest serdeprotocolcontracttest serdebindingcontracttest"
+    ):fields()
+) do
     scopes[name] = "integration"
 end
 
 -- The surviving core runner uses the same policy after integration.
-for name in (
-    [[
+for _, name in ipairs(
+    (
+        [[
 callargumenttest compilerbackendtest coregraphbudgettest
 corebuildoutputtest coregraphcatalogtest coregraphcodectest coregraphcontractstest coregraphexecutabletest coreopcodeidstest corepiecetest coreinspecttest
 coretaskownershiptest ownedcallablestest corewarnlogtest declaredborrowtest densecstwalktest corelibrarycallstest
@@ -296,10 +313,11 @@ vmfornumtest vmindexkeytest vmopcodetabletest
 vmqualifiedcleanuptest vmspanaccesstest
 workerreporttest
 ]]
-):gmatch("%S+") do
+    ):fields()
+) do
     scopes[name] = "integration"
 end
-for name in ("targetmanifesttest"):gmatch("%S+") do
+for _, name in ipairs(("targetmanifesttest"):fields()) do
     scopes[name] = "delivery"
 end
 scopes.opensslpintest = "delivery"
@@ -324,7 +342,9 @@ scopes.nativeforeignmodetest = "integration"
 scopes.nativecodecabittest = "integration"
 
 -- The owned native backend's own cases (nupp.compiler.s0).
-for name in ("s0allocationtest s0arm64test s0framepairtest s0oracletest s0readertest s0selectiontest"):gmatch("%S+") do
+for _, name in ipairs(
+    ("s0allocationtest s0arm64test s0framepairtest s0oracletest s0readertest s0selectiontest"):fields()
+) do
     scopes[name] = "component"
 end
 
@@ -597,7 +617,7 @@ local profiles = {
 local packages = {}
 
 local function enable(profile, paths)
-    for path in paths:gmatch("%S+") do
+    for _, path in ipairs(paths:fields()) do
         packages[path] = profiles[profile]
     end
 end
@@ -852,7 +872,7 @@ packages["."] = {cache = false, reason = "Native compiler, core ABI and external
 local runtimes = {}
 
 local function requires(runtime, reason, names)
-    for name in names:gmatch("%S+") do
+    for _, name in ipairs(names:fields()) do
         assert(runtimes[name] == nil, name .. " is required of a runtime twice")
         runtimes[name] = {runtime = runtime, reason = reason}
     end

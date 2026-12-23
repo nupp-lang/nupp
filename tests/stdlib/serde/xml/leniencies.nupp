@@ -6,6 +6,17 @@ module tests.stdlib.serde.xml.leniencies
 
 local xml = require("serde.xml")
 
+local regex = require("regex")
+local ELEMENTPATTERN = regex.compile([[^([^[:space:]/>]+)]])
+local NAMEPATTERN = regex.compile([=[[[:space:]"']([^[:space:]"'=]+)[[:space:]]*=]=])
+local TAGPATTERN = regex.compile([[</([^[:space:]>]+)]])
+local TARGETPATTERN = regex.compile([[<\?([^[:space:]?]+)]])
+local INSIDEPATTERN = regex.compile([=[=[[:space:]]*"[^"]*[\t\n\r][^"]*"]=])
+local INSIDEPATTERN2 = regex.compile([=[=[[:space:]]*'[^']*[\t\n\r][^']*']=])
+local INSIDEPATTERN3 = regex.compile([=[[\x00-\x08\x0B\x0C\x0E-\x1F]]=])
+local TARGETPATTERN2 = regex.compile([[(?s)<\?([^[:space:]?]*)(.?)]])
+local SPACEPATTERN = regex.compile([=[[[:space:]]]=])
+
 export record Leniency
     number: integer
     description: string
@@ -22,11 +33,12 @@ end
 
 local function names(tag: string): {string}
     local found: {string} = {}
-    local element = tag:match("^([^%s/>]+)")
+    local element = ELEMENTPATTERN:find(tag)?.:get(1)
     if element ~= nil then
         found[1] = element as string
     end
-    for name in tag:gmatch("[%s\"']([^%s=\"']+)%s*=") do
+    for namematch in NAMEPATTERN:each(tag) do
+        local name = namematch:get(1) as string
         found[#found + 1] = name
     end
 
@@ -81,12 +93,14 @@ export const LIST: {Leniency} = {
                     end
                 end
             end
-            for tag in input:gmatch("</([^%s>]+)") do
+            for tagmatch in TAGPATTERN:each(input) do
+                local tag = tagmatch:get(1) as string
                 if not xml.isname(tag) then
                     return true
                 end
             end
-            for target in input:gmatch("<%?([^%s?]+)") do
+            for targetmatch in TARGETPATTERN:each(input) do
+                local target = targetmatch:get(1) as string
                 if not xml.isname(target) then
                     return true
                 end
@@ -100,7 +114,7 @@ export const LIST: {Leniency} = {
         description = "Attribute values are not normalized: references are decoded and whitespace is kept as written.",
         detect = function(input: string): boolean
             for tag in tags(input) do
-                if tag:find("=%s*\"[^\"]*[\t\n\r][^\"]*\"") or tag:find("=%s*'[^']*[\t\n\r][^']*'") then
+                if INSIDEPATTERN:test(tag) or INSIDEPATTERN2:test(tag) then
                     return true
                 end
             end
@@ -109,15 +123,15 @@ export const LIST: {Leniency} = {
         end
     ),
     Leniency(number = 5, description = "]]> in text is accepted.", detect = function(input: string): boolean
-        local _, terminators = input:gsub("%]%]>", "")
-        local _, sections = input:gsub("<!%[CDATA%[", "")
+        local terminators = input:count("]]>")
+        local sections = input:count("<![CDATA[")
         return terminators > sections
     end),
     Leniency(
         number = 6,
         description = "The document is checked as UTF-8 but not against XML's Char ranges, so C0 controls and U+FFFE and U+FFFF pass outside character references.",
         detect = function(input: string): boolean
-            return input:find("[%z\1-\8\11\12\14-\31]") ~= nil or input:find("\239\191[\190\191]") ~= nil
+            return INSIDEPATTERN3:test(input) or input:find("\239\191[\190\191]") ~= nil
         end
     ),
     Leniency(
@@ -125,15 +139,16 @@ export const LIST: {Leniency} = {
         description = "Comments holding -- or ending with -, processing instructions named xml, and PI targets not followed by whitespace are accepted.",
         detect = function(input: string): boolean
             for body in inside(input, "<!%-%-(.-)%-%->") do
-                if body:find("--", 1, true) or body:find("-$") then
+                if body:has("--") or body:endswith("-") then
                     return true
                 end
             end
-            if input:find("<!%-%-%->") then
+            if input:has("<!--->") then
                 return true
             end
-            for target, after in input:gmatch("<%?([^%s?]*)(.?)") do
-                if target:lower() == "xml" or (after ~= "" and after ~= "?" and not after:find("%s")) then
+            for targetmatch2 in TARGETPATTERN2:each(input) do
+                local target, after = targetmatch2:get(1) as string, targetmatch2:get(2) as string
+                if target:lower() == "xml" or (after ~= "" and after ~= "?" and not SPACEPATTERN:test(after)) then
                     return true
                 end
             end
@@ -150,13 +165,13 @@ export const LIST: {Leniency} = {
         number = 8,
         description = "A DOCTYPE's internal subset is skipped by a quote- and bracket-aware scan, not parsed by the grammar.",
         detect = function(input: string): boolean
-            return input:find("<!DOCTYPE", 1, true) ~= nil
+            return input:has("<!DOCTYPE")
         end
     ),
     Leniency(number = 9, description = "Without namespaces, no namespace well-formedness is checked.", detect = function(
         input: string
     ): boolean
-        return input:find(":", 1, true) ~= nil or input:find("xmlns", 1, true) ~= nil
+        return input:has(":") or input:has("xmlns")
     end),
 }
 

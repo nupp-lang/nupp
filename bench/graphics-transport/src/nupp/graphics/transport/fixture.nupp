@@ -4,6 +4,9 @@ module nupp.graphics.transport.fixture
 local json = require("nupp.codec.json.provider")
 local packet = require("nupp.graphics.transport.packet")
 
+local regex = require("regex")
+local ASSETSPATTERN = regex.compile([[^[A-Za-z0-9\-_][A-Za-z0-9\-._]*$]])
+
 export function read(path: string): string
     local file = assert(io.open(path, "rb"))
     local contents = assert(file:read("*a"))
@@ -17,7 +20,7 @@ local function assets(value: any, root: string, result: {[string]: string}): nil
     end
     if type(value.File) == "string" then
         local basename: string = value.File
-        assert(basename:match("^[%w_%-][%w_%.%-]*$"), "invalid graphics fixture asset name")
+        assert(ASSETSPATTERN:test(basename), "invalid graphics fixture asset name")
         if result[basename] == nil then
             result[basename] = read(root .. "/" .. basename)
         end

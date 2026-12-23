@@ -1,6 +1,10 @@
 local test = require("assert")
 local json = require("testjson")
 local fs = require("nupp.compiler.fs")
+
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([[([^/]+)\.[^.]+$]])
+local DIRECTORYPATTERN = regex.compile([[(?s)^(.*)/]])
 local cacheModule = dofile("tests/cache.lua")
 local M = {}
 
@@ -179,7 +183,7 @@ function M.environmentAndRuntimeArtifactChangesInvalidateResults()
         rawset(_G, "__NUPP_TEST_AUDIT_ACTIVE", active)
         restore()
         io.stderr = stderr
-        assert(table.concat(messages):find("audit: environment lookup CODEX_TOOL_CALL_ID", 1, true))
+        assert(table.concat(messages):has("audit: environment lookup CODEX_TOOL_CALL_ID"))
         setting = "after"
         local _, changed = opened(options)
         test.eq(changed.hit, nil)
@@ -286,7 +290,7 @@ function M.sourceListingCannotStartAGitMonitorInTheWorker()
     fixture(function(_, options)
         local popen, listing = io.popen, nil
         io.popen = function(command, ...)
-            if command:find(" ls-files ", 1, true) then
+            if command:has(" ls-files ") then
                 listing = command
 
                 return nil
@@ -435,10 +439,10 @@ function M.repositoryPackagesHaveExplicitContractsOrExclusions()
             return name == "fixtures" or name == "helpers"
         end)
     ) do
-        if path:match("test%.lua$") or path:match("test%.nupp$") then
+        if path:endswith("test.lua") or path:endswith("test.nupp") then
             local relative = path:sub(#"tests/" + 1)
-            local name = path:match("([^/]+)%.[^.]+$")
-            local directory = relative:match("^(.*)/") or "."
+            local name = NAMEPATTERN:find(path)?.:get(1)
+            local directory = DIRECTORYPATTERN:find(relative)?.:get(1) or "."
             assert(policy.packages[directory], "missing package policy: " .. directory)
             local contract = policy.packages[directory]
             assert(contract.cache or type(contract.reason) == "string", "missing exclusion reason: " .. directory)

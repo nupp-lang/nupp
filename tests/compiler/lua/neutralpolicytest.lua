@@ -7,7 +7,7 @@ function M.everyAuditedBoundaryHasAnExplicitNeutralPolicy()
         local decision = policy[name]
         assert(type(decision) == "string" and decision ~= "", name .. " has no neutral policy")
         assert(
-            decision:find("reduce", 1, true) or decision:find("preserve", 1, true) or decision:find("reject", 1, true),
+            decision:has("reduce") or decision:has("preserve") or decision:has("reject"),
             name .. " has no boundary decision"
         )
     end

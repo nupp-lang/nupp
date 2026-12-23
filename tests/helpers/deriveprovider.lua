@@ -45,7 +45,14 @@ local REFUSED = {
     immutable = HERE .. "/fixtures/deriveimmutable.nupp",
 }
 
-local STRICT_BATCH = {STRICT.inspect, STRICT.exported, STRICT.witness, STRICT.annotationWitness, STRICT.custom, STRICT.reflected,}
+local STRICT_BATCH = {
+    STRICT.inspect,
+    STRICT.exported,
+    STRICT.witness,
+    STRICT.annotationWitness,
+    STRICT.custom,
+    STRICT.reflected,
+}
 local REFUSED_BATCH = {REFUSED.unsupported, REFUSED.provider, REFUSED.immutable}
 
 local strictly = checkedTogether({}, STRICT_BATCH)
@@ -109,7 +116,7 @@ local function refuses(path, code, wanted, label)
         if diagnostic.code == code then
             sawCode = true
         end
-        if wanted.says and tostring(diagnostic.message):find(wanted.says, 1, true) then
+        if wanted.says and tostring(diagnostic.message):has(wanted.says) then
             sawWording = true
         end
         if wanted.at and covered(path, diagnostic) == wanted.at then

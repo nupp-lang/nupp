@@ -21,6 +21,10 @@ local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
 
+local regex = require("regex")
+local COPIESSTANDPATTERN = regex.compile([[^[^.]+]])
+local PLAINPATTERN = regex.compile([[(?s)^@coroutine:(.+)$]])
+
 --- The byte a path separates its segments with.
 const DOT = 46
 
@@ -298,7 +302,7 @@ export function install(c: state.Checker): Ops
     --- byte test settles most paths without building a string for them.
     local function beneath(path: string, key: string): boolean
         local length = #key
-        return #path > length and path:byte(length + 1) == DOT and path:find(key, 1, true) == 1
+        return #path > length and path:byte(length + 1) == DOT and path:index(key) == 1
     end
 
     --- Forgets what was known about a reference and anything under it.
@@ -311,7 +315,7 @@ export function install(c: state.Checker): Ops
                 for k in pairs(narrowed) do
                     -- `beneath`, written out: this runs for every narrowed path on
                     -- every write.
-                    if k == key or #k > length and k:byte(length + 1) == DOT and k:find(key, 1, true) == 1 then
+                    if k == key or #k > length and k:byte(length + 1) == DOT and k:index(key) == 1 then
                         narrowed[k] = nil
                     end
                 end
@@ -327,7 +331,7 @@ export function install(c: state.Checker): Ops
             local narrowed = sc.narrowed
             if narrowed then
                 for k in pairs(narrowed) do
-                    if #k > length and k:byte(length + 1) == DOT and k:find(key, 1, true) == 1 then
+                    if #k > length and k:byte(length + 1) == DOT and k:index(key) == 1 then
                         narrowed[k] = nil
                     end
                 end
@@ -437,7 +441,7 @@ export function install(c: state.Checker): Ops
         while true do
             -- The leading name, as `^([^.]+)` reads it: none when the path starts
             -- with a dot.
-            local dot = current:find(".", 1, true)
+            local dot = current:index(".")
             local root = dot == nil and current or dot > 1 and current:sub(1, dot - 1) or nil
             local entry = root and not (seen and seen[root]) and c.lookupEntry(root) or nil
             local aliasPath = entry and entry.aliasPath
@@ -520,7 +524,7 @@ export function install(c: state.Checker): Ops
                 facts.clearNarrowedBelow(target)
             else
                 facts.clearNarrowed(target)
-                if not target:find(".", 1, true) then
+                if not target:has(".") then
                     clearNameNarrowing(target)
                 end
             end
@@ -658,7 +662,7 @@ export function install(c: state.Checker): Ops
         end
 
         for key in pairs(whole) do
-            if c.lookupEntry(key:match("^[^.]+") or key) then
+            if c.lookupEntry(COPIESSTANDPATTERN:find(key)?.text or key) then
                 for _, copy in ipairs(copies) do
                     if copy.name == key or copy.from == key or beneath(copy.from, key) then
                         return false
@@ -676,7 +680,7 @@ export function install(c: state.Checker): Ops
                         return false
                     end
                 end
-            elseif not whole[key] and c.lookupEntry(key:match("^[^.]+") or key) and copiedBelow(key) then
+            elseif not whole[key] and c.lookupEntry(COPIESSTANDPATTERN:find(key)?.text or key) and copiedBelow(key) then
                 return false
             end
         end
@@ -772,13 +776,13 @@ export function install(c: state.Checker): Ops
             end
         end
         for key in pairs(whole) do
-            if c.lookupEntry(key:match("^[^.]+") or key) then
+            if c.lookupEntry(COPIESSTANDPATTERN:find(key)?.text or key) then
                 facts.clearWrite(key)
                 facts.clearAliases(key)
             end
         end
         for key in pairs(below) do
-            if not whole[key] and c.lookupEntry(key:match("^[^.]+") or key) then
+            if not whole[key] and c.lookupEntry(COPIESSTANDPATTERN:find(key)?.text or key) then
                 facts.clearWrite(key, true)
                 facts.clearAliasesBelow(key)
             end
@@ -833,7 +837,7 @@ export function install(c: state.Checker): Ops
             local narrowed = sc.narrowed
             if narrowed then
                 for key, t in pairs(narrowed) do
-                    local root = key:match("^[^.]+") or key
+                    local root = COPIESSTANDPATTERN:find(key)?.text or key
                     local outer = visibleEntry(root)
                     if outer and (outer.functionDepth or 0) < c.functionDepth and writtenLater(outer, key) then
                         restore[#restore + 1] = {map = narrowed, key = key, t = t}
@@ -903,7 +907,7 @@ export function install(c: state.Checker): Ops
         end
         c.callMutationRoots = nil
         for key in pairs(c.callMutatedNames or {}) do
-            if c.lookupEntry(key:match("^[^.]+") or key) then
+            if c.lookupEntry(COPIESSTANDPATTERN:find(key)?.text or key) then
                 cleared.whole[key] = true
                 facts.clearWrite(key)
                 facts.clearAliases(key)
@@ -949,7 +953,7 @@ export function install(c: state.Checker): Ops
         end
         local out = {}
         for key, t in pairs(map) do
-            local plain = key:match("^@coroutine:(.+)$") or key
+            local plain = PLAINPATTERN:find(key)?.:get(1) or key
             local keep = true
             for _, written in ipairs(cleared.sets or {}) do
                 local root = written.set.root
@@ -969,7 +973,7 @@ export function install(c: state.Checker): Ops
                     keep = false
                 end
             end
-            local entry = c.lookupEntry(plain:match("^[^.]+") or plain)
+            local entry = c.lookupEntry(COPIESSTANDPATTERN:find(plain)?.text or plain)
             if entry and (cleared.entries[entry] or entry.definition and cleared.entries[entry.definition]) then
                 keep = false
             end
@@ -1528,7 +1532,7 @@ export function install(c: state.Checker): Ops
     -- not tracked, since the checker cannot tell two evaluations apart.
     function facts.applyFacts(facts: {[string]: Type})
         for name, t in pairs(facts) do
-            local coroutineName = name:match("^@coroutine:(.+)$")
+            local coroutineName = PLAINPATTERN:find(name)?.:get(1)
             if coroutineName then
                 local entry = c.lookupEntry(coroutineName)
                 if entry then
@@ -1552,7 +1556,7 @@ export function install(c: state.Checker): Ops
                         entry
                     )
                 end
-            elseif name:find(".", 1, true) then
+            elseif name:has(".") then
                 c.scope.narrowed = c.scope.narrowed or {}
                 c.scope.narrowed[name] = t
             else

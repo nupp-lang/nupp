@@ -11,6 +11,9 @@ local test = require("assert")
 local native = require("nupp.compiler.native")
 local stdlib = require("nupp.compiler.stdlib")
 
+local regex = require("regex")
+local UNIQUEPATTERN = regex.compile([[([A-Fa-f0-9]+)$]])
+
 local M = {}
 
 -- Whether a reason is a io.Error: a kind to branch on and a message that is
@@ -30,13 +33,13 @@ local unavailable
 
 local function temporaryRoot()
     local base = os.getenv("TMPDIR") or os.getenv("TEMP") or "/tmp"
-    base = base:gsub("\\", "/")
+    base = base:replace("\\", "/")
     -- Suite shards start in the same second with the same random seed. Include
     -- a per-process address so one shard cannot remove another shard's root.
-    local unique = tostring({}):match("(%x+)$") or "0"
+    local unique = UNIQUEPATTERN:find(tostring({}))?.:get(1) or "0"
 
     return (
-        base:gsub("/$", "")
+        base:cutsuffix("/")
     ) .. "/nupp-files-test-" .. tostring(os.time()) .. "-" .. unique .. "-" .. tostring(math.random(1, 1e9))
 end
 
@@ -159,7 +162,7 @@ function M.statDescribesAFileAndFailsOnAMissingOne()
     test.eq(missingModified, nil)
     test.eq(missingReadonly, nil)
     assert(isIoError(reason, "notfound"), "a missing path is notFound, whatever the platform said")
-    assert(("cannot read: " .. reason):find(reason.message, 1, true), "and joins text as its message")
+    assert(("cannot read: " .. reason):has(reason.message), "and joins text as its message")
 end
 
 function M.existsAnswersPresenceAndKeepsFailuresApart()
@@ -214,7 +217,7 @@ function M.listingDescribesEachChildWithoutFollowingLinks()
     local ok, reason = pcall(files.list, inRoot("listing/absent"))
     test.eq(ok, false)
     assert(
-        type(reason) == "string" and reason:find(inRoot("listing/absent"), 1, true),
+        type(reason) == "string" and reason:has(inRoot("listing/absent")),
         "a directory that cannot be read raises with its name: " .. tostring(reason)
     )
 end
@@ -311,10 +314,7 @@ function M.temporariesAreCreatedNotProposed()
     local file = assert(files.mktemp("unit-", ".tmp", inRoot("temporary")))
     local name = file:tostring()
     test.eq(files.stat(name), "file", "the temporary file exists when its name is answered")
-    assert(
-        name:find("/unit-", 1, true) and name:sub(-4) == ".tmp",
-        "the generated name carries the prefix and suffix: " .. name
-    )
+    assert(name:has("/unit-") and name:sub(-4) == ".tmp", "the generated name carries the prefix and suffix: " .. name)
 
     local other = assert(files.mktemp(nil, nil, inRoot("temporary")))
     test.ne(other:tostring(), name, "two temporaries do not collide")
@@ -376,7 +376,7 @@ function M.wholeFilesAreReadWrittenAndCopied()
     succeeds("atomic replacement", files.writeatomic(inRoot("whole/a.txt"), "replaced"))
     test.eq(assert(readFile(inRoot("whole/a.txt"))), "replaced")
     for name in files.list(inRoot("whole")) do
-        assert(not name:find("^%.nupp%-write%-"), "an atomic write leaves no temporary behind: " .. name)
+        assert(not name:startswith(".nupp-write-"), "an atomic write leaves no temporary behind: " .. name)
     end
 
     succeeds("copy", files.copy(inRoot("whole/a.txt"), inRoot("whole/b.txt")))
@@ -837,13 +837,13 @@ function M.theProviderIsSelectedOnlyByReachingIt()
     assert(
         not stdlib.bootstrap({
             ["native.files"] = true
-        }):find("nuppNativeFilesInfo", 1, true),
+        }):has("nuppNativeFilesInfo"),
         "the files ABI is the module's, not the bootstrap's"
     )
     local handle = assert(io.open("src/nupp/runtime/provider/nativefiles.nupp", "rb"))
     local source = handle:read("*a")
     handle:close()
-    assert(source:find('require("nupp.vm.files")', 1, true), "the module calls the VM's files host")
+    assert(source:has("require(\"nupp.vm.files\")"), "the module calls the VM's files host")
 end
 
 function M.appPathsAreScopedPortableAndStable()
@@ -851,7 +851,7 @@ function M.appPathsAreScopedPortableAndStable()
     test.eq(files.appid(), nil)
     local missing, reason = files.appdir("data")
     test.eq(missing, nil)
-    assert(tostring(reason):find("setappid", 1, true))
+    assert(tostring(reason):has("setappid"))
 
     local app = "portable-files-" .. tostring(math.random(1, 1e9))
     files.setappid("nupp", app)
@@ -885,7 +885,7 @@ function M.appPathsAreScopedPortableAndStable()
     local canonical = assert(note:canonicalize())
     test.eq(assert(readFile(canonical)), "unified path")
     local safe = data:join("save files", "slot-1.dat")
-    assert(safe:tostring():find("save files", 1, true))
+    assert(safe:tostring():has("save files"))
     for _, invalid in ipairs({
         "",
         ".",
@@ -917,7 +917,7 @@ function M.appPathsAreScopedPortableAndStable()
     files.setappid("nupp", app .. "-next")
     local nextData = apppaths.native(root, "nupp", app .. "-next")
     assert(nextData:tostring() ~= data:tostring(), "changing identity selects another root")
-    assert(data:join("old"):tostring():find(app, 1, true), "an existing path retains its identity")
+    assert(data:join("old"):tostring():has(app), "an existing path retains its identity")
 end
 
 function M.nativeCapabilitiesAreReportedOnce()

@@ -23,7 +23,7 @@ if ok1 and v1 == 6 then
     score = score + 1
 end
 local ok2, v2 = xpcall(risky, handler, 9)
-if not ok2 and string.find(tostring(v2), "handled: ", 1, true) == 1 and string.find(tostring(v2), "big", 1, true) then
+if not ok2 and tostring(v2):index("handled: ") == 1 and tostring(v2):has("big") then
     score = score + 10
 end
 local ok3 = xpcall(risky, handler, 7)

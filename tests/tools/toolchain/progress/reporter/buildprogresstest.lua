@@ -1,4 +1,7 @@
 local fixture = require("helpers.buildprogressfixture")
+
+local regex = require("regex")
+local BUILTAPPPATTERN = regex.compile([=[built app in [0-9]]=])
 local terminal = fixture.terminal
 local testAssert = fixture.testAssert
 local progress = fixture.progress
@@ -109,9 +112,9 @@ function M.theStepLineSaysHowFarThroughTheSourceSetItIs()
     report:step("checking extra.nupp")
     stream:close()
     local text = readAll(path)
-    assert(text:match("%[ 25%%%] %[1/4%] checking one%.nupp"), "the first module is a quarter of four: " .. text)
-    assert(text:match("%[ 75%%%] %[3/4%] checking three%.nupp"), "and the third is three quarters: " .. text)
-    assert(text:match("%[100%%%] %[4/4%] checking extra%.nupp"), "a grown queue stops at the total: " .. text)
+    assert(text:has("[ 25%] [1/4] checking one.nupp"), "the first module is a quarter of four: " .. text)
+    assert(text:has("[ 75%] [3/4] checking three.nupp"), "and the third is three quarters: " .. text)
+    assert(text:has("[100%] [4/4] checking extra.nupp"), "a grown queue stops at the total: " .. text)
     os.remove(path)
 end
 
@@ -138,9 +141,9 @@ function M.theSummarySaysHowLongAndWhatCostTheMost()
     report:finish("built", "app")
     stream:close()
     local text = readAll(path)
-    assert(text:match("checking one%.nupp"), "it said what it was doing: " .. text)
-    assert(text:match("built app in %d"), "and how long that took: " .. text)
-    assert(text:match("1 compiled, 4 reused"), "and what it did: " .. text)
+    assert(text:has("checking one.nupp"), "it said what it was doing: " .. text)
+    assert(BUILTAPPPATTERN:test(text), "and how long that took: " .. text)
+    assert(text:has("1 compiled, 4 reused"), "and what it did: " .. text)
     os.remove(path)
 end
 
@@ -154,8 +157,8 @@ function M.aColoredSummaryPaintsSuccessAndBuildCounts()
     end)
     stream:close()
     local text = readAll(path)
-    assert(text:find("\27[1;32mbuilt app\27[0m", 1, true), "a successful build is green: " .. text)
-    assert(text:find("\27[1;36m2 compiled, 3 reused\27[0m", 1, true), "the build counts are cyan: " .. text)
+    assert(text:has("\0027[1;32mbuilt app\0027[0m"), "a successful build is green: " .. text)
+    assert(text:has("\0027[1;36m2 compiled, 3 reused\0027[0m"), "the build counts are cyan: " .. text)
     os.remove(path)
 end
 
@@ -166,8 +169,8 @@ function M.aRunWithNothingToCompileSaysSoInOneLine()
     report:finish("built", "app")
     stream:close()
     local text = readAll(path)
-    assert(text:match("7 modules reused"), "it said nothing was rebuilt: " .. text)
-    testAssert.eq(select(2, text:gsub("\n", "")), 1, "one line: " .. text)
+    assert(text:has("7 modules reused"), "it said nothing was rebuilt: " .. text)
+    testAssert.eq(text:count("\n"), 1, "one line: " .. text)
     os.remove(path)
 end
 

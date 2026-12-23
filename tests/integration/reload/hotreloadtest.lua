@@ -8,6 +8,14 @@ local fs = require("nupp.compiler.fs")
 local hotSession = require("nupp.tools.hotsession")
 local compiler = require("nupp.compiler.vm.corechunk")
 
+local regex = require("regex")
+local MAKEDIRECTORYPATTERN = regex.compile([[(?s)^(.*)/[^/]*$]])
+local TEMPORARYPROJECTPATTERN = regex.compile([[(?s)^(.*)/]])
+local RETURNPATTERN = regex.compile([[(?s)return p.x]])
+local SELFVALUEPATTERN = regex.compile([[(?s)self.value \+ by]])
+local NUPPPATTERN = regex.compile([=[^NUPP[1-3]]=])
+local HEREPATTERN = regex.compile([=[(?s)^(.*)[/\\]]=])
+
 local M = {}
 
 function M.thePublicReloadNamespaceKeepsItsCanonicalTypedPollResult()
@@ -78,7 +86,7 @@ local function makeDirectory(path)
     if path == "" or fs.exists(path) then
         return
     end
-    makeDirectory(path:match("^(.*)/[^/]*$") or "")
+    makeDirectory(MAKEDIRECTORYPATTERN:find(path)?.:get(1) or "")
     assert(fs.mkdir(path), "cannot create " .. path)
 end
 
@@ -91,7 +99,7 @@ local function temporaryProject(files)
     makeDirectory(dir)
     projects[#projects + 1] = dir
     for name, source in pairs(files) do
-        makeDirectory((dir .. "/" .. name):match("^(.*)/"))
+        makeDirectory(TEMPORARYPROJECTPATTERN:find(dir .. "/" .. name)?.:get(1))
         local handle = assert(io.open(dir .. "/" .. name, "wb"))
         handle:write(source)
         handle:close()
@@ -307,7 +315,7 @@ function M.retainedFunctionUsesPatchedBodyAndCapturedCell()
     local api, state = running(before)
     local retained = api.advance
     testAssert.eq(retained(1), 2, "initial implementation")
-    commit(state, (before:gsub("value = value %+ by", "value = value + by * 2")))
+    commit(state, (before:replace("value = value + by", "value = value + by * 2")))
     testAssert.eq(api.advance, retained, "public function identity")
     testAssert.eq(retained(1), 4, "patched implementation shares old value cell")
     testAssert.eq(state.reload.generation(), 2, "committed generation")
@@ -331,7 +339,7 @@ function M.anonymousClosuresArePatchIdentities()
     local api, state = running(before)
     testAssert.eq(api.handlers[1](), 1)
     testAssert.eq(api.made(), 10)
-    local after = before:gsub("return 1 end%)", "return 2 end)"):gsub("return 10 end", "return 20 end")
+    local after = before:replace("return 1 end)", "return 2 end)"):replace("return 10 end", "return 20 end")
     commit(state, after)
     testAssert.eq(api.handlers[1](), 2, "a registered top-level closure takes its new body")
     testAssert.eq(api.made(), 20, "a closure made before the commit takes its new body")
@@ -416,7 +424,10 @@ function M.sessionRefusesSignatureAndDeclarationChanges()
     )
     local cases = {
         {
-            (before:gsub("p: number%): number", "p: number, scale: number): number"):gsub("size%(1%)", "size(1, 2)")),
+            (
+                before:replace("p: number): number", "p: number, scale: number): number")
+                    :replace("size(1)", "size(1, 2)")
+            ),
             "callable-abi",
             "callable signature changed: size",
         },
@@ -435,7 +446,7 @@ function M.sessionRefusesSignatureAndDeclarationChanges()
         local result = session:prepare({path})
         testAssert.eq(result.kind, "restart-required", case[3])
         testAssert.eq(result.reason.kind, case[2], case[3])
-        assert(result.diagnostics[1].msg:find(case[3], 1, true), result.diagnostics[1].msg)
+        assert(result.diagnostics[1].msg:has(case[3]), result.diagnostics[1].msg)
     end
 end
 
@@ -493,7 +504,7 @@ function M.sessionRefusesRecordLayoutChanges()
         local result = session:prepare({path})
         testAssert.eq(result.kind, "restart-required", case[1])
         testAssert.eq(result.reason.kind, "record-layout", case[1])
-        assert(result.diagnostics[1].msg:find("record layout changed in main", 1, true), result.diagnostics[1].msg)
+        assert(result.diagnostics[1].msg:has("record layout changed in main"), result.diagnostics[1].msg)
         testAssert.eq(session.generation, 1, case[1])
     end
 
@@ -501,7 +512,7 @@ function M.sessionRefusesRecordLayoutChanges()
     local dir = temporaryProject({["main.nupp"] = before})
     local path = dir .. "/main.nupp"
     local session = loadedCompilerSession(dir, path)
-    write(path, (before:gsub("return p.x", "return p.x * 2")))
+    write(path, (RETURNPATTERN:replace(before, "return p.x * 2")))
     session:diskChanged(path, 2)
     local result = session:prepare({path})
     testAssert.eq(result.kind, "prepared", result.diagnostics and result.diagnostics[1].msg)
@@ -520,7 +531,7 @@ function M.selfRecursionUsesNewPrivateImplementation()
     )
     local retained, state = running(before)
     testAssert.eq(retained(3), 6, "initial recursion")
-    commit(state, (before:gsub("then return 0 end", "then return 1 end")))
+    commit(state, (before:replace("then return 0 end", "then return 1 end")))
     testAssert.eq(retained(3), 7, "replacement self recursion stays on replacement")
 end
 
@@ -541,7 +552,7 @@ function M.mutualRecursionUsesTheNewestPartnerSlot()
         "\n"
     )
     local api, state = running(before)
-    commit(state, (before:gsub("if n == 0 then return false end", "if n == 0 then return true end")))
+    commit(state, (before:replace("if n == 0 then return false end", "if n == 0 then return true end")))
     testAssert.eq(api.even(1), true, "unchanged partner calls the patched odd")
 end
 
@@ -563,7 +574,7 @@ function M.inlineRecordMethodKeepsItsPublicIdentity()
     local instance = api.make(3)
     local retained = instance.add
     testAssert.eq(instance:add(2), 5)
-    commit(state, (before:gsub("self.value %+ by", "self.value + by * 2")))
+    commit(state, (SELFVALUEPATTERN:replace(before, "self.value + by * 2")))
     testAssert.eq(instance.add, retained, "record method identity")
     testAssert.eq(instance:add(2), 7, "record method replacement")
 end
@@ -582,7 +593,7 @@ function M.activeCallFinishesOnTheImplementationItEntered()
     local retained, state = running(before)
     local committed = nil
     local oldResult = retained(function()
-        committed = commit(state, (before:gsub("return 1", "return 2")))
+        committed = commit(state, (before:replace("return 1", "return 2")))
     end)
     assert(committed, "the callback committed")
     testAssert.eq(oldResult, 1, "active call finishes on the body it entered")
@@ -664,7 +675,7 @@ function M.refusedStageOrPublishLeavesTheSessionOnItsGeneration()
     local refused = driver.poll()
     testAssert.eq(refused.kind, "restart-required")
     testAssert.eq(refused.diagnostics[1].code, "NUPP5001")
-    assert(refused.diagnostics[1].msg:find("refused the staged bodies", 1, true), refused.diagnostics[1].msg)
+    assert(refused.diagnostics[1].msg:has("refused the staged bodies"), refused.diagnostics[1].msg)
     testAssert.eq(published, 0, "a refused stage is never published")
     testAssert.eq(session.generation, 1)
     assert(session.running.main == live, "the running manifest is the one that loaded")
@@ -674,7 +685,7 @@ function M.refusedStageOrPublishLeavesTheSessionOnItsGeneration()
     write(path, source(11, 21))
     local unpublished = driver.poll()
     testAssert.eq(unpublished.kind, "diagnostics")
-    assert(unpublished.diagnostics[1].msg:find("refused to publish", 1, true), unpublished.diagnostics[1].msg)
+    assert(unpublished.diagnostics[1].msg:has("refused to publish"), unpublished.diagnostics[1].msg)
     testAssert.eq(session.generation, 1)
     assert(session.running.main == live, "a refused publish commits nothing")
 
@@ -705,7 +716,7 @@ function M.sessionAdvancesOnlyAfterCommitAcknowledgement()
     local dir = temporaryProject({["main.nupp"] = before})
     local path = dir .. "/main.nupp"
     local session = loadedCompilerSession(dir, path)
-    write(path, (before:gsub("value = value %+ by", "value = value + by * 2")))
+    write(path, (before:replace("value = value + by", "value = value + by * 2")))
     session:diskChanged(path, 2)
     local prepared = session:prepare({path})
     testAssert.eq(prepared.kind, "prepared")
@@ -777,7 +788,7 @@ function M.sessionRestartsBeforeAChangedSoALayoutCanReachLiveStorage()
     local path = dir .. "/main.nupp"
     local session = loadedCompilerSession(dir, path)
 
-    write(path, before:gsub("y: float", "y: int32"))
+    write(path, before:replace("y: float", "y: int32"))
     session:diskChanged(path, 2)
     local result = session:prepare({path})
     testAssert.eq(result.kind, "restart-required")
@@ -802,7 +813,7 @@ function M.sessionRechecksLoadedModulesAfterDeclarationChanges()
     session:diskChanged(globalsPath, 2)
     local result = session:prepare({globalsPath})
     testAssert.eq(result.kind, "diagnostics", "dependent is type-checked before patching")
-    assert(result.diagnostics[1].code:match("^NUPP[123]"), "expected a fatal type diagnostic")
+    assert(NUPPPATTERN:test(result.diagnostics[1].code), "expected a fatal type diagnostic")
 end
 
 function M.sessionRejectsSemanticSignatureChangesWithTheSameSpelling()
@@ -828,8 +839,8 @@ function M.sessionRejectsSemanticSignatureChangesWithTheSameSpelling()
     testAssert.eq(result.reason.dependency, "Watched")
     testAssert.eq(result.reason.path, globalsPath)
     testAssert.eq(result.reason.consumer, "main")
-    assert(result.diagnostics[1].msg:find(globalsPath, 1, true), result.diagnostics[1].msg)
-    assert(result.diagnostics[1].msg:find("required by main", 1, true), result.diagnostics[1].msg)
+    assert(result.diagnostics[1].msg:has(globalsPath), result.diagnostics[1].msg)
+    assert(result.diagnostics[1].msg:has("required by main"), result.diagnostics[1].msg)
 end
 
 function M.sessionRechecksCallableFactsWithoutTreatingThemAsAbi()
@@ -892,8 +903,8 @@ function M.sessionNamesTheImportedModuleWhoseInterfaceChanged()
     testAssert.eq(result.reason.dependency, "dependency")
     testAssert.eq(result.reason.path, dependencyPath)
     testAssert.eq(result.reason.consumer, "main")
-    assert(result.diagnostics[1].msg:find("module interface dependency", 1, true), result.diagnostics[1].msg)
-    assert(result.diagnostics[1].msg:find(dependencyPath, 1, true), result.diagnostics[1].msg)
+    assert(result.diagnostics[1].msg:has("module interface dependency"), result.diagnostics[1].msg)
+    assert(result.diagnostics[1].msg:has(dependencyPath), result.diagnostics[1].msg)
 end
 
 function M.sessionRejectsChangedCLayoutsBeforePatching()
@@ -919,8 +930,8 @@ function M.sessionRejectsChangedCLayoutsBeforePatching()
     testAssert.eq(result.reason.dependency, "hot_point")
     testAssert.eq(result.reason.path, nativePath)
     testAssert.eq(result.reason.consumer, "main")
-    assert(result.diagnostics[1].msg:find("C declarations in module hot_point", 1, true), result.diagnostics[1].msg)
-    assert(result.diagnostics[1].msg:find(nativePath, 1, true), result.diagnostics[1].msg)
+    assert(result.diagnostics[1].msg:has("C declarations in module hot_point"), result.diagnostics[1].msg)
+    assert(result.diagnostics[1].msg:has(nativePath), result.diagnostics[1].msg)
 end
 
 function M.sessionKeysCDeclarationsIndependentOfOrder()
@@ -963,8 +974,8 @@ function M.sessionKeysCFunctionsByDecodedLibraryAndSymbol()
         },
         "\n"
     )
-    local equivalent = before:gsub("'hot%-one'", '"hot-one"')
-    local changed = equivalent:gsub('"hot%-one"', '"hot-two"')
+    local equivalent = before:replace("'hot-one'", "\"hot-one\"")
+    local changed = equivalent:replace("\"hot-one\"", "\"hot-two\"")
     local dir = temporaryProject({["main.nupp"] = before})
     local path = dir .. "/main.nupp"
     local session = loadedCompilerSession(dir, path)
@@ -1016,7 +1027,7 @@ function M.sessionKeepsRawFfiDeclarationsOnTheConservativeFallback()
         },
         "\n"
     )
-    local after = before:gsub("int hot_raw", "long hot_raw")
+    local after = before:replace("int hot_raw", "long hot_raw")
     local dir = temporaryProject({["main.nupp"] = before})
     local path = dir .. "/main.nupp"
     local session = loadedCompilerSession(dir, path)
@@ -1169,7 +1180,7 @@ function M.deriveProviderFilesystemInputsRequireLiteralPaths()
     local result = session:initial({dir .. "/main.nupp"})
     testAssert.eq(result.kind, "diagnostics")
     testAssert.eq(result.diagnostics[1].code, "NUPP2810")
-    assert(result.diagnostics[1].msg:find("string literal", 1, true), result.diagnostics[1].msg)
+    assert(result.diagnostics[1].msg:has("string literal"), result.diagnostics[1].msg)
 end
 
 function M.deriveProviderFilesystemInputsStayInsideTheProject()
@@ -1196,7 +1207,7 @@ function M.deriveProviderFilesystemInputsStayInsideTheProject()
     testAssert.eq(result.kind, "diagnostics")
     local escaped
     for _, diagnostic in ipairs(result.diagnostics) do
-        if diagnostic.code == "NUPP2810" and diagnostic.msg:find("escapes the project root", 1, true) then
+        if diagnostic.code == "NUPP2810" and diagnostic.msg:has("escapes the project root") then
             escaped = diagnostic
         end
     end
@@ -1258,7 +1269,7 @@ function M.sessionObservesHeaderSemanticsAndIgnoresComments()
     testAssert.eq(changed.kind, "restart-required")
     testAssert.eq(changed.reason.kind, "header-abi")
     testAssert.eq(changed.reason.path, absoluteHeader)
-    assert(changed.diagnostics[1].msg:find("api.h", 1, true), changed.diagnostics[1].msg)
+    assert(changed.diagnostics[1].msg:has("api.h"), changed.diagnostics[1].msg)
 end
 
 function M.sessionTracksPreprocessedHeaderClosure()
@@ -1329,7 +1340,7 @@ function M.sessionPinsAndObservesMappedNativeArtifacts()
         end
     end
     assert(pinnedPath, "mapped artifact joins the watch set")
-    assert(built.entryCode:find(pinnedPath, 1, true), "watch generation loads the artifact it pins")
+    assert(built.entryCode:has(pinnedPath), "watch generation loads the artifact it pins")
     write(artifactPath, "generation two")
     session:diskChanged(artifactPath, 2)
     local result = session:prepare({artifactPath})
@@ -1376,7 +1387,7 @@ function M.sessionPinsLogicalLibrariesWithoutASeparateReloadMapping()
             pinned = input.path
         end
     end
-    assert(pinned and built.entryCode:find(pinned, 1, true), "the logical binding loads the observed artifact")
+    assert(pinned and built.entryCode:has(pinned), "the logical binding loads the observed artifact")
     write(artifactPath, "generation two")
     session:diskChanged(artifactPath, 2)
     local result = session:prepare({artifactPath})
@@ -1439,7 +1450,7 @@ function M.rawDefaultLibraryNameCanBePinned()
     testAssert.eq(built.kind, "initial")
     local notices = session:loaded(built.entryManifest.module, 1, built.entryManifest)
     testAssert.eq(#notices.unverifiedLibraries, 0, "a literal loader name is a library a pin can name")
-    assert(built.entryCode:find(session.libraryPaths["<default>"], 1, true), "the module loads the pinned artifact")
+    assert(built.entryCode:has(session.libraryPaths["<default>"]), "the module loads the pinned artifact")
 end
 
 function M.aDefaultPinFollowsTheDeclarationACallResolvesTo()
@@ -1460,9 +1471,9 @@ function M.aDefaultPinFollowsTheDeclarationACallResolvesTo()
         local built = session:initial({dir .. "/main.nupp"})
         testAssert.eq(built.kind, "initial")
         local pinned = "\0" .. session.libraryPaths["<default>"] .. "\0hot_twice"
-        assert(built.entryCode:find(pinned, 1, true), "a call of the pinned declaration loads the pinned artifact")
+        assert(built.entryCode:has(pinned), "a call of the pinned declaration loads the pinned artifact")
         testAssert.eq(
-            built.entryCode:find("\0\0hot_twice", 1, true) ~= nil,
+            built.entryCode:has("\0\0hot_twice"),
             second == "",
             "a call of a declaration with no pin loads from the default namespace"
         )
@@ -1489,9 +1500,9 @@ function M.explicitHotLibraryPinsOverrideLogicalResolutionIncludingMissingFiles(
         local session = newSession(dir)
         local built = session:initial({dir .. "/main.nupp"})
         testAssert.eq(built.kind, "initial", "an explicit pin supplies the watch-mode resolution")
-        assert(built.entryCode:find(session.libraryPaths.physics, 1, true), "the module loads the pinned artifact")
+        assert(built.entryCode:has(session.libraryPaths.physics), "the module loads the pinned artifact")
         local selected = require("nupp.compiler.fs").canonical(dir .. "/" .. name)
-        assert(not built.entryCode:find(selected, 1, true), "the logical resolution is replaced")
+        assert(not built.entryCode:has(selected), "the logical resolution is replaced")
     end
 end
 
@@ -1578,7 +1589,7 @@ function M.mappedNativeSymlinkRetargetRequiresRestart()
     local session = newSession(dir)
     local built = session:initial({dir .. "/main.nupp"})
     local firstTarget = require("nupp.compiler.fs").absolute(dir .. "/one.bin")
-    assert(built.entryCode:find(firstTarget, 1, true), "watch generation pins the resolved target")
+    assert(built.entryCode:has(firstTarget), "watch generation pins the resolved target")
     session:loaded(built.entryManifest.module, 1, built.entryManifest)
     assert(os.remove(dir .. "/current.bin"))
     testAssert.eq(os.execute(("ln -s '%s/two.bin' '%s/current.bin'"):format(dir, dir)), 0)
@@ -1627,7 +1638,7 @@ function M.headerDependencyClosureGrowsAndShrinksAfterNoChange()
 end
 
 -- Exercise `nupp run --watch` through the launcher used by this test run.
-local HERE = debug.getinfo(1, "S").source:sub(2):match("^(.*)[/\\]") or "."
+local HERE = HEREPATTERN:find(debug.getinfo(1, "S").source:sub(2))?.:get(1) or "."
 local ROOT = require("nupp.compiler.fs").absolute(HERE .. "/../../..")
 
 local function runCli(nupp, directory, option)
@@ -1642,7 +1653,7 @@ local function runCli(nupp, directory, option)
     local command = process.command(argv, {cwd = directory})
     local status = os.execute(command .. " >" .. process.quote(output) .. " 2>" .. process.quote(errors))
 
-    return status, readFile(output):gsub("\r\n", "\n"), readFile(errors)
+    return status, readFile(output):replace("\r\n", "\n"), readFile(errors)
 end
 
 local function runWatch(nupp, directory)
@@ -1723,11 +1734,11 @@ function M.cliWatchCommitsAndKeepsTheLastGoodGeneration()
             local status, output, stderr = runWatch(nupp, dir)
             testAssert.eq(status, 0, "nupp run --watch exit status: " .. stderr)
             testAssert.eq(output, "1\n2\n2\n2\n", "watch generation output")
-            assert(stderr:find("committed hot generation 2", 1, true), stderr)
-            assert(stderr:find("NUPP2002", 1, true), stderr)
-            assert(stderr:find("generation 2 remains running", 1, true), stderr)
-            assert(stderr:find("NUPP5001", 1, true), stderr)
-            assert(stderr:find("top-level structure changed in watched", 1, true), stderr)
+            assert(stderr:has("committed hot generation 2"), stderr)
+            assert(stderr:has("NUPP2002"), stderr)
+            assert(stderr:has("generation 2 remains running"), stderr)
+            assert(stderr:has("NUPP5001"), stderr)
+            assert(stderr:has("top-level structure changed in watched"), stderr)
         end
     )
 end
@@ -1770,7 +1781,7 @@ function M.cliWatchPatchesUnderARunningLoop()
         local status, output, stderr = runWatch(nupp, dir)
         testAssert.eq(status, 0, "nupp run --watch exit status: " .. stderr)
         testAssert.eq(output, "version one\nversion two\n", "the edited body runs without a restart")
-        assert(stderr:find("committed hot generation 2", 1, true), stderr)
+        assert(stderr:has("committed hot generation 2"), stderr)
     end)
 end
 
@@ -1974,7 +1985,7 @@ function M.cliWatchRequiresRestartForMappedNativeReplacement()
             local status, output, stderr = runWatch(nupp, dir)
             testAssert.eq(status, 0, "native watch exit status: " .. stderr)
             testAssert.eq(output, "1\nrestart-required\n")
-            assert(stderr:find("native artifact for mini at", 1, true), stderr)
+            assert(stderr:has("native artifact for mini at"), stderr)
         end
     )
 end

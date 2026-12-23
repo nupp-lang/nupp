@@ -9,6 +9,9 @@
 local leniencies = require("tests.stdlib.serde.xml.leniencies")
 local xml = require("serde.xml")
 local test = require("assert")
+
+local regex = require("regex")
+local TAGPATTERN = regex.compile([[<([A-Za-z][^[:space:]/>]*)]])
 local M = {}
 
 const DEFAULT_ITERATIONS = 400
@@ -96,7 +99,7 @@ local function mutate(random: Random, input: string): string
         elseif choice == 2 then
             result = result:sub(1, at - 1) .. PIECES[random:nextint(#PIECES)] .. result:sub(at)
         elseif choice == 3 then
-            local tag = result:match("<([%a][^%s/>]*)")
+            local tag = TAGPATTERN:find(result)?.:get(1)
             if tag ~= nil then
                 result = result:gsub("<" .. tag .. "([%s>/])", "<" .. tag .. " a='1' a='1'%1", 1)
             end

@@ -107,7 +107,7 @@ function M.nilCleanupFailuresKeepTheirPosition()
     end
     testAssert.eq(nils, 1)
     testAssert.eq(lasts, 1)
-    assert(tostring(problem):find("cleanup: nil", 1, true))
+    assert(tostring(problem):has("cleanup: nil"))
 end
 
 return M

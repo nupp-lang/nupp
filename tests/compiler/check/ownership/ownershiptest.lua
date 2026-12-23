@@ -6,6 +6,11 @@ local program = require("program")
 local envMod = require("nupp.compiler.project.env")
 
 local HERE = require("helpers.paths").tests
+
+local PATTERNS = {
+    LEAKPATTERN = require("regex").compile([[(?s)    own.drop\(value\)\n]]),
+    BADPATTERN = require("regex").compile([[(?s)own.drop\(input\)]]),
+}
 local env = envMod.new(HERE .. "/..")
 
 local function checked(source, opts)
@@ -154,7 +159,7 @@ local value = cache(function(): ]]
 end)
 ]]
         )
-        assert(problem:find("NUPP2116", 1, true), problem)
+        assert(problem:has("NUPP2116"), problem)
     end
 end
 
@@ -167,7 +172,7 @@ local factory: function(): integer = acquire
 return factory
 ]]
     )
-    assert(problem:find("NUPP2001", 1, true), problem)
+    assert(problem:has("NUPP2001"), problem)
 end
 
 function M.copyabilityCannotBeHiddenByAnInheritedBoundOrBorrow()
@@ -3518,7 +3523,7 @@ function M.consumeMovesAndRejectsLaterUse()
     local _, diags = checked(source)
     testAssert.eq(#(diags[1].related or {}), 1, "move origin is attached")
     testAssert.eq(diags[1].related[1].message, "owner was moved here")
-    assert(diags[1].help and diags[1].help:find("borrow", 1, true), "move diagnostic explains the alternative")
+    assert(diags[1].help and diags[1].help:has("borrow"), "move diagnostic explains the alternative")
 end
 
 function M.movesInsideNarrowedBranchesReachTheOuterOwner()
@@ -4704,7 +4709,7 @@ function M.pinsProveAndAnchorManagedPointers()
     )
     local lowered, refusal = pcall(program.image, address, "ownership-test")
     assert(not lowered, "the core pins a bare address: run it and show its anchor is held")
-    assert(tostring(refusal):find("intrinsic execution is not established: pin", 1, true), tostring(refusal))
+    assert(tostring(refusal):has("intrinsic execution is not established: pin"), tostring(refusal))
 
     testAssert.eq(
         codes(
@@ -5028,7 +5033,7 @@ function M.aDropInABodyGivesItsParameterTheTakesMode()
             "\n"
         )
     )
-    assert(got:find("NUPP2601", 1, true), got)
+    assert(got:has("NUPP2601"), got)
 end
 
 local CLOSURE_RESOURCE = table.concat(
@@ -5527,7 +5532,7 @@ function M.aTaskScopeTakesItsTimeoutInMilliseconds()
     local refused = codes(
         "local tasks = require(\"coroutine\")\nlocal scope = tasks.scope(deadline = 5)\nnupp.drop(scope)"
     )
-    assert(refused:find("NUPP2125", 1, true) == 1, "the old name is not an argument: " .. refused)
+    assert(refused:index("NUPP2125") == 1, "the old name is not an argument: " .. refused)
 end
 
 -- `gather` takes the same two contracts `race` does: a borrowed family runs and is
@@ -6110,7 +6115,7 @@ function M.affineInterfacesRequireOneValidTerminal()
             "\n"
         )
     )
-    assert(conflicts:find("NUPP2615", 1, true), conflicts)
+    assert(conflicts:has("NUPP2615"), conflicts)
 end
 
 function M.taskHandlesRemainRootedInTheirScope()
@@ -6157,7 +6162,7 @@ function M.taskHandleAggregatesCarryTheirScopeProvenance()
             "\n"
         )
     )
-    assert(got:find("NUPP2608", 1, true), got)
+    assert(got:has("NUPP2608"), got)
 end
 
 function M.returningTaskSpawnsRefuseBorrowedAffineCaptures()
@@ -6535,8 +6540,8 @@ function M.aRequiredFieldCannotLeaveASelfClosingRecord()
     local _, diags = checked(source)
     testAssert.eq(#diags, 1, diags[2] and diags[2].msg or "one refusal")
     testAssert.eq(diags[1].code, "NUPP2602")
-    assert(diags[1].msg:find("cannot move out of a record its own cleanup closes", 1, true), diags[1].msg)
-    assert(diags[1].help and diags[1].help:find("`w: W?`", 1, true), tostring(diags[1].help))
+    assert(diags[1].msg:has("cannot move out of a record its own cleanup closes"), diags[1].msg)
+    assert(diags[1].help and diags[1].help:has("`w: W?`"), tostring(diags[1].help))
 end
 
 -- An optional aggregate owner is closed field by field, as the same record is when
@@ -7917,7 +7922,7 @@ end
 print(view.value)
 ]]
     )
-    assert(escaped:find("NUPP2608", 1, true), escaped)
+    assert(escaped:has("NUPP2608"), escaped)
     local moved = codes(
         RESOURCE
         .. "\n"
@@ -7933,7 +7938,7 @@ local function transfer(flag: boolean): nil
 end
 ]]
     )
-    assert(moved:find("NUPP2601", 1, true), moved)
+    assert(moved:has("NUPP2601"), moved)
 end
 
 function M.unsafeAnnotationKeepsOwnershipChecksAndOperandGrammar()
@@ -8034,16 +8039,16 @@ local other = xp
 @unsafe do one(xp as float*) end
 print(other)
 ]])
-    assert(bad:find("NUPP2607", 1, true), "a same-column sibling must still conflict: " .. bad)
+    assert(bad:has("NUPP2607"), "a same-column sibling must still conflict: " .. bad)
     bad = codes(prelude .. [[
 @unsafe do update(xp as float*, xp as float*) end
 ]])
-    assert(bad:find("NUPP2607", 1, true), "exclusive native arguments must not overlap: " .. bad)
+    assert(bad:has("NUPP2607"), "exclusive native arguments must not overlap: " .. bad)
     bad = codes(prelude .. [[
 own.drop(xs)
 @unsafe do one(xp as float*) end
 ]])
-    assert(bad:find("NUPP2602", 1, true), "a pointer keeps its column owner alive: " .. bad)
+    assert(bad:has("NUPP2602"), "a pointer keeps its column owner alive: " .. bad)
 end
 
 function M.explicitAffineClaimAndTransparentGenericBound()
@@ -8065,8 +8070,8 @@ local owner: Resource = acquire()
 own.drop(owner)
 ]]
     assertClean(source)
-    local leak = codes(source:gsub("    own.drop%(value%)\n", ""))
-    assert(leak:find("NUPP2603", 1, true), "a consuming bounded value must be discharged: " .. leak)
+    local leak = codes(PATTERNS.LEAKPATTERN:replace(source, ""))
+    assert(leak:has("NUPP2603"), "a consuming bounded value must be discharged: " .. leak)
     local bad = codes(
         [[
 local function releaseId(takes id: integer): nil end
@@ -8077,7 +8082,7 @@ local function accept<C is own.Affine<releaseId>>(takes value: C): nil end
 accept(Incidental())
 ]]
     )
-    assert(bad:find("NUPP2116", 1, true), "a compatible method alone is not an Affine claim: " .. bad)
+    assert(bad:has("NUPP2116"), "a compatible method alone is not an Affine claim: " .. bad)
 end
 
 function M.closeableInheritsAffineAndAllowsSuspendingClose()
@@ -8097,8 +8102,8 @@ input:next()
 own.drop(input)
 ]]
     assertClean(source)
-    local bad = codes(source:gsub("own.drop%(input%)", "@nosuspend do own.drop(input) end"))
-    assert(bad:find("NUPP2701", 1, true), "a suspending close cannot run in a nosuspend region: " .. bad)
+    local bad = codes(PATTERNS.BADPATTERN:replace(source, "@nosuspend do own.drop(input) end"))
+    assert(bad:has("NUPP2701"), "a suspending close cannot run in a nosuspend region: " .. bad)
     assertClean(
         [[
 local record Child is own.Closeable
@@ -8121,7 +8126,7 @@ local function accept<C is own.Closeable>(takes value: C): nil end
 accept(Incidental())
 ]]
     )
-    assert(bad:find("NUPP2116", 1, true), "close alone must not claim Closeable: " .. bad)
+    assert(bad:has("NUPP2116"), "close alone must not claim Closeable: " .. bad)
 end
 
 function M.contextualNoSuspendFrameCallback()
@@ -8140,7 +8145,7 @@ return animate
 ]]
     assertClean(frame:format("local elapsed = delta"))
     local bad = codes(frame:format("coroutine.yield()"))
-    assert(bad:find("NUPP2701", 1, true), "a yielding callback cannot fill a FrameBody slot: " .. bad)
+    assert(bad:has("NUPP2701"), "a yielding callback cannot fill a FrameBody slot: " .. bad)
 end
 
 function M.genericForOwnsFreshHeaderValuesForWholeLoop()
@@ -8301,7 +8306,7 @@ for value in acquireStep() do
 end
 ]]
     )
-    assert(bad:find("NUPP2603", 1, true), "a raw yield must not strand the header owner: " .. bad)
+    assert(bad:has("NUPP2603"), "a raw yield must not strand the header owner: " .. bad)
 end
 
 function M.genericForOwnsAnInherentlyAffineCallableRecord()
@@ -8375,7 +8380,7 @@ local function recover(borrows source: resource*, raw: resource*): resource* bor
 end
 ]]
         assertClean(prefix .. body:gsub("ROOT", root))
-        testAssert.eq(codes(prefix .. body:gsub("ROOT", root):gsub("@unsafe do", "do")), "NUPP2604")
+        testAssert.eq(codes(prefix .. body:gsub("ROOT", root):replace("@unsafe do", "do")), "NUPP2604")
     end
     local cst = require("nupp.compiler.syntax.cst")
     testAssert.eq(cst.ownershipIntrinsicName("borrowfrom"), "borrowFrom")
@@ -8445,7 +8450,7 @@ local overlapping = buffer:writer()
 scalar:writeuint8(1)
 ]]
     )
-    assert(got:find("NUPP2607", 1, true), got)
+    assert(got:has("NUPP2607"), got)
 end
 
 function M.scalarWriterReborrowsKeepTheirImmediateHolder()
@@ -8482,7 +8487,7 @@ local overlapping = buffer:writer()
 scalar:writeuint8(1):writeuint8(2):writeuint8(3)
 ]]
     )
-    assert(got:find("NUPP2607", 1, true), got)
+    assert(got:has("NUPP2607"), got)
 end
 
 function M.readintoConsumesTheLeaseAndReleasesTheBuffer()
@@ -8499,13 +8504,13 @@ buffer:put("done")
 reader:readinto(lease)
 lease:commit(0)
 ]])
-    assert(reused:find("NUPP2601", 1, true), reused)
+    assert(reused:has("NUPP2601"), reused)
     local borrowed = codes(prefix .. [[
 local output = lease:span()
 reader:readinto(lease)
 output[1] = 65
 ]])
-    assert(borrowed:find("NUPP2602", 1, true) or borrowed:find("NUPP2607", 1, true), borrowed)
+    assert(borrowed:has("NUPP2602") or borrowed:has("NUPP2607"), borrowed)
 end
 
 function M.protectedExitResultsKeepUncertainInputDependencies()
@@ -8521,7 +8526,7 @@ local function forward(takes writer: io.Writer): (nil, unknown)
 end
 ]]
     )
-    assert(got:find("NUPP2608", 1, true), "the successful protected result keeps its input dependency: " .. got)
+    assert(got:has("NUPP2608"), "the successful protected result keeps its input dependency: " .. got)
 end
 
 function M.refilledOwnedFieldsKeepTheirNewInputDependencies()
@@ -8542,7 +8547,7 @@ local function forward(takes sink: debug.log.Sink): nil
 end
 ]]
     )
-    assert(got:find("NUPP2608", 1, true), "a refilled field keeps the new input's dependency: " .. got)
+    assert(got:has("NUPP2608"), "a refilled field keeps the new input's dependency: " .. got)
 end
 
 function M.loopRefillsCanStrengthenDependencyProof()
@@ -8560,7 +8565,7 @@ local function forward(takes sink: debug.log.Sink, replace: boolean): nil
 ]]
         assertClean(prefix .. "    own.drop(sink)\nend")
         local got = codes(prefix .. "    local _ = debug.log.setsink(sink)\nend")
-        assert(got:find("NUPP2608", 1, true), "a zero-iteration exit keeps the original dependency: " .. got)
+        assert(got:has("NUPP2608"), "a zero-iteration exit keeps the original dependency: " .. got)
     end
 end
 
@@ -8580,7 +8585,7 @@ local function install(): nil
         "    local _ = debug.log.setsink(debug.log.writersink(buffer:writer()) as own.SelfContained<debug.log.Sink>)",
     }) do
         local got = codes(prefix .. body .. "\nend")
-        assert(got:find("NUPP2608", 1, true), body .. "\n" .. got)
+        assert(got:has("NUPP2608"), body .. "\n" .. got)
     end
 end
 
@@ -8597,7 +8602,7 @@ end
 local buffer = bytes.Buffer.create()
 retain(debug.log.writersink(buffer:writer()))
 ]])
-    assert(got:find("NUPP2608", 1, true), got)
+    assert(got:has("NUPP2608"), got)
     assertClean(prefix .. [[
 local file = assert(io.tmpfile())
 retain(debug.log.writersink(io.Writer.of(file)))
@@ -8621,7 +8626,7 @@ function M.forwardingRetainedInputsRequiresTheSameContract()
         "local alias = sink\nlocal _ = debug.log.setsink(alias)",
     }) do
         local got = codes("local function forward(takes sink: debug.log.Sink): nil\n" .. body .. "\nend")
-        assert(got:find("NUPP2608", 1, true), body .. "\n" .. got)
+        assert(got:has("NUPP2608"), body .. "\n" .. got)
     end
     local got = codes(
         [[
@@ -8631,7 +8636,7 @@ local function forward(takes writer: io.Writer): nil
 end
 ]]
     )
-    assert(got:find("NUPP2608", 1, true), got)
+    assert(got:has("NUPP2608"), got)
     got = codes(
         [[
 local record Box<T>
@@ -8643,7 +8648,7 @@ local function forward(takes sink: debug.log.Sink): nil
 end
 ]]
     )
-    assert(got:find("NUPP2608", 1, true), "a generic field can carry caller dependencies: " .. got)
+    assert(got:has("NUPP2608"), "a generic field can carry caller dependencies: " .. got)
     got = codes(
         [[
 local record Holder
@@ -8654,7 +8659,7 @@ local record Holder
 end
 ]]
     )
-    assert(got:find("NUPP2608", 1, true), "a consuming receiver can carry caller dependencies: " .. got)
+    assert(got:has("NUPP2608"), "a consuming receiver can carry caller dependencies: " .. got)
     assertClean(
         [[
 local function forward(takes sink: own.SelfContained<debug.log.Sink>): nil
@@ -8675,10 +8680,10 @@ function M.callableConversionsCannotEraseSelfContainedInputs()
 local install: function(takes next: debug.log.Sink): affine(debug.log.Sink) = debug.log.setsink
 ]]
     )
-    assert(got:find("NUPP2001", 1, true), got)
+    assert(got:has("NUPP2001"), got)
     for _, target in ipairs({"function(takes next: debug.log.Sink): affine(debug.log.Sink)", "any"}) do
         got = codes("local install = debug.log.setsink as " .. target)
-        assert(got:find("NUPP2608", 1, true), "a cast cannot erase the callable input contract: " .. got)
+        assert(got:has("NUPP2608"), "a cast cannot erase the callable input contract: " .. got)
     end
     assertClean(
         [[
@@ -8697,14 +8702,14 @@ local hidden: unknown = debug.log.setsink
 local install = hidden as function(takes next: debug.log.Sink): affine(debug.log.Sink)
 ]]
     )
-    assert(got:find("NUPP2001", 1, true), "unknown cannot hide the callable contract: " .. got)
+    assert(got:has("NUPP2001"), "unknown cannot hide the callable contract: " .. got)
     got = codes(
         [[
 local hidden: table = {install = debug.log.setsink}
 local recovered = hidden as {install: function(takes next: debug.log.Sink): affine(debug.log.Sink)}
 ]]
     )
-    assert(got:find("NUPP2001", 1, true), "table cannot hide a member's callable contract: " .. got)
+    assert(got:has("NUPP2001"), "table cannot hide a member's callable contract: " .. got)
     got = codes(
         [[
 local type Installer = function(takes next: own.SelfContained<debug.log.Sink>): affine(debug.log.Sink)
@@ -8713,7 +8718,7 @@ local narrowed: {keep: Installer} = full
 local recovered = narrowed as {hidden: function(takes next: debug.log.Sink): affine(debug.log.Sink)}
 ]]
     )
-    assert(got:find("NUPP2608", 1, true), "a cast cannot invent a hidden callable contract: " .. got)
+    assert(got:has("NUPP2608"), "a cast cannot invent a hidden callable contract: " .. got)
     assertClean(
         [[
 local view: {@readonly level: function(): debug.log.Level} = debug.log
@@ -8736,7 +8741,7 @@ local function forward(takes sink: %s): nil
 end
 ]]
     local got = codes(body:format("debug.log.Sink"))
-    assert(got:find("NUPP2608", 1, true), got)
+    assert(got:has("NUPP2608"), got)
     assertClean(body:format("own.SelfContained<debug.log.Sink>"))
 end
 
@@ -8766,7 +8771,7 @@ local holder = Holder(sink = debug.log.writersink(buffer:writer()))
 holder:install()
 ]]
     )
-    assert(got:find("NUPP2608", 1, true), "a method receiver keeps its dependency check: " .. got)
+    assert(got:has("NUPP2608"), "a method receiver keeps its dependency check: " .. got)
 end
 
 function M.conditionalReinitializationKeepsUncertainInputDependencies()
@@ -8787,7 +8792,7 @@ local function forward(takes sink: debug.log.Sink, replace: boolean): nil
 end
 ]]
     )
-    assert(got:find("NUPP2608", 1, true), "the unreplaced branch keeps its input dependency: " .. got)
+    assert(got:has("NUPP2608"), "the unreplaced branch keeps its input dependency: " .. got)
     assertClean(
         [[
 local function forward(takes sink: debug.log.Sink): nil
@@ -8812,7 +8817,7 @@ local buffer = bytes.Buffer.create()
 retain(debug.log.writersink(buffer:writer()))
 ]]
         )
-        assert(got:find("NUPP2608", 1, true), got)
+        assert(got:has("NUPP2608"), got)
         assertClean(
             prefix
             .. [[
@@ -8867,7 +8872,7 @@ end
 ]]
             ):format(fieldType)
         )
-        assert(got:find("NUPP2612", 1, true), fieldType .. " retains its possible caller dependency: " .. got)
+        assert(got:has("NUPP2612"), fieldType .. " retains its possible caller dependency: " .. got)
     end
 end
 
@@ -8880,7 +8885,7 @@ local function manage(takes writer: io.Writer): nil
 end
 ]]
     )
-    assert(got:find("NUPP2612", 1, true), got)
+    assert(got:has("NUPP2612"), got)
     assertClean(
         [[
 local function manage(takes writer: own.SelfContained<io.Writer>): nil

@@ -10,6 +10,15 @@ const digest2 = require("bytes").digest
 
 local harness = require("harness")
 
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[[^\n\r]+]])
+local NONSPACEPATTERN = regex.compile([=[[^[:space:]]]=])
+local RELATIVEPATTERN = regex.compile([[(?s)^tests/(.+)$]])
+local DIRECTORYPATTERN = regex.compile([[([^/]+)/]])
+local TESTLUAPATTERN = regex.compile([[([^/]+test)\.lua$]])
+local TESTNUPPPATTERN = regex.compile([[([^/]+test)\.nupp$]])
+local SHAPATTERN = regex.compile([=[(?s)^([^[:space:]]+)[[:space:]]+(.*)$]=])
+
 local tier2 = {}
 
 tier2.PROMPT = [[The test suite `{suites}` is failing in this source tree. Make it pass.
@@ -44,7 +53,7 @@ function tier2.git(repo: string, arguments: {string}): string
     end
     local done = harness.run(argv)
     if done.returncode ~= 0 then
-        error("git " .. table.concat(arguments, " ") .. " failed: " .. (done.stderr:match("^%s*(.-)%s*$") or ""), 2)
+        error("git " .. table.concat(arguments, " ") .. " failed: " .. (done.stderr:trim() or ""), 2)
     end
 
     return done.stdout
@@ -53,8 +62,9 @@ end
 function tier2.changedFiles(repo: string, commit: string): {string}
     local output = tier2.git(repo, {"show", "--name-only", "--format=", commit})
     local paths: {string} = {}
-    for line in output:gmatch("[^\r\n]+") do
-        if line:match("%S") then
+    for linematch in LINEPATTERN:each(output) do
+        local line = linematch.text
+        if NONSPACEPATTERN:test(line) then
             paths[#paths + 1] = line
         end
     end
@@ -63,11 +73,12 @@ function tier2.changedFiles(repo: string, commit: string): {string}
 end
 
 local function suiteName(path: string): string?
-    local relative = path:match("^tests/(.+)$")
+    local relative = RELATIVEPATTERN:find(path)?.:get(1)
     if relative == nil then
         return nil
     end
-    for directory in relative:gmatch("([^/]+)/") do
+    for directorymatch in DIRECTORYPATTERN:each(relative) do
+        local directory = directorymatch:get(1) as string
         if directory == "fixtures"
             or directory == "corpus"
             or directory == "sessions"
@@ -82,7 +93,7 @@ local function suiteName(path: string): string?
         end
     end
 
-    return relative:match("([^/]+test)%.lua$") or relative:match("([^/]+test)%.nupp$")
+    return TESTLUAPATTERN:find(relative)?.:get(1) or TESTNUPPPATTERN:find(relative)?.:get(1)
 end
 
 function tier2.splitPaths(paths: {string}): ({string}, {string})
@@ -101,8 +112,10 @@ end
 function tier2.candidates(repo: string, depth: integer): {tier2.Candidate}
     local output = tier2.git(repo, {"log", "-" .. tostring(depth), "--format=%h %s"})
     local found: {tier2.Candidate} = {}
-    for line in output:gmatch("[^\r\n]+") do
-        local sha, subject = line:match("^(%S+)%s+(.*)$")
+    for linematch2 in LINEPATTERN:each(output) do
+        local line = linematch2.text
+        local shamatch = SHAPATTERN:find(line)
+        local sha, subject = shamatch?.:get(1), shamatch?.:get(2)
         if sha ~= nil then
             local paths = tier2.changedFiles(repo, sha)
             local suites, rest = tier2.splitPaths(paths)
@@ -166,7 +179,7 @@ function tier2.prepare(repo: string, commit: string, at: string): tier2.Prepared
     end
     local reverted: {string} = {}
     for _, path in ipairs(rest) do
-        if path:match("%S") then
+        if NONSPACEPATTERN:test(path) then
             reverted[#reverted + 1] = path
         end
     end
@@ -250,8 +263,8 @@ function tier2.directoryDiff(root: string): string
         error("git diff --no-index failed: " .. diff.stderr, 2)
     end
     local text = diff.stdout
-    text = text:gsub("a/before/", "a/")
-    text = text:gsub("b/after/", "b/")
+    text = text:replace("a/before/", "a/")
+    text = text:replace("b/after/", "b/")
 
     return text
 end

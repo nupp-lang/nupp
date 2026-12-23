@@ -1,6 +1,9 @@
 local testAssert = require("assert")
 
 local HERE = require("helpers.paths").tests
+
+local regex = require("regex")
+local PARENTPATTERN = regex.compile([=[(?s)^(.*)[/\\]]=])
 local cwdPipe = assert(io.popen("pwd"))
 local currentDir = assert(cwdPipe:read("*l"))
 cwdPipe:close()
@@ -14,7 +17,7 @@ local function readFile(path)
 end
 
 local function writeFile(path, text)
-    local parent = assert(path:match("^(.*)[/\\]"))
+    local parent = assert(PARENTPATTERN:find(path)?.:get(1))
     assert(os.execute("mkdir -p '" .. parent .. "'") == 0)
     local file = assert(io.open(path, "wb"))
     file:write(text)

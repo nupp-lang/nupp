@@ -5,7 +5,10 @@ local envMod = require("nupp.compiler.project.env")
 local program = require("program")
 local fs = require("nupp.compiler.fs")
 
-local HERE = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")))
+local regex = require("regex")
+local HEREPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
+
+local HERE = fs.absolute(assert(HEREPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)))
 local env = envMod.new(fs.absolute(HERE .. "/.."))
 local M = {}
 
@@ -52,7 +55,7 @@ return events, ok, tostring(problem)
     )
     test.eq(events, "C")
     test.eq(ok, false)
-    test(message:find("assert failure marker", 1, true) ~= nil)
+    test(message:has("assert failure marker"))
 end
 
 function M.shadowedAssertionsStillCallTheirFunction()
@@ -116,7 +119,7 @@ end
     run(true)
     local ok, message = pcall(run, false)
     test.eq(ok, false)
-    test(tostring(message):find("condition failed", 1, true) ~= nil)
+    test(tostring(message):has("condition failed"))
 end
 
 return M

@@ -8,6 +8,9 @@ local semantic = require("nupp.compiler.vm.coregraphverify")
 local cst = require("nupp.compiler.syntax.cst")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
 local lexer = require("nupp.compiler.syntax.lexer")
+
+local regex = require("regex")
+local FIELDSPATTERN = regex.compile([[^[A-Za-z_][A-Za-z0-9_]*$]])
 local bounds = schema.limits()
 
 local function need(ok: any, message: string): any
@@ -40,8 +43,8 @@ local function fields(value: any, allowed: string): nil
     for key in pairs(value) do
         need(
             type(key) == "string"
-            and key:match("^[A-Za-z_][A-Za-z0-9_]*$")
-            and (" " .. allowed .. " "):find(" " .. key .. " ", 1, true),
+            and FIELDSPATTERN:find(key)?.text
+            and (" " .. allowed .. " "):index(" " .. key .. " "),
             "unknown semantic field " .. tostring(key)
         )
     end

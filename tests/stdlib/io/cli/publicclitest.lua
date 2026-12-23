@@ -7,12 +7,16 @@ local FIXTURE = HERE .. "/fixtures/cliparser.nupp"
 local ROOT = HERE .. "/.."
 local incli = require("helpers.incli")
 
+local regex = require("regex")
+local STATUSPATTERN = regex.compile([[^nupp: sources changed, building the compiler\n]])
+local NAMEPATTERN = regex.compile([[([^/\\]+)\.nupp$]])
+
 local M = {}
 
 function M.runsThePublicOptionStream()
     local status, _, _, output = incli.run({"run", FIXTURE}, {descriptors = true, merge = true})
     assert(status == 0, output)
-    output = output:gsub("^nupp: sources changed, building the compiler\n", "")
+    output = STATUSPATTERN:replace(output, "")
     assert(output == "cli parser ok\n", output)
 end
 
@@ -25,7 +29,7 @@ function M.runsAProgramRequiringTheProcessModuleFromTheRepositoryRoot()
     -- program, which this one, holding the compiler, is not.
     local status, output = process.capture({NUPP, "run", HERE .. "/fixtures/processrequire.nupp"}, {cwd = ROOT})
     assert(status == 0, output)
-    output = output:gsub("^nupp: sources changed, building the compiler\n", "")
+    output = STATUSPATTERN:replace(output, "")
     assert(output == "process module loaded\n", output)
 end
 
@@ -45,10 +49,10 @@ function M.rejectsInvalidDerivedSchemasDuringChecking()
     local decoded = json.decode(output)
     local found = {}
     for _, diagnostic in ipairs(decoded.diagnostics or {}) do
-        local name = tostring(diagnostic.file):match("([^/\\]+)%.nupp$")
+        local name = NAMEPATTERN:find(tostring(diagnostic.file))?.:get(1)
         if name ~= nil then
             local wanted = cases[name]
-            if wanted ~= nil and tostring(diagnostic.message):find(wanted, 1, true) then
+            if wanted ~= nil and tostring(diagnostic.message):has(wanted) then
                 found[name] = true
             end
         end

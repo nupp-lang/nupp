@@ -275,7 +275,7 @@ function M.theMergeCheckerRejectsUnprovedRewrites()
         mutate(after)
         local accepted, problem = checkMerge(before, after, 2)
         test.eq(accepted, false)
-        test(tostring(problem):find(why, 1, true), tostring(problem))
+        test(tostring(problem):has(why), tostring(problem))
     end
 
     rejected(
@@ -332,13 +332,13 @@ function M.theMergeCheckerRejectsUnprovedRewrites()
     before.blocks[4].term.edges[1].target = 3
     local accepted, problem = checkMerge(before, after, 2)
     test.eq(accepted, false)
-    test(tostring(problem):find("target lacks one predecessor", 1, true), tostring(problem))
+    test(tostring(problem):has("target lacks one predecessor"), tostring(problem))
 
     before = mergeFixture()
     before.certificates[1] = {}
     accepted, problem = checkMerge(before, after, 2)
     test.eq(accepted, false)
-    test(tostring(problem):find("unsupported instruction certificates", 1, true), tostring(problem))
+    test(tostring(problem):has("unsupported instruction certificates"), tostring(problem))
 end
 
 -- The scalar lowerer already avoids the trivial forwarding blocks in these

@@ -4,13 +4,13 @@
 -- line that called the library function.
 local function says(ok, message, line, text)
     local at = ":" .. tostring(line) .. ": "
-    return not ok and string.find(message, at .. text, 1, true) ~= nil and string.sub(message, -#text) == text
+    return not ok and message:has(at .. text) and string.sub(message, -#text) == text
 end
 
 local nothing = nil
 local half = 1.5
-local one= {1}
-local words= {"a"}
+local one = {1}
+local words = {"a"}
 local score = 0
 local ok1, e1 = pcall(function()
     return string.rep(nothing, 2)
@@ -75,7 +75,7 @@ end
 local ok11, e11 = pcall(function()
     return (nothing) ^ 2
 end)
-if not ok11 and string.find(tostring(e11), "attempt to perform arithmetic on a nil value", 1, true) then
+if not ok11 and tostring(e11):has("attempt to perform arithmetic on a nil value") then
     score = score + 1024
 end
 local ok12, e12 = pcall(function()

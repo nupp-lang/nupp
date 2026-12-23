@@ -31,7 +31,7 @@ function M.buildsElementsAttributesAndText(): nil
         all = all + 1
     end
     test(all == 3)
-    test((root:find("title", nil, nil) as xml.Element):text() == "One & Only")
+    test((root:index("title") as xml.Element):text() == "One & Only")
     test(((root:child("book") as xml.Element):child("x:note") as xml.Element):text() == "n1")
     test(root:child("x:book") ~= nil and root:child("missing") == nil)
 end
@@ -41,7 +41,7 @@ function M.namespaceLookupsNeedTheOption(): nil
     local ok, why = pcall(function(): any
         return plain:child("book", "urn:catalog")
     end)
-    test(not ok and tostring(why):find("namespaces = true", 1, true) ~= nil)
+    test(not ok and tostring(why):has("namespaces = true"))
     local resolved = xml.parse(DOC, {namespaces = true})
     test(resolved.space == "urn:catalog")
     local books: {string} = {}

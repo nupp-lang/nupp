@@ -26,14 +26,28 @@ local syntax = require("nupp.compiler.syntax.docsyntax")
 local lexer = require("nupp.compiler.syntax.lexer")
 
 local HERE = require("helpers.paths").absoluteTests
-local ROOT = HERE:match("^(.*)/[^/]+$")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([[(?s)^(.*)/[^/]+$]])
+local PATHPATTERN = regex.compile([=[[^A-Za-z0-9]]=])
+local SELECTEDPATTERN = regex.compile([=[^[[:space:]:\[]]=])
+local LINEPATTERN = regex.compile([[([^\n]*)\n]])
+local LEVELPATTERN = regex.compile([=[(?s)^[[:space:]]*--\[(=*)\[(.*)$]=])
+local COMMENTPATTERN = regex.compile([=[(?s)^[[:space:]]*---? ?(.*)$]=])
+local CAPTIONPATTERN = regex.compile([=[\[([^\]]+)\]]=])
+local FILEPATTERN = regex.compile([[^([A-Za-z0-9\--/_]+\.nupp)]])
+local STEMPATTERN = regex.compile([=[[^A-Za-z0-9\-/_]]=])
+local EXAMPLENAMEPATTERN = regex.compile([[(?s)^.*/]])
+local NAMEPATTERN = regex.compile([[^["']([A-Za-z0-9._]+)["']$]])
+local EXAMINEPATTERN = regex.compile([[(?s)\n.*]])
+local ROOT = ROOTPATTERN:find(HERE)?.:get(1)
 
 -- Runs Nupp `source` as a program on the VM, through `nupp run` on a copy
 -- under build/: its exit status and what it wrote.
 local function runOnVm(root, name, source)
     local directory = root .. "/build/doc-examples"
     os.execute("mkdir -p '" .. directory .. "'")
-    local path = directory .. "/" .. name:gsub("[^%w]", "_") .. ".nupp"
+    local path = directory .. "/" .. PATHPATTERN:replace(name, "_") .. ".nupp"
     local file = assert(io.open(path, "wb"))
     file:write(source, "\n")
     file:close()
@@ -92,7 +106,7 @@ local function fencedBlocks(lines, language)
             local _, fence, info = syntax.fence:match(line)
             if fence then
                 local options = info:match("^%s*" .. language .. "(.*)$")
-                local selected = options ~= nil and (options == "" or options:match("^[%s:%[]") ~= nil)
+                local selected = options ~= nil and (options == "" or SELECTEDPATTERN:test(options))
                 open = {fence = fence, options = options or "", line = number, body = {}, selected = selected}
             end
         end
@@ -103,7 +117,8 @@ end
 
 local function fileLines(text)
     local lines = {}
-    for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    for linematch in LINEPATTERN:each(text .. "\n") do
+        local line = linematch:get(1)
         lines[#lines + 1] = line
     end
 
@@ -117,9 +132,10 @@ local function commentLines(text)
     -- `closer` is the `]]`, `]=]` and so on the open block comment ends at, so a header
     -- opened with `--[==[` may show a `[[...]]` string inside it.
     local lines, closer = {}, nil
-    for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    for linematch2 in LINEPATTERN:each(text .. "\n") do
+        local line = linematch2:get(1)
         if closer then
-            local at = line:find(closer, 1, true)
+            local at = line:index(closer)
             if at then
                 lines[#lines + 1] = line:sub(1, at - 1)
                 closer = nil
@@ -127,17 +143,18 @@ local function commentLines(text)
                 lines[#lines + 1] = line
             end
         else
-            local level, opened = line:match("^%s*%-%-%[(=*)%[(.*)$")
+            local levelmatch = LEVELPATTERN:find(line)
+            local level, opened = levelmatch?.:get(1), levelmatch?.:get(2)
             if opened then
                 local close = "]" .. level .. "]"
-                if opened:find(close, 1, true) then
+                if opened:has(close) then
                     lines[#lines + 1] = false
                 else
                     closer = close
                     lines[#lines + 1] = opened
                 end
             else
-                local comment = line:match("^%s*%-%-%-? ?(.*)$")
+                local comment = COMMENTPATTERN:find(line)?.:get(1)
                 if comment ~= nil then
                     lines[#lines + 1] = comment
                 else
@@ -154,18 +171,18 @@ end
 -- a `.nupp` view is checked as Nupp and a `.d.nupp` as a declaration; anything
 -- else is a strict file of its own, outside every source root.
 local function exampleName(where, block)
-    local caption = block.options:match("%[([^%]]+)%]")
-    local file = caption and caption:match("^([%w%._/%-]+%.nupp)")
-    local stem = ("/nupp-examples/" .. where):gsub("[^%w/%-_]", "_")
+    local caption = CAPTIONPATTERN:find(block.options)?.:get(1)
+    local file = caption and FILEPATTERN:find(caption)?.:get(1)
+    local stem = STEMPATTERN:replace("/nupp-examples/" .. where, "_")
     if file then
-        return stem .. "_" .. block.line .. "/" .. file:gsub("^.*/", "")
+        return stem .. "_" .. block.line .. "/" .. EXAMPLENAMEPATTERN:replace(file, "")
     end
 
     return stem .. "_" .. block.line .. ".nupp"
 end
 
 local function marked(block, marker)
-    return block.options:find(":" .. marker, 1, true) ~= nil
+    return block.options:has(":" .. marker)
 end
 
 local function errorsOf(env, name, text)
@@ -191,11 +208,10 @@ local function examine(env, where, blocks, problems, counts)
                 if argument and argument.text == "(" then
                     argument = tokens[index + 2]
                 end
-                local name = argument and argument.kind == "string" and argument.text:match("^[\"']([%w_.]+)[\"']$")
+                local name = argument and argument.kind == "string" and NAMEPATTERN:find(argument.text)?.:get(1)
                 -- An import declaration such as bit supplies a checked type,
                 -- but only a global or a bundled implementation can be used directly.
-                local builtin = name
-                    and (env.bundledImplementation(name) or not name:find(".", 1, true) and env.globals[name])
+                local builtin = name and (env.bundledImplementation(name) or not name:has(".") and env.globals[name])
                 if builtin and not env.bundledInternal(name) then
                     problems[
                         #problems + 1
@@ -218,7 +234,12 @@ local function examine(env, where, blocks, problems, counts)
                     #problems + 1
                 ] = (
                     "%s:%d: %s %s"
-                ):format(where, block.line + (first.line or 0), first.code or "?", tostring(first.msg):gsub("\n.*", ""))
+                ):format(
+                    where,
+                    block.line + (first.line or 0),
+                    first.code or "?",
+                    EXAMINEPATTERN:replace(tostring(first.msg), "")
+                )
             end
         end
     end
@@ -277,7 +298,7 @@ function M.everyLuaExampleParses()
     local problems, checked = {}, 0
     for _, path in ipairs(listed("find docs src -type f \\( -name '*.md' -o -name '*.nupp' \\)")) do
         local text = assert(fs.readFile(ROOT .. "/" .. path))
-        local lines = path:match("%.nupp$") and commentLines(text) or fileLines(text)
+        local lines = path:endswith(".nupp") and commentLines(text) or fileLines(text)
         for _, block in ipairs(fencedBlocks(lines, "lua")) do
             if not marked(block, "fragment") then
                 checked = checked + 1
@@ -361,7 +382,7 @@ function M.aMarkedFenceStillRendersAsNupp()
     local html = require("nupp.tools.doc.html")
     local rendered = html.markdownHtml and html.markdownHtml("```nupp:fragment\nlocal x = 1\n```\n") or nil
     if rendered then
-        assert(not rendered:find(":fragment", 1, true), "the marker is not shown: " .. rendered)
+        assert(not rendered:has(":fragment"), "the marker is not shown: " .. rendered)
     end
 end
 

@@ -15,6 +15,10 @@ local paths = require("helpers.paths")
 local scratchdir = require("helpers.scratchdir")
 local graphstage = require("nupp.compiler.pe.graphstage")
 local handlers = require("nupp.compiler.pe.handlers")
+
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([[[A-Za-z]+]])
+local PINPATTERN = regex.compile([=[BACKEND_CLANG_VERSION=([^[:space:]]+)]=])
 local harness = dofile(paths.tests .. "/compiler/pe/codeharness.lua")
 local cases = dofile(paths.tests .. "/compiler/pe/differentialcases.lua")
 local GRAPH_STAGE = cases.GRAPH_STAGE
@@ -65,9 +69,9 @@ function M.test_x64_sse2_encoding_and_packet_preservation()
         local offset = (register - 6) * 16
         local saved = x64.storeVector(register, target.RSP, offset)
         local restored = x64.loadVector(register, target.RSP, offset)
-        local saveAt = assert(windows:find(saved, 1, true))
-        test(assert(windows:find(restored, 1, true)) > saveAt)
-        test(sysv:find(saved, 1, true) == nil and sysv:find(restored, 1, true) == nil)
+        local saveAt = assert(windows:index(saved))
+        test(assert(windows:index(restored)) > saveAt)
+        test(not sysv:has(saved) and not sysv:has(restored))
     end
 end
 
@@ -97,15 +101,15 @@ block1(v5:v128):
     for _, sysv in ipairs({false, true}) do
         local emitted = selector.run(f, sysv)
         test.eq(#emitted.calls, 0)
-        test(emitted.bytes:find("\x0f\xef", 1, true) ~= nil, "zero")
-        test(emitted.bytes:find("\x0f\x6f", 1, true) ~= nil, "vector load")
-        test(emitted.bytes:find("\x0f\xd4", 1, true) ~= nil, "packed wrapping add")
-        test(emitted.bytes:find("\x0f\x70", 1, true) ~= nil, "horizontal sum")
-        test(emitted.bytes:find("\x88\x77\x66\x55\x44\x33\x22\x11", 1, true) == nil, "unused literal")
+        test(emitted.bytes:has("\0015ï"), "zero")
+        test(emitted.bytes:has("\0015o"), "vector load")
+        test(emitted.bytes:has("\0015Ô"), "packed wrapping add")
+        test(emitted.bytes:has("\0015p"), "horizontal sum")
+        test(not emitted.bytes:has("ˆwfUD3\"\0017"), "unused literal")
         local immediate = false
         for register = 0, 15 do
-            test(emitted.bytes:find(x64.moveImmediate(register, 0x12345678), 1, true) == nil, "folded literal")
-            immediate = immediate or emitted.bytes:find(x64.integerImmediate(register, 0, 0x12345678), 1, true) ~= nil
+            test(not emitted.bytes:has(x64.moveImmediate(register, 0x12345678)), "folded literal")
+            immediate = immediate or emitted.bytes:has(x64.integerImmediate(register, 0, 0x12345678))
         end
         test(immediate, "the scalar add uses its immediate operand")
     end
@@ -134,7 +138,7 @@ block2:
         local emitted = selector.run(f, true)
         local hasCompare = false
         for reg = 0, 15 do
-            hasCompare = hasCompare or emitted.bytes:find(x64.integerImmediate(reg, 7, 0), 1, true) ~= nil
+            hasCompare = hasCompare or emitted.bytes:has(x64.integerImmediate(reg, 7, 0))
         end
         test.eq(hasCompare, predicate == "slt", "signed comparison needs more than ZF")
     end
@@ -285,7 +289,8 @@ local function composed(s, program, options, timed, entry)
     for k, v in pairs(options or {}) do
         with[k] = v
     end
-    for name in (os.getenv("NUPP_PE_WITHOUT") or ""):gmatch("%a+") do
+    for namematch in NAMEPATTERN:each(os.getenv("NUPP_PE_WITHOUT") or "") do
+        local name = namematch.text
         with.disabled = with.disabled or {}
         with.disabled[name] = true
     end
@@ -1124,7 +1129,7 @@ function M.test_sums_of_an_array_are_vectorized()
         local sum = harness.DATA_WORD * (count * (count + 1) // 2)
         test(runs[i][1][slot] == INT | sum & PAYLOAD, "the first " .. count .. " words summed")
     end
-    local without = (os.getenv("NUPP_PE_WITHOUT") or ""):find("vectorize", 1, true)
+    local without = (os.getenv("NUPP_PE_WITHOUT") or ""):index("vectorize")
     local g = composed(s, programs[#programs], {speculate = true})
     test((operations(g, "NativeVLoad") > 0) == not without, "the pass takes the loop unless it is left out")
     if not without then
@@ -1143,7 +1148,7 @@ function M.test_sums_of_an_array_are_vectorized()
             end
             test(pairs >= 2, "the native loop loads adjacent vectors in pairs")
         else
-            test(code.bytes:find("\x0f\xd4", 1, true) ~= nil, "the native loop adds packed integers")
+            test(code.bytes:has("\0015Ô"), "the native loop adds packed integers")
         end
     end
     g = composed(s, programs[#programs], {speculate = true, disabled = {vectorize = true}})
@@ -1285,7 +1290,7 @@ local function measureX64(host)
 end
 
 function M.rejectsSuffixedClangVersions()
-    local pin = assert(harness.source(paths.root .. "/scripts/toolchain.pins"):match("BACKEND_CLANG_VERSION=(%S+)"))
+    local pin = assert(PINPATTERN:find((harness.source(paths.root .. "/scripts/toolchain.pins")))?.:get(1))
 
     local function check(version)
         return pcall(harness.comparisonClang, function(command)
@@ -1573,7 +1578,7 @@ function M.test_measure()
         out[#out + 1] = "| " .. table.concat(row, " | ") .. " |"
     end
     local _, machine = harness.shellRun("sysctl -n machdep.cpu.brand_string; uname -sm")
-    out[#out + 1] = "\nMachine: " .. machine:gsub("\n", " ")
+    out[#out + 1] = "\nMachine: " .. machine:replace("\n", " ")
     harness.write(REPORT, table.concat(out, "\n") .. "\n")
 end
 

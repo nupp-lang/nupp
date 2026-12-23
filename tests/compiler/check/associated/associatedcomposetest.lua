@@ -149,7 +149,7 @@ function M.aMismatchNamesTheConcreteType()
     testAssert.eq(#diags, 1, "expected one mismatch")
     testAssert.eq(diags[1].code, "NUPP2001")
     assert(
-        diags[1].msg:find("{number} is not a {string}", 1, true),
+        diags[1].msg:has("{number} is not a {string}"),
         "the message did not name the concrete type: " .. diags[1].msg
     )
     testAssert.eq(diags[1].help, nil, "nothing is left to explain")

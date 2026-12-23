@@ -45,6 +45,11 @@ local json = require("nupp.tools.lsp.wire").json
 local net = require("nupp.runtime.provider.nativenet")
 local clock = require("nupp.runtime.provider.wallclock")
 
+local regex = require("regex")
+local RECEIVEPATTERN = regex.compile([=[^[[:space:]]*\{]=])
+local NONSPACEPATTERN = regex.compile([=[[^[:space:]]]=])
+local SPELLEDPATTERN = regex.compile([[/+]])
+
 local M = {}
 
 -- How many editor items run in a row while CLI or MCP work waits.
@@ -118,7 +123,7 @@ local function endpoint(handle, framing)
             end
 
             if self.framing == nil then
-                self.framing = chunk:match("^%s*{") and "lines" or "headers"
+                self.framing = RECEIVEPATTERN:test(chunk) and "lines" or "headers"
             end
             if self.framing == "lines" then
                 lines = lines .. chunk
@@ -131,13 +136,13 @@ local function endpoint(handle, framing)
         end
         if self.framing == "lines" then
             while true do
-                local at = lines:find("\n", 1, true)
+                local at = lines:index("\n")
                 if not at then
                     break
                 end
                 local line = lines:sub(1, at - 1)
                 lines = lines:sub(at + 1)
-                if line:find("%S") then
+                if NONSPACEPATTERN:test(line) then
                     local message, invalid = json.decodevalue(line, json.NULL)
                     if invalid ~= nil or type(message) ~= "table" then
                         message = {malformed = true, code = -32700, message = "line is not a JSON message"}
@@ -211,10 +216,10 @@ local function sources(env)
             return name:sub(1, 1) == "." or fs.normalize(path) == fs.normalize(outDir)
         end)
         for _, path in ipairs(listed) do
-            local spelled = path:gsub("\\", "/"):gsub("/+", "/"):gsub("^%./", ""):gsub("/%./", "/")
-            if path:match("%.d%.nupp$") or (path:match("%.lua$") and not ("/" .. path):match("/nupp%.lua$")) then
+            local spelled = (SPELLEDPATTERN:replace(path:replace("\\", "/"), "/"):cutprefix("./")):replace("/./", "/")
+            if path:endswith(".d.nupp") or (path:endswith(".lua") and not ("/" .. path):endswith("/nupp.lua")) then
                 unlisted[spelled] = true
-            elseif path:match("%.nupp$") then
+            elseif path:endswith(".nupp") then
                 found[spelled] = true
             end
         end

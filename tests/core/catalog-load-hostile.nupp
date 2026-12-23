@@ -90,7 +90,7 @@ const FUNCTION_KIND = 1
 const COPIES = 600
 
 local function cites(message: any, text: string): boolean
-    return string.find(tostring(message), text, 1, true) ~= nil
+    return tostring(message):has(text)
 end
 
 local file = assert(io.open(path, "rb"))

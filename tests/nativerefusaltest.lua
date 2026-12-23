@@ -2,7 +2,10 @@
 -- whose declaration carries no contract, and a function, callee or statement
 -- that is not what was checked. The handlers lowered here are
 -- tests/fixtures/nativerefusal, which uses the runtime's own declarations.
-local HERE = assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"))
+local regex = require("regex")
+local HEREPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
+
+local HERE = assert(HEREPATTERN:find(debug.getinfo(1, "S").source)?.:get(1))
 local ROOT = HERE .. "/.."
 local FIXTURE = "tests/fixtures/nativerefusal"
 local MODULE = "nupp.test.refusal"
@@ -73,7 +76,7 @@ end
 
 local function refuses(compile, fn, message)
     local ok, raised = pcall(compile, fn)
-    assert(not ok and tostring(raised):find(message, 1, true), tostring(raised))
+    assert(not ok and tostring(raised):has(message), tostring(raised))
 end
 
 local function count(g, wanted)

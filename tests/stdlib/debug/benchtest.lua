@@ -15,6 +15,14 @@ local files = require("io.internal.files")
 
 local HERE = require("helpers.paths").tests
 
+local regex = require("regex")
+local MAPLOOKUPPATTERN = regex.compile(
+    [=[map\.lookup\.array:size=100[[:space:]]+p50[[:space:]]+20[[:space:]]+10\.000[[:space:]]+ns/op[[:space:]]+-[[:space:]]+-[[:space:]]+2\.000x]=]
+)
+local MAPLOOKUPPATTERN2 = regex.compile([=[map\.lookup:size=100[[:space:]]+array[[:space:]]+2\.000x]=])
+local MAPINSERTPATTERN = regex.compile([=[map\.insert:size=100[[:space:]]+table[[:space:]]+2\.000x]=])
+local GEOMETRICPATTERN = regex.compile([=[array[[:space:]]+1\.189x]=])
+
 local function read(path)
     local file = assert(io.open(path, "rb"))
     local content = file:read("*a")
@@ -70,8 +78,8 @@ function M.everyTopLevelNuppBenchmarkUsesTheHarness()
     table.sort(paths)
     testAssert.eq(#paths, 6, "all six top-level Nupp benchmarks are present")
     for _, path in ipairs(paths) do
-        assert(path:match("%.bench%.nupp$") ~= nil, path .. " does not use the benchmark discovery convention")
-        assert(read(path):find("debug.bench", 1, true) ~= nil, path .. " does not use the shared harness")
+        assert(path:endswith(".bench.nupp"), path .. " does not use the benchmark discovery convention")
+        assert(read(path):has("debug.bench"), path .. " does not use the shared harness")
     end
 end
 
@@ -123,8 +131,8 @@ function M.anOlderSchemaBaselineIsInconclusive()
     local failures, notes = bench.compare(record, older)
     testAssert.eq(#failures, 0, "an older baseline fails nothing")
     testAssert.eq(#notes, 1, table.concat(notes, "\n"))
-    assert(notes[1]:find("inconclusive", 1, true) ~= nil, notes[1])
-    assert(notes[1]:find("schema " .. (bench.schema - 1), 1, true) ~= nil, "and names the schema: " .. notes[1])
+    assert(notes[1]:has("inconclusive"), notes[1])
+    assert(notes[1]:has("schema " .. (bench.schema - 1)), "and names the schema: " .. notes[1])
 end
 
 function M.duplicateBenchmarkNamesAreRejected()
@@ -136,7 +144,7 @@ function M.duplicateBenchmarkNamesAreRejected()
         end)
     end)
     assert(not ok, "a duplicate benchmark name is rejected")
-    assert(tostring(err):find("duplicate benchmark", 1, true) ~= nil, "the duplicate is explained")
+    assert(tostring(err):has("duplicate benchmark"), "the duplicate is explained")
 end
 
 function M.formatsHumanResultsAsPerOperationScores()
@@ -184,8 +192,8 @@ function M.formatsSuiteAllocationAsBytesPerRepresentedOperation()
             },
         },
     })
-    assert(rendered:find("Alloc B/op", 1, true) ~= nil, "the allocation unit is explicit")
-    assert(rendered:find("1536.000", 1, true) ~= nil, "suite allocation is rendered in bytes per operation")
+    assert(rendered:has("Alloc B/op"), "the allocation unit is explicit")
+    assert(rendered:has("1536.000"), "suite allocation is rendered in bytes per operation")
 end
 
 -- A single-fork table must never present its spread as an interval. The column heading
@@ -207,14 +215,14 @@ function M.singleForkTableRefusesToCallItsSpreadAnInterval()
             },
         },
     })
-    assert(rendered:find("p25%-p99") ~= nil, "the spread column is named for what it is")
-    assert(rendered:find("Interval") == nil, "a one fork table names no interval")
-    assert(rendered:find("Coverage") == nil, "a one fork table claims no coverage")
-    assert(rendered:find("NOT a confidence") ~= nil, "the note says what the spread is not")
-    assert(rendered:find("%[0%.875, 2%.025%]") ~= nil, "the range is shown in score units")
+    assert(rendered:has("p25-p99"), "the spread column is named for what it is")
+    assert(not rendered:has("Interval"), "a one fork table names no interval")
+    assert(not rendered:has("Coverage"), "a one fork table claims no coverage")
+    assert(rendered:has("NOT a confidence"), "the note says what the spread is not")
+    assert(rendered:has("[0.875, 2.025]"), "the range is shown in score units")
     -- The upper end is the tail, not the box: a slow mode that leaves p75 alone is
     -- exactly the case this column exists to expose.
-    assert(rendered:find("1%.300") == nil, "the third quartile is recorded but not displayed")
+    assert(not rendered:has("1.300"), "the third quartile is recorded but not displayed")
 end
 
 -- The replicated table carries the coverage it attained, and the attained value for ten
@@ -242,11 +250,11 @@ function M.replicatedTableReportsAttainedCoverage()
         },
         {forks = 10}
     )
-    assert(rendered:find("Forks") ~= nil, "the count column counts forks")
-    assert(rendered:find("Coverage") ~= nil, "the coverage column is present")
-    assert(rendered:find("97%.85%%") ~= nil, "the attained coverage is reported")
-    assert(rendered:find("%[3%.800, 4%.300%]") ~= nil, "the interval is shown in score units")
-    assert(rendered:find("NOT a confidence") == nil, "the one fork warning is not repeated")
+    assert(rendered:has("Forks"), "the count column counts forks")
+    assert(rendered:has("Coverage"), "the coverage column is present")
+    assert(rendered:has("97.85%"), "the attained coverage is reported")
+    assert(rendered:has("[3.800, 4.300]"), "the interval is shown in score units")
+    assert(not rendered:has("NOT a confidence"), "the one fork warning is not repeated")
 end
 
 -- A benchmark whose interval was withheld says so in the column rather than leaving it
@@ -272,7 +280,7 @@ function M.withheldIntervalIsNamedInTheTable()
         },
         {forks = 12}
     )
-    assert(rendered:find("unstable") ~= nil, "a withheld interval is labelled unstable")
+    assert(rendered:has("unstable"), "a withheld interval is labelled unstable")
 end
 
 function M.formatsComparativeSuitesWithBaselineRatios()
@@ -348,19 +356,15 @@ function M.formatsComparativeSuitesWithBaselineRatios()
         },
     }
     local rendered = bench.format(record)
+    assert(MAPLOOKUPPATTERN:test(rendered), "the result table retains each baseline ratio\n" .. rendered)
     assert(
-        rendered:find("map%.lookup%.array:size=100%s+p50%s+20%s+10%.000%s+ns/op%s+%-%s+%-%s+2%.000x") ~= nil,
-        "the result table retains each baseline ratio\n" .. rendered
-    )
-    assert(
-        rendered:find("map%.lookup:size=100%s+array%s+2%.000x") ~= nil
-        and rendered:find("map%.insert:size=100%s+table%s+2%.000x") ~= nil,
+        MAPLOOKUPPATTERN2:test(rendered) and MAPINSERTPATTERN:test(rendered),
         "each workload names its winner against the runner-up\n" .. rendered
     )
-    assert(rendered:find("Geometric mean", 1, true) == nil, "geometric means are opt-in\n" .. rendered)
+    assert(not rendered:has("Geometric mean"), "geometric means are opt-in\n" .. rendered)
     local geometric = bench.format(record, {geomean = true})
     assert(
-        geometric:find("Geometric mean: map %(vs table%)") ~= nil and geometric:find("array%s+1%.189x") ~= nil,
+        geometric:has("Geometric mean: map (vs table)") and GEOMETRICPATTERN:test(geometric),
         "the summary weights parameter expansions within their logical case\n" .. geometric
     )
 end
@@ -697,7 +701,7 @@ function M.mergeWithholdsIntervalsItCannotSupport()
     local unsettled, trendNotes = runner.mergeForks("x", "a.nupp", trending)
     testAssert.eq(unsettled.summary.intervalWithheld, "trend-warning", "a trending benchmark gets no interval")
     testAssert.eq(unsettled.summary.intervalLowMs, nil, "however many forks it ran")
-    assert(table.concat(trendNotes, "\n"):find("trend%-warning") ~= nil, "and the reason is reported")
+    assert(table.concat(trendNotes, "\n"):has("trend-warning"), "and the reason is reported")
 end
 
 -- The measure that catches a median describing nothing.
@@ -770,8 +774,8 @@ function M.mergeReportsAScatteredBenchmark()
         forks[index] = fork(samples)
     end
     local merged, notes = runner.mergeForks("x", "a.nupp", forks)
-    assert(table.concat(notes, "\n"):find("scattered") ~= nil, "the benchmark is named as scattered")
-    assert(table.concat(notes, "\n"):find("9%%") ~= nil, "with the concentration behind the judgement")
+    assert(table.concat(notes, "\n"):has("scattered"), "the benchmark is named as scattered")
+    assert(table.concat(notes, "\n"):has("9%"), "with the concentration behind the judgement")
     assert(merged.summary.concentration ~= nil, "and the figure is recorded")
 end
 
@@ -786,7 +790,7 @@ function M.aBaselineWithASchemaThisVersionCannotReadIsRefused()
         assert(document ~= nil and refused == nil, "schema " .. schema .. " reads as a baseline")
     end
     local _, older = bench.decode('{"schema":2,"cases":[]}', "b.json", 3)
-    assert(older ~= nil and older:find("has schema 2", 1, true) ~= nil, "a reader's oldest schema holds")
+    assert(older ~= nil and older:has("has schema 2"), "a reader's oldest schema holds")
     for text, expected in pairs({
         ['{"schema":6,"cases":[]}'] = "nupp: baseline b.json has schema 6; this bench reads schema 5, and 2 through 4",
         ['{"schema":1.5}'] = "has schema 1.5",
@@ -796,7 +800,7 @@ function M.aBaselineWithASchemaThisVersionCannotReadIsRefused()
     }) do
         local document, refused = bench.decode(text, "b.json")
         testAssert.eq(document, nil, text .. " was read as a baseline")
-        assert(refused ~= nil and refused:find(expected, 1, true) ~= nil, tostring(refused))
+        assert(refused ~= nil and refused:has(expected), tostring(refused))
     end
 end
 

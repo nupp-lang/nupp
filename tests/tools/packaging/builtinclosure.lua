@@ -25,10 +25,21 @@
 -- unreached builtin costs nothing.
 local json = require("testjson")
 
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[[^\n\r]+]])
+local GENERATIONPATTERN = regex.compile([[^([a-f0-9]+)\n$]])
+local RELATIVEPATTERN = regex.compile([[bundle="\$here"/'([^']+)']])
+local RELATIVEPATTERN2 = regex.compile([=[bundle="\$here"/([^[:space:]]+)]=])
+local GENERATIONOFPATTERN = regex.compile([[(?s)^(.*)/[^/]+$]])
+local NAMEPATTERN = regex.compile([=[([^[:space:]]+)$]=])
+local DEFINITIONPATTERN = regex.compile([=[^[[:space:]]+Name:[[:space:]]+([^[:space:]]+)]=])
+local IMPORTPATTERN = regex.compile([=[^[[:space:]]+Symbol:[[:space:]]+([^[:space:]]+)]=])
+local BUNDLEPATTERN = regex.compile([[([^/]+)$]])
+
 local closure = {}
 
 local function quote(text)
-    return "'" .. tostring(text):gsub("'", "'\\''") .. "'"
+    return "'" .. tostring(text):replace("'", "'\\''") .. "'"
 end
 
 local function succeeded(...)
@@ -68,7 +79,8 @@ end
 
 local function lines(text)
     local found = {}
-    for line in (text or ""):gmatch("[^\r\n]+") do
+    for linematch in LINEPATTERN:each(text or "") do
+        local line = linematch.text
         found[#found + 1] = line
     end
 
@@ -82,7 +94,7 @@ function closure.platform()
     end
     local name = (capture("uname -s 2>/dev/null")):lower()
 
-    return name:find("darwin", 1, true) and "darwin" or "linux"
+    return name:has("darwin") and "darwin" or "linux"
 end
 
 --- The filenames supplied by the library's supported toolchains.
@@ -144,7 +156,7 @@ end
 local function generationFiles(generation)
     local files = {}
     for _, path in ipairs(lines(capture("cd " .. quote(generation) .. " && find . -type f -o -type l"))) do
-        files[#files + 1] = path:gsub("^%./", "")
+        files[#files + 1] = path:cutprefix("./")
     end
     table.sort(files)
 
@@ -153,17 +165,17 @@ end
 
 -- The generation directory a launcher at `artifact` runs.
 function closure.generationOf(artifact)
-    local generation = (read(artifact .. ".core/current") or ""):match("^([0-9a-f]+)\n$")
+    local generation = GENERATIONPATTERN:find(read(artifact .. ".core/current") or "")?.:get(1)
     if generation and #generation == 32 then
         return artifact .. ".core/" .. generation
     end
     local launcher = read(artifact) or ""
-    local relative = launcher:match('bundle="%$here"/\'([^\']+)\'') or launcher:match('bundle="%$here"/(%S+)')
+    local relative = RELATIVEPATTERN:find(launcher)?.:get(1) or RELATIVEPATTERN2:find(launcher)?.:get(1)
     if relative == nil then
         return nil
     end
 
-    return (artifact:match("^(.*)/[^/]+$") or ".") .. "/" .. relative
+    return (GENERATIONOFPATTERN:find(artifact)?.:get(1) or ".") .. "/" .. relative
 end
 
 -- The external symbols `file` defines and the ones it imports, as sets.
@@ -173,7 +185,7 @@ local function symbols(file)
 
     local function collect(command, into)
         for _, line in ipairs(lines(capture(command .. " 2>/dev/null"))) do
-            local name = line:match("(%S+)$")
+            local name = NAMEPATTERN:find(line)?.:get(1)
             if name then
                 into[name] = true
             end
@@ -195,8 +207,8 @@ local function symbols(file)
             elseif line == "}" then
                 exporting = false
             else
-                local definition = exporting and line:match("^%s+Name:%s+(%S+)")
-                local import = line:match("^%s+Symbol:%s+(%S+)")
+                local definition = exporting and DEFINITIONPATTERN:find(line)?.:get(1)
+                local import = IMPORTPATTERN:find(line)?.:get(1)
                 if definition then
                     defined[definition] = true
                 elseif import then
@@ -224,8 +236,8 @@ local function binaries(generation)
     for _, relative in ipairs(generationFiles(generation)) do
         if relative == "runtime"
             or relative == "runtime.exe"
-            or relative:match("^lib/")
-            or relative:match("%.dll$")
+            or relative:startswith("lib/")
+            or relative:endswith(".dll")
         then
             found[#found + 1] = relative
         end
@@ -311,10 +323,11 @@ function closure.runMany(options, hellos)
                 end
             end
         end
-        local bundle = read(usesGeneration .. "/" .. usesReport.artifact:match("([^/]+)$") .. ".bundle") or ""
+        local bundle = read(usesGeneration .. "/" .. BUNDLEPATTERN:find(usesReport.artifact)?.:get(1) .. ".bundle")
+            or ""
         for _, library in ipairs(entry.libraries or {}) do
             local file = closure.filename(library.file, usesGeneration)
-            if not bundle:find("@lib/" .. file .. "\0", 1, true) then
+            if not bundle:has("@lib/" .. file .. "\0") then
                 problem(result, "uses's bundle names no @lib/%s", file)
             end
             local staged = usesGeneration .. "/lib/" .. file
@@ -353,11 +366,11 @@ function closure.runMany(options, hellos)
             )
         else
             result.refusal = diagnostic.message
-            if not diagnostic.message:find("built without " .. options.name, 1, true) then
+            if not diagnostic.message:has("built without " .. options.name) then
                 problem(result, "the refusal does not name %s: %s", options.name, diagnostic.message)
             end
             for _, file in ipairs(options.chain or {}) do
-                if not diagnostic.message:find(file .. ":", 1, true) then
+                if not diagnostic.message:has(file .. ":") then
                     problem(result, "the refusal does not name %s: %s", file, diagnostic.message)
                 end
             end
@@ -400,9 +413,12 @@ function closure.runMany(options, hellos)
             if reported(helloReport, options.name) ~= nil then
                 problem(observation, "hello reports carrying %s", options.name)
             end
-            local bundle = read(helloGeneration .. "/" .. helloReport.artifact:match("([^/]+)$") .. ".bundle") or ""
+            local bundle = read(
+                helloGeneration .. "/" .. BUNDLEPATTERN:find(helloReport.artifact)?.:get(1) .. ".bundle"
+            )
+                or ""
             for _, file in ipairs(files) do
-                if bundle:find("@lib/" .. file, 1, true) then
+                if bundle:has("@lib/" .. file) then
                     problem(observation, "hello's bundle names @lib/%s", file)
                 end
             end
@@ -431,7 +447,7 @@ function closure.runMany(options, hellos)
                 end
                 local loads = dependencies(path)
                 for _, file in ipairs(files) do
-                    if loads:find(file, 1, true) then
+                    if loads:has(file) then
                         problem(observation, "hello's %s loads %s", relative, file)
                     end
                 end
@@ -441,7 +457,7 @@ function closure.runMany(options, hellos)
             -- With nothing registered, hello is the same package byte for byte.
             -- It is built where it was, since a bundle names its sources' paths.
             if fixture ~= nil then
-                local registered = helloGeneration:match("([^/]+)$")
+                local registered = BUNDLEPATTERN:find(helloGeneration)?.:get(1)
                 local kept = scratch .. "/hello-registered-" .. index
                 run("cp -R " .. quote(helloGeneration) .. " " .. quote(kept))
                 helloGeneration = kept
@@ -462,7 +478,7 @@ function closure.runMany(options, hellos)
                             end
                         end
                     end
-                    if registered ~= plainGeneration:match("([^/]+)$") then
+                    if registered ~= BUNDLEPATTERN:find(plainGeneration)?.:get(1) then
                         problem(observation, "hello's generation differs with %s registered", options.name)
                     end
                 end

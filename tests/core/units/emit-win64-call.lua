@@ -26,7 +26,7 @@ local code, entryBytes, unwind
 if arg[2] == "page-size" then
     code, entryBytes, unwind = builder.buildPageSize(root, include, module, path, "startupPageSize")
     local ok, failure = pcall(builder.buildPageSize, root, include, module, path, "startupWrongSymbol")
-    assert(not ok and tostring(failure):find("expected the exact page size import", 1, true))
+    assert(not ok and tostring(failure):has("expected the exact page size import"))
 else
     assert(arg[2] == nil, "unexpected Win64 entry")
     code, entryBytes, unwind = builder.buildCall(root, include, module, path, "callWord", "addWord")

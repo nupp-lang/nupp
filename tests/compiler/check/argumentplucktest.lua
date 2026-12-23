@@ -123,12 +123,12 @@ local callback = function(): string return 'done' end
         "name = 'load', function(): string return 'done' end, function(): string return 'done' end",
     }) do
         local found = diagnostics(declaration .. "return invoke(" .. arguments .. ")")
-        assert(found:find("NUPP2006", 1, true), arguments .. ": " .. found)
+        assert(found:has("NUPP2006"), arguments .. ": " .. found)
     end
     local duplicate = diagnostics(
         declaration .. "return invoke(name = 'load', callback = callback, function(): string return 'done' end)"
     )
-    assert(duplicate:find("NUPP2125", 1, true), duplicate)
+    assert(duplicate:has("NUPP2125"), duplicate)
 end
 
 function M.aTrailingFunctionLiteralRequiresAClosedParameterList()
@@ -138,7 +138,7 @@ local function invoke(name: string, ...: any): nil end
 invoke(name = 'load', function(): nil end)
 ]]
     )
-    assert(found:find("NUPP2125", 1, true), found)
+    assert(found:has("NUPP2125"), found)
 end
 
 function M.syntaxRoundTripsAndRecordsArgumentKinds()
@@ -878,8 +878,8 @@ local previous = debug.log.setsink(next = debug.log.writersink(buffer:writer()))
 own.drop(previous)
 ]]
     )
-    assert(got:find("NUPP2608", 1, true), got)
-    assert(not got:find("NUPP2125", 1, true), got)
+    assert(got:has("NUPP2608"), got)
+    assert(not got:has("NUPP2125"), got)
 end
 
 function M.overloadedSelfContainedInputsCheckPayloadAndLoans()
@@ -909,8 +909,8 @@ library.install(]]
             .. [[debug.log.writersink(buffer:writer()))
 ]]
         )
-        assert(got:find("NUPP2608", 1, true), got)
-        assert(not got:find("NUPP2125", 1, true), got)
+        assert(got:has("NUPP2608"), got)
+        assert(not got:has("NUPP2125"), got)
     end
 end
 
@@ -935,7 +935,7 @@ install(pair(io.Writer.of(file)))
         "local previous = debug.log.setsink(relay(pair(buffer:writer())))\nown.drop(previous)",
     }) do
         local got = diagnostics(prefix .. "\nlocal buffer = bytes.Buffer.create()\n" .. body)
-        assert(got:find("NUPP2608", 1, true), got)
+        assert(got:has("NUPP2608"), got)
     end
 end
 

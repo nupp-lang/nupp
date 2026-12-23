@@ -1,5 +1,8 @@
 module nupp.core.catalogfixpointemitter
 
+local regex = require("regex")
+local BASENAMEPATTERN = regex.compile([[([^/]+)$]])
+
 -- The fixpoint compiler's files: what it reads and what it writes.
 
 --- The bytes of `path`.
@@ -20,11 +23,11 @@ end
 
 --- Makes `path` and its parents.
 export function directory(path: string): nil
-    local quoted = (path:gsub("'", "'\\''"))
+    local quoted = (path:replace("'", "'\\''"))
     assert(os.execute("mkdir -p '" .. quoted .. "'"), "cannot make " .. path)
 end
 
 --- The last part of `path`.
 export function basename(path: string): string
-    return path:match("([^/]+)$") or path
+    return BASENAMEPATTERN:find(path)?.:get(1) or path
 end

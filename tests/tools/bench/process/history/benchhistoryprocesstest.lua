@@ -1,4 +1,8 @@
 local fixture = require("helpers.benchprocess")
+
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[[^\n\r]+]])
+local TABLEATPATTERN = regex.compile([=[Benchmark[[:space:]]+Mode[[:space:]]+Cnt[[:space:]]+Score[[:space:]]+Units]=])
 local testAssert = fixture.testAssert
 local json = fixture.json
 local HERE = fixture.HERE
@@ -38,7 +42,7 @@ function M.runnerUsesSpecificFilesAndAppendsMachineReadableHistory()
         "protocol.work.base:size=1",
         "--json stdout contains the selected benchmark"
     )
-    local line = read(history):match("[^\r\n]+")
+    local line = LINEPATTERN:find((read(history)))?.text
     local document = json.decode(line)
     testAssert.eq(document.label, "smoke", "the history label is retained")
     testAssert.eq(#document.benchmarks, 1, "the runner filter selects one benchmark")
@@ -90,9 +94,9 @@ function M.runnerUsesSpecificFilesAndAppendsMachineReadableHistory()
     )
     testAssert.eq(single, 0, "a single selected case runs successfully")
     local human = read(stdout)
-    local resultAt = human:find("# Result: protocol", 1, true)
-    local tableAt = human:find("Benchmark%s+Mode%s+Cnt%s+Score%s+Units")
-    assert(human:find("NOT a confidence") ~= nil, "an unreplicated run says its spread is not an interval")
+    local resultAt = human:index("# Result: protocol")
+    local tableAt = TABLEATPATTERN:find(human)?.start
+    assert(human:has("NOT a confidence"), "an unreplicated run says its spread is not an interval")
     assert(
         resultAt ~= nil and tableAt ~= nil and resultAt < tableAt,
         "a completed score streams before the final table"

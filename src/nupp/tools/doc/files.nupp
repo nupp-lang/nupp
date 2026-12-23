@@ -8,6 +8,11 @@ module nupp.tools.doc.files
 
 local fs = require("nupp.compiler.fs")
 
+local regex = require("regex")
+local HIDDENBELOWPATTERN = regex.compile([=[^\.[^/]]=])
+local HIDDENBELOWPATTERN2 = regex.compile([=[/\.[^/]]=])
+local FILENAMEPATTERN = regex.compile([[([^/]+)$]])
+
 local files = {}
 
 local normalize: (
@@ -45,7 +50,7 @@ local function hiddenBelow(root, candidate)
         relative = candidate:sub(#root + 2)
     end
 
-    return relative:match("^%.[^/]") ~= nil or relative:match("/%.[^/]") ~= nil
+    return HIDDENBELOWPATTERN:test(relative) or HIDDENBELOWPATTERN2:test(relative)
 end
 
 -- Private source trees stay out of public API documentation by default. This is based
@@ -61,12 +66,12 @@ local function privateSource(root: string, candidate: string): boolean
     if candidate:sub(1, #root + 1) == root .. "/" then
         relative = candidate:sub(#root + 2)
     end
-    local filename = relative:match("([^/]+)$") or relative
+    local filename = FILENAMEPATTERN:find(relative)?.:get(1) or relative
 
     return filename:sub(1, 1) == "_"
         or filename == "internal.nupp"
-        or relative:match("^internal/") ~= nil
-        or relative:match("/internal/") ~= nil
+        or relative:startswith("internal/")
+        or relative:has("/internal/")
 end
 
 local function listDirectoryFiles(path)
@@ -85,7 +90,7 @@ end
 local function listFiles(path: string): {string}
     local paths = {}
     for _, candidate in ipairs(listDirectoryFiles(path)) do
-        if candidate:match("%.nupp$") then
+        if candidate:endswith(".nupp") then
             paths[#paths + 1] = candidate
         end
     end
@@ -98,7 +103,7 @@ end
 local function listMarkdown(path: string): {string}
     local paths = {}
     for _, candidate in ipairs(listDirectoryFiles(path)) do
-        if candidate:match("%.md$") then
+        if candidate:endswith(".md") then
             paths[#paths + 1] = candidate
         end
     end

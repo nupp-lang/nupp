@@ -17,6 +17,9 @@ local fs = require("nupp.compiler.fs")
 local explain = require("nupp.tools.explain")
 local diagnosticMod = require("nupp.compiler.diagnostics")
 
+local regex = require("regex")
+local ATPATTERN = regex.compile([=[[",:\[\]{}]]=])
+
 --- A source and where each of its lines starts, so that an offset is turned
 --- into a line by searching a list rather than by walking the text again for
 --- every range.
@@ -27,10 +30,10 @@ local type Source = {
 
 local function indexed(text: string): Source
     local lineStarts: {integer} = {1}
-    local at = text:find("\n", 1, true)
+    local at = text:index("\n")
     while at do
         lineStarts[#lineStarts + 1] = at + 1
-        at = text:find("\n", at + 1, true)
+        at = text:index("\n", at + 1)
     end
 
     return {text = text, lineStarts = lineStarts}
@@ -219,7 +222,7 @@ local function indented(compact: string): string
     local depth = 0
     local index = 1
     while index <= #compact do
-        local at = compact:find("[%[%]{},:\"]", index)
+        local at = ATPATTERN:find(compact, index)?.start
         if not at then
             out[#out + 1] = compact:sub(index)
             break
@@ -383,7 +386,7 @@ end
 --- spelled for the terminal loses its `nupp:`: in a document the code says who is
 --- speaking.
 export function runDiagnostic(code: string, msg: string, help: string?, file: string?): {[string]: any}
-    local text = tostring(msg):gsub("^nupp: ", "")
+    local text = tostring(msg):cutprefix("nupp: ")
     return {filename = file, code = code, msg = text, help = help}
 end
 

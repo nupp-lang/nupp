@@ -45,7 +45,7 @@ function M.typedViewsRetainBindingsAndSnapshotWithoutAliasing()
     local status, output = call({"run", "view.nupp"})
     assert(status == 0, output)
     status, output = call({"check", "--json", "negative/owning-view.nupp"})
-    assert(status ~= 0 and output:find("Copyable", 1, true), output)
+    assert(status ~= 0 and output:has("Copyable"), output)
 end
 
 return M

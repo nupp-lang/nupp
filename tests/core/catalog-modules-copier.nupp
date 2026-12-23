@@ -12,7 +12,7 @@ local ok, problem = pcall(copy, 1)
 -- What this module saw while its partner was loading.
 export const loading = (
     type(copy) == "function" and 1 or 0
-) + (not ok and 2 or 0) + (string.find(tostring(problem), "attempt to call a nil value", 1, true) ~= nil and 4 or 0)
+) + (not ok and 2 or 0) + (tostring(problem):has("attempt to call a nil value") and 4 or 0)
 
 -- A closure over the copy calls whatever the partner bound later.
 export function later(n: integer): integer

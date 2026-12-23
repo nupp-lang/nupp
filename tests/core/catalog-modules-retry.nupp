@@ -11,7 +11,7 @@ end)
 if not ok1 then
     score = score + 1
 end
-if string.find(tostring(e1), "faulty module failed to load", 1, true) ~= nil then
+if tostring(e1):has("faulty module failed to load") then
     score = score + 2
 end
 local ok2, m2 = pcall(function(): any

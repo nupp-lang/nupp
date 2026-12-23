@@ -32,7 +32,12 @@ local json = require("testjson")
 local test = require("assert")
 
 local HERE = require("helpers.paths").absoluteTests
-if HERE:sub(1, 1) ~= "/" and not HERE:match("^%a:[/\\]") then
+
+local regex = require("regex")
+local PERFBUDGETTESTPATTERN = regex.compile([=[^[A-Za-z]:[/\\]]=])
+local PARENTPATTERN = regex.compile([=[(?s)^(.*)[/\\]]=])
+local AVECTORPROGRAMRUNSFROMITSBINARYPATTERN = regex.compile([=[^35[[:space:]]*$]=])
+if HERE:sub(1, 1) ~= "/" and not PERFBUDGETTESTPATTERN:test(HERE) then
     local pipe = assert(io.popen("pwd"))
     HERE = assert(pipe:read("*l")) .. "/" .. HERE
     pipe:close()
@@ -71,7 +76,7 @@ local function readFile(path)
 end
 
 local function writeFile(path, text)
-    local parent = assert(path:match("^(.*)[/\\]"))
+    local parent = assert(PARENTPATTERN:find(path)?.:get(1))
     assert(os.execute("mkdir -p '" .. parent .. "'") == 0)
     local file = assert(io.open(path, "wb"))
     file:write(text)
@@ -414,7 +419,7 @@ print(count(bytes:read(), 7))
     end
     os.execute("rm -rf '" .. dir .. "'")
     assert(built, "the vector program was not built: " .. out)
-    assert(printed:match("^35%s*$"), "the vector program counted its needles: " .. printed)
+    assert(AVECTORPROGRAMRUNSFROMITSBINARYPATTERN:test(printed), "the vector program counted its needles: " .. printed)
 end
 
 return M

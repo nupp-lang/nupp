@@ -25,13 +25,13 @@ assert(#second.tags == 0 and second.sessionToken == "fresh")
 assert(not pcall(codec.decode, codec, public, '{"id":1,"display_name":"A","extra":[bad]}'))
 local snake = declarations.binding(User, declarations.Options(naming = "snakecase"))
 local bytes = codec:encode(snake, source)
-assert(bytes:find('"user_id"', 1, true) and bytes:find('"display_name"', 1, true))
+assert(bytes:has("\"user_id\"") and bytes:has("\"display_name\""))
 assert(codec:decode(snake, bytes).userId == 42)
 assert(not pcall(codec.decode, codec, snake, '{"user_id":1,"display_name":"A","extra":true}'))
 local partial = declarations.binding(User, declarations.Options(fields = {displayName = declarations.FieldOptions()}))
 assert(codec:encode(partial, source) == '{"displayName":"Ada"}')
 local ok, problem = pcall(codec.decode, codec, partial, "not JSON")
-assert(not ok and tostring(problem):find("constructor requires an explicit mapping for userId", 1, true))
+assert(not ok and tostring(problem):has("constructor requires an explicit mapping for userId"))
 assert(
     not pcall(function(): nil
         declarations.binding(User, declarations.Options(fields = {typo = declarations.FieldOptions()}))
@@ -48,7 +48,7 @@ local collision = declarations.binding(
 )
 assert(not pcall(codec.encode, codec, collision, source))
 assert(debug.render(public, source) == 'User { userId = 42LL, displayName = "Ada" }')
-assert(codec:encode(declarations.binding(User), source):find('"sessionToken":"secret"', 1, true))
+assert(codec:encode(declarations.binding(User), source):has("\"sessionToken\":\"secret\""))
 
 local record Event
     createdAt: integer

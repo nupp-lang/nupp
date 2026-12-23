@@ -12,6 +12,11 @@ module nupp.core.catalogyamlsuite
 const json = require("serde.json")
 const yaml = require("serde.yaml")
 
+local regex = require("regex")
+local STARTPATTERN = regex.compile([=[[^[:space:]]]=])
+local SPACEPATTERN = regex.compile([=[[[:space:]]]=])
+local LINEPATTERN = regex.compile([[[^\n\r]+]])
+
 local function read(path: string): string?
     local file = io.open(path, "rb")
     if file == nil then
@@ -44,7 +49,7 @@ local function stream(text: string): {any}
     local values: {any} = {}
     local at = 1
     while true do
-        local start = text:find("[^%s]", at)
+        local start = STARTPATTERN:find(text, at)?.start
         if start == nil then
             break
         end
@@ -69,7 +74,7 @@ local function stream(text: string): {any}
                 if depth == 0 then
                     break
                 end
-            elseif depth == 0 and character:match("%s") then
+            elseif depth == 0 and SPACEPATTERN:test(character) then
                 index = index - 1
                 break
             end
@@ -118,8 +123,9 @@ end
 local present: {[string]: boolean} = {}
 local unclassified, stale, mismatched, accepted, rejected = 0, 0, 0, 0, 0
 local counts: {[string]: integer} = {supported = 0, error = 0, subset = 0, refused = 0, decodes = 0}
-for line in assert(read(setting("NUPP_YAML_SUITE_INDEX"))):gmatch("[^\r\n]+") do
-    local id = line:gsub("^%./", "")
+for linematch in LINEPATTERN:each((assert(read(setting("NUPP_YAML_SUITE_INDEX"))))) do
+    local line = linematch.text
+    local id = line:cutprefix("./")
     present[id] = true
     local entry = classes[id]
     if entry == nil then

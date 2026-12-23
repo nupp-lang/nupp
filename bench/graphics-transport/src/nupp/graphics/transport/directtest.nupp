@@ -17,7 +17,7 @@ for _, name in ipairs({"tecs-shapes", "vertex-triangle"}) do
         assert(ref.PointerId[2] == 1, "vertex buffer is missing its initial generation")
         ref.PointerId[2] = 2
         local ok, failure = pcall(replay.replay, direct)
-        assert(not ok and tostring(failure):find("stale GPU resource generation", 1, true), tostring(failure))
+        assert(not ok and tostring(failure):has("stale GPU resource generation"), tostring(failure))
     end
     print(name, bytes.digest("sha256"):computehex(directPixels))
 end

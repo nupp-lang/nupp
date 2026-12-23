@@ -131,7 +131,7 @@ local record Mapped entries: {[string]: string} end
     local spelled = identities(stringParsed)
     testAssert.deepeq(identities(alternateParsed), spelled, "a derive identity depends on the invocation path spelling")
     for name, value in pairs(spelled) do
-        assert(not tostring(value):find("spelling", 1, true), name .. " holds the path the file was checked at")
+        assert(not tostring(value):has("spelling"), name .. " holds the path the file was checked at")
     end
 end
 

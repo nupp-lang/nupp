@@ -7,7 +7,11 @@ local physical = require("nupp.compiler.vm.nativephysical")
 local construction = require("nupp.compiler.vm.construction")
 local M = {}
 local fs = require("nupp.compiler.fs")
-local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
+local PROJECTPATTERN = regex.compile([[(?s)^(.*)/]])
+local ROOT = fs.absolute(assert(ROOTPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)) .. "/..")
 local TARGET = "aarch64-apple-darwin"
 
 local MODEL = [[
@@ -53,14 +57,14 @@ end
 local INTERNAL_CLIENT = "nupp.test.client"
 
 local function clientPath(dir, clientModule)
-    return dir .. "/src/" .. (clientModule or "client"):gsub("%.", "/") .. ".nupp"
+    return dir .. "/src/" .. (clientModule or "client"):replace(".", "/") .. ".nupp"
 end
 
 local function project(callback, model, client, clientModule)
     local dir = os.tmpname()
     os.remove(dir)
     local path = clientPath(dir, clientModule)
-    assert(os.execute("mkdir -p '" .. path:match("^(.*)/") .. "'") == 0)
+    assert(os.execute("mkdir -p '" .. PROJECTPATTERN:find(path)?.:get(1) .. "'") == 0)
     write(dir .. "/src/model.nupp", model or MODEL)
     write(path, client or CLIENT)
     local ok, result = pcall(callback, dir)
@@ -84,7 +88,7 @@ end
 local function refuses(call, text)
     local ok, message = pcall(call)
     assert(not ok, "invalid checked unit accepted")
-    assert(tostring(message):find(text, 1, true), tostring(message))
+    assert(tostring(message):has(text), tostring(message))
 end
 
 local function compile(s, owner)
@@ -533,7 +537,7 @@ function M.sourceChangeDuringConstructionRefusesBeforePublication()
         end
         local ok, message = pcall(units.graph, fn, s.options(fn, "leaf"), profile)
         profile.initialize = initialize
-        assert(not ok and tostring(message):find("sealed source changed", 1, true), tostring(message))
+        assert(not ok and tostring(message):has("sealed source changed"), tostring(message))
         assert(changed)
     end)
 end

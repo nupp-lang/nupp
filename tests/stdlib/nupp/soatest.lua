@@ -5,6 +5,10 @@ local check = require("helpers.fragment")
 local envMod = require("nupp.compiler.project.env")
 
 local HERE = require("helpers.paths").tests
+
+local regex = require("regex")
+local BODYPATTERN = regex.compile([[(?s)\nfunction advance .*?\nend\n]])
+local FUNCTIONCOUNTPATTERN = regex.compile([[\nfunction count [0-9]+ 2 ]])
 local env = envMod.new(HERE .. "/..")
 
 local nextFragment = 0
@@ -39,7 +43,7 @@ local function dispatch(parsed, name, path, ...)
     local image = program.listing(parsed, name, path).image
     for index = 1, select("#", ...) do
         local operation = select(index, ...)
-        assert(image:find('str "' .. operation .. '"\n', 1, true), "the listing does not call " .. operation)
+        assert(image:has('str "' .. operation .. '"\n'), "the listing does not call " .. operation)
     end
 end
 
@@ -233,7 +237,7 @@ return {
 }
 ]]
     )
-    assert(facts.fingerprint:match("^soa1|"), facts.fingerprint)
+    assert(facts.fingerprint:startswith("soa1|"), facts.fingerprint)
     assert(facts.alignment >= 4, "layout alignment is missing")
     testAssert.eq(facts.names, "xdy", "declaration order")
     testAssert.eq(facts.identity, "Particle.dy", "stable runtime field identity")
@@ -777,9 +781,9 @@ return {rows[1].x, rows[3].x, rows[1].y, rows[3].y, rows[3].dx, rows[3].dy}
     testAssert.deepeq(value, {7, 9, 10, 14, 3, 4}, "explicit vectors preserve ordered field identities and the tail")
     -- The core runs the kernel lane by lane, so its listing has no vector
     -- instruction to name; it does keep the body's source lines.
-    local body = program.listing(parsed, name, path).image:match("\nfunction advance .-\nend\n")
+    local body = BODYPATTERN:find(program.listing(parsed, name, path).image)?.text
     assert(body, "the kernel is listed by name")
-    assert(body:find("\n  lines ", 1, true), "vector body retains source lines")
+    assert(body:has("\n  lines "), "vector body retains source lines")
     local fields = {}
     for _, token in ipairs(parsed.tokens) do
         if token.soaColumn then
@@ -886,7 +890,7 @@ end
     )
     testAssert.eq(value, 15, "the authored scalar cannot collide with column transport")
     assert(
-        program.listing(parsed, name, path).image:find("\nfunction count %d+ 2 "),
+        FUNCTIONCOUNTPATTERN:test(program.listing(parsed, name, path).image),
         "the core keeps the view and scalar as two authored arguments"
     )
 end

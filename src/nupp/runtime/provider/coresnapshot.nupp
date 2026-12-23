@@ -16,6 +16,9 @@ local filetransfers = require("nupp.runtime.filetransfers")
 local streams = require("nupp.runtime.luastreams")
 local channels = require("nupp.runtime.provider.corechannels")
 local workers = require("nupp.runtime.provider.coreworkers")
+
+local regex = require("regex")
+local DIGESTPATTERN = regex.compile([[(?s)..]])
 local tracked = setmetatable({}, {__mode = "k"}) as {[any]: string}
 
 local function tableMetatable(object: any): any
@@ -25,7 +28,8 @@ end
 local callables: codec.CallableBindings = {
     codeIdentity = function(): string
         local hex = hostcalls.snapshotcode(nil)
-        local digest = hex:gsub("..", function(pair: string): string
+        local digest = DIGESTPATTERN:replace(hex, function(pairmatch: regex.Match): string
+            local pair = pairmatch.text
             return string.char(assert(tonumber(pair, 16)) as integer)
         end)
 

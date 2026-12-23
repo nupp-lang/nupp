@@ -6,11 +6,20 @@ local envMod = require("nupp.compiler.project.env")
 local program = require("program")
 local CC = require("nupp.compiler.cinterop.ccompiler").default()
 
-local darwin = (require("nupp.compiler.targetlayout").hostKey() or ""):find("apple-darwin", 1, true) ~= nil
+local darwin = (require("nupp.compiler.targetlayout").hostKey() or ""):has("apple-darwin")
+
+local regex = require("regex")
+local DIRECTORYPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
+local SOURCEDIRECTORYPATTERN = regex.compile([[^[A-Za-z]:/]])
+local COUNTPATTERN = regex.compile([=[local MINI_OK[[:space:]:]]=])
+local THEOUTPUTPATHNAMESAFORMATTEDMODULEPATTERN = regex.compile([=[\n   [^ ]]=])
+local LINEPATTERN = regex.compile([[[^\n]+]])
+local LINEPATTERN2 = regex.compile([[([^\n]*)\n]])
+local CDEFLAYOUTPATTERN = regex.compile([[^cdef [A-Za-z]+ layout_[A-Za-z0-9_]+$]])
 
 local function sourceDirectory(source, currentDirectory)
-    local directory = assert(source:match("^@(.*)[/\\]")):gsub("\\", "/")
-    if not directory:match("^/") and not directory:match("^%a:/") then
+    local directory = assert(DIRECTORYPATTERN:find(source)?.:get(1)):replace("\\", "/")
+    if not directory:startswith("/") and not SOURCEDIRECTORYPATTERN:test(directory) then
         directory = currentDirectory() .. "/" .. directory
     end
 
@@ -21,7 +30,7 @@ local HERE = require("helpers.paths").absoluteTests
 local incli = require("helpers.incli")
 
 local function assertContains(text, needle, label)
-    if not text:find(needle, 1, true) then
+    if not text:has(needle) then
         error(("%s: %q not found in:\n%s"):format(label or "missing", needle, text), 2)
     end
 end
@@ -88,7 +97,7 @@ function M.namedImportEmitsADeclaredModule()
     assert(text, "named import failed: " .. table.concat(warnings or {}, "; "))
     assertContains(text, "module native.mini")
     assertContains(text, "export = { ")
-    assert(not text:find("return { ", 1, true), "a declared binding must not return a second module table")
+    assert(not text:has("return { "), "a declared binding must not return a second module table")
     local result = parser.parse(text, "native/mini.nupp")
     assert(#result.errors == 0, "declared import output must parse")
 end
@@ -217,7 +226,7 @@ function M.macroConstants()
     assertContains(text, "local MINI_MAX: number = 64")
     assertContains(text, "local MINI_FLAG: number = 8", "a shift is evaluated as C evaluates it")
     assertContains(text, 'local MINI_NAME: string = "mini"')
-    assert(not text:find("local MINI_SKIP", 1, true), "unevaluable macro must not be emitted")
+    assert(not text:has("local MINI_SKIP"), "unevaluable macro must not be emitted")
     assertContains(text, "-- import-c: skipped macro MINI_SKIP", "and says so where it would have been")
 end
 
@@ -252,7 +261,7 @@ function M.aMacroAfterAnEmptyMacroSurvives()
     os.execute("rm -rf '" .. dir .. "'")
     assertContains(text, "local NUPP_GUARD_VERSION: number = 3")
     assertContains(text, "local NUPP_GUARD_LIMIT: number = 64")
-    assert(not text:find("NUPP_GUARD_H", 1, true), "an empty macro is not a constant:\n" .. text)
+    assert(not text:has("NUPP_GUARD_H"), "an empty macro is not a constant:\n" .. text)
 end
 
 function M.macroValuesFollowCSemantics()
@@ -297,7 +306,7 @@ function M.macroValuesFollowCSemantics()
     assertContains(text, 'local CV_TEXT: string = "aAb"', "C escapes are octal")
     assertContains(text, "local CV_WIDE: number = 4294967296", "a literal wider than 32 bits keeps every bit")
     for _, name in ipairs({"CV_HEXLIKE", "CV_BIG", "CV_ZERO_DIV"}) do
-        assert(not text:find("local " .. name, 1, true), name .. " must not be emitted:\n" .. text)
+        assert(not text:has("local " .. name), name .. " must not be emitted:\n" .. text)
         assertContains(text, "-- import-c: skipped macro " .. name)
     end
     local result = parser.parse(text, "cvalues.nupp")
@@ -331,8 +340,8 @@ function M.theBridgeWrapsOnlyWhatThisPlatformCompiles()
     local text, warnings, details = importc.import(path, {module = "vec", bridge = true, bridgeInclude = "vec.h"})
     assert(text, table.concat(warnings or {}, "; "))
     testAssert.eq(details.bridged, 1, "only vec2 is compiled on this platform")
-    assert(not details.bridgeSource:find("vec_disabled", 1, true), details.bridgeSource)
-    assert(not details.bridgeSource:find("vec_elsewhere", 1, true), details.bridgeSource)
+    assert(not details.bridgeSource:has("vec_disabled"), details.bridgeSource)
+    assert(not details.bridgeSource:has("vec_elsewhere"), details.bridgeSource)
     assertContains(details.bridgeSource, "(vec2_t x) {", "the parameter type keeps its name")
     local source = dir .. "/bridge.c"
     local handle = assert(io.open(source, "wb"))
@@ -348,14 +357,14 @@ function M.anIncludedHeaderWithTheSameBasenameStaysOut()
     assert(text, "same-name import failed: " .. table.concat(warnings or {}, "; "))
     assertContains(text, "cdef function requested_target()")
     assert(
-        not text:find("included_same_name", 1, true),
+        not text:has("included_same_name"),
         "an included file with the target's basename leaked into the import:\n" .. text
     )
 end
 
 function M.libraryClauseIsEmitted()
     local text = importc.import(HERE .. "/fixtures/mini.h", {module = "mini", lib = "mini"})
-    assert(text:find('from "mini"', 1, true), "every function carries the library clause:\n" .. text:sub(1, 400))
+    assert(text:has("from \"mini\""), "every function carries the library clause:\n" .. text:sub(1, 400))
     local parser = require("nupp.compiler.syntax.parser")
     local result = parser.parse(text, "mini.nupp")
     assert(#result.errors == 0, "output with library clauses parses")
@@ -386,9 +395,9 @@ end
 
 function M.aConstantKeepsItsFirstMeaning()
     local text = enumsImported()
-    local _, count = text:gsub("local MINI_OK[:%s]", "")
+    local _, count = COUNTPATTERN:replace(text, "")
     assert(count == 1, "MINI_OK declared " .. count .. " times:\n" .. text)
-    assert(not text:find("MINI_OK: number", 1, true), "the later macro must not redeclare the enum member:\n" .. text)
+    assert(not text:has("MINI_OK: number"), "the later macro must not redeclare the enum member:\n" .. text)
 end
 
 function M.enumOutputParsesAndChecksCleanly()
@@ -460,8 +469,12 @@ function M.theOutputPathNamesAFormattedModule()
     assert(ok, "import-c --output writes the module: " .. output)
     local text = readFile(dir .. "/src/mini.nupp")
     assertContains(text, "\nmodule mini\n")
-    assert(not text:find("\n   [^ ]"), "the module is indented as fmt indents it:\n" .. text)
-    for line in text:gmatch("[^\n]+") do
+    assert(
+        not THEOUTPUTPATHNAMESAFORMATTEDMODULEPATTERN:test(text),
+        "the module is indented as fmt indents it:\n" .. text
+    )
+    for linematch in LINEPATTERN:each(text) do
+        local line = linematch.text
         assert(#line <= 120, "a line runs past fmt's width: " .. line:sub(1, 80))
     end
     local status = incli.run({"fmt", "--check", "src/mini.nupp"}, {cwd = dir})
@@ -506,7 +519,7 @@ static inline int nupp_inline_identity(int value) { return value; }
     local warning = "declarations skipped"
     local _, count = output:gsub(warning, "")
     assert(count == 1, "the import warning is printed once rather than replayed as an error: " .. output)
-    assert(output:find("nupp: warning:", 1, true), "the original warning keeps warning severity: " .. output)
+    assert(output:has("nupp: warning:"), "the original warning keeps warning severity: " .. output)
     assert(os.execute("chmod 755 '" .. dir .. "/locked'") == 0)
     os.execute("rm -rf '" .. dir .. "'")
 end
@@ -570,8 +583,8 @@ function M.aStructTheRenderingCannotLayOutIsRefusedWithItsLine()
         testAssert.eq(disposition.reason, want[1], name .. " reason")
         testAssert.eq(disposition.line, declaredAt(name), name .. " line")
         assert(
-            not imported.text:find("cdef struct " .. name .. "\n", 1, true)
-            and not imported.text:find("cdef function " .. name .. "(", 1, true),
+            not imported.text:has("cdef struct " .. name .. "\n")
+            and not imported.text:has("cdef function " .. name .. "("),
             name .. " must not be emitted:\n" .. imported.text
         )
     end
@@ -615,19 +628,20 @@ function M.importedLayoutsMatchWhatTheCCompilerLaysOut()
 
     -- The emitted declarations are renamed so they stand apart from the header's own.
     local blocks, exported, open = {}, {}, nil
-    for line in layoutImported().text:gmatch("([^\n]*)\n") do
-        if line:match("^cdef %a+ layout_[%w_]+$") then
+    for linematch2 in LINEPATTERN2:each(layoutImported().text) do
+        local line = linematch2:get(1)
+        if CDEFLAYOUTPATTERN:test(line) then
             open = {line}
         elseif open then
             open[#open + 1] = line
             if line == "end" then
-                blocks[#blocks + 1] = (table.concat(open, "\n"):gsub("layout_", "layoutcc_"))
+                blocks[#blocks + 1] = (table.concat(open, "\n"):replace("layout_", "layoutcc_"))
                 open = nil
             end
         end
     end
     for _, spec in ipairs(specs) do
-        local renamed = spec.name:gsub("layout_", "layoutcc_")
+        local renamed = spec.name:replace("layout_", "layoutcc_")
         exported[#exported + 1] = renamed .. " = types.layoutof(" .. renamed .. ")"
     end
     local source = table.concat(
@@ -646,7 +660,7 @@ function M.importedLayoutsMatchWhatTheCCompilerLaysOut()
 
     local lines = {}
     for _, spec in ipairs(specs) do
-        local layout = assert(layouts[(spec.name:gsub("layout_", "layoutcc_"))], spec.name)
+        local layout = assert(layouts[(spec.name:replace("layout_", "layoutcc_"))], spec.name)
         local offsets = {}
         for _, field in ipairs(layout.fields) do
             offsets[field.name] = field.offset

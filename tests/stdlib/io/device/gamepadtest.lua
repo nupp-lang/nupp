@@ -7,12 +7,15 @@ local testprovider = require("io.gamepad.internal.testprovider")
 local slottable = require("nupp.gamepad.table")
 local lanes = require("nupp.runtime.workerlanes")
 
+local regex = require("regex")
+local REQUIREDPATTERN = regex.compile([[require\("([A-Za-z0-9.]+)"\)]])
+
 local M = {}
 
 local function rejects(body, message)
     local ok, problem = pcall(body)
     assertions(not ok, "expected rejection containing " .. message)
-    assertions(tostring(problem):find(message, 1, true), tostring(problem))
+    assertions(tostring(problem):has(message), tostring(problem))
 end
 
 local function opened()
@@ -42,12 +45,22 @@ end
 function M.connectionsArriveAsEventsAtTheSlotsAddress()
     local controller, pads = opened()
     local seen = {}
-    pads.events:observe(1, gamepad.Connected, function(event)
-        seen[#seen + 1] = "connected " .. event.slot .. " " .. event.name
-    end, "connected")
-    pads.events:observe(1, gamepad.Disconnected, function(event)
-        seen[#seen + 1] = "disconnected " .. event.slot
-    end, "disconnected")
+    pads.events:observe(
+        1,
+        gamepad.Connected,
+        function(event)
+            seen[#seen + 1] = "connected " .. event.slot .. " " .. event.name
+        end,
+        "connected"
+    )
+    pads.events:observe(
+        1,
+        gamepad.Disconnected,
+        function(event)
+            seen[#seen + 1] = "disconnected " .. event.slot
+        end,
+        "disconnected"
+    )
     controller:add("one")
     controller:add("two")
     controller:remove(1)
@@ -64,22 +77,40 @@ function M.buttonAndAxisChangesArriveAsTypedEventsAtTheSlotsAddress()
     controller:add("one")
     controller:add("two")
     local seen = {}
-    pads.events:observe(2, gamepad.ButtonDown, function(event)
-        seen[#seen + 1] = "down " .. event.slot .. " " .. event.button
-    end, "down")
-    pads.events:observe(2, gamepad.ButtonUp, function(event)
-        seen[#seen + 1] = "up " .. event.slot .. " " .. event.button
-    end, "up")
-    pads.events:observe(2, gamepad.AxisMoved, function(event)
-        seen[#seen + 1] = "axis " .. event.slot .. " " .. event.axis .. " " .. event.value
-    end, "axis")
+    pads.events:observe(
+        2,
+        gamepad.ButtonDown,
+        function(event)
+            seen[#seen + 1] = "down " .. event.slot .. " " .. event.button
+        end,
+        "down"
+    )
+    pads.events:observe(
+        2,
+        gamepad.ButtonUp,
+        function(event)
+            seen[#seen + 1] = "up " .. event.slot .. " " .. event.button
+        end,
+        "up"
+    )
+    pads.events:observe(
+        2,
+        gamepad.AxisMoved,
+        function(event)
+            seen[#seen + 1] = "axis " .. event.slot .. " " .. event.axis .. " " .. event.value
+        end,
+        "axis"
+    )
     controller:press(2, "south")
     controller:move(2, "leftX", 0.5)
     controller:release(2, "south")
     controller:press(1, "north")
     controller:move(1, "rightY", -1)
     assertions(#seen == 3, "only the observed slot's events arrive: " .. table.concat(seen, "; "))
-    assertions(seen[1] == "down 2 south" and seen[2] == "axis 2 leftX 0.5" and seen[3] == "up 2 south", table.concat(seen, "; "))
+    assertions(
+        seen[1] == "down 2 south" and seen[2] == "axis 2 leftX 0.5" and seen[3] == "up 2 south",
+        table.concat(seen, "; ")
+    )
     pads:close()
 end
 
@@ -129,14 +160,17 @@ function M.openFromAWorkerRaises()
     end
     local ok, problem = pcall(gamepad.open)
     lanes.inworker = inworker
-    assertions(not ok and tostring(problem):find("main thread", 1, true), tostring(problem))
+    assertions(not ok and tostring(problem):has("main thread"), tostring(problem))
 end
 
 function M.theControllerRefusesToSteerBeforeAnOpen()
     local controller = testprovider.install()
-    rejects(function()
-        controller:add("early")
-    end, "no io.gamepad.open has run")
+    rejects(
+        function()
+            controller:add("early")
+        end,
+        "no io.gamepad.open has run"
+    )
 end
 
 -- The modules a program that requires `entries` loads, read from the
@@ -150,17 +184,19 @@ local function closure(entries)
         local name = table.remove(queue)
         if not seen[name] then
             seen[name] = true
-            local path = "src/" .. name:gsub("%.", "/")
+            local path = "src/" .. name:replace(".", "/")
             local file = io.open(path .. ".nupp", "rb") or io.open(path .. "/init.nupp", "rb")
             if file ~= nil then
                 local text = file:read("*a")
                 file:close()
-                for required in text:gmatch('require%("([%w%.]+)"%)') do
+                for requiredmatch in REQUIREDPATTERN:each(text) do
+                    local required = requiredmatch:get(1)
                     queue[#queue + 1] = required
                 end
             end
         end
     end
+
     return seen
 end
 
@@ -170,7 +206,13 @@ function M.aProgramThatUsesNoPadKeepsTheGamepadAndSdl3OutOfItsPackageClosure()
     for _, name in ipairs({"io.gamepad", "nupp.gamepad.table", "nupp.runtime.provider.sdlgamepad"}) do
         assertions(not without[name], name .. " is in the closure of a program that uses no pad")
     end
-    assertions(not closure({"events", "nupp.tasks"})["nupp.runtime.provider.sdl"], "SDL3's bindings are in a plain program's closure")
+    assertions(
+        not closure({
+            "events",
+            "nupp.tasks"
+        })["nupp.runtime.provider.sdl"],
+        "SDL3's bindings are in a plain program's closure"
+    )
     local with = closure({"io.gamepad"})
     for _, name in ipairs({"nupp.gamepad.table", "nupp.runtime.provider.sdlgamepad", "nupp.runtime.provider.sdl"}) do
         assertions(with[name], name .. " is not in the closure of a program that uses io.gamepad")

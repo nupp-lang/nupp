@@ -2,6 +2,10 @@ module nupp.core.chunkopcodesgen
 
 local bytecode = require("nupp.compiler.vm.corebytecode")
 
+local regex = require("regex")
+local SPACEDPATTERN = regex.compile([[([a-z])([A-Z])]])
+local SPACEDPATTERN2 = regex.compile([[([A-Z])([A-Z][a-z])]])
+
 -- The bits of a shape (see the generated module's header).
 const FUNCTION_OPERAND = 256
 const CONSTANT_OPERAND = 512
@@ -19,7 +23,7 @@ const REGISTER_LIMIT = 8
 
 -- `NewClosure` as `NEW_CLOSURE`, `XPHandle` as `XP_HANDLE`.
 local function constantName(name: string): string
-    local spaced = name:gsub("(%l)(%u)", "%1_%2"):gsub("(%u)(%u%l)", "%1_%2")
+    local spaced = SPACEDPATTERN2:replace(SPACEDPATTERN:replace(name, "${1}_${2}"), "${1}_${2}")
 
     return spaced:upper()
 end

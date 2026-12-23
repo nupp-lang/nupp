@@ -34,6 +34,20 @@ local keptcatalog = require("nupp.core.keptcatalog")
 local kernelcompiler = require("nupp.core.kernelcompiler")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local writer = require("nupp.core.guestartifact")
+
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([["([^"]*)"]])
+local MODULEPATTERN = regex.compile([[[A-Za-z0-9._]+]])
+local REQUIREDPATTERN = regex.compile([=[require\([[:space:]]*["']([A-Za-z0-9._]+)["'][[:space:]]*\)]=])
+local LISTPATTERN = regex.compile([[@requires-dynamically ([A-Za-z0-9 ,._]+)]])
+local ROOTEDPATTERN = regex.compile([=[^[A-Za-z]:[/\\]]=])
+local FOUNDPATTERN = regex.compile([=[([^\n\r]+)[[:space:]]*$]=])
+local RELATIVEPATTERN = regex.compile([[(?s)^@(lib/.+)$]])
+local NAMEPATTERN2 = regex.compile([[([^/\\]+)$]])
+local NAMEPATTERN3 = regex.compile([[\.lua$]])
+local NAMEDPATTERN = regex.compile([[(?s)src/(.*)$]])
+local DIRECTORYPATTERN = regex.compile([[(?s)^(.*)/[^/]+$]])
+local GENERATEDPATTERN = regex.compile([[^generated[0-9]+$]])
 require("nupp.compiler.hostservices")
 
 -- The provider a task scope's worker calls reach (nupp.runtime.scheduler).
@@ -98,14 +112,16 @@ local function cliextras(): {string}
         return {}
     end
     local text = assert(contents(root .. "/src/nupp/tools/vm/project.nupp"), "VM project module missing")
-    local start = assert(text:find("project.ROOT_EXTRAS = ", 1, true), "ROOT_EXTRAS line missing")
-    local stop = assert(text:find("\n\n", start, true), "ROOT_EXTRAS line unterminated")
+    local start = assert(text:index("project.ROOT_EXTRAS = "), "ROOT_EXTRAS line missing")
+    local stop = assert(text:index("\n\n", start), "ROOT_EXTRAS line unterminated")
     local list: {string} = {}
-    for name in text:sub(start, stop):gmatch("\"([^\"]*)\"") do
-        for module in name:gmatch("[%w%._]+") do
+    for namematch in NAMEPATTERN:each(text:sub(start, stop)) do
+        local name = namematch:get(1) as string
+        for modulematch in MODULEPATTERN:each(name) do
+            local module = modulematch.text
             -- A VM host provider the core replaces is carried as the core's.
             local graph: any = require("nupp.compiler.vm.graph")
-            local relative = "src/" .. (graph.coremodule(module) as string):gsub("%.", "/")
+            local relative = "src/" .. (graph.coremodule(module) as string):replace(".", "/")
             local source = contents(root .. "/" .. relative .. ".nupp")
             if source == nil then
                 relative = relative .. "/init"
@@ -114,7 +130,8 @@ local function cliextras(): {string}
             -- A provider over a VM host the core does not answer (compression,
             -- the network, URIs, workers) is one check and build never select.
             local usable = source ~= nil
-            for required in (source or ""):gmatch("require%(%s*[\"']([%w%._]+)[\"']%s*%)") do
+            for requiredmatch in REQUIREDPATTERN:each(source or "") do
+                local required = requiredmatch:get(1) as string
                 usable = usable and not unansweredhost(required)
             end
             if usable then
@@ -888,7 +905,7 @@ end
 -- A case names its modules as fixtures (`tests/core`), absolute
 -- paths, or library modules under `src/`, which it carries as they are.
 local function libraryModule(name: string): boolean
-    return name:sub(1, 4) == "src/" or name:find("/src/", 1, true) ~= nil
+    return name:sub(1, 4) == "src/" or name:has("/src/")
 end
 
 const NATIVE_HOST_LOADER = "nupp.runtime.native"
@@ -898,7 +915,7 @@ const NATIVE_HOST_LOADER = "nupp.runtime.native"
 -- core does not answer.
 local function librarypath(root: string, name: string): string?
     local graph: any = require("nupp.compiler.vm.graph")
-    local relative = (graph.coremodule(name) as string):gsub("%.", "/")
+    local relative = (graph.coremodule(name) as string):replace(".", "/")
     for _, candidate in ipairs({"src/" .. relative, "src/" .. relative .. "/init"}) do
         local file = io.open(root .. "/" .. candidate .. ".nupp", "rb")
         if file then
@@ -922,8 +939,7 @@ end
 -- carry `nupp.runtime.luawarn`, which gives both their Nupp side. A word
 -- anywhere counts; carrying it needlessly costs a module that loads first.
 local function readswarn(source: string): boolean
-    return source:find("__gc", 1, true) ~= nil
-        or source:find("warn", 1, true) ~= nil and source:find("%f[%w_]warn%f[^%w_]") ~= nil
+    return source:has("__gc") or source:has("warn") and source:find("%f[%w_]warn%f[^%w_]") ~= nil
 end
 
 -- Lua's loaders, which `nupp.runtime.luaload` carries.
@@ -1100,8 +1116,10 @@ local function requiredmodules(root: any, source: string, follow: boolean): ({st
         add(taggedforeign.FACTORY, false)
     end
     if follow then
-        for list in source:gmatch("@requires%-dynamically ([%w%._, ]+)") do
-            for name in list:gmatch("[%w%._]+") do
+        for listmatch in LISTPATTERN:each(source) do
+            local list = listmatch:get(1) as string
+            for namematch2 in MODULEPATTERN:each(list) do
+                local name = namematch2.text
                 add(name, true)
             end
         end
@@ -1123,7 +1141,7 @@ end
 -- library a module may load reads and parses all it reaches again.
 local function portable(root: string, library: string, seen: {[string]: boolean}?, known: {[string]: boolean}?): boolean
     local graph: any = require("nupp.compiler.vm.graph")
-    if library == "src/" .. NATIVE_HOST_LOADER:gsub("%.", "/")
+    if library == "src/" .. NATIVE_HOST_LOADER:replace(".", "/")
         and graph.coremodule(NATIVE_HOST_LOADER) == NATIVE_HOST_LOADER
         and not graph.corecallmodule(NATIVE_HOST_LOADER)
     then
@@ -1161,7 +1179,8 @@ local function portable(root: string, library: string, seen: {[string]: boolean}
             end
         end
 
-        for name in source:gmatch("require%(%s*[\"']([%w%._]+)[\"']%s*%)") do
+        for namematch3 in REQUIREDPATTERN:each(source) do
+            local name = namematch3:get(1) as string
             local found = librarypath(root, name)
             if found ~= nil then
                 if not portable(root, found, visited, known) then
@@ -1192,7 +1211,7 @@ end
 -- Whether `path` names a file from the root of a file system, Windows' drive
 -- letters included.
 local function rooted(path: string): boolean
-    return path:sub(1, 1) == "/" or path:match("^%a:[/\\]") ~= nil
+    return path:sub(1, 1) == "/" or ROOTEDPATTERN:test(path)
 end
 
 local function modulePath(root: string, name: string): string
@@ -1288,7 +1307,7 @@ local function opensslLibraries(root: string): string?
     local process: any = require("nupp.compiler.process")
     local status, output = process.capture({"sh", root .. "/scripts/toolchain", "openssl"}, {cwd = root})
     local ok = status == 0
-    local found = tostring(output or ""):match("([^\r\n]+)%s*$")
+    local found = FOUNDPATTERN:find(tostring(output or ""))?.:get(1)
     if not ok or found == nil then
         return nil
     end
@@ -1425,11 +1444,11 @@ export function packagedLibraryFiles(bundle: string, projectBindings: table?): (
         if binding == nil or type(binding.reference) ~= "string" or binding.path == nil then
             return
         end
-        local relative = (binding.reference as string):match("^@(lib/.+)$")
-        if relative ~= nil and bundle:find("@" .. relative .. "\0", 1, true) ~= nil then
+        local relative = RELATIVEPATTERN:find(binding.reference as string)?.:get(1)
+        if relative ~= nil and bundle:has("@" .. relative .. "\0") then
             files[relative] = binding.path as string
             for _, notice in ipairs(binding.notices or {}) do
-                local name = (notice as string):match("([^/\\]+)$") or notice
+                local name = NAMEPATTERN2:find(notice as string)?.:get(1) or notice
                 notices["notices/" .. (name as string)] = notice as string
             end
         end
@@ -1444,7 +1463,7 @@ export function packagedLibraryFiles(bundle: string, projectBindings: table?): (
     local standard: {string} = {}
     for name, library in pairs(libraries.STANDARD as {[string]: any}) do
         for _, file in ipairs(libraries.installedFilenames(library.name)) do
-            if bundle:find("@lib/" .. file .. "\0", 1, true) ~= nil then
+            if bundle:has("@lib/" .. file .. "\0") then
                 standard[#standard + 1] = name
                 break
             end
@@ -1535,7 +1554,7 @@ local function moduleRequests(
         if projectEntry ~= nil and graph.coremodule(name) == name then
             local project = projectScope or projectEntry.inc
             sourcePath = project.modulePath(name)
-            if sourcePath ~= nil and (sourcePath as string):match("%.d%.nupp$") then
+            if sourcePath ~= nil and (sourcePath as string):endswith(".d.nupp") then
                 sourcePath = nil
             end
             -- A rock's bundled module is carried as the program's
@@ -1566,7 +1585,7 @@ local function moduleRequests(
                 end
             elseif staging and not dynamic[name] then
                 -- A declared program's own modules are staged beside it.
-                local staged = root .. "/" .. PROGRAM_STAGE .. "/" .. name:gsub("%.", "/")
+                local staged = root .. "/" .. PROGRAM_STAGE .. "/" .. name:replace(".", "/")
                 if contents(staged .. NUPP_SUFFIX) ~= nil then
                     reach(staged)
                 end
@@ -1960,7 +1979,7 @@ export function discoverModules(
             end
             present[#present + 1] = assert(entry, "guest entry module missing")
             if next(forwardedexports.cyclic(present)) ~= nil then
-                enqueue("src/" .. forwardedexports.MODULE:gsub("%.", "/"))
+                enqueue("src/" .. forwardedexports.MODULE:replace(".", "/"))
             end
         else
             local name = queue[at]
@@ -2119,7 +2138,7 @@ local function discoverCold(
     for _, file in ipairs(project.projectFiles()) do
         local path = fs.normalize(file)
         local name = environment.moduleNameForPath(project.env, path)
-        if name ~= nil and not path:match("%.d%.nupp$") then
+        if name ~= nil and not path:endswith(".d.nupp") then
             queue[#queue + 1] = {name = name, path = path}
         end
     end
@@ -2129,7 +2148,7 @@ local function discoverCold(
     for _, file in ipairs(fs.listFiles(libraryRoot)) do
         local path = fs.normalize(file)
         if path:sub(-4) == ".lua" then
-            local name = environment.moduleNameInRoots({libraryRoot}, (path:gsub("%.lua$", ".nupp")))
+            local name = environment.moduleNameInRoots({libraryRoot}, (NAMEPATTERN3:replace(path, ".nupp")))
             local chosen = name and librarypath(root, name)
             if chosen and fs.normalize(modulePath(root, chosen)) == path then
                 queue[#queue + 1] = {name = name, path = path}
@@ -2165,7 +2184,7 @@ local function discoverCold(
     for _, request in ipairs(names) do
         roots[#roots + 1] = request
     end
-    roots[#roots + 1] = "src/" .. forwardedexports.MODULE:gsub("%.", "/")
+    roots[#roots + 1] = "src/" .. forwardedexports.MODULE:replace(".", "/")
     -- Each module whose piece is kept under what its check read is not
     -- lowered again, so an edit lowers the modules whose checks it reaches.
     local kept: any = nil
@@ -2410,7 +2429,9 @@ local function programCatalog(
         if named == nil and rooted then
             named = assert(declared).module
         elseif named == nil and libraryModule(name) then
-            named = (name:match("src/(.*)$") as string):gsub("%.lua$", ""):gsub("/init$", ""):gsub("/", ".")
+            named = (
+                ((NAMEDPATTERN:find(name)?.:get(1) as string):cutsuffix(".lua")):cutsuffix("/init")
+            ):replace("/", ".")
         end
         local declared = assert(named, "guest module declaration required: " .. name)
         local syntax = useRequests and {} or syntaxRequests(root, version, parsed)
@@ -2436,7 +2457,7 @@ local function programCatalog(
             -- A fixture is checked as its staged copy; a library module
             -- the program carries, where it lives.
             if projectNames[name] == nil and not libraryModule(name) and not rooted then
-                path = staged .. "/" .. declared:gsub("%.", "/") .. ".nupp"
+                path = staged .. "/" .. declared:replace(".", "/") .. ".nupp"
                 assert(read(path) == source, "staged guest source differs: " .. name)
             elseif parsed ~= nil then
                 checkingProject.rememberParse(path, parsed)
@@ -2998,17 +3019,17 @@ export function declareProgram(fixture: string): string
     local module = cst.declaredModule(parsed.root)
     local staged = fixture
     -- A library module under `src/` is already where its name finds it.
-    local canonical = module ~= nil and "src/" .. (module as string):gsub("%.", "/") or nil
+    local canonical = module ~= nil and "src/" .. (module as string):replace(".", "/") or nil
     if module ~= nil and fixture ~= canonical and fixture ~= (canonical as string) .. "/init" then
-        staged = PROGRAM_STAGE .. "/" .. (module as string):gsub("%.", "/")
-        local directory = (root .. "/" .. staged):match("^(.*)/[^/]+$") as string
+        staged = PROGRAM_STAGE .. "/" .. (module as string):replace(".", "/")
+        local directory = DIRECTORYPATTERN:find(root .. "/" .. staged)?.:get(1) as string
         local mkdir: any = (os as any).mkdir
         assert(mkdir(directory), "cannot create " .. directory)
         local file = assert(io.open(root .. "/" .. staged .. NUPP_SUFFIX, "wb"), "cannot stage " .. fixture)
         file:write(source)
         file:close()
     else
-        module = (fixture:gsub("/", "."))
+        module = (fixture:replace("/", "."))
     end
     local caseName = "program:" .. fixture
     CASES[caseName] = {fixture = staged, version = 8, follow = true, rooted = true, module = module, staged = true}
@@ -3027,7 +3048,7 @@ end
 -- programs are v8.
 export function version(caseName: string): integer
     local case = CASES[caseName]
-    if case == nil and caseName:match("^generated%d+$") then
+    if case == nil and GENERATEDPATTERN:test(caseName) then
         return 8
     end
 
@@ -3110,7 +3131,7 @@ export function guest(
     local target = runtimeTarget or coretarget.capture()
     -- Generated oracle programs (tests/core/guests/oracle.lua) live under build.
     local case = CASES[caseName]
-    if case == nil and caseName:match("^generated%d+$") then
+    if case == nil and GENERATEDPATTERN:test(caseName) then
         case = {
             fixture = assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/build/core-guests/generated/" .. caseName,
             version = 8

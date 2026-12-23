@@ -38,6 +38,10 @@ local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local predicate = require("nupp.compiler.types.predicate")
 
+local regex = require("regex")
+local DIGITSPATTERN = regex.compile([[^0+]])
+local ROOTPATTERN = regex.compile([[^[^.]+]])
+
 local expr = {}
 
 local isA = relations.isA
@@ -275,7 +279,7 @@ function expr.install(c: state.Checker): nil
     --- program's own business: the checker sees none of them.
     c.plainLua = function()
         local name = c.filename
-        return name ~= nil and name:match("%.lua$") ~= nil and not (c.opts and c.opts.strict)
+        return name ~= nil and name:endswith(".lua") and not (c.opts and c.opts.strict)
     end
 
     --- Whether a plain `.lua` file's operand may carry a metatable: a table, or
@@ -303,23 +307,23 @@ function expr.install(c: state.Checker): nil
 
     --- The type a numeric literal has, suffixes and radix included.
     local function numberLiteralType(text: string): Type
-        local lower = text:gsub("_", ""):lower()
-        if lower:find("ull", 1, true) then
+        local lower = text:replace("_", ""):lower()
+        if lower:has("ull") then
             return T.uint64
         end
-        if lower:find("ll", 1, true) then
+        if lower:has("ll") then
             return T.integer
         end
         if lower:sub(-1) == "i" then
             return T.number
         end
         if lower:sub(1, 2) == "0x" then
-            return (lower:find("%.") or lower:find("p")) and T.float or T.integer
+            return (lower:has(".") or lower:has("p")) and T.float or T.integer
         end
-        if lower:find("%.") or lower:find("e") then
+        if lower:has(".") or lower:has("e") then
             return T.float
         end
-        local digits = lower:gsub("^0+", "")
+        local digits = DIGITSPATTERN:replace(lower, "")
         if #digits > 19 or (#digits == 19 and digits > "9223372036854775807") then
             return T.float
         end
@@ -424,7 +428,7 @@ function expr.install(c: state.Checker): nil
                     return
                 end
                 if item.tag == "typeobject" and type(item.path) == "string" then
-                    local root = item.path:match("^[^.]+")
+                    local root = ROOTPATTERN:find(item.path)?.text
                     local entry = root and c.lookupEntry(root)
                     if entry and entry.definition then
                         typeObjects[root] = entry.definition
@@ -525,7 +529,7 @@ function expr.install(c: state.Checker): nil
         if literalNode.kind == "unop" and literalNode.operand then
             local operand = literalNode.operand as cst.NumberLit
             local token = operand.token
-            local value = token and tonumber((token.text:gsub("_", ""))) or nil
+            local value = token and tonumber((token.text:replace("_", ""))) or nil
             if value then
                 valueT = T.literal(-value, T.number)
             end
@@ -1322,7 +1326,7 @@ function expr.install(c: state.Checker): nil
                 return T.number
             end
             local base = numberLiteralType(literal.text)
-            local value = tonumber((literal.text:gsub("_", "")))
+            local value = tonumber((literal.text:replace("_", "")))
             if value and (base == T.integer or base == T.float or base == T.number) then
                 c.fixedWidth.markLiteral(node, value)
                 return T.literal(value, base)

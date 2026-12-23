@@ -17,6 +17,11 @@ local cst = require("nupp.compiler.syntax.cst")
 local HERE = require("helpers.paths").absoluteTests
 local incli = require("helpers.incli")
 
+local regex = require("regex")
+local COMPANIONPARENTPATTERN = regex.compile([[(?s)^(.*)/[^/]+$]])
+local NAMEPATTERN = regex.compile([=[nupp reference --section ([^[:space:]]+)]=])
+local UPPERPATTERN = regex.compile([[^[A-Z]+$]])
+
 local M = {}
 
 -- `nupp reference ARGUMENTS` from `directory`, in this process: what it
@@ -48,7 +53,7 @@ local function examplePath(example)
         return "sample.nupp"
     end
 
-    return (declared:gsub("%.", "/")) .. ".nupp"
+    return (declared:replace(".", "/")) .. ".nupp"
 end
 
 -- The section's example as a project of its own, companions and all.
@@ -60,7 +65,7 @@ local function tempProject(section)
     manifest:write('return {include = {"."}}\n')
     manifest:close()
     for name, source in pairs(section.context or {}) do
-        local companionParent = name:match("^(.*)/[^/]+$")
+        local companionParent = COMPANIONPARENTPATTERN:find(name)?.:get(1)
         if companionParent then
             assert(os.execute("mkdir -p '" .. dir .. "/" .. companionParent .. "'") == 0)
         end
@@ -69,7 +74,7 @@ local function tempProject(section)
         companion:close()
     end
     local relative = examplePath(section.example)
-    local parent = relative:match("^(.*)/[^/]+$")
+    local parent = COMPANIONPARENTPATTERN:find(relative)?.:get(1)
     if parent then
         assert(os.execute("mkdir -p '" .. dir .. "/" .. parent .. "'") == 0)
     end
@@ -122,60 +127,60 @@ end
 function M.everyLintAppears()
     local markdown = reference.markdown()
     for _, lint in ipairs(lints.all) do
-        assert(markdown:find(lint.name, 1, true), ("lint %s is missing from the reference"):format(lint.name))
-        assert(markdown:find(lint.code, 1, true), ("code %s is missing from the reference"):format(lint.code))
+        assert(markdown:has(lint.name), ("lint %s is missing from the reference"):format(lint.name))
+        assert(markdown:has(lint.code), ("code %s is missing from the reference"):format(lint.code))
     end
 end
 
 function M.theSkillCarriesLoadableFrontmatter()
     local skill = reference.skill()
     testAssert.eq(skill:sub(1, 4), "---\n", "opens with frontmatter")
-    assert(skill:find("\nname: nupp\n", 1, true), "names itself")
-    assert(skill:find("description:", 1, true), "says when to load it")
-    local closing = skill:find("\n---\n", 4, true)
+    assert(skill:has("\nname: nupp\n"), "names itself")
+    assert(skill:has("description:"), "says when to load it")
+    local closing = skill:index("\n---\n", 4)
     assert(closing, "closes its frontmatter")
-    assert(skill:find("# Nupp reference", closing, true), "the document follows the frontmatter")
-    assert(skill:find("## Language", closing, true), "groups language sections")
-    assert(skill:find("## CLI", closing, true), "groups CLI workflows")
-    assert(skill:find("### Improving test coverage", closing, true), "teaches the coverage workflow")
-    assert(skill:find("nupp test --coverage --report-json", closing, true), "makes coverage data queryable by agents")
+    assert(skill:index("# Nupp reference", closing), "the document follows the frontmatter")
+    assert(skill:index("## Language", closing), "groups language sections")
+    assert(skill:index("## CLI", closing), "groups CLI workflows")
+    assert(skill:index("### Improving test coverage", closing), "teaches the coverage workflow")
+    assert(skill:index("nupp test --coverage --report-json", closing), "makes coverage data queryable by agents")
 end
 
 function M.aSectionCanBeEjectedAsASkill()
     local text, ok = runCommand(HERE .. "/..", "--section types --format skill")
     assert(ok, "the section renders as a skill: " .. text)
     testAssert.eq(text:sub(1, 4), "---\n", "opens with frontmatter")
-    assert(text:find("\nname: nupp-types\n", 1, true), "names itself after the section")
-    local closing = text:find("\n---\n", 4, true)
+    assert(text:has("\nname: nupp-types\n"), "names itself after the section")
+    local closing = text:index("\n---\n", 4)
     assert(closing, "closes its frontmatter")
-    assert(text:find("# Types", closing, true), "the section follows the frontmatter")
+    assert(text:index("# Types", closing), "the section follows the frontmatter")
     local byCode = runCommand(HERE .. "/..", "--for NUPP2004 --skill")
     testAssert.eq(byCode:sub(1, 4), "---\n", "--for honours the format too")
 end
 
 function M.chaptersAreDiscoverableAndFocused()
     local catalogue = reference.catalog()
-    assert(catalogue:find("language", 1, true), "lists the language chapter")
-    assert(catalogue:find("cli", 1, true), "lists the CLI chapter")
-    assert(catalogue:find("performance", 1, true), "lists the performance chapter")
-    assert(catalogue:find("performance ", 1, true), "aligns the longest chapter name")
+    assert(catalogue:has("language"), "lists the language chapter")
+    assert(catalogue:has("cli"), "lists the CLI chapter")
+    assert(catalogue:has("performance"), "lists the performance chapter")
+    assert(catalogue:has("performance "), "aligns the longest chapter name")
     local cli = assert(reference.chapter("cli"), "finds the CLI chapter")
     local performance = assert(reference.chapter("performance"), "finds the performance chapter")
     assert(reference.chapter("missing") == nil, "does not invent chapters")
     local markdown = reference.chapterMarkdown(cli)
-    assert(markdown:find("# Nupp CLI reference", 1, true), "titles CLI output")
-    assert(markdown:find("CLI commands", 1, true), "lists CLI commands")
-    assert(markdown:find("Improving test coverage", 1, true), "keeps coverage guidance in the CLI chapter")
+    assert(markdown:has("# Nupp CLI reference"), "titles CLI output")
+    assert(markdown:has("CLI commands"), "lists CLI commands")
+    assert(markdown:has("Improving test coverage"), "keeps coverage guidance in the CLI chapter")
     local skill = reference.skill(cli)
-    assert(skill:find("name: nupp-cli", 1, true), "names focused CLI skill")
+    assert(skill:has("name: nupp-cli"), "names focused CLI skill")
 
     local performanceMarkdown = reference.chapterMarkdown(performance)
-    assert(performanceMarkdown:find("# Nupp Performance reference", 1, true), "titles performance output")
-    assert(performanceMarkdown:find("nupp check --json", 1, true), "puts deterministic inspection first")
-    assert(performanceMarkdown:find("nupp bench", 1, true), "teaches benchmarks")
+    assert(performanceMarkdown:has("# Nupp Performance reference"), "titles performance output")
+    assert(performanceMarkdown:has("nupp check --json"), "puts deterministic inspection first")
+    assert(performanceMarkdown:has("nupp bench"), "teaches benchmarks")
     local performanceSkill = reference.skill(performance)
-    assert(performanceSkill:find("name: nupp-performance", 1, true), "names focused performance skill")
-    assert(performanceSkill:find("performance regressions", 1, true), "describes the requests that load it")
+    assert(performanceSkill:has("name: nupp-performance"), "names focused performance skill")
+    assert(performanceSkill:has("performance regressions"), "describes the requests that load it")
 end
 
 function M.allJsonListsEverySectionItsMarkdownContains()
@@ -213,11 +218,11 @@ function M.everyReferenceOutputBranchReportsWriteFailure()
     for _, command in ipairs(commands) do
         local output, ok = runCommand(dir, command)
         assert(not ok, command .. " must fail when its output cannot be staged")
-        if command:find("--json", 1, true) then
+        if command:has("--json") then
             -- Under `--json` the reason is the document stdout still gets.
-            assert(output:find('"code":"NUPP0001"', 1, true), command .. " reports the failed write: " .. output)
+            assert(output:has("\"code\":\"NUPP0001\""), command .. " reports the failed write: " .. output)
         else
-            assert(output:find("nupp:", 1, true), command .. " reports the failed write: " .. output)
+            assert(output:has("nupp:"), command .. " reports the failed write: " .. output)
         end
     end
     assert(os.execute("chmod 755 '" .. dir .. "/locked'") == 0)
@@ -230,8 +235,8 @@ end
 function M.oneSectionIsSelectableAndFarSmallerThanItsChapter()
     local chapter = stdout({"reference", "language"})
     local section = stdout({"reference", "--section", "types"})
-    assert(section:find("# Types", 1, true), "the section prints under its heading")
-    assert(not section:find("\n## Types\n", 1, true), "the focused section does not repeat its own heading")
+    assert(section:has("# Types"), "the section prints under its heading")
+    assert(not section:has("\n## Types\n"), "the focused section does not repeat its own heading")
     assert(
         #section * 10 < #chapter,
         ("a section is a slice, not the chapter: %d vs %d bytes"):format(#section, #chapter)
@@ -241,10 +246,10 @@ end
 function M.anAnnotationPointerNamesItsGeneratedDeclaration()
     local out, code = stdout({"reference", "--section", "docs/api.md#annotation-aot"})
     assert(code == 0, out)
-    assert(out:find("# @aot", 1, true), out)
-    assert(out:find("required whole-function ahead-of-time compilation contract", 1, true), out)
-    assert(out:find("target", 1, true) and out:find('"gpu"', 1, true), out)
-    assert(not out:find("### `@aot`", 1, true), "the declaration heading was repeated")
+    assert(out:has("# @aot"), out)
+    assert(out:has("required whole-function ahead-of-time compilation contract"), out)
+    assert(out:has("target") and out:has("\"gpu\""), out)
+    assert(not out:has("### `@aot`"), "the declaration heading was repeated")
 end
 
 --- The loop a diagnostic half-closes: holding a code is enough to reach the prose.
@@ -274,11 +279,11 @@ end
 function M.theCatalogueNamesEverySection()
     local reference = require("nupp.tools.reference")
     local catalogue = stdout({"reference"})
-    assert(catalogue:find("Nupp reference chapters", 1, true), "bare command lists chapters")
+    assert(catalogue:has("Nupp reference chapters"), "bare command lists chapters")
     for _, chapter in ipairs(reference.chapters) do
         for _, section in ipairs(chapter.sections) do
             local slug = reference.slug(section.title)
-            assert(catalogue:find(slug, 1, true), slug .. " is a slice the catalogue does not mention")
+            assert(catalogue:has(slug), slug .. " is a slice the catalogue does not mention")
         end
     end
 end
@@ -288,10 +293,11 @@ end
 function M.everySectionExampleInTheHelpResolves()
     local help = stdout({"reference", "--help"})
     local checked = 0
-    for name in help:gmatch("nupp reference %-%-section ([^%s]+)") do
+    for namematch in NAMEPATTERN:each(help) do
+        local name = namematch:get(1)
         -- The usage line spells the argument `NAME`, which is the placeholder and
         -- not a section. Anything in capitals is one of those.
-        if not name:match("^%u+$") then
+        if not UPPERPATTERN:test(name) then
             checked = checked + 1
             local _, status = stdout({"reference", "--section", name})
             assert(status == 0, "the help offers --section " .. name .. ", which does not resolve")

@@ -2,6 +2,10 @@ module nupp.core.corecallvaluesgen
 
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 
+local regex = require("regex")
+local MODULEPATTERN = regex.compile([[^([A-Za-z0-9_]+)\.]])
+local MEMBERPATTERN = regex.compile([[\.([A-Za-z0-9_]+)$]])
+
 -- The prefix of a core call module's name, which its operations' library
 -- names (`filecalls.open`) leave off.
 const PREFIX = "nupp.runtime."
@@ -22,7 +26,7 @@ export function source(): string
             end
         end
         for _, operation in ipairs(group.operations) do
-            local module = string.match(operation.library, "^([%w_]+)%.") as string
+            local module = MODULEPATTERN:find(operation.library)?.:get(1) as string
             local list = assert(operations[module], "operation of a module its group does not name")
             list[#list + 1] = operation
         end
@@ -47,7 +51,7 @@ export function source(): string
         lines[#lines + 1] = "    [\"" .. PREFIX .. module .. "\"] = {"
         local list = operations[module] as {corelibrary.Operation}
         for at, operation in ipairs(list) do
-            local member = string.match(operation.library, "%.([%w_]+)$") as string
+            local member = MEMBERPATTERN:find(operation.library)?.:get(1) as string
             local parameters, arguments = {}, {}
             for argument = 1, operation.arguments do
                 parameters[argument] = "a" .. tostring(argument) .. ": any"

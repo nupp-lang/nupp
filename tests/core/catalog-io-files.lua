@@ -1,5 +1,8 @@
 -- Lua twin of catalog-io-files.nupp.
 
+local regex = require("regex")
+local FILEPATTERN = regex.compile([[^file \(0x[A-Fa-f0-9]+\)$]])
+
 -- Lua's io on the core, as reference Lua 5.5 answers it: io.open's modes,
 -- results and errors; reads in every format; writes; seek positions; lines;
 -- setvbuf, flush and close; and an io.open handle closed as its owner leaves
@@ -94,7 +97,7 @@ do
     for value in fl:lines("n") do
         found[#found + 1] = value
     end
-    check(#found == 4 and found[1] == 31 and found[4] == 12 and string.match(tostring(fl), "^file %(0x%x+%)$") ~= nil)
+    check(#found == 4 and found[1] == 31 and found[4] == 12 and FILEPATTERN:test(tostring(fl)))
     fl:close()
 end
 
@@ -186,7 +189,7 @@ check(kept == 100)
 -- Handles are full userdata with the FILE* metatable, which Lua cannot
 -- replace.
 check(type(io.stdout) == "userdata" and type(io.stdin) == "userdata" and io.type(io.stdout) == "file")
-check(getmetatable(io.stdout) == getmetatable(io.stderr) and string.match(tostring(io.stderr), "^file %(0x%x+%)$") ~= nil)
+check(getmetatable(io.stdout) == getmetatable(io.stderr) and FILEPATTERN:test(tostring(io.stderr)))
 local replaced = pcall(function()
     setmetatable(io.stdout, {})
 end)

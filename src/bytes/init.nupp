@@ -201,6 +201,9 @@ export const Bitset = bitset.Bitset
 
 local hash = require("nupp.util.internal.hash")
 
+local regex = require("regex")
+local HEXDECODEPATTERN = regex.compile([=[[^A-Fa-f0-9]]=])
+
 --- Hashes bytes with FNV-1a over 64 bits, as sixteen lowercase hexadecimal digits.
 export const fnv1a64 = hash.fnv1a64
 
@@ -221,7 +224,7 @@ export function hexdecode(text: string): (string?, string?)
     if #text % 2 ~= 0 then
         return nil, "hex input must contain an even number of digits"
     end
-    if text:find("[^0-9a-fA-F]") then
+    if HEXDECODEPATTERN:test(text) then
         return nil, "hex input contains a non-hexadecimal digit"
     end
     local parts: {string} = {}

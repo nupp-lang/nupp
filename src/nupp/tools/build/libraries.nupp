@@ -5,6 +5,10 @@ local cst = require("nupp.compiler.syntax.cst")
 local stable = require("nupp.compiler.stable")
 const {type Binding} = require("nupp.compiler.project.libraries")
 
+local regex = require("regex")
+local RELATIVEPATTERN = regex.compile([[(?s)^@(.+)$]])
+local LIBPATTERN = regex.compile([[^lib/[^/\\]+$]])
+
 local libraries = {}
 
 export type Sidecar = {
@@ -182,7 +186,7 @@ function libraries.stage(
     local sidecars: {Sidecar} = {}
     local claimed: {[string]: string} = {}
     local staged: {[string]: boolean} = {}
-    local caseInsensitive = target ~= nil and target:find("windows", 1, true) ~= nil
+    local caseInsensitive = target ~= nil and target:has("windows")
     for _, name in ipairs(closure(bindings, names)) do
         local binding = bindings[name]
         if binding == nil then
@@ -192,7 +196,7 @@ function libraries.stage(
         elseif binding.reference == "<default>" then
             goto continue
         end
-        local relative = binding.reference:match("^@(.+)$")
+        local relative = RELATIVEPATTERN:find(binding.reference)?.:get(1)
         if relative ~= nil then
             if standalone then
                 return nil, nil, (
@@ -200,7 +204,7 @@ function libraries.stage(
                 ):format(name)
             elseif binding.path == nil then
                 return nil, nil, ("native library %q has no resolved file"):format(name)
-            elseif not relative:match("^lib/[^/\\]+$") then
+            elseif not LIBPATTERN:test(relative) then
                 return nil, nil, ("native library %q has an invalid packaged path %s"):format(name, relative)
             end
             local destination = fs.join(root, fs.join(outDir, relative))

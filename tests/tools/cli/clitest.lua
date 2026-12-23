@@ -10,14 +10,32 @@ local NUPP = HERE .. "/../bin/nupp"
 local incli = require("helpers.incli")
 local scratchdir = require("helpers.scratchdir")
 
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[[^\n]+]])
+local BINPATTERN = regex.compile([[(?s)^(.*)/nupp$]])
+local SPACEPATTERN = regex.compile([=[[[:space:]]$]=])
+local COLUMNATPATTERN = regex.compile([[\x1B\[[0-9;]*m]])
+local LINEPATTERN2 = regex.compile([[(?s)(.*?)\n]])
+local NUPPPATTERN = regex.compile([=[^    nupp[[:space:]]]=])
+local EXAMPLEPATTERN = regex.compile([=[(?s)^    nupp[[:space:]]+(.+)$]=])
+local BADNUPPPATTERN = regex.compile([[bad\.g?\.?nupp$]])
+local BODYPATTERN = regex.compile([[\n( *4 \| [^\n]*)\n]])
+local BCLISTSTHEINSTRUCTIONSBESIDETHESOURCELINESPATTERN = regex.compile([[[ ]\| [0-9][0-9][0-9][0-9] [A-Z][A-Za-z]+ ]])
+local MULPATTERN = regex.compile([[\n +\| +\| [0-9][0-9][0-9][0-9] Mul ]])
+local BCLISTSTHEINSTRUCTIONSBESIDETHESOURCELINESPATTERN2 = regex.compile([[\n *6 \|\n]])
+local BCJSONREPORTSTHECOREBACKENDBYFUNCTIONPATTERN = regex.compile([=[^[0-9][0-9][0-9][0-9] ([^[:space:]]+)]=])
+local REPORTPATTERN = regex.compile([[(\{[^\n]+\})]])
+local EXAMPLEPATTERN2 = regex.compile([[(?s)```nupp\n(.*?)```]])
+local COLUMNATPATTERN2 = regex.compile([=[(?s)^(.*?)[[:space:]][[:space:]][^[:space:]]]=])
+
 local M = {}
 
 function M.everyRegisteredCommandHasAGrammarAndHelp()
     local names = cli.names()
     assert(#names >= 14, "every command is registered: " .. #names)
-    assert(table.concat(names, ","):find("bench", 1, true), "bench is a registered command")
-    assert(not table.concat(names, ","):find("test-runner", 1, true), "the runner is not a public command")
-    assert(not table.concat(names, ","):find("coverage", 1, true), "coverage is a test mode, not a command")
+    assert(table.concat(names, ","):has("bench"), "bench is a registered command")
+    assert(not table.concat(names, ","):has("test-runner"), "the runner is not a public command")
+    assert(not table.concat(names, ","):has("coverage"), "coverage is a test mode, not a command")
     for _, name in ipairs(names) do
         assert(name ~= "", "a command has a name")
     end
@@ -25,19 +43,19 @@ end
 
 function M.completionsAskTheProgramWhereTheCursorIs()
     local bash = cli.completion("bash")
-    assert(bash:find("__complete bash", 1, true), "Bash asks nupp for the candidates at the cursor")
-    assert(bash:find("compgen -f", 1, true), "and hands a path slot to Bash's own file completion")
-    assert(bash:find("complete -F _nupp nupp", 1, true), "installs Bash completion")
+    assert(bash:has("__complete bash"), "Bash asks nupp for the candidates at the cursor")
+    assert(bash:has("compgen -f"), "and hands a path slot to Bash's own file completion")
+    assert(bash:has("complete -F _nupp nupp"), "installs Bash completion")
 
     local zsh = cli.completion("zsh")
-    assert(zsh:find("#compdef nupp", 1, true), "installs Zsh completion")
-    assert(zsh:find("__complete zsh", 1, true), "Zsh asks nupp for the candidates at the cursor")
-    assert(zsh:find("_files", 1, true), "and hands a path slot to _files")
+    assert(zsh:has("#compdef nupp"), "installs Zsh completion")
+    assert(zsh:has("__complete zsh"), "Zsh asks nupp for the candidates at the cursor")
+    assert(zsh:has("_files"), "and hands a path slot to _files")
 
     local fish = cli.completion("fish")
-    assert(fish:find("complete -c nupp", 1, true), "installs Fish completion")
-    assert(fish:find("__complete fish", 1, true), "Fish asks nupp for the candidates at the cursor")
-    assert(fish:find("__fish_complete_path", 1, true), "and hands a path slot to Fish's path completion")
+    assert(fish:has("complete -c nupp"), "installs Fish completion")
+    assert(fish:has("__complete fish"), "Fish asks nupp for the candidates at the cursor")
+    assert(fish:has("__fish_complete_path"), "and hands a path slot to Fish's path completion")
 end
 
 -- What `nupp __complete bash CWORD WORDS...` answers, one candidate per line.
@@ -52,7 +70,8 @@ local function completeAt(dir, cursor, words)
     end
     local _, out = incli.run(argv, {cwd = dir})
     local lines = {}
-    for line in out:gmatch("[^\n]+") do
+    for linematch in LINEPATTERN:each(out) do
+        local line = linematch.text
         lines[#lines + 1] = line
     end
 
@@ -77,7 +96,7 @@ function M.bashCompletesAProgramPathFromTheFilesystem()
     assert(os.execute("mkdir -p '" .. dir .. "/src'") == 0)
     assert(io.open(dir .. "/src/main.nupp", "wb")):close()
     assert(io.open(dir .. "/src/other.nupp", "wb")):close()
-    local bin = NUPP:match("^(.*)/nupp$")
+    local bin = BINPATTERN:find(NUPP)?.:get(1)
     local script = table.concat(
         {
             'eval "$(nupp completions bash)"',
@@ -156,8 +175,9 @@ function M.aTableAlignsOnMeasuredTextAndPaintsAfterPadding()
     )
     -- The last column is not padded. A run of trailing spaces is invisible in a
     -- terminal and very visible in anything that reads the output back.
-    for line in rendered:gmatch("[^\n]+") do
-        assert(not line:find("%s$"), "no line ends in padding: " .. line)
+    for linematch2 in LINEPATTERN:each(rendered) do
+        local line = linematch2.text
+        assert(not SPACEPATTERN:test(line), "no line ends in padding: " .. line)
     end
 
     -- The point of the shared renderer: an escape is bytes with no width, so
@@ -177,14 +197,15 @@ function M.aTableAlignsOnMeasuredTextAndPaintsAfterPadding()
         :cell("y")
         :tostring()
     local lines = {}
-    for line in coloured:gmatch("[^\n]+") do
+    for linematch3 in LINEPATTERN:each(coloured) do
+        local line = linematch3.text
         lines[#lines + 1] = line
     end
-    assert(lines[1]:find("\27%[1;35mname\27%[0m  "), "the heading is painted as a heading: " .. lines[1])
+    assert(lines[1]:has("\0027[1;35mname\0027[0m  "), "the heading is painted as a heading: " .. lines[1])
     -- Padding sits outside the escape, not inside it: styled whitespace is invisible
     -- under bold and very visible under anything that paints a background.
-    assert(lines[2]:find("\27%[1ma\27%[0m     ", 1, false), "a short cell is padded after its paint")
-    assert(lines[3]:find("\27%[1mlonger\27%[0m", 1, false), "a full-width cell needs no padding")
+    assert(lines[2]:has("\0027[1ma\0027[0m     "), "a short cell is padded after its paint")
+    assert(lines[3]:has("\0027[1mlonger\0027[0m"), "a full-width cell needs no padding")
 
     -- A cell may paint itself whatever its column says, and may carry an aside that
     -- is painted apart from its text and measured along with it -- so a column
@@ -200,18 +221,19 @@ function M.aTableAlignsOnMeasuredTextAndPaintsAfterPadding()
         :cell("longer-still")
         :cell("y")
         :tostring()
-    assert(mixed:find("\27%[2ma\27%[0m\27%[2m %(extra%)\27%[0m", 1, false), "a cell overrides its column's paint")
+    assert(mixed:has("\0027[2ma\0027[0m\0027[2m (extra)\0027[0m"), "a cell overrides its column's paint")
     local noted, plainRow
-    for line in mixed:gmatch("[^\n]+") do
-        if line:find("extra", 1, true) then
+    for linematch4 in LINEPATTERN:each(mixed) do
+        local line = linematch4.text
+        if line:has("extra") then
             noted = line
-        elseif line:find("longer%-still") then
+        elseif line:has("longer-still") then
             plainRow = line
         end
     end
 
     local function columnAt(line)
-        return #(line:gsub("\27%[[0-9;]*m", "")):match("^(.-)%s%s%S")
+        return #COLUMNATPATTERN2:find((COLUMNATPATTERN:replace(line, "")))?.:get(1)
     end
 
     assert(
@@ -264,37 +286,39 @@ function M.aTableCutsTheLastColumnToFitRatherThanLettingItWrap()
     -- No width is no edge, so nothing is cut. This is the pipe, and a pipe gets every
     -- byte: something reads it later that wanted all of them.
     local whole = build(nil):tostring()
-    assert(whole:find(long, 1, true), "with no width the cell is printed whole")
+    assert(whole:has(long), "with no width the cell is printed whole")
 
     local fitted = build(40):tostring()
-    for line in fitted:gmatch("[^\n]+") do
+    for linematch5 in LINEPATTERN:each(fitted) do
+        local line = linematch5.text
         assert(#line <= 40, "every line fits the width: " .. #line .. " " .. line)
     end
-    assert(not fitted:find(long, 1, true), "the long cell was cut")
-    assert(fitted:find("short", 1, true), "a cell that already fits is untouched")
+    assert(not fitted:has(long), "the long cell was cut")
+    assert(fitted:has("short"), "a cell that already fits is untouched")
     -- Nothing wraps: a row is still a row.
     local rows = 0
-    for _ in fitted:gmatch("[^\n]+") do
+    for eachmatch in LINEPATTERN:each(fitted) do
         rows = rows + 1
     end
     assert(rows == 3, "heading and two rows, none of them wrapped: " .. rows)
     -- A cut says so, painted or not: unpainted the marker is the only thing saying
     -- the description continues.
-    assert(fitted:find("...", 1, true), "an unpainted cut says it was cut")
+    assert(fitted:has("..."), "an unpainted cut says it was cut")
 
     terminal.setcolormode("always")
     local painted = build(40):tostring()
     local cut
-    for line in painted:gmatch("[^\n]+") do
-        if line:find("alpha", 1, true) then
+    for linematch6 in LINEPATTERN:each(painted) do
+        local line = linematch6.text
+        if line:has("alpha") then
             cut = line
         end
     end
-    assert(cut:find("\27%[2m"), "a painted cut fades toward the edge: " .. cut)
+    assert(cut:has("\0027[2m"), "a painted cut fades toward the edge: " .. cut)
     -- The marker is inside the faded run rather than after it, so the line trails
     -- off into the dots instead of stopping and then being labelled.
-    assert(cut:find("%.%.%.\27%[0m"), "the marker is the last of the fade, not a mark after it: " .. cut)
-    assert(#(cut:gsub("\27%[[0-9;]*m", "")) == 40, "the fade and marker are inside the width, not past it")
+    assert(cut:has("...\0027[0m"), "the marker is the last of the fade, not a mark after it: " .. cut)
+    assert(#(COLUMNATPATTERN:replace(cut, "")) == 40, "the fade and marker are inside the width, not past it")
 
     -- A cell's aside survives the cut. It is the shorter and more particular half, so
     -- losing it silently would lose the whole of what it said.
@@ -308,15 +332,16 @@ function M.aTableCutsTheLastColumnToFitRatherThanLettingItWrap()
         :cell("alpha")
         :cell(long, nil, " (note)")
         :tostring()
-    assert(noted:find(" (note)", 1, true), "the aside is kept and the text cut around it")
-    for line in noted:gmatch("[^\n]+") do
+    assert(noted:has(" (note)"), "the aside is kept and the text cut around it")
+    for linematch7 in LINEPATTERN:each(noted) do
+        local line = linematch7.text
         assert(#line <= 40, "still fits: " .. line)
     end
 
     -- Too narrow to cut usefully: what would survive is a few letters and a fade,
     -- which says less than the wrapped line it replaced.
     local cramped = build(22):tostring()
-    assert(cramped:find(long, 1, true), "below the floor the cell is left alone to wrap")
+    assert(cramped:has(long), "below the floor the cell is left alone to wrap")
 
     terminal.setcolormode("auto")
 end
@@ -341,7 +366,7 @@ function M.tableBuilderRejectsIncompleteRowsBeforeWritingAndCanBeReused()
 
     local function refused(body, message)
         local ok, reason = pcall(body)
-        assert(not ok and tostring(reason):find(message, 1, true), tostring(reason))
+        assert(not ok and tostring(reason):has(message), tostring(reason))
     end
 
     refused(
@@ -387,7 +412,7 @@ function M.tableBuilderRejectsIncompleteRowsBeforeWritingAndCanBeReused()
         "define columns before rows"
     )
     local first = output:tostring()
-    assert(first:find("very long name", 1, true))
+    assert(first:has("very long name"))
     assert(output:tostring() == first, "rendering twice does not append stale parts")
     assert(output:clear() == output)
     assert(output:tostring() == "", "clear removes rows and their old output")
@@ -504,16 +529,17 @@ function M.everyPublicCommandHelpHasExamples()
 
     local function requireExamples(argv, label)
         local help = capture(argv)
-        assert(help:find("\nExamples:\n\n    nupp ", 1, true), label .. " help has no command example:\n" .. help)
+        assert(help:has("\nExamples:\n\n    nupp "), label .. " help has no command example:\n" .. help)
         local found = 0
         local inExamples = false
-        for line in (help .. "\n"):gmatch("(.-)\n") do
+        for linematch8 in LINEPATTERN2:each(help .. "\n") do
+            local line = linematch8:get(1)
             if line == "Examples:" then
                 inExamples = true
-            elseif inExamples and line:match("^    nupp%s") then
-                local example = assert(line:match("^    nupp%s+(.+)$"))
+            elseif inExamples and NUPPPATTERN:test(line) then
+                local example = assert(EXAMPLEPATTERN:find(line)?.:get(1))
                 local arguments = {}
-                for word in example:gmatch("%S+") do
+                for _, word in ipairs(example:fields()) do
                     arguments[#arguments + 1] = word
                 end
                 if arguments[1] == "--version" then
@@ -570,7 +596,7 @@ function M.migrateChecksThenAtomicallyRenamesAnnotatedLua()
     assert(previewed, "migration preview succeeds: " .. preview)
     assert(exists(path) and not exists(dir .. "/legacy.nupp"), "--dry-run changes neither source nor destination")
     local planned = captureJsonAt(dir, "migrate --dry-run --json legacy.lua")
-    assert(planned:find('"dryRun":true', 1, true), "the JSON report says the run was a preview: " .. planned)
+    assert(planned:has("\"dryRun\":true"), "the JSON report says the run was a preview: " .. planned)
     local _, refused = captureStatusAt(dir, "migrate --check legacy.lua")
     assert(refused == 2, "--check is not a migrate option")
 
@@ -578,10 +604,7 @@ function M.migrateChecksThenAtomicallyRenamesAnnotatedLua()
     assert(migrated, "migration succeeds: " .. output)
     assert(not exists(path) and exists(dir .. "/legacy.nupp"), "the checked destination replaces the source")
     local result = assert(io.open(dir .. "/legacy.nupp", "rb")):read("*a")
-    assert(
-        result:find("local function keep(value: integer): integer", 1, true),
-        "the written destination carries imported types"
-    )
+    assert(result:has("local function keep(value: integer): integer"), "the written destination carries imported types")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -621,7 +644,7 @@ return serde.of(Value)
     local output, migrated = captureAt(dir, "migrate legacy.nupp")
     assert(migrated, output)
     local result = read()
-    assert(result:find(".binding(Value)", 1, true) and not result:find("derive.Serde", 1, true), result)
+    assert(result:has(".binding(Value)") and not result:has("derive.Serde"), result)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -642,9 +665,9 @@ function M.migrateDoesNotClaimFilesItNeverTouched()
 
     local output, code = captureStatusAt(dir, "migrate blocked.lua waiting.lua")
     assert(code ~= 0, "an occupied destination refuses the batch")
-    assert(output:find("blocked.nupp already exists", 1, true), "the planning failure is reported: " .. output)
+    assert(output:has("blocked.nupp already exists"), "the planning failure is reported: " .. output)
     assert(
-        not output:find("waiting.lua -> waiting.nupp", 1, true),
+        not output:has("waiting.lua -> waiting.nupp"),
         "an untouched later plan is not printed as a success: " .. output
     )
     local untouched = io.open(dir .. "/waiting.lua", "rb")
@@ -674,7 +697,7 @@ function M.migrateJsonListsEveryPlanAfterAFailure()
     )
     local failure = report.diagnostics[1]
     assert(
-        failure.code:match("^NUPP2") and failure.file:match("bad%.g?%.?nupp$") and failure.range,
+        failure.code:startswith("NUPP2") and BADNUPPPATTERN:test(failure.file) and failure.range,
         "and the failure is the checker's own diagnostic, with its code and position: " .. json.encode(failure)
     )
     assert(#report.migrations == 2, "every plan is listed, the one that stopped the batch and the one it never reached")
@@ -723,14 +746,12 @@ return game
     local output, code = captureStatusAt(dir, "export-c -o game.h src/game.nupp game.Packed")
     assert(code ~= 0, "a bitfield struct is refused: " .. output)
     assert(
-        output:find("game.nupp:3:", 1, true)
-        and output:find("NUPP2203", 1, true)
-        and output:find('field "ready" is a bitfield', 1, true),
+        output:has("game.nupp:3:") and output:has("NUPP2203") and output:has("field \"ready\" is a bitfield"),
         output
     )
     assert(not io.open(dir .. "/game.h", "rb"), "no header is written")
     local nested, nestedCode = captureStatusAt(dir, "export-c -o game.h src/game.nupp game.Grid")
-    assert(nestedCode ~= 0 and nested:find('field "cells" is a nested array', 1, true), nested)
+    assert(nestedCode ~= 0 and nested:has("field \"cells\" is a nested array"), nested)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -746,7 +767,7 @@ return game
     local output, code = captureStatusAt(dir, "export-c -o 3d-game.h src/game.nupp game.Position")
     assert(code == 0, output)
     local header = assert(io.open(dir .. "/3d-game.h", "rb")):read("*a")
-    assert(header:find("#ifndef NUPP_3D_GAME_H\n", 1, true), header:sub(1, 200))
+    assert(header:has("#ifndef NUPP_3D_GAME_H\n"), header:sub(1, 200))
     assert(
         os.execute(("cd '%s' && cc -std=c11 -fsyntax-only 3d-game.h"):format(dir)) == 0,
         "the guard is a C identifier"
@@ -791,16 +812,13 @@ return game
     assert(ok, "export-c succeeds: " .. output)
     assert(output == "game.h\n", "the written path is reported: " .. output)
     local header = assert(io.open(dir .. "/game.h", "rb")):read("*a")
+    assert(header:has("typedef struct nupp_4_game_8_Position_tag"), "the canonical ordinary-struct identity is emitted")
     assert(
-        header:find("typedef struct nupp_4_game_8_Position_tag", 1, true),
-        "the canonical ordinary-struct identity is emitted"
-    )
-    assert(
-        header:find("void integrate(nupp_4_game_8_Position *position, float dt, bool enabled);", 1, true),
+        header:has("void integrate(nupp_4_game_8_Position *position, float dt, bool enabled);"),
         "the public prototype remains typed"
     )
     assert(
-        header:find("GAME_H_STATIC_ASSERT(offsetof(nupp_4_game_8_Position, y) == 4", 1, true),
+        header:has("GAME_H_STATIC_ASSERT(offsetof(nupp_4_game_8_Position, y) == 4"),
         "every field offset is asserted"
     )
 
@@ -828,22 +846,19 @@ function M.theBinaryHonoursColourFlagsOnRealDiagnostics()
     source:close()
 
     local forced = capture(("check --color=always '%s/bad.nupp'"):format(dir))
-    assert(forced:find("\27[", 1, true), "--color=always colours even down a pipe: " .. forced)
+    assert(forced:has("\0027["), "--color=always colours even down a pipe: " .. forced)
 
     local refused = capture(("check --no-color '%s/bad.nupp'"):format(dir))
-    assert(not refused:find("\27[", 1, true), "--no-color leaves no escapes: " .. refused)
+    assert(not refused:has("\0027["), "--no-color leaves no escapes: " .. refused)
 
     -- A pipe is not a terminal, so the default already writes plain text, and it
     -- must be exactly what --no-color wrote.
     local automatic = capture(("check '%s/bad.nupp'"):format(dir))
     assert(automatic == refused, "the default down a pipe is byte-identical to --no-color")
-    assert(refused:find("NUPP", 1, true), "and it is still a diagnostic: " .. refused)
+    assert(refused:has("NUPP"), "and it is still a diagnostic: " .. refused)
 
     local both = capture(("check --color=always --no-color '%s/bad.nupp'"):format(dir))
-    assert(
-        both:find("both asked for and refused", 1, true),
-        "asking for colour and refusing it is a contradiction: " .. both
-    )
+    assert(both:has("both asked for and refused"), "asking for colour and refusing it is a contradiction: " .. both)
 
     os.execute("rm -rf '" .. dir .. "'")
 end
@@ -859,8 +874,8 @@ function M.namesDecidableFromTheArgumentsAreUsageErrors()
     file:close()
     local template, templateCode = captureStatusAt(dir, "init nosuchtemplate")
     assert(templateCode == 2, "an unknown built-in template is a usage error: " .. template)
-    assert(template:find("the built-ins are app", 1, true), "and names the built-ins: " .. template)
-    assert(template:find("Try 'nupp help init'", 1, true), "and points at the usage: " .. template)
+    assert(template:has("the built-ins are app"), "and names the built-ins: " .. template)
+    assert(template:has("Try 'nupp help init'"), "and points at the usage: " .. template)
     for _, name in ipairs({"1st", "end", "two words"}) do
         local rename, renameCode = captureStatusAt(dir, "lsp rename main.nupp 1 7 '" .. name .. "'")
         assert(renameCode == 2, name .. " is not an identifier, which argv decides: " .. rename)
@@ -915,7 +930,7 @@ function M.jsonReportsSurviveASourceByteThatIsNotUtf8()
     local decoded = json.decode(output)
     assert(decoded and decoded.ok == false, "the report is JSON: " .. output)
     assert(#decoded.diagnostics > 0, "and carries the diagnostic: " .. output)
-    assert(not output:find("\255", 1, true), "with the byte replaced")
+    assert(not output:has("ÿ"), "with the byte replaced")
 
     local report = require("nupp.tools.cli.report")
     local encoded = report.encode("a\255b\237\160\128c\240\159\152\128")
@@ -994,7 +1009,7 @@ function M.lintsUsesDefaultsOutsideAConfiguredProject()
     assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
     local output, ok = captureAt(dir, "lints")
     assert(ok, "the default lint catalogue needs no nupp.lua: " .. output)
-    assert(output:find("unused-binding", 1, true), "the default catalogue is printed: " .. output)
+    assert(output:has("unused-binding"), "the default catalogue is printed: " .. output)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -1070,15 +1085,15 @@ function M.bcListsTheInstructionsBesideTheSourceLines()
     local output, code = captureStatusAt(dir, "bc --width 120 sample.nupp")
     scratchdir.remove(dir)
     assert(code == 0, "a file that lowers is listed:\n" .. output)
-    local body = output:match("\n( *4 | [^\n]*)\n")
+    local body = BODYPATTERN:find(output)?.:get(1)
     assert(body, "the fourth line is a row:\n" .. output)
-    assert(body:find("total = total + value * by", 1, true), "holding its source: " .. body)
-    assert(body:match(" | %d%d%d%d %u%a+ "), "beside an instruction: " .. body)
+    assert(body:has("total = total + value * by"), "holding its source: " .. body)
+    assert(BCLISTSTHEINSTRUCTIONSBESIDETHESOURCELINESPATTERN:test(body), "beside an instruction: " .. body)
+    assert(MULPATTERN:test(output) or body:has(" Mul "), "the multiplication is on it:\n" .. output)
     assert(
-        output:find("\n +| +| %d%d%d%d Mul ") or body:find(" Mul ", 1, true),
-        "the multiplication is on it:\n" .. output
+        BCLISTSTHEINSTRUCTIONSBESIDETHESOURCELINESPATTERN2:test(output),
+        "a blank line compiled to nothing:\n" .. output
     )
-    assert(output:match("\n *6 |\n"), "a blank line compiled to nothing:\n" .. output)
 end
 
 function M.bcJsonReportsTheCoreBackendByFunction()
@@ -1102,7 +1117,10 @@ function M.bcJsonReportsTheCoreBackendByFunction()
     local onBody = false
     for index, ins in ipairs(scale.instructions) do
         assert(ins.pc == index - 1, "an instruction is numbered by its place")
-        assert(ins.text:match("^%d%d%d%d (%S+)") == ins.op, "its text opens with its opcode: " .. ins.text)
+        assert(
+            BCJSONREPORTSTHECOREBACKENDBYFUNCTIONPATTERN:find(ins.text)?.:get(1) == ins.op,
+            "its text opens with its opcode: " .. ins.text
+        )
         onBody = onBody or (ins.op == "Mul" and ins.line == 4)
     end
     assert(onBody, "the multiplication is on the loop body's line")
@@ -1115,11 +1133,11 @@ function M.bcRefusesAFileThatDoesNotCheck()
     local _, missing = captureStatusAt(dir, "bc absent.nupp")
     scratchdir.remove(dir)
     assert(code == 1, "a file that does not lower is a failed attempt:\n" .. text)
-    assert(text:find("broken.nupp:", 1, true), "said with where it stopped:\n" .. text)
+    assert(text:has("broken.nupp:"), "said with where it stopped:\n" .. text)
     assert(not ok, "and under --json too")
     local report = json.decode(output)
     assert(report.ok == false and #report.functions == 0, output)
-    assert(report.diagnostics[1].message:find("broken.nupp:", 1, true), "whose diagnostic says the same:\n" .. output)
+    assert(report.diagnostics[1].message:has("broken.nupp:"), "whose diagnostic says the same:\n" .. output)
     assert(missing == 1, "a file that is not there is a failed attempt")
 end
 
@@ -1223,7 +1241,7 @@ function M.checkHoldsNuppFilesButNotLuaToTheStrictRules()
     write("probe.nupp", "return 1\n")
     local output, code = captureStatusAt(dir, "check --strict probe.nupp")
     assert(code == 2, "--strict is gone: " .. output)
-    assert(output:find("unknown option --strict", 1, true), output)
+    assert(output:has("unknown option --strict"), output)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -1239,7 +1257,7 @@ function M.checkRefusesAManifestItCannotLoad()
     file:close()
     local output, code = captureStatusAt(dir, "check m.nupp")
     assert(code == 1, "a broken manifest fails the check rather than " .. "checking the file standalone: " .. output)
-    assert(output:find("cannot load nupp.lua", 1, true), "the load error is what is reported: " .. output)
+    assert(output:has("cannot load nupp.lua"), "the load error is what is reported: " .. output)
     local report = json.decode(captureJsonAt(dir, "check --json m.nupp"))
     assert(
         report.ok == false and report.diagnostics[1].file == "nupp.lua",
@@ -1276,19 +1294,19 @@ function M.checkDenyRaisesALintForOneRun()
     for _, named in ipairs({"", " src/main.nupp"}) do
         local output, code = captureStatusAt(dir, "check" .. named)
         assert(code == 0, "a lint at its default level passes: " .. output)
-        assert(output:find("warning: NUPP2510 else-if", 1, true), output)
+        assert(output:has("warning: NUPP2510 else-if"), output)
         local denied, deniedCode = captureStatusAt(dir, "check --deny else-if" .. named)
         assert(deniedCode == 1, "a denied lint fails the run: " .. denied)
-        assert(denied:find("error: NUPP2510 else-if", 1, true), denied)
+        assert(denied:has("error: NUPP2510 else-if"), denied)
         local report = json.decode((captureJsonAt(dir, "check --json --deny style" .. named)))
         assert(report.ok == false, "a category denies its lints")
         assert(report.diagnostics[1].code == "NUPP2510" and report.diagnostics[1].severity == "error")
         local again, againCode = captureStatusAt(dir, "check" .. named)
-        assert(againCode == 0 and again:find("warning: NUPP2510", 1, true), "and the next run is unmoved: " .. again)
+        assert(againCode == 0 and again:has("warning: NUPP2510"), "and the next run is unmoved: " .. again)
     end
     local unknown, code = captureStatusAt(dir, "check --deny no-such-lint")
     assert(code == 2, "an unknown lint is a usage error: " .. unknown)
-    assert(unknown:find("no-such-lint names no lint or category", 1, true), unknown)
+    assert(unknown:has("no-such-lint names no lint or category"), unknown)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -1314,17 +1332,17 @@ function M.docJsonNamesTheGeneratedMarkdown()
     assert(report.ok and #report.diagnostics == 0, output)
     assert(report.kind == "markdown" and report.output == "api.md", output)
     assert(#report.files == 1 and report.files[1] == "api.md", output)
-    assert(api and api:find("A documented answer.", 1, true), "the report names the generated API page")
+    assert(api and api:has("A documented answer."), "the report names the generated API page")
 end
 
 function M.docJsonReportsEarlyConfigurationFailures()
     local output, code = captureStatusAt(HERE .. "/..", "doc --json --target definitely-missing")
     assert(code == 1, "an unknown documentation target must fail: " .. output)
-    local report = json.decode(assert(output:match("({[^\n]+})"), "the JSON report is missing: " .. output))
+    local report = json.decode(assert(REPORTPATTERN:find(output)?.:get(1), "the JSON report is missing: " .. output))
     assert(report.ok == false, "the JSON report records the failure: " .. output)
     assert(report.output == "" and report.kind == "" and #report.files == 0, "the failed report has no outputs")
     assert(report.diagnostics[1].code == "NUPP0003", "and says which name the project does not define: " .. output)
-    assert(not output:find("nupp: unknown", 1, true), "with nothing said twice on stderr: " .. output)
+    assert(not output:has("nupp: unknown"), "with nothing said twice on stderr: " .. output)
 end
 
 function M.ownershipAuditEnumeratesForeignContractsAndUnsafeSites()
@@ -1377,7 +1395,7 @@ function M.ownershipAuditEnumeratesForeignContractsAndUnsafeSites()
         and report.foreign[2].countedBy[1].access == "read",
         "counted pointer relationships survive checking"
     )
-    assert(report.foreign[2].zeroCount:find("calls once", 1, true), "the audit reports the foreign zero-count promise")
+    assert(report.foreign[2].zeroCount:has("calls once"), "the audit reports the foreign zero-count promise")
     assert(
         #report.unsafe == 3 and report.unsafe[1].line == 4,
         "the explicit unsafe boundary, operation, and contract are enumerable"
@@ -1392,7 +1410,7 @@ function M.ownershipAuditEnumeratesForeignContractsAndUnsafeSites()
     local regions = json.decode(captureJson(("ownership-audit --json --regions '%s/surface.nupp'"):format(dir))).regions
     assert(#regions == 1 and regions[1].owners[1].name == "value", "automatic cleanup sites are enumerable")
     assert(
-        regions[1].id:find("function:", 1, true)
+        regions[1].id:has("function:")
         and regions[1].activationOrder[1] == "value"
         and regions[1].cleanupOrder[1] == "value",
         "region identity and ordering are semantic and deterministic"
@@ -1435,7 +1453,7 @@ function M.ownershipAuditFindsInlineAssertionsAndAffineCResults()
         "an affine C result is a trusted ownership contract"
     )
     assert(
-        #report.foreign[2].results == 1 and report.foreign[2].results[1].type:find("affine(voidptr", 1, true),
+        #report.foreign[2].results == 1 and report.foreign[2].results[1].type:has("affine(voidptr"),
         "the affine result is described"
     )
     assert(
@@ -1459,11 +1477,11 @@ function M.ownershipAuditReportsFilesItCannotAnalyze()
 
     local syntax, syntaxCode = captureStatusAt(dir, "ownership-audit broken.nupp")
     assert(syntaxCode ~= 0, "unparseable input fails the audit")
-    assert(syntax:find("broken.nupp:1", 1, true), "the parse failure names its source: " .. syntax)
+    assert(syntax:has("broken.nupp:1"), "the parse failure names its source: " .. syntax)
 
     local missing, missingCode = captureStatusAt(dir, "ownership-audit absent.nupp")
     assert(missingCode ~= 0, "unreadable input fails the audit")
-    assert(missing:find("cannot read absent.nupp", 1, true), "the read failure is reported: " .. missing)
+    assert(missing:has("cannot read absent.nupp"), "the read failure is reported: " .. missing)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -1473,8 +1491,8 @@ end
 -- was dropped, and `@derive(cli.Arguments)` named no provider (ER-010).
 function M.theCliHeaderExampleChecksOutsideTheRepository()
     local header = assert(io.open(HERE .. "/../src/io/cli.nupp", "rb")):read("*a")
-    local example = assert(header:match("```nupp\n(.-)```"), "the module header carries an example")
-    assert(example:find("@derive(cli.arguments)", 1, true), "the example derives through its direct CLI alias")
+    local example = assert(EXAMPLEPATTERN2:find(header)?.:get(1), "the module header carries an example")
+    assert(example:has("@derive(cli.arguments)"), "the example derives through its direct CLI alias")
     local dir = os.tmpname()
     os.remove(dir)
     assert(os.execute("mkdir -p '" .. dir .. "'") == 0)

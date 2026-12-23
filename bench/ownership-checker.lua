@@ -19,6 +19,9 @@ local envMod = require("nupp.compiler.project.env")
 local modules = require("nupp.tools.build.modules")
 local project = require("nupp.tools.build.project")
 
+local regex = require("regex")
+local NUPPPATTERN = regex.compile([=[^NUPP[1-3]]=])
+
 local ROUNDS = tonumber(arg[1]) or 15
 local WIDTH = tonumber(arg[2]) or 1000
 local MAPPED = arg[3] == "--mapped"
@@ -93,7 +96,7 @@ local function compile(text)
     assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].msg)
     local diagnostics, moduleType = check.check(tree, "ownership-benchmark.nupp", envMod.new("."))
     for _, diagnostic in ipairs(diagnostics) do
-        assert(not diagnostic.code:match("^NUPP[123]"), diagnostic.code .. ": " .. diagnostic.msg)
+        assert(not NUPPPATTERN:test(diagnostic.code), diagnostic.code .. ": " .. diagnostic.msg)
     end
 
     return moduleType

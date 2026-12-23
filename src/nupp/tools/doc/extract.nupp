@@ -17,6 +17,36 @@ local stringsMod = require("nupp.tools.doc.strings")
 local filesMod = require("nupp.tools.doc.files")
 local surfaces = require("nupp.compiler.check.surfaces")
 
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[\n([^\n]*)]])
+local DEDENTPATTERN = regex.compile([[^[\t ]*$]])
+local INDENTPATTERN = regex.compile([[^[\t ]*]])
+local TAILPATTERN = regex.compile([[([^.:]+)$]])
+local TAILPATTERN2 = regex.compile([=[^["']]=])
+local EQUALSPATTERN = regex.compile([[^\[(=*)\[]])
+local STARTPATTERN = regex.compile([[affine[\t\n ]*\(]])
+local WITHOUTHIDDENTERMINALSPATTERN = regex.compile([=[[A-Za-z0-9.:_]]=])
+local WITHOUTHIDDENTERMINALSPATTERN2 = regex.compile([[^[A-Za-z0-9.:_]+$]])
+local OWNERPATTERN = regex.compile([[(?s)^(.*)\.([^.]+)$]])
+local OWNERTAILPATTERN = regex.compile([[([^.]+)$]])
+local RECEIVERBASEPATTERN = regex.compile([=[^const[[:space:]]+]=])
+local SEGMENTPATTERN = regex.compile([[[^.]+]])
+local SIGNATUREPATTERN = regex.compile([=[:[[:space:]]*nil[[:space:]]*$]=])
+local RECORDTABLEPATTERN = regex.compile([[^["']([A-Za-z_][A-Za-z0-9_]*)["']$]])
+local OWNERPATTERN2 = regex.compile([[^([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)$]])
+local QUALIFIEDPATTERN = regex.compile([[(?s)^(.*)\.[^.]+$]])
+local QUALIFIERSPATTERN = regex.compile([[(?s)^(.*)[.:][^.:]+$]])
+local HEADPATTERN = regex.compile([[^([^.:]+)]])
+local HEADERDOCPATTERN = regex.compile([[^--\[=*\[]])
+local LITERALBUILDERMEMBERSPATTERN = regex.compile([[([A-Za-z0-9_]+)$]])
+local NAMEPATTERN = regex.compile([[\.([A-Za-z0-9_]+)$]])
+local IMPORTEDPATTERN = regex.compile([[(?s)^"(.*)"$]])
+local IMPORTEDPATTERN2 = regex.compile([[(?s)^'(.*)'$]])
+local SIGNATUREPATTERN2 = regex.compile([=[^function[[:space:]]+moduleCall]=])
+local PUBLICNAMEPATTERN = regex.compile([=[[.:]]=])
+local RECEIVERBASEPATTERN2 = regex.compile([[^([A-Za-z0-9._]+)]])
+local HEADERDOCPATTERN2 = regex.compile([[\]=*\]$]])
+
 local trim = stringsMod.trim
 local normalize, join = filesMod.normalize, filesMod.join
 
@@ -250,13 +280,14 @@ end
 -- twelve. Taking away what the continuation lines have in common restores the shape
 -- the author wrote without flattening what they nested inside it.
 local function dedent(text: string): string
-    if not text:find("\n", 1, true) then
+    if not text:has("\n") then
         return text
     end
     local margin, found = "", false
-    for line in text:gmatch("\n([^\n]*)") do
-        if not line:match("^[ \t]*$") then
-            local indent = line:match("^[ \t]*") or ""
+    for linematch in LINEPATTERN:each(text) do
+        local line = linematch:get(1) as string
+        if not DEDENTPATTERN:test(line) then
+            local indent = INDENTPATTERN:find(line)?.text or ""
             if not found or #indent < #margin then
                 margin, found = indent, true
             end
@@ -294,8 +325,8 @@ end
 -- either and would otherwise drop the one kind of file that is nothing but public
 -- surface. `@local` still opts a declaration out.
 local function privateName(name)
-    local tail = tostring(name or ""):match("([^%.:]+)$") or ""
-    tail = tail:gsub("^[\"']", "")
+    local tail = TAILPATTERN:find(tostring(name or ""))?.:get(1) or ""
+    tail = TAILPATTERN2:replace(tail, "")
     return tail:sub(1, 1) == "_"
 end
 
@@ -332,7 +363,7 @@ local function quotedAt(text: string, limit: integer): boolean
         elseif char == "'" or char == '"' then
             quote = char
         elseif char == "[" then
-            local equals = text:sub(cursor):match("^%[(=*)%[")
+            local equals = EQUALSPATTERN:find(text:sub(cursor))?.:get(1)
             if equals then
                 longClose = "]" .. equals .. "]"
                 cursor = cursor + #equals + 1
@@ -348,14 +379,15 @@ local function withoutHiddenTerminals(text: string): string
     local pieces: {string} = {}
     local index = 1
     while true do
-        local start, open = text:find("affine[ \t\n]*%(", index)
+        local startmatch = STARTPATTERN:find(text, index)
+        local start, open = startmatch?.start, startmatch?.stop
         if start == nil or open == nil then
             break
         end
         -- `affine` has to be the whole word. A field or function whose name merely ends
         -- in it, `myAffine(x, _y)`, is somebody else's call and is left alone.
         local before = start > 1 and text:sub(start - 1, start - 1) or ""
-        if before:match("[%w_%.:]") ~= nil or quotedAt(text, start) then
+        if WITHOUTHIDDENTERMINALSPATTERN:test(before) or quotedAt(text, start) then
             pieces[#pieces + 1] = text:sub(index, open)
             index = open + 1
         else
@@ -373,7 +405,7 @@ local function withoutHiddenTerminals(text: string): string
             end
             local closeAt = cursor - 1
             local cleanup = comma ~= nil and depth == 0 and trim(text:sub(comma + 1, closeAt - 1)) or ""
-            if cleanup ~= "" and cleanup:match("^[%w_%.:]+$") ~= nil and privateName(cleanup) then
+            if cleanup ~= "" and WITHOUTHIDDENTERMINALSPATTERN2:test(cleanup) and privateName(cleanup) then
                 pieces[#pieces + 1] = text:sub(index, comma)
                 pieces[#pieces + 1] = " _"
                 index = closeAt
@@ -398,7 +430,7 @@ end
 -- it
 -- too.
 export function internalModuleName(name: string?): boolean
-    return ("." .. tostring(name or "") .. "."):find(".internal.", 1, true) ~= nil
+    return ("." .. tostring(name or "") .. "."):has(".internal.")
 end
 
 -- The entries of a record, interface, or struct that documentation leaves out: a name
@@ -599,10 +631,11 @@ local function functionSignature(stat, name, omitReceiver)
     local shownName = name
     local first = body and body.params and body.params[1]
     if first and first.name and first.name.text == "self" and first.type then
-        local owner, method = name:match("^(.*)%.([^.]+)$")
+        local ownermatch = OWNERPATTERN:find(name)
+        local owner, method = ownermatch?.:get(1), ownermatch?.:get(2)
         local receiver = syntax(first.type)
-        local ownerTail = owner and (owner:match("([^.]+)$") or owner) or nil
-        local receiverBase = receiver:gsub("^const%s+", ""):match("^([%w_.]+)")
+        local ownerTail = owner and (OWNERTAILPATTERN:find(owner)?.:get(1) or owner) or nil
+        local receiverBase = RECEIVERBASEPATTERN2:find((RECEIVERBASEPATTERN:replace(receiver, "")))?.:get(1)
         if owner and (receiverBase == owner or receiverBase == ownerTail) then
             shownName = owner .. ":" .. method
         end
@@ -784,9 +817,9 @@ local function rotatedFunctionText(fn): string
         pieces[#pieces + 1] = trim(cst.textOf(params[index]))
     end
     pieces[#pieces + 1] = trim(cst.textOf(params[2]))
-    local first = text:find(trim(cst.textOf(params[1])), 1, true) as integer
+    local first = text:index(trim(cst.textOf(params[1]))) as integer
     local _, lastEnd = text:find(trim(cst.textOf(params[#params])), first, true)
-    local close = text:find(")", (lastEnd as integer) + 1, true) as integer
+    local close = text:index(")", (lastEnd as integer) + 1) as integer
     local head = trim(text:sub(1, first - 1))
 
     return head .. table.concat(pieces, ", ") .. text:sub(close)
@@ -1095,7 +1128,8 @@ local function recordNamed(blocks, targetName)
     end
 
     local segments = {}
-    for segment in targetName:gmatch("[^.]+") do
+    for segmentmatch in SEGMENTPATTERN:each(targetName) do
+        local segment = segmentmatch.text
         segments[#segments + 1] = segment
     end
 
@@ -1210,7 +1244,7 @@ local function shapeModule(name, entries, text, path, blocks, includePrivate, ex
                     if entry.kind == "metamethodDecl" and entry.name.text == "__call" then
                         local signature = callSignature(syntax(entry.type))
                         if signature then
-                            item.name = name:match("([^.]+)$") or name
+                            item.name = OWNERTAILPATTERN:find(name)?.:get(1) or name
                             item.signature = signature
                             local params = {}
                             for index = 2, #item.params do
@@ -1379,7 +1413,8 @@ local function buildMembers(
                         #member.typeargs + 1
                     ] = {name = generic.text, text = fieldInfo.typeargs[generic.text] or ""}
                 end
-                local ownerModule, nominal = basePath:match("^(.*)%.([^.]+)$")
+                local ownerModulematch = OWNERPATTERN:find(basePath)
+                local ownerModule, nominal = ownerModulematch?.:get(1), ownerModulematch?.:get(2)
                 if ownerModule and surfaces.rotates(ownerModule, nominal, entry.name.text) then
                     member.type = rotatedTypeText(entry.type)
                     member.params = rotatedParams(member.params)
@@ -1427,7 +1462,7 @@ local function buildMembers(
             end
             local signature = functionSignature(entry, "constructor", true)
             if #details.returns == 0 or #details.returns == 1 and details.returns[1].type == "nil" then
-                signature = signature:gsub(":%s*nil%s*$", "") .. ": " .. (receiver or basePath)
+                signature = SIGNATUREPATTERN:replace(signature, "") .. ": " .. (receiver or basePath)
                 details.returns = {
                     {type = receiver or basePath, text = constructorInfo.returns[1] or "the constructed instance"}
                 }
@@ -1588,7 +1623,7 @@ local function returnedNames(root, moduleLocal: string?): any, any
                 or field.kind == "fieldBracket"
                 and field.key
                 and field.key.kind == "string"
-                and syntax(field.key):match("^[\"']([%a_][%w_]*)[\"']$")
+                and RECORDTABLEPATTERN:find((syntax(field.key)))?.:get(1)
                 or nil
             recordBinding(field.value, member)
         end
@@ -1610,7 +1645,8 @@ local function returnedNames(root, moduleLocal: string?): any, any
                 end
             elseif stat.kind == "assignStmt" and moduleLocal then
                 for index, target in ipairs(stat.targets or {}) do
-                    local owner, member = syntax(target):match("^([%w_]+)%.([%w_]+)$")
+                    local ownermatch2 = OWNERPATTERN2:find((syntax(target)))
+                    local owner, member = ownermatch2?.:get(1), ownermatch2?.:get(2)
                     if owner == moduleLocal then
                         recordBinding(stat.exprs and stat.exprs[index], member)
                     end
@@ -1703,7 +1739,8 @@ declarationItem = function(
         end
         itemComptimeKind = comptimeKind(bindingType(stat))
     elseif stat.kind == "assignStmt" and stat.isConst and #stat.targets == 1 and #stat.exprs == 1 and moduleLocal then
-        local owner, member = syntax(stat.targets[1]):match("^([%w_]+)%.([%w_]+)$")
+        local ownermatch3 = OWNERPATTERN2:find((syntax(stat.targets[1])))
+        local owner, member = ownermatch3?.:get(1), ownermatch3?.:get(2)
         if owner ~= moduleLocal then
             return nil
         end
@@ -1733,14 +1770,14 @@ declarationItem = function(
     local itemModule = nil
     if stat.kind == "typeAlias" or stat.kind == "recordDecl" then
         local qualified = declaredName(stat)
-        itemModule = qualified:match("^(.*)%.[^.]+$")
+        itemModule = QUALIFIEDPATTERN:find(qualified)?.:get(1)
         if itemModule == moduleLocal then
             -- A local export table owns declarations in this module, even when
             -- its name also names a different public module.
             itemModule = nil
         end
     end
-    local moduleTail = moduleName:match("([^.]+)$") or moduleName
+    local moduleTail = OWNERTAILPATTERN:find(moduleName)?.:get(1) or moduleName
     if not itemModule and name:sub(1, #moduleTail + 1) == moduleTail .. "." then
         itemPath = moduleName .. name:sub(#moduleTail + 1)
     end
@@ -1881,13 +1918,15 @@ local function unreachableOwner(
     moduleLocal: string?,
     publishedTables: {[string]: boolean}
 ): boolean
-    local qualifiers = name:match("^(.*)[.:][^.:]+$")
+    local qualifiers = QUALIFIERSPATTERN:find(name)?.:get(1)
     if qualifiers == nil then
         return false
     end
-    local head = qualifiers:match("^([^.:]+)") or qualifiers
+    local head = HEADPATTERN:find(qualifiers)?.:get(1) or qualifiers
 
-    return head ~= moduleLocal and head ~= (moduleName:match("([^.]+)$") or moduleName) and not publishedTables[head]
+    return head ~= moduleLocal
+        and head ~= (OWNERTAILPATTERN:find(moduleName)?.:get(1) or moduleName)
+        and not publishedTables[head]
 end
 
 local function memberNamed(item: Item, name: string): Member?
@@ -1917,9 +1956,9 @@ local function foldMethods(
     local kept: {Item} = {}
     for _, item in ipairs(items) do
         local callable = item.kind == "method" or item.kind == "function"
-        local ownerPath = callable and item.path:match("^(.*)[.:][^.:]+$") or nil
+        local ownerPath = callable and QUALIFIERSPATTERN:find(item.path)?.:get(1) or nil
         local owner = ownerPath and types[ownerPath] or nil
-        local memberName = item.name:match("([^.:]+)$") or item.name
+        local memberName = TAILPATTERN:find(item.name)?.:get(1) or item.name
         if ownerPath and hiddenMembers[ownerPath .. "." .. memberName] then
             -- An out-of-line implementation cannot republish a private field.
         elseif not owner and ownerPath and declaredTypes[ownerPath] then
@@ -1928,7 +1967,7 @@ local function foldMethods(
             -- Attached to a table the module never hands out, so there is no spelling
             -- a reader could use to reach it.
         elseif owner then
-            local name = item.name:match("([^.:]+)$") or item.name
+            local name = TAILPATTERN:find(item.name)?.:get(1) or item.name
             local declared = memberNamed(owner, name)
             if declared then
                 if declared.text == "" then
@@ -1985,8 +2024,8 @@ export function moduleName(path: string, root: string, includes: {string}?): str
             end
         end
     end
-    best = best:gsub("%.d%.nupp$", ""):gsub("%.nupp$", "")
-    best = best:gsub("/init$", ""):gsub("/", ".")
+    best = (best:cutsuffix(".d.nupp")):cutsuffix(".nupp")
+    best = (best:cutsuffix("/init")):replace("/", ".")
 
     return best
 end
@@ -2001,8 +2040,8 @@ local function headerDoc(root, tokens)
         local text = lexer.triviaText(token, index)
         if lexer.triviaKind(token, index) ~= "comment" then
             -- keep looking: only whitespace may precede the header
-        elseif text:match("^%-%-%[=*%[") then
-            return trim((text:gsub("^%-%-%[=*%[", ""):gsub("%]=*%]$", "")))
+        elseif HEADERDOCPATTERN:test(text) then
+            return trim((HEADERDOCPATTERN2:replace(HEADERDOCPATTERN:replace(text, ""), "")))
         else
             return nil
         end
@@ -2026,8 +2065,7 @@ local function literalBuilderMembers(root: any, item: any, imports: any, include
             if stat.kind == "typeAlias"
                 and syntax(stat.value) == item.aliasSource
                 and stat.name
-                and stat.name.text == item.name:match("([%w_]+)$")
-            then
+                and stat.name.text == LITERALBUILDERMEMBERSPATTERN:find(item.name)?.:get(1) then
                 alias = stat
             end
             if stat.kind == "localFuncStmt" then
@@ -2067,7 +2105,8 @@ local function literalBuilderMembers(root: any, item: any, imports: any, include
     end
     local namespace, operation
     if returned and returned.kind == "call" then
-        namespace, operation = syntax(returned.obj):match("^([%w_]+)%.([%w_]+)$")
+        local namespacematch = OWNERPATTERN2:find((syntax(returned.obj)))
+        namespace, operation = namespacematch?.:get(1), namespacematch?.:get(2)
     end
     if operation ~= "shape" or imports[namespace] ~= "types" or bindings[namespace] ~= 1 or arguments[namespace] then
         return nil
@@ -2171,7 +2210,7 @@ local function literalBuilderMembers(root: any, item: any, imports: any, include
         end
         args = constructor(node, "results") or constructor(node, "parameters")
         if args and #args == 1 and arguments[syntax(args[1])] then
-            local name = syntax(node.obj):match("%.([%w_]+)$")
+            local name = NAMEPATTERN:find((syntax(node.obj)))?.:get(1)
             return "unpackof " .. namespace .. "." .. name .. "(" .. arguments[syntax(args[1])] .. ")"
         end
 
@@ -2240,7 +2279,7 @@ local function literalBuilderMembers(root: any, item: any, imports: any, include
             if field.kind ~= "fieldNamed" then
                 return nil
             elseif field.name.text == "name" then
-                name = syntax(field.value):match("^[\"']([%a_][%w_]*)[\"']$")
+                name = RECORDTABLEPATTERN:find((syntax(field.value)))?.:get(1)
             elseif field.name.text == "read" then
                 read = typeText(field.value)
             else
@@ -2300,7 +2339,9 @@ export function extract(source: string, path: string?, name: string, opts: Optio
                     or nil
                 local argument = args and args.exprs and args.exprs[1]
                 local literal = argument and argument.kind == "string" and argument.token and argument.token.text or nil
-                local imported = literal and (literal:match('^"(.*)"$') or literal:match("^'(.*)'$")) or nil
+                local imported = literal
+                    and (IMPORTEDPATTERN:find(literal)?.:get(1) or IMPORTEDPATTERN2:find(literal)?.:get(1))
+                    or nil
                 for _, entry in ipairs(imported and stat.pattern or {}) do
                     local from = entry.sourceName and entry.sourceName.text
                     local bound = entry.alias and entry.alias.text or from
@@ -2323,7 +2364,8 @@ export function extract(source: string, path: string?, name: string, opts: Optio
                         local argument = args and args.exprs and args.exprs[1]
                         if argument and argument.kind == "string" and argument.token then
                             local literal = argument.token.text
-                            local imported = literal:match('^"(.*)"$') or literal:match("^'(.*)'$")
+                            local imported = IMPORTEDPATTERN:find(literal)?.:get(1)
+                                or IMPORTEDPATTERN2:find(literal)?.:get(1)
                             if imported then
                                 result.imports[binding.text] = imported
                             end
@@ -2334,7 +2376,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
         end
     end
     result.text = headerDoc(parsed.root, parsed.tokens) or ""
-    local declarationFile = path ~= nil and path:match("%.d%.nupp$") ~= nil
+    local declarationFile = path ~= nil and path:endswith(".d.nupp")
     local extraModules = {}
     local declaredTypes: {[string]: boolean} = {}
     local hiddenMembers: {[string]: boolean} = {}
@@ -2536,7 +2578,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
                 local fn = field.kind == "fieldNamed" and field.name.text == "__call" and field.value or nil
                 if fn and fn.kind == "funcExpr" then
                     local info = entryDoc(field)
-                    local signature = functionSignature(fn, "moduleCall"):gsub("^function%s+moduleCall", "function", 1)
+                    local signature = SIGNATUREPATTERN2:replace(functionSignature(fn, "moduleCall"), "function", 1)
                     signature = callSignature(signature)
                     if signature then
                         local details = functionDetails(fn, info)
@@ -2551,7 +2593,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
                         result.items[
                             #result.items + 1
                         ] = {
-                            name = name:match("([^.]+)$") or name,
+                            name = OWNERTAILPATTERN:find(name)?.:get(1) or name,
                             kind = "function",
                             signature = signature,
                             doc = info,
@@ -2579,7 +2621,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
 
         local function publicName(text: string): string
             return (text:gsub("()%f[%w_]" .. localName .. "%.", function(at: integer): string
-                if at > 1 and text:sub(at - 1, at - 1):match("[%.:]") then
+                if at > 1 and PUBLICNAMEPATTERN:test(text:sub(at - 1, at - 1)) then
                     return localName .. "."
                 end
                 return name .. "."
@@ -2671,7 +2713,8 @@ export function children(modules: {Module}, name: string): {Module}
     for _, module in ipairs(modules) do
         if module.name:sub(1, #prefix) == prefix then
             local nearest, walked = name, name
-            for segment in module.name:sub(#prefix + 1):gmatch("[^.]+") do
+            for segmentmatch2 in SEGMENTPATTERN:each(module.name:sub(#prefix + 1)) do
+                local segment = segmentmatch2.text
                 walked = walked .. "." .. segment
                 if walked ~= module.name and documented[walked] then
                     nearest = walked
@@ -2706,7 +2749,8 @@ export function namespaces(modules: {Module}): {Module}
     local implied = {}
     for _, module in ipairs(modules) do
         local walked = nil
-        for segment in module.name:gmatch("[^.]+") do
+        for segmentmatch3 in SEGMENTPATTERN:each(module.name) do
+            local segment = segmentmatch3.text
             walked = walked and walked .. "." .. segment or segment
             if walked ~= module.name and not taken[walked] then
                 taken[walked] = true

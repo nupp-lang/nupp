@@ -10,7 +10,10 @@ local graph = require("nupp.compiler.vm.graph")
 local physical = require("nupp.compiler.vm.nativephysical")
 local T = require("nupp.compiler.types")
 local fs = require("nupp.compiler.fs")
-local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
+local ROOT = fs.absolute(assert(ROOTPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)) .. "/..")
 local TARGET = "aarch64-apple-darwin"
 local unitoptions = require("helpers.unitoptions")
 local M = {}
@@ -91,7 +94,7 @@ local function refuses(action, message)
     local ok, problem = pcall(action)
     assert(not ok, "invalid pointer contract accepted")
     if message then
-        assert(tostring(problem):find(message, 1, true), tostring(problem))
+        assert(tostring(problem):has(message), tostring(problem))
     end
 end
 
@@ -1325,10 +1328,7 @@ end
                 g.nativePhysical.values[found] = physical.describe(descriptor.context, functions.offset.resultType)
                 local ok, message = pcall(graph.verify, g)
                 g.nativePhysical.values[found] = saved
-                assert(
-                    not ok and tostring(message):find("raw pointer offset cannot establish", 1, true),
-                    tostring(message)
-                )
+                assert(not ok and tostring(message):has("raw pointer offset cannot establish"), tostring(message))
                 graph.verify(g)
             end
         end
@@ -1430,7 +1430,7 @@ end
         graph.verify(g)
         local emitted = clif.emit(g, {name = name})
         local predicate = name == "signed" and "sgt" or name == "high" and "ugt" or "ult"
-        assert(name == "reversed" or emitted:find("icmp " .. predicate, 1, true), emitted)
+        assert(name == "reversed" or emitted:has("icmp " .. predicate), emitted)
     end
 end
 
@@ -1448,7 +1448,7 @@ end
     graph.verify(g)
     local clif = require("nupp.compiler.clif.graph")
     local text = clif.emit(g, {name = "remainder"})
-    assert(text:find("urem", 1, true) and not text:find("call", 1, true), text)
+    assert(text:has("urem") and not text:has("call"), text)
 end
 
 function M.optionalBorrowRepresentationRetainsExactCapabilityTypes()

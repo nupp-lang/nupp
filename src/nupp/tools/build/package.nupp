@@ -42,15 +42,23 @@ const {type Config} = require("nupp.tools.build.manifest")
 const {type Target} = require("nupp.tools.build.manifest")
 const {type ModuleRecord} = require("nupp.tools.build.cache")
 
+local regex = require("regex")
+local CARRIEDRESOURCESPATTERN = regex.compile([[^[^.]+]])
+local NAMEDPATTERN = regex.compile([[[^/\\]*$]])
+local RELATIVEPATTERN = regex.compile([[(?s)^@(lib/.+)$]])
+local ISPATHPATTERN = regex.compile([=[[/\\]]=])
+local ISPATHPATTERN2 = regex.compile([[\.nupp$]])
+local ISPATHPATTERN3 = regex.compile([[\.lua$]])
+
 --- The Lua module name a target's entry compiles to, and where its `.lua` lands.
 local function entryModule(root: string, outDir: string, target: Target): string, string
     local mainName = "nupp.tools.main"
     local entries = target.entries or {}
-    if entries[1] and not entries[1]:match("%.nupp$") then
+    if entries[1] and not entries[1]:endswith(".nupp") then
         mainName = entries[1]
     end
 
-    return mainName, join(root, join(outDir, mainName:gsub("%.", "/") .. ".lua"))
+    return mainName, join(root, join(outDir, mainName:replace(".", "/") .. ".lua"))
 end
 
 --- The resources a target carries, keyed as a running program asks for them,
@@ -69,8 +77,8 @@ local function carriedResources(
     local moduleDirPath = normalize(dirname(mainPath))
     -- The directory of the entry's top-level namespace: `build/nupp` for
     -- `nupp.tools.main`. The entry's own directory for an entry with no namespace.
-    local namespaceRoot = mainName:find(".", 1, true)
-        and normalize(join(root, join(outDir, (mainName:match("^[^.]+") as string))))
+    local namespaceRoot = mainName:has(".")
+        and normalize(join(root, join(outDir, (CARRIEDRESOURCESPATTERN:find(mainName)?.text as string))))
         or moduleDirPath
     local resources: {{
         name: string,
@@ -162,8 +170,8 @@ local function binaryOutput(
     -- then answered "is not recognized" when the suite ran it.
     if target.output then
         local spelled = tostring(target.output)
-        local named = spelled:match("[^/\\]*$") or spelled
-        if hostSuffix ~= "" and not named:find(".", 1, true) then
+        local named = NAMEDPATTERN:find(spelled)?.text or spelled
+        if hostSuffix ~= "" and not named:has(".") then
             spelled = spelled .. hostSuffix
         end
         if outDirOverridden then
@@ -229,7 +237,7 @@ local function sizeMachOLinkedit(text: string): string?, string?
         if not kind or not length or length < 8 or cursor + length > 32 + commandBytes then
             return nil, "cannot stamp malformed arm64 Mach-O load command"
         end
-        if kind == 0x19 and text:sub(cursor + 9, cursor + 24):match("^__LINKEDIT") then
+        if kind == 0x19 and text:sub(cursor + 9, cursor + 24):startswith("__LINKEDIT") then
             local fileOffset = integerAt(text, cursor + 40, 8)
             local vmSize = integerAt(text, cursor + 32, 8)
             if not fileOffset or not vmSize or fileOffset > #text then
@@ -400,7 +408,9 @@ local function builtinReport(
         local bytes = 0
         for _, library in ipairs(builtin.libraries) do
             local binding = bindings[library.name]
-            local relative = binding and type(binding.reference) == "string" and binding.reference:match("^@(lib/.+)$")
+            local relative = binding
+                and type(binding.reference) == "string"
+                and RELATIVEPATTERN:find(binding.reference)?.:get(1)
             if relative ~= nil and staged[relative] ~= nil then
                 local size = #(contentByPath[relative] or "")
                 files[#files + 1] = {library = library.name, file = relative, bytes = size}
@@ -439,7 +449,9 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
     local host = assert(os.getenv("NUPP_CORE_RUNTIME"), "the core runtime path is unavailable")
     local entry = (target.entries or {})[1] or "nupp.tools.main"
     local compiler = entry == "nupp.tools.main"
-    local isPath = entry:find("[/\\]") or entry:match("%.nupp$") or entry:match("%.lua$")
+    local isPath = ISPATHPATTERN:find(entry)?.start
+        or ISPATHPATTERN2:find(entry)?.text
+        or ISPATHPATTERN3:find(entry)?.text
     local path = assert(isPath and join(root, entry) or inc.modulePath(entry), "entry not found: " .. entry) as string
     local checked = inc.checkFile(path)
     local name: string = checked.result and checked.result.moduleName or entry
@@ -599,7 +611,7 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
     for name, binding in pairs(bindings) do
         local logical = binding.name or name
         local reference = binding.reference
-        local relative = reference and reference:match("^@(lib/.+)$")
+        local relative = reference and RELATIVEPATTERN:find(reference)?.:get(1)
         if relative ~= nil and libraries[relative] ~= nil and not seen[logical] then
             used[#used + 1] = logical
             seen[logical] = true
@@ -611,7 +623,7 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
     local loaderLibraries: {string} = {}
     if windows then
         for name, kind in fs.children(hostDirectory) do
-            if kind == "file" and name:lower():match("%.dll$") then
+            if kind == "file" and name:lower():endswith(".dll") then
                 loaderLibraries[#loaderLibraries + 1] = name
                 libraries[name] = join(hostDirectory, name)
             end
@@ -621,7 +633,7 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
     for _, subdirectory in ipairs({"lib", "notices"}) do
         local path = join(hostDirectory, subdirectory)
         for _, source in ipairs(fs.listFiles(path)) do
-            local relative = source:sub(#hostDirectory + 2):gsub("\\", "/")
+            local relative = source:sub(#hostDirectory + 2):replace("\\", "/")
             if libraries[relative] == nil and not owned[relative] then
                 libraries[relative] = source
             end
@@ -638,7 +650,7 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
         for _, relative in ipairs({"src", "templates", "vm/decls", "vm/lib"}) do
             local directory = join(root, relative)
             for _, source in ipairs(fs.listFiles(directory)) do
-                local name = source:sub(#directory + 2):gsub("\\", "/")
+                local name = source:sub(#directory + 2):replace("\\", "/")
                 libraries[join("sources", join(relative, name))] = source
             end
         end

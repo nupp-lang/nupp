@@ -10,18 +10,30 @@
 -- macOS only: it reads elapsed time and peak memory from BSD `time -l` and
 -- describes the machine with `sysctl`.
 
+local regex = require("regex")
+local COUNTPATTERN = regex.compile([[^--runs=([0-9]+)$]])
+local LANESPATTERN = regex.compile([[(?s)^--workers=(.+)$]])
+local LANEPATTERN = regex.compile([[[^,]+]])
+local ELAPSEDPATTERN = regex.compile([=[real[[:space:]]+([0-9.]+)]=])
+local RSSPATTERN = regex.compile([=[([0-9]+)[[:space:]]+maximum resident set size]=])
+local COUNTERSPATTERN = regex.compile([[parallel cold check: ([^\n]+)]])
+local COMPILEDMODULESPATTERN = regex.compile([["compiledModules":([0-9]+)]])
+local REUSEDMODULESPATTERN = regex.compile([["reusedModules":([0-9]+)]])
+local COMPILERMSPATTERN = regex.compile([["totalMs":([0-9.]+)]])
+
 local runs = 5
 local workers = {"serial", 2, 4, 8}
 local root = os.getenv("NUPP_COMPILER_ROOT") or "."
 
 for _, argument in ipairs(arg) do
-    local count = argument:match("^%-%-runs=(%d+)$")
-    local lanes = argument:match("^%-%-workers=(.+)$")
+    local count = COUNTPATTERN:find(argument)?.:get(1)
+    local lanes = LANESPATTERN:find(argument)?.:get(1)
     if count then
         runs = assert(tonumber(count))
     elseif lanes then
         workers = {}
-        for lane in lanes:gmatch("[^,]+") do
+        for lanematch in LANEPATTERN:each(lanes) do
+            local lane = lanematch.text
             workers[#workers + 1] = lane == "serial" and lane or assert(tonumber(lane), "worker count is an integer")
         end
     else
@@ -30,7 +42,7 @@ for _, argument in ipairs(arg) do
 end
 
 local function quote(value)
-    return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+    return "'" .. tostring(value):replace("'", "'\\''") .. "'"
 end
 
 local function read(path)
@@ -49,7 +61,7 @@ local function command(command)
     local output = pipe:read("*a") or ""
     pipe:close()
 
-    local trimmed = output:gsub("%s+$", "")
+    local trimmed = output:trimend()
 
     return trimmed
 end
@@ -148,10 +160,10 @@ local function one(lane, sample, warm)
     if why == "signal" and code == 2 or type(ok) == "number" and (ok % 256 == 2 or math.floor(ok / 256) == 130) then
         error("interrupted", 0)
     end
-    local elapsed = tonumber(trace:match("real%s+([%d.]+)"))
-    local rss = tonumber(trace:match("(%d+)%s+maximum resident set size"))
-    local counters = trace:match("parallel cold check: ([^\n]+)")
-    local successful = ok == true or ok == 0 or report:find('"ok":true', 1, true) ~= nil
+    local elapsed = tonumber(ELAPSEDPATTERN:find(trace)?.:get(1))
+    local rss = tonumber(RSSPATTERN:find(trace)?.:get(1))
+    local counters = COUNTERSPATTERN:find(trace)?.:get(1)
+    local successful = ok == true or ok == 0 or report:has("\"ok\":true")
     if not successful then
         error(
             (
@@ -166,9 +178,9 @@ local function one(lane, sample, warm)
         warm = warm,
         seconds = assert(elapsed, "time did not report elapsed seconds"),
         maxRssBytes = rss,
-        compiledModules = tonumber(report:match('"compiledModules":(%d+)')),
-        reusedModules = tonumber(report:match('"reusedModules":(%d+)')),
-        compilerMs = tonumber(report:match('"totalMs":([%d.]+)')),
+        compiledModules = tonumber(COMPILEDMODULESPATTERN:find(report)?.:get(1)),
+        reusedModules = tonumber(REUSEDMODULESPATTERN:find(report)?.:get(1)),
+        compilerMs = tonumber(COMPILERMSPATTERN:find(report)?.:get(1)),
         counters = counters,
     }
 end

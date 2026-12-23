@@ -37,7 +37,7 @@ function M.cancellationHelpersShareTheTaskAndProviderIdentity()
     assert(suspension.iscancellation(private.create("write")))
     assert(not suspension.iscancellation({operation = "read", reason = "closed"}))
     assert(not suspension.iscancellation(nil))
-    assert(tostring(value):find("read was cancelled: closed", 1, true))
+    assert(tostring(value):has("read was cancelled: closed"))
 end
 
 function M.publicSurfaceKeepsSchedulingOnHost()
@@ -101,7 +101,7 @@ function M.wrapPreservesArgumentsYieldsResultsAndFailures()
     testAssert.eq(done[1], "done")
     testAssert.eq(done[3], 4)
     local ok, problem = pcall(wrapped)
-    assert(not ok and tostring(problem):find("dead coroutine", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("dead coroutine"), tostring(problem))
     local failure = {}
     ok, problem = pcall(
         coroutine.wrap(function()
@@ -114,7 +114,7 @@ function M.wrapPreservesArgumentsYieldsResultsAndFailures()
             error("wrapped failure", 0)
         end)
     )
-    assert(not ok and tostring(problem):find("wrapped failure", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("wrapped failure"), tostring(problem))
     assert(not pcall(coroutine.wrap, {}), "wrap validates its body at creation")
     assert(not pcall(coroutine.create, {}), "create validates its body at creation")
 end
@@ -210,7 +210,7 @@ function M.wrapWaitsBelongToTheCreatingInstallation()
     wrapped()
     installation:close()
     testAssert.eq(cancels, 1)
-    assert(tostring(raised):find("cancelled", 1, true), tostring(raised))
+    assert(tostring(raised):has("cancelled"), tostring(raised))
     testAssert.eq(coroutine.status(parked), "dead")
 end
 
@@ -411,7 +411,7 @@ function M.requiresACancellationForARealPark()
         return nil
     end)
     testAssert.eq(ok, false, "an uncancellable park is refused")
-    assert(tostring(err):find("no cancellation", 1, true) ~= nil, "and says why: " .. tostring(err))
+    assert(tostring(err):has("no cancellation"), "and says why: " .. tostring(err))
 end
 
 function M.refusesToParkWhereTheHandlerForbidsIt()
@@ -432,7 +432,7 @@ function M.refusesToParkWhereTheHandlerForbidsIt()
     end)
     testAssert.eq(ok, false, "a barrier refuses the park")
     testAssert.eq(cancelled, true, "and the subscription is cancelled rather than left live")
-    assert(tostring(err):find("cannot suspend here", 1, true) ~= nil, "and says so: " .. tostring(err))
+    assert(tostring(err):has("cannot suspend here"), "and says so: " .. tostring(err))
 end
 
 function M.tellsAHandlerItsExtentEnded()
@@ -491,7 +491,7 @@ function M.refusesASecondResume()
         return nil
     end)
     testAssert.eq(ok, false, "a one-shot resumption is one-shot")
-    assert(tostring(err):find("resumed twice", 1, true) ~= nil, "and says so: " .. tostring(err))
+    assert(tostring(err):has("resumed twice"), "and says so: " .. tostring(err))
 end
 
 function M.reportsAHandlerThatReturnsWithoutResuming()
@@ -506,10 +506,7 @@ function M.reportsAHandlerThatReturnsWithoutResuming()
         end)
     end)
     testAssert.eq(ok, false, "a handler that does not resume broke its contract")
-    assert(
-        tostring(err):find("without resuming", 1, true) ~= nil,
-        "and is told so rather than handing back nil: " .. tostring(err)
-    )
+    assert(tostring(err):has("without resuming"), "and is told so rather than handing back nil: " .. tostring(err))
 end
 
 function M.restoresTheHandlerOnTheWayOutAndAfterAnError()
@@ -708,10 +705,7 @@ function M.reportsAWaitNothingCanCompleteBeforeAndAfterATimerHasRun()
             end
         end)
         testAssert.eq(ok, false, why)
-        assert(
-            tostring(err):find("no readiness source", 1, true) ~= nil,
-            "and it says so rather than hanging: " .. tostring(err)
-        )
+        assert(tostring(err):has("no readiness source"), "and it says so rather than hanging: " .. tostring(err))
     end
 
     refused("nothing can make this progress")
@@ -748,10 +742,7 @@ function M.aContextSourceTakesAnActivityPredicate()
         end
     end)
     testAssert.eq(ok, false, "an idle context pump is not something that can make progress: " .. tostring(err))
-    assert(
-        tostring(err):find("no readiness source", 1, true) ~= nil,
-        "and it says so rather than hanging: " .. tostring(err)
-    )
+    assert(tostring(err):has("no readiness source"), "and it says so rather than hanging: " .. tostring(err))
     assert(asked > 0, "the predicate was asked")
 end
 
@@ -836,10 +827,7 @@ function M.releasingUnwindsAGenuinelyParkedCoroutine()
 
     testAssert.eq(unsubscribed, true, "release unsubscribed the library")
     testAssert.eq(cleanedUp, true, "and woke the park, so the stack unwound and the cleanup ran")
-    assert(
-        raised ~= nil and raised:find("cancelled", 1, true) ~= nil,
-        "the suspension raised a cancellation: " .. tostring(raised)
-    )
+    assert(raised ~= nil and raised:has("cancelled"), "the suspension raised a cancellation: " .. tostring(raised))
 end
 
 function M.aNestedExtentDoesNotCancelTheEnclosingOnesParks()
@@ -913,8 +901,8 @@ function M.releaseRefusesToSucceedWithAParkStillUnfinished()
     coroutine.resume(parked)
     local ok, err = pcall(installation.close, installation)
     testAssert.eq(ok, false, "closing the scope on an unfinished park would be a lie")
-    assert(tostring(err):find("unfinished", 1, true) ~= nil, "and it names them: " .. tostring(err))
-    assert(tostring(err):find("stuck", 1, true) ~= nil, "by operation: " .. tostring(err))
+    assert(tostring(err):has("unfinished"), "and it names them: " .. tostring(err))
+    assert(tostring(err):has("stuck"), "by operation: " .. tostring(err))
 end
 
 function M.releaseAttemptsEveryCleanupBeforeReporting()
@@ -948,7 +936,7 @@ function M.releaseAttemptsEveryCleanupBeforeReporting()
     testAssert.eq(cancelled, 2, "each suspend took its own subscription down")
     local ok, err = pcall(installation.close, installation)
     testAssert.eq(ok, false, "the shutdown failure is reported rather than swallowed")
-    assert(tostring(err):find("shutdown blew up", 1, true) ~= nil, "and it is the one that failed: " .. tostring(err))
+    assert(tostring(err):has("shutdown blew up"), "and it is the one that failed: " .. tostring(err))
 end
 
 function M.aFailingParkStillUnsubscribes()

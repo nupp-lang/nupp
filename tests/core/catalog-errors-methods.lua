@@ -4,7 +4,7 @@
 -- as Lua does; string arguments take numbers as their text.
 local function says(ok, message, line, text)
     local at = ":" .. tostring(line) .. ": "
-    return not ok and string.find(message, at .. text, 1, true) ~= nil and string.sub(message, -#text) == text
+    return not ok and message:has(at .. text) and string.sub(message, -#text) == text
 end
 
 local half = 1.5
@@ -36,9 +36,8 @@ local ok16, e16 = pcall(function()
     return r("x", half)
 end)
 if not ok16
-    and string.find(tostring(e16), ":36: bad argument #2 to '", 1, true) ~= nil
-    and string.sub(tostring(e16), -38) == "(number has no integer representation)"
-then
+    and tostring(e16):has(":36: bad argument #2 to '")
+    and string.sub(tostring(e16), -38) == "(number has no integer representation)" then
     score = score + 16
 end
 local ok32, e32 = pcall(string.rep, "x", half)

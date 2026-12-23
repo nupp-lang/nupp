@@ -54,7 +54,7 @@ function M.groupedFieldsRejected()
     -- every field states its own type; "x, y: float32" is not grammar
     local result = require("nupp.compiler.syntax.parser").parse("local struct V\n   x, y: float32\nend", "test")
     assert(#result.errors > 0, "grouped fields must be a syntax error")
-    assert(result.errors[1].msg:find("own explicit type", 1, true), "targeted message: " .. result.errors[1].msg)
+    assert(result.errors[1].msg:has("own explicit type"), "targeted message: " .. result.errors[1].msg)
 end
 
 function M.fieldValidation()
@@ -512,7 +512,7 @@ function M.structConstructorClosesPositionalConstruction()
     -- positional form has to match the constructor's parameters rather than the
     -- fields.
     local got = diagsOf(SCALED .. "\nlocal s = S(1.5, 2.5)")
-    assert(got:find("NUPP2", 1, true), "two arguments to a one-parameter constructor: " .. got)
+    assert(got:has("NUPP2"), "two arguments to a one-parameter constructor: " .. got)
 end
 
 function M.structConstructorMustFillEveryField()

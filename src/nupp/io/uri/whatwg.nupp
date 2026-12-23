@@ -27,6 +27,18 @@ local utf8 = require("utf8")
 
 local contracts = require("io.internal.contracts")
 
+local regex = require("regex")
+local PARTPATTERN = regex.compile([[([^.]*)\.]])
+local INTEGERPATTERN = regex.compile([[^[0-9]+$]])
+local ALPHAPATTERN = regex.compile([=[^[A-Za-z]]=])
+local SEGMENTPATTERN = regex.compile([[([^/]*)/]])
+local INPUTPATTERN = regex.compile([[^[[:space:]\x00-\x08\x0E-\x1F]+]])
+local ALPHAPATTERN2 = regex.compile([[^[A-Za-z]$]])
+local PARSEPATTERN = regex.compile([[^[A-Za-z0-9+\-.]$]])
+local DIGITPATTERN = regex.compile([[^[0-9]$]])
+local INPUTPATTERN2 = regex.compile([[[[:space:]\x00-\x08\x0E-\x1F]+$]])
+local INPUTPATTERN3 = regex.compile([=[[\t\n\r]]=])
+
 const DEFAULT_PORTS: {[string]: integer} = {http = 80, https = 443, ws = 80, wss = 443, ftp = 21,}
 
 const HEX = "0123456789ABCDEF"
@@ -112,7 +124,7 @@ local function hexValue(byte: integer?): integer?
 end
 
 local function percentDecode(text: string): string
-    if text:find("%", 1, true) == nil then
+    if not text:has("%") then
         return text
     end
     local out: {string} = {}
@@ -172,7 +184,8 @@ end
 
 local function endsInANumber(text: string): boolean
     local parts: {string} = {}
-    for part in (text .. "."):gmatch("([^.]*)%.") do
+    for partmatch in PARTPATTERN:each(text .. ".") do
+        local part = partmatch:get(1) as string
         parts[#parts + 1] = part
     end
     if parts[#parts] == "" then
@@ -182,7 +195,7 @@ local function endsInANumber(text: string): boolean
         parts[#parts] = nil
     end
     local last = parts[#parts]
-    if last ~= "" and last:match("^%d+$") ~= nil then
+    if last ~= "" and INTEGERPATTERN:test(last) then
         return true
     end
 
@@ -191,7 +204,8 @@ end
 
 local function ipv4(text: string): (string?, string?)
     local parts: {string} = {}
-    for part in (text .. "."):gmatch("([^.]*)%.") do
+    for partmatch2 in PARTPATTERN:each(text .. ".") do
+        local part = partmatch2:get(1) as string
         parts[#parts + 1] = part
     end
     if parts[#parts] == "" and #parts > 1 then
@@ -421,7 +435,7 @@ local function parseHost(
     local international = domain:find("[\128-\255]") ~= nil
     if not international then
         domain = domain:lower()
-        international = ("." .. domain):find(".xn--", 1, true) ~= nil
+        international = ("." .. domain):has(".xn--")
     end
     if international then
         if mapDomain ~= nil then
@@ -457,7 +471,7 @@ end
 ----------------------------------------------------------------------------
 
 local function windowsDriveLetter(text: string, normalized: boolean): boolean
-    if #text ~= 2 or text:match("^%a") == nil then
+    if #text ~= 2 or not ALPHAPATTERN:test(text) then
         return false
     end
     local second = text:sub(2, 2)
@@ -512,7 +526,8 @@ local function fromParts(parts: contracts.UriParts): any
     else
         local segments: {string} = {}
         if parts.path ~= "" then
-            for segment in (parts.path:sub(2) .. "/"):gmatch("([^/]*)/") do
+            for segmentmatch in SEGMENTPATTERN:each(parts.path:sub(2) .. "/") do
+                local segment = segmentmatch:get(1) as string
                 segments[#segments + 1] = segment
             end
         end
@@ -618,7 +633,7 @@ end
 --- @param text the input
 --- @return the reason, or nil when the text may be parsed
 export function refusal(text: string): string?
-    if text:find("\0", 1, true) ~= nil then
+    if text:has("\0") then
         return "URI contains a NUL byte"
     end
     if not utf8.isvalid(text) then
@@ -648,7 +663,7 @@ export function parse(
         return nil, refused
     end
     local trusted = trustHosts == true
-    local input = text:gsub("^[%z\1- ]+", ""):gsub("[%z\1- ]+$", ""):gsub("[\t\n\r]", "")
+    local input = INPUTPATTERN3:replace(INPUTPATTERN2:replace(INPUTPATTERN:replace(text, ""), ""), "")
     local baseUrl: any = base ~= nil and fromParts(base) or nil
     local url: any = {
         scheme = "",
@@ -677,7 +692,7 @@ export function parse(
         local eof = pointer > length
         local special = isSpecial(url.scheme)
         if state == SCHEME_START then
-            if c:match("^%a$") ~= nil then
+            if ALPHAPATTERN2:test(c) then
                 buffer[#buffer + 1] = c:lower()
                 state = SCHEME
             else
@@ -685,7 +700,7 @@ export function parse(
                 pointer = pointer - 1
             end
         elseif state == SCHEME then
-            if c:match("^[%w+.-]$") ~= nil then
+            if PARSEPATTERN:test(c) then
                 buffer[#buffer + 1] = c:lower()
             elseif c == ":" then
                 url.scheme = table.concat(buffer)
@@ -859,7 +874,7 @@ export function parse(
                 buffer[#buffer + 1] = c
             end
         elseif state == PORT then
-            if c:match("^%d$") ~= nil then
+            if DIGITPATTERN:test(c) then
                 buffer[#buffer + 1] = c
             elseif eof or c == "/" or c == "?" or c == "#" or (special and c == "\\") then
                 local collected = table.concat(buffer)

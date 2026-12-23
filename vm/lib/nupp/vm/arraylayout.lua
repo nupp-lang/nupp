@@ -2,6 +2,9 @@
 local _DYNAMIC_REQUIRES = "@requires-dynamically nupp.array"
 local arrayModule = table.concat({"nupp", "array"}, ".")
 local array = require(arrayModule)
+
+local regex = require("regex")
+local FIELDNAMEPATTERN = regex.compile([[([^,:]+):([^,]+)]])
 local M = {}
 local MAX_FIELD_ALIGNMENT = 8
 
@@ -17,7 +20,8 @@ local function facts(raw, element)
     local fields = {}
     local ordinal = 0
     local consumed = 0
-    for fieldName, ctype in raw.spec:gmatch("([^:,]+):([^,]+)") do
+    for fieldNamematch in FIELDNAMEPATTERN:each(raw.spec) do
+        local fieldName, ctype = fieldNamematch:get(1), fieldNamematch:get(2)
         ordinal = ordinal + 1
         local member = members[ordinal]
         if member == nil or member.name ~= fieldName then

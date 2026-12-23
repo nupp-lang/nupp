@@ -7,7 +7,10 @@ local gemm = require("gemm")
 local transformer = require("transformer")
 local gpu = require("io.gpu")
 
-local here = assert(debug.getinfo(1, "S").source:match("^@(.*[/\\])"))
+local regex = require("regex")
+local HEREPATTERN = regex.compile([[(?s)^@(.*[/\\])]])
+
+local here = assert(HEREPATTERN:find(debug.getinfo(1, "S").source)?.:get(1))
 local now = dofile(here .. "clock.lua")
 local tokens, width = 8, 8
 local elements = tokens * width

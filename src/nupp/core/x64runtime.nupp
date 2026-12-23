@@ -14,6 +14,9 @@ local selector = require("nupp.compiler.s0.win64stack")
 local x64select = require("nupp.compiler.s0.x64select")
 local stepHandlers = require("nupp.compiler.pe.handlers")
 
+local regex = require("regex")
+local EMITPATTERN = regex.compile([[[^.]+$]])
+
 const LINUX = "x86_64-unknown-linux-gnu"
 const WINDOWS = "x86_64-pc-windows-msvc"
 const DARWIN = "x86_64-apple-darwin"
@@ -103,7 +106,7 @@ export function emit(root: string, target: string, write: function(string): nil)
     for _, entry in ipairs(entries) do
         local name = (entry[1] .. "." .. entry[2]) as string
         assert(symbols[name], "x64 runtime root is missing: " .. name)
-        symbols[name] = "nupp_x64_" .. assert(entry[1]:match("[^.]+$")) .. "_" .. entry[2]
+        symbols[name] = "nupp_x64_" .. assert(EMITPATTERN:find(entry[1])?.text) .. "_" .. entry[2]
     end
 
     local imported: {[string]: string} = {}

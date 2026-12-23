@@ -85,10 +85,7 @@ do
     check(os.remove(name) == true)
     local t = assert(io.tmpfile())
     check(
-        string.match(tostring(t), "^file %(") ~= nil
-        and t:write("abc", 12) == t
-        and t:seek("set") == 0
-        and t:read("a") == "abc12"
+        tostring(t):startswith("file (") and t:write("abc", 12) == t and t:seek("set") == 0 and t:read("a") == "abc12"
     )
     check(t:seek("end") == 5 and t:close() == true and tostring(t) == "file (closed)")
 end

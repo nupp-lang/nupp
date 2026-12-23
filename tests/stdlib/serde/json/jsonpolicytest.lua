@@ -4,6 +4,11 @@
 local json = require("serde.json")
 local test = require("assert")
 
+local regex = require("regex")
+local INVALIDJSONPATTERN = regex.compile([[^invalid JSON at byte [0-9]+: ]])
+local LUAPATTERN = regex.compile([=[\.lua:[0-9]]=])
+local NUPPPATTERN = regex.compile([=[\.nupp:[0-9]]=])
+
 local M = {}
 
 function M.emptyContainersAreExplicit()
@@ -86,7 +91,7 @@ function M.decodeAndPullAnswerAReason()
     value, reason = json.decodevalue("null", json.NULL)
     assert(value == json.NULL and reason == nil, "a kept null document")
     value, reason = json.decodevalue("[1,")
-    assert(tostring(reason):find("^invalid JSON at byte %d+: "), tostring(reason))
+    assert(INVALIDJSONPATTERN:test(tostring(reason)), tostring(reason))
     assert(refused(json.pull("[1,", true)), "a truncated pull")
     value, reason = json.pull([[{"a":1,"b":2}]], {a = true})
     assert(reason == nil and value.a == 1 and value.b == nil, "a pull")
@@ -233,7 +238,7 @@ function M.providersPreserveWriterTransitionsAndArrayIdentity()
     for _, provider in ipairs({require("nupp.runtime.provider.lunajson"), require("nupp.codec.json.aot")}) do
         local function rejected(action, expected)
             local ok, problem = pcall(action)
-            assert(not ok and tostring(problem):find(expected, 1, true), tostring(problem))
+            assert(not ok and tostring(problem):has(expected), tostring(problem))
         end
 
         local value = {1, 2, 3}
@@ -308,7 +313,7 @@ function M.portableEncodingBoundsNesting()
         value = {value}
     end
     local ok, problem = pcall(json.encodevalue, value)
-    assert(not ok and tostring(problem):find("nesting exceeds 1024", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("nesting exceeds 1024"), tostring(problem))
 end
 
 function M.providersShareTheDecodeNestingBoundary()
@@ -334,12 +339,12 @@ function M.decodeProblemsNameTheTextNotTheDecoder()
             local ok, problem = pcall(provider.decode, text)
             assert(not ok, ("%q was accepted"):format(text))
             problem = tostring(problem)
-            assert(not problem:find("%.lua:%d") and not problem:find("%.nupp:%d"), problem)
-            assert(problem:find("^invalid JSON at byte %d+: "), problem)
+            assert(not LUAPATTERN:test(problem) and not NUPPPATTERN:test(problem), problem)
+            assert(INVALIDJSONPATTERN:test(problem), problem)
         end
     end
     local ok, problem = pcall(require("nupp.runtime.provider.lunajson").encode, math.huge)
-    assert(not ok and not tostring(problem):find("%.lua:%d"), tostring(problem))
+    assert(not ok and not LUAPATTERN:test(tostring(problem)), tostring(problem))
 end
 
 -- A number token whose value is not finite is refused, because the encoder

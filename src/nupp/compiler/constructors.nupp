@@ -3,6 +3,10 @@ module nupp.compiler.constructors
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 
+local regex = require("regex")
+local INTPATTERN = regex.compile([[^u?int[0-9]+$]])
+local PATHPATTERN = regex.compile([[([^.]+)$]])
+
 local api = {}
 
 -- Runtime domains deliberately erase generic arguments and function signatures.
@@ -37,7 +41,7 @@ local function domains(value: any): {any}
     if t.tag == "array" or t.tag == "map" or t.tag == "shape" or t.tag == "tuple" then
         return {{kind = "table"}}
     end
-    if t.tag == "integer" or t.tag == "float" or t.tag:match("^u?int%d+$") then
+    if t.tag == "integer" or t.tag == "float" or INTPATTERN:test(t.tag) then
         return {{kind = (t.tag == "int64" or t.tag == "uint64") and "cdata" or "number"}}
     end
     if t.tag == "nil"
@@ -156,7 +160,7 @@ function api.signatureAt(call: any): any
 end
 
 local function identity(nominal: any, moduleName: string?): string
-    local path = nominal.runtimePath or nominal.name:match("([^.]+)$")
+    local path = nominal.runtimePath or PATHPATTERN:find(nominal.name)?.:get(1)
     if nominal.moduleName and nominal.moduleName ~= moduleName then
         return ("require(%q).%s"):format(nominal.moduleName, path)
     end

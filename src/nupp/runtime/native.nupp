@@ -7,6 +7,9 @@ module nupp.runtime.native
 
 local ffi = require("ffi")
 
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([[(?s)^@(.+)/[^/]+$]])
+
 ffi.cdef[[
 uint32_t nuppNativeAbiVersion(void);
 uint64_t nuppNativeFeatures(void);
@@ -41,7 +44,7 @@ local function open(): any
         return ffi.load(wanted)
     end
     local source = debug.getinfo(1, "S").source
-    local root = source:match("^@(.+)/[^/]+$") or "."
+    local root = ROOTPATTERN:find(source)?.:get(1) or "."
     local library = ffi.os == "Windows" and "/lib/nupp_native.dll" or "/lib/nupp_native"
     for _, base in ipairs({root, root .. "/..", root .. "/../.."}) do
         local found, value = pcall(ffi.load, base .. library)

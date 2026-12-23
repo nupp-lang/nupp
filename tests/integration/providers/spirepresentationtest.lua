@@ -32,7 +32,7 @@ end
 function M.incompatibleStorageIsRejectedBeforeUse()
     local load = runtime({representation = 'linear32'})
     local ok, problem = pcall(load, 'bytes._representation')
-    assert(not ok and tostring(problem):find('target requires native pointer storage', 1, true))
+    assert(not ok and tostring(problem):has("target requires native pointer storage"))
 end
 
 return M

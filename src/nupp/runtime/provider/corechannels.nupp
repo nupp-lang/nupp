@@ -51,6 +51,9 @@ local blockStorage = require("bytes.internal.allocatorstorage")
 const span = require("bytes.span")
 const storage = require("nupp.runtime.storage")
 
+local regex = require("regex")
+local HANDLEPATTERN = regex.compile([[^([0-9]+):([0-9])$]])
+
 cdef function nupp_channel_create(messages: uint64, bytes: uint64): int64
 cdef function nupp_channel_direction(endpoint: uint64): int64
 cdef function nupp_channel_send(
@@ -257,7 +260,8 @@ end
 local wrap: function(owner: any, handle: integer, direction: string): any
 
 local function readEndpoint(bytes: string): any
-    local handle, direction = bytes:match("^(%d+):(%d)$")
+    local handlematch = HANDLEPATTERN:find(bytes)
+    local handle, direction = handlematch?.:get(1), handlematch?.:get(2)
     if handle == nil or direction == nil then
         error("nupp: invalid transferred channel endpoint", 0)
     end

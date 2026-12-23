@@ -14,7 +14,7 @@ local M = {}
 local function rejects(body, message)
     local ok, problem = pcall(body)
     assert2(not ok, "expected rejection containing " .. message)
-    assert2(tostring(problem):find(message, 1, true), tostring(problem))
+    assert2(tostring(problem):has(message), tostring(problem))
 end
 
 function M.framesRunAndEndWhenThePlatformClosesTheWindow()
@@ -71,9 +71,12 @@ end
 function M.openRaisesWhenNoProviderCanPresent()
     local display = deterministic.create(false)
     local installation = registry.register(display)
-    rejects(function()
-        window.open({})
-    end, "no window provider can present")
+    rejects(
+        function()
+            window.open({})
+        end,
+        "no window provider can present"
+    )
     installation:close()
 end
 
@@ -127,7 +130,10 @@ function M.anotherTaskRunsBetweenFramesAndWhileTheFrameWaits()
     end)
     installation:close()
     assert2(#seen == 3)
-    assert2(seen[1] < seen[2] and seen[2] < seen[3], "the other task ran while a frame waited: " .. table.concat(seen, ","))
+    assert2(
+        seen[1] < seen[2] and seen[2] < seen[3],
+        "the other task ran while a frame waited: " .. table.concat(seen, ",")
+    )
 end
 
 function M.aParkedFrameBodyKeepsItsSnapshotAndTheNextFrameIsHandedZero()
@@ -180,7 +186,7 @@ function M.openFromAWorkerRaises()
     local ok, problem = pcall(window.open, {})
     lanes.inworker = inworker
     installation:close()
-    assert2(not ok and tostring(problem):find("main thread", 1, true), tostring(problem))
+    assert2(not ok and tostring(problem):has("main thread"), tostring(problem))
 end
 
 local function source(platform)
@@ -213,14 +219,23 @@ function M.aSourceIsRegisteredLeasedAndReleasedWithEveryRetainPaired()
 end
 
 function M.registrationRejectsAnUnknownPlatformAndASecondSource()
-    local noop = {destroyWindow = function() end}
-    rejects(function()
-        surfaces.register(source(99), noop)
-    end, "unknown platform tag")
+    local noop = {
+        destroyWindow = function()
+        end
+    }
+    rejects(
+        function()
+            surfaces.register(source(99), noop)
+        end,
+        "unknown platform tag"
+    )
     local registration = surfaces.register(source(surfaces.WAYLAND), noop)
-    rejects(function()
-        surfaces.register(source(surfaces.METAL), noop)
-    end, "already registered")
+    rejects(
+        function()
+            surfaces.register(source(surfaces.METAL), noop)
+        end,
+        "already registered"
+    )
     registration:unregister()
 end
 
@@ -270,7 +285,11 @@ local function probeOutput()
     end
     local binary = os.tmpname()
     for _, compiler in ipairs({os.getenv("NUPP_CC") or "cc", "gcc"}) do
-        local built = os.execute(("%s -std=c11 -Inative/include tests/fixtures/window/surfacesource.c -o '%s' 2>/dev/null"):format(compiler, binary))
+        local built = os.execute(
+            (
+                "%s -std=c11 -Inative/include tests/fixtures/window/surfacesource.c -o '%s' 2>/dev/null"
+            ):format(compiler, binary)
+        )
         if built == 0 or built == true then
             local pipe = assert(io.popen("'" .. binary .. "'"))
             local text = pipe:read("*a")
@@ -289,7 +308,10 @@ function M.theNativeSurfaceSourceLayoutMatchesItsHeader()
     local text = probeOutput()
     if text == nil then
         local required = os.getenv("NUPP_REQUIRE_SURFACESOURCE")
-        assert2(required == nil or required == "", "NUPP_REQUIRE_SURFACESOURCE is set and no probe output or C compiler is available")
+        assert2(
+            required == nil or required == "",
+            "NUPP_REQUIRE_SURFACESOURCE is set and no probe output or C compiler is available"
+        )
         assert2.suite.skip("no header layout probe output and no C compiler")
     end
     local expected = assert(json.decode(text))

@@ -33,6 +33,9 @@ const serde = require("serde")
 const document = require("serde.document")
 local target = require("nupp.runtime.target")
 
+local regex = require("regex")
+local PARAMETERPATTERN = regex.compile([=[^[$:?@]]=])
+
 const _PROVIDER_REQUIRES = "@requires-dynamically nupp.runtime.provider.nativesqlite"
 
 --- A failed SQLite call: [](Error.code) is the extended result code,
@@ -224,7 +227,7 @@ local function parameter(borrows statement: contracts.Statement, at: any, level:
     end
     local name = at as string
     local index = statement:parameterindex(name)
-    if index == 0 and not name:match("^[:@$?]") then
+    if index == 0 and not PARAMETERPATTERN:test(name) then
         for _, prefix in ipairs({":", "@", "$"}) do
             index = statement:parameterindex(prefix .. name)
             if index ~= 0 then

@@ -16,6 +16,9 @@ const terminal = require("io.cli")
 local cliModule = require("io.cli")
 local usageError = require("nupp.tools.cli.error").forCommand("test")
 
+local regex = require("regex")
+local COLORPATTERN = regex.compile([[(?s)^--color=(.*)$]])
+
 --- What a
 --- beside what its busiest lane actually cost. Written once and used for both
 --- phases: two copies of a shape are two chances for them to drift apart.
@@ -372,9 +375,11 @@ end
 local function applyTestColor(args: {string}): integer?
     local color: string? = nil
     for _, argument in ipairs(args) do
-        local asked = argument == "--color" and "always"
-            or argument == "--no-color" and "never"
-            or argument:match("^%-%-color=(.*)$")
+        local asked = argument == "--color"
+            and "always"
+            or argument == "--no-color"
+            and "never"
+            or COLORPATTERN:find(argument)?.:get(1)
         if asked ~= nil then
             if asked ~= "always" and asked ~= "never" and asked ~= "auto" then
                 io.stderr:write("nupp: --color must be always, never, or auto\n")

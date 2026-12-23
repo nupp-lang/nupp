@@ -24,6 +24,15 @@
 local fs = require("nupp.compiler.fs")
 local process = require("nupp.compiler.process")
 
+local regex = require("regex")
+local REUSEDPATTERN = regex.compile([[guest pieces: [^\n]* reused ([0-9]+) of ([0-9]+)]])
+local LOWEREDPATTERN = regex.compile(
+    [=[guest module workers: [^[:space:]]+ checked and lowered ([0-9]+) of ([0-9]+) modules]=]
+)
+local COUNTPATTERN = regex.compile(
+    [[guest cold catalog: emitted ([0-9]+) modules with [^\n]* reusing ([0-9]+) kept pieces]]
+)
+
 local ROOT = fs.absolute(os.getenv("NUPP_COMPILER_ROOT") or ".")
 local OUT = ROOT .. "/build/core-incremental"
 -- Under the guest project's include, where the entry and what it requires
@@ -204,17 +213,18 @@ local function build(label, directory, env)
         env = merged,
     })
     assert(status == 0, label .. " did not build:\n" .. output:sub(-4000))
-    local reused, count = output:match("guest pieces: [^\n]* reused (%d+) of (%d+)")
+    local reusedmatch = REUSEDPATTERN:find(output)
+    local reused, count = reusedmatch?.:get(1), reusedmatch?.:get(2)
     local path = nil
     if env and env.NUPP_CORE_BUILD_JOBS ~= nil then
-        local lowered, carried = output:match("guest module workers: %S+ checked and lowered (%d+) of (%d+) modules")
+        local loweredmatch = LOWEREDPATTERN:find(output)
+        local lowered, carried = loweredmatch?.:get(1), loweredmatch?.:get(2)
         if lowered then
             path, reused, count = "kept", tonumber(carried) - tonumber(lowered), carried
         else
             path = "cold"
-            count, reused = output:match(
-                "guest cold catalog: emitted (%d+) modules with [^\n]* reusing (%d+) kept pieces"
-            )
+            local countmatch = COUNTPATTERN:find(output)
+            count, reused = countmatch?.:get(1), countmatch?.:get(2)
         end
         assert(count, output)
     end

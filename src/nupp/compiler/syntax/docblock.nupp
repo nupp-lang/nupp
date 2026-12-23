@@ -17,6 +17,9 @@ local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local syntax = require("nupp.compiler.syntax.docsyntax")
 
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([=[(?s)^([^[:space:]]+)[[:space:]]*(.*)$]=])
+
 --- An `@raises` entry: what a function raises, and when.
 ---
 --- A raise is written `@raises Type when the condition holds`. The type is the value
@@ -55,7 +58,7 @@ export record Doc
 end
 
 local function trim(text: string): string
-    return (text:gsub("^%s+", ""):gsub("%s+$", ""))
+    return (text:trimstart():trimend())
 end
 
 -- `@raises Type the condition`, split where the type ends. The type is one word
@@ -64,7 +67,8 @@ end
 -- words at all keeps both halves empty and lets the checker say so.
 local function splitRaise(text: string): Raise
     local written = trim(text)
-    local name, rest = written:match("^(%S+)%s*(.*)$")
+    local namematch = NAMEPATTERN:find(written)
+    local name, rest = namematch?.:get(1), namematch?.:get(2)
 
     return Raise(type = name or "", text = trim(rest or ""))
 end
@@ -109,8 +113,8 @@ export function linesOf(node: cst.Child?): {string}
         elseif kind == "comment" then
             pending = {}
         elseif kind == "whitespace" then
-            local first = text:find("\n", 1, true)
-            if first and text:find("\n", first + 1, true) then
+            local first = text:index("\n")
+            if first and text:index("\n", first + 1) then
                 pending = {}
             end
         end

@@ -22,6 +22,13 @@ const paths = require("io.internal.path")
 const hostcalls = require("nupp.runtime.hostcalls")
 const system = require("nupp.runtime.system")
 
+local regex = require("regex")
+local GAPPATTERN = regex.compile([[\\\r?\n]])
+local READDIRECTIVESPATTERN = regex.compile([[(?s)/\*.*?\*/]])
+local MESSAGEPATTERN = regex.compile([[(?s)^(.*) at line ([0-9]+)$]])
+local KEYWORDPATTERN = regex.compile([=[([A-Za-z0-9_]+)[[:space:]]*([A-Za-z0-9_]*)]=])
+local WORDPATTERN = regex.compile([=[^[+\-]]=])
+
 -- libclang's structs, which its API passes and answers by value.
 cdef struct Cursor
     kind: uint32
@@ -344,10 +351,10 @@ end
 -- include of it in a probe file of its own; with `diagnose`, an error is
 -- the parse's failure, else only a lexical replay's certificate is read.
 local function parseMode(source: string, probe: string, identity: integer, diagnose: boolean): (Unit?, string?)
-    if source:find("\0", 1, true) then
+    if source:has("\0") then
         return nil, "C declarations contain a NUL byte"
     end
-    if probe:find("\0", 1, true) then
+    if probe:has("\0") then
         return nil, "C type contains a NUL byte"
     end
     local cwd = paths.cwd()
@@ -802,11 +809,7 @@ local function record(
             -- its type.
             local declared = clang_getTypeDeclaration(clang_getCursorType(field))
             local folded = clang_Cursor_isAnonymousRecordDecl(declared) ~= 0
-                and (
-                    fieldName == ""
-                    or fieldName:find("(anonymous", 1, true) ~= nil
-                    or fieldName:find("(unnamed", 1, true) ~= nil
-                )
+                and (fieldName == "" or fieldName:has("(anonymous") or fieldName:has("(unnamed"))
             if fieldName == "" or folded then
                 if clang_Cursor_isBitField(field) ~= 0 then
                     unnamed = unnamed + 1
@@ -886,11 +889,7 @@ typeModel = function(model: Model, given: Type, depth: integer): any
         -- USR marks it anonymous where the spelling borrows a typedef's.
         local key = usr(cursor)
         local name: any = json.NULL
-        if not (
-            clang_Cursor_isAnonymous(cursor) ~= 0
-            or key:find("@EA@", 1, true) ~= nil
-            or key:find("@Ea@", 1, true) ~= nil
-        ) then
+        if not (clang_Cursor_isAnonymous(cursor) ~= 0 or key:has("@EA@") or key:has("@Ea@")) then
             name = spelling(cursor)
         end
         value = object({
@@ -1105,11 +1104,11 @@ local function readDirectives(source: string, tokens: {Lexeme}, macros: {[string
         elseif tokens[first].spelling == "#" then
             -- It runs to the end of its line, past escaped newlines and comments.
             while at <= #tokens do
-                local gap = source:sub(tokens[at - 1].last + 1, tokens[at].first):gsub("\\\r?\n", " ")
-                if gap:find("//", 1, true) and gap:find("/*", 1, true) then
+                local gap = GAPPATTERN:replace(source:sub(tokens[at - 1].last + 1, tokens[at].first), " ")
+                if gap:has("//") and gap:has("/*") then
                     -- Which comment holds the other decides where the line ends.
                     return false
-                elseif gap:gsub("/%*.-%*/", " "):find("\n", 1, true) then
+                elseif READDIRECTIVESPATTERN:replace(gap, " "):has("\n") then
                     break
                 elseif tokens[at].spelling == "##" or tokens[at].spelling == "%:%:" then
                     return false
@@ -1280,9 +1279,10 @@ local function declare(state: Registry, chunk: string): (Claims?, string?)
         -- An error's line is the source's; the text this call was given
         -- starts after the declarations already in force.
         local reason = problem as string
-        local _, newlines = state.declarations:gsub("\n", "")
+        local newlines = state.declarations:count("\n")
         local before = newlines + 1
-        local message, line = reason:match("^(.*) at line (%d+)$")
+        local messagematch = MESSAGEPATTERN:find(reason)
+        local message, line = messagematch?.:get(1), messagematch?.:get(2)
         if message ~= nil then
             local number = math.tointeger(tonumber(line))
             -- As LuaJIT, the first line goes unnamed.
@@ -1391,7 +1391,8 @@ end
 -- Every `struct`, `union` or `enum` tag a text names, as keyword and name.
 local function tags(spelled: string): {any}
     local out: {any} = {}
-    for keyword, name in spelled:gmatch("([%w_]+)%s*([%w_]*)") do
+    for keywordmatch in KEYWORDPATTERN:each(spelled) do
+        local keyword, name = keywordmatch:get(1) as string, keywordmatch:get(2) as string
         if (keyword == "struct" or keyword == "union" or keyword == "enum") and name ~= "" then
             out[#out + 1] = {keyword, name}
         end
@@ -1419,7 +1420,7 @@ local function typeFromString(state: Registry, spec: string): (any, string?)
     end
     -- [?] is the legacy FFI's variable array notation; an incomplete C array
     -- has the same declaration model.
-    local spelled = spec:gsub("%[%?%]", "[]")
+    local spelled = spec:replace("[?]", "[]")
     local source = "typedef __typeof__(" .. spelled .. ") __nupp_probe;"
     local identity = state.probe
     state.probe = state.probe + 1
@@ -1510,7 +1511,7 @@ local function inspect(state: Registry, input: any): (any, string?)
             end
         elseif partial then
             local reason = problem as string
-            if reason:find("incomplete type", 1, true) then
+            if reason:has("incomplete type") then
                 reason = reason .. " (its size is unknown)"
             end
             rejected[#rejected + 1] = {text = chunk, reason = reason, unit = index}
@@ -1533,7 +1534,7 @@ end
 -- A number rounded to binary32, as a double.
 local function float32(spelled: string): (any, string?)
     -- Rust's float parser's spellings of the values JSON cannot hold.
-    local word = spelled:lower():gsub("^[+-]", "")
+    local word = WORDPATTERN:replace(spelled:lower(), "")
     if word == "inf" or word == "infinity" or word == "nan" then
         return json.NULL, nil
     end

@@ -57,10 +57,7 @@ end
 function M.refusesAPrivateFunction()
     local errors = diagnose(MODULE .. PRIVATE .. WANT .. "priv")
     testAssert.eq(#errors, 1, "one refusal")
-    assert(
-        errors[1].msg:find("another Lua state cannot reproduce it", 1, true) ~= nil,
-        "it says why: " .. errors[1].msg
-    )
+    assert(errors[1].msg:has("another Lua state cannot reproduce it"), "it says why: " .. errors[1].msg)
 end
 
 function M.acceptsAContextualLiteral()
@@ -100,10 +97,7 @@ end
 ]]
     )
     testAssert.eq(#errors, 1, "a reassigned capture is refused once")
-    assert(
-        errors[1].msg:find("capture \"prefix\" is reassigned", 1, true) ~= nil,
-        "the capture is named: " .. errors[1].msg
-    )
+    assert(errors[1].msg:has("capture \"prefix\" is reassigned"), "the capture is named: " .. errors[1].msg)
 end
 
 function M.refusesAnUncopyableCapture()
@@ -115,10 +109,7 @@ end
 ]]
     )
     testAssert.eq(#errors, 1, "an uncopyable capture is refused once")
-    assert(
-        errors[1].msg:find("capture \"value\" is a thread", 1, true) ~= nil,
-        "the capture type is named: " .. errors[1].msg
-    )
+    assert(errors[1].msg:has("capture \"value\" is a thread"), "the capture type is named: " .. errors[1].msg)
 end
 
 function M.ridesOnABinding()
@@ -163,7 +154,7 @@ function M.composesWithNosuspend()
     -- neither refuses it for its address: the modifiers parsed in either order.
     testAssert.eq(#errors, 2, "two suspension refusals")
     for _, diag in ipairs(errors) do
-        assert(diag.msg:find("may suspend", 1, true) ~= nil, "refused for suspension only: " .. diag.msg)
+        assert(diag.msg:has("may suspend"), "refused for suspension only: " .. diag.msg)
     end
 end
 
@@ -192,10 +183,7 @@ function M.anInterfaceMemberHoldsImplementorsToIt()
         .. "local job: m.Job = m.Bad(run = nil as any)\nprint(job)"
     local errors = diagnose(bad)
     testAssert.eq(#errors, 1, "one refusal")
-    assert(
-        errors[1].msg:find('read member "run" does not match', 1, true) ~= nil,
-        "refused on the member: " .. errors[1].msg
-    )
+    assert(errors[1].msg:has("read member \"run\" does not match"), "refused on the member: " .. errors[1].msg)
 end
 
 return M

@@ -39,8 +39,8 @@ export = api
     test.matches(result, "export function make%(%)%: Point")
     test.matches(result, "Point%(x = answer%)")
     test.matches(result, "%-%-%- A point%.")
-    test.eq(result:find("export =", 1, true), nil)
-    test.eq(result:find("api.", 1, true), nil)
+    test.eq(result:index("export ="), nil)
+    test.eq(result:index("api."), nil)
     test.eq(refactor.plan(result).reason, "no export assignment")
 end
 
@@ -118,8 +118,8 @@ export = api
     test.matches(converted, "export function countdown")
     test.matches(converted, "export function same")
     test.matches(converted, "%-%-%- Count down recursively%.")
-    test.eq(converted:find("api.countdown = countdown", 1, true), nil)
-    test.eq(converted:find("export =", 1, true), nil)
+    test.eq(converted:index("api.countdown = countdown"), nil)
+    test.eq(converted:index("export ="), nil)
     local saved = package.loaded.sample
     for _, text in ipairs({source, converted}) do
         local parsed = parser.parse(text, "sample.nupp")

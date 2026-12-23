@@ -5,6 +5,11 @@ const assert2 = require("assert")
 local core = require("serde")
 local syntax = require("example.xmlsyntax")
 
+local regex = require("regex")
+local BLANKPATTERN = regex.compile([=[^[[:space:]]*$]=])
+local ESCAPEDPATTERN = regex.compile([=[[\x00-\x08\x0B\x0C\x0E-\x1F]]=])
+local NAMEPATTERN = regex.compile([[^[A-Za-z_][A-Za-z0-9\-._]*$]])
+
 export record Node
     @readonly field: syntax.Field
     @readonly attributes: {syntax.Attribute}
@@ -87,7 +92,7 @@ export function read<M is core.Member, S>(
     end
     for _, item in ipairs(root.content) do
         if type(item) == "string" then
-            assert2((item as string):match("^%s*$") ~= nil, "mixed content is not a modeled XML structure")
+            assert2(BLANKPATTERN:test(item as string), "mixed content is not a modeled XML structure")
         else
             values[#values + 1] = item as Node
         end
@@ -149,23 +154,23 @@ end
 local function escaped(value: string): string
     local utf8 = require("utf8")
     assert2(
-        utf8.isvalid(value) and not value:find("[%z\1-\8\11\12\14-\31]") and not value:find("\239\191[\190\191]"),
+        utf8.isvalid(value) and not ESCAPEDPATTERN:test(value) and not value:find("\239\191[\190\191]"),
         "invalid XML text"
     )
 
     return (
-        value:gsub("&", "&amp;")
-            :gsub("<", "&lt;")
-            :gsub(">", "&gt;")
-            :gsub('"', "&quot;")
-            :gsub("\r", "&#13;")
-            :gsub("\n", "&#10;")
-            :gsub("\t", "&#9;")
+        value:replace("&", "&amp;")
+            :replace("<", "&lt;")
+            :replace(">", "&gt;")
+            :replace("\"", "&quot;")
+            :replace("\r", "&#13;")
+            :replace("\n", "&#10;")
+            :replace("\t", "&#9;")
     )
 end
 
 local function name(field: syntax.Field): string
-    assert2(field.localName:match("^[A-Za-z_][A-Za-z0-9_.-]*$") ~= nil, "invalid XML local name")
+    assert2(NAMEPATTERN:test(field.localName), "invalid XML local name")
     assert2(field.namespaceUri ~= "http://www.w3.org/2000/xmlns/", "reserved XML namespace")
     return field.localName
 end

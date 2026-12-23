@@ -33,6 +33,10 @@ local json = require("serde.json")
 local statistics = require("nupp.bench.internal.statistics")
 local recordio = require("nupp.bench.internal.record")
 
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([[(?s)^--([A-Za-z0-9\-]+)=(.*)$]])
+local NAMEPATTERN2 = regex.compile([[^--([A-Za-z0-9\-]+)$]])
+
 --- The schema version of a written record. Bumped when a reader would otherwise
 --- misread an older file, and checked where a baseline is read.
 ---
@@ -392,9 +396,10 @@ local function parseargs(): nil
     local index: integer = 1
     while argv[index] do
         local entry = argv[index]
-        local name, value = entry:match("^%-%-([%w%-]+)=(.*)$")
+        local namematch = NAMEPATTERN:find(entry)
+        local name, value = namematch?.:get(1), namematch?.:get(2)
         if not name then
-            name = entry:match("^%-%-([%w%-]+)$")
+            name = NAMEPATTERN2:find(entry)?.:get(1)
         end
         if name == "list-cases" then
             options.list = true

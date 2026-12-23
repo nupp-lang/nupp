@@ -79,7 +79,7 @@ do
         local broken = "select 1;\nselect 1 frm t"
         local failed, none = database:prepare(broken, 10)
         check(failed == 1 and none == nil and database:erroroffset() == 13)
-        check(database:errcode() == 1 and database:errmsg():find("syntax error", 1, true) ~= nil)
+        check(database:errcode() == 1 and database:errmsg():has("syntax error"))
         if none ~= nil then
             none:close()
         end

@@ -51,9 +51,9 @@ function M.bindersNumberByFirstEncounter()
     local second = types.typevar("U", "m.nupp:20:generic")
     local one = modules.typeFingerprint(types.func({first, first}, {first}))
     local two = modules.typeFingerprint(types.func({first, second}, {second}))
-    assert(one:find("typevar#1", 1, true), "no binder numbered: " .. one)
-    assert(not one:find("typevar#2", 1, true), "one binder numbered twice: " .. one)
-    assert(two:find("typevar#2", 1, true), "second binder unnumbered: " .. two)
+    assert(one:has("typevar#1"), "no binder numbered: " .. one)
+    assert(not one:has("typevar#2"), "one binder numbered twice: " .. one)
+    assert(two:has("typevar#2"), "second binder unnumbered: " .. two)
 end
 
 -- A projection is a boundary too, and it inherits the head's identity. Two of them

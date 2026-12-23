@@ -5,6 +5,10 @@ local check = require("helpers.fragment")
 local envMod = require("nupp.compiler.project.env")
 
 local HERE = require("helpers.paths").tests
+
+local regex = require("regex")
+local LITERALPATTERN = regex.compile([["([^"]*)"]])
+local SRCNUPPPATTERN = regex.compile([[(?s)^.*/src/nupp/compiler/]])
 local ROOT = HERE .. "/.."
 local FIXTURES = HERE .. "/fixtures/diagnostics"
 local env = envMod.new(ROOT)
@@ -96,9 +100,10 @@ local function stringLiteralsMentioningContext()
         local line = 0
         for text in io.lines(path) do
             line = line + 1
-            for literal in text:gmatch('"([^"]*)"') do
+            for literalmatch in LITERALPATTERN:each(text) do
+                local literal = literalmatch:get(1)
                 if literal:find("%f[%w]c%.%a") then
-                    found[#found + 1] = ("%s:%d: %s"):format(path:gsub("^.*/src/nupp/compiler/", ""), line, literal)
+                    found[#found + 1] = ("%s:%d: %s"):format(SRCNUPPPATTERN:replace(path, ""), line, literal)
                 end
             end
         end

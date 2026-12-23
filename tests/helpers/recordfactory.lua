@@ -14,7 +14,7 @@ local function provider(name)
         return checked[name]
     end
     local root = require("helpers.paths").tests .. "/.."
-    local path = root .. "/src/" .. name:gsub("%.", "/") .. ".nupp"
+    local path = root .. "/src/" .. name:replace(".", "/") .. ".nupp"
     local file = assert(io.open(path, "rb"))
     local parsed = require("nupp.compiler.syntax.parser").parse(file:read("*a"), path)
     file:close()

@@ -72,6 +72,10 @@ local cst = require("nupp.compiler.syntax.cst")
 local displayWidth = require("nupp.tools.fmt.displaywidth").displayWidth
 local docSyntax = require("nupp.compiler.syntax.docsyntax")
 
+local regex = require("regex")
+local ISPLAINCOMMENTPATTERN = regex.compile([[^--\[=*\[]])
+local COLLECTITEMSPATTERN = regex.compile([[\n+$]])
+
 local INDENT = "    "
 local WIDTH: integer = 120
 local DOC_WIDTH = 88
@@ -816,11 +820,11 @@ local function isSafeProse(text)
     if text:sub(1, 1) == " " or text:sub(-1) == " " then
         return false
     end
-    if text:find("  ") or text:find("[^%S ]") then
+    if text:has("  ") or text:find("[^%S ]") then
         return false
     end
 
-    return text:find(" ") ~= nil
+    return text:has(" ")
 end
 
 local function breakWordsToFit(text, firstWidth, restWidth)
@@ -830,7 +834,7 @@ local function breakWordsToFit(text, firstWidth, restWidth)
 
     local lines, line = {}, ""
     local width = firstWidth
-    for word in text:gmatch("%S+") do
+    for _, word in ipairs(text:fields()) do
         if line == "" then
             line = word
         elseif displayWidth(line) + 1 + displayWidth(word) <= width then
@@ -879,7 +883,7 @@ local function refillParagraph(texts, width)
         if displayWidth(text) > width then
             fits = false
         end
-        if text:sub(1, 1) == " " or text:sub(-1) == " " or text:find("  ") then
+        if text:sub(1, 1) == " " or text:sub(-1) == " " or text:has("  ") then
             return nil
         end
         if text:find("[^%S ]") or opensMarkdownBlock(text) then
@@ -940,13 +944,13 @@ local function renderComment(rawLines, indentStr, marker)
             out[#out + 1] = prefix
             index = index + 1
         elseif block.kind == "verbatim" then
-            out[#out + 1] = (prefix .. " " .. block.text):gsub("%s+$", "")
+            out[#out + 1] = (prefix .. " " .. block.text):trimend()
             index = index + 1
         elseif block.kind == "annot" then
             local lines = breakWordsToFit(block.text, width, width - 4)
             for j, line in ipairs(lines) do
                 local pad = j == 1 and " " or "     "
-                out[#out + 1] = (prefix .. pad .. line):gsub("%s+$", "")
+                out[#out + 1] = (prefix .. pad .. line):trimend()
             end
             index = index + 1
         else
@@ -968,7 +972,7 @@ local function renderComment(rawLines, indentStr, marker)
                 end
             end
             for _, line in ipairs(lines) do
-                out[#out + 1] = (prefix .. " " .. line):gsub("%s+$", "")
+                out[#out + 1] = (prefix .. " " .. line):trimend()
             end
         end
     end
@@ -984,7 +988,7 @@ local function renderDoc(rawLines, indentStr)
 end
 
 local function isPlainComment(text)
-    return text:sub(1, 2) == "--" and text:sub(3, 3) ~= "-" and not text:match("^%-%-%[=*%[")
+    return text:sub(1, 2) == "--" and text:sub(3, 3) ~= "-" and not ISPLAINCOMMENTPATTERN:test(text)
 end
 
 ---------------------------------------------------------------------------
@@ -1007,7 +1011,7 @@ local function collectItems(tokens)
         for triviaIndex = 1, tok.triviaCount do
             local kind, text = lexer.triviaFields(tok, triviaIndex)
             if kind == "whitespace" then
-                local _, n = text:gsub("\n", "")
+                local n = text:count("\n")
                 pending = pending + n
             elseif kind == "comment" then
                 local prev = items[#items]
@@ -1025,8 +1029,8 @@ local function collectItems(tokens)
                     push({kind = "comment", text = text})
                 end
             else -- hashbang, BOM (hashbang trivia carries its own newline)
-                local _, n = text:gsub("\n", "")
-                push({kind = "raw", text = (text:gsub("\n+$", ""))})
+                local n = text:count("\n")
+                push({kind = "raw", text = (COLLECTITEMSPATTERN:replace(text, ""))})
                 pending = pending + n
             end
         end
@@ -1057,7 +1061,7 @@ end
 -- one there, and honouring it would make the next pass lay the line out differently.
 -- A block comment alone on its line, like a line comment, keeps its line.
 local function inlineBlockComment(item, following): boolean
-    if item.kind ~= "comment" or not item.text:match("^%-%-%[=*%[") then
+    if item.kind ~= "comment" or not ISPLAINCOMMENTPATTERN:test(item.text) then
         return false
     end
     return item.nl == 0 or following ~= nil and following.nl == 0
@@ -1665,12 +1669,12 @@ local function render(lines)
                 rest[#rest + 1] = line.items[j]
             end
             if #rest > 0 then
-                push(((indentStr .. renderItems(rest)):gsub("%s+$", "")))
+                push(((indentStr .. renderItems(rest)):trimend()))
             end
         else
             local body = renderItems(line.items)
             if body ~= "" then
-                push(((indentStr .. body):gsub("%s+$", "")))
+                push(((indentStr .. body):trimend()))
             end
         end
         -- blank line after a documented declaration, unless the scope closes right

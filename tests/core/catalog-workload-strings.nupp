@@ -1,5 +1,8 @@
 module nupp.core.catalogworkloadstrings
 
+local regex = require("regex")
+local ITEMPATTERN = regex.compile([[item[0-9]+5:]])
+
 -- The `strings` workload of bench/vm/workloads.bench.nupp, whose checksum
 -- at scale 1 is 5281858. The scale is read from BENCH_SCALE at run time, as the
 -- original reads it, so no compiler can fold it away.
@@ -12,7 +15,7 @@ local function strings(): number
     end
     local joined = table.concat(parts, ",")
     local found = 0
-    for _ in joined:gmatch("item%d+5:") do
+    for eachmatch in ITEMPATTERN:each(joined) do
         found = found + 1
     end
 

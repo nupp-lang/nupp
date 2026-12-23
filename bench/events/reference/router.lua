@@ -15,6 +15,9 @@ local events = require("tecs.events")
 local FFIEvents = require("tecs.internal.ffi.FFIEvents")
 local pool = require("tecs.utils.pool")
 
+local regex = require("regex")
+local COUNTPATTERN = regex.compile([[[0-9]+$]])
+
 local ADDRESSES = 10000
 
 -- Event definitions, as a Teal program wrote them: a record with an `init`
@@ -113,7 +116,7 @@ function router.make(name)
             read = read,
         }
     elseif name == "observers-1" or name == "observers-4" or name == "observers-32" then
-        local count = tonumber(name:match("%d+$"))
+        local count = tonumber(COUNTPATTERN:find(name)?.text)
         for _ = 1, count do
             messages:observe(1, Tick, tick)
         end

@@ -3,7 +3,10 @@ local span = require("bytes.span")
 local gpu = require("io.gpu")
 local generated = require("fastmath")
 
-local here = assert(debug.getinfo(1, "S").source:match("^@(.*[/\\])"))
+local regex = require("regex")
+local HEREPATTERN = regex.compile([[(?s)^@(.*[/\\])]])
+
+local here = assert(HEREPATTERN:find(debug.getinfo(1, "S").source)?.:get(1))
 local now = dofile(here .. "clock.lua")
 local count = tonumber(os.getenv("FAST_MATH_COUNT") or 1048576)
 local input = ffi.new("float[?]", count)

@@ -5,7 +5,7 @@ local check = require("helpers.fragment")
 local program = require("program")
 local envMod = require("nupp.compiler.project.env")
 local windows = package.config:sub(1, 1) == "\\"
-local darwin = (require("nupp.compiler.targetlayout").hostKey() or ""):find("apple-darwin", 1, true) ~= nil
+local darwin = (require("nupp.compiler.targetlayout").hostKey() or ""):has("apple-darwin")
 local HERE = require("helpers.paths").tests
 
 -- One environment for the whole suite.
@@ -302,7 +302,7 @@ end
 function M.countedPointersRejectContractsTheyCannotLowerSafely()
     local function one(declaration)
         local got = diagsOf(declaration)
-        assert(got:find("NUPP2630", 1, true), got .. "\n" .. declaration)
+        assert(got:has("NUPP2630"), got .. "\n" .. declaration)
     end
 
     one("cdef function bad(borrows values: int32 countedBy(count), count: uint64)")

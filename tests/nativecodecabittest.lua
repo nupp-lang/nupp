@@ -3,8 +3,11 @@ local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local metadata = require("nupp.compiler.vm.metadata")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
 local M = {}
-local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
+local ROOT = fs.absolute(assert(ROOTPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)) .. "/..")
 
 function M.checkedDeclarationsMatchTheMeasuredDarwinCLayouts()
     local specifications = {

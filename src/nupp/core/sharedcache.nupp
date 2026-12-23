@@ -3,6 +3,12 @@ module nupp.core.sharedcache
 const {sha256} = require("nupp.compiler.hash")
 local process = require("nupp.compiler.process")
 
+local regex = require("regex")
+local DRAWNPATTERN = regex.compile([[(?s).]])
+local PREFIXPATTERN = regex.compile([=[[^A-Za-z0-9]]=])
+local LINEPATTERN = regex.compile([[[^\n\r]+]])
+local HEXPATTERN = regex.compile([[^([A-Fa-f0-9]+)$]])
+
 -- The machine-wide build store every checkout and worktree shares
 -- (`scripts/shared-cache`): NUPP_CACHE_HOME, by default ~/.cache/nupp, with a
 -- directory per kind of entry. An entry is named by the content it was
@@ -16,7 +22,7 @@ const UNIQUE_BYTES = 8
 const DEFAULT_HOME = "/.cache/nupp"
 
 local function quote(value: string): string
-    return "'" .. value:gsub("'", "'\\''") .. "'"
+    return "'" .. value:replace("'", "'\\''") .. "'"
 end
 
 export function home(): string
@@ -69,10 +75,13 @@ local function unique(): string
     if prefix == nil then
         local random: any = (os as any).randombytes
         local ok, bytes = pcall(random, UNIQUE_BYTES)
-        local drawn = ok and type(bytes) == "string" and (bytes as string):gsub(".", function(c: string): string
+        local drawn = ok
+            and type(bytes) == "string"
+            and DRAWNPATTERN:replace(bytes as string, function(cmatch: regex.Match): string
+            local c = cmatch.text
             return ("%02x"):format(c:byte())
         end) or ""
-        prefix = #drawn == UNIQUE_BYTES * 2 and drawn or tostring(os.time()) .. tostring({}):gsub("%W", "")
+        prefix = #drawn == UNIQUE_BYTES * 2 and drawn or tostring(os.time()) .. PREFIXPATTERN:replace(tostring({}), "")
     end
     written = written + 1
 
@@ -151,7 +160,8 @@ local function git(root: string, arguments: {string}): ({string}?, string?)
         return nil, ("exit %s: %s"):format(tostring(code), tostring(text):sub(1, 600))
     end
     local found: {string} = {}
-    for line in (text as string):gmatch("[^\r\n]+") do
+    for linematch in LINEPATTERN:each(text as string) do
+        local line = linematch.text
         found[#found + 1] = line
     end
 
@@ -230,5 +240,5 @@ export function treeDigest(root: string, paths: {string}): string?
     local line = pipe:read("*l")
     pipe:close()
 
-    return line and line:match("^(%x+)$") or nil
+    return line and HEXPATTERN:find(line)?.:get(1) or nil
 end

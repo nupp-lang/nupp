@@ -19,6 +19,12 @@ local filesMod = require("nupp.tools.doc.files")
 local frontmatterMod = require("nupp.tools.doc.frontmatter")
 local urlsMod = require("nupp.tools.doc.urls")
 
+local regex = require("regex")
+local LABELPATTERN = regex.compile([=[[\-_]]=])
+local HEADINGPATTERN = regex.compile([=[^#[[:space:]]+([^\n]+)]=])
+local HEADINGPATTERN2 = regex.compile([=[\n#[[:space:]]+([^\n]+)]=])
+local DIGITSPATTERN = regex.compile([[^([0-9]+)-]])
+
 local join, readFile, listMarkdown = filesMod.join, filesMod.readFile, filesMod.listMarkdown
 local normalize = filesMod.normalize
 local cleanRoute = urlsMod.cleanRoute
@@ -72,7 +78,7 @@ local function header(title: string, fields: {[string]: string}): string
     table.sort(keys)
     local meta: {string} = {}
     for _, key in ipairs(keys) do
-        local label = (key:gsub("[-_]", " "))
+        local label = (LABELPATTERN:replace(key, " "))
         meta[#meta + 1] = "**" .. label:sub(1, 1):upper() .. label:sub(2) .. ":** " .. (fields[key] or "")
     end
     if #meta == 0 then
@@ -90,7 +96,7 @@ local function titleOf(fields: {[string]: string}, body: string, stem: string): 
     if named and named ~= "" then
         return named
     end
-    local heading = body:match("^#%s+([^\n]+)") or body:match("\n#%s+([^\n]+)")
+    local heading = HEADINGPATTERN:find(body)?.:get(1) or HEADINGPATTERN2:find(body)?.:get(1)
 
     return heading or stem
 end
@@ -99,7 +105,7 @@ end
 -- document's identity rather than its position: numbers are assigned once and never
 -- reused, so the zero padding that sorts the directory is not what a reader is shown.
 local function numberOf(stem: string): string?
-    local digits = stem:match("^(%d+)%-")
+    local digits = DIGITSPATTERN:find(stem)?.:get(1)
     if not digits then
         return nil
     end
@@ -117,7 +123,7 @@ local function expandOne(base: string, settings: Settings, file: string): Page?,
         return nil, err
     end
     local relative = normalize(file):sub(#base + 2)
-    local stem = (relative:gsub("%.md$", ""))
+    local stem = (relative:cutsuffix(".md"))
     local route = cleanRoute(settings.path .. "/" .. stem)
     if not route then
         return nil, "a document does not name a route: " .. relative
@@ -125,7 +131,7 @@ local function expandOne(base: string, settings: Settings, file: string): Page?,
     local fields, body = frontmatterMod.parse(source)
     local name = titleOf(fields, body, stem)
     local number = numberOf(stem)
-    local prefix = settings.title and (settings.title:gsub("s$", "")) or nil
+    local prefix = settings.title and (settings.title:cutsuffix("s")) or nil
     local title = name
     if number and prefix then
         title = prefix .. " " .. number .. ": " .. name

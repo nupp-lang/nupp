@@ -20,6 +20,11 @@
 local fs = require("nupp.compiler.fs")
 local nuppcommand = require("helpers.nuppcommand")
 
+local regex = require("regex")
+local CODEPATTERN = regex.compile([=[([0-9]+)[[:space:]]*$]=])
+local INDEXPATTERN = regex.compile([=[[^[:space:]]]=])
+local SPACEPATTERN = regex.compile([=[[[:space:]]]=])
+
 local M = {}
 
 local function host()
@@ -27,7 +32,7 @@ local function host()
 end
 
 local function quote(text)
-    return "'" .. tostring(text):gsub("'", "'\\''") .. "'"
+    return "'" .. tostring(text):replace("'", "'\\''") .. "'"
 end
 
 local EXIT = {}
@@ -199,7 +204,7 @@ local function inProcess(argv, options)
     end
     if loadedBefore then
         for name in pairs(package.loaded) do
-            if not loadedBefore[name] and not name:match("^nupp%.") then
+            if not loadedBefore[name] and not name:startswith("nupp.") then
                 package.loaded[name] = nil
             end
         end
@@ -255,7 +260,7 @@ local function asProcess(argv, options)
     local command = table.concat(parts, " ")
     local errTarget = options.merge and "&1" or (" " .. quote(base .. ".err"))
     local pipe = assert(io.popen(("%s > %s 2>%s; echo $?"):format(command, quote(base .. ".out"), errTarget)))
-    local code = tonumber(pipe:read("*a"):match("(%d+)%s*$"))
+    local code = tonumber(CODEPATTERN:find((pipe:read("*a")))?.:get(1))
     pipe:close()
 
     local out = slurp(base .. ".out")
@@ -296,15 +301,15 @@ end
 function M.words(line)
     local argv, index = {}, 1
     while true do
-        index = line:find("%S", index)
+        index = INDEXPATTERN:find(line, index)?.start
         if index == nil then
             return argv
         end
         local word = ""
-        while index <= #line and not line:sub(index, index):match("%s") do
+        while index <= #line and not SPACEPATTERN:test(line:sub(index, index)) do
             local char = line:sub(index, index)
             if char == "'" or char == '"' then
-                local close = assert(line:find(char, index + 1, true), "unclosed quote in: " .. line)
+                local close = assert(line:index(char, index + 1), "unclosed quote in: " .. line)
                 word = word .. line:sub(index + 1, close - 1)
                 index = close + 1
             else

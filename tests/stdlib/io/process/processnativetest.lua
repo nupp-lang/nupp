@@ -7,6 +7,10 @@ local test = require("assert")
 local native = require("nupp.compiler.native")
 local stdlib = require("nupp.compiler.stdlib")
 
+local regex = require("regex")
+local PRESENTPATTERN = regex.compile([[^/[A-Za-z]\|present$]])
+local SHELLANDARGUMENTVECTORSRETURNTHESAMEPUBLICPROCESSPATTERN = regex.compile([[[\n\r]+$]])
+
 local M = {}
 
 local process, buffers
@@ -76,7 +80,7 @@ function M.stderrCanJoinTheActualStdoutDestination()
     local result = assert(child:communicate())
     child:_drop()
 
-    assert(result.output:find("out", 1, true) and result.output:find("err", 1, true), result.output)
+    assert(result.output:has("out") and result.output:has("err"), result.output)
     test.eq(result.erroroutput, "")
     assert(result:succeeded())
 end
@@ -179,7 +183,7 @@ function M.environmentAndWorkingDirectoryKeepTheirTecsMeaning()
     )
     local result = assert(child:communicate())
     if package.config:sub(1, 1) == "\\" then
-        assert(result.output:match("^/%a|present$"), result.output)
+        assert(PRESENTPATTERN:test(result.output), result.output)
     else
         test.eq(result.output, "/|present")
     end
@@ -190,17 +194,17 @@ function M.plainLuaReceivesTheSameArgumentAndTimeoutChecks()
     ready()
 
     local ok, reason = pcall(startProcess, {args = {}})
-    assert(not ok and tostring(reason):find("contain a program", 1, true), tostring(reason))
+    assert(not ok and tostring(reason):has("contain a program"), tostring(reason))
 
     ok, reason = pcall(startProcess, {args = {SHELL, false}})
-    assert(not ok and tostring(reason):find("must be a string", 1, true), tostring(reason))
+    assert(not ok and tostring(reason):has("must be a string"), tostring(reason))
 
     ok, reason = pcall(startProcess, {args = {SHELL}, timeoutms = 1.5})
-    assert(not ok and tostring(reason):find("timeout", 1, true), tostring(reason))
+    assert(not ok and tostring(reason):has("timeout"), tostring(reason))
 
     local child = assert(startProcess({args = shell("cat"), stderr = "null"}))
     ok, reason = pcall(child.stdout.poll, child.stdout, nil, 1.5)
-    assert(not ok and tostring(reason):find("timeout", 1, true), tostring(reason))
+    assert(not ok and tostring(reason):has("timeout"), tostring(reason))
     child.stdin:close()
     local exit = child:wait()
     assert(not exit.killed and not exit.timedout and exit.exitcode == 0)
@@ -221,7 +225,7 @@ function M.thePublicModuleSelectsOnlyItsPrivateProvider()
     assert(
         not stdlib.bootstrap({
             ["native.process"] = true
-        }):find("nuppProcessSpawnBegin", 1, true),
+        }):has("nuppProcessSpawnBegin"),
         "the ABI is the module's, not the bootstrap's"
     )
 end
@@ -245,10 +249,13 @@ function M.shellAndArgumentVectorsReturnTheSamePublicProcess()
         end
         assert(type(child.pid) == "number" and child.pid > 0)
         assert(type(child.communicate) == "function" and type(child.kill) == "function")
-        test.eq(assert(child:read("*a")):gsub("[\r\n]+$", ""), "unified-process")
+        test.eq(
+            SHELLANDARGUMENTVECTORSRETURNTHESAMEPUBLICPROCESSPATTERN:replace(assert(child:read("*a")), ""),
+            "unified-process"
+        )
         assertExit(child, 0)
         local ok, reason = pcall(child.read, child, "*a")
-        assert(not ok and tostring(reason):find("closed file", 1, true), tostring(reason))
+        assert(not ok and tostring(reason):has("closed file"), tostring(reason))
     end
 end
 
@@ -444,10 +451,10 @@ function M.publicModesRejectInvalidCallsBeforeLaunching()
     for _, mode in ipairs({"x", "r+", "rw", "", true, 42}) do
         local ok, reason = pcall(public.popen, shell("exit 0"), mode)
         assert(not ok, "accepted invalid popen mode " .. tostring(mode))
-        assert(tostring(reason):find("argument #2", 1, true), tostring(reason))
+        assert(tostring(reason):has("argument #2"), tostring(reason))
     end
     local ok, reason = pcall(public.popen, shell("exit 0"), {args = shell("exit 0")})
-    assert(not ok and tostring(reason):find("first argument", 1, true), tostring(reason))
+    assert(not ok and tostring(reason):has("first argument"), tostring(reason))
 end
 
 function M.communicateSendsBufferedFileWritesBeforeItsInputExactlyOnce()

@@ -61,7 +61,7 @@ return {
         "Tecs request debug output changed"
     )
     assert(
-        result.malformed == nil and result.failure:find("_handle", 1, true),
+        result.malformed == nil and result.failure:has("_handle"),
         "the proving case silently admitted Tecs's private pointer field"
     )
 end

@@ -8,6 +8,9 @@ module serde.xml.internal.doctype
 local chars = require("serde.xml.internal.chars")
 local text = require("serde.xml.internal.text")
 
+local regex = require("regex")
+local ENTITYPATTERN = regex.compile([[&([^#\&;][^\&;]*);]])
+
 local find = string.find
 local sub = string.sub
 local byte = string.byte
@@ -84,7 +87,8 @@ export record Parser
         local active: {[string]: boolean} = {}
 
         local function visit(textValue: string): nil
-            for entity in textValue:gmatch("&([^#;&][^;&]*);") do
+            for entitymatch in ENTITYPATTERN:each(textValue) do
+                local entity = entitymatch:get(1) as string
                 if text.reference(entity) == nil then
                     local found = self.declared[entity]
                     if found == nil then

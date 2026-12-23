@@ -108,7 +108,7 @@ function M.rejectsInvalidCheckpointsBeforeChangingTheSequence(): nil
         local ok, reason = pcall(function(): nil
             generator:setstate(value)
         end)
-        assert(not ok and tostring(reason):find("nupp: math.Random:setstate", 1, true), tostring(value))
+        assert(not ok and tostring(reason):has("nupp: math.Random:setstate"), tostring(value))
         assert(generator:state() == control:state())
         assert(generator:next() == control:next())
     end

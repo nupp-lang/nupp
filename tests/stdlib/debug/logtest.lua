@@ -58,7 +58,7 @@ local M = {}
 
 function M.severityContainsOnlyEmittedLevels()
     testAssert.eq(codesOf("local level: debug.log.Severity = 4"), "")
-    assert(codesOf("local level: debug.log.Severity = 5"):find("NUPP2001"))
+    assert(codesOf("local level: debug.log.Severity = 5"):has("NUPP2001"))
 end
 
 function M.writerSinkCarriesTheWriterOwnership()
@@ -116,12 +116,9 @@ function M.levelNamesAreCheckedAtTheCallSite()
     testAssert.eq(codesOf("debug.log.setmodulelevel('game.physics', 'debug')"), "", "a module level is checked")
     testAssert.eq(codesOf("debug.log.setmodulelevel('game.physics', 'inherit')"), "", "an override can be removed")
     testAssert.eq(codesOf("debug.log.enabled('warn')"), "", "enabled takes the same names")
+    assert(codesOf("debug.log.setlevel('verbose')"):has("NUPP2006"), "an unknown level is not one of the level names")
     assert(
-        codesOf("debug.log.setlevel('verbose')"):find("NUPP2006") ~= nil,
-        "an unknown level is not one of the level names"
-    )
-    assert(
-        codesOf("debug.log.setmodulelevel('game.physics', 'verbose')"):find("NUPP2006") ~= nil,
+        codesOf("debug.log.setmodulelevel('game.physics', 'verbose')"):has("NUPP2006"),
         "an unknown module level is refused"
     )
 end
@@ -551,7 +548,7 @@ end
 
 function M.theLoggingViewLandsOnlyInModulesThatLog()
     local without = compile("local m = {}\nreturn m", "amb")
-    testAssert.eq(without:find("log", 1, true), nil, "a module that never logs requires no logging module")
+    testAssert.eq(without:index("log"), nil, "a module that never logs requires no logging module")
 end
 
 -- Every call written through the `log` path runs from a generated module rather

@@ -3,19 +3,60 @@ module nupp.compiler.s0.reader
 local ir = require("nupp.compiler.s0.ir")
 local literal = require("nupp.compiler.s0.literal")
 local floatparts = require("nupp.compiler.floatparts")
+
+local regex = require("regex")
+local IDPATTERN = regex.compile([[^v([0-9]+)$]])
+local ITEMPATTERN = regex.compile([[[^,]+]])
+local PARAMETERSPATTERN = regex.compile([=[(?s)^\((.*?)\)[[:space:]]*(.*)$]=])
+local RESULTTEXTPATTERN = regex.compile([=[(?s)^(.*?)[[:space:]]+([A-Za-z_]+)$]=])
+local MANTISSAPATTERN = regex.compile([[^[+\-]?0[Xx]([^Pp]+)]])
+local FLOATBITSPATTERN = regex.compile([=[[A-Fa-f1-9]]=])
+local TEXTPATTERN = regex.compile([=[^notrap[[:space:]]+]=])
+local VALUEPATTERN = regex.compile([[(?s)^(v[0-9]+)(.*)$]])
+local LABELPATTERN = regex.compile([=[^(block[0-9]+)[(:]]=])
+local SIGPATTERN = regex.compile([=[(?s)^(sig[0-9]+)[[:space:]]*=[[:space:]]*(.*)$]=])
+local REFERENCEPATTERN = regex.compile(
+    [=[^(fn[0-9]+)[[:space:]]*=[[:space:]]*%([^[:space:]]+)[[:space:]]+(sig[0-9]+)$]=]
+)
+local SLOTPATTERN = regex.compile(
+    [=[^(ss[0-9]+)[[:space:]]*=[[:space:]]*explicit_slot[[:space:]]+([0-9]+),[[:space:]]*align[[:space:]]*=[[:space:]]*([0-9]+)$]=]
+)
+local LABELPATTERN2 = regex.compile([=[(?s)^(block[0-9]+)\((.*?)\)[[:space:]]*:$]=])
+local LABELPATTERN3 = regex.compile([=[^(block[0-9]+)[[:space:]]*:$]=])
+local PARAMETERPATTERN = regex.compile([=[(v[0-9]+)[[:space:]]*:[[:space:]]*([A-Za-z0-9]+)]=])
+local RESULTTEXTPATTERN2 = regex.compile([=[(?s)^(v[0-9]+[^=]*?)[[:space:]]*=[[:space:]]*(.*)$]=])
+local SPELLEDPATTERN = regex.compile([=[(?s)^([^[:space:]]+)[[:space:]]*(.*)$]=])
+local OPERATIONPATTERN = regex.compile([[^([A-Za-z0-9_]+)\.([A-Za-z0-9]+)$]])
+local LOADPATTERN = regex.compile([[^[su]load[0-9]+$]])
+local ISTOREPATTERN = regex.compile([[^istore[0-9]+$]])
+local CONDITIONPATTERN = regex.compile([=[(?s)^([A-Za-z0-9]+)[[:space:]]+(.*)$]=])
+local ARGSPATTERN = regex.compile([[^(v[0-9]+),]])
+local EDGEPATTERN = regex.compile([[block[0-9]+\([^)]*\)]])
+local REFPATTERN = regex.compile([[(?s)^(fn[0-9]+)\((.*?)\)$]])
+local REFPATTERN2 = regex.compile([=[(?s)^(sig[0-9]+),[[:space:]]*(v[0-9]+)\((.*?)\)$]=])
+local DIGITPATTERN = regex.compile([[[0-9]+$]])
+local VALUEPATTERN2 = regex.compile([=[(?s)^(v[0-9]+),[[:space:]]*(.*)$]=])
+local SLOTNAMEPATTERN = regex.compile([[(?s)^(ss[0-9]+)(.*)$]])
+local USERPATTERN = regex.compile([[^user[0-9]+$]])
+local TARGETPATTERN = regex.compile([[(?s)^(block[0-9]+)\((.*?)\)$]])
+local LINEPATTERN = regex.compile([[([^\n]*)\n]])
+local LINEPATTERN2 = regex.compile([[(?s);.*$]])
+local FUNCTIONPATTERN = regex.compile([=[^function[[:space:]]]=])
+local TEXTPATTERN2 = regex.compile([=[^aligned[[:space:]]+]=])
 local reader = {}
 
 local function trim(text: string): string
-    return text:match("^%s*(.-)%s*$") or ""
+    return text:trim() or ""
 end
 
 local function id(text: string): integer
-    return (assert(tonumber(text:match("^v(%d+)$")), "S0 reader: value expected: " .. text) as integer) + 1
+    return (assert(tonumber(IDPATTERN:find(text)?.:get(1)), "S0 reader: value expected: " .. text) as integer) + 1
 end
 
 local function arguments(text: string): {integer}
     local out: {integer} = {}
-    for item in text:gmatch("[^,]+") do
+    for itemmatch in ITEMPATTERN:each(text) do
+        local item = itemmatch.text
         out[#out + 1] = id(trim(item))
     end
 
@@ -24,7 +65,8 @@ end
 
 local function kinds(text: string): {integer}
     local out: {integer} = {}
-    for item in text:gmatch("[^,]+") do
+    for itemmatch2 in ITEMPATTERN:each(text) do
+        local item = itemmatch2.text
         out[#out + 1] = ir.kind(trim(item))
     end
 
@@ -32,16 +74,19 @@ local function kinds(text: string): {integer}
 end
 
 local function signature(text: string): ir.Signature
-    local parameters, rest = text:match("^%((.-)%)%s*(.*)$")
+    local parametersmatch = PARAMETERSPATTERN:find(text)
+    local parameters, rest = parametersmatch?.:get(1), parametersmatch?.:get(2)
     assert(parameters ~= nil and rest ~= nil, "S0 reader: signature expected")
     local results: {integer} = {}
     if rest:sub(1, 2) == "->" then
         rest = trim(rest:sub(3))
         if rest:sub(1, 1) == "(" then
-            local resultText, tail = rest:match("^%((.-)%)%s*(.*)$")
+            local resultTextmatch = PARAMETERSPATTERN:find(rest)
+            local resultText, tail = resultTextmatch?.:get(1), resultTextmatch?.:get(2)
             results, rest = kinds(assert(resultText)), assert(tail)
         else
-            local resultText, tail = rest:match("^(.-)%s+([%a_]+)$")
+            local resultTextmatch2 = RESULTTEXTPATTERN:find(rest)
+            local resultText, tail = resultTextmatch2?.:get(1), resultTextmatch2?.:get(2)
             results, rest = kinds(resultText or rest), tail or ""
         end
     end
@@ -73,9 +118,9 @@ local function floatBits(text: string, kind: integer): integer
     end
     assert(value ~= nil, "S0 reader: invalid floating constant")
     if value == 0 then
-        local mantissa = text:match("^[+-]?0[xX]([^pP]+)")
+        local mantissa = MANTISSAPATTERN:find(text)?.:get(1)
         assert(
-            not mantissa or not mantissa:find("[1-9a-fA-F]"),
+            not mantissa or not FLOATBITSPATTERN:test(mantissa),
             "S0 reader: nonzero hexadecimal constant underflow unsupported"
         )
     end
@@ -123,8 +168,9 @@ local function floatBits(text: string, kind: integer): integer
 end
 
 local function memoryAddress(text: string): (integer, integer)
-    text = text:gsub("^notrap%s+", ""):gsub("^aligned%s+", "")
-    local value, offset = text:match("^(v%d+)(.*)$")
+    text = TEXTPATTERN2:replace(TEXTPATTERN:replace(text, ""), "")
+    local valuematch = VALUEPATTERN:find(text)
+    local value, offset = valuematch?.:get(1), valuematch?.:get(2)
     assert(value ~= nil, "S0 reader: address expected")
     offset = trim(offset or "")
 
@@ -134,13 +180,13 @@ end
 local function body(header: string, lines: {string}): ir.Function
     local name, signatureText = header:match("^function%s+([^%(]+)(%b().-)%s*{$")
     assert(name ~= nil and signatureText ~= nil, "S0 reader: function header")
-    local f = ir.new(name:gsub("^%%", ""), signature(signatureText))
+    local f = ir.new(name:cutprefix("%"), signature(signatureText))
     local blocks: {[string]: integer} = {}
     local sigs: {[string]: integer} = {}
     local imports: {[string]: integer} = {}
     local slots: {[string]: integer} = {}
     for _, line in ipairs(lines) do
-        local label = line:match("^(block%d+)[%(:]")
+        local label = LABELPATTERN:find(line)?.:get(1)
         if label then
             assert(blocks[label] == nil, "S0 reader: duplicate block")
             blocks[label] = #f.blockStart + 1
@@ -149,11 +195,15 @@ local function body(header: string, lines: {string}): ir.Function
     end
     local current: integer = 0
     for _, line in ipairs(lines) do
-        local sig, described = line:match("^(sig%d+)%s*=%s*(.*)$")
-        local reference, imported, sigRef = line:match("^(fn%d+)%s*=%s*%%([^%s]+)%s+(sig%d+)$")
-        local slot, bytes, align = line:match("^(ss%d+)%s*=%s*explicit_slot%s+(%d+),%s*align%s*=%s*(%d+)$")
-        local label, parameters = line:match("^(block%d+)%((.-)%)%s*:$")
-        label = label or line:match("^(block%d+)%s*:$")
+        local sigmatch = SIGPATTERN:find(line)
+        local sig, described = sigmatch?.:get(1), sigmatch?.:get(2)
+        local referencematch = REFERENCEPATTERN:find(line)
+        local reference, imported, sigRef = referencematch?.:get(1), referencematch?.:get(2), referencematch?.:get(3)
+        local slotmatch = SLOTPATTERN:find(line)
+        local slot, bytes, align = slotmatch?.:get(1), slotmatch?.:get(2), slotmatch?.:get(3)
+        local labelmatch = LABELPATTERN2:find(line)
+        local label, parameters = labelmatch?.:get(1), labelmatch?.:get(2)
+        label = label or LABELPATTERN3:find(line)?.:get(1)
         if sig then
             assert(current == 0 and sigs[sig] == nil, "S0 reader: signature placement")
             f.signatures[#f.signatures + 1] = signature(described)
@@ -174,7 +224,8 @@ local function body(header: string, lines: {string}): ir.Function
             end
             current = assert(blocks[label])
             f.blockStart[current], f.firstParam[current], f.nparams[current] = #f.op + 1, #f.params + 1, 0
-            for parameter, kind in (parameters or ""):gmatch("(v%d+)%s*:%s*(%w+)") do
+            for parametermatch in PARAMETERPATTERN:each(parameters or "") do
+                local parameter, kind = parametermatch:get(1) as string, parametermatch:get(2) as string
                 local value = id(parameter)
                 ir.value(f, value, ir.kind(kind), -current)
                 f.params[#f.params + 1] = value
@@ -182,14 +233,17 @@ local function body(header: string, lines: {string}): ir.Function
             end
         else
             assert(current ~= 0, "S0 reader: instruction outside block: " .. line)
-            local resultText, expression = line:match("^(v%d+[^=]-)%s*=%s*(.*)$")
+            local resultTextmatch3 = RESULTTEXTPATTERN2:find(line)
+            local resultText, expression = resultTextmatch3?.:get(1), resultTextmatch3?.:get(2)
             expression = expression or line
             local results = resultText and arguments(resultText) or {}
             assert(#results <= 2, "S0 reader: more than two instruction results")
             local result = results[1] or 0
-            local spelled, rest = expression:match("^([^%s]+)%s*(.*)$")
+            local spelledmatch = SPELLEDPATTERN:find(expression)
+            local spelled, rest = spelledmatch?.:get(1), spelledmatch?.:get(2)
             assert(spelled ~= nil and rest ~= nil)
-            local operation, typeText = spelled:match("^([%w_]+)%.(%w+)$")
+            local operationmatch = OPERATIONPATTERN:find(spelled)
+            local operation, typeText = operationmatch?.:get(1), operationmatch?.:get(2)
             operation = operation or spelled
             local vector = operation == "vload"
                 or operation == "vsplat"
@@ -208,9 +262,9 @@ local function body(header: string, lines: {string}): ir.Function
             local aux: integer = 0
             local edges: {string} = {}
             local dispatch = operation
-            if operation:match("^[su]load%d+$") then
+            if LOADPATTERN:test(operation) then
                 dispatch = "load"
-            elseif operation:match("^istore%d+$") then
+            elseif ISTOREPATTERN:test(operation) then
                 dispatch = "store"
             end
             local _ = switch dispatch do
@@ -224,22 +278,25 @@ local function body(header: string, lines: {string}): ir.Function
                     yield nil
                 end
                 case "icmp", "fcmp" -> do
-                    local condition, tail = rest:match("^(%w+)%s+(.*)$")
+                    local conditionmatch = CONDITIONPATTERN:find(rest)
+                    local condition, tail = conditionmatch?.:get(1), conditionmatch?.:get(2)
                     aux, args, kind = ir.condition(assert(condition)), arguments(assert(tail)), ir.I8
                     yield nil
                 end
                 case "jump", "brif" -> do
                     if operation == "brif" then
-                        args = {id(assert(rest:match("^(v%d+),")))}
+                        args = {id(assert(ARGSPATTERN:find(rest)?.:get(1)))}
                     end
-                    for edge in rest:gmatch("block%d+%([^%)]*%)") do
+                    for edgematch in EDGEPATTERN:each(rest) do
+                        local edge = edgematch.text
                         edges[#edges + 1] = edge
                     end
                     assert(#edges == (operation == "jump" and 1 or 2), "S0 reader: branch edges")
                     yield nil
                 end
                 case "call", "return_call" -> do
-                    local ref, given = rest:match("^(fn%d+)%((.-)%)$")
+                    local refmatch = REFPATTERN:find(rest)
+                    local ref, given = refmatch?.:get(1), refmatch?.:get(2)
                     aux, args = assert(imports[assert(ref)], "S0 reader: unknown import"), arguments(assert(given))
                     local called = f.signatures[f.importSignatures[aux]]
                     kind = called.results[1] or 0
@@ -247,7 +304,8 @@ local function body(header: string, lines: {string}): ir.Function
                     yield nil
                 end
                 case "call_indirect", "return_call_indirect" -> do
-                    local ref, pointer, given = rest:match("^(sig%d+),%s*(v%d+)%((.-)%)$")
+                    local refmatch2 = REFPATTERN2:find(rest)
+                    local ref, pointer, given = refmatch2?.:get(1), refmatch2?.:get(2), refmatch2?.:get(3)
                     aux, args = assert(
                         sigs[assert(ref)],
                         "S0 reader: unknown indirect signature"
@@ -263,23 +321,25 @@ local function body(header: string, lines: {string}): ir.Function
                     local address, offset = memoryAddress(rest)
                     args, immediate = {address}, offset
                     aux = (
-                        tonumber(operation:match("%d+$"))
+                        tonumber(DIGITPATTERN:find(operation)?.text)
                         or (kind == ir.I8 and 8 or (kind == ir.I32 or kind == ir.F32) and 32 or 64)
                     ) as integer
                     operation = operation:sub(1, 1) == "s" and "sload" or "load"
                     yield nil
                 end
                 case "store" -> do
-                    rest = rest:gsub("^notrap%s+", ""):gsub("^aligned%s+", "")
-                    local value, address = rest:match("^(v%d+),%s*(.*)$")
+                    rest = TEXTPATTERN2:replace(TEXTPATTERN:replace(rest, ""), "")
+                    local valuematch2 = VALUEPATTERN2:find(rest)
+                    local value, address = valuematch2?.:get(1), valuematch2?.:get(2)
                     local base, offset = memoryAddress(assert(address))
                     args, immediate = {id(assert(value)), base}, offset
-                    aux = (tonumber(operation:match("%d+$")) or 0) as integer
+                    aux = (tonumber(DIGITPATTERN:find(operation)?.text) or 0) as integer
                     operation = "store"
                     yield nil
                 end
                 case "stack_addr" -> do
-                    local slotName, offset = rest:match("^(ss%d+)(.*)$")
+                    local slotNamematch = SLOTNAMEPATTERN:find(rest)
+                    local slotName, offset = slotNamematch?.:get(1), slotNamematch?.:get(2)
                     aux = assert(slots[assert(slotName)], "S0 reader: unknown stack slot")
                     immediate = trim(offset or "") == "" and 0 or reader.integer(trim(offset or ""))
                     yield nil
@@ -288,7 +348,7 @@ local function body(header: string, lines: {string}): ir.Function
                     -- `vload.i64x2 v1+16`, or `vload.i64x2 v1, v2` for a
                     -- byte offset in a register.
                     aux = ir.shape((assert(typeText, "S0 reader: vector shape expected")))
-                    if rest:find(",", 1, true) then
+                    if rest:has(",") then
                         args = arguments(rest)
                     else
                         local address, offset = memoryAddress(rest)
@@ -302,14 +362,15 @@ local function body(header: string, lines: {string}): ir.Function
                     yield nil
                 end
                 case "vbin", "vreduce" -> do
-                    local operator, tail = rest:match("^(%w+)%s+(.*)$")
+                    local operatormatch = CONDITIONPATTERN:find(rest)
+                    local operator, tail = operatormatch?.:get(1), operatormatch?.:get(2)
                     aux = ir.shape((assert(typeText, "S0 reader: vector shape expected")))
                     immediate, args = ir.vectorOperator(assert(operator)), arguments(assert(tail))
                     yield nil
                 end
                 case "trap" -> do
-                    assert(rest:match("^user%d+$"), "S0 reader: unknown trap code")
-                    immediate = assert(tonumber(rest:match("%d+$"))) as integer
+                    assert(USERPATTERN:test(rest), "S0 reader: unknown trap code")
+                    immediate = assert(tonumber(DIGITPATTERN:find(rest)?.text)) as integer
                     yield nil
                 end
                 else -> do
@@ -329,7 +390,8 @@ local function body(header: string, lines: {string}): ir.Function
                 assert(kind2 == 0, "S0 reader: missing second call result")
             end
             for _, edge in ipairs(edges) do
-                local target, given = edge:match("^(block%d+)%((.-)%)$")
+                local targetmatch = TARGETPATTERN:find(edge)
+                local target, given = targetmatch?.:get(1), targetmatch?.:get(2)
                 ir.edge(f, at, assert(blocks[assert(target)], "S0 reader: unknown block"), arguments(assert(given)))
             end
         end
@@ -357,10 +419,11 @@ function reader.read(text: string): {ir.Function}
     local out: {ir.Function} = {}
     local header: string? = nil
     local lines: {string} = {}
-    for line in (text .. "\n"):gmatch("([^\n]*)\n") do
-        line = trim((line:gsub(";.*$", "")))
+    for linematch in LINEPATTERN:each(text .. "\n") do
+        local line = linematch:get(1) as string
+        line = trim((LINEPATTERN2:replace(line, "")))
         if line ~= "" then
-            if line:match("^function%s") then
+            if FUNCTIONPATTERN:test(line) then
                 assert(header == nil, "S0 reader: nested function")
                 header, lines = line, {}
             elseif line == "}" then

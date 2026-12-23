@@ -54,7 +54,7 @@ function M.aFailedAtomicRewriteLeavesTheSourceWhole()
 
     local out, ok = run(dir, "fmt --write locked/messy.nupp")
     assert(not ok, "a staging failure fails the command")
-    assert(out:find("nupp:", 1, true), "the write failure is reported: " .. out)
+    assert(out:has("nupp:"), "the write failure is reported: " .. out)
     assert(
         readFile(dir .. "/locked/messy.nupp") == UNFORMATTED,
         "the original source is neither truncated nor partially rewritten"
@@ -174,7 +174,7 @@ function M.checkAndWriteTogetherAreRefused()
     local dir = tempProject({["nupp.lua"] = 'return { include = { "src" } }\n', ["src/messy.nupp"] = UNFORMATTED,})
     local out, ok = run(dir, "fmt --check -w")
     assert(not ok, "the combination is refused")
-    assert(out:find("opposite", 1, true), "and says why: " .. out)
+    assert(out:has("opposite"), "and says why: " .. out)
     assert(readFile(dir .. "/src/messy.nupp") == UNFORMATTED, "with nothing written on the way out")
     os.execute("rm -rf '" .. dir .. "'")
 end

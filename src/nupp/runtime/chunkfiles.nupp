@@ -11,6 +11,10 @@ and then the chunk's bytes.
 ]]
 module nupp.runtime.chunkfiles
 
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([=[[^A-Za-z0-9\-.]]=])
+local HEADERPATTERN = regex.compile([[^[^\n]*]])
+
 -- The directory kept chunks are in.
 export const VARIABLE = "NUPP_CORE_CHUNKS"
 const MAGIC = "nupp-core-chunk"
@@ -39,14 +43,14 @@ export function execLineSkipped(text: string): string
     if text:sub(1, 1) ~= "#" then
         return text
     end
-    local at = text:find("\n", 1, true)
+    local at = text:index("\n")
 
     return at and text:sub(at) or ""
 end
 
 --- The name the chunk kept for source path `path` has in the directory.
 export function name(path: string): string
-    return (path:gsub("[^%w%.%-]", "_")) .. SUFFIX
+    return (NAMEPATTERN:replace(path, "_")) .. SUFFIX
 end
 
 --- The name the chunk kept for text `text` itself has in the directory.
@@ -93,7 +97,7 @@ local function keptIn(directory: string?, magic: string, path: string?, text: st
     end
     local held = file:read("a") or ""
     file:close()
-    local header = held:match("^[^\n]*") as string
+    local header = HEADERPATTERN:find(held)?.text as string
     if header ~= magic .. " " .. digest(text) .. " " .. tostring(#text) then
         return nil
     end

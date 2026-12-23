@@ -12,6 +12,15 @@ module nupp.tools.lsp.text
 -- command line can convert positions and URIs without paying for the compiler.
 const {type Token} = require("nupp.compiler.syntax.lexer")
 
+local regex = require("regex")
+local RESTPATTERN = regex.compile([[(?s)^[Ff][Ii][Ll][Ee]:(.*)$]])
+local AUTHORITYPATTERN = regex.compile([[(?s)^//([^/]*)(.*)$]])
+local URITOPATHPATTERN = regex.compile([=[^/[A-Za-z]:[/\\]]=])
+local URITOPATHPATTERN2 = regex.compile([[^/[A-Za-z]:$]])
+local PATHTOURIPATTERN = regex.compile([=[^[A-Za-z]:[/\\]]=])
+local PREFIXPATTERN = regex.compile([[^[A-Za-z]:/]])
+local HOSTPATTERN = regex.compile([[(?s)^//([^/]+)(/.*)$]])
+
 --- A position as the protocol counts it: zero-based lines, and a character
 --- offset in UTF-16 code units rather than the bytes the lexer works in.
 export type Position = {
@@ -44,10 +53,11 @@ export type Hunk = {
 --- Anything that is not a `file:` URI is returned percent-decoded, as the name a
 --- client gave a buffer with no file behind it.
 export function uriToPath(uri: string): string
-    local rest = uri:match("^[Ff][Ii][Ll][Ee]:(.*)$")
+    local rest = RESTPATTERN:find(uri)?.:get(1)
     local path = rest or uri
     if rest then
-        local authority, after = rest:match("^//([^/]*)(.*)$")
+        local authoritymatch = AUTHORITYPATTERN:find(rest)
+        local authority, after = authoritymatch?.:get(1), authoritymatch?.:get(2)
         if authority then
             local host = authority:lower()
             path = (host == "" or host == "localhost") and after or "//" .. authority .. after
@@ -56,7 +66,7 @@ export function uriToPath(uri: string): string
     path = path:gsub("%%(%x%x)", function(hex)
         return string.char(tonumber(hex, 16) or 0)
     end)
-    if path:match("^/[A-Za-z]:[/\\]") or path:match("^/[A-Za-z]:$") then
+    if URITOPATHPATTERN:test(path) or URITOPATHPATTERN2:test(path) then
         path = path:sub(2)
     end
 
@@ -72,11 +82,12 @@ end
 --- `file:src/main.nupp`, which `uriToPath` reads back unchanged: behind `//` its
 --- first segment would read as a host.
 export function pathToUri(path: string): string
-    if path:match("^[A-Za-z]:[/\\]") or path:match("^\\\\") then
-        path = path:gsub("\\", "/")
+    if PATHTOURIPATTERN:test(path) or path:startswith("\\\\") then
+        path = path:replace("\\", "/")
     end
-    local prefix = path:match("^[A-Za-z]:/") and "/" or ""
-    local host, rest = path:match("^//([^/]+)(/.*)$")
+    local prefix = PREFIXPATTERN:test(path) and "/" or ""
+    local hostmatch = HOSTPATTERN:find(path)
+    local host, rest = hostmatch?.:get(1), hostmatch?.:get(2)
     if host then
         prefix, path = "//" .. host, rest
     end

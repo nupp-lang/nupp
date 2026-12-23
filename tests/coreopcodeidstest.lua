@@ -9,6 +9,10 @@ local bytecode = require("nupp.compiler.vm.corebytecode")
 local guestlayout = require("nupp.core.guestlayout")
 local closure = require("nupp.compiler.cemit.closure")
 
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([[export const ([A-Z_]+): uint64 = ([0-9]+)ULL]])
+local NAMEPATTERN2 = regex.compile([[if op == ([A-Z_]+) then]])
+
 local M = {}
 
 -- Each opcode's shipped id, under the constant admission names it by.
@@ -95,11 +99,13 @@ function M.admissionNamesTheShippedIds()
     local text = file:read("*a")
     file:close()
     local constants = {}
-    for name, value in text:gmatch("export const ([%u_]+): uint64 = (%d+)ULL") do
+    for namematch in NAMEPATTERN:each(text) do
+        local name, value = namematch:get(1), namematch:get(2)
         constants[name] = tonumber(value)
     end
     local shaped = {}
-    for name in text:gmatch("if op == ([%u_]+) then") do
+    for namematch2 in NAMEPATTERN2:each(text) do
+        local name = namematch2:get(1)
         shaped[#shaped + 1] = name
     end
     test.eq(#shaped, #SHIPPED)

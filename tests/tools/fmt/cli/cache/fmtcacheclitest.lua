@@ -89,7 +89,7 @@ function M.leavesModulePathsToTheChecker()
     assert(readFile(dir .. "/src/app.nupp") == source, readFile(dir .. "/src/app.nupp"))
     local checked, valid = run(dir, "check src/app.nupp")
     assert(valid, checked)
-    assert(checked:find("NUPP2520 inline-module-path", 1, true), checked)
+    assert(checked:has("NUPP2520 inline-module-path"), checked)
     os.execute("rm -rf '" .. dir .. "'")
 end
 

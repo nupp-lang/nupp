@@ -4,6 +4,9 @@ local ir = require("nupp.compiler.s0.ir")
 local reader = require("nupp.compiler.s0.reader")
 local abi = require("nupp.compiler.s0.x64abi")
 
+local regex = require("regex")
+local LABELNAMEPATTERN = regex.compile([[^[A-Za-z0-9_]+$]])
+
 -- Scalar words have fixed stack slots, including simultaneous block
 -- arguments. Only the entry, calls and returns depend on the x64 ABI.
 const PAGE_BYTES = 4096
@@ -124,7 +127,7 @@ local function width(kind: integer): integer
 end
 
 local function labelName(label: string): string
-    assert(label:match("^[%w_]+$"), "Win64 startup: invalid assembler label")
+    assert(LABELNAMEPATTERN:test(label), "Win64 startup: invalid assembler label")
     return label
 end
 

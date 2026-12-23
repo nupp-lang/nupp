@@ -50,7 +50,7 @@ function M.suitesExpandParametersAndRequireOneSelectedPair()
     local unsafe = os.execute(inWorkspace(working, ("%q run %q > %q 2> %q"):format(NUPP, program, stdout, stderr)))
     assert(unsafe ~= 0, "a direct multi-benchmark run fails")
     assert(
-        read(stderr):find("defines more than one benchmark", 1, true) ~= nil,
+        read(stderr):has("defines more than one benchmark"),
         "the failure explains how to select an isolated benchmark"
     )
 

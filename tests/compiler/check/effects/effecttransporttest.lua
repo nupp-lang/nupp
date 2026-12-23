@@ -14,6 +14,9 @@ local relations = require("nupp.compiler.types.relations")
 
 local HERE = require("helpers.paths").tests
 
+local regex = require("regex")
+local REVERSEDPATTERN = regex.compile([[(?s)        coroutine.yield\(\)\n        return tostring\(value\)]])
+
 -- One environment for the whole suite.
 --
 -- Every case checks against an environment built exactly this way, and
@@ -217,7 +220,7 @@ function M.aMayYieldFunctionDoesNotSatisfyANoYieldSlot()
     local any = T.func({}, {T.nil_})
     local ok, why = relations.isA(any, safe)
     testAssert.eq(ok, false, "a may-yield function cannot fill a slot that forbids it")
-    assert(tostring(why):find("suspend", 1, true) ~= nil, "the refusal says why: " .. tostring(why))
+    assert(tostring(why):has("suspend"), "the refusal says why: " .. tostring(why))
 end
 
 function M.theQualifierReachesBothIdentityMechanisms()
@@ -345,11 +348,13 @@ function M.overloadedNominalMethodsKeepTheRightGuarantee()
     testAssert.eq(found[T.string].noYield, true, "the string overload keeps the quiet body's guarantee")
     testAssert.eq(found[T.integer].noYield, nil, "the integer overload keeps the yielding body's effect")
 
-    local reversed = source:gsub(
-        "        return text\n    end\n    function decode%(self, value",
-        "        coroutine.yield()\n        return text\n    end\n    function decode(self, value"
+    local reversed = REVERSEDPATTERN:replace(
+        source:replace(
+            "        return text\n    end\n    function decode(self, value",
+            "        coroutine.yield()\n        return text\n    end\n    function decode(self, value"
+        ),
+        "        return tostring(value)"
     )
-        :gsub("        coroutine.yield%(%)\n        return tostring%(value%)", "        return tostring(value)")
     local _, _, reversedExports = moduleTypeOf(reversed)
     assert(
         exports.nominalEffectFingerprint ~= reversedExports.nominalEffectFingerprint,
@@ -541,7 +546,7 @@ function M.aBodyThatStartsYieldingInvalidatesDependents()
         inc.checkFile(mainPath)
         local cold = inc.q.stats.checkModule
         -- Same signature, same everything the eye sees. The boundary changed anyway.
-        inc.changeDocument(depPath, (QUIET:gsub("local n = 1", "coroutine.yield()")))
+        inc.changeDocument(depPath, (QUIET:replace("local n = 1", "coroutine.yield()")))
         inc.checkFile(mainPath)
         testAssert.eq(inc.q.stats.checkModule, cold + 2, "dep AND main recheck: the export stopped being non-yielding")
     end)
@@ -551,7 +556,7 @@ function M.aBodyEditThatKeepsTheEffectDoesNot()
     withProject(QUIET, function(inc, depPath, mainPath)
         inc.checkFile(mainPath)
         local cold = inc.q.stats.checkModule
-        inc.changeDocument(depPath, (QUIET:gsub("local n = 1", "local n = 2")))
+        inc.changeDocument(depPath, (QUIET:replace("local n = 1", "local n = 2")))
         inc.checkFile(mainPath)
         testAssert.eq(
             inc.q.stats.checkModule,
@@ -594,7 +599,7 @@ function M.aNominalMethodThatStartsYieldingInvalidatesDependents()
             ) .. " " .. tostring(before.diags[1] and before.diags[1].msg)
         )
         local cold = inc.q.stats.checkModule
-        inc.changeDocument(depPath, (QUIET_METHOD:gsub("local n = 1", "coroutine.yield()")))
+        inc.changeDocument(depPath, (QUIET_METHOD:replace("local n = 1", "coroutine.yield()")))
         local after = inc.checkFile(mainPath)
         testAssert.eq(
             inc.q.stats.checkModule,

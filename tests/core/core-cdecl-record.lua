@@ -264,7 +264,12 @@ end
 
 local native = require("nupp.compiler.nativecdecl")
 local json = require("nupp.serde.internal.json.values")
-local ROOT = debug.getinfo(1, "S").source:match("^@(/.*)/tests/core/[^/]*$")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([[(?s)^@(/.*)/tests/core/[^/]*$]])
+local BODYPATTERN = regex.compile([=[cdef[[:space:]]*\(?[[:space:]]*"([^\n"]*)"]=])
+local KINDPATTERN = regex.compile([=[ffi\.([A-Za-z]+)\([[:space:]]*"([^\n"]+)"]=])
+local ROOT = ROOTPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)
 assert(ROOT, "run this script by its absolute path")
 
 local requests = {}
@@ -301,14 +306,16 @@ local blocks, types = {}, {}
 for path in listing:lines() do
     local text = read(ROOT .. "/" .. path) or ""
     for _, body in text:gmatch("cdef%s*%(?%s*%[(=*)%[(.-)%]%1%]") do
-        if not body:find("..", 1, true) and not body:find("$", 1, true) then
+        if not body:has("..") and not body:has("$") then
             blocks[#blocks + 1] = body
         end
     end
-    for body in text:gmatch("cdef%s*%(?%s*\"([^\"\n]*)\"") do
+    for bodymatch in BODYPATTERN:each(text) do
+        local body = bodymatch:get(1)
         blocks[#blocks + 1] = body
     end
-    for kind, spec in text:gmatch("ffi%.(%a+)%(%s*\"([^\"\n]+)\"") do
+    for kindmatch in KINDPATTERN:each(text) do
+        local kind, spec = kindmatch:get(1), kindmatch:get(2)
         if kind == "new"
             or kind == "cast"
             or kind == "typeof"

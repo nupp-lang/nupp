@@ -10,6 +10,10 @@ local corelink = require("nupp.compiler.vm.corelink")
 local writer = require("nupp.compiler.vm.coreartifact")
 local localrecord = require("nupp.compiler.vm.localrecord")
 local recordfactory = require("helpers.recordfactory")
+
+local regex = require("regex")
+local EDITEDPATTERN = regex.compile([[(?s)^module pieces.alpha\n]])
+local ALPHAPATTERN = regex.compile([[(?s)self.value = value]])
 local M = {}
 
 local ALPHA = [[
@@ -265,7 +269,7 @@ end
 local function refuses(action, message)
     local ok, problem = pcall(action)
     test.eq(ok, false)
-    assert(tostring(problem):find(message, 1, true), tostring(problem))
+    assert(tostring(problem):has(message), tostring(problem))
 end
 
 local function deepCopy(value, seen)
@@ -327,7 +331,7 @@ function M.keptPiecesRevalidateTheirContractsOnLoad()
         local piece = deepCopy(beta)
         change(piece)
         local problem = piececontracts.check(piece)
-        assert(problem and problem:find(message, 1, true), tostring(problem) .. " for " .. message)
+        assert(problem and problem:has(message), tostring(problem) .. " for " .. message)
     end
 
     refused("unknown piece format", function(piece)
@@ -451,7 +455,7 @@ function M.keptPiecesRevalidateWhereTheirCallsResume()
         local fn = piece.functions[caller]
         case[2](fn.calls[1], fn)
         local problem = piececontracts.check(piece)
-        assert(problem and problem:find(case[1], 1, true), tostring(problem) .. " for " .. case[1])
+        assert(problem and problem:has(case[1]), tostring(problem) .. " for " .. case[1])
     end
 end
 
@@ -487,7 +491,7 @@ function M.projectPiecesTravelAcrossRootsAndFollowTheCurrentProgram()
     local cold, count = build("/first", sources())
     test.eq(cold, 0)
     test.eq(build("/different/location", sources()), count)
-    local changed = sources(ALPHA:gsub("value %* 2", "value * 5"))
+    local changed = sources(ALPHA:replace("value * 2", "value * 5"))
     local reused = build("/third", changed)
     assert(reused > 0 and reused < count, "the edited producer is rebuilt and unchanged pieces are reused")
     table.insert(changed, 1, {name = "pieces.other", text = "module pieces.other\nexport const n = 7"})
@@ -558,17 +562,13 @@ end
 end
 
 function M.unannotatedImportedMethodsRetainTheirOpenResultSummary()
-    local alpha = ALPHA:gsub(
+    local alpha = ALPHA:replace(
         "    function bump",
-        [[
-    function touch(self, by: integer, optional: integer?)
-        self.value = self.value + by
-    end
-    function bump]],
+        "    function touch(self, by: integer, optional: integer?)\n        self.value = self.value + by\n    end\n    function bump",
         1
     )
     local fixtures = sources(alpha)
-    fixtures[2].text = BETA:gsub("counter:bump%(1%)", "counter:touch(1)\n    counter:bump(0)")
+    fixtures[2].text = BETA:replace("counter:bump(1)", "counter:touch(1)\n    counter:bump(0)")
     local profile = route.profile()
     local expected = executable.fromChecked(program.compile(checkedProgram(fixtures), profile), 8)
     local linked = corelink.link(corepiece.compile(checkedProgram(fixtures)), "pieces.main")
@@ -576,8 +576,10 @@ function M.unannotatedImportedMethodsRetainTheirOpenResultSummary()
 end
 
 function M.importedConstructorAcceptsAnAliasAndAnOmittedArgument()
-    local alpha = ALPHA:gsub("constructor%(self, value: integer%)", "constructor(self, value: integer?)")
-        :gsub("self.value = value", "self.value = value or 2")
+    local alpha = ALPHAPATTERN:replace(
+        ALPHA:replace("constructor(self, value: integer)", "constructor(self, value: integer?)"),
+        "self.value = value or 2"
+    )
     local main = [[
 module pieces.main
 local {Counter} = require("pieces.alpha")
@@ -678,10 +680,7 @@ end
 
 function M.unchangedPiecesRelinkAfterAnEarlyModuleGainsAFunction()
     local before = pieces()
-    local edited = ALPHA:gsub(
-        "^module pieces.alpha\n",
-        "module pieces.alpha\nexport function zero(): integer return 0 end\n"
-    )
+    local edited = EDITEDPATTERN:replace(ALPHA, "module pieces.alpha\nexport function zero(): integer return 0 end\n")
     local after = pieces(edited)
     -- The new function precedes every function of the later modules, so each
     -- of their owners moves; their pieces do not change.
@@ -693,10 +692,10 @@ end
 
 function M.linkingHoldsSymbolsToTheirTargets()
     local before = pieces()
-    local renamed = alone(ALPHA:gsub("bump", "raise"))
+    local renamed = alone(ALPHA:replace("bump", "raise"))
     local retyped = alone(
-        ALPHA:gsub(
-            "function bump%(self, by: integer%): integer",
+        ALPHA:replace(
+            "function bump(self, by: integer): integer",
             "function bump(self, by: integer, more: integer): integer"
         )
     )
@@ -811,10 +810,7 @@ function M.keptPiecesLinkAsTheyWereBuilt()
         before[index] = kept(piece)
     end
     same(corelink.link(before, "pieces.main"), whole())
-    local edited = ALPHA:gsub(
-        "^module pieces.alpha\n",
-        "module pieces.alpha\nexport function zero(): integer return 0 end\n"
-    )
+    local edited = EDITEDPATTERN:replace(ALPHA, "module pieces.alpha\nexport function zero(): integer return 0 end\n")
     local after = pieces(edited)
     same(corelink.link(copyPieces(before, after[1]), "pieces.main"), whole(edited))
 end
@@ -1184,7 +1180,7 @@ function M.keptCatalogChecksEditsAndRefusesChangedInputs()
             local found = difference(entry.initializers, names, "initializer prerequisites")
             assert(found == nil, found)
         end
-        local changed = ALPHA:gsub("value %* 2", "value + value")
+        local changed = ALPHA:replace("value * 2", "value + value")
         texts[paths["pieces.alpha"]] = changed
         local cold = checkedProgram(sources(changed))
         local expected = executable.fromChecked(program.compile(cold, route.profile()), 8)

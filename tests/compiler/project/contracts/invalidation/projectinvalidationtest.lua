@@ -12,6 +12,9 @@ local remove = fixture.remove
 local hostSystem = require("helpers.projectfixture").hostSystem
 local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
 
+local regex = require("regex")
+local RETURNTYPESPATTERN = regex.compile([[(?s)return types.optional\(T\)]])
+
 local M = {}
 
 function M.exportedComptimeTypeFunctionsInvalidateAndPersistSafely()
@@ -76,7 +79,7 @@ return {include = {"src"}, build = {outDir = "out", entries = {"main"}}}
 
     -- The sealed helper closure is part of the exported interface. Changing its
     -- behavior rechecks the unchanged consumer and changes the generated answer.
-    write(dir .. "/src/gen.nupp", optional:gsub("return types.optional%(T%)", "return T"))
+    write(dir .. "/src/gen.nupp", RETURNTYPESPATTERN:replace(optional, "return T"))
     local diagnostics = {}
     assert(
         project.check(dir, {

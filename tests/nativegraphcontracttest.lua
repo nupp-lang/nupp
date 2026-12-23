@@ -30,7 +30,7 @@ local function rejects(call, message)
     local ok, problem = pcall(call)
     assert(not ok, "accepted malformed native graph")
     if message then
-        assert(tostring(problem):find(message, 1, true), tostring(problem))
+        assert(tostring(problem):has(message), tostring(problem))
     end
 end
 

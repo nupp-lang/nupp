@@ -5,7 +5,7 @@ local M = {}
 local function refuses(action, message)
     local ok, problem = pcall(action)
     assert(not ok, "accepted an invalid closure graph")
-    assert(tostring(problem):find(message, 1, true), tostring(problem))
+    assert(tostring(problem):has(message), tostring(problem))
 end
 
 local function returned(block, value)

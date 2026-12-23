@@ -52,7 +52,7 @@ local function shell(command: string): nil
 end
 
 local function quote(text: string): string
-    return "'" .. text:gsub("'", "'\\''") .. "'"
+    return "'" .. text:replace("'", "'\\''") .. "'"
 end
 
 --- Runs one check in `project` and returns its wall time in milliseconds.

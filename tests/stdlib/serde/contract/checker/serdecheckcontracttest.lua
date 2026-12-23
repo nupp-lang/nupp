@@ -1,5 +1,9 @@
 local call = require("helpers.serdecontract").call
 local json = require("testjson")
+
+local regex = require("regex")
+local EXPECTEDPATTERN = regex.compile([[(?s)owning-witness.nupp$]])
+local RETAINEDDATAANDCOPYABLEBINDINGSREJECTOWNERSPATTERN = regex.compile([[([^/\\]+)$]])
 local M = {}
 
 function M.reflectionGraphsCannotBeReplacedThroughCheckedViews()
@@ -29,9 +33,9 @@ function M.retainedDataAndCopyableBindingsRejectOwners()
     -- unconsumed afterwards also says is not this contract's business.
     local refused = {}
     for _, diagnostic in ipairs(checked.diagnostics) do
-        local expected = diagnostic.file:match("owning%-witness.nupp$") and "NUPP2001" or "NUPP2116"
+        local expected = EXPECTEDPATTERN:test(diagnostic.file) and "NUPP2001" or "NUPP2116"
         if diagnostic.code == expected then
-            refused[diagnostic.file:match("([^/\\]+)$")] = true
+            refused[RETAINEDDATAANDCOPYABLEBINDINGSREJECTOWNERSPATTERN:find(diagnostic.file)?.:get(1)] = true
         end
     end
     for _, name in ipairs({
@@ -56,7 +60,7 @@ function M.bindingsAreInvariant()
     assert(checked.ok == false, output)
     local seen = {}
     for _, diagnostic in ipairs(checked.diagnostics) do
-        local name = diagnostic.file:match("([^/\\]+)$")
+        local name = RETAINEDDATAANDCOPYABLEBINDINGSREJECTOWNERSPATTERN:find(diagnostic.file)?.:get(1)
         assert(expected[name] == diagnostic.code and diagnostic.severity == "error", output)
         assert(not seen[name], output)
         seen[name] = true

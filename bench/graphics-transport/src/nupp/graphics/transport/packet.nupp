@@ -3,6 +3,9 @@ module nupp.graphics.transport.packet
 
 local json = require("nupp.codec.json.provider")
 
+local regex = require("regex")
+local VALIDNAMEPATTERN = regex.compile([[^[A-Za-z0-9\-_][A-Za-z0-9\-._]*$]])
+
 const MAGIC = "NUPPGPU\0"
 const VERSION = 1
 const METADATA = 1
@@ -65,7 +68,7 @@ local function record(kind: integer, payload: string): string
 end
 
 local function validName(name: string): boolean
-    return name:match("^[%w_%-][%w_%.%-]*$") ~= nil
+    return VALIDNAMEPATTERN:test(name)
 end
 
 local function recordError(index: integer, message: string): never

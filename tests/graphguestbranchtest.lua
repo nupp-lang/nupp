@@ -3,7 +3,10 @@ local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local fs = require("nupp.compiler.fs")
-local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
+local ROOT = fs.absolute(assert(ROOTPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)) .. "/..")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
@@ -130,7 +133,7 @@ end
 local function refuses(action, expected)
     local ok, problem = pcall(action)
     test.eq(ok, false)
-    assert(tostring(problem):find(expected, 1, true), tostring(problem))
+    assert(tostring(problem):has(expected), tostring(problem))
 end
 
 function M.literalBooleanConditionsKeepOnlyTheArmTheyTake()
@@ -487,7 +490,7 @@ local function choose(]]
     if seen = value then print(seen) end
 ]]
                     .. (
-                        parameter:match("^takes") and "    own.drop(value)\n" or ""
+                        parameter:startswith("takes") and "    own.drop(value)\n" or ""
                     ) .. [[
 end
 return choose
@@ -1186,7 +1189,7 @@ export const result = guarded(false)
         )
         local unsupported = program.inventory(catalog, unaware)
         assert(#unsupported.owners > 0)
-        assert(unsupported.owners[1].problem:find("profile does not support scalar capability bindings", 1, true))
+        assert(unsupported.owners[1].problem:has("profile does not support scalar capability bindings"))
         local g = ownerGraph(complete, "guarded")
         local evaluated = false
         for _, item in ipairs(terms(g, "invoke")) do

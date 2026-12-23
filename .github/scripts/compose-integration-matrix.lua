@@ -16,6 +16,11 @@
 -- platform to `$GITHUB_OUTPUT`, and the same to standard output so a run's log
 -- says what it decided.
 
+local regex = require("regex")
+local GROUPPATTERN = regex.compile([[[^,]+]])
+local CASESPATTERN = regex.compile([[(?s)^--case-shards=(.+)$]])
+local NAMEPATTERN = regex.compile([[[A-Za-z0-9_]+]])
+
 local composer = {}
 
 -- What a platform's lanes leave to the legs that run a group by name.
@@ -44,7 +49,7 @@ local SHARED_CASES = "serdedocumentcontracttest,serdebindingcontracttest,serdepr
 -- once. The external conformance corpus stays in its own group.
 local XML_SUITES = "xmlcodecdecodetest xmlcodecencodetest xmldifferentialtest xmlencodingtest xmlfeedstest"
     .. " xmlnamespacestest xmlreadertest xmlstreamingtest xmltreetest xmlwritertest"
-local SHARED_EXCLUSIONS = SHARED_CASES .. "," .. XML_SUITES:gsub(" ", ",")
+local SHARED_EXCLUSIONS = SHARED_CASES .. "," .. XML_SUITES:replace(" ", ",")
 
 local function xmlLeg()
     return {kind = "lane", title = "xml", select = XML_SUITES, jobs = 1}
@@ -353,7 +358,7 @@ function composer.compose(platform, full, core, subset)
             entries[#entries + 1] = {
                 name = platform.name .. " / " .. title,
                 -- Names this leg in cache keys and artifacts.
-                id = ("%s-%s-%d"):format(platform.key, (leg.title:gsub(" ", "-")), shard),
+                id = ("%s-%s-%d"):format(platform.key, (leg.title:replace(" ", "-")), shard),
                 timeout = leg.timeout or platform.timeout,
                 kind = leg.kind,
                 select = leg.select or "",
@@ -374,7 +379,7 @@ end
 -- a name, or a `*` glob over names.
 local function inGroup(entries, name)
     for _, entry in ipairs(entries or {}) do
-        local pattern = "^" .. entry:gsub("%*", ".*") .. "$"
+        local pattern = "^" .. entry:replace("*", ".*") .. "$"
         if name:match(pattern) then
             return true
         end
@@ -399,7 +404,8 @@ composer.SLICE_LEGS = 16
 --- the longest suite does in a full run.
 function composer.changedSuites(platform, suites, groups)
     for _, name in ipairs(suites) do
-        for group in (GROUPED .. ",windows-preflight"):gmatch("[^,]+") do
+        for groupmatch in GROUPPATTERN:each(GROUPED .. ",windows-preflight") do
+            local group = groupmatch.text
             if inGroup(groups[group], name) then
                 return nil
             end
@@ -411,14 +417,16 @@ function composer.changedSuites(platform, suites, groups)
     end
     local legs, dealt = {}, {}
     for _, entry in ipairs(composer.compose(platform, false, false)) do
-        local cases = entry.select:match("^%-%-case%-shards=(.+)$")
+        local cases = CASESPATTERN:find(entry.select)?.:get(1)
         local deals = false
-        for name in (cases or ""):gmatch("[^,]+") do
+        for namematch in GROUPPATTERN:each(cases or "") do
+            local name = namematch.text
             deals = deals or reached[name] == true
         end
         if entry.kind == "gates" or deals then
             legs[#legs + 1] = entry
-            for name in (cases or ""):gmatch("[^,]+") do
+            for namematch2 in GROUPPATTERN:each(cases or "") do
+                local name = namematch2.text
                 dealt[name] = true
             end
         end
@@ -471,9 +479,7 @@ function composer.encode(entries)
     return "[" .. table.concat(encoded, ",") .. "]"
 end
 
-local invokedDirectly = arg ~= nil
-    and type(arg[0]) == "string"
-    and arg[0]:match("compose%-integration%-matrix%.lua$") ~= nil
+local invokedDirectly = arg ~= nil and type(arg[0]) == "string" and arg[0]:endswith("compose-integration-matrix.lua")
 if invokedDirectly then
     local selected = {}
     for _, platform in ipairs(composer.platforms) do
@@ -488,7 +494,8 @@ if invokedDirectly then
     }
 
     local suites = {}
-    for name in (os.getenv("SELECTED_SUITES") or ""):gmatch("[%w_]+") do
+    for namematch3 in NAMEPATTERN:each(os.getenv("SELECTED_SUITES") or "") do
+        local name = namematch3.text
         suites[#suites + 1] = name
     end
     local groups = #suites > 0 and dofile("tests/groups.lua") or {}

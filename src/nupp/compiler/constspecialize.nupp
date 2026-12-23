@@ -13,6 +13,9 @@ local cst = require("nupp.compiler.syntax.cst")
 local hash = require("nupp.compiler.hash")
 local types = require("nupp.compiler.types")
 
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([=[[^A-Za-z0-9_]]=])
+
 export const maxBodiesPerModule = 8
 
 local function walk(node: any, visit: function(any): nil): nil
@@ -298,7 +301,7 @@ export function collectCalls(result: any, filename: string, candidates: {[any]: 
             specialization = {
                 key = key,
                 canonical = canonical,
-                name = "__nuppConst_" .. owner.name:gsub("[^%w_]", "_") .. "_" .. key:sub(1, 16),
+                name = "__nuppConst_" .. NAMEPATTERN:replace(owner.name, "_") .. "_" .. key:sub(1, 16),
                 signature = signature,
                 tuple = tuple,
                 substitutions = substitutions,

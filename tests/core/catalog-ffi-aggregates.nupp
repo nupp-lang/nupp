@@ -239,17 +239,17 @@ do
     local ok, message = pcall(function(): any
         return hostcalls.collector(2)
     end)
-    check(not ok and string.find(tostring(message), "word count", 1, true) ~= nil)
+    check(not ok and tostring(message):has("word count"))
     local wrong = Collected(base, 0, 1, 4)
     ok, message = pcall(function(): any
         return walkl3(hostcalls.collector(3), wrong, 1)
     end)
-    check(not ok and wrong.count == 0 and string.find(tostring(message), "record shape", 1, true) ~= nil)
+    check(not ok and wrong.count == 0 and tostring(message):has("record shape"))
     local threaded = Collected(base, 0, 1, 3)
     ok, message = pcall(function(): any
         return walkthread(hostcalls.collector(3), threaded)
     end)
-    check(not ok and threaded.count == 0 and string.find(tostring(message), "wrong thread", 1, true) ~= nil)
+    check(not ok and threaded.count == 0 and tostring(message):has("wrong thread"))
     -- Refusal did not poison the registration for a later walk.
     check(walkl3(hostcalls.collector(3), threaded, 1) == 1 and threaded.count == 1)
     free(base)

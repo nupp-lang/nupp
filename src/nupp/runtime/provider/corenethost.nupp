@@ -7,6 +7,9 @@ const span = require("bytes.span")
 const byteio = require("nupp.io.internal.bytes")
 const storage = require("nupp.runtime.provider.heapstorage")
 
+local regex = require("regex")
+local PORTPATTERN = regex.compile([[(?s)^([0-9]+)\n(.+)$]])
+
 const LISTEN = 1
 const CONNECT = 2
 const ACCEPT = 3
@@ -179,7 +182,8 @@ export function address(stream: integer, peer: boolean): (string?, integer?)
     if type(result) ~= "string" then
         return nil, nil
     end
-    local port, host = string.match(result as string, "^(%d+)\n(.+)$")
+    local portmatch = PORTPATTERN:find(result as string)
+    local port, host = portmatch?.:get(1), portmatch?.:get(2)
 
     return host, port and math.tointeger(tonumber(port)) or nil
 end
@@ -295,7 +299,7 @@ export function tlsWrap(
     protocols: string,
     verify: boolean
 ): (integer?, string?)
-    if hostname:find("\n", 1, true) ~= nil or hostname:find("\0", 1, true) ~= nil then
+    if hostname:has("\n") or hostname:has("\0") then
         close(stream)
 
         return nil, "invalid TLS hostname"

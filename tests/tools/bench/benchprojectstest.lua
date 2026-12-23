@@ -19,6 +19,10 @@
 local fs = require("nupp.compiler.fs")
 local ROOT = require("helpers.paths").root
 
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([["([^"]+)"]])
+local VALUEPATTERN = regex.compile([=[pkgConfig[[:space:]]*=[[:space:]]*"([^"]*)"]=])
+
 local M = {}
 
 local function exists(path)
@@ -45,12 +49,14 @@ end
 local function nativePackagesResolve(manifest)
     local packages = {}
     for value in manifest:gmatch("pkgConfig%s*=%s*(%b{})") do
-        for name in value:gmatch('"([^"]+)"') do
+        for namematch in NAMEPATTERN:each(value) do
+            local name = namematch:get(1)
             packages[#packages + 1] = name
         end
     end
-    for value in manifest:gmatch('pkgConfig%s*=%s*"([^"]*)"') do
-        for name in value:gmatch("%S+") do
+    for valuematch in VALUEPATTERN:each(manifest) do
+        local value = valuematch:get(1)
+        for _, name in ipairs(value:fields()) do
             packages[#packages + 1] = name
         end
     end

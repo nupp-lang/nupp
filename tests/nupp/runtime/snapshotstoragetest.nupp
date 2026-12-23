@@ -38,7 +38,7 @@ function M.stringBackedStorageStaysReadOnlyAfterRestore(): nil
     local ok, problem = pcall(function(): nil
         value.view[0] = 90
     end)
-    assert(not ok and tostring(problem):find("writable storage", 1, true) ~= nil)
+    assert(not ok and tostring(problem):has("writable storage"))
 end
 
 return M

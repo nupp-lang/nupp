@@ -10,6 +10,10 @@
 -- the verdict, which take plain case records; pecappeddifferentialtest runs
 -- the real cases.
 
+local regex = require("regex")
+local NONSPACEPATTERN = regex.compile([=[[^[:space:]]]=])
+local RUNPATTERN = regex.compile([[^([A-Za-z]+):]])
+
 local M = {}
 
 -- The source folders each kind of case exercises.
@@ -100,12 +104,12 @@ function M.run(cases, options)
     for _, id in ipairs(ids) do
         local reason = skips[id]
         report.skips[#report.skips + 1] = id .. ": " .. tostring(reason)
-        if type(reason) ~= "string" or not reason:match("%S") then
+        if type(reason) ~= "string" or not NONSPACEPATTERN:test(reason) then
             report.failures[#report.failures + 1] = id .. ": a skip needs a written reason"
         end
         -- A skip of a kind this run did not build, such as graph-stage
         -- cases off arm64, is checked where they run.
-        if not known[id] and kinds[id:match("^(%a+):") or ""] then
+        if not known[id] and kinds[RUNPATTERN:find(id)?.:get(1) or ""] then
             report.failures[#report.failures + 1] = id .. ": the skip names no case"
         end
     end

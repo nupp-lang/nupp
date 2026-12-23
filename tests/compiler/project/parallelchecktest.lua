@@ -11,11 +11,15 @@ local store = require("nupp.compiler.project.store")
 local time = require("coroutine")
 
 local HERE = require("helpers.paths").absoluteTests
-local ROOT = assert(HERE:match("^(.*)/[^/]+$"), "tests directory has no parent")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([[(?s)^(.*)/[^/]+$]])
+local NAMEPATTERN = regex.compile([[[A-Za-z0-9.]+]])
+local ROOT = assert(ROOTPATTERN:find(HERE)?.:get(1), "tests directory has no parent")
 local NUPP = ROOT .. "/bin/nupp"
 
 local function write(path, text)
-    local directory = path:match("^(.*)/[^/]+$")
+    local directory = ROOTPATTERN:find(path)?.:get(1)
     if directory then
         assert(process.run(process.mkdirCommand(directory)) == 0)
     end
@@ -207,7 +211,7 @@ print(stable(saved))
         )
         local code, output = process.capture({NUPP, "run", reader, directory}, {cwd = directory})
         assert(code == 0, "cannot read selected compiler check state: " .. output)
-        return (output:gsub("\n$", ""))
+        return (output:cutsuffix("\n"))
     end
     local contentCache = fingerprint.sharedCacheDir(directory .. "/build/cache")
     local moduleHash = cache.moduleCompilerFingerprint(contentCache, fingerprint.contentDigest(true))
@@ -1176,11 +1180,11 @@ function M.workerAndInterfaceFailuresFallBackWithoutPublishingPartialState()
         testAssert.eq(state, serialState, failure .. " fallback records")
         if failure == "hang" then
             local reason = report.timing.parallel.reason
-            assert(reason:find("kind=scan", 1, true), "timeout identifies request kind")
-            assert(reason:find("sourceBytes=", 1, true), "timeout identifies source volume")
-            assert(reason:find("encodedBytes=", 1, true), "timeout identifies wire volume")
-            assert(reason:find("elapsedMs=", 1, true), "timeout records elapsed time")
-            assert(reason:find("paths=", 1, true), "timeout identifies assigned paths")
+            assert(reason:has("kind=scan"), "timeout identifies request kind")
+            assert(reason:has("sourceBytes="), "timeout identifies source volume")
+            assert(reason:has("encodedBytes="), "timeout identifies wire volume")
+            assert(reason:has("elapsedMs="), "timeout records elapsed time")
+            assert(reason:has("paths="), "timeout identifies assigned paths")
         end
         if failure == "crash" then
             assert(report.timing.parallel.retries >= 1, "a crashed worker was restarted before falling back")
@@ -1238,7 +1242,8 @@ function M.aLibraryAModuleMayLoadIsReadOnceForEveryModuleThatReachesIt()
         "lib.shared, lib.viabad",
     }) do
         local alone = {}
-        for name in names:gmatch("[%w%.]+") do
+        for namematch in NAMEPATTERN:each(names) do
+            local name = namematch.text
             local found = reached(name, {})
             if found ~= "" then
                 alone[#alone + 1] = found

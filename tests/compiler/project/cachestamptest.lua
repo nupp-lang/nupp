@@ -12,7 +12,11 @@ local stable = require("nupp.compiler.stable")
 local codec = require("helpers.plaincodec")
 
 local HERE = require("helpers.paths").absoluteTests
-local ROOT = assert(HERE:match("^(.*)/[^/]+$"), "tests directory has no parent")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([[(?s)^(.*)/[^/]+$]])
+local NAMEPATTERN = regex.compile([[/src/([A-Za-z0-9_]+)\.nupp$]])
+local ROOT = assert(ROOTPATTERN:find(HERE)?.:get(1), "tests directory has no parent")
 local NUPP = ROOT .. "/bin/nupp"
 local fingerprint = require("nupp.compiler.project.fingerprint")
 
@@ -21,7 +25,7 @@ local function tempProject(files)
     os.remove(dir)
     assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
     for name, text in pairs(files) do
-        local sub = name:match("^(.*)/[^/]+$")
+        local sub = ROOTPATTERN:find(name)?.:get(1)
         if sub then
             assert(os.execute("mkdir -p '" .. dir .. "/" .. sub .. "'") == 0)
         end
@@ -95,7 +99,7 @@ function M.aStoreWhoseBodyWasDamagedAnswersNothing()
         local file = assert(io.open(path, "rb"))
         local text = file:read("*a")
         file:close()
-        local at = assert(text:find(message, 1, true), "the message is stored as written")
+        local at = assert(text:index(message), "the message is stored as written")
         -- Its low bit flipped, without LuaJIT's `bit`, which the core has not.
         local byte = text:byte(at + 7)
         local flipped = string.char(byte % 2 == 0 and byte + 1 or byte - 1)
@@ -307,7 +311,7 @@ function M.theCarriedTreeHoldsEveryCheckedLuaModuleTheStampCovers()
     assert(present["/serde/json/init.nupp"], "the carried tree has no /serde/json/init.nupp")
     local lua = 0
     for _, file in ipairs(require("nupp.compiler.project.carried").files()) do
-        if file:match("%.lua$") then
+        if file:endswith(".lua") then
             lua = lua + 1
             assert(present[file], "the carried tree has no " .. file)
         end
@@ -377,7 +381,7 @@ function M.environmentsInOneProcessShareHeadersByContent()
     parser.parse = original
     assert(ok, tostring(second))
     assert(second.byName.after and not second.byName.before, "the edit reached the next environment")
-    assert(#parsed == 1 and parsed[1]:match("/src/m%.nupp$"), "only the edited file was parsed again")
+    assert(#parsed == 1 and parsed[1]:endswith("/src/m.nupp"), "only the edited file was parsed again")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -416,7 +420,7 @@ function M.environmentsThatKeepNoStoresShareCheckedModules()
         local original = checkMod.check
         local checks = 0
         checkMod.check = function(parsed, path, ...)
-            if tostring(path):match("/src/dep%.nupp$") then
+            if tostring(path):endswith("/src/dep.nupp") then
                 checks = checks + 1
             end
             return original(parsed, path, ...)
@@ -455,7 +459,7 @@ local function counting(names, run)
         counts[name] = 0
     end
     checkMod.check = function(parsed, path, ...)
-        local name = tostring(path):match("/src/([%w_]+)%.nupp$")
+        local name = NAMEPATTERN:find(tostring(path))?.:get(1)
         if name and counts[name] then
             counts[name] = counts[name] + 1
         end
@@ -745,10 +749,7 @@ function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn()
     assert(not narrowed.modules.two, "a record this compiler could not reuse was handed on as one it had written")
 
     passed, output = check()
-    assert(
-        not output:find("did not write", 1, true),
-        "the whole-project check replayed the other compiler's record: " .. output
-    )
+    assert(not output:has("did not write"), "the whole-project check replayed the other compiler's record: " .. output)
     assert(passed, "and so a project that checks clean was reported failing: " .. output)
     os.execute("rm -rf '" .. dir .. "'")
 end

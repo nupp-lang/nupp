@@ -8,6 +8,9 @@ local core = require("serde")
 local documents = require("serde.document")
 local jsonDocument = require("serde.json")
 
+local regex = require("regex")
+local LOADPATTERN = regex.compile([[^[A-Za-z0-9._]+#[A-Za-z0-9_]+$]])
+
 export record Shape
     @readonly id: string
     @readonly kind: string
@@ -101,7 +104,7 @@ export function load(ast: documents.Document): Model
     end
     for index = 1, source:size() do
         local field = source:field(index)
-        assert(field.name:match("^[%w_.]+#[%w_]+$"), "invalid shape identity")
+        assert(LOADPATTERN:test(field.name), "invalid shape identity")
         assert(shapes[field.name] == nil, "duplicate shape identity")
         shapes[
             field.name

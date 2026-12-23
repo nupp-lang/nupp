@@ -1,6 +1,11 @@
 module nupp.compiler.vm.imagebytes
 
 local floatparts = require("nupp.compiler.floatparts")
+
+local regex = require("regex")
+local DIGITSPATTERN = regex.compile([=[^[+\-]]=])
+local WIDETEXTBYTESPATTERN = regex.compile([=[^0[Xx]]=])
+local CHPATTERN = regex.compile([[(?s).]])
 local two32 = 4294967296
 
 export function wordbytes(n: number): string
@@ -42,16 +47,17 @@ end
 --- @raises string when the text is not an integer or needs more than 64 bits.
 export function widetextbytes(text: string): string
     local negative = text:sub(1, 1) == "-"
-    local digits = text:gsub("^[-+]", "")
+    local digits = DIGITSPATTERN:replace(text, "")
     local base = 10
-    if digits:match("^0[xX]") then
+    if WIDETEXTBYTESPATTERN:test(digits) then
         base, digits = 16, digits:sub(3)
     end
     if digits == "" then
         error("wide literal is not an integer: " .. text, 0)
     end
     local limbs: {number} = {0, 0, 0, 0}
-    for ch in digits:gmatch(".") do
+    for chmatch in CHPATTERN:each(digits) do
+        local ch = chmatch.text
         local d = tonumber(ch, base)
         if d == nil then
             error("wide literal is not an integer: " .. text, 0)

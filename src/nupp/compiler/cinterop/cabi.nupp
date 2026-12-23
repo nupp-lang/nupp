@@ -13,6 +13,12 @@ local targetLayout = require("nupp.compiler.targetlayout")
 local reflection = require("nupp.compiler.reflection")
 local hash = require("nupp.compiler.hash")
 
+local regex = require("regex")
+local COMPONENTPATTERN = regex.compile([[[^.]+]])
+local RENDEREDPATTERN = regex.compile([=[[^A-Z0-9]]=])
+local MACRONAMEPATTERN = regex.compile([=[^[A-Z]]=])
+local RENDEREDPATTERN2 = regex.compile([[^_+]])
+
 export const ABI: integer = 1
 
 local SCALARS: {
@@ -77,7 +83,8 @@ end
 -- punctuation convention (`a.b_c` and `a_b.c` cannot collide).
 local function cName(qualifiedName: string): string
     local out = {"nupp"}
-    for component in qualifiedName:gmatch("[^%.]+") do
+    for componentmatch in COMPONENTPATTERN:each(qualifiedName) do
+        local component = componentmatch.text
         local encoded = component:gsub("[^%w]", encodeNameByte)
         out[#out + 1] = tostring(#component)
         out[#out + 1] = encoded
@@ -331,8 +338,8 @@ end
 -- followed by a capital is reserved to the implementation, and a leading digit is no
 -- identifier at all, so a name that would start with either is prefixed.
 local function macroName(name: string): string
-    local rendered = name:upper():gsub("[^A-Z0-9]", "_"):gsub("^_+", "")
-    if not rendered:match("^[A-Z]") then
+    local rendered = RENDEREDPATTERN2:replace(RENDEREDPATTERN:replace(name:upper(), "_"), "")
+    if not MACRONAMEPATTERN:test(rendered) then
         rendered = "NUPP_" .. rendered
     end
 

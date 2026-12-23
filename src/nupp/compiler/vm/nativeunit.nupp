@@ -5,6 +5,9 @@ const assert2 = require("assert")
 local physical = require("nupp.compiler.vm.nativephysical")
 local cst = require("nupp.compiler.syntax.cst")
 local construction = require("nupp.compiler.vm.construction")
+
+local regex = require("regex")
+local CONSTANTSFROMPATTERN = regex.compile([[[Uu]?[Ll][Ll]$]])
 local owners: any = setmetatable({}, {__mode = "k"})
 local options: any = setmetatable({}, {__mode = "k"})
 
@@ -115,7 +118,7 @@ export function constantsFrom(tree: any): any
             if stat.kind == "exportStmt" and stat.stat and stat.stat.kind == "localStmt" then
                 local declared = stat.stat
                 if declared.isConst and #declared.names == 1 and declared.exprs[1].kind == "number" then
-                    constants[declared.names[1].text] = declared.exprs[1].token.text:gsub("[Uu]?[Ll][Ll]$", "")
+                    constants[declared.names[1].text] = CONSTANTSFROMPATTERN:replace(declared.exprs[1].token.text, "")
                 end
             end
         end

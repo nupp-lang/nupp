@@ -19,6 +19,9 @@ local usageError = require("nupp.tools.cli.error").forCommand("init")
 local cliModule = require("io.cli")
 local report = require("nupp.tools.cli.report")
 
+local regex = require("regex")
+local KEYPATTERN = regex.compile([[(?s)^([^=]+)=(.*)$]])
+
 local SCAFFOLD_SCHEMA = {
     type = "object",
     description = "A scaffold: what was written, or would be under --dry-run.",
@@ -105,7 +108,8 @@ end
 local function settings(given: {string}?): {[string]: string}?, string?
     local values: {[string]: string} = {}
     for _, entry in ipairs(given or {}) do
-        local key, value = entry:match("^([^=]+)=(.*)$")
+        local keymatch = KEYPATTERN:find(entry)
+        local key, value = keymatch?.:get(1), keymatch?.:get(2)
         if not key then
             return nil, "--set takes KEY=VALUE, not " .. entry
         end
@@ -132,7 +136,7 @@ local function defaultDirectory(source: any): string
         return fs.basename(source.subdir as string)
     end
 
-    return (fs.basename(source.url as string):gsub("%.git$", ""))
+    return (fs.basename(source.url as string):cutsuffix(".git"))
 end
 
 --- Asks before writing a tree this machine has just fetched.

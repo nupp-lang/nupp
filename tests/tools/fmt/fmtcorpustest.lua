@@ -24,6 +24,10 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local parser = require("nupp.compiler.syntax.parser")
 
 local HERE = require("helpers.paths").tests
+
+local regex = require("regex")
+local CASEPATTERN = regex.compile([[(?s)^(.*)\.nupp$]])
+local LINEPATTERN = regex.compile([[(?s)(.*?)\n]])
 local CORPUS = HERE .. "/tools/fmt/corpus"
 local WRITE = os.getenv("NUPP_FMT_CORPUS_WRITE") == "1"
 
@@ -46,11 +50,11 @@ local function cases()
     local found = {}
     local listing = assert(io.popen("ls '" .. CORPUS .. "'"), "cannot list the corpus")
     for entry in listing:lines() do
-        if not entry:match("%.") then
+        if not entry:has(".") then
             local files = assert(io.popen("ls '" .. CORPUS .. "/" .. entry .. "' 2>/dev/null"))
             for name in files:lines() do
-                local case = name:match("^(.*)%.nupp$")
-                if case and not case:match("%.expected$") then
+                local case = CASEPATTERN:find(name)?.:get(1)
+                if case and not case:endswith(".expected") then
                     found[#found + 1] = {category = entry, case = case}
                 end
             end
@@ -97,10 +101,12 @@ end
 
 local function firstDifference(got, want)
     local gotLines, wantLines = {}, {}
-    for line in (got .. "\n"):gmatch("(.-)\n") do
+    for linematch in LINEPATTERN:each(got .. "\n") do
+        local line = linematch:get(1)
         gotLines[#gotLines + 1] = line
     end
-    for line in (want .. "\n"):gmatch("(.-)\n") do
+    for linematch2 in LINEPATTERN:each(want .. "\n") do
+        local line = linematch2:get(1)
         wantLines[#wantLines + 1] = line
     end
     for index = 1, math.max(#gotLines, #wantLines) do

@@ -19,6 +19,11 @@ importing the first.
 ]]
 module nupp.compiler.bundled
 
+local regex = require("regex")
+local LASTDIRECTORYPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
+local BUILDNUPPPATTERN = regex.compile([[(?s)^(.*)/build/nupp/compiler$]])
+local SRCNUPPPATTERN = regex.compile([[(?s)^(.*)/src/nupp/compiler$]])
+
 local bundled = {}
 
 -- The directory depends only on the source name. A host can replace its
@@ -36,7 +41,7 @@ local function moduleDir(): string
     local source = hostDebug.getinfo(1, "S").source
 
     if source ~= lastSource then
-        lastDirectory = source:match("^@(.*)[/\\]") or "."
+        lastDirectory = LASTDIRECTORYPATTERN:find(source)?.:get(1) or "."
         lastSource = source
     end
 
@@ -98,14 +103,14 @@ end
 --- binary carries its declarations inside itself, and a compiler loaded
 --- straight from `src` is already reading the only copy there is.
 local function checkoutRoot(): string?
-    local dir = moduleDir():gsub("\\", "/")
-    if dir:match("/src/nupp/compiler$") then
+    local dir = moduleDir():replace("\\", "/")
+    if dir:endswith("/src/nupp/compiler") then
         return nil
     end
 
     local hostOs: any = rawget(_G, "os")
 
-    return dir:match("^(.*)/build/nupp/compiler$") or hostOs and hostOs.getenv("NUPP_COMPILER_ROOT") or nil
+    return BUILDNUPPPATTERN:find(dir)?.:get(1) or hostOs and hostOs.getenv("NUPP_COMPILER_ROOT") or nil
 end
 
 --- Where a carried file was copied from. The build writes the declarations under
@@ -196,9 +201,9 @@ local function compilerCheckout(hostOs: any): string?
     if named ~= nil and named ~= "" then
         return named
     end
-    local dir = moduleDir():gsub("\\", "/")
+    local dir = moduleDir():replace("\\", "/")
 
-    return dir:match("^(.*)/src/nupp/compiler$")
+    return SRCNUPPPATTERN:find(dir)?.:get(1)
 end
 
 --- The source checkout containing the running compiler, when it has one. A stamped
@@ -238,7 +243,7 @@ function bundled.source(relative: string): string?
     -- where a carried path names one of those instead (`/types/init.nupp`
     -- beside `nupp.compiler.bundled` is `nupp.compiler.types`).
     local dir = moduleDir()
-    if not dir:gsub("\\", "/"):match("/src/nupp/compiler$") then
+    if not dir:replace("\\", "/"):endswith("/src/nupp/compiler") then
         local carried = readFile(dir .. relative)
         if carried ~= nil then
             noteStale(relative, carried)
@@ -258,7 +263,7 @@ end
 function bundled.sourceDirectory(prefix: string): string?
     local checkout = sourceCheckout()
 
-    return checkout and (sourcePath(checkout, prefix:gsub("/$", "") .. "/"):gsub("/$", "")) or nil
+    return checkout and (sourcePath(checkout, prefix:cutsuffix("/") .. "/"):cutsuffix("/")) or nil
 end
 
 --- The directory the compiled compiler modules were loaded from.

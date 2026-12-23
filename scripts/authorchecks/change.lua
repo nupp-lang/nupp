@@ -8,12 +8,24 @@
 -- Plain Lua 5.1 with no dependencies, so it runs under LuaJIT before any
 -- compiler is built, as the CI classifier does.
 
+local regex = require("regex")
+local UNQUOTEPATTERN = regex.compile([[(?s)^"(.*)"$]])
+local LINEPATTERN = regex.compile([[(?s)(.*?)\r?\n]])
+local APATTERN = regex.compile([[(?s)^diff --git a/(.*?) b/(.*)$]])
+local OPATTERN = regex.compile([[^@@ -([0-9]+)[0-9,]* \+([0-9]+)]])
+local BODYPATTERN = regex.compile([[(?s)^(.*)\n([0-9]+)$]])
+local MERGEBASEPATTERN = regex.compile([[[A-Fa-f0-9]+]])
+local LINEPATTERN2 = regex.compile([[[^\n]+]])
+local OPENPATTERN = regex.compile([=[^([[:space:]]*- )\[[Xx]\]]=])
+local RESTPATTERN = regex.compile([=[(?s)^export[[:space:]]+(.*)$]=])
+local WORDPATTERN = regex.compile([[[A-Za-z_][A-Za-z0-9_]*]])
+
 local M = {}
 
 local function unquote(path)
     -- git quotes a path with unusual bytes; this repository has none, so a
     -- quoted path is kept as git wrote it, less the quotes.
-    return (path:gsub('^"(.*)"$', "%1"))
+    return (UNQUOTEPATTERN:replace(path, "${1}"))
 end
 
 --- The files of a unified diff, in diff order. Each has `path` (its path at
@@ -29,27 +41,30 @@ function M.parse(text)
     -- `+++` name paths. After it, they are a removed `--` or added `++` line.
     local header = false
     local oldLine, newLine = 0, 0
-    for line in (text .. "\n"):gmatch("(.-)\r?\n") do
-        local a, b = line:match("^diff %-%-git a/(.-) b/(.*)$")
+    for linematch in LINEPATTERN:each(text .. "\n") do
+        local line = linematch:get(1)
+        local amatch = APATTERN:find(line)
+        local a, b = amatch?.:get(1), amatch?.:get(2)
         if a then
             file = {path = unquote(b), old = unquote(a), status = "M", added = {}, removed = {}}
             files[#files + 1] = file
             header = true
         elseif not file then
             -- Nothing before the first file.
-        elseif header and (line:match("^%+%+%+ ") or line:match("^%-%-%- ")) then
+        elseif header and (line:startswith("+++ ") or line:startswith("--- ")) then
             -- The paths came from the diff line.
-        elseif header and line:match("^new file mode") then
+        elseif header and line:startswith("new file mode") then
             file.status, file.old = "A", nil
-        elseif header and line:match("^deleted file mode") then
+        elseif header and line:startswith("deleted file mode") then
             file.status, file.path = "D", nil
-        elseif header and line:match("^rename from ") then
+        elseif header and line:startswith("rename from ") then
             file.status = "R"
-        elseif header and line:match("^Binary files ") then
+        elseif header and line:startswith("Binary files ") then
             file.binary = true
-        elseif line:match("^@@ ") then
+        elseif line:startswith("@@ ") then
             header = false
-            local o, n = line:match("^@@ %-(%d+)[,%d]* %+(%d+)")
+            local omatch = OPATTERN:find(line)
+            local o, n = omatch?.:get(1), omatch?.:get(2)
             oldLine, newLine = tonumber(o), tonumber(n)
         elseif header then
             -- index, mode and similarity lines.
@@ -105,7 +120,8 @@ end
 
 local function lines(text)
     local out = {}
-    for line in (text .. "\n"):gmatch("(.-)\r?\n") do
+    for linematch2 in LINEPATTERN:each(text .. "\n") do
+        local line = linematch2:get(1)
         out[#out + 1] = line
     end
     if out[#out] == "" then
@@ -124,13 +140,14 @@ local function command(cmd)
     local pipe = assert(io.popen("{ " .. cmd .. "\n}; printf '\\n%d' $?", "r"))
     local out = pipe:read("*a")
     pipe:close()
-    local body, status = out:match("^(.*)\n(%d+)$")
+    local bodymatch = BODYPATTERN:find(out)
+    local body, status = bodymatch?.:get(1), bodymatch?.:get(2)
 
     return body or out, status == "0", tonumber(status)
 end
 
 local function quote(text)
-    return "'" .. text:gsub("'", "'\\''") .. "'"
+    return "'" .. text:replace("'", "'\\''") .. "'"
 end
 
 M.quote = quote
@@ -155,8 +172,9 @@ function M.closestTrunk(head)
     local quotedHead = quote(head or "HEAD")
     local base, distance = "origin/main", math.huge
     for _, branch in ipairs({"origin/main", "origin/core-dev"}) do
-        local mergeBase = command("git merge-base " .. quote(branch) .. " " .. quotedHead .. " 2>/dev/null")
-            :match("%x+")
+        local mergeBase = MERGEBASEPATTERN:find(
+            (command("git merge-base " .. quote(branch) .. " " .. quotedHead .. " 2>/dev/null"))
+        )?.text
         if mergeBase then
             local commits = command("git rev-list --count " .. mergeBase .. ".." .. quotedHead .. " 2>/dev/null")
             local count = tonumber(commits)
@@ -183,8 +201,9 @@ end
 --- not, and untracked files git does not ignore. Nil and a message when git
 --- refuses.
 function M.fromGit(base, head)
-    local mergeBase = command("git merge-base " .. quote(base) .. " " .. quote(head or "HEAD") .. " 2>/dev/null")
-        :match("%x+")
+    local mergeBase = MERGEBASEPATTERN:find(
+        (command("git merge-base " .. quote(base) .. " " .. quote(head or "HEAD") .. " 2>/dev/null"))
+    )?.text
     if not mergeBase then
         return nil, "no merge base with " .. base
     end
@@ -194,7 +213,8 @@ function M.fromGit(base, head)
     local files = M.parse(diff)
     if not head then
         local untracked = command("git ls-files --others --exclude-standard")
-        for path in untracked:gmatch("[^\n]+") do
+        for pathmatch in LINEPATTERN2:each(untracked) do
+            local path = pathmatch.text
             local text = readFile(path) or ""
             local file = {path = path, status = "A", added = {}, removed = {}}
             for n, line in ipairs(lines(text)) do
@@ -212,7 +232,8 @@ function M.fromGit(base, head)
             or "git ls-files --cached --others --exclude-standard -- specs/"
         )
         local paths = {}
-        for path in listing:gmatch("[^\n]+") do
+        for pathmatch2 in LINEPATTERN2:each(listing) do
+            local path = pathmatch2.text
             -- The index still lists a file the working tree deleted.
             if head or readFile(path) then
                 paths[#paths + 1] = path
@@ -236,7 +257,7 @@ end
 --- such a line was on the base.
 function M.own(file)
     local function open(text)
-        return (text:gsub("^(%s*%- )%[[xX]%]", "%1[ ]"))
+        return (OPENPATTERN:replace(text, "${1}[ ]"))
     end
 
     local removed = {}
@@ -263,12 +284,13 @@ local MODIFIERS = {sealed = true}
 --- its kind (`function`, `const`, `record`...), past modifiers such as
 --- `sealed`.
 function M.exportName(line)
-    local rest = line:match("^export%s+(.*)$")
+    local rest = RESTPATTERN:find(line)?.:get(1)
     if not rest then
         return nil
     end
     local kind = false
-    for word in rest:gmatch("[%a_][%w_]*") do
+    for wordmatch in WORDPATTERN:each(rest) do
+        local word = wordmatch.text
         if MODIFIERS[word] and not kind then
             -- A modifier before the kind.
         elseif not kind then
@@ -284,9 +306,9 @@ end
 --- The module a `.nupp` or `.d.nupp` file under `src/` is: `src/os/path.nupp`
 --- is `os.path`, and an `init` file is its folder's.
 function M.moduleName(path)
-    local name = path:gsub("^src/", ""):gsub("%.d%.nupp$", ""):gsub("%.nupp$", ""):gsub("/init$", "")
+    local name = (((path:cutprefix("src/")):cutsuffix(".d.nupp")):cutsuffix(".nupp")):cutsuffix("/init")
 
-    return (name:gsub("/", "."))
+    return (name:replace("/", "."))
 end
 
 --- The output of `git grep FLAGS -- PATHSPEC` over the change's head: its
@@ -298,7 +320,8 @@ function M.grep(c, run, flags, pathspec)
     if c.commit then
         local prefix = c.commit .. ":"
         local kept = {}
-        for line in out:gmatch("[^\n]+") do
+        for linematch3 in LINEPATTERN2:each(out) do
+            local line = linematch3.text
             kept[#kept + 1] = line:sub(1, #prefix) == prefix and line:sub(#prefix + 1) or line
         end
         out = table.concat(kept, "\n")

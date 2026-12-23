@@ -8,8 +8,11 @@ local T = require("nupp.compiler.types")
 local fixed = require("nupp.compiler.types.fixedwidth")
 local layout = require("nupp.compiler.targetlayout")
 local physical = require("nupp.compiler.vm.nativephysical")
+
+local regex = require("regex")
+local HEREPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
 local M = {}
-local HERE = assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"))
+local HERE = assert(HEREPATTERN:find(debug.getinfo(1, "S").source)?.:get(1))
 local ROOT = HERE .. "/.."
 local TARGET = "aarch64-apple-darwin"
 local cachedHeap
@@ -76,7 +79,7 @@ end
 local function refuses(fn, text)
     local ok, message = pcall(fn)
     assert(not ok)
-    assert(tostring(message):find(text, 1, true), tostring(message))
+    assert(tostring(message):has(text), tostring(message))
 end
 
 function M.existingWordServicesRetainBorrowedBindingAuthority()
@@ -351,7 +354,7 @@ end
         local accepted, message = pcall(physical.field, access.receiver, access.node, false, nil, owner)
         object.capabilityFacts = facts
         assert(
-            not accepted and tostring(message):find("borrowed formal access requires checked signature", 1, true),
+            not accepted and tostring(message):has("borrowed formal access requires checked signature"),
             tostring(message)
         )
         graph.verify(g)

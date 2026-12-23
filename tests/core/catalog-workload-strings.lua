@@ -1,4 +1,7 @@
 -- Reference Lua 5.5 twin of catalog-workload-strings.nupp, without its types.
+local regex = require("regex")
+local ITEMPATTERN = regex.compile([[item[0-9]+5:]])
+
 local scale = tonumber(os.getenv("BENCH_SCALE") or "1") or 1
 
 local function strings()
@@ -8,7 +11,7 @@ local function strings()
     end
     local joined = table.concat(parts, ",")
     local found = 0
-    for _ in joined:gmatch("item%d+5:") do
+    for eachmatch in ITEMPATTERN:each(joined) do
         found = found + 1
     end
 

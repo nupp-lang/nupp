@@ -22,6 +22,13 @@ local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local guest = require("nupp.compiler.pe.guest")
 local programgraph = require("nupp.compiler.vm.programgraph")
 
+local regex = require("regex")
+local CALLEDPATTERN = regex.compile([=[^[A-Za-z_]]=])
+local WHATPATTERN = regex.compile([[(?s)^(.*?) at ([0-9]+):([0-9]+)(.*)$]])
+local WHATPATTERN2 = regex.compile([=[(?s)^(.*?) at [^[:space:]]+:([0-9]+):([0-9]+)(.*)$]=])
+local FRAMESPATTERN = regex.compile([=[( \[pe/[^\]]*\])$]=])
+local WHYPATTERN = regex.compile([[^[A-Za-z]+ graph: ]])
+
 -- Why module initializer graph `g` does not load each of its checked require
 -- `sites` where the site stands, or nil. An initializer also loads what the
 -- profile loads as a module starts or declares, which no checked site
@@ -122,7 +129,7 @@ local function called(owner: any): string
     end
     local name = tostring(owner.name)
 
-    return name:find("^[%a_]") and "function `" .. name .. "`" or "a function"
+    return CALLEDPATTERN:test(name) and "function `" .. name .. "`" or "a function"
 end
 
 --- The compile error for `owner`, which the evaluator does not build for
@@ -131,15 +138,17 @@ end
 --- names none. Anything else the evaluator raises is a fault of the compiler,
 --- which the message says.
 export function failure(owner: any, reason: string): string
-    local why = reason:gsub("^evaluate: ", ""):gsub("^core form: ", ""):gsub("^%a+ graph: ", "")
+    local why = WHYPATTERN:replace(((reason:cutprefix("evaluate: ")):cutprefix("core form: ")), "")
     local path = tostring(owner.scope.path)
     -- A rule names the chunk's path with its place; the evaluator and the core
     -- form give the line and column, and the evaluator the function after it.
-    local what, line, column, rest = why:match("^(.-) at (%d+):(%d+)(.*)$")
+    local whatmatch = WHATPATTERN:find(why)
+    local what, line, column, rest = whatmatch?.:get(1), whatmatch?.:get(2), whatmatch?.:get(3), whatmatch?.:get(4)
     if what == nil then
-        what, line, column, rest = why:match("^(.-) at %S+:(%d+):(%d+)(.*)$")
+        local whatmatch2 = WHATPATTERN2:find(why)
+        what, line, column, rest = whatmatch2?.:get(1), whatmatch2?.:get(2), whatmatch2?.:get(3), whatmatch2?.:get(4)
     end
-    local frames = (rest or why):match("( %[pe/[^%]]*%])$") or ""
+    local frames = FRAMESPATTERN:find(rest or why)?.:get(1) or ""
     if what == nil then
         local token: any = cst.firstToken(owner.node)
         what = frames ~= "" and why:sub(1, -#frames - 1) or why
@@ -148,7 +157,7 @@ export function failure(owner: any, reason: string): string
     local at = " at " .. path .. ":" .. tostring(line) .. ":" .. tostring(column)
     -- A host error carries the compiler source line that raised it.
     local position = "^[^%s:]+%.nupp:%d+: "
-    if (what as string):find(position) ~= nil or (what as string):find("^graph refused: ") ~= nil then
+    if (what as string):find(position) ~= nil or (what as string):startswith("graph refused: ") then
         return "the compiler failed to build " .. called(
             owner
         ) .. ", a fault of the compiler and not of the program: " .. (what as string) .. frames .. at

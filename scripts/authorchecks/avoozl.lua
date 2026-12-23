@@ -1,6 +1,12 @@
 -- The Avoozl skills' internal scripts (`graph`, `body`) at the commit
 -- AGENTS.md pins, fetched once into build/avoozl/ and reused after.
 
+local regex = require("regex")
+local COMMITPATTERN = regex.compile([[pinned to commit `([A-Fa-f0-9]+)`]])
+local PINNEDTAGPATTERN = regex.compile([=[pinned to tag `([^`]+)`[[:space:]]+\(commit[[:space:]]+`([A-Fa-f0-9]+)`\)]=])
+local HEXPATTERN = regex.compile([[^[A-Fa-f0-9]+$]])
+local HEADPATTERN = regex.compile([=[([A-Fa-f0-9]+)[[:space:]]*$]=])
+
 local change = dofile("scripts/authorchecks/change.lua")
 local M = {}
 
@@ -10,12 +16,14 @@ M.URL = "https://github.com/mtdowling/avoozl.git"
 --- needs the full object ID because the checkout starts empty.
 function M.pin(text)
     text = text or ""
-    local commit = text:match("pinned to commit `(%x+)`")
+    local commit = COMMITPATTERN:find(text)?.:get(1)
     if commit and #commit == 40 then
         return commit, commit
     end
 
-    return text:match("pinned to tag `([^`]+)`%s+%(commit%s+`(%x+)`%)")
+    local found = PINNEDTAGPATTERN:find(text)
+
+    return found?.:get(1), found?.:get(2)
 end
 
 --- The shell command that fetches `ref` into folder `dir` and prints the
@@ -24,7 +32,7 @@ end
 --- them set, `git -C dir` would fetch and check out into that checkout and
 --- move its HEAD.
 function M.fetchCommand(dir, ref)
-    if #ref ~= 40 or not ref:match("^%x+$") then
+    if #ref ~= 40 or not HEXPATTERN:test(ref) then
         ref = "refs/tags/" .. ref
     end
     local q = change.quote
@@ -60,9 +68,9 @@ function M.scripts(ctx)
     if stopped then
         return nil, "fetching Avoozl " .. ref .. " ran past the bound"
     elseif not ok then
-        return nil, "cannot fetch Avoozl " .. ref .. ": " .. out:gsub("%s+$", "")
+        return nil, "cannot fetch Avoozl " .. ref .. ": " .. out:trimend()
     end
-    local head = out:match("(%x+)%s*$") or ""
+    local head = HEADPATTERN:find(out)?.:get(1) or ""
     if head:sub(1, #commit) ~= commit then
         return nil, ("Avoozl %s is %s, not the pinned %s"):format(ref, head:sub(1, 12), commit)
     end

@@ -9,6 +9,29 @@ local HERE = require("helpers.paths").absoluteTests
 local ROOT = HERE .. "/.."
 local fromShell = require("nupp.compiler.fs").fromShell
 
+local regex = require("regex")
+local PINNEDPATTERN = regex.compile([[\nSTAGE0_IMAGE_SHA256=([A-Fa-f0-9]+)]])
+local STAGEIMAGEPATTERN = regex.compile([=[\nSTAGE0_IMAGE_TAG=([^[:space:]]+)]=])
+local PATHPATTERN = regex.compile([=[([^\n]+)[[:space:]]*$]=])
+local HEXPATTERN = regex.compile([[^([A-Fa-f0-9]+)]])
+local ESCAPEDPATTERN = regex.compile([=[[$%()+\-.?\[\]\^]]=])
+local PATHPATTERN2 = regex.compile([=[(?s)^(.*): eol: ([^[:space:]]+)$]=])
+local COREPATTERN = regex.compile([[^src/nupp/runtime/core/]])
+local COREPATTERN2 = regex.compile([[^src/nupp/core/]])
+local HOSTPATTERN = regex.compile([=[^([^[:space:]]+)]=])
+local CCPATTERN = regex.compile([[gnullvm$]])
+local BODYPATTERN = regex.compile([[(?s)\ncore_seed_install\(\) \{\n(.*?)\n\}\n]])
+local INSTALLEDPATTERN = regex.compile([[([^\n]+)\n?$]])
+local NUPPCOREPATTERN = regex.compile([[/nupp-core-seed-[A-Za-z0-9\-_]+-test\.tar\.gz$]])
+local LINEPATTERN = regex.compile([[[^\n]+]])
+local SEEDBUILTPATTERN = regex.compile([[([^\n]+)\n([^\n]+)\n$]])
+local CORECOMPILERGENERATIONSARESHAREDBYSOURCESPATTERN = regex.compile([[([^\n]+)\n$]])
+local FAILEDPATTERN = regex.compile([[([^\n]+)\n([^\n]+)\n([^\n]+)\n$]])
+local GENERATIONPATTERN = regex.compile([[[A-Fa-f0-9]+]])
+local KEPTPATTERN = regex.compile([=[^([^[:space:]]+) ([A-Fa-f0-9]+)\n$]=])
+local PINSPATTERN = regex.compile([[\n(STAGE0_CORE_URL_[A-Za-z0-9_]+)=[^\n]*]])
+local PINSPATTERN2 = regex.compile([[\n(STAGE0_CORE_SHA256_[A-Za-z0-9_]+)=[^\n]*]])
+
 local M = {}
 
 -- A VM compiler selected for the whole run -- the environment a VM-hosted suite
@@ -38,15 +61,18 @@ end
 -- toolchain installed means one of them moved without the other.
 function M.thePinnedDigestDescribesTheFetchedImage()
     local pins = assert(readFile(ROOT .. "/scripts/toolchain.pins"))
-    local pinned = pins:match("\nSTAGE0_IMAGE_SHA256=(%x+)")
+    local pinned = PINNEDPATTERN:find(pins)?.:get(1)
     assert(pinned and #pinned == 64, "scripts/toolchain.pins carries no stage-zero image digest")
-    assert(pins:match("\nSTAGE0_IMAGE_TAG=(%S+)"), "scripts/toolchain.pins names no stage-zero release")
+    assert(STAGEIMAGEPATTERN:test(pins), "scripts/toolchain.pins names no stage-zero release")
 
     local out, ok = capture(("'%s/scripts/toolchain' stage0-image 2>/dev/null"):format(ROOT))
-    local path = ok and out:match("([^\n]+)%s*$") or nil
+    local path = ok and PATHPATTERN:find(out)?.:get(1) or nil
     assert(path, "no stage-zero image; run scripts/toolchain stage0-image")
     local found = capture(("shasum -a 256 '%s' 2>/dev/null || sha256sum '%s'"):format(path, path))
-    assert(found:match("^(%x+)") == pinned, "the installed stage-zero image does not have the pinned digest: " .. found)
+    assert(
+        HEXPATTERN:find(found)?.:get(1) == pinned,
+        "the installed stage-zero image does not have the pinned digest: " .. found
+    )
 end
 
 -- A tree holding a copy of the scripts, with a toolchain cache of its own, so a
@@ -73,12 +99,12 @@ end
 function M.aDamagedCachedStageZeroImageIsFetchedAgain()
     local dir, plant, env = stageZeroTree()
     local pins = assert(readFile(dir .. "/scripts/toolchain.pins"))
-    local tag = assert(pins:match("\nSTAGE0_IMAGE_TAG=(%S+)"), "no stage-zero image is pinned")
+    local tag = assert(STAGEIMAGEPATTERN:find(pins)?.:get(1), "no stage-zero image is pinned")
     plant("planted.image", "a planted stage-zero image\n")
-    local digest = capture(
-        ("shasum -a 256 '%s/planted.image' 2>/dev/null || sha256sum '%s/planted.image'"):format(dir, dir)
+    local digest = HEXPATTERN:find(
+        (capture(("shasum -a 256 '%s/planted.image' 2>/dev/null || sha256sum '%s/planted.image'"):format(dir, dir)))
     )
-        :match("^(%x+)")
+        ?.:get(1)
     assert(os.execute(("mkdir -p '%s/supplied'"):format(dir)) == 0)
     assert(
         os.execute(("gzip -c '%s/planted.image' > '%s/supplied/nupp-stage0-%s.image.gz'"):format(dir, dir, tag)) == 0
@@ -99,7 +125,7 @@ function M.aDamagedCachedStageZeroImageIsFetchedAgain()
     damaged:close()
     out, ok = capture(toolchain)
     assert(ok, "a damaged cached stage-zero image was not replaced: " .. out)
-    assert(out:find("fetching it again", 1, true), "the damage was not reported: " .. out)
+    assert(out:has("fetching it again"), "the damage was not reported: " .. out)
     assert(readFile(cached) == planted, "the cached stage-zero image is still damaged")
 
     os.execute("rm -rf '" .. dir .. "'")
@@ -125,10 +151,10 @@ function M.embeddedResourcesHaveOneCheckoutSpelling()
     local sources = {}
     for _, resource in ipairs(resources) do
         local pattern = type(resource) == "table" and resource.source or resource
-        if pattern:find("*", 1, true) then
+        if pattern:has("*") then
             -- A glob names whatever is there now, which is the set a build embeds.
-            local escaped = pattern:gsub("[%%%.%+%-%(%)%[%]%^%$%?]", "%%%0")
-            local matcher = "^" .. escaped:gsub("%*", "[^/]*") .. "$"
+            local escaped = ESCAPEDPATTERN:replace(pattern, "%${0}")
+            local matcher = "^" .. escaped:replace("*", "[^/]*") .. "$"
             for _, path in ipairs(tracked) do
                 if path:match(matcher) then
                     sources[#sources + 1] = path
@@ -147,7 +173,8 @@ function M.embeddedResourcesHaveOneCheckoutSpelling()
     local unspelled = {}
     local attributes = assert(io.popen(query))
     for line in attributes:lines() do
-        local path, value = line:match("^(.*): eol: (%S+)$")
+        local pathmatch = PATHPATTERN2:find(line)
+        local path, value = pathmatch?.:get(1), pathmatch?.:get(2)
         if path and value ~= "lf" then
             unspelled[#unspelled + 1] = path
         end
@@ -165,7 +192,7 @@ function M.everyNamedResourceIsInTheTree()
     for name, target in pairs(targets) do
         for _, resource in ipairs(target.resources or {}) do
             local source = type(resource) == "table" and resource.source or resource
-            if not source:find("*", 1, true) then
+            if not source:has("*") then
                 local file = io.open(ROOT .. "/" .. source, "rb")
                 if file then
                     file:close()
@@ -214,10 +241,9 @@ function M.theTestRunnerCarriesEverySourceButTheNativeCore()
     local listing = assert(io.popen("git -C '" .. ROOT .. "' ls-files src"))
     local missing, carried, checked = {}, {}, 0
     for path in listing:lines() do
-        if path:match("%.nupp$") and not path:match("%.d%.nupp$") then
+        if path:endswith(".nupp") and not path:endswith(".d.nupp") then
             checked = checked + 1
-            local core = (path:match("^src/nupp/runtime/core/") or path:match("^src/nupp/core/"))
-                and not SHARED_CORE[path]
+            local core = (COREPATTERN:find(path)?.text or COREPATTERN2:find(path)?.text) and not SHARED_CORE[path]
             local matched = false
             for _, matches in ipairs(matchers) do
                 matched = matched or matches(path)
@@ -244,7 +270,7 @@ local windows = package.config:sub(1, 1) == "\\"
 local RUNTIME_FILE = windows and "runtime.exe" or "runtime"
 
 local function coreHost()
-    local host = capture(("sh '%s/scripts/stage0-runtime' --host"):format(ROOT)):match("^(%S+)")
+    local host = HOSTPATTERN:find((capture(("sh '%s/scripts/stage0-runtime' --host"):format(ROOT))))?.:get(1)
     if host == "unsupported" then
         require("assert").suite.skip("the native core is unavailable on this host")
     end
@@ -256,7 +282,7 @@ local function runtimeStub(directory, catalog)
     local host = coreHost()
     local path = directory .. "/" .. RUNTIME_FILE
     assert(os.execute(("mkdir -p '%s'"):format(directory)) == 0)
-    local cc = windows and ("clang --target=" .. host:gsub("gnullvm$", "gnu")) or "cc"
+    local cc = windows and ("clang --target=" .. CCPATTERN:replace(host, "gnu")) or "cc"
     local output, ok = capture(
         (
             "%s -DCATALOG=%d '%s/tools/packaging/fixtures/coreseed/runtimestub.c' -o '%s' 2>&1"
@@ -319,8 +345,10 @@ local function packagedSeed(library)
         assert(
             os.execute(("sh '%s/scripts/toolchain' archive '%s' '%s' > /dev/null"):format(ROOT, unpacked, archive)) == 0
         )
-        local digest = capture(("shasum -a 256 '%s' 2>/dev/null || sha256sum '%s'"):format(archive, archive))
-            :match("^(%x+)")
+        local digest = HEXPATTERN:find(
+            (capture(("shasum -a 256 '%s' 2>/dev/null || sha256sum '%s'"):format(archive, archive)))
+        )
+            ?.:get(1)
 
         return archive, digest
     end
@@ -335,9 +363,9 @@ end
 -- to come before either directory gains `runtime.exe`, whatever the host.
 function M.theSeedProbeIsCopiedBeforeRuntimeExeExists()
     local script = assert(readFile(ROOT .. "/scripts/toolchain"))
-    local body = assert(script:match("\ncore_seed_install%(%) {\n(.-)\n}\n"), "core_seed_install is gone")
-    local probe = assert(body:find('cp -RP "$seed_staged/." "$seed_probe/"', 1, true), "the probe copy is gone")
-    local first = assert(body:find("/runtime.exe", 1, true), "runtime.exe is no longer made")
+    local body = assert(BODYPATTERN:find(script)?.:get(1), "core_seed_install is gone")
+    local probe = assert(body:index("cp -RP \"$seed_staged/.\" \"$seed_probe/\""), "the probe copy is gone")
+    local first = assert(body:index("/runtime.exe"), "runtime.exe is no longer made")
     assert(probe < first, "the probe is copied after runtime.exe exists")
 end
 
@@ -346,7 +374,7 @@ function M.aPackagedCoreSeedKeepsItsLibraryAlias()
         require("assert").suite.skip("symbolic link creation is not available on this test host")
     end
     local _, seed, install = packagedSeed("alias")
-    local installed = install(seed.archive, seed.sha256):match("([^\n]+)\n?$")
+    local installed = INSTALLEDPATTERN:find((install(seed.archive, seed.sha256)))?.:get(1)
     assert(installed, "the seed did not install")
     assert(readFile(installed .. "/lib/libnuppffi.alias") == "a library\n")
 end
@@ -354,8 +382,8 @@ end
 function M.aPackagedCoreSeedInstallsColdAndRuns()
     local dir, seed, install, _, runtime = packagedSeed()
     local sum = assert(readFile(seed.archive .. ".sha256"))
-    assert(sum:match("^(%x+)") == seed.sha256, "the archive's digest is not beside it: " .. sum)
-    assert(seed.archive:match("/nupp%-core%-seed%-[%w_-]+%-test%.tar%.gz$"), seed.archive)
+    assert(HEXPATTERN:find(sum)?.:get(1) == seed.sha256, "the archive's digest is not beside it: " .. sum)
+    assert(NUPPCOREPATTERN:test(seed.archive), seed.archive)
     local listing = capture(("tar -tzf '%s'"):format(seed.archive))
     assert(listing == "NOTICE.md\ncompiler.bundle\nmanifest.json\nruntime\n", listing)
     local again = require(
@@ -364,10 +392,10 @@ function M.aPackagedCoreSeedInstallsColdAndRuns()
     assert(again == nil, "a packaged seed archive was replaced")
 
     local out = install(seed.archive, seed.sha256)
-    local installed = out:match("([^\n]+)\n?$")
+    local installed = INSTALLEDPATTERN:find(out)?.:get(1)
     assert(installed == dir .. "/toolchain/core-seed/" .. seed.sha256, "the seed did not install: " .. out)
     assert(readFile(installed .. "/compiler.bundle") == readFile(dir .. "/pair/compiler.bundle"))
-    assert(readFile(installed .. "/manifest.json"):find('"format": "nupp-core-seed-1"', 1, true))
+    assert(readFile(installed .. "/manifest.json"):has("\"format\": \"nupp-core-seed-1\""))
     assert(install("/nonexistent", seed.sha256) == out, "the installed seed is not reused from the cache")
     os.execute("rm -rf '" .. dir .. "'")
 end
@@ -378,7 +406,7 @@ function M.aCoreSeedCarriesTheLibrariesBesideItsCompiler()
     local listing = capture(("tar -tzf '%s'"):format(seed.archive))
     assert(listing == "NOTICE.md\ncompiler.bundle\nlib/libnuppffi\nmanifest.json\nruntime\n", listing)
     local out = install(seed.archive, seed.sha256)
-    local installed = out:match("([^\n]+)\n?$")
+    local installed = INSTALLEDPATTERN:find(out)?.:get(1)
     assert(installed == dir .. "/toolchain/core-seed/" .. seed.sha256, "the seed did not install: " .. out)
     assert(readFile(installed .. "/lib/libnuppffi") == "a library\n", "the library did not install beside it")
     os.execute("rm -rf '" .. dir .. "'")
@@ -504,10 +532,7 @@ function M.coreCompilerGenerationsAreSharedBySources()
         assert(builtOK, output)
         assert(builds() == 1, ("expected one build for checkout a, got %d\n%s"):format(builds(), output))
         local built = readFile(dir .. "/a/.nupp/core-cli/current")
-        assert(
-            readFile(dir .. "/store/" .. built:gsub("%s+$", "") .. "/format"),
-            "the generation is in the shared store"
-        )
+        assert(readFile(dir .. "/store/" .. built:trimend() .. "/format"), "the generation is in the shared store")
         cli("b", "select")
         assert(readFile(dir .. "/b/.nupp/core-cli/current") == built, "checkout b selects a's generation")
         assert(builds() == 1, "with no build")
@@ -521,7 +546,7 @@ function M.coreCompilerGenerationsAreSharedBySources()
         assert(builds() == 1, "running it builds nothing")
         -- Reading the first line alone would accept a torn marker. Also
         -- accept a complete value written without a final newline.
-        local key = built:gsub("%s+$", "")
+        local key = built:trimend()
         local formatPath = "b/.nupp/core-cli/" .. key .. "/format"
         local format = assert(readFile(dir .. "/" .. formatPath))
         plant("b/.nupp/core-cli/current", key .. "\nother")
@@ -558,7 +583,8 @@ function M.coreCompilerGenerationsAreSharedBySources()
         end
         assert(builds() == 4, "each new source builds once")
         local builders = {}
-        for builder in assert(readFile(dir .. "/builders")):gmatch("[^\n]+") do
+        for buildermatch in LINEPATTERN:each((assert(readFile(dir .. "/builders")))) do
+            local builder = buildermatch.text
             builders[#builders + 1] = builder
         end
         assert(#builders == 4 and builders[2] == builders[3] and builders[3] == builders[4], "edits share one builder")
@@ -571,7 +597,8 @@ function M.coreCompilerGenerationsAreSharedBySources()
         -- The new seed builds the pin's builder, and that builder the compiler,
         -- so the bundled modules are lowered by these sources' lowering.
         assert(builds() == 6, "a new pin bootstraps a builder and the generation it builds")
-        local seedBuilt, afterPin = assert(readFile(dir .. "/builders")):match("([^\n]+)\n([^\n]+)\n$")
+        local seedBuiltmatch = SEEDBUILTPATTERN:find((assert(readFile(dir .. "/builders"))))
+        local seedBuilt, afterPin = seedBuiltmatch?.:get(1), seedBuiltmatch?.:get(2)
         assert(fromShell(seedBuilt) == dir .. "/seed/compiler.bundle", "the new seed builds the builder")
         assert(readFile(afterPin) == "NUPPCOREfour", "the builder is the generation the new seed built")
         os.execute("sleep 1")
@@ -579,7 +606,8 @@ function M.coreCompilerGenerationsAreSharedBySources()
         cli("b", "run version")
         assert(builds() == 7, "an edit uses the new builder")
         assert(
-            assert(readFile(dir .. "/builders")):match("([^\n]+)\n$") == afterPin,
+            CORECOMPILERGENERATIONSARESHAREDBYSOURCESPATTERN:find((assert(readFile(dir .. "/builders"))))
+                ?.:get(1) == afterPin,
             "edits keep the builder bootstrapped by the new pin"
         )
         os.execute("sleep 1")
@@ -592,10 +620,11 @@ function M.coreCompilerGenerationsAreSharedBySources()
         os.execute("sleep 1")
         plant("b/src/a.nupp", "six\n")
         local recovered = cli("b", "run version")
-        assert(recovered:find("building with the pinned core seed", 1, true), recovered)
-        assert(not recovered:find("running the last one that did", 1, true), recovered)
+        assert(recovered:has("building with the pinned core seed"), recovered)
+        assert(not recovered:has("running the last one that did"), recovered)
         assert(builds() == 11, ("the builder fails, the seed builds and its builder builds, got %d"):format(builds()))
-        local failed, fromSeed, replaced = assert(readFile(dir .. "/builders")):match("([^\n]+)\n([^\n]+)\n([^\n]+)\n$")
+        local failedmatch = FAILEDPATTERN:find((assert(readFile(dir .. "/builders"))))
+        local failed, fromSeed, replaced = failedmatch?.:get(1), failedmatch?.:get(2), failedmatch?.:get(3)
         assert(failed == afterPin, "the kept builder is tried first")
         assert(fromShell(fromSeed) == dir .. "/seed/compiler.bundle", "the seed builds where it cannot")
         assert(readFile(replaced) == "NUPPCOREsix", "the builder is the generation the seed built")
@@ -603,14 +632,18 @@ function M.coreCompilerGenerationsAreSharedBySources()
         plant("b/src/a.nupp", "seven\n")
         cli("b", "run version")
         assert(builds() == 12, "an edit builds once, with the new builder")
-        assert(assert(readFile(dir .. "/builders")):match("([^\n]+)\n$") == replaced, "which edits keep")
+        assert(
+            CORECOMPILERGENERATIONSARESHAREDBYSOURCESPATTERN:find((assert(readFile(dir .. "/builders"))))
+                ?.:get(1) == replaced,
+            "which edits keep"
+        )
         -- A build that fails for another reason does not go to the seed.
         plant("lacks", "NUPPCOREsix")
-        plant("b/scripts/core-self-build", (selfBuild:gsub("guest build: missing source", "syntax error in")), "755")
+        plant("b/scripts/core-self-build", (selfBuild:replace("guest build: missing source", "syntax error in")), "755")
         os.execute("sleep 1")
         plant("b/src/a.nupp", "eight\n")
         local broken = cli("b", "run version")
-        assert(broken:find("running the last one that did", 1, true), broken)
+        assert(broken:has("running the last one that did"), broken)
         assert(builds() == 13, "only the builder tried")
     end)
     os.execute("rm -rf '" .. dir .. "'")
@@ -690,49 +723,50 @@ local function buildASecondStage(pinned, handoff)
             ):format(environment, checkout, runtime, seed)
             plant("seed/" .. RUNTIME_FILE .. ".refuse", "1")
             local refused, success = capture(command)
-            assert(not success and refused:find("bad catalog", 1, true), refused)
+            assert(not success and refused:has("bad catalog"), refused)
             assert(readFile(cli .. "/current") == nil, "an incompatible compiler was selected")
             assert(os.remove(runtime .. ".refuse"))
             plant("seed/" .. RUNTIME_FILE .. ".omit", "1")
             local missing, installed = capture(command)
-            assert(not installed and missing:find("missing catalog facts", 1, true), missing)
+            assert(not installed and missing:has("missing catalog facts"), missing)
             assert(readFile(cli .. "/current") == nil, "a compiler without facts was selected")
             assert(os.remove(runtime .. ".omit"))
             local result, accepted = capture(command)
             assert(accepted, result)
-            local generation = cli .. "/" .. assert(readFile(cli .. "/current")):match("%x+")
+            local generation = cli .. "/" .. GENERATIONPATTERN:find((assert(readFile(cli .. "/current"))))?.text
             assert(readFile(generation .. "/compiler.bundle") == "NUPPCORE built by NUPPCORE seed")
             local digest = require("nupp.compiler.hash").sha256
             assert(readFile(generation .. "/builder") == "core " .. digest(readFile(runtime) .. readFile(seed)) .. "\n")
-            local _, count = assert(readFile(dir .. "/builders")):gsub("\n", "")
+            local count = assert(readFile(dir .. "/builders")):count("\n")
             assert(count == 3, "each handoff builds exactly one stage")
 
             return
         end
         if pinned then
             out = capture(("%s sh '%s/bin/nupp' version 2>&1"):format(environment, checkout))
-            assert(out:find("building one from the pinned core seed", 1, true), out)
-            assert(out:find("building the core compiler again with itself", 1, true), out)
+            assert(out:has("building one from the pinned core seed"), out)
+            assert(out:has("building the core compiler again with itself"), out)
         else
             local installed, success = capture(
                 ("%s sh '%s/scripts/core-cli' install '%s' '%s' 2>&1"):format(environment, checkout, runtime, seed)
             )
             assert(success, installed)
-            local selected = assert(readFile(cli .. "/current")):match("%x+")
+            local selected = GENERATIONPATTERN:find((assert(readFile(cli .. "/current"))))?.text
             seed = cli .. "/" .. selected .. "/compiler.bundle"
             out, success = capture(
                 ("%s NUPP_CORE_SECOND_STAGE=1 sh '%s/scripts/core-cli' build 2>&1"):format(environment, checkout)
             )
-            assert(success and out:find("building it again with itself", 1, true), out)
+            assert(success and out:has("building it again with itself"), out)
         end
         local builders = {}
-        for builder in assert(readFile(dir .. "/builders")):gmatch("[^\n]+") do
+        for buildermatch2 in LINEPATTERN:each((assert(readFile(dir .. "/builders")))) do
+            local builder = buildermatch2.text
             builders[#builders + 1] = builder
         end
         assert(#builders == 2, "the seed and the first stage each build once")
         assert(fromShell(builders[1]) == fromShell(seed), "the seed builds the first stage")
         assert(readFile(builders[2]) == "NUPPCORE built by NUPPCORE seed", "the first stage builds the second")
-        local selected = assert(readFile(cli .. "/current")):match("%x+")
+        local selected = GENERATIONPATTERN:find((assert(readFile(cli .. "/current"))))?.text
         assert(
             readFile(
                 cli .. "/" .. selected .. "/compiler.bundle"
@@ -740,7 +774,8 @@ local function buildASecondStage(pinned, handoff)
             "the second stage is installed"
         )
         if pinned then
-            local _, kept = assert(readFile(cli .. "/builder")):match("^(%S+) (%x+)\n$")
+            local keptmatch = KEPTPATTERN:find((assert(readFile(cli .. "/builder"))))
+            local _, kept = keptmatch?.:get(1), keptmatch?.:get(2)
             assert(
                 readFile(cli .. "/" .. kept .. "/compiler.bundle") == "NUPPCORE built by NUPPCORE seed",
                 "the first stage is the builder"
@@ -757,13 +792,17 @@ local function buildASecondStage(pinned, handoff)
             plant("other/src/a.nupp", "private edit\n")
             local command = ("%s sh '%s/bin/nupp' version 2>&1"):format(environment, other)
             local changed, okay = capture(command)
-            assert(okay and changed:find("with the stored builder", 1, true), changed)
+            assert(okay and changed:has("with the stored builder"), changed)
             local repeated, again = capture(command)
             assert(again, repeated)
             local calls = assert(readFile(dir .. "/builders"))
-            local _, count = calls:gsub("\n", "")
+            local count = calls:count("\n")
             assert(count == 3, "a new checkout with an edit builds once, then runs without rebuilding")
-            assert(readFile(fromShell(assert(calls:match("([^\n]+)\n$")))) == readFile(builders[2]))
+            assert(
+                readFile(
+                    fromShell(assert(CORECOMPILERGENERATIONSARESHAREDBYSOURCESPATTERN:find(calls)?.:get(1)))
+                ) == readFile(builders[2])
+            )
 
             -- An exact hit selects the second stage alone. On the next edit,
             -- recover its original producer to reuse the checked pieces.
@@ -778,7 +817,8 @@ local function buildASecondStage(pinned, handoff)
                 ("%s NUPP_CORE_AUTO_REBUILD=1 sh '%s/scripts/core-cli' build 2>&1"):format(environment, other)
             )
             assert(rebuilt, edited)
-            local latest = assert(readFile(dir .. "/builders")):match("([^\n]+)\n$")
+            local latest = CORECOMPILERGENERATIONSARESHAREDBYSOURCESPATTERN:find((assert(readFile(dir .. "/builders"))))
+                ?.:get(1)
             assert(readFile(fromShell(assert(latest))) == readFile(builders[2]), "reuse the first stage after an edit")
 
             -- Even a valid builder for the same seed must match the
@@ -791,7 +831,8 @@ local function buildASecondStage(pinned, handoff)
             plant("other/src/a.nupp", "another edit\n")
             local fallback, built = capture(("%s sh '%s/scripts/core-cli' build 2>&1"):format(environment, other))
             assert(built, fallback)
-            local last = assert(readFile(dir .. "/builders")):match("([^\n]+)\n$")
+            local last = CORECOMPILERGENERATIONSARESHAREDBYSOURCESPATTERN:find((assert(readFile(dir .. "/builders"))))
+                ?.:get(1)
             assert(
                 fromShell(assert(last)) == other .. "/.nupp/core-cli/" .. selected .. "/compiler.bundle",
                 "use the selected generation if its producer does not match"
@@ -808,7 +849,7 @@ end
 function M.aCoreSeedArchiveWithAnotherDigestIsRefused()
     local dir, seed, install = packagedSeed()
     local out = install(seed.archive, string.rep("0", 64))
-    assert(out:find("refusing to unpack it", 1, true), out)
+    assert(out:has("refusing to unpack it"), out)
     assert(readFile(dir .. "/toolchain/core-seed/" .. string.rep("0", 64) .. "/runtime") == nil)
     os.execute("rm -rf '" .. dir .. "'")
 end
@@ -821,7 +862,7 @@ function M.aCoreSeedArchiveWithAnUnnamedEntryIsRefused()
         file:close()
     end)
     local out = install(archive, digest)
-    assert(out:find("holds unexpected entries", 1, true), out)
+    assert(out:has("holds unexpected entries"), out)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -833,7 +874,7 @@ function M.aCoreSeedItsManifestDoesNotDescribeIsRefused()
         file:close()
     end)
     local out = install(archive, digest)
-    assert(out:find("not the ones its manifest names", 1, true), out)
+    assert(out:has("not the ones its manifest names"), out)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -842,17 +883,17 @@ end
 function M.aFlippedHostsStageZeroIsNeverTheVmSeed()
     coreHost()
     local dir, plant, env = stageZeroTree()
-    local host = capture(("sh '%s/scripts/stage0-runtime' --host"):format(dir)):match("^(%S+)")
+    local host = HOSTPATTERN:find((capture(("sh '%s/scripts/stage0-runtime' --host"):format(dir))))?.:get(1)
     local pins = assert(readFile(dir .. "/scripts/toolchain.pins"))
     -- With its core seed unpinned, a flipped host must fail rather than fall
     -- back to the VM seed.
     pins = pins:gsub("\nSTAGE0_CORE_HOSTS=[^\n]*", "\nSTAGE0_CORE_HOSTS=" .. host)
-    pins = pins:gsub("\n(STAGE0_CORE_URL_[%w_]+)=[^\n]*", "\n%1=")
-    pins = pins:gsub("\n(STAGE0_CORE_SHA256_[%w_]+)=[^\n]*", "\n%1=")
+    pins = PINSPATTERN:replace(pins, "\n${1}=")
+    pins = PINSPATTERN2:replace(pins, "\n${1}=")
     plant("scripts/toolchain.pins", pins)
     local out, ok = capture(("%s '%s/scripts/toolchain' stage0-seed 2>&1"):format(env, dir))
     assert(not ok, "a flipped host with no core seed pinned found a stage zero: " .. out)
-    assert(out:find("no core seed is pinned", 1, true), out)
+    assert(out:has("no core seed is pinned"), out)
     os.execute("rm -rf '" .. dir .. "'")
 end
 

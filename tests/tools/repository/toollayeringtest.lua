@@ -14,7 +14,13 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local fs = require("nupp.compiler.fs")
 
 local HERE = require("helpers.paths").tests
-local ROOT = HERE:match("^(.*)/[^/]+$") or "."
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([[(?s)^(.*)/[^/]+$]])
+local RELATIVEPATTERN = regex.compile([[(?s)(src/nupp/compiler/.*)$]])
+local GUESTPATTERN = regex.compile([[tests/core/catalog-[^/]*$]])
+local TESTSCOREPATTERN = regex.compile([[tests/core/nupp/core/catalog[^/]*$]])
+local ROOT = ROOTPATTERN:find(HERE)?.:get(1) or "."
 
 local M = {}
 
@@ -92,7 +98,7 @@ end
 local function compilerSources()
     local sources = {}
     for _, path in ipairs(fs.listFiles(ROOT .. "/src/nupp/compiler")) do
-        if path:match("%.nupp$") and not path:match("%.d%.nupp$") then
+        if path:endswith(".nupp") and not path:endswith(".d.nupp") then
             sources[#sources + 1] = path
         end
     end
@@ -109,7 +115,7 @@ function M.noCompilerModuleReachesTheTools()
         local file = assert(io.open(path, "rb"))
         local text = file:read("*a")
         file:close()
-        local relative = path:match("(src/nupp/compiler/.*)$")
+        local relative = RELATIVEPATTERN:find(path)?.:get(1)
         for _, line in ipairs(reaches(text, relative)) do
             found[#found + 1] = line
         end
@@ -173,9 +179,8 @@ function M.noCoreModuleReachesFrozenLowering()
             -- The guest programs the core runs (`tests/core/catalog-*`, and the
             -- named ones under `tests/core/nupp/core`) are programs, not the
             -- core: one may require a computed name on purpose.
-            local guest = path:match("tests/core/catalog%-[^/]*$") ~= nil
-                or path:match("tests/core/nupp/core/catalog[^/]*$") ~= nil
-            if not guest and (path:match("%.nupp$") or path:match("%.lua$")) then
+            local guest = GUESTPATTERN:test(path) or TESTSCOREPATTERN:test(path)
+            if not guest and (path:endswith(".nupp") or path:endswith(".lua")) then
                 sources = sources + 1
                 local file = assert(io.open(path, "rb"))
                 local text = file:read("*a")

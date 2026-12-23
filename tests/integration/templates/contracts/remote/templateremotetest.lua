@@ -62,7 +62,7 @@ function M.aTreeThatIsNotATemplateIsRefusedAfterFetching()
     os.execute("mkdir -p '" .. scratch .. "'")
     local fetched, err = template.fetch({kind = "remote", url = url}, scratch)
     testAssert.eq(fetched, nil, "a repository without a manifest is not a template")
-    assert(err:find("template.lua", 1, true), err)
+    assert(err:has("template.lua"), err)
     remove(dir)
     remove(scratch)
 end

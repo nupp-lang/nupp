@@ -109,8 +109,8 @@ local function debugSpec(T: type, contract: type): any
             or value.name == "float"
             or value.name == "float32"
             or value.name == "float64"
-            or value.name:find("int", 1, true)
-            or value.name:find("uint", 1, true)
+            or value.name:has("int")
+            or value.name:has("uint")
         then
             return {kind = value.name}
         end

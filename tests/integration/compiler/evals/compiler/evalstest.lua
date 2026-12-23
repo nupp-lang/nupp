@@ -10,7 +10,7 @@ function M.theEvaluationHarnessIsImplementedAndTestedInNupp()
         merge = true
     })
     assert(status == 0, "the Nupp evaluation self-test failed: " .. text)
-    assert(text:find("evaluation harness self-test passed", 1, true), text)
+    assert(text:has("evaluation harness self-test passed"), text)
 end
 
 return M

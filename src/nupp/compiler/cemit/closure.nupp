@@ -12,6 +12,9 @@ local names = require("nupp.compiler.cemit.names")
 local handlers = require("nupp.compiler.pe.handlers")
 local types = require("nupp.compiler.cemit.types")
 
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([[require\("(nupp\.runtime\.[A-Za-z0-9.]+)"\)]])
+
 const HANDLER_PARAMETERS = 6
 
 -- A function with the dispatch convention: six pointers in, a word out.
@@ -49,7 +52,8 @@ local function requiredModules(state: any, start: {string}): {string}
             text = file:read("*a") or ""
             file:close()
         end
-        for name in text:gmatch('require%("(nupp%.runtime%.[%w%.]+)"%)') do
+        for namematch in NAMEPATTERN:each(text) do
+            local name = namematch:get(1) as string
             if not seen[name] then
                 seen[name] = true
                 if pcall(state.session.module, name) then

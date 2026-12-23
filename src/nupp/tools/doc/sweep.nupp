@@ -17,6 +17,12 @@ local frontmatterMod = require("nupp.tools.doc.frontmatter")
 local urlsMod = require("nupp.tools.doc.urls")
 local syntax = require("nupp.compiler.shellsyntax")
 
+local regex = require("regex")
+local PREFIXPATTERN = regex.compile([=[(?s)^(.*?)[*?]]=])
+local ANCHORPATTERN = regex.compile([[(?s)^(.*)/]])
+local HEADINGPATTERN = regex.compile([=[^#[[:space:]]+([^\n]+)]=])
+local HEADINGPATTERN2 = regex.compile([=[\n#[[:space:]]+([^\n]+)]=])
+
 local join, readFile, normalize = filesMod.join, filesMod.readFile, filesMod.normalize
 local listMarkdown = filesMod.listMarkdown
 local cleanRoute = urlsMod.cleanRoute
@@ -59,20 +65,20 @@ end
 -- where the walk starts and, unless the settings say otherwise, what routes are named
 -- relative to.
 local function anchor(glob: string): string
-    local prefix = glob:match("^(.-)[*?]") or glob
+    local prefix = PREFIXPATTERN:find(glob)?.:get(1) or glob
 
-    return prefix:match("^(.*)/") or "."
+    return ANCHORPATTERN:find(prefix)?.:get(1) or "."
 end
 
 -- A document names its own route by where it sits. `index.md` names the directory
 -- holding it rather than a route ending in `index`, which is the rule the generated
 -- site already follows for a module's own page.
 local function routeOf(relative: string): string?
-    local stem = relative:gsub("%.md$", "")
-    if stem == INDEX:gsub("%.md$", "") then
+    local stem = relative:cutsuffix(".md")
+    if stem == INDEX:cutsuffix(".md") then
         return ""
     end
-    stem = (stem:gsub("/index$", ""))
+    stem = (stem:cutsuffix("/index"))
     if stem == "" then
         return ""
     end
@@ -84,12 +90,12 @@ end
 -- into it: `` `nupp` command `` is a heading and `nupp command` is what a sidebar,
 -- a breadcrumb, and a search result all want.
 local function headingTitle(body: string): string?
-    local heading = body:match("^#%s+([^\n]+)") or body:match("\n#%s+([^\n]+)")
+    local heading = HEADINGPATTERN:find(body)?.:get(1) or HEADINGPATTERN2:find(body)?.:get(1)
     if not heading then
         return nil
     end
 
-    return (heading:gsub("`", ""):gsub("%s+$", ""))
+    return (heading:replace("`", ""):trimend())
 end
 
 -- A path below a directory, named from it. The project root is usually `.`, which is

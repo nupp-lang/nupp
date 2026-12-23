@@ -11,6 +11,9 @@ local standardsurface = require("nupp.compiler.standardsurface")
 local program = require("program")
 
 local HERE = require("helpers.paths").tests
+
+local regex = require("regex")
+local NUPPPATTERN = regex.compile([[NUPP26[0-9][0-9]:3]])
 local JSON_PROVIDER = "nupp.codec.json.provider"
 
 -- One shared env for all stdlib tests (prelude loads once); module tests
@@ -79,7 +82,7 @@ function M.digestFinalizationConsumesButChecksumReadsDoNot()
         )
         local ownership = false
         for _, diagnostic in ipairs(diagnostics) do
-            if diagnostic.line == 3 and diagnostic.code:match("^NUPP26") then
+            if diagnostic.line == 3 and diagnostic.code:startswith("NUPP26") then
                 ownership = true
             end
         end
@@ -118,7 +121,7 @@ function M.everyStandardOwnerClosesThroughOwnDropAlone()
         -- Read as a field rather than called: a method call on an owner is not
         -- checked for the member's existence, and a field read is.
         local got = diagsOf(acquire .. "\nprint(owner.drop)")
-        assert(got:find("NUPP2004", 1, true), "a public drop must not resolve beside close:\n" .. acquire)
+        assert(got:has("NUPP2004"), "a public drop must not resolve beside close:\n" .. acquire)
     end
 end
 
@@ -135,7 +138,7 @@ function M.twoLiveReadersOverOneCursorAreRefused()
         "\n"
     )
     local got = diagsOf(source)
-    assert(got:find("NUPP26%d%d:3"), "a second reader over one cursor must be refused: " .. got)
+    assert(NUPPPATTERN:test(got), "a second reader over one cursor must be refused: " .. got)
     assertClean(
         table.concat(
             {
@@ -154,7 +157,7 @@ end
 function M.aLineReaderReadTakesNoArguments()
     local source = "local lines = io.Reader.of('a'):lines()\nprint(lines:read(1))"
     local got = diagsOf(source)
-    assert(got:find("NUPP", 1, true), "Lines:read takes nothing but the reader: " .. got)
+    assert(got:has("NUPP"), "Lines:read takes nothing but the reader: " .. got)
     assertClean("local lines = io.Reader.of('a'):lines()\nprint(lines:read())")
 end
 
@@ -179,7 +182,7 @@ function M.memAndUtilRefusalsCarryTheLibraryPrefix()
     }) do
         local ok, reason = pcall(refused)
         assert(not ok, label .. " must refuse")
-        assert(tostring(reason):find("nupp: ", 1, true), label .. ": " .. tostring(reason))
+        assert(tostring(reason):has("nupp: "), label .. ": " .. tostring(reason))
     end
 end
 
@@ -325,7 +328,7 @@ function M.httpBodyHelpersRejectMalformedRuntimeInputs()
         }
     }) do
         local ok, problem = pcall(http.file, invalid)
-        assert(not ok and tostring(problem):find("needs a path", 1, true), tostring(problem))
+        assert(not ok and tostring(problem):has("needs a path"), tostring(problem))
     end
 
     for _, invalid in ipairs({
@@ -349,18 +352,14 @@ function M.httpBodyHelpersRejectMalformedRuntimeInputs()
         }
     }) do
         local ok, problem = pcall(http.reader, invalid)
-        assert(not ok and tostring(problem):find("needs a reader", 1, true), tostring(problem))
+        assert(not ok and tostring(problem):has("needs a reader"), tostring(problem))
     end
 
     local source = io.Reader.of("")
     for _, invalid in ipairs({false, "1", -1, 1.5, math.huge, 0 / 0}) do
         local ok, problem = pcall(http.reader, source, invalid)
         local message = tostring(problem)
-        assert(
-            not ok
-            and (message:find("nonnegative integer", 1, true) or message:find("expected an exact integer", 1, true)),
-            message
-        )
+        assert(not ok and (message:has("nonnegative integer") or message:has("expected an exact integer")), message)
     end
     source:close()
 
@@ -445,7 +444,7 @@ function M.browserFilesUseEffectsAndRejectMalformedBoundaries()
         }) do
             local before = #calls
             local accepted, message = pcall(browser.open, forged, "r")
-            assert(not accepted and tostring(message):find("paths must come from", 1, true), tostring(message))
+            assert(not accepted and tostring(message):has("paths must come from"), tostring(message))
             testAssert.eq(#calls, before, "text and another provider cannot reach browser storage")
         end
         local copied = pathApi.descriptor(path)
@@ -458,7 +457,7 @@ function M.browserFilesUseEffectsAndRejectMalformedBoundaries()
         testAssert.eq(kindReason, "unknown app path kind")
         testAssert.eq(#calls, before, "an invalid app path kind must not reach the host")
         local opened, invalidMode = pcall(browser.open, path, "sideways")
-        assert(not opened and tostring(invalidMode):find("no mode named", 1, true), tostring(invalidMode))
+        assert(not opened and tostring(invalidMode):has("no mode named"), tostring(invalidMode))
         testAssert.eq(#calls, before, "an invalid mode must not reach the host")
 
         local file = assert(browser.open(path, "r+"))
@@ -468,10 +467,10 @@ function M.browserFilesUseEffectsAndRejectMalformedBoundaries()
         testAssert.eq(assert(file:seek(3)), 3)
         local validCalls = #calls
         local sought, invalidOffset = pcall(file.seek, file, math.huge, "set")
-        assert(not sought and tostring(invalidOffset):find("must be an integer", 1, true), tostring(invalidOffset))
+        assert(not sought and tostring(invalidOffset):has("must be an integer"), tostring(invalidOffset))
         testAssert.eq(#calls, validCalls, "an invalid seek must not reach the host")
         local read, invalidCount = pcall(file.read, file, math.huge)
-        assert(not read and tostring(invalidCount):find("must be an integer", 1, true), tostring(invalidCount))
+        assert(not read and tostring(invalidCount):has("must be an integer"), tostring(invalidCount))
         testAssert.eq(assert(file:read(3)), "abc")
         assert(file:write("xy"))
         testAssert.eq(written, "xy")
@@ -480,18 +479,18 @@ function M.browserFilesUseEffectsAndRejectMalformedBoundaries()
         response["file-size"] = {size = math.huge}
         local size, sizeReason = file:size()
         testAssert.eq(size, nil)
-        assert(tostring(sizeReason):find("invalid size", 1, true), tostring(sizeReason))
+        assert(tostring(sizeReason):has("invalid size"), tostring(sizeReason))
 
         response.info = 7
         assert(not browser.exists(path), "malformed metadata must not report a path")
         response.list = 7
         local listed, listReason = browser.list(path)
         testAssert.eq(listed, nil)
-        assert(tostring(listReason):find("invalid directory listing", 1, true), tostring(listReason))
+        assert(tostring(listReason):has("invalid directory listing"), tostring(listReason))
         response.persist = {granted = "yes"}
         local persisted, persistReason = browser.requestPersistentStorage()
         assert(not persisted)
-        assert(tostring(persistReason):find("invalid persistence result", 1, true), tostring(persistReason))
+        assert(tostring(persistReason):has("invalid persistence result"), tostring(persistReason))
 
         file:close()
         testAssert.eq(calls[#calls].operation, "file-close")
@@ -505,7 +504,7 @@ function M.browserHttpRejectsUnsupportedClientPolicy()
     for _, options in ipairs({{useragent = "nupp-test"}, {connecttimeoutms = 10}}) do
         local ok, problem = pcall(browser.newclient, options)
         assert(
-            not ok and tostring(problem):find("does not support option", 1, true),
+            not ok and tostring(problem):has("does not support option"),
             "unsupported shared options must fail explicitly: " .. tostring(problem)
         )
     end
@@ -521,7 +520,7 @@ function M.browserHttpRejectsMalformedSharedInputsBeforeEffects()
         local client = browser.newclient()
         local ok, problem = pcall(client.send, client, request)
         client:close()
-        assert(not ok and tostring(problem):find(expected, 1, true), tostring(problem))
+        assert(not ok and tostring(problem):has(expected), tostring(problem))
     end
 
     rejected({url = assert(uri.URI.of("file:///tmp/result"))}, "must use http or https")
@@ -573,7 +572,7 @@ function M.nativeHttpProviderRejectsMalformedBoundaries()
         {options = {insecurehosts = {[2] = "example.com"}}, expected = "dense list"},
     }) do
         local ok, problem = pcall(provider.newclient, case.options)
-        assert(not ok and tostring(problem):find(case.expected, 1, true), tostring(problem))
+        assert(not ok and tostring(problem):has(case.expected), tostring(problem))
     end
 
     local client = provider.newclient()
@@ -584,11 +583,11 @@ function M.nativeHttpProviderRejectsMalformedBoundaries()
     head.status = 99
     local response, reason = client:send(request)
     testAssert.eq(response, nil)
-    assert(tostring(reason):find("response status", 1, true), tostring(reason))
+    assert(tostring(reason):has("response status"), tostring(reason))
     head.status, head.version = 200, 99
     response, reason = client:send(request)
     testAssert.eq(response, nil)
-    assert(tostring(reason):find("protocol version", 1, true), tostring(reason))
+    assert(tostring(reason):has("protocol version"), tostring(reason))
     testAssert.eq(closed, 2, "malformed native responses release their transfer")
     client:close()
     request:close()
@@ -706,7 +705,7 @@ function M.anHttpClientPumpsItsTransfersOnRequest()
     client:pump(25)
     testAssert.eq(polls, 3, "a pump told to wait drains, sleeps, and drains again")
     local ok, problem = pcall(client.pump, client, -1)
-    assert(not ok and tostring(problem):find("timeoutms", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("timeoutms"), tostring(problem))
     client:close()
     client:pump()
     testAssert.eq(polls, 3, "a closed client drives nothing")
@@ -725,29 +724,29 @@ function M.browserCryptoRejectsMalformedHostValues()
     testAssert.eq(browser.randombytes(1), "\0")
     returned.random = {bytesBase64 = byteapi.base64encode("short")}
     local ok, problem = pcall(browser.randombytes, 6)
-    assert(not ok and tostring(problem):find("bytesBase64", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("bytesBase64"), tostring(problem))
     returned.random = {bytesBase64 = "not base64"}
     ok, problem = pcall(browser.randombytes, 1)
-    assert(not ok and tostring(problem):find("bytesBase64", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("bytesBase64"), tostring(problem))
 
     returned.sha256 = string.rep("a", 64)
     testAssert.eq(browser.sha256("value"), returned.sha256)
     returned.sha256 = string.rep("A", 64)
     ok, problem = pcall(browser.sha256, "value")
-    assert(not ok and tostring(problem):find("SHA-256", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("SHA-256"), tostring(problem))
 
     returned["hmac-sha256"] = {digestBase64 = byteapi.base64encode(string.rep("x", 32))}
     testAssert.eq(#browser.digest("key", "value"), 32)
     returned["hmac-sha256"] = {digestBase64 = byteapi.base64encode("short")}
     ok, problem = pcall(browser.digest, "key", "value")
-    assert(not ok and tostring(problem):find("digestBase64", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("digestBase64"), tostring(problem))
 
     returned.random = {bytesBase64 = byteapi.base64encode(string.rep("\0", 10)), wallTimeMs = 1.5}
     ok, problem = pcall(browser.uuid7)
-    assert(not ok and tostring(problem):find("wall time", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("wall time"), tostring(problem))
     returned.random = {bytesBase64 = byteapi.base64encode(string.rep("\0", 10)), wallTimeMs = 281474976710656}
     ok, problem = pcall(browser.uuid7)
-    assert(not ok and tostring(problem):find("wall time", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("wall time"), tostring(problem))
 end
 
 function M.browserSystemRejectsMalformedParallelism()
@@ -760,7 +759,7 @@ function M.browserSystemRejectsMalformedParallelism()
     for _, malformed in ipairs({false, {}, {availableParallelism = 0}, {availableParallelism = 1.5}}) do
         value = malformed
         local ok, problem = pcall(browser.availableparallelism)
-        assert(not ok and tostring(problem):find("invalid available parallelism", 1, true), tostring(problem))
+        assert(not ok and tostring(problem):has("invalid available parallelism"), tostring(problem))
     end
     value = {availableParallelism = 3}
     testAssert.eq(browser.availableparallelism(), 3)
@@ -788,7 +787,7 @@ function M.browserTimeRejectsMalformedClocksAndWakeResults()
     for _, malformed in ipairs({"12", -1, math.huge}) do
         values.now = malformed
         local ok, problem = pcall(browser.now)
-        assert(not ok and tostring(problem):find("invalid clock value", 1, true), tostring(problem))
+        assert(not ok and tostring(problem):has("invalid clock value"), tostring(problem))
     end
     values.now = 12.5
     local woke
@@ -850,14 +849,14 @@ function M.browserHttpRejectsMalformedHostValuesAndReleasesBodies()
             returned = case.value
             local response, reason = client:send(request)
             testAssert.eq(response, nil)
-            assert(tostring(reason):find(case.expected, 1, true), tostring(reason))
+            assert(tostring(reason):has(case.expected), tostring(reason))
         end
         testAssert.eq(table.concat(released, ","), "2,3,4", "malformed metadata releases valid body handles")
 
         returned = {status = 200, body = 5, bodyBytes = 0, headers = {}}
         copied = 1
         local sent, invalidCopy = pcall(client.send, client, request)
-        assert(not sent and tostring(invalidCopy):find("copied byte count", 1, true), tostring(invalidCopy))
+        assert(not sent and tostring(invalidCopy):has("copied byte count"), tostring(invalidCopy))
         testAssert.eq(released[#released], 5)
 
         assert(type(discard) == "function", "browser HTTP supplies a late-response discard")
@@ -986,7 +985,7 @@ function M.browserGpuValidatesHostHandlesAndReleasesContextResources()
         returned = malformed
         local ok, problem = pcall(context.buffer, context, element, 1)
         assert(
-            not ok and tostring(problem):find("invalid buffer handle", 1, true),
+            not ok and tostring(problem):has("invalid buffer handle"),
             "malformed browser GPU handle must fail at creation: " .. tostring(problem)
         )
     end
@@ -995,7 +994,7 @@ function M.browserGpuValidatesHostHandlesAndReleasesContextResources()
     assert(buffer._handle == 4294967295)
     local duplicateBuffer, duplicateBufferProblem = pcall(context.buffer, context, element, 1)
     assert(
-        not duplicateBuffer and tostring(duplicateBufferProblem):find("duplicate buffer handle", 1, true),
+        not duplicateBuffer and tostring(duplicateBufferProblem):has("duplicate buffer handle"),
         tostring(duplicateBufferProblem)
     )
 
@@ -1003,7 +1002,7 @@ function M.browserGpuValidatesHostHandlesAndReleasesContextResources()
     -- on the VM already where a dynamic caller hands it to an integer parameter.
     local function fractionalRefused(problem, own)
         problem = tostring(problem)
-        return problem:find(own, 1, true) ~= nil or problem:find("expected an exact integer", 1, true) ~= nil
+        return problem:has(own) or problem:has("expected an exact integer")
     end
 
     local fractionalBuffer, fractionalBufferProblem = pcall(context.buffer, context, element, 1.5)
@@ -1029,7 +1028,7 @@ function M.browserGpuValidatesHostHandlesAndReleasesContextResources()
             1
         )
         assert(
-            not ok and tostring(problem):find("invalid kernel handle", 1, true),
+            not ok and tostring(problem):has("invalid kernel handle"),
             "malformed browser GPU handle must fail at compilation: " .. tostring(problem)
         )
     end
@@ -1046,7 +1045,7 @@ function M.browserGpuValidatesHostHandlesAndReleasesContextResources()
         1
     )
     assert(
-        not duplicateKernel and tostring(duplicateKernelProblem):find("duplicate kernel handle", 1, true),
+        not duplicateKernel and tostring(duplicateKernelProblem):has("duplicate kernel handle"),
         tostring(duplicateKernelProblem)
     )
     local fractionalDispatch, fractionalDispatchProblem = pcall(context.bindkernel, context, kernel, 1.5)
@@ -1074,7 +1073,7 @@ function M.browserGpuProtectsCancelledResourcesAndTransferLeases()
             end,
         })
         local ok, problem = pcall(browser.open)
-        assert(not ok and tostring(problem):find("invalid open response", 1, true), tostring(problem))
+        assert(not ok and tostring(problem):has("invalid open response"), tostring(problem))
     end
 
     local cancelledHost = {
@@ -1283,7 +1282,7 @@ function M.browserEffectsRejectMalformedResponsesBeforeDispatch()
         assert(json.decode(encoded).kind == "effects")
         local completed, problem = coroutine.resume(parked, malformed)
         assert(not completed)
-        assert(tostring(problem):find("invalid effect response", 1, true), tostring(problem))
+        assert(tostring(problem):has("invalid effect response"), tostring(problem))
         assert(not resumed, "a malformed batch must not dispatch any response")
         cancel()
     end
@@ -1354,12 +1353,12 @@ function M.browserResponsesValidateHostEnvelopes()
 
     answer = {ok = false, error = "refused"}
     local succeeded, failure = pcall(response.await, "test", {operation = "read"})
-    assert(not succeeded and tostring(failure):find("browser test failed: refused", 1, true), tostring(failure))
+    assert(not succeeded and tostring(failure):has("browser test failed: refused"), tostring(failure))
 
     for _, malformed in ipairs({7, {}, {ok = "yes"}, {ok = false}, {ok = false, error = 7}}) do
         answer = malformed
         local accepted, problem = pcall(response.await, "test", {operation = "read"})
-        assert(not accepted and tostring(problem):find("invalid", 1, true), tostring(problem))
+        assert(not accepted and tostring(problem):has("invalid"), tostring(problem))
     end
 end
 
@@ -1899,7 +1898,7 @@ if shell ~= nil then inspect(shell) shell:close() end
 ]]
     )
     local diagnostics = diagsOf("local child = io.process")
-    assert(diagnostics:find("NUPP2004", 1, true), "io exposes no process namespace: " .. diagnostics)
+    assert(diagnostics:has("NUPP2004"), "io exposes no process namespace: " .. diagnostics)
 end
 
 function M.popenProcessesSatisfyLuaFileContracts()
@@ -2525,7 +2524,7 @@ function M.jsonEncodingRefusesEveryMalformedUtf8Shape()
         if valid then
             testAssert.eq(result, case[4] or ('"' .. value .. '"'), "the encoding of " .. what)
         else
-            assert(tostring(result):find("invalid UTF-8", 1, true), "a refusal says what was wrong with " .. what)
+            assert(tostring(result):has("invalid UTF-8"), "a refusal says what was wrong with " .. what)
         end
         -- The same bytes as an object key take the same route as a value.
         testAssert.eq(pcall(json.encode, {[value] = 1}), valid, "encoding " .. what .. " as a key")
@@ -2576,7 +2575,7 @@ end
 
 function M.removedPegNamespaceDoesNotResolve()
     local got = diagsOf("return nupp.peg")
-    assert(got:find("NUPP2004", 1, true), got)
+    assert(got:has("NUPP2004"), got)
     testAssert.eq(
         #native.features({
             ["stdlib.peg"] = true,
@@ -2739,7 +2738,7 @@ end
 ]]
     )
     assert(
-        diagnostics:find("NUPP2004", 1, true),
+        diagnostics:has("NUPP2004"),
         "generated GPU hooks must be inaccessible to application source: " .. diagnostics
     )
     diagnostics = diagsOf(
@@ -2749,7 +2748,7 @@ local function expose(borrows child: process.Process): nil
 end
 ]]
     )
-    assert(diagnostics:find("NUPP2209", 1, true), "process handles must be inaccessible to application source")
+    assert(diagnostics:has("NUPP2209"), "process handles must be inaccessible to application source")
 end
 
 function M.applicationProcessStreamsHideTransportMachinery()
@@ -2770,7 +2769,7 @@ end
 ]]
             ):format(example[1], example[1], example[2])
         )
-        assert(diagnostics:find(example[3], 1, true), "process stream hooks stay private or absent: " .. diagnostics)
+        assert(diagnostics:has(example[3]), "process stream hooks stay private or absent: " .. diagnostics)
     end
 end
 
@@ -2793,9 +2792,7 @@ function M.applicationResourcesHideLifecycleAndTransportMachinery()
             ):format(example[1], example[2], example[3])
         )
         assert(
-            diagnostics:find("NUPP2209", 1, true)
-            or diagnostics:find("NUPP2004", 1, true)
-            or diagnostics:find("NUPP2006", 1, true),
+            diagnostics:has("NUPP2209") or diagnostics:has("NUPP2004") or diagnostics:has("NUPP2006"),
             table.concat(example, ".") .. " must be inaccessible: " .. diagnostics
         )
     end
@@ -2832,7 +2829,7 @@ function M.suspensionRecordsHideProviderState()
                 ):format(module, record, spelling)
             )
             assert(
-                diagnostics:find("NUPP2004", 1, true) or diagnostics:find("NUPP2006", 1, true),
+                diagnostics:has("NUPP2004") or diagnostics:has("NUPP2006"),
                 module .. "." .. record .. "." .. spelling .. " must not be reachable: " .. diagnostics
             )
         end
@@ -2864,10 +2861,7 @@ end
                 'const io = require("io")\nlocal function leak(borrows value: io.%s): nil\nlocal state = value.%s\nend'
             ):format(example[1], example[2])
         )
-        assert(
-            diagnostics:find("NUPP2004", 1, true),
-            "scalar state must not belong to its public contract: " .. diagnostics
-        )
+        assert(diagnostics:has("NUPP2004"), "scalar state must not belong to its public contract: " .. diagnostics)
     end
     for _, name in ipairs({
         "nupp.io.internal.bytes",
@@ -2876,17 +2870,14 @@ end
         "io.internal.files.messages"
     }) do
         local diagnostics = diagsOf(('local hidden = require(%q)'):format(name))
-        assert(diagnostics:find("NUPP2144", 1, true), name .. " must reject application imports: " .. diagnostics)
+        assert(diagnostics:has("NUPP2144"), name .. " must reject application imports: " .. diagnostics)
     end
 end
 
 function M.filesystemTypesArePublicOnlyThroughOs()
     assertClean("local function expose(value: os.FsCaps): os.FsCaps\nreturn value\nend")
     local diagnostics = diagsOf("local function expose(value: io.internal.files.messages.FsCaps): nil\nend")
-    assert(
-        diagnostics:find("NUPP2144", 1, true),
-        "filesystem declarations reject qualified application access: " .. diagnostics
-    )
+    assert(diagnostics:has("NUPP2144"), "filesystem declarations reject qualified application access: " .. diagnostics)
 end
 
 function M.ioCanonicalStorageMembersHaveNoPrecedingRuntimeAliases()
@@ -2933,14 +2924,14 @@ function M.lineAdaptersTakeTheirReaderAndRetireTheFactories()
     local got = diagsOf([[local source = io.Reader.of("one\ntwo")
 local lines = source:lines()
 print(source:read(1))]])
-    assert(got:find("NUPP26%d%d:3"), "lines takes its source: " .. got)
+    assert(NUPPPATTERN:test(got), "lines takes its source: " .. got)
     for _, source in ipairs({
         "local removed = io.newlines",
         "local removed = io.processexit",
         "local function removed(exit: io.Process.Exit): nil\nprint(exit.succeeded)\nend",
     }) do
         local diagnostics = diagsOf(source)
-        assert(diagnostics:find("NUPP2004", 1, true), diagnostics)
+        assert(diagnostics:has("NUPP2004"), diagnostics)
     end
 end
 

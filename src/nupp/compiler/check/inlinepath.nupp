@@ -20,6 +20,9 @@ local lints = require("nupp.compiler.lints")
 local state = require("nupp.compiler.check.state")
 local importplan = require("nupp.compiler.check.importplan")
 
+local regex = require("regex")
+local SPACEPATTERN = regex.compile([=[[[:space:]]]=])
+
 const LINT = "inline-module-path"
 const FIX_TITLE = "import module paths"
 
@@ -84,7 +87,7 @@ local function help(use: Use): string
     if use.declaration then
         return ("add `%s` and write `%s`"):format(use.declaration, use.text)
     end
-    if use.moduleName and not use.member and use.text and not use.text:find("(", 1, true) then
+    if use.moduleName and not use.member and use.text and not use.text:has("(") then
         return ("write `%s`, which already holds %q"):format(use.text, use.moduleName)
     end
 
@@ -104,7 +107,7 @@ export function sweep(c: state.Checker): nil
         or type(source) ~= "string"
         or c.declarationFile
         or c.opts.generatedSource
-        or filename and (filename:match("%.lua$") or filename:match("%.d%.nupp$"))
+        or filename and (filename:endswith(".lua") or filename:endswith(".d.nupp"))
     then
         return
     end
@@ -166,7 +169,8 @@ export function sweep(c: state.Checker): nil
                     local first, last = cst.firstToken(value), cst.lastToken(value)
                     if first
                     and last
-                    and source:sub(first.offset, last.offset + #last.text - 1):gsub("%s", "") == moduleName then
+                    and SPACEPATTERN:replace(source:sub(first.offset, last.offset + #last.text - 1), "") == moduleName
+                    then
                         covered[first.offset] = true
                         uses[
                             #uses + 1
@@ -209,7 +213,7 @@ export function sweep(c: state.Checker): nil
                     local valueFirst, valueLast = path[1], path[#path]
                     local written = source:sub(valueFirst.offset, valueLast.offset + #valueLast.text - 1)
                     local safe = spelling(path) == moduleName .. "." .. member
-                    and written:gsub("%s", "") == spelling(path)
+                    and SPACEPATTERN:replace(written, "") == spelling(path)
                     if safe then
                         for _, token in ipairs(result.tokens) do
                             if token.offset >= first.offset then
@@ -221,7 +225,7 @@ export function sweep(c: state.Checker): nil
                             end
                         end
                     end
-                    if safe and not source:sub(first.offset, last.offset + #last.text - 1):find("--", 1, true) then
+                    if safe and not source:sub(first.offset, last.offset + #last.text - 1):has("--") then
                         covered[path[1].offset] = true
                         uses[
                             #uses + 1
@@ -283,7 +287,7 @@ export function sweep(c: state.Checker): nil
             -- A comment between name components belongs to the authored path.
             -- Leave it where it was written rather than deleting or relocating it.
             local segment = source:sub(first.offset, last.offset + #last.text - 1)
-            if segment:find("--", 1, true) or segment:gsub("%s", "") ~= spelling(path, count) then
+            if segment:has("--") or SPACEPATTERN:replace(segment, "") ~= spelling(path, count) then
                 return
             end
             covered[first.offset] = true

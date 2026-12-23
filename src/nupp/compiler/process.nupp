@@ -22,6 +22,15 @@ local type ProcessHost = {spawn: function({string}, ChildOptions): (affine(Nativ
 const _DYNAMIC_REQUIRES = "@requires-dynamically io.internal.process"
 local loadProcess: function(string): ProcessHost = require
 
+local regex = require("regex")
+local NATIVEPATHPATTERN = regex.compile([[^/([A-Za-z])(/)]])
+local QUOTEPATTERN = regex.compile([=[[[:space:]"]]=])
+local QUOTEPATTERN2 = regex.compile([[(\\*)"]])
+local BINNUPPPATTERN = regex.compile([[(?s)^(.*)/bin/nupp$]])
+local COMMANDPATTERN = regex.compile([[^[A-Za-z_][A-Za-z0-9_]*$]])
+local DIGITSPATTERN = regex.compile([[[0-9]+]])
+local QUOTEPATTERN3 = regex.compile([[(\\+)$]])
+
 local process = {}
 
 --- Where launching a child reads the environment. A test standing in an environment
@@ -76,7 +85,7 @@ local windows = package.config:sub(1, 1) == "\\"
 -- so their redirection path must be returned to the native spelling first.
 local function nativePath(path)
     if windows then
-        return (path:gsub("^/([A-Za-z])(/)", "%1:%2"))
+        return (NATIVEPATHPATTERN:replace(path, "${1}:${2}"))
     end
     return path
 end
@@ -87,22 +96,22 @@ local function quote(arg)
         if arg == "" then
             return '""'
         end
-        if not arg:find('[%s"]') then
+        if not QUOTEPATTERN:test(arg) then
             return arg
         end
-        return '"' .. arg:gsub('(\\*)"', '%1%1\\"'):gsub('(\\+)$', '%1%1') .. '"'
+        return '"' .. QUOTEPATTERN3:replace(QUOTEPATTERN2:replace(arg, "${1}${1}\\\""), "${1}${1}") .. '"'
     end
 
-    return "'" .. arg:gsub("'", "'\\''") .. "'"
+    return "'" .. arg:replace("'", "'\\''") .. "'"
 end
 
 local function launcherCheckout(executable: string): string?
-    local path = tostring(executable):gsub("\\", "/")
+    local path = tostring(executable):replace("\\", "/")
     if path == "bin/nupp" then
         return "."
     end
 
-    return path:match("^(.*)/bin/nupp$")
+    return BINNUPPPATTERN:find(path)?.:get(1)
 end
 
 -- A compiler on the native core was started by scripts/core-cli, which names
@@ -224,7 +233,7 @@ function process.command(argv: {string}, opts: process.Options?): string
         end
         table.sort(names)
         for _, name in ipairs(names) do
-            assert2(name:match("^[%a_][%w_]*$"), "invalid environment name")
+            assert2(COMMANDPATTERN:find(name)?.text, "invalid environment name")
             if windows then
                 -- The closing quote, rather than whitespace before `&&`, ends
                 -- the value. `set NAME=value &&` stores that space in NAME.
@@ -247,7 +256,7 @@ function process.command(argv: {string}, opts: process.Options?): string
         -- arguments are the launched program's to parse, and where `launchArgs`
         -- put a shell in front, that shell reads the rest and wants them as they
         -- were written.
-        parts[#parts + 1] = quote(windows and index == 1 and (arg:gsub("/", "\\")) or arg)
+        parts[#parts + 1] = quote(windows and index == 1 and (arg:replace("/", "\\")) or arg)
     end
     local command = table.concat(parts, " ")
     -- An empty directory is the current one. `cd ""` keeps it in a POSIX shell,
@@ -285,7 +294,7 @@ function process.mkdirCommand(path: string, forWindows: boolean?): {string}
     if forWindows then
         -- cmd.exe's mkdir does not accept normalized forward-slash paths and, unlike
         -- mkdir -p, reports an error when the directory already exists.
-        path = path:gsub("/", "\\")
+        path = path:replace("/", "\\")
         return {"cmd", "/d", "/c", "if", "not", "exist", path, "mkdir", path}
     end
 
@@ -368,7 +377,7 @@ function process.captureAll(commands: {{string}}, opts: process.Options?): {{
         end
         local statusFile = io.open(tmp .. ".status", "rb")
         if statusFile then
-            status = tonumber((statusFile:read("*a") or ""):match("%d+"))
+            status = tonumber(DIGITSPATTERN:find(statusFile:read("*a") or "")?.text)
             statusFile:close()
         end
         os.remove(tmp)

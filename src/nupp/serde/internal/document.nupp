@@ -7,6 +7,10 @@ local plans = require("nupp.serde.internal.json.plan")
 local json = require("nupp.serde.internal.json.values")
 local timestamps = require("nupp.serde.internal.timestamps")
 
+local regex = require("regex")
+local BIGINTEGERPATTERN = regex.compile([[^-?[0-9]+$]])
+local BIGINTEGERPATTERN2 = regex.compile([[^-?[1-9][0-9]*$]])
+
 -- The member a document reads and writes at; JSON's default policy owns it.
 export record Member is core.Member
     @readonly name: string
@@ -485,7 +489,7 @@ end
 
 export function bigInteger(value: string): Document
     assert2(
-        value:match("^-?[0-9]+$") and (value == "0" or value == "-0" or value:match("^-?[1-9][0-9]*$")),
+        BIGINTEGERPATTERN:find(value)?.text and (value == "0" or value == "-0" or BIGINTEGERPATTERN2:find(value)?.text),
         "invalid big integer"
     )
 

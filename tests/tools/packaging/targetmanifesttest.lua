@@ -39,7 +39,7 @@ function M.capabilityDescriptorsRejectUnknownAndDuplicateEntries()
 
     write(dir .. "/capabilities.json", '{"schema":2,"capabilities":[],"extra":true}\n')
     local _, unknown = capabilities.find(record, "provider", "generator", "codegen")
-    assert(unknown:find("unknown key extra", 1, true), unknown)
+    assert(unknown:has("unknown key extra"), unknown)
 
     write(
         dir .. "/capabilities.json",
@@ -50,7 +50,7 @@ function M.capabilityDescriptorsRejectUnknownAndDuplicateEntries()
 ]]
     )
     local _, duplicate = capabilities.find(record, "provider", "generator", "codegen")
-    assert(duplicate:find("duplicates capability codegen", 1, true), duplicate)
+    assert(duplicate:has("duplicates capability codegen"), duplicate)
     remove(dir)
 end
 
@@ -124,7 +124,7 @@ function M.aBinaryBuildWithoutACoreRuntimeIsRefused()
     assert(not built, "nor anything else")
     local refused = false
     for _, diagnostic in ipairs(diagnostics) do
-        if diagnostic.code == "NUPP0002" and tostring(diagnostic.msg):find("needs the core runtime", 1, true) then
+        if diagnostic.code == "NUPP0002" and tostring(diagnostic.msg):has("needs the core runtime") then
             refused = true
         end
     end

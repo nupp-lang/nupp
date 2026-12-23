@@ -20,7 +20,7 @@ for _, count in ipairs({-1, 1.5, math.huge, 0 / 0, "1", false, 1048577} as {any}
     invalid = invalid
         and not ok
         and type(why) == "string"
-        and string.find(why as string, "random byte count must be an integer between 0 and 1048576", 1, true) ~= nil
+        and (why as string):has("random byte count must be an integer between 0 and 1048576")
 end
 local missing, _ = pcall(random)
 if invalid and not missing then

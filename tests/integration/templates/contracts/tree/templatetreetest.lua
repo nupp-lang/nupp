@@ -50,7 +50,7 @@ function M.aSymlinkIsReportedRatherThanFollowed()
     local into = tempDirectory()
     local plan, err = template.plan({kind = "directory", path = dir}, into)
     testAssert.eq(plan, nil, "a tree holding a link produces no plan")
-    assert(err:find("symbolic link", 1, true), err)
+    assert(err:has("symbolic link"), err)
     assert(not exists(into), "and nothing was written")
     remove(dir)
 end
@@ -59,7 +59,7 @@ function M.aDirectoryWithoutATemplateManifestIsNotATemplate()
     local dir = templateDirectory({["some.txt"] = "x"})
     local plan, err = template.plan({kind = "directory", path = dir}, tempDirectory())
     testAssert.eq(plan, nil, "no manifest, no plan")
-    assert(err:find("template.lua", 1, true), err)
+    assert(err:has("template.lua"), err)
     remove(dir)
 end
 

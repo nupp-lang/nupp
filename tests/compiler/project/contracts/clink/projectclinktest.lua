@@ -14,6 +14,10 @@ local callingProject = fixture.callingProject
 local hostSystem = require("helpers.projectfixture").hostSystem
 local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
 
+local regex = require("regex")
+local TRIPLEPATTERN = regex.compile([[cdef function (__nupp_bridge_[a-f0-9]+)\(value: int32\)]])
+local CLAMPPATTERN = regex.compile([[cdef function (__nupp_bridge_[a-f0-9]+)\(arg0: int32, arg1: int32, arg2: int32\)]])
+
 local M = {}
 
 function M.cDependencyLinksAStaticClosureIntoItsSharedLibrary()
@@ -64,10 +68,10 @@ function M.cDependencyNamesItsLibraryRelativeToTheModuleThatLoadsIt()
 
     local binding = read(dir .. "/out/generated/tiny.nupp")
     assert(
-        binding:find('from "@lib/' .. libraryName("tiny") .. '"', 1, true),
+        binding:has('from "@lib/' .. libraryName("tiny") .. '"'),
         "the binding names the library relative to the output tree: " .. binding
     )
-    assert(not binding:find(dir, 1, true), "and the build directory does not appear in it: " .. binding)
+    assert(not binding:has(dir), "and the build directory does not appear in it: " .. binding)
 
     -- The ordinary case first: a project built and run where it was built has to
     -- go on loading, since this changes how every existing one names its library.
@@ -102,7 +106,7 @@ return {
     })
     testAssert.eq(project.build(dir), 0)
     local binding = read(dir .. "/out/generated/tiny.nupp")
-    assert(binding:find('from "m"', 1, true), "a platform library name is left exactly as it was: " .. binding)
+    assert(binding:has("from \"m\""), "a platform library name is left exactly as it was: " .. binding)
     remove(dir)
 end
 
@@ -157,13 +161,13 @@ static inline int32_t tiny_triple(int32_t value) { return value * TINY_SCALE; }
     assert(exists(library), "header-only bridge shared library emitted")
     assert(exists(dir .. "/out/generated/tiny_bridge.c"), "deterministic bridge source emitted")
     local binding = read(dir .. "/out/generated/tiny.nupp")
-    assert(binding:find("local tiny_triple = __nupp_bridge_", 1, true), "inline exported under its logical name")
-    assert(binding:find("local TINY_CLAMP = __nupp_bridge_", 1, true), "macro exported under its logical name")
-    assert(binding:find("local TINY_IGNORE = __nupp_bridge_", 1, true), "void macro exported under its logical name")
+    assert(binding:has("local tiny_triple = __nupp_bridge_"), "inline exported under its logical name")
+    assert(binding:has("local TINY_CLAMP = __nupp_bridge_"), "macro exported under its logical name")
+    assert(binding:has("local TINY_IGNORE = __nupp_bridge_"), "void macro exported under its logical name")
 
-    local triple = binding:match("cdef function (__nupp_bridge_[%da-f]+)%(value: int32%)")
+    local triple = TRIPLEPATTERN:find(binding)?.:get(1)
     assert(triple, "physical inline symbol recorded")
-    local clamp = binding:match("cdef function (__nupp_bridge_[%da-f]+)%(arg0: int32, arg1: int32, arg2: int32%)")
+    local clamp = CLAMPPATTERN:find(binding)?.:get(1)
     assert(clamp, "physical macro symbol recorded")
     testAssert.eq(answerFrom(dir), "42", "bridge compilation receives the dependency's preprocessor flags")
     remove(dir)

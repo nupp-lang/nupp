@@ -2,6 +2,9 @@ local ffi = require("ffi")
 local json = require("simdjson_bench_native")
 local spike = require("serde_spike")
 
+local regex = require("regex")
+local SUFFIXPATTERN = regex.compile([[(?s)^preparedDecode(.*)Buffer$]])
+
 io.stdout:setvbuf("no")
 
 local jsonOutput = arg[1] == "--json"
@@ -173,7 +176,7 @@ local outputCases = {
 }
 
 local function compileRunner(case)
-    local suffix = case.call:match("^preparedDecode(.*)Buffer$")
+    local suffix = SUFFIXPATTERN:find(case.call)?.:get(1)
     local input
     if suffix then
         local getter = suffix:sub(1, 1):lower() .. suffix:sub(2) .. "Json"

@@ -493,7 +493,7 @@ end
 function M.aGraphOfAnotherOwnerIsRefused()
     local p, initializer, late = requiring()
     local problem = route.refusal(p, initializer.owner, late.graph, initializer.sites)
-    assert(problem and problem:find("^evaluate: graph refused: "), tostring(problem))
+    assert(problem and problem:startswith("evaluate: graph refused: "), tostring(problem))
 end
 
 -- A graph of more blocks than a core graph carries is refused, and one of

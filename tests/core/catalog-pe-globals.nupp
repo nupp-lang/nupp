@@ -1,5 +1,8 @@
 module nupp.core.catalogpeglobals
 
+local regex = require("regex")
+local RAISEDPATTERN = regex.compile([[([A-Za-z]+)$]])
+
 -- A raising function that first tests a global the caller set, as the test
 -- library's `notexecuted` tests the runner's case context. Interpreting the
 -- test at build time would answer what the compiler's own global table
@@ -47,7 +50,7 @@ local function raised(f: any): string
         return (problem as any).reason
     end
 
-    return tostring(problem):match("([%a]+)$") ?? "?"
+    return RAISEDPATTERN:find(tostring(problem))?.:get(1) ?? "?"
 end
 
 assert(plain() == "outside", "plain outside")

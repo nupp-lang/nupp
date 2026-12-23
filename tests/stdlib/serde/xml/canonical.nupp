@@ -5,6 +5,16 @@ module tests.stdlib.serde.xml.canonical
 
 local xml = require("serde.xml")
 
+local regex = require("regex")
+local DIRECTORYPATTERN = regex.compile([[(?s)^(.*/)]])
+local NAMEPATTERN = regex.compile([=[<!ENTITY[[:space:]]+([A-Za-z0-9\-.]+)[[:space:]]+SYSTEM[[:space:]]+"([^"]+)">]=])
+local BASEPATTERN = regex.compile([[(?s)<TESTCASES[^>]*?xml:base="([^"]*)"[^>]*>(.*?)</TESTCASES>]])
+local ENTITYPATTERN = regex.compile([[&([A-Za-z0-9\-.]+);]])
+local MANIFESTPATTERN = regex.compile([=[^[[:space:]]*<\?xml[^>]*\?>]=])
+local SPACESPATTERN = regex.compile([=[[[:space:]]+]=])
+local DATAPATTERN = regex.compile([=[(?s)^<\?[^[:space:]?]+[[:space:]]*(.*?)\?>$]=])
+local RESULTPATTERN = regex.compile([[(?s)^<!DOCTYPE.*?\]>\n]])
+
 export record Case
     id: string
     type: string
@@ -33,7 +43,7 @@ end
 export const read = slurp
 
 local function directory(path: string): string
-    return (path:match("^(.*/)") or "") as string
+    return (DIRECTORYPATTERN:find(path)?.:get(1) or "") as string
 end
 
 --- Every case the suite's master manifest reaches, in order.
@@ -42,16 +52,19 @@ end
 export function suite(root: string): {Case}
     local master = assert(slurp(root .. "/xmlconf.xml"), "cannot read " .. root .. "/xmlconf.xml")
     local files: {[string]: string} = {}
-    for name, system in master:gmatch("<!ENTITY%s+([%w%-%.]+)%s+SYSTEM%s+\"([^\"]+)\">") do
+    for namematch in NAMEPATTERN:each(master) do
+        local name, system = namematch:get(1) as string, namematch:get(2) as string
         files[name] = system
     end
     local cases: {Case} = {}
-    for base, body in master:gmatch("<TESTCASES[^>]-xml:base=\"([^\"]*)\"[^>]*>(.-)</TESTCASES>") do
-        for entity in body:gmatch("&([%w%-%.]+);") do
+    for basematch in BASEPATTERN:each(master) do
+        local base, body = basematch:get(1) as string, basematch:get(2) as string
+        for entitymatch in ENTITYPATTERN:each(body) do
+            local entity = entitymatch:get(1) as string
             local system = assert(files[entity], "no file for " .. entity)
             local file = root .. "/" .. system
             local manifest = assert(slurp(file), "cannot read " .. file)
-            manifest = manifest:gsub("^%s*<%?xml[^>]*%?>", "")
+            manifest = MANIFESTPATTERN:replace(manifest, "")
             local r = xml.reader("<wrap>" .. manifest .. "</wrap>")
             local bases: {string} = {directory(file)}
             local current: Case? = nil
@@ -84,7 +97,9 @@ export function suite(root: string): {Case}
                     parts[#parts + 1] = r:text()
                 elseif kind == xml.END and r:nameis("TEST") and current ~= nil then
                     local found = current as Case
-                    found.description = (table.concat(parts):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", ""))
+                    found.description = (
+                        (SPACESPATTERN:replace(table.concat(parts), " "):cutprefix(" ")):cutsuffix(" ")
+                    )
                     cases[#cases + 1] = found
                     current = nil
                 end
@@ -105,7 +120,7 @@ export function namespaced(case: Case): boolean
     end
     local recommendation = case.recommendation or ""
 
-    return recommendation:find("^NS") ~= nil or case.namespace == "yes"
+    return recommendation:startswith("NS") or case.namespace == "yes"
 end
 
 local ESCAPES: {
@@ -159,7 +174,7 @@ export function canonical(document: string, namespaces: boolean): string
         elseif kind == xml.PI then
             local body = r:text()
             local target = r:name()
-            local data = body:match("^<%?[^%s?]+%s*(.-)%?>$") or ""
+            local data = DATAPATTERN:find(body)?.:get(1) or ""
             out[#out + 1] = "<?" .. target .. " " .. data .. "?>"
         end
     end
@@ -170,6 +185,6 @@ end
 --- An expected output in the first canonical form: a second-form DOCTYPE of
 --- notations is dropped, since this reader reports none.
 export function expected(text: string): string
-    local result = text:gsub("^<!DOCTYPE.-%]>\n", "")
+    local result = RESULTPATTERN:replace(text, "")
     return result
 end

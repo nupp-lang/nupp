@@ -11,7 +11,7 @@ local readonly = "attempt to modify a readonly table"
 
 local function refused(f: function(): nil): boolean
     local ok, problem = pcall(f)
-    return not ok and tostring(problem):find(readonly, 1, true) ~= nil
+    return not ok and tostring(problem):has(readonly)
 end
 
 -- Freezing a frozen table raises, as Luau's table.freeze does.
@@ -19,7 +19,7 @@ local function frozenAgain(t: table): boolean
     local ok, problem = pcall(function(): any
         return table.freeze(t)
     end)
-    return not ok and tostring(problem):find("table is already frozen", 1, true) ~= nil
+    return not ok and tostring(problem):has("table is already frozen")
 end
 
 local score = 0
@@ -126,14 +126,14 @@ local ok, problem = pcall(function(): any
     return table.freeze(guarded)
 end)
 if not ok
-    and tostring(problem):find("bad argument #1 to 'freeze' (table has a protected metatable)", 1, true)
+    and tostring(problem):has("bad argument #1 to 'freeze' (table has a protected metatable)")
     and not table.isfrozen(guarded) then
     score = score + 512
 end
 local ok2, problem2 = pcall(function(): any
     return table.isfrozen(3 as any)
 end)
-if not ok2 and tostring(problem2):find("bad argument #1 to 'isfrozen' (table expected, got number)", 1, true) then
+if not ok2 and tostring(problem2):has("bad argument #1 to 'isfrozen' (table expected, got number)") then
     score = score + 1024
 end
 -- Young values a table freezes with survive the collections that follow,

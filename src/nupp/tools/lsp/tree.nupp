@@ -11,6 +11,12 @@ module nupp.tools.lsp.tree
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 
+local regex = require("regex")
+local TEXTPATTERN = regex.compile([[^--\[=*\[]])
+local TEXTPATTERN2 = regex.compile([[\]=*\]$]])
+local TEXTPATTERN3 = regex.compile([=[^---?[[:space:]]?]=])
+local DOCUMENTATIONFROMPATTERN = regex.compile([=[\n[[:space:]]*\n]=])
+
 --- What these questions read off a parse: the tree, the token stream, and the two
 --- module facts the checker writes back onto the parse it was given. A parse reaches
 --- the server through the query graph, which carries it untyped, so the shape is stated
@@ -127,11 +133,11 @@ local function documentationFrom(
             local text = textAt(index)
             -- Long-bracket delimiters first: stripping the leading `--` first would
             -- leave `[[` behind, since the bracket pattern spells the `--` too.
-            text = text:gsub("^%-%-%[=*%[", "")
-            text = text:gsub("%]=*%]$", "")
-            text = text:gsub("^%-%-%-?%s?", "")
+            text = TEXTPATTERN:replace(text, "")
+            text = TEXTPATTERN2:replace(text, "")
+            text = TEXTPATTERN3:replace(text, "")
             lines[#lines + 1] = text
-        elseif kind == "whitespace" and textAt(index):find("\n%s*\n") then
+        elseif kind == "whitespace" and DOCUMENTATIONFROMPATTERN:test((textAt(index))) then
             lines = {}
         end
     end
@@ -411,7 +417,7 @@ export function functionSignature(stat: cst.FuncStmt): string
 
     walk(stat)
 
-    return (table.concat(parts):gsub("%s+$", ""))
+    return (table.concat(parts):trimend())
 end
 
 --- The module a name in `result` holds, or nil. A name bound to `require("m")` holds m;

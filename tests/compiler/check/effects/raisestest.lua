@@ -6,6 +6,9 @@ local check = require("helpers.fragment")
 local envMod = require("nupp.compiler.project.env")
 local docblock = require("nupp.compiler.syntax.docblock")
 
+local regex = require("regex")
+local NONSPACEPATTERN = regex.compile([=[^([^[:space:]]+)]=])
+
 -- One environment for the whole suite.
 --
 -- Every case checks against an environment built exactly this way, and
@@ -68,7 +71,7 @@ function M.rejectsDocblocksNamingMissingParameters()
         )
     )
     assert(#diags == 1 and diags[1].code == "NUPP1007", "misspelled @param did not report NUPP1007")
-    assert(diags[1].msg:find("valeu", 1, true), diags[1].msg)
+    assert(diags[1].msg:has("valeu"), diags[1].msg)
 end
 
 function M.acceptsTheContextualSelfParameterInFunctionTypes()
@@ -129,7 +132,7 @@ function m.Q:get(name)
 end
 ]])
     testAssert.eq(at.col, 14, "reported at `get`, not at `m`")
-    testAssert.eq(at.msg:match("^(%S+)"), "m.Q:get", "named by its whole path")
+    testAssert.eq(NONSPACEPATTERN:find(at.msg)?.:get(1), "m.Q:get", "named by its whole path")
 end
 
 function M.isQuietWhenTheRaiseIsDocumented()

@@ -280,14 +280,14 @@ export function install(s: Session): Api
         local out, seen = {}, {}
         for uri, doc in pairs(s.documents) do
             seen[uriToPath(uri)] = true
-            if doc.result and doc.text:find(name, 1, true) then
+            if doc.result and doc.text:has(name) then
                 out[#out + 1] = {uri = uri, source = doc.text, result = doc.result}
             end
         end
         for _, path in ipairs(s.inc.projectFiles()) do
             if not seen[path] then
                 local source = s.inc.fileText(path)
-                if source and source:find(name, 1, true) then
+                if source and source:has(name) then
                     local checked = s.inc.checkFile(path)
                     if checked and checked.result then
                         out[#out + 1] = {uri = pathToUri(path), source = source, result = checked.result}

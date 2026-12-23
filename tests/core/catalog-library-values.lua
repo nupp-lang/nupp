@@ -17,7 +17,7 @@ end
 if table.up("ab") == "AB" and table.kind({}) == "table" then
     score = score + 2
 end
-if not ok and string.find(tostring(reason), "module 'nupp.core.absent' not found", 1, true) ~= nil then
+if not ok and tostring(reason):has("module 'nupp.core.absent' not found") then
     score = score + 4
 end
 if apply(math.floor, 3.7) == 3 then

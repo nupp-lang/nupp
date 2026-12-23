@@ -52,7 +52,7 @@ local function clean(source)
 end
 
 local function contains(text, needle)
-    assert(text:find(needle, 1, true), ("expected %q in:\n%s"):format(needle, text))
+    assert(text:has(needle), ("expected %q in:\n%s"):format(needle, text))
 end
 
 local OBSERVED = [[

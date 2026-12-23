@@ -136,7 +136,7 @@ function M.checkedGroupedOperationsRefuseChangedArityAndUnknownNames()
         local catalog, node = checked(case)
         table.remove(node.args.exprs)
         local ok, why = pcall(program.compile, catalog, route.profile())
-        assert(not ok and tostring(why):find('argument count is not admitted', 1, true), tostring(why))
+        assert(not ok and tostring(why):has("argument count is not admitted"), tostring(why))
     end
     assert(library.operation('filesystemcalls.unknown') == nil)
     assert(library.operation('filecalls.info') == nil)
@@ -185,7 +185,7 @@ function M.checkedManagedAlignmentPredicateRetainsItsCanonicalCallAndArity()
     catalog, node = checked(case, "nupp.runtime.storagecalls")
     table.remove(node.args.exprs)
     local okay, why = pcall(program.compile, catalog, route.profile())
-    assert(not okay and tostring(why):find("argument count is not admitted", 1, true), tostring(why))
+    assert(not okay and tostring(why):has("argument count is not admitted"), tostring(why))
 end
 
 -- Lua refuses `tonumber()` where it takes `tonumber(nil)`, and a core form

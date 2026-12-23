@@ -17,7 +17,7 @@ return function(jobs, tasks)
     if expected == "thread" then
         assert(self == localTask, "the cooperative handle is its running coroutine")
         local ok, problem = coroutine.resume(localTask)
-        assert(not ok and tostring(problem):find("managed", 1, true), "manual resume is refused")
+        assert(not ok and tostring(problem):has("managed"), "manual resume is refused")
     end
     for _ = 1, 3 do
         heap()

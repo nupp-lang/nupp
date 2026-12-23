@@ -89,7 +89,7 @@ local function refuses(action, expected)
     local okay, why = pcall(action)
     local matched = false
     for _, text in ipairs(type(expected) == "table" and expected or {expected or "indexed span"}) do
-        matched = matched or tostring(why):find(text, 1, true) ~= nil
+        matched = matched or tostring(why):has(text)
     end
     assert(not okay and matched, tostring(why))
 end
@@ -99,7 +99,7 @@ end
 local function lengthFixture(typeName, expectedCode)
     local parsed, diagnostics, describe = checkedModule(
         "length",
-        "borrows value: " .. typeName:gsub("span%.", ""),
+        "borrows value: " .. typeName:replace("span.", ""),
         "integer",
         "    return #value",
         "type Span, type WriteSpan, type FixedSpan, type FixedWriteSpan, type Writable, type FixedWritable"
@@ -204,12 +204,12 @@ function M.missingOrAlteredViewEvidenceIsRefused()
         local p, node, owner = lengthFixture("span.Span<uint8>")
         mutate(node)
         local okay, refusal = pcall(compile, p, owner)
-        assert(not okay and tostring(refusal):find("checked sealed view descriptor", 1, true), tostring(refusal))
+        assert(not okay and tostring(refusal):has("checked sealed view descriptor"), tostring(refusal))
     end
     local p, node, owner = lengthFixture("string")
     node.indexedLength = {adapter = "span", descriptor = {nominal = node.operand.inferredType}}
     local okay, refusal = pcall(compile, p, owner)
-    assert(not okay and tostring(refusal):find("checked sealed view descriptor", 1, true), tostring(refusal))
+    assert(not okay and tostring(refusal):has("checked sealed view descriptor"), tostring(refusal))
 end
 
 -- ---- reads ------------------------------------------------------------------
@@ -376,7 +376,7 @@ function M.receiverAndIndexEvaluateOnceBeforeGetterLookup()
         if position >= 1 and position <= 4 then
             assert(okay and result == data[position], tostring(result))
         else
-            assert(not okay and tostring(result):find("span index out of bounds", 1, true), tostring(result))
+            assert(not okay and tostring(result):has("span index out of bounds"), tostring(result))
         end
         local expected = "receiver,index,lookup:get," .. (
             cleanup and "before," or ""
@@ -791,8 +791,7 @@ function M.directBuiltinErrorKeepsThePhysicalNeverStoreRefusal()
     local matched = false
     for _, diagnostic in ipairs(diagnostics) do
         matched = matched
-            or diagnostic.code == "NUPP2001"
-            and diagnostic.msg:find("never is not numeric storage for uint8", 1, true) ~= nil
+            or diagnostic.code == "NUPP2001" and diagnostic.msg:has("never is not numeric storage for uint8")
     end
     assert(matched, "direct error RHS must preserve the current physical-store checker boundary")
 end

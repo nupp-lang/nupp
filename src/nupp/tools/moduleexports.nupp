@@ -167,7 +167,7 @@ export function plan(source: string, recordNamespace: boolean?): any
                 end
                 recordFields[field.name.text] = field
             end
-            if textOf(source, stat):find("%-%-") then
+            if textOf(source, stat):has("--") then
                 return {reason = "record namespace has field comments to preserve"}
             end
             declaration = stat
@@ -346,7 +346,7 @@ export function plan(source: string, recordNamespace: boolean?): any
                 return {reason = "module member is read before its publication: " .. member.text}
             end
             -- Trivia between the qualifier and member may carry a comment.
-            if source:sub(tok.offset + #tok.text, member.offset - 1):find("%-%-") then
+            if source:sub(tok.offset + #tok.text, member.offset - 1):has("--") then
                 return {reason = "qualified name contains a comment"}
             end
             edit(tok.offset, member.offset - tok.offset, "")

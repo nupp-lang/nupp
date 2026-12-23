@@ -39,6 +39,12 @@ local http = {}
 local redirectState: any = setmetatable({}, {__mode = "k"})
 
 const transport = require("nupp.io.http.internal.transport")
+
+local regex = require("regex")
+local CANONICALHOSTPATTERN = regex.compile([=[[#*/?@]]=])
+local ADDPATTERN = regex.compile([=[[\n\r:]]=])
+local ADDPATTERN2 = regex.compile([=[[\n\r]]=])
+local SENDPATTERN = regex.compile([=[[^A-Za-z0-9!#-'*+\-.\^-`|\~]]=])
 local type NativeTransfer = transport.NativeTransfer
 local type NativeClient = transport.NativeClient
 const newClient = transport.newClient
@@ -121,7 +127,7 @@ local function optionInteger(options: any, name: string, fallback: integer, mini
 end
 
 local function canonicalHost(text: string, level: integer): string
-    if text == "" or text:find("[/?#@*]") ~= nil then
+    if text == "" or CANONICALHOSTPATTERN:test(text) then
         error("nupp: HTTP insecureHosts entries must be exact host names or IP literals", level)
     end
     local spelling = text:sub(-1) == "." and text:sub(1, -2) or text
@@ -149,8 +155,8 @@ local function mergedHeaders(first: any, second: any, contentType: string?): (an
             if type(name) ~= "string"
                 or type(value) ~= "string"
                 or name == ""
-                or name:find("[\r\n:]") ~= nil
-                or value:find("[\r\n]") ~= nil
+                or ADDPATTERN:test(name)
+                or ADDPATTERN2:test(value)
             then
                 error("nupp: HTTP headers need valid string names and values", 3)
             end
@@ -961,7 +967,7 @@ function http.Client:send(borrows request: http.Request): (http.Response?, io.Er
     local method = given.method
     if method == nil then
         method = "GET"
-    elseif type(method) ~= "string" or method == "" or method:find("[^!#$%%&'*+%.^_`|~%w%-]") ~= nil then
+    elseif type(method) ~= "string" or method == "" or SENDPATTERN:test(method) then
         error("nupp: HTTP method is not a valid token", 2)
     end
     local requestBody = given.body

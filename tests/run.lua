@@ -16,6 +16,42 @@
 -- infrastructure failure rather than the one test that broke.
 -- Where a function was written, as debug.getinfo says; nil where the host
 -- has no debug library to say it (the native core).
+local PATTERNS = {
+    DIRPATTERN = require("regex").compile([=[(?s)^(.*)[/\\]]=]),
+    ABSOLUTEBUILDPATTERN = require("regex").compile([=[^[/\\]]=]),
+    ABSOLUTEBUILDPATTERN2 = require("regex").compile([=[^[A-Za-z]:[/\\]]=]),
+    STATESALTPATTERN = require("regex").compile([[0x([A-Fa-f0-9]+)]]),
+    SHARDSALTPATTERN = require("regex").compile([[shard-([0-9]+)]]),
+    TESTSPATTERN = require("regex").compile([[^@?tests/]]),
+    WANTEDPATTERN = require("regex").compile([[(?s)^--color=(.*)$]]),
+    TIMINGROWSPATTERN = require("regex").compile([[^--timings=([0-9]+)$]]),
+    JOBSPATTERN = require("regex").compile([[^--jobs=([0-9]+)$]]),
+    NAMEPATTERN = require("regex").compile([[[^,]+]]),
+    SUITEPATTERN = require("regex").compile([[(?s)^([^/]+)/.+$]]),
+    NAMEPATTERN2 = require("regex").compile([[(?s)^(.*?)#([0-9]+)/([0-9]+)$]]),
+    COMPONENTPATTERN = require("regex").compile([[([^/]+)/]]),
+    FILENAMEPATTERN = require("regex").compile([[([^/]+)$]]),
+    NAMEPATTERN3 = require("regex").compile([[(?s)^(.*test)\.([^.]+)$]]),
+    LINEPATTERN = require("regex").compile([[[^\n]+]]),
+    GLOBPATTERNPATTERN = require("regex").compile([=[[$%()+\-.?\[\]\^]]=]),
+    SUITENAMEPATTERN = require("regex").compile([[^[^/]+]]),
+    FILEPATTERN = require("regex").compile([[(?s)^(.*?):([0-9]+): (.*)$]]),
+    SUITEPARTSPATTERN = require("regex").compile([=[[[:cntrl:]]]=]),
+    CREATEDPATTERN = require("regex").compile([=[^([0-9]+)[[:space:]]*([0-9]*)]=]),
+    RESOLVEFIXTUREPATTERN = require("regex").compile([[^[A-Za-z0-9\-._]+$]]),
+    TICKETPATTERN = require("regex").compile([[[^/\\]+$]]),
+    PACKAGENAMEPATTERN = require("regex").compile([[(?s)^(.*)/]]),
+    STATUSPATTERN = require("regex").compile([=[__status__:([0-9]+)[[:space:]]*$]=]),
+    SAIDPATTERN = require("regex").compile([=[__status__:[0-9]+[[:space:]]*$]=]),
+    NAMEPATTERN4 = require("regex").compile([[__suite__:([^\n]*)]]),
+    NAMEPATTERN5 = require("regex").compile([[__case__:([^\n]*)]]),
+    SAIDPATTERN2 = require("regex").compile([[__suite__:[^\n]*\n?]]),
+    SAIDPATTERN3 = require("regex").compile([[__case__:[^\n]*\n?]]),
+    IDPATTERN = require("regex").compile([[(?s)^(.*?)#]]),
+    STATUSPATTERN2 = require("regex").compile([=[__piece_status__:([0-9]+)[[:space:]]*$]=]),
+    STATUSPATTERN3 = require("regex").compile([=[[[:space:]]*__piece_status__:[0-9]+[[:space:]]*$]=]),
+}
+
 local getinfo = (rawget(_G, "debug") or {}).getinfo or function()
     return nil
 end
@@ -28,10 +64,11 @@ if not dir then
             return drive:upper() .. ":" .. slash
         end)
     end
-    dir = runnerPath:match("^(.*)[/\\]") or "."
+    dir = PATTERNS.DIRPATTERN:find(runnerPath)?.:get(1) or "."
 end
 local buildDir = os.getenv("NUPP_COVERAGE_BUILD") or os.getenv("NUPP_TEST_BUILD") or "build"
-local absoluteBuild = buildDir:match("^[/\\]") or buildDir:match("^[A-Za-z]:[/\\]")
+local absoluteBuild = PATTERNS.ABSOLUTEBUILDPATTERN:find(buildDir)?.text
+    or PATTERNS.ABSOLUTEBUILDPATTERN2:find(buildDir)?.text
 local buildRoot = absoluteBuild and buildDir or dir .. "/../" .. buildDir
 package.path = buildRoot .. "/?.lua;" .. dir .. "/?.lua;" .. package.path
 -- A runner copied out of the repository -- which is how its own suite exercises
@@ -199,7 +236,7 @@ local processSalt
 -- by age alone.
 local processId, processAlive = nil, nil
 do
-    local stateSalt = tostring({}):match("0x(%x+)") or tostring(os.clock())
+    local stateSalt = PATTERNS.STATESALTPATTERN:find(tostring({}))?.:get(1) or tostring(os.clock())
     local loaded, ffi = pcall(require, "ffi")
     if loaded then
         if ffi.os == "Windows" then
@@ -269,7 +306,9 @@ do
         end
     end
 end
-local shardSalt = ((os.getenv("NUPP_CACHE_DIR") or ""):match("shard%-(%d+)") or "0") .. "-" .. processSalt
+local shardSalt = (
+    PATTERNS.SHARDSALTPATTERN:find(os.getenv("NUPP_CACHE_DIR") or "")?.:get(1) or "0"
+) .. "-" .. processSalt
 local handedOut = 0
 local reservedTempNames = {}
 
@@ -313,7 +352,7 @@ os.tmpname = function()
     -- One raw temporary name supplies the platform's temporary directory. The
     -- process, state, shard and counter make every derived name distinct without
     -- repeatedly consuming libc's finite tmpnam sequence during a large run.
-    local named = ("%s-%s-%d"):format((tempStem:gsub("\\", "/")), shardSalt, handedOut)
+    local named = ("%s-%s-%d"):format((tempStem:replace("\\", "/")), shardSalt, handedOut)
     local file, problem = io.open(named, "wb")
     assert(file, ("cannot reserve temporary name %s: %s"):format(named, tostring(problem)))
     file:close()
@@ -366,8 +405,8 @@ if package.config:sub(1, 1) == "\\" then
     local function usesTestShell(source)
         return source == "@nupp:test-runner"
             or source == "@nupp:test-cache"
-            or source:find("/tests/", 1, true) ~= nil
-            or source:match("^@?tests/") ~= nil
+            or source:has("/tests/")
+            or PATTERNS.TESTSPATTERN:test(source)
     end
 
     -- Asked for when a test wants it, not while this file loads. `io.popen` is
@@ -380,7 +419,7 @@ if package.config:sub(1, 1) == "\\" then
     local function currentDirectory()
         if not cwdValue then
             local pipe = assert(rawPopen("cd"))
-            cwdValue = assert(pipe:read("*l")):gsub("\\", "/")
+            cwdValue = assert(pipe:read("*l")):replace("\\", "/")
             pipe:close()
         end
 
@@ -401,7 +440,7 @@ if package.config:sub(1, 1) == "\\" then
 
     local function invocation(path)
         -- The VM hands cmd a command line exactly as written.
-        return ('"%s" "%s"'):format(bash:gsub('"', '\\"'), path:gsub('"', '\\"'))
+        return ('"%s" "%s"'):format(bash:replace("\"", "\\\""), path:replace("\"", "\\\""))
     end
 
     function runnerShell.execute(command)
@@ -420,7 +459,7 @@ if package.config:sub(1, 1) == "\\" then
             return rawExecute(command:sub(#nativeMarker + 1))
         end
         local caller = getinfo(2, "S")
-        local source = caller and caller.source:gsub("\\", "/") or ""
+        local source = caller and caller.source:replace("\\", "/") or ""
         if not usesTestShell(source) then
             return rawExecute(command)
         end
@@ -499,7 +538,7 @@ if package.config:sub(1, 1) == "\\" then
             return rawPopen(command:sub(#nativeMarker + 1), mode)
         end
         local caller = getinfo(2, "S")
-        local source = caller and caller.source:gsub("\\", "/") or ""
+        local source = caller and caller.source:replace("\\", "/") or ""
         if not usesTestShell(source) then
             return rawPopen(command, mode)
         end
@@ -577,7 +616,7 @@ local timingRows = 15
 for _, argument in ipairs(arg) do
     if argument == "--json" then
         asJson = true
-    elseif argument:match("^%-%-worker%-report=") then
+    elseif argument:startswith("--worker-report=") then
         local path = argument:sub(#"--worker-report=" + 1)
         if workerReportPath ~= nil or path == "" then
             io.stderr:write("nupp: --worker-report requires one nonempty path\n")
@@ -588,7 +627,7 @@ for _, argument in ipairs(arg) do
         fresh = true
     elseif argument == "--audit" then
         audit, fresh = true, true
-    elseif argument:match("^%-%-scope=") then
+    elseif argument:startswith("--scope=") then
         scope = argument:sub(#"--scope=" + 1)
         if scope ~= "unit"
             and scope ~= "component"
@@ -611,8 +650,8 @@ for _, argument in ipairs(arg) do
             colorProblem = "color was both asked for and refused"
         end
         colorMode, colorSeen = "never", true
-    elseif argument:match("^%-%-color=") then
-        local wanted = argument:match("^%-%-color=(.*)$")
+    elseif argument:startswith("--color=") then
+        local wanted = PATTERNS.WANTEDPATTERN:find(argument)?.:get(1)
         if wanted ~= "always" and wanted ~= "never" and wanted ~= "auto" then
             colorProblem = "--color must be always, never, or auto"
         elseif colorSeen and colorMode ~= wanted then
@@ -622,29 +661,33 @@ for _, argument in ipairs(arg) do
         end
     elseif argument == "--timings" then
         timingRows = math.huge
-    elseif argument:match("^%-%-timings=") then
-        timingRows = tonumber(argument:match("^%-%-timings=(%d+)$")) or timingRows
-    elseif argument:match("^%-%-jobs=") then
-        jobs = tonumber(argument:match("^%-%-jobs=(%d+)$"))
-    elseif argument:match("^%-%-queue=") then
+    elseif argument:startswith("--timings=") then
+        timingRows = tonumber(PATTERNS.TIMINGROWSPATTERN:find(argument)?.:get(1)) or timingRows
+    elseif argument:startswith("--jobs=") then
+        jobs = tonumber(PATTERNS.JOBSPATTERN:find(argument)?.:get(1))
+    elseif argument:startswith("--queue=") then
         queueDir = argument:sub(#"--queue=" + 1)
-    elseif argument:match("^%-%-shard=") then
-        for name in argument:sub(#"--shard=" + 1):gmatch("[^,]+") do
+    elseif argument:startswith("--shard=") then
+        for namematch in PATTERNS.NAMEPATTERN:each(argument:sub(#"--shard=" + 1)) do
+            local name = namematch.text
             shard[#shard + 1] = name
         end
-    elseif argument:match("^%-%-group=") then
-        for name in argument:sub(#"--group=" + 1):gmatch("[^,]+") do
+    elseif argument:startswith("--group=") then
+        for namematch2 in PATTERNS.NAMEPATTERN:each(argument:sub(#"--group=" + 1)) do
+            local name = namematch2.text
             chosenGroups[#chosenGroups + 1] = name
         end
-    elseif argument:match("^%-%-exclude=") then
-        for name in argument:sub(#"--exclude=" + 1):gmatch("[^,]+") do
+    elseif argument:startswith("--exclude=") then
+        for namematch3 in PATTERNS.NAMEPATTERN:each(argument:sub(#"--exclude=" + 1)) do
+            local name = namematch3.text
             excludedNames[#excludedNames + 1] = name
         end
-    elseif argument:match("^%-%-exclude%-group=") then
-        for name in argument:sub(#"--exclude-group=" + 1):gmatch("[^,]+") do
+    elseif argument:startswith("--exclude-group=") then
+        for namematch4 in PATTERNS.NAMEPATTERN:each(argument:sub(#"--exclude-group=" + 1)) do
+            local name = namematch4.text
             excludedGroups[#excludedGroups + 1] = name
         end
-    elseif argument:match("^%-%-lane=") then
+    elseif argument:startswith("--lane=") then
         lane = argument:sub(#"--lane=" + 1)
         if lane ~= "shared" and lane ~= "shell" and lane ~= "isolated" then
             io.stderr:write("nupp: --lane must be shared, shell, or isolated\n")
@@ -656,7 +699,7 @@ for _, argument in ipairs(arg) do
         listing = "cases"
     elseif argument == "--list-groups" then
         listing = "groups"
-    elseif argument:match("^%-%-case=") then
+    elseif argument:startswith("--case=") then
         local id = argument:sub(#"--case=" + 1)
         if id == "" then
             io.stderr:write("nupp: --case requires a stable case ID\n")
@@ -666,7 +709,7 @@ for _, argument in ipairs(arg) do
             chosenCases[id] = true
             chosenCaseCount = chosenCaseCount + 1
         end
-    elseif argument:match("^%-%-rerun=") then
+    elseif argument:startswith("--rerun=") then
         if rerunReport ~= nil then
             io.stderr:write("nupp: --rerun may be specified only once\n")
             os.exit(2)
@@ -752,7 +795,7 @@ if rerunReport ~= nil then
 end
 if chosenCaseCount > 0 then
     for id in pairs(chosenCases) do
-        local suite = id:match("^([^/]+)/.+$")
+        local suite = PATTERNS.SUITEPATTERN:find(id)?.:get(1)
         if not suite then
             io.stderr:write(("nupp: invalid stable case ID %s (expected suite/case)\n"):format(id))
             os.exit(2)
@@ -1345,7 +1388,8 @@ local wanted = nil
 if #shard > 0 then
     wanted = {}
     for _, entry in ipairs(shard) do
-        local name, index, count = entry:match("^(.-)#(%d+)/(%d+)$")
+        local namematch5 = PATTERNS.NAMEPATTERN2:find(entry)
+        local name, index, count = namematch5?.:get(1), namematch5?.:get(2), namematch5?.:get(3)
         name = name or entry
         local slices = wanted[name] or {}
         wanted[name] = slices
@@ -1374,14 +1418,16 @@ do
     }
 
     local function found(path)
-        path = path:gsub("\\", "/"):gsub("^%./", "")
-        for component in path:gmatch("([^/]+)/") do
+        path = path:replace("\\", "/"):cutprefix("./")
+        for componentmatch in PATTERNS.COMPONENTPATTERN:each(path) do
+            local component = componentmatch:get(1)
             if excludedDirectories[component] then
                 return
             end
         end
-        local filename = path:match("([^/]+)$") or path
-        local name, extension = filename:match("^(.*test)%.([^.]+)$")
+        local filename = PATTERNS.FILENAMEPATTERN:find(path)?.:get(1) or path
+        local namematch6 = PATTERNS.NAMEPATTERN3:find(filename)
+        local name, extension = namematch6?.:get(1), namematch6?.:get(2)
         if name and (extension == "lua" or extension == "nupp") then
             if byName[name] then
                 io.stderr:write(("nupp: duplicate test suite %s: %s and %s\n"):format(name, byName[name].path, path))
@@ -1396,7 +1442,8 @@ do
 
     local inherited = rawget(_G, "__NUPP_TEST_SUITE_CATALOG")
     if type(inherited) == "string" then
-        for path in inherited:gmatch("[^\n]+") do
+        for pathmatch in PATTERNS.LINEPATTERN:each(inherited) do
+            local path = pathmatch.text
             found(path)
         end
     else
@@ -1439,7 +1486,7 @@ end
 
 --- The Lua pattern a `*` glob over suite names stands for.
 local function globPattern(glob)
-    return "^" .. glob:gsub("[%^%$%(%)%%%.%[%]%+%-%?]", "%%%0"):gsub("%*", ".*") .. "$"
+    return "^" .. PATTERNS.GLOBPATTERNPATTERN:replace(glob, "%${0}"):replace("*", ".*") .. "$"
 end
 
 --- Every suite a group names, by name. A member is a suite name or a `*` glob
@@ -1465,7 +1512,7 @@ local function expandGroup(name, definitions)
         local hits = 0
         if member:sub(1, 1) == "!" then
             excluded[#excluded + 1], hits = member:sub(2), 1
-        elseif member:find("*", 1, true) then
+        elseif member:has("*") then
             local pattern = globPattern(member)
             for _, info in ipairs(discovered) do
                 if info.name:match(pattern) then
@@ -1537,7 +1584,7 @@ do
     -- A requirement naming a suite that no longer exists would quietly stop
     -- meaning anything, as a group member would.
     for key, requirement in pairs(repositoryPolicy and repositoryPolicy.runtimes or {}) do
-        local suiteName = key:match("^[^/]+")
+        local suiteName = PATTERNS.SUITENAMEPATTERN:find(key)?.text
         if not byName[suiteName] then
             io.stderr:write(("nupp: tests/groups.lua requires a runtime of %s, which names no suite\n"):format(key))
             os.exit(2)
@@ -1652,7 +1699,8 @@ local function loadSuite(suite)
             coreSuiteEnvironment = require("nupp.compiler.project.env").new(fs.dirname(fs.absolute(dir)))
             corechunk.useEnvironment(coreSuiteEnvironment)
         end
-        local moduleName = suite.path:match("^nupp/") and suite.path:gsub("%.nupp$", ""):gsub("/", ".") or suite.name
+        local moduleName = suite.path:startswith("nupp/") and (suite.path:cutsuffix(".nupp")):replace("/", ".")
+            or suite.name
         local text = assert(fs.readFile(path))
         local bytes, problem = corechunk.compileProgram(text, path, "@" .. path, moduleName)
         if not bytes then
@@ -1691,13 +1739,14 @@ local function definedAt(fn)
         return nil, nil
     end
 
-    return (info.source or ""):gsub("^@", ""), info.linedefined
+    return (info.source or ""):cutprefix("@"), info.linedefined
 end
 
 --- Splits "tests/foo.lua:42: message" into its parts. A Lua error need not carry
 --- a position at all, so the message is returned whole when it does not.
 local function errorPosition(message)
-    local file, line, rest = tostring(message):match("^(.-):(%d+): (.*)$")
+    local filematch = PATTERNS.FILEPATTERN:find(tostring(message))
+    local file, line, rest = filematch?.:get(1), filematch?.:get(2), filematch?.:get(3)
     if not file then
         return tostring(message), nil, nil
     end
@@ -1767,10 +1816,10 @@ local function captured(record)
     end
     local lines = {"\n  Output from " .. record.suite .. " / " .. record.name .. ":\n"}
     if output.stdout ~= "" then
-        lines[#lines + 1] = "    stdout:\n      " .. output.stdout:gsub("\n", "\n      "):gsub("      $", "")
+        lines[#lines + 1] = "    stdout:\n      " .. output.stdout:replace("\n", "\n      "):cutsuffix("      ")
     end
     if output.stderr ~= "" then
-        lines[#lines + 1] = "    stderr:\n      " .. output.stderr:gsub("\n", "\n      "):gsub("      $", "")
+        lines[#lines + 1] = "    stderr:\n      " .. output.stderr:replace("\n", "\n      "):cutsuffix("      ")
     end
     if lines[#lines]:sub(-1) ~= "\n" then
         lines[#lines + 1] = "\n"
@@ -1809,7 +1858,7 @@ local function suiteParts(suiteInfo, suite)
     for name, fn in pairs(suite) do
         if type(name) ~= "string" or name == "" then
             error(("test suite %s has a case whose name is not a non-empty string"):format(suiteInfo.name), 0)
-        elseif name:find("[%c]") then
+        elseif PATTERNS.SUITEPARTSPATTERN:test(name) then
             error(("test suite %s has a case name containing a control character"):format(suiteInfo.name), 0)
         elseif SYNTHETIC_CASES[name] then
             error(("test suite %s uses reserved case name %s"):format(suiteInfo.name, name), 0)
@@ -1882,7 +1931,7 @@ if groupDepth > 0 then
 end
 
 local function shellQuote(value)
-    return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+    return "'" .. tostring(value):replace("'", "'\\''") .. "'"
 end
 
 -- The watch's step for a worker that has gone quiet: it counts its own sleeps
@@ -2087,7 +2136,8 @@ local function lockStamp(path)
     end
     local line = file:read("*l") or ""
     file:close()
-    local created, holder = line:match("^(%d+)%s*(%d*)")
+    local createdmatch = PATTERNS.CREATEDPATTERN:find(line)
+    local created, holder = createdmatch?.:get(1), createdmatch?.:get(2)
 
     return {created = tonumber(created), holder = tonumber(holder)}
 end
@@ -2113,7 +2163,7 @@ end
 --- check. Directory creation is intentionally idempotent on every supported
 --- provider and therefore cannot say which worker won.
 local function resolveFixture(key, produce)
-    if type(key) ~= "string" or key == "" or not key:match("^[A-Za-z0-9._-]+$") then
+    if type(key) ~= "string" or key == "" or not PATTERNS.RESOLVEFIXTUREPATTERN:test(key) then
         error("fixture keys must contain only letters, digits, dot, underscore, and hyphen", 2)
     elseif type(produce) ~= "function" then
         error("fixture producer must be a function", 2)
@@ -2294,9 +2344,9 @@ if not queueDir and #shard == 0 then
         local files = require("io.internal.files")
         for name in files.list(fixtureRoot) or function()
         end do
-            if name:match("%.failed%.json$") then
+            if name:endswith(".failed.json") then
                 os.remove(fixtureRoot .. "/" .. name)
-            elseif name:match("%.lock$") then
+            elseif name:endswith(".lock") then
                 local path = fixtureRoot .. "/" .. name
                 local stamp = lockStamp(path)
                 local created = stamp and stamp.created
@@ -2499,7 +2549,7 @@ local function workerArtifacts()
             runnerShell.execute("mkdir -p " .. shellQuote(shardCacheRoot)) == 0,
             "cannot create the worker report root"
         )
-        local ticket = assert(os.tmpname():match("[^/\\]+$"))
+        local ticket = assert(PATTERNS.TICKETPATTERN:find((os.tmpname()))?.text)
         local directory = shardCacheRoot .. "/reports-" .. ticket
         assert(runnerShell.execute("mkdir " .. shellQuote(directory)) == 0, "cannot reserve worker reports")
         workerReports.root = directory
@@ -2919,7 +2969,7 @@ local function planWork(list, shards, timings)
             end
         end
         local info = byName[item.name]
-        local packageName = info and (info.path:match("^(.*)/") or ".")
+        local packageName = info and (PATTERNS.PACKAGENAMEPATTERN:find(info.path)?.:get(1) or ".")
         local policy = repositoryPolicy and repositoryPolicy.packages and repositoryPolicy.packages[packageName]
         -- A reusable package runs whole suites; slices are incomplete results.
         if policy and policy.cache then
@@ -3199,7 +3249,7 @@ local function sourceContains(suiteInfo, calls)
         return false
     end
     for _, call in ipairs(calls) do
-        if source:find(call, 1, true) then
+        if source:has(call) then
             return true
         end
     end
@@ -3259,7 +3309,7 @@ do
         if reason then
             unavailableSuites[#unavailableSuites + 1] = {name = suiteInfo.name, reason = reason}
             for id in pairs(chosenCases) do
-                if id:match("^[^/]+") == suiteInfo.name then
+                if PATTERNS.SUITENAMEPATTERN:find(id)?.text == suiteInfo.name then
                     seenCaseIds[id] = true
                 end
             end
@@ -3407,7 +3457,7 @@ then
         elseif resultCache then
             local kept = {}
             for _, info in ipairs(suites) do
-                local packageName = info.path:match("^(.*)/") or "."
+                local packageName = PATTERNS.PACKAGENAMEPATTERN:find(info.path)?.:get(1) or "."
                 local package = resultCache.packages[packageName]
                 if not package or not package.hit then
                     kept[#kept + 1] = info
@@ -3665,7 +3715,7 @@ then
                     else
                         local _, how, code = child.pipe:close()
                         local said = readWorkerArtifact(child.errors) or ""
-                        local status = tonumber(said:match("__status__:(%d+)%s*$"))
+                        local status = tonumber(PATTERNS.STATUSPATTERN:find(said)?.:get(1))
                         local report, reportProblem = readWorkerReport(child.artifacts.report, status)
                         if report then
                             -- What the parent knows and the child cannot: which shard
@@ -3718,12 +3768,12 @@ then
                             if errored then
                                 local said = errored:read("*a") or ""
                                 errored:close()
-                                local status = said:match("__status__:(%d+)%s*$")
+                                local status = PATTERNS.STATUSPATTERN:find(said)?.:get(1)
                                 if status then
                                     local code = tonumber(status) or 0
                                     why[#why + 1] = code > 128 and ("killed by signal %d"):format(code - 128)
                                         or ("exit %d"):format(code)
-                                    said = said:gsub("__status__:%d+%s*$", "")
+                                    said = PATTERNS.SAIDPATTERN:replace(said, "")
                                 end
                                 -- The last suite the worker said it was starting. An
                                 -- undecodable report does not prove the worker died: it
@@ -3733,15 +3783,17 @@ then
                                 -- is one per suite, and a lane's worth of them would
                                 -- bury the message they are here to qualify.
                                 local inFlight
-                                for name in said:gmatch("__suite__:([^\n]*)") do
+                                for namematch7 in PATTERNS.NAMEPATTERN4:each(said) do
+                                    local name = namematch7:get(1)
                                     inFlight = name
                                 end
                                 local inFlightCase
-                                for name in said:gmatch("__case__:([^\n]*)") do
+                                for namematch8 in PATTERNS.NAMEPATTERN5:each(said) do
+                                    local name = namematch8:get(1)
                                     inFlightCase = name
                                 end
-                                said = said:gsub("__suite__:[^\n]*\n?", "")
-                                said = said:gsub("__case__:[^\n]*\n?", "")
+                                said = PATTERNS.SAIDPATTERN2:replace(said, "")
+                                said = PATTERNS.SAIDPATTERN3:replace(said, "")
                                 if inFlight then
                                     why[
                                         #why + 1
@@ -3861,7 +3913,7 @@ then
                 )
                 madeShardRoot = true
             end
-            local ticket = os.tmpname():match("[^/\\]+$") or tostring(#order)
+            local ticket = PATTERNS.TICKETPATTERN:find((os.tmpname()))?.text or tostring(#order)
             local queue = shardCacheRoot .. "/queue-" .. ticket
             assert(runnerShell.execute("mkdir '" .. queue .. "'") == 0, "cannot reserve a unique test queue")
             local listing = assert(io.open(queue .. "/order", "wb"))
@@ -3911,8 +3963,8 @@ then
                     sharded.results[
                         #sharded.results + 1
                     ] = {
-                        id = (spec:match("^(.-)#") or spec) .. "/<unrun>",
-                        suite = (spec:match("^(.-)#") or spec),
+                        id = (PATTERNS.IDPATTERN:find(spec)?.:get(1) or spec) .. "/<unrun>",
+                        suite = (PATTERNS.IDPATTERN:find(spec)?.:get(1) or spec),
                         name = "<unrun>",
                         status = "failed",
                         durationMs = 0,
@@ -4182,7 +4234,7 @@ local function runSuite(suiteInfo, slices)
     ] = {
         suite = suiteInfo.name,
         scope = suiteInfo.scope,
-        package = suiteInfo.path:match("^(.*)/") or ".",
+        package = PATTERNS.PACKAGENAMEPATTERN:find(suiteInfo.path)?.:get(1) or ".",
         durationMs = now() - suiteBefore + (loaded ~= nil and loadElapsed or 0),
         loadMs = loadElapsed,
         hooksMs = setupElapsed + afterElapsed,
@@ -4342,7 +4394,7 @@ local function mergePieceReport(report)
 end
 
 local function recordPieceFailure(spec, message)
-    local suite = spec:match("^(.-)#") or spec
+    local suite = PATTERNS.IDPATTERN:find(spec)?.:get(1) or spec
     total = total + 1
     failed = failed + 1
     results[
@@ -4395,8 +4447,8 @@ local function runFreshPiece(spec)
     local text = pipe:read("*a") or ""
     pipe:close()
     writeWorkerArtifact(artifacts.stdout, text)
-    local status = tonumber(text:match("__piece_status__:(%d+)%s*$"))
-    text = text:gsub("%s*__piece_status__:%d+%s*$", "")
+    local status = tonumber(PATTERNS.STATUSPATTERN2:find(text)?.:get(1))
+    text = PATTERNS.STATUSPATTERN3:replace(text, "")
     local stderr = readWorkerArtifact(errors) or ""
     local report, reportProblem = readWorkerReport(artifacts.report, status)
     if not report then
@@ -4493,7 +4545,8 @@ local function takeWork()
             runFreshPiece(spec)
             restoreLane()
         else
-            local name, index, count = spec:match("^(.-)#(%d+)/(%d+)$")
+            local namematch9 = PATTERNS.NAMEPATTERN2:find(spec)
+            local name, index, count = namematch9?.:get(1), namematch9?.:get(2), namematch9?.:get(3)
             name = name or spec
             local suiteInfo = byName[name]
             if suiteInfo then
@@ -4711,7 +4764,7 @@ local function timingReport()
     local packages = {}
     for _, record in ipairs(suiteRecords) do
         local packageName = record.package
-            or (byName[record.suite] and byName[record.suite].path:match("^(.*)/"))
+            or (byName[record.suite] and PATTERNS.PACKAGENAMEPATTERN:find(byName[record.suite].path)?.:get(1))
             or "."
         packages[packageName] = (packages[packageName] or 0) + (tonumber(record.durationMs) or 0)
     end

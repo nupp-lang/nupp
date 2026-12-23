@@ -158,14 +158,14 @@ function M.instructionLiveGraphsMayExceedTheRawImageValueBound()
     -- Exercise the larger semantic bound without a million-instruction fixture.
     g.counts.v = 1048577
     local okay, why = pcall(semantic.copyGraph, g, 8, true)
-    assert(not okay and tostring(why):find("invalid bounded integer", 1, true), tostring(why))
+    assert(not okay and tostring(why):has("invalid bounded integer"), tostring(why))
 end
 
 function M.taggedFinalizationDoesNotAdmitNativeOrPhysicalGraphs()
     local g = graph.newNative({"int64"}, "int64", "leaf")
     local original = g.slots[1]
     local okay, why = pcall(route.profile().finish, {g = g})
-    assert(not okay and tostring(why):find("requires a tagged source graph", 1, true), tostring(why))
+    assert(not okay and tostring(why):has("requires a tagged source graph"), tostring(why))
     assert(g.native ~= nil and g.slots[1] == original and g.types[1] == "i")
 end
 

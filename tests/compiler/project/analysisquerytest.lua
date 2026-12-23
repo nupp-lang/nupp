@@ -368,7 +368,7 @@ put({}, "k", 1)
             found = diag.msg
         end
     end
-    assert(found and found:find('reads = "q"', 1, true), "a contract without the key is refused: " .. tostring(found))
+    assert(found and found:has("reads = \"q\""), "a contract without the key is refused: " .. tostring(found))
 end
 
 function test.calleeUsesTheSelectedConstructorSummary()

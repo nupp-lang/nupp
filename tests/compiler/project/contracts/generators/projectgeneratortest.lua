@@ -106,24 +106,18 @@ end
     local reported = read(errorPath) or ""
     os.remove(errorPath)
     testAssert.eq(code, 1, "a generator that dies fails the build")
-    assert(
-        reported:find("codegen: model is on fire", 1, true),
-        "the worker's captured output is reported: " .. reported
-    )
-    assert(reported:find("generator api failed: worker failed", 1, true), reported)
+    assert(reported:has("codegen: model is on fire"), "the worker's captured output is reported: " .. reported)
+    assert(reported:has("generator api failed: worker failed"), reported)
     assert(not exists(dir .. "/out/generated/api.nupp-staged"), "the staging directory is removed")
     remove(dir)
 end
 
 function M.shellEntryPointsRefuseBoundedOptions()
     local ok, err = pcall(process.run, {"true"}, {timeoutMs = 1000})
-    assert(
-        not ok and tostring(err):find("captureIsolated", 1, true),
-        "run refuses a timeout it cannot honor: " .. tostring(err)
-    )
+    assert(not ok and tostring(err):has("captureIsolated"), "run refuses a timeout it cannot honor: " .. tostring(err))
     ok, err = pcall(process.capture, {"true"}, {memoryMb = 64})
     assert(
-        not ok and tostring(err):find("captureIsolated", 1, true),
+        not ok and tostring(err):has("captureIsolated"),
         "capture refuses a memory ceiling it cannot honor: " .. tostring(err)
     )
     testAssert.eq(process.run({"true"}, {cwd = "."}), 0, "cwd is still honored")
@@ -144,7 +138,7 @@ function M.startedSessionsRefusePoliciesTheyCannotService()
     }) do
         local ok, err = pcall(process.startIsolated, {"true"}, options)
         assert(
-            not ok and tostring(err):find("session caller", 1, true),
+            not ok and tostring(err):has("session caller"),
             "a started session must not silently ignore its policy: " .. tostring(err)
         )
     end
@@ -160,7 +154,7 @@ return {generators = {api = {using = "missing/codegen"}},
     })
     local _, unknownErr = project.loadManifest(unknown)
     assert(
-        tostring(unknownErr):find("references unknown dependency missing", 1, true),
+        tostring(unknownErr):has("references unknown dependency missing"),
         "a generator must select a declared provider dependency: " .. tostring(unknownErr)
     )
     remove(unknown)
@@ -181,7 +175,7 @@ return {
     })
     local _, cyclicErr = project.loadManifest(cyclic)
     assert(
-        tostring(cyclicErr):find("must not contain cycles", 1, true),
+        tostring(cyclicErr):has("must not contain cycles"),
         "generator options must be serializable plain data: " .. tostring(cyclicErr)
     )
     remove(cyclic)
@@ -194,7 +188,7 @@ return {build = {entries = {"main"}, compileDependencies = {"missing"}}}
     })
     local _, compileErr = project.loadManifest(compile)
     assert(
-        tostring(compileErr):find("references unknown dependency missing", 1, true),
+        tostring(compileErr):has("references unknown dependency missing"),
         "compile dependencies are checked by name: " .. tostring(compileErr)
     )
     remove(compile)

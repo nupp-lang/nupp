@@ -6,6 +6,9 @@ local http = require("io.http")
 local io = require("io")
 local host = require("coroutine.host")
 local transport = require("nupp.io.http.internal.transport")
+
+local regex = require("regex")
+local UPLOADPORTPATTERN = regex.compile([[^([0-9]+)/([0-9]+)$]])
 local port = assert(os.getenv("NUPP_HTTP_PORT"))
 
 local function endpoint(path: string): io.URI
@@ -259,7 +262,7 @@ local function checkFileBody(): nil
     assert(completed)
     local client = http.Client.create({proxy = "", timeoutms = 5000})
     local response, issue = client:send(http.Request(url = endpoint("/echo"), method = "POST", body = http.file(root)))
-    assert(response == nil and tostring(issue):find("is not a regular file", 1, true))
+    assert(response == nil and tostring(issue):has("is not a regular file"))
 
     if os.info().platform ~= "windows" then
         local device, deviceIssue = client:send(
@@ -280,16 +283,13 @@ local function checkFileBody(): nil
             body = http.file(path)
         )
     )
-    assert(
-        wrongLength == nil
-        and tostring(lengthIssue):find("request body file length changed before it was opened", 1, true)
-    )
+    assert(wrongLength == nil and tostring(lengthIssue):has("request body file length changed before it was opened"))
 
     local absent = root .. "/absent"
     local missing, openIssue = client:send(
         http.Request(url = endpoint("/echo"), method = "POST", body = http.file(absent))
     )
-    assert(missing == nil and tostring(openIssue):find("cannot open request body " .. absent .. ":", 1, true))
+    assert(missing == nil and tostring(openIssue):has("cannot open request body " .. absent .. ":"))
 end
 
 local function checkEarlyResponse(): nil
@@ -341,7 +341,8 @@ local function checkEarlyChunkedWire(): nil
     local address = assert(fixture.body:read(64))
     assert(fixture.body:read(1) == "")
     fixture:close()
-    local uploadPort, id = address:match("^(%d+)/(%d+)$")
+    local uploadPortmatch = UPLOADPORTPATTERN:find(address)
+    local uploadPort, id = uploadPortmatch?.:get(1), uploadPortmatch?.:get(2)
     assert(uploadPort and id, address)
 
     local client = assert(

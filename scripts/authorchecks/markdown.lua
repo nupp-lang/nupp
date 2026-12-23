@@ -1,6 +1,21 @@
 -- The little of Markdown the author checks read: fences, headings and their
 -- anchors, links, code spans, and a list form spec's task items.
 
+local regex = require("regex")
+local RUNPATTERN = regex.compile([[^ *(```+)]])
+local RUNPATTERN2 = regex.compile([[^ *(~~~+)]])
+local STRIPPATTERN = regex.compile([[^ *$]])
+local STRIPPATTERN2 = regex.compile([[^ *]])
+local INDENTPATTERN = regex.compile([[(?s)^( *)(```+)(.*)$]])
+local INDENTPATTERN2 = regex.compile([[(?s)^( *)(~~~+)(.*)$]])
+local HEADINGPATTERN = regex.compile([=[(?s)^#+[[:space:]]+(.*?)[[:space:]]*#*[[:space:]]*$]=])
+local SPANPATTERN = regex.compile([[`([^`]+)`]])
+local PLAINPATTERN = regex.compile([[`[^`]*`]])
+local TARGETPATTERN = regex.compile([[\]\(<?([^[:space:])>]+)>?[^)]*\)]])
+local INDENTPATTERN3 = regex.compile([=[^([[:space:]]*)- \[([Xx ])\] `([^`]+)`]=])
+local DEPTHPATTERN = regex.compile([=[^([[:space:]]*)]=])
+local NONSPACEPATTERN = regex.compile([=[[^[:space:]]]=])
+
 local M = {}
 
 --- Each line of `lines` with whether it sits in a fenced block, as a list of
@@ -9,7 +24,7 @@ local M = {}
 function M.fenced(lines)
     local inside, char, length = {}, nil, 0
     for n, line in ipairs(lines) do
-        local run = line:match("^ *(```+)") or line:match("^ *(~~~+)")
+        local run = RUNPATTERN:find(line)?.:get(1) or RUNPATTERN2:find(line)?.:get(1)
         if char == nil and run then
             char, length = run:sub(1, 1), #run
             inside[n] = true
@@ -41,13 +56,16 @@ function M.blocks(lines)
                 out[#out + 1] = open
                 open = nil
             else
-                local strip = line:sub(1, open.indent):match("^ *$") and open.indent or #line:match("^ *")
+                local strip = STRIPPATTERN:test(line:sub(1, open.indent)) and open.indent
+                    or #STRIPPATTERN2:find(line)?.text
                 open.body[#open.body + 1] = line:sub(strip + 1)
             end
         else
-            local indent, run, info = line:match("^( *)(```+)(.*)$")
+            local indentmatch = INDENTPATTERN:find(line)
+            local indent, run, info = indentmatch?.:get(1), indentmatch?.:get(2), indentmatch?.:get(3)
             if not run then
-                indent, run, info = line:match("^( *)(~~~+)(.*)$")
+                local indentmatch2 = INDENTPATTERN2:find(line)
+                indent, run, info = indentmatch2?.:get(1), indentmatch2?.:get(2), indentmatch2?.:get(3)
             end
             if run then
                 open = {line = n, info = info, body = {}, char = run:sub(1, 1), length = #run, indent = #indent}
@@ -65,10 +83,10 @@ end
 --- GitHub's anchor for heading text: lower case, punctuation dropped, each
 --- space a hyphen. Bytes past ASCII stay, as GitHub keeps letters.
 function M.slug(text)
-    text = text:gsub("%[([^%]]*)%]%b()", "%1"):gsub("`", "")
+    text = text:gsub("%[([^%]]*)%]%b()", "%1"):replace("`", "")
     text = text:lower():gsub("[^%w%-_ \128-\255]", "")
 
-    return (text:gsub(" ", "-"))
+    return (text:replace(" ", "-"))
 end
 
 --- The anchors of `lines`: each heading's slug, numbered on a repeat as
@@ -78,7 +96,7 @@ function M.anchors(lines)
     local fenced = M.fenced(lines)
     for n, line in ipairs(lines) do
         if not fenced[n] then
-            local heading = line:match("^#+%s+(.-)%s*#*%s*$")
+            local heading = HEADINGPATTERN:find(line)?.:get(1)
             if heading then
                 local slug = M.slug(heading)
                 local count = seen[slug]
@@ -99,7 +117,8 @@ end
 --- The code spans of `line`, without their backticks.
 function M.spans(line)
     local out = {}
-    for span in line:gmatch("`([^`]+)`") do
+    for spanmatch in SPANPATTERN:each(line) do
+        local span = spanmatch:get(1)
         out[#out + 1] = span
     end
 
@@ -109,8 +128,9 @@ end
 --- The targets of the inline links of `line`, outside code spans.
 function M.links(line)
     local out = {}
-    local plain = line:gsub("`[^`]*`", "")
-    for target in plain:gmatch("%]%(<?([^%s%)>]+)>?[^%)]*%)") do
+    local plain = PLAINPATTERN:replace(line, "")
+    for targetmatch in TARGETPATTERN:each(plain) do
+        local target = targetmatch:get(1)
         out[#out + 1] = target
     end
 
@@ -124,20 +144,21 @@ function M.tasks(lines)
     local out = {}
     local fenced = M.fenced(lines)
     for n, line in ipairs(lines) do
-        local indent, box, slug = line:match("^(%s*)%- %[([ xX])%] `([^`]+)`")
+        local indentmatch3 = INDENTPATTERN3:find(line)
+        local indent, box, slug = indentmatch3?.:get(1), indentmatch3?.:get(2), indentmatch3?.:get(3)
         if indent and not fenced[n] then
             local block = {line}
             local stop = n
             for k = n + 1, #lines do
                 local next = lines[k]
-                local depth = #(next:match("^(%s*)"))
-                if next:match("%S") and depth <= #indent then
+                local depth = #(DEPTHPATTERN:find(next)?.:get(1))
+                if NONSPACEPATTERN:test(next) and depth <= #indent then
                     break
                 end
                 block[#block + 1] = next
                 stop = k
             end
-            while #block > 1 and not block[#block]:match("%S") do
+            while #block > 1 and not NONSPACEPATTERN:test(block[#block]) do
                 block[#block] = nil
                 stop = stop - 1
             end

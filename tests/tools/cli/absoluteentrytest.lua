@@ -2,12 +2,15 @@
 -- independently of how the command line spells its path.
 local incli = require("helpers.incli")
 
+local regex = require("regex")
+local SUBPATTERN = regex.compile([[(?s)^(.*)/[^/]+$]])
+
 local function tempProject(files)
     local dir = os.tmpname()
     os.remove(dir)
     assert(os.execute("mkdir -p " .. string.format("%q", dir)) == 0)
     for name, source in pairs(files) do
-        local sub = name:match("^(.*)/[^/]+$")
+        local sub = SUBPATTERN:find(name)?.:get(1)
         if sub then
             assert(os.execute("mkdir -p " .. string.format("%q", dir .. "/" .. sub)) == 0)
         end

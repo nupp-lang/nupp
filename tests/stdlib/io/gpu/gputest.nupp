@@ -8,7 +8,7 @@ local M = {}
 local function rejects(body: function(): nil, message: string): nil
     local ok, problem = pcall(body)
     assert2(not ok, "expected rejection containing " .. message)
-    assert2(tostring(problem):find(message, 1, true), tostring(problem))
+    assert2(tostring(problem):index(message), tostring(problem))
 end
 
 function M.portableLimitsHaveCanonicalPublicKeys(): nil

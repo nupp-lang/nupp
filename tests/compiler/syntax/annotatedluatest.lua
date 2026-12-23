@@ -151,8 +151,8 @@ return module
     local plan, problem = migrate.plan(source, "identity.lua", "auto")
     assert(plan, problem)
     testAssert.eq(plan.destination, "identity.nupp")
-    assert(plan.text:find("local type Id = integer", 1, true), "alias was not emitted")
-    assert(plan.text:find("function module.keep(value: Id): Id", 1, true), "function annotations were not migrated")
+    assert(plan.text:has("local type Id = integer"), "alias was not emitted")
+    assert(plan.text:has("function module.keep(value: Id): Id"), "function annotations were not migrated")
     local migrated = parser.parse(plan.text, plan.destination)
     testAssert.eq(#migrated.errors, 0, migrated.errors[1] and migrated.errors[1].msg)
 end
@@ -171,7 +171,7 @@ return keep
     local diagnostics, moduleType = check.check(parsed, "generic.lua")
     testAssert.eq(#diagnostics, 1)
     testAssert.eq(diagnostics[1].severity, "warning")
-    assert(diagnostics[1].msg:find("ownership", 1, true))
+    assert(diagnostics[1].msg:has("ownership"))
     assert(moduleType and moduleType.tag == "func")
     testAssert.eq(T.tostring(moduleType.params[1]), "any")
     testAssert.eq(T.tostring(moduleType.rets[1]), "any")
@@ -229,8 +229,8 @@ return assigned
 ]]
     local plan, problem = migrate.plan(source, "facts.lua", "auto")
     assert(plan, problem)
-    assert(plan.text:find("value = value as string", 1, true), "positive cast was not migrated")
-    assert(plan.text:find("assigned = assigned as integer", 1, true), "assignment type was not migrated")
+    assert(plan.text:has("value = value as string"), "positive cast was not migrated")
+    assert(plan.text:has("assigned = assigned as integer"), "assignment type was not migrated")
     local migrated = parser.parse(plan.text, plan.destination)
     testAssert.eq(#migrated.errors, 0, migrated.errors[1] and migrated.errors[1].msg)
 end
@@ -246,7 +246,7 @@ return assigned
 ]=]
     local plan, problem = migrate.plan(source, "block-facts.lua", "auto")
     assert(plan, problem)
-    assert(plan.text:find("]]\nassigned = assigned as integer\nassigned = unknown()", 1, true), plan.text)
+    assert(plan.text:has("]]\nassigned = assigned as integer\nassigned = unknown()"), plan.text)
     local migrated = parser.parse(plan.text, plan.destination)
     testAssert.eq(#migrated.errors, 0, migrated.errors[1] and migrated.errors[1].msg)
 end
@@ -319,7 +319,7 @@ return name, count
 ]]
     local plan, problem = migrate.plan(source, "locals.lua", "auto")
     assert(plan, problem)
-    assert(plan.text:find("local name: string, count: integer", 1, true), "local types were not migrated positionally")
+    assert(plan.text:has("local name: string, count: integer"), "local types were not migrated positionally")
 end
 
 function M.typedLuaDocParameterOrderIsDetected()
@@ -339,9 +339,9 @@ return keep
 
     local plan, problem = migrate.plan(source, "luadoc.lua", "luadoc")
     assert(plan, problem)
-    assert(plan.text:find("function keep(value: string): string", 1, true))
+    assert(plan.text:has("function keep(value: string): string"))
     local invalid, invalidProblem = migrate.plan(source, "luadoc.lua", "mystery")
-    assert(invalid == nil and invalidProblem:find("unsupported", 1, true))
+    assert(invalid == nil and invalidProblem:has("unsupported"))
 end
 
 -- A trailing description after a field's type is prose, not a second statement
@@ -466,13 +466,13 @@ assert(user:debug():find("Ada", 1, true))
     local plan, problem = migrate.plan(source, "serialization-migration.nupp", nil, sharedEnv())
     assert(plan, problem)
     assert(plan.destination == plan.source and plan.dialect == "serde")
-    assert(not plan.text:find("@json", 1, true), plan.text)
-    assert(not plan.text:find("derive.JSON", 1, true), plan.text)
-    assert(plan.text:find("@derive(types.debug)", 1, true), plan.text)
-    assert(not plan.text:find('require("nupp.derive")', 1, true), plan.text)
-    assert(plan.text:find("local function UserJSON()", 1, true), plan.text)
-    assert(plan.text:find('name = "user_name"', 1, true), plan.text)
-    assert(plan.text:find("omitempty = true", 1, true), plan.text)
+    assert(not plan.text:has("@json"), plan.text)
+    assert(not plan.text:has("derive.JSON"), plan.text)
+    assert(plan.text:has("@derive(types.debug)"), plan.text)
+    assert(not plan.text:has("require(\"nupp.derive\")"), plan.text)
+    assert(plan.text:has("local function UserJSON()"), plan.text)
+    assert(plan.text:has("name = \"user_name\""), plan.text)
+    assert(plan.text:has("omitempty = true"), plan.text)
     local parsed = parser.parse(plan.text, plan.destination)
     testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
     local diagnostics = check.check(parsed, plan.destination, sharedEnv())
@@ -504,10 +504,10 @@ return selected
 ]]
     local plan, problem = migrate.plan(source, "shadowed-migration.nupp", nil, sharedEnv())
     assert(plan, problem)
-    assert(plan.text:find(".binding(Value)", 1, true), plan.text)
-    assert(plan.text:find("serde.of(2)", 1, true), plan.text)
-    assert(plan.text:find('handwritten:writeJSON("x")', 1, true), plan.text)
-    assert(plan.text:find('Handwritten.fromJSON("x")', 1, true), plan.text)
+    assert(plan.text:has(".binding(Value)"), plan.text)
+    assert(plan.text:has("serde.of(2)"), plan.text)
+    assert(plan.text:has("handwritten:writeJSON(\"x\")"), plan.text)
+    assert(plan.text:has("Handwritten.fromJSON(\"x\")"), plan.text)
 end
 
 function M.serializationMigrationRefusesNestedPoliciesAndConflictingMethods()
@@ -522,7 +522,7 @@ local record Parent child: Child end
 return Parent.fromJSON('{"child":{"wire":"value"}}')
 ]]
     local plan, problem = migrate.plan(source, "nested-policy.nupp", nil, sharedEnv())
-    assert(plan == nil and problem:find("nested JSON policies", 1, true), tostring(problem))
+    assert(plan == nil and problem:has("nested JSON policies"), tostring(problem))
     plan, problem = migrate.plan(
         [[
 @derive(nupp.derive.JSON)
@@ -534,7 +534,7 @@ end
         nil,
         sharedEnv()
     )
-    assert(plan == nil and problem:find("handwritten member", 1, true), tostring(problem))
+    assert(plan == nil and problem:has("handwritten member"), tostring(problem))
 end
 
 function M.serializationMigrationDefersForwardMappingsUntilUse()
@@ -575,7 +575,7 @@ end
 local value = Envelope.fromJSON('{}')
 ]]
     local plan, problem = migrate.plan(source, "record-union.nupp", nil, sharedEnv())
-    assert(plan == nil and tostring(problem):find("explicit union adapter", 1, true), tostring(problem))
+    assert(plan == nil and tostring(problem):has("explicit union adapter"), tostring(problem))
 end
 
 return M

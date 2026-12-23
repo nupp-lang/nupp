@@ -5,6 +5,9 @@ module nupp.compiler.inlinefacts
 local cst = require("nupp.compiler.syntax.cst")
 local T = require("nupp.compiler.types")
 
+local regex = require("regex")
+local ENCODEPATTERN = regex.compile([=[[\n\r]]=])
+
 local SCALARS = {number = true, int64 = true, float32 = true, float64 = true, boolean = true, string = true}
 local OPERATORS = {
     ["+"] = true,
@@ -72,7 +75,7 @@ export function infer(body: any): any
             return text and tonumber(text) and {kind = kind, text = text} or nil
         elseif kind == "string" or kind == "nilExpr" or kind == "trueExpr" or kind == "falseExpr" then
             local text = node.token.text
-            if text:find("[\r\n]") then
+            if ENCODEPATTERN:test(text) then
                 return nil
             end
             return {kind = kind, text = text}

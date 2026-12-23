@@ -110,6 +110,16 @@ local callexpr: {install: function(state.Checker): state.ExprHandlers} = {}
 local COMPILER_SURFACES = require("nupp.compiler.check.surfaces").COMPILER_SURFACES
 local RECEIVER_INTRINSICS = require("nupp.compiler.check.receiverintrinsics")
 
+local regex = require("regex")
+local MEMBERPATTERN = regex.compile([[^own\.([A-Za-z0-9_]+)$]])
+local MEMBERPATTERN2 = regex.compile([[^debug\.log\.([A-Za-z0-9_]+)$]])
+local SPACESPATTERN = regex.compile([=[[[:space:]]+]=])
+local MODULENAMEPATTERN = regex.compile([[(?s)^(.*)\.([^.]+)$]])
+local FIRSTPATTERN = regex.compile([[^[^.]+]])
+local INSTALLPATTERN = regex.compile([[(?s)^(.*)\.[^.]+$]])
+local DERIVEINTRINSICPATTERN = regex.compile([[^types\.derive\.[A-Za-z0-9_]+$]])
+local OPERATIONPATTERN = regex.compile([[(?s)^horizontal\.(.+)$]])
+
 --- Whether a callee names a trusted task-scope constructor.
 --- Qualified paths and function aliases retain the identity of `coroutine.scope`.
 local function opensTaskScope(c: state.Checker, callee: any): boolean
@@ -132,7 +142,7 @@ end
 -- globals hold is what says no local has taken that name either.
 local function ownershipIntrinsic(c, callee)
     local identity = apiidentity.expression(c, callee)
-    local member = identity and identity:match("^own%.([%w_]+)$")
+    local member = identity and MEMBERPATTERN:find(identity)?.:get(1)
     local intrinsic = member and cst.ownershipIntrinsicName(member)
     if intrinsic then
         return intrinsic
@@ -162,7 +172,7 @@ local function logIntrinsic(c, callee): integer?
         return nil
     end
     local identity = apiidentity.expression(c, callee)
-    local member = identity and identity:match("^debug%.log%.([%w_]+)$")
+    local member = identity and MEMBERPATTERN2:find(identity)?.:get(1)
 
     return member and LOG_SEVERITY[member] or nil
 end
@@ -407,21 +417,22 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
     -- behavior.
     local function concreteTypePath(argument: Node?, typePosition: boolean?): string?, Type?
         if argument and typePosition then
-            local key = cst.textOf(argument):gsub("%s+", "")
+            local key = SPACESPATTERN:replace(cst.textOf(argument), "")
             return key, c.resolveType(argument)
         end
         local key = argument and c.pathKey(argument) or nil
         local resolved = key and c.lookupType(key) or nil
-        if not resolved and key and not key:find(".", 1, true) then
+        if not resolved and key and not key:has(".") then
             local builtin = (T as any)[key]
             if type(builtin) == "table" and builtin.tag then
                 resolved = builtin
             end
         end
         if not resolved and key and c.env and c.env.resolveQualifiedType then
-            local moduleName, typeName = key:match("^(.*)%.([^.]+)$")
+            local moduleNamematch = MODULENAMEPATTERN:find(key)
+            local moduleName, typeName = moduleNamematch?.:get(1), moduleNamematch?.:get(2)
             if moduleName and typeName then
-                local first = moduleName:match("^[^.]+")
+                local first = FIRSTPATTERN:find(moduleName)?.text
                 local holder = first and c.lookupEntry(first) or nil
                 if holder and holder.requiredModule then
                     local firstName = first as string
@@ -662,7 +673,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             if positionalOnly(argExprs) and format and format.kind == "string" then
                 node.logIntrinsic = severity
                 local sourceIdentity = apiidentity.sourceExpression(c, callee)
-                node.logModule = sourceIdentity and sourceIdentity:match("^(.*)%.[^.]+$") or "debug.log"
+                node.logModule = sourceIdentity and INSTALLPATTERN:find(sourceIdentity)?.:get(1) or "debug.log"
                 node.logFormatIntrinsic = debugFormatPlan(literalString(format) or "")
             end
         end
@@ -1146,7 +1157,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 end
             end
         end
-        local deriveIntrinsic = calleeIdentity and calleeIdentity:match("^types%.derive%.[%w_]+$")
+        local deriveIntrinsic = calleeIdentity and DERIVEINTRINSICPATTERN:find(calleeIdentity)?.text
         -- The historical runtime module shares its path with the ambient recipe API.
         -- Its ordinary exports have module provenance; recipe projections do not.
         local deriveRuntime = selectedExport and selectedExport.module == "nupp.derive"
@@ -1461,7 +1472,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         forwardProtocol(node)
         if selectedExport
             and apiidentity.canonical(selectedExport.module) == "simd"
-            and selectedExport.member:match("^horizontal%.") ~= nil
+            and selectedExport.member:startswith("horizontal.")
         then
             local vector = argExprs[1] and rawType(c.infer(argExprs[1])) or nil
             local nominal: T.Nominal? = nil
@@ -1482,14 +1493,14 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 and nominal.typeArgs
                 and nominal.typeArgs[1]
                 or nil
-            local operation = selectedExport.member:match("^horizontal%.(.+)$")
+            local operation = OPERATIONPATTERN:find(selectedExport.member)?.:get(1)
             -- An extremum selects a lane rather than combining lanes, so it
             -- rounds nothing and is defined at every element. The two that
             -- answer a lane index answer it at the declared `integer` and take
             -- their result from the declaration rather than from the element.
             local named = ((operation or "") as string):lower()
-            local extremum = named:match("^propagating") ~= nil or named:match("^number") ~= nil
-            local indexed = named:match("arg") ~= nil
+            local extremum = named:startswith("propagating") or named:startswith("number")
+            local indexed = named:has("arg")
             -- The wrapping, bitwise and integer extremum contracts take
             -- integer lanes only; the named floating orders exist because
             -- addition rounds, so they take floating lanes only.
@@ -1609,7 +1620,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             local counts = selector and selector.kind == "string" and (selectorText == '"#"' or selectorText == "'#'")
             local selected: integer? = nil
             if selector and selector.kind == "number" then
-                selected = tonumber((selectorText:gsub("_", ""))) as integer
+                selected = tonumber((selectorText:replace("_", ""))) as integer
             elseif selector
                 and selector.kind == "unop"
                 and selector.op
@@ -1618,7 +1629,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 and selector.operand.kind == "number"
                 and selector.operand.token
             then
-                selected = -(assert(tonumber((selector.operand.token.text:gsub("_", "")))) as integer)
+                selected = -(assert(tonumber((selector.operand.token.text:replace("_", "")))) as integer)
             end
 
             -- What select answers for one argument pack, and whether its known
@@ -1706,7 +1717,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                         return nil
                     end
 
-                    return tonumber((tok.text:gsub("_", ""))) as integer
+                    return tonumber((tok.text:replace("_", ""))) as integer
                 end
 
                 local from = integerLiteral(argExprs[2]) or 1
@@ -2025,7 +2036,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 local spec = soaLayoutSpec(c, subject, argExprs[1] or node)
                 if spec then
                     node.soaLayout = spec
-                    node.soaOperation = soaExport.member:match("alloc$") and "allocate" or "layoutof"
+                    node.soaOperation = soaExport.member:endswith("alloc") and "allocate" or "layoutof"
                 end
             end
         end

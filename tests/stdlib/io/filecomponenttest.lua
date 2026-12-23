@@ -2,7 +2,10 @@ local test = require("assert")
 local process = require("nupp.compiler.process")
 
 local here = require("helpers.paths").tests
-if not here:match("^/") then
+
+local regex = require("regex")
+local DIRECTORYPATTERN = regex.compile([[^/([A-Za-z])/]])
+if not here:startswith("/") then
     local pipe = assert(io.popen("pwd"))
     here = pipe:read("*l") .. "/" .. here
     pipe:close()
@@ -11,7 +14,7 @@ local compiler = here .. "/../bin/nupp"
 local M = {}
 
 local function quote(text)
-    return "'" .. text:gsub("'", "'\\''") .. "'"
+    return "'" .. text:replace("'", "'\\''") .. "'"
 end
 
 local function write(path, text)
@@ -23,7 +26,7 @@ end
 function M.buildsFilesAndLineReadersInAColdProject()
     local directory = os.tmpname()
     if package.config:sub(1, 1) == "\\" then
-        directory = directory:gsub("^/([A-Za-z])/", "%1:/")
+        directory = DIRECTORYPATTERN:replace(directory, "${1}:/")
     end
     os.remove(directory)
     assert(os.execute("mkdir -p " .. quote(directory .. "/src")) == 0)

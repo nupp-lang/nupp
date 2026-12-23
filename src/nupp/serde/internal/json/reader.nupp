@@ -10,6 +10,12 @@ local numbers = require("nupp.serde.internal.numbers")
 local encoding = require("nupp.util.internal.encoding")
 local json = require("nupp.serde.internal.json.values")
 
+local regex = require("regex")
+local READBIGINTEGERPATTERN = regex.compile([[^-?[0-9]+$]])
+local MANTISSAPATTERN = regex.compile([[(?s)^(.*?)[Ee]([+\-]?[0-9]+)$]])
+local WHOLEPATTERN = regex.compile([[(?s)^(.*?)\.([0-9]+)$]])
+local DIGITSPATTERN = regex.compile([[^0+]])
+
 export record Input<M is core.Member> is core.Reader<M>
     @private @readonly cursor: syntax.Cursor
     @private @readonly policy: plans.Policy<M>
@@ -98,7 +104,7 @@ export record Input<M is core.Member> is core.Reader<M>
     function readbiginteger(exclusive self, member: M): string
         self:live()
         local value = self.cursor:readNumber()
-        if not value:match("^%-?%d+$") then
+        if not READBIGINTEGERPATTERN:test(value) then
             error("expected big integer", 2)
         end
 
@@ -108,11 +114,13 @@ export record Input<M is core.Member> is core.Reader<M>
     function readdecimal(exclusive self, member: M): core.Decimal
         self:live()
         local token = self.cursor:readNumber()
-        local mantissa, exponent = token:match("^(.-)[eE]([+-]?%d+)$")
+        local mantissamatch = MANTISSAPATTERN:find(token)
+        local mantissa, exponent = mantissamatch?.:get(1), mantissamatch?.:get(2)
         if mantissa == nil then
             mantissa, exponent = token, "0"
         end
-        local whole, fraction = mantissa:match("^(.-)%.(%d+)$")
+        local wholematch = WHOLEPATTERN:find(mantissa)
+        local whole, fraction = wholematch?.:get(1), wholematch?.:get(2)
         local parsed = tonumber(exponent)
         if parsed == nil or parsed < -2147483648 or parsed > 2147483647 then
             error("decimal exponent is out of range", 2)
@@ -125,7 +133,7 @@ export record Input<M is core.Member> is core.Reader<M>
             local coefficient = whole .. fraction
             local negative = coefficient:sub(1, 1) == "-"
             local digits = negative and coefficient:sub(2) or coefficient
-            digits = digits:gsub("^0+", "")
+            digits = DIGITSPATTERN:replace(digits, "")
             if digits == "" then
                 digits = "0"
             end

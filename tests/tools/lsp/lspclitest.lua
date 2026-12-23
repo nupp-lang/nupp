@@ -5,6 +5,16 @@ local test = require("assert")
 local HERE = require("helpers.paths").absoluteTests
 local incli = require("helpers.incli")
 
+local regex = require("regex")
+local LABELPATTERN = regex.compile([=[;[[:space:]]*echo[[:space:]]+"?([^"$]*)\$\?"?[[:space:]]*$]=])
+local COMMANDPATTERN = regex.compile([=[(?s);[[:space:]]*echo[[:space:]]+.*$]=])
+local NUPPPATTERN = regex.compile([[[ab]\.nupp$]])
+local LINEPATTERN = regex.compile([[([^\n]*)\n]])
+local ARTIFACTLAYSTHEBYTECODEOUTAGAINSTTHESOURCEPATTERN = regex.compile([=[^[0-9][0-9][0-9][0-9] [A-Z]]=])
+local MULPATTERN = regex.compile([[^[0-9][0-9][0-9][0-9] Mul ]])
+local ARTIFACTPRINTSTHEMODULESIMAGEWITHITSLINETABLEPATTERN = regex.compile([=[^  [A-Z]]=])
+local LABELPATTERN2 = regex.compile([=[[[:space:]]*2>&1[[:space:]]*$]=])
+
 local function tempProject(files)
     local dir = os.tmpname()
     os.remove(dir)
@@ -21,8 +31,8 @@ end
 -- `command` may end the way a shell line here did: `2>&1` (both streams are
 -- captured anyway) and `; echo LABEL$?`, which appends the label and status.
 local function capture(dir, command)
-    local label = command:match(';%s*echo%s+"?([^"$]*)%$%?"?%s*$')
-    command = command:gsub(';%s*echo%s+.*$', ""):gsub("%s*2>&1%s*$", "")
+    local label = LABELPATTERN:find(command)?.:get(1)
+    command = LABELPATTERN2:replace(COMMANDPATTERN:replace(command, ""), "")
     local code, _, _, both = incli.run(incli.words(command), {cwd = dir})
     if label then
         both = both .. label .. code .. "\n"
@@ -48,7 +58,7 @@ local function readFile(path)
 end
 
 local function contains(text, wanted, label)
-    assert(text:find(wanted, 1, true), (label or "missing text") .. ": " .. wanted .. " in\n" .. text)
+    assert(text:has(wanted), (label or "missing text") .. ": " .. wanted .. " in\n" .. text)
 end
 
 local LIB = table.concat(
@@ -84,7 +94,7 @@ function M.inspectDefinitionReferencesAndSymbols()
     local inspected = json.decode(captureJson(dir, "lsp inspect --json main.nupp 2 20"))
     assert(inspected.symbol.name == "double", "inspect names the member")
     assert(inspected.symbol.kind == "function", "inspect reports its kind")
-    assert(inspected.symbol.detail:find("function lib.double", 1, true), "inspect includes the written signature")
+    assert(inspected.symbol.detail:has("function lib.double"), "inspect includes the written signature")
     assert(inspected.symbol.documentation == "Double a value.", "inspect includes its documentation")
     assert(inspected.symbol.definition.file == "lib.nupp", "inspect includes the cross-file definition")
 
@@ -266,7 +276,7 @@ function M.refinementAndSpellingFixesReachLanguageActions()
         diagnostic.range["end"].column - diagnostic.range.start.column == #"horizonal",
         "JSON carries the complete token range"
     )
-    assert(diagnostic.help and diagnostic.help:find("suggested", 1, true), "JSON preserves structured help")
+    assert(diagnostic.help and diagnostic.help:has("suggested"), "JSON preserves structured help")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -286,7 +296,7 @@ function M.jsonDiagnosticsCarryCrossFileRelatedRanges()
     assert(diagnostic and diagnostic.code == "NUPP2102", "ambiguous global is serialized")
     assert(#diagnostic.related == 2, "JSON carries both conflicting declaration locations")
     for _, related in ipairs(diagnostic.related) do
-        assert(related.file:match("[ab]%.nupp$"), "related file is identified")
+        assert(NUPPPATTERN:test(related.file), "related file is identified")
         assert(
             related.range["end"].column - related.range.start.column == #"Shared",
             "related range covers the declaration name"
@@ -358,14 +368,18 @@ function M.artifactLaysTheBytecodeOutAgainstTheSource()
     -- Folding every indented run leaves one row per source line, so line N of
     -- the folded listing is what line N of the file compiled to.
     local rows = {}
-    for row in decoded.text:gmatch("([^\n]*)\n") do
+    for rowmatch in LINEPATTERN:each(decoded.text) do
+        local row = rowmatch:get(1)
         if row:sub(1, 2) ~= "  " then
             rows[#rows + 1] = row
         end
     end
     assert(#rows == 10, "one folded row per source line, got " .. #rows .. ":\n" .. decoded.text)
-    assert(rows[4]:match("^%d%d%d%d %u"), "the loop body's line holds an instruction: " .. rows[4])
-    assert(rows[4]:match("^%d%d%d%d Mul "), "which is the multiplication: " .. rows[4])
+    assert(
+        ARTIFACTLAYSTHEBYTECODEOUTAGAINSTTHESOURCEPATTERN:test(rows[4]),
+        "the loop body's line holds an instruction: " .. rows[4]
+    )
+    assert(MULPATTERN:test(rows[4]), "which is the multiplication: " .. rows[4])
     assert(rows[6] == "", "a blank line compiled to nothing")
     local fourth = false
     for _, entry in ipairs(decoded.mapping.entries) do
@@ -385,16 +399,20 @@ function M.artifactPrintsTheModulesImageWithItsLineTable()
     assert(decoded.metadata.backend == "core", "the core lowered it")
     assert(decoded.mapping.kind == "lines", "the image maps lines it can name")
     local rows = {}
-    for row in decoded.text:gmatch("([^\n]*)\n") do
+    for rowmatch2 in LINEPATTERN:each(decoded.text) do
+        local row = rowmatch2:get(1)
         rows[#rows + 1] = row
     end
     local fourth = false
     for _, entry in ipairs(decoded.mapping.entries) do
         local row = rows[entry.generatedLine]
         if entry.role == "exact" then
-            assert(row and row:match("^  %u"), "an exact entry is an instruction row: " .. tostring(row))
+            assert(
+                row and ARTIFACTPRINTSTHEMODULESIMAGEWITHITSLINETABLEPATTERN:test(row),
+                "an exact entry is an instruction row: " .. tostring(row)
+            )
         else
-            assert(row and row:match("^function "), "any other is a function's header: " .. tostring(row))
+            assert(row and row:startswith("function "), "any other is a function's header: " .. tostring(row))
         end
         fourth = fourth or (entry.sourceLine == 4 and entry.role == "exact")
     end

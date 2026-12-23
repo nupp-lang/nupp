@@ -5,7 +5,10 @@
 -- and exceptional inputs against their expected results.
 local fs = require("nupp.compiler.fs")
 local contractproject = require("helpers.contractproject")
-local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/../../..")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
+local ROOT = fs.absolute(assert(ROOTPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)) .. "/../../..")
 
 local M = {}
 

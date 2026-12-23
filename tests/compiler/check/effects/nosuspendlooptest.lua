@@ -34,7 +34,7 @@ function M.genericIteratorStep()
     local iterator = "local function iter(): function(): integer?\n"
         .. "    return function(): integer?\n        coroutine.yield()\n        return nil\n    end\nend\n"
     local refusals = diagnose(iterator .. "@nosuspend\nfor value in iter() do\n    print(value)\nend")
-    assert(#refusals == 1 and refusals[1].msg:find("iterator", 1, true), "the implicit iterator step is covered")
+    assert(#refusals == 1 and refusals[1].msg:has("iterator"), "the implicit iterator step is covered")
 end
 
 function M.whileAndRepeatConditions()
@@ -56,10 +56,7 @@ function M.loopBodyCleanup()
         "\n"
     ) .. "\n"
     local refusals = diagnose(resource .. "@nosuspend\nfor i = 1, 2 do\n    local value = open()\nend")
-    assert(
-        #refusals == 1 and refusals[1].msg:find("settling", 1, true),
-        "a loop body owner must settle without suspending"
-    )
+    assert(#refusals == 1 and refusals[1].msg:has("settling"), "a loop body owner must settle without suspending")
 end
 
 function M.annotationErases()
@@ -67,7 +64,7 @@ function M.annotationErases()
     local refusals, result = diagnose(source)
     assert(#refusals == 0)
     assert(
-        not program.image(result, "test"):find("nosuspend", 1, true) and program.run(result, "test") == 6,
+        not program.image(result, "test"):has("nosuspend") and program.run(result, "test") == 6,
         "the annotation is erased without removing the loop"
     )
 end

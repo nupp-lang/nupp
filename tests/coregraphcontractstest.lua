@@ -133,7 +133,7 @@ end
 local function refuses(action, text)
     local ok, message = pcall(action)
     test.eq(ok, false)
-    assert(tostring(message):find(text, 1, true), tostring(message))
+    assert(tostring(message):has(text), tostring(message))
 end
 
 local function equal(a, b)

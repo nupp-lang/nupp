@@ -1,5 +1,8 @@
 module nupp.core.catalogpetaggedhooks
 
+local regex = require("regex")
+local ALPHAPATTERN = regex.compile([=[[A-Za-z]]=])
+
 -- The tagged profile's guarded operations and library loops, built by the
 -- partial evaluator (petaggedhookstest): table.sort's comparator calls and
 -- string.gsub's replacement calls, each a loop the profile builds, a
@@ -19,7 +22,8 @@ end
 
 -- Every letter replaced by a function's answer.
 local function upper(text: string): string
-    return (string.gsub(text, "%a", function(letter: string): string
+    return (ALPHAPATTERN:replace(text, function(lettermatch: regex.Match): string
+        local letter = lettermatch.text
         return letter:upper()
     end))
 end

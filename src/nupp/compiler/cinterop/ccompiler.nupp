@@ -9,6 +9,10 @@ names through an importer option or a dependency's `cc` takes precedence.
 ]]
 module nupp.compiler.cinterop.ccompiler
 
+local regex = require("regex")
+local EXTENSIONPATTERN = regex.compile([[[^;]+]])
+local BASEPATTERN = regex.compile([[[/\\]+$]])
+
 const POSIX_COMPILER = "cc"
 const MINGW_COMPILER = "gcc"
 
@@ -31,11 +35,13 @@ end
 --- order, tried with each extension `pathext` lists.
 export function onWindowsPath(name: string, path: string, pathext: string, exists: function(string): boolean): boolean
     local extensions: {string} = {}
-    for extension in pathext:gmatch("[^;]+") do
+    for extensionmatch in EXTENSIONPATTERN:each(pathext) do
+        local extension = extensionmatch.text
         extensions[#extensions + 1] = extension
     end
-    for directory in path:gmatch("[^;]+") do
-        local base = directory:gsub("[\\/]+$", "") .. "\\" .. name
+    for directorymatch in EXTENSIONPATTERN:each(path) do
+        local directory = directorymatch.text
+        local base = BASEPATTERN:replace(directory, "") .. "\\" .. name
         for _, extension in ipairs(extensions) do
             if exists(base .. extension) then
                 return true

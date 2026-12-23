@@ -70,8 +70,8 @@ function M.aDispatchMissingAMemberIsReported()
     )
     testAssert.eq(diagsOf(src), "NUPP2107")
     local msg = messageOf(src)
-    assert(msg:find('"blue"', 1, true), "names the member: " .. msg)
-    assert(msg:find('"green"', 1, true), "names the set: " .. msg)
+    assert(msg:has("\"blue\""), "names the member: " .. msg)
+    assert(msg:has("\"green\""), "names the set: " .. msg)
 end
 
 function M.everyMissingMemberIsNamed()
@@ -88,7 +88,7 @@ function M.everyMissingMemberIsNamed()
             "\n"
         )
     )
-    assert(msg:find('"blue"', 1, true) and msg:find('"green"', 1, true), "both remaining members: " .. msg)
+    assert(msg:has("\"blue\"") and msg:has("\"green\""), "both remaining members: " .. msg)
 end
 
 function M.aCompleteDispatchIsSilent()

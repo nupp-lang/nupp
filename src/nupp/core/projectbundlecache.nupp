@@ -7,6 +7,13 @@ local stable = require("nupp.compiler.stable")
 local trace = require("nupp.tools.build.trace")
 local builds = require("nupp.tools.build.testbuild")
 
+local regex = require("regex")
+local ITEMPATTERN = regex.compile([[([^\x00]+)]])
+local NAMEPATTERN = regex.compile([[(?s)^(PWD)=(.+)$]])
+local NAMEPATTERN2 = regex.compile([[(?s)^([!=][A-Za-z]:)=(.+)$]])
+local NAMEPATTERN3 = regex.compile([[^([!=][A-Za-z]:)=]])
+local NAMEPATTERN4 = regex.compile([[^([^=]+)=]])
+
 -- The fingerprints used to select a candidate and explain a miss.
 local type ProgramInputs = {
     producer: string,
@@ -85,7 +92,7 @@ export function open(
         local function tree(directory: string, declarations: boolean): nil
             for _, file in ipairs(fs.listFiles(directory, skip)) do
                 local key = portable(fs.absolute(file))
-                if files[key] == nil and (declarations or file:match("%.nupp$") or file:match("%.lua$")) then
+                if files[key] == nil and (declarations or file:endswith(".nupp") or file:endswith(".lua")) then
                     add(file, (fs.readFile(file)))
                 end
             end
@@ -143,12 +150,15 @@ export function open(
     -- directory in the shell environment is incidental to a copied project.
     local variables: {string} = {}
     local directory = fs.canonical(base)
-    for item in environment:gmatch("([^%z]+)") do
-        if not item:match("^NUPP_BUILTIN_FIXTURE=") then
-            local name, cwd = item:match("^(PWD)=(.+)$")
+    for itemmatch in ITEMPATTERN:each(environment) do
+        local item = itemmatch:get(1) as string
+        if not item:startswith("NUPP_BUILTIN_FIXTURE=") then
+            local namematch = NAMEPATTERN:find(item)
+            local name, cwd = namematch?.:get(1), namematch?.:get(2)
             if name == nil and package.config:sub(1, 1) == "\\" then
                 -- MSYS also exports the current directory for each drive.
-                name, cwd = item:match("^([!=]%a:)=(.+)$")
+                local namematch2 = NAMEPATTERN2:find(item)
+                name, cwd = namematch2?.:get(1), namematch2?.:get(2)
             end
             local here = cwd ~= nil and fs.canonical(fs.fromShell(cwd as string)) == directory
             variables[#variables + 1] = here and (name as string) .. "=<root>" or item
@@ -188,7 +198,7 @@ export function open(
         pcall(function(): nil
             local settings = {}
             for _, item in ipairs(variables) do
-                local name = item:match("^([!=]%a:)=") or item:match("^([^=]+)=")
+                local name = NAMEPATTERN3:find(item)?.:get(1) or NAMEPATTERN4:find(item)?.:get(1)
                 if name ~= nil then
                     settings[name] = digest(item)
                 end
@@ -282,7 +292,7 @@ export function open(
         end,
         save = function(bytes: string, modules: {any}, actualEntry: string, growth: integer): nil
             local observed = observations()
-            if observed ~= nil and actualEntry == entry and not bytes:find(base, 1, true) then
+            if observed ~= nil and actualEntry == entry and not bytes:has(base) then
                 local resolved = {}
                 for index, project in ipairs(projects) do
                     resolved[index] = {}

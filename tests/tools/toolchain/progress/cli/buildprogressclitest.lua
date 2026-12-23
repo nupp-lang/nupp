@@ -1,4 +1,8 @@
 local fixture = require("helpers.buildprogressfixture")
+
+local regex = require("regex")
+local BUILTAPPPATTERN = regex.compile([=[built app in [0-9]]=])
+local CHECKEDAPPPATTERN = regex.compile([=[checked app in [0-9]]=])
 local testAssert = fixture.testAssert
 local tempProject = fixture.tempProject
 local run = fixture.run
@@ -16,18 +20,18 @@ end
 function M.progressAlwaysReportsToStandardError()
     local dir = tempProject()
     local _, err = run(dir, "build --progress=always")
-    assert(err:match("built app in %d"), "the summary is on stderr: " .. err)
-    assert(err:match("compiled"), "and says what it built: " .. err)
+    assert(BUILTAPPPATTERN:test(err), "the summary is on stderr: " .. err)
+    assert(err:has("compiled"), "and says what it built: " .. err)
     local out, second = run(dir, "build --progress=always")
     testAssert.eq(out, "", "standard output stays clear")
-    assert(second:match("modules reused"), "a second build reports reuse: " .. second)
+    assert(second:has("modules reused"), "a second build reports reuse: " .. second)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
 function M.theEnvironmentSaysTheSameThingAndTheFlagOverrulesIt()
     local dir = tempProject()
     local _, viaEnv = run(dir, "build", "NUPP_PROGRESS=always ")
-    assert(viaEnv:match("built app in %d"), "NUPP_PROGRESS=always: " .. viaEnv)
+    assert(BUILTAPPPATTERN:test(viaEnv), "NUPP_PROGRESS=always: " .. viaEnv)
     local _, refused = run(dir, "build -q", "NUPP_PROGRESS=always ")
     testAssert.eq(refused, "", "the flag overrules the environment: " .. refused)
     os.execute("rm -rf '" .. dir .. "'")
@@ -41,13 +45,13 @@ function M.aCheckNarratesOnTheSameTermsABuildDoes()
     local dir = tempProject()
     local narratedOut, narrated = run(dir, "check --progress=always")
     testAssert.eq(narratedOut, "", "nothing on standard output: " .. narratedOut)
-    assert(narrated:match("checked app in %d"), "the summary is on stderr: " .. narrated)
-    assert(narrated:match("compiled"), "and says what it checked: " .. narrated)
+    assert(CHECKEDAPPPATTERN:test(narrated), "the summary is on stderr: " .. narrated)
+    assert(narrated:has("compiled"), "and says what it checked: " .. narrated)
     local out, quiet = run(dir, "check")
     testAssert.eq(out, "", "standard output stays clear: " .. out)
     testAssert.eq(quiet, "", "and a scripted check stays quiet: " .. quiet)
     local _, reused = run(dir, "check --progress=always")
-    assert(reused:match("modules reused"), "a second check reports reuse: " .. reused)
+    assert(reused:has("modules reused"), "a second check reports reuse: " .. reused)
     local _, refused = run(dir, "check -q", "NUPP_PROGRESS=always ")
     testAssert.eq(refused, "", "the flag overrules the environment: " .. refused)
     os.execute("rm -rf '" .. dir .. "'")
@@ -61,7 +65,7 @@ function M.aCheckIsNotNarratedAtInJsonUnlessAsked()
     testAssert.eq(decoded.ok, true, "the check worked: " .. out)
     assert(decoded.timing.totalMs > 0, "and carries the numbers in the document instead")
     local _, narrated = run(dir, "check --json --progress=always")
-    assert(narrated:match("checked app in %d"), "--progress overrules the silence --json implies: " .. narrated)
+    assert(CHECKEDAPPPATTERN:test(narrated), "--progress overrules the silence --json implies: " .. narrated)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -81,7 +85,7 @@ function M.jsonCarriesTheTimingAndStaysADocument()
     end
     assert(charged <= timing.totalMs + 1, "the activities cannot add up to more than the whole")
     local _, narrated = run(dir, "build --json --progress=always")
-    assert(narrated:match("built app in %d"), "--progress overrules the silence --json implies: " .. narrated)
+    assert(BUILTAPPPATTERN:test(narrated), "--progress overrules the silence --json implies: " .. narrated)
     os.execute("rm -rf '" .. dir .. "'")
 end
 

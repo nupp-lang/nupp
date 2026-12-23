@@ -86,10 +86,10 @@ function M.aCopiedDefaultKeepsItsSiteAndReportsItsAnswer()
     local dir = project(SOURCE)
     local out = inspect(dir, 11, 44)
     remove(dir)
-    assert(out:find('"type":"Node.Value"', 1, true), "the written spelling was replaced:\n" .. out)
-    assert(out:find('"associated":"resolves to Node"', 1, true), "the state was not reported:\n" .. out)
+    assert(out:has("\"type\":\"Node.Value\""), "the written spelling was replaced:\n" .. out)
+    assert(out:has("\"associated\":\"resolves to Node\""), "the state was not reported:\n" .. out)
     -- line 4 is `associated type Value = self` on the interface
-    assert(out:find('"line":4', 1, true), "definition did not land on the interface default:\n" .. out)
+    assert(out:has("\"line\":4"), "definition did not land on the interface default:\n" .. out)
 end
 
 function M.anOpaqueProjectionReportsItsBound()
@@ -118,11 +118,11 @@ function M.anOpaqueProjectionReportsItsBound()
     local out = inspect(dir, 11, 44)
     remove(dir)
     assert(
-        out:find('"associated":"opaque with bound Named"', 1, true),
+        out:has("\"associated\":\"opaque with bound Named\""),
         "an opaque projection did not report its bound:\n" .. out
     )
     -- and the definition is the requirement that states it
-    assert(out:find('"line":8', 1, true), "definition did not land on the requirement:\n" .. out)
+    assert(out:has("\"line\":8"), "definition did not land on the requirement:\n" .. out)
 end
 
 -- Two independent contracts stating one name are two places to be, and none of them
@@ -165,12 +165,9 @@ function M.everyContributingDeclarationIsOffered()
     local both = definition(dir, 11, 55)
     local one = definition(dir, 23, 46)
     remove(dir)
-    assert(both:find('"definitions"', 1, true), "two contracts did not offer two declarations:\n" .. both)
-    assert(
-        both:find('"line":4', 1, true) and both:find('"line":8', 1, true),
-        "the two contracts were not both offered:\n" .. both
-    )
-    assert(not one:find('"definitions"', 1, true), "a diamond offered more than one declaration:\n" .. one)
+    assert(both:has("\"definitions\""), "two contracts did not offer two declarations:\n" .. both)
+    assert(both:has("\"line\":4") and both:has("\"line\":8"), "the two contracts were not both offered:\n" .. both)
+    assert(not one:has("\"definitions\""), "a diamond offered more than one declaration:\n" .. one)
 end
 
 -- References group by spelling, and an associated name means something only against
@@ -204,17 +201,13 @@ function M.associatedNamesAreNotRenameableYet()
     local alias = rename(dir, 9, 10, "Renamed")
     remove(dir)
     testAssert.eq(
-        declaration:find("cannot be renamed", 1, true) ~= nil,
+        declaration:has("cannot be renamed"),
         true,
         "an associated declaration was renameable:\n" .. declaration
     )
-    testAssert.eq(
-        projection:find("cannot be renamed", 1, true) ~= nil,
-        true,
-        "an associated projection was renameable:\n" .. projection
-    )
+    testAssert.eq(projection:has("cannot be renamed"), true, "an associated projection was renameable:\n" .. projection)
     -- and an ordinary nested alias is untouched by the refusal
-    assert(alias:find("Renamed", 1, true), "a nested alias stopped being renameable:\n" .. alias)
+    assert(alias:has("Renamed"), "a nested alias stopped being renameable:\n" .. alias)
 end
 
 return M

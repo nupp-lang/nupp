@@ -45,6 +45,15 @@ local taggedstatements = require("nupp.compiler.vm.taggedstatements")
 const {type Module} = require("nupp.compiler.pe.coreform")
 local INITIALIZER: integer = require("nupp.compiler.pe.coreform").INITIALIZER
 
+local regex = require("regex")
+local INTEGERPATTERN = regex.compile([[^[0-9]+$]])
+local NARROWLITERALPATTERN = regex.compile([[^0[Xx][A-Fa-f0-9]+$]])
+local FAULTPATTERN = regex.compile([=[[ ]\[pe/[^\]]*\]$]=])
+local LINEPATTERN = regex.compile([[[^\n]+]])
+local ATPATTERN = regex.compile([[(pe/[A-Za-z0-9]+\.nupp:[0-9]+)]])
+local OWNERGRAPHPATTERN = regex.compile([=[[ ]at [^[:space:]]*[0-9]+:[0-9]+]=])
+local WHATPATTERN = regex.compile([=[(?s)^(.*?)( \[pe/[^\]]*\])$]=])
+
 -- How a statement list stopped early in a loop run at evaluation time.
 const BREAK = 1
 const CONTINUE = 2
@@ -1003,7 +1012,7 @@ local function narrowLiteral(written: any, kind: string, value: integer): boolea
     end
     local text = written.operand.token.text
 
-    return (text:match("^%d+$") ~= nil or text:match("^0[xX]%x+$") ~= nil) and value <= 0 and value >= -0x80000000
+    return (INTEGERPATTERN:test(text) or NARROWLITERALPATTERN:test(text)) and value <= 0 and value >= -0x80000000
 end
 
 -- `b`, the right operand of core comparison `e` whose left operand is `a`, as a
@@ -4672,12 +4681,13 @@ export function fault(problem: any): any
         return problem
     end
     local text = tostring(problem)
-    if text:find("^evaluate: ") or text:find("^core form: ") or text:find(" %[pe/[^%]]*%]$") then
+    if text:startswith("evaluate: ") or text:startswith("core form: ") or FAULTPATTERN:test(text) then
         return text
     end
     local frames: {string} = {}
-    for line in debug.traceback("", 2):gmatch("[^\n]+") do
-        local at = line:match("(pe/[%w]+%.nupp:%d+)")
+    for linematch in LINEPATTERN:each((debug.traceback("", 2))) do
+        local line = linematch.text
+        local at = ATPATTERN:find(line)?.:get(1)
         if at ~= nil and #frames < 4 then
             frames[#frames + 1] = at
         end
@@ -4706,8 +4716,9 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
             local token: any = rolled.lowering and cst.firstToken(rolled.lowering)
             local at = rolled.builder
             local line = token and token.line or at and at.line or 0
-            if line > 0 and not made:find(" at %S*%d+:%d+") then
-                local what, frames = made:match("^(.-)( %[pe/[^%]]*%])$")
+            if line > 0 and not OWNERGRAPHPATTERN:test(made) then
+                local whatmatch = WHATPATTERN:find(made)
+                local what, frames = whatmatch?.:get(1), whatmatch?.:get(2)
                 local path = tostring(owner.scope.path)
                 local column = token and token.col or at.col
                 made = string.format("%s at %s:%d:%d%s", what or made, path, line, column, frames or "")

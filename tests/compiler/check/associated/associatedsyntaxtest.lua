@@ -78,8 +78,8 @@ function M.theBoundAndTheValueAreBothRecorded()
     assert(entry.bound, "the bound was dropped")
     assert(entry.value, "the value was dropped")
     -- `textOf` carries a node's leading trivia, so the spacing is part of it.
-    testAssert.eq((cst.textOf(entry.bound):gsub("^%s+", "")), "Named")
-    testAssert.eq((cst.textOf(entry.value):gsub("^%s+", "")), "Label")
+    testAssert.eq((cst.textOf(entry.bound):trimstart()), "Named")
+    testAssert.eq((cst.textOf(entry.value):trimstart()), "Label")
 end
 
 -- Contextual, on the same rule as the rest of the added words.
@@ -183,7 +183,7 @@ function M.formattingIsCanonicalAndIdempotent()
     ) .. "\n"
     local formatted, errors = fmt.format(ugly, "test.nupp")
     testAssert.eq(#errors, 0, "formatting reported: " .. (errors[1] and errors[1].msg or ""))
-    assert(formatted:find("associated type Tag is Named = Label", 1, true), "not canonically spaced:\n" .. formatted)
+    assert(formatted:has("associated type Tag is Named = Label"), "not canonically spaced:\n" .. formatted)
     local again = fmt.format(formatted, "test.nupp")
     testAssert.eq(again, formatted, "formatting is not idempotent")
 end
@@ -247,7 +247,7 @@ function M.associatedDeclarationsEraseCompletely()
     -- layouts and prove nothing about erasure.
     local blanked = {}
     for j, line in ipairs(lines) do
-        blanked[j] = line:find("associated type", 1, true) and (" "):rep(#line) or line
+        blanked[j] = line:has("associated type") and (" "):rep(#line) or line
     end
     local withThem = listed(table.concat(lines, "\n") .. "\n")
     local without = listed(table.concat(blanked, "\n") .. "\n")
@@ -261,8 +261,8 @@ function M.associatedDeclarationsEraseCompletely()
         testAssert.eq(#fn.instructions, #control.instructions, "an associated declaration reached " .. fn.name)
         for at, instruction in ipairs(fn.instructions) do
             local text, expected = instruction.text, control.instructions[at].text
-            local constant = text:find(BLUEPRINT, 1, true)
-            if constant and expected:find(BLUEPRINT, 1, true) == constant then
+            local constant = text:index(BLUEPRINT)
+            if constant and expected:index(BLUEPRINT) == constant then
                 blueprints = blueprints + 1
                 text, expected = text:sub(1, constant - 1), expected:sub(1, constant - 1)
             end
@@ -304,7 +304,7 @@ function M.anInterfacesAssociatedDeclarationsLeaveTheChunkUnchanged()
     }
     local blanked = {}
     for j, line in ipairs(interface) do
-        blanked[j] = line:find("associated type", 1, true) and (" "):rep(#line) or line
+        blanked[j] = line:has("associated type") and (" "):rep(#line) or line
     end
     local withThem = generate(table.concat(interface, "\n") .. "\n")
     local without = generate(table.concat(blanked, "\n") .. "\n")
@@ -353,9 +353,9 @@ end
     local first, annotation, ordinary = table.unpack(result.root.blocks[1].stats)
     local equalities = first.body.equalities.equalities
     testAssert.eq(#equalities, 2)
-    testAssert.eq((cst.textOf(equalities[1].left):gsub("^%s+", "")), "S.Item")
-    testAssert.eq((cst.textOf(equalities[1].right):gsub("^%s+", "")), "T.Item")
-    testAssert.eq((cst.textOf(equalities[2].right):gsub("^%s+", "")), "string")
+    testAssert.eq((cst.textOf(equalities[1].left):trimstart()), "S.Item")
+    testAssert.eq((cst.textOf(equalities[1].right):trimstart()), "T.Item")
+    testAssert.eq((cst.textOf(equalities[2].right):trimstart()), "string")
     testAssert.eq(#annotation.types[1].equalities.equalities, 1)
     testAssert.eq(ordinary.body.equalities, nil)
     local kinds = semantic.syntaxKinds(result)

@@ -11,6 +11,9 @@ local json = require("serde.json")
 local documents = require("serde.document")
 local jsonDocument = require("serde.json")
 
+local regex = require("regex")
+local CHOOSEPATTERN = regex.compile([[^-?[0-9]+$]])
+
 export type View = "request" | "response"
 export record Property is core.Member
     @readonly name: string
@@ -78,7 +81,7 @@ local function choose(schema: Model, value: documents.Document): Choice
     else
         assert2(value.kind == "numbertoken", "oneOf accepts text or an integer")
         local token = value:numbertoken()
-        assert2(token:match("^%-?%d+$") ~= nil, "oneOf integer branch refused a fraction")
+        assert2(CHOOSEPATTERN:test(token), "oneOf integer branch refused a fraction")
         local parsed = assert2(tonumber(token), "invalid integer")
         assert2(parsed >= -2147483648 and parsed <= 2147483647, "oneOf integer overflow")
         assert2(not schema.positiveAlternative or parsed <= 0, "ambiguous oneOf: two integer alternatives match")

@@ -2,6 +2,35 @@
 -- Markdown. Each check fails only on the change's own problems: a line it
 -- added, or a link or path its deletions and renames broke.
 
+local regex = require("regex")
+local SPECSTODOPATTERN = regex.compile([[(?s)^specs/todo/.+\.md$]])
+local DIRECTORYPATTERN = regex.compile([[(?s)^(.*)/[^/]*$]])
+local PARTPATTERN = regex.compile([[[^/]+]])
+local SPLITPATTERN = regex.compile([[^[A-Za-z][A-Za-z0-9+\-.]*:]])
+local PATHPATTERN = regex.compile([[(?s)^([^#]*)#?(.*)$]])
+local LINEPATTERN = regex.compile([[[^\n]+]])
+local PATHPATTERN2 = regex.compile([[^([^:]+):]])
+local PATHPATTERN3 = regex.compile([[([^\n:]+):([0-9]+):([^\n]*)]])
+local PATHPATTERN4 = regex.compile([[:[0-9,\-]+$]])
+local PATHOFPATTERN = regex.compile([=[[[:space:]$*<>?{-}]]=])
+local PATHOFPATTERN2 = regex.compile([[^([^/]+)/]])
+local PARTPATTERN2 = regex.compile([[[^./]+]])
+local PATHOFPATTERN3 = regex.compile([[^[A-Z][A-Z_]+$]])
+local PLANNEDPATTERN = regex.compile([[^specs/todo/]])
+local PLANNEDPATTERN2 = regex.compile([[^specs/design/]])
+local REMOVEDEXPORTSPATTERN = regex.compile([[([^.]+)$]])
+local LOWERPATTERN = regex.compile([[`[^`]*`]])
+local SPECPHASEPATTERN = regex.compile([=[<!-- spec-phase:([^[:space:]]+) phase:([^[:space:]]+) -->]=])
+local UNTICKEDTEXTPATTERN = regex.compile([=[^([[:space:]]*- )\[[Xx]\]]=])
+local NAMEPATTERN = regex.compile([=[^[[:space:]]*- Depends on spec: `([^`]+)`[[:space:]]*$]=])
+local FILEPATTERN = regex.compile([[(?s)^([^?]*)(.*)$]])
+local ARCHIVENORMALIZERPATTERN = regex.compile([=[[%\\]]=])
+local KEPTPATTERN = regex.compile([[([^/]+)\.md$]])
+local SPECSPATTERN = regex.compile([[(?s)^specs/.+\.md$]])
+local LINEPATTERN2 = regex.compile([[(?s)(.*?)\r?\n]])
+local LOWERPATTERN2 = regex.compile([["[^"]*"]])
+local TRIMMEDPATTERN = regex.compile([[[\t ]+\n]])
+
 local change = dofile("scripts/authorchecks/change.lua")
 local markdown = dofile("scripts/authorchecks/markdown.lua")
 local archive = dofile("scripts/authorchecks/archive.lua")
@@ -9,22 +38,23 @@ local avoozl = dofile("scripts/authorchecks/avoozl.lua")
 local M = {avoozl = avoozl}
 
 local function isMarkdown(path)
-    return path ~= nil and path:match("%.md$") ~= nil
+    return path ~= nil and path:endswith(".md")
 end
 
 local function isTodoSpec(path)
-    return path ~= nil and path:match("^specs/todo/.+%.md$") ~= nil and not path:match("/README%.md$")
+    return path ~= nil and SPECSTODOPATTERN:test(path) and not path:endswith("/README.md")
 end
 
 local function directory(path)
-    return path:match("^(.*)/[^/]*$") or ""
+    return DIRECTORYPATTERN:find(path)?.:get(1) or ""
 end
 
 --- `target` read from a file at `from`, as a repository path: `..` and `.`
 --- folded, or nil when it climbs out of the repository.
 function M.resolve(from, target)
     local parts = {}
-    for part in (directory(from) .. "/" .. target):gmatch("[^/]+") do
+    for partmatch in PARTPATTERN:each(directory(from) .. "/" .. target) do
+        local part = partmatch.text
         if part == ".." then
             if #parts == 0 then
                 return nil
@@ -76,10 +106,11 @@ end
 
 -- A local link target, split into its path and anchor; nil for a URL.
 local function split(target)
-    if target:match("^%a[%w+.-]*:") or target:match("^/") then
+    if SPLITPATTERN:test(target) or target:startswith("/") then
         return nil
     end
-    local path, anchor = target:match("^([^#]*)#?(.*)$")
+    local pathmatch = PATHPATTERN:find(target)
+    local path, anchor = pathmatch?.:get(1), pathmatch?.:get(2)
 
     return path, anchor ~= "" and anchor or nil
 end
@@ -155,8 +186,9 @@ function M.links(c, ctx)
             listing = ""
         end
         local ownLines = {}
-        for line in listing:gmatch("[^\n]+") do
-            local path = line:match("^([^:]+):")
+        for linematch in LINEPATTERN:each(listing) do
+            local line = linematch.text
+            local path = PATHPATTERN2:find(line)?.:get(1)
             if path and ownLines[path] == nil then
                 ownLines[path] = {}
                 for _, entry in ipairs(c.byPath[path] and change.own(c.byPath[path]) or {}) do
@@ -164,7 +196,8 @@ function M.links(c, ctx)
                 end
             end
         end
-        for path, n, text in listing:gmatch("([^\n:]+):(%d+):([^\n]*)") do
+        for pathmatch2 in PATHPATTERN3:each(listing) do
+            local path, n, text = pathmatch2:get(1), pathmatch2:get(2), pathmatch2:get(3)
             n = tonumber(n)
             if not ownLines[path][n] then
                 for _, target in ipairs(markdown.links(text)) do
@@ -210,16 +243,17 @@ local TOP = {
 --- one of the top folders, less a trailing `:LINE` or slash, and with no
 --- glob, placeholder or space.
 function M.pathOf(span)
-    local path = span:gsub(":[%d%-,]+$", ""):gsub("/$", "")
-    if not path:find("/", 1, true) or path:find("[%s%*%?{}<>%$|]") then
+    local path = PATHPATTERN4:replace(span, ""):cutsuffix("/")
+    if not path:has("/") or PATHOFPATTERN:test(path) then
         return nil
     end
-    if not TOP[path:match("^([^/]+)/") or ""] then
+    if not TOP[PATHOFPATTERN2:find(path)?.:get(1) or ""] then
         return nil
     end
     -- An upper case word is a placeholder, as in `specs/todo/CATEGORY/NAME.md`.
-    for part in path:gmatch("[^/%.]+") do
-        if part:match("^%u[%u_]+$") then
+    for partmatch2 in PARTPATTERN2:each(path) do
+        local part = partmatch2.text
+        if PATHOFPATTERN3:test(part) then
             return nil
         end
     end
@@ -237,7 +271,7 @@ function M.paths(c, ctx)
             ctx.skip("added paths after " .. tostring(file.path or file.old))
             break
         end
-        local planned = file.path and (file.path:match("^specs/todo/") or file.path:match("^specs/design/"))
+        local planned = file.path and (PLANNEDPATTERN:find(file.path)?.text or PLANNEDPATTERN2:find(file.path)?.text)
         if isMarkdown(file.path) and not planned then
             local fenced = markdown.fenced(headLines(c, file.path) or {})
             for _, entry in ipairs(change.own(file)) do
@@ -278,10 +312,11 @@ function M.paths(c, ctx)
             goneSet[path] = true
         end
         local ticked = {}
-        for path, n, text in listing:gmatch("([^\n:]+):(%d+):([^\n]*)") do
+        for pathmatch3 in PATHPATTERN3:each(listing) do
+            local path, n, text = pathmatch3:get(1), pathmatch3:get(2), pathmatch3:get(3)
             n = tonumber(n)
             if ticked[path] == nil then
-                ticked[path] = path:match("^specs/") and tickedLines(headLines(c, path) or {}) or {}
+                ticked[path] = path:startswith("specs/") and tickedLines(headLines(c, path) or {}) or {}
             end
             if not ticked[path][n] then
                 for _, span in ipairs(markdown.spans(text)) do
@@ -306,7 +341,7 @@ function M.removedExports(c)
     local out = {}
     for _, file in ipairs(c.files) do
         local path = file.old
-        if path and path:match("%.nupp$") and #file.removed > 0 then
+        if path and path:endswith(".nupp") and #file.removed > 0 then
             local kept = {}
             for _, line in ipairs(file.path and headLines(c, file.path) or {}) do
                 local name = change.exportName(line)
@@ -317,7 +352,13 @@ function M.removedExports(c)
             for _, entry in ipairs(file.removed) do
                 local name = change.exportName(entry.text)
                 if name and not kept[name] then
-                    out[#out + 1] = {file = path, module = change.moduleName(path):match("([^.]+)$"), name = name}
+                    out[
+                        #out + 1
+                    ] = {
+                        file = path,
+                        module = REMOVEDEXPORTSPATTERN:find((change.moduleName(path)))?.:get(1),
+                        name = name
+                    }
                 end
             end
         end
@@ -346,9 +387,10 @@ function M.exportsInDocs(c, ctx)
             ctx.skip(qualified)
             listing = ""
         end
-        for path, n, text in listing:gmatch("([^\n:]+):(%d+):([^\n]*)") do
+        for pathmatch4 in PATHPATTERN3:each(listing) do
+            local path, n, text = pathmatch4:get(1), pathmatch4:get(2), pathmatch4:get(3)
             for _, span in ipairs(markdown.spans(text)) do
-                if span:find(qualified, 1, true) then
+                if span:has(qualified) then
                     problems[
                         #problems + 1
                     ] = ("%s:%s: names `%s`, which %s no longer exports"):format(path, n, qualified, entry.file)
@@ -367,12 +409,12 @@ local HISTORY = {"superseded", "amended", "no longer"}
 function M.history(c)
     local problems = {}
     for _, file in ipairs(c.files) do
-        if isMarkdown(file.path) and file.path:match("^specs/") then
+        if isMarkdown(file.path) and file.path:startswith("specs/") then
             for _, entry in ipairs(change.own(file)) do
                 -- A word in quotes or a code span is a mention, not a note.
-                local lower = entry.text:gsub("`[^`]*`", ""):gsub('"[^"]*"', ""):lower()
+                local lower = LOWERPATTERN2:replace(LOWERPATTERN:replace(entry.text, ""), ""):lower()
                 for _, word in ipairs(HISTORY) do
-                    if lower:find(word, 1, true) then
+                    if lower:has(word) then
                         problems[
                             #problems + 1
                         ] = (
@@ -390,7 +432,8 @@ end
 
 -- The spec PR's phase marker in a PR body: its spec path and phase.
 local function phaseMarker(body)
-    return (body or ""):match("<!%-%- spec%-phase:(%S+) phase:(%S+) %-%->")
+    local found = SPECPHASEPATTERN:find(body or "")
+    return found?.:get(1), found?.:get(2)
 end
 
 --- The text of spec `lines` with ticks undone and its task graph block left
@@ -403,7 +446,7 @@ local function untickedText(lines)
         elseif line == "<!-- /task-graph -->" then
             inBlock = false
         elseif not inBlock then
-            out[#out + 1] = (line:gsub("^(%s*%- )%[[xX]%]", "%1[ ]"))
+            out[#out + 1] = (UNTICKEDTEXTPATTERN:replace(line, "${1}[ ]"))
         end
     end
 
@@ -414,7 +457,7 @@ end
 local function withoutDeadWaits(block, names)
     local out = {}
     for _, line in ipairs(change.lines(block)) do
-        local name = line:match("^%s*%- Depends on spec: `([^`]+)`%s*$")
+        local name = NAMEPATTERN:find(line)?.:get(1)
         if not name or names[name] then
             out[#out + 1] = line
         end
@@ -428,7 +471,7 @@ local function archiveNormalizer(c, ctx)
     for _, file in ipairs(c.files) do
         if file.status == "R"
             and isTodoSpec(file.old)
-            and file.path == file.old:gsub("^specs/todo/", "specs/done/")
+            and file.path == PLANNEDPATTERN:replace(file.old, "specs/done/")
         then
             moved[file.old] = file.path
             moved[file.path] = file.path
@@ -438,7 +481,7 @@ local function archiveNormalizer(c, ctx)
     local result = {}
 
     return function(path, lines, before)
-        if next(moved) == nil or not table.concat(lines, "\n"):find("](", 1, true) then
+        if next(moved) == nil or not table.concat(lines, "\n"):has("](") then
             return lines
         end
         local key = (before and "base:" or "head:") .. path
@@ -448,8 +491,9 @@ local function archiveNormalizer(c, ctx)
                 if address == nil then
                     return nil
                 end
-                local file, query = address:match("^([^?]*)(.*)$")
-                if file:find("[%%\\]") then
+                local filematch = FILEPATTERN:find(address)
+                local file, query = filematch?.:get(1), filematch?.:get(2)
+                if ARCHIVENORMALIZERPATTERN:test(file) then
                     return nil
                 end
                 local resolved = file == "" and path or M.resolve(path, file)
@@ -480,7 +524,7 @@ function M.ticked(c, ctx)
         if not names then
             names = {}
             for _, path in ipairs(c.specs()) do
-                names[path:match("([^/]+)%.md$") or ""] = true
+                names[KEPTPATTERN:find(path)?.:get(1) or ""] = true
             end
         end
 
@@ -489,7 +533,7 @@ function M.ticked(c, ctx)
 
     local heads = {}
     for _, file in ipairs(c.files) do
-        if file.path and file.path:match("^specs/.+%.md$") then
+        if file.path and SPECSPATTERN:test(file.path) then
             for _, task in ipairs(markdown.tasks(normalize(file.path, headLines(c, file.path) or {}, false))) do
                 heads[task.slug] = heads[task.slug] or {path = file.path, task = task}
             end
@@ -500,7 +544,7 @@ function M.ticked(c, ctx)
             ctx.skip("specs after " .. tostring(file.old))
             break
         end
-        if file.old and file.old:match("^specs/.+%.md$") then
+        if file.old and SPECSPATTERN:test(file.old) then
             local baseText = c.base(file.old)
             for _, task in ipairs(
                 baseText and markdown.tasks(normalize(file.old, change.lines(baseText), true)) or {}
@@ -524,7 +568,7 @@ function M.ticked(c, ctx)
     end
     local spec = phaseMarker(c.body)
     if spec then
-        local done = spec:gsub("^specs/todo/", "specs/done/")
+        local done = PLANNEDPATTERN:replace(spec, "specs/done/")
         local file = c.byOld[spec]
         if file and (file.path == spec or file.path == done) then
             local before = untickedText(normalize(spec, change.lines(c.base(spec) or ""), true))
@@ -577,7 +621,8 @@ function M.graph(c, ctx)
                 baseRefused = not baseOk and not baseStopped
             end
             local sink = baseRefused and notes or problems
-            for line in out:gmatch("[^\n]+") do
+            for linematch2 in LINEPATTERN:each(out) do
+                local line = linematch2.text
                 sink[#sink + 1] = line
             end
         end
@@ -589,8 +634,9 @@ end
 -- The text between a body's `## Tasks` heading and the next heading.
 local function taskSection(body)
     local lines, inside = {}, false
-    for line in (body .. "\n"):gmatch("(.-)\r?\n") do
-        if line:match("^## ") then
+    for linematch3 in LINEPATTERN2:each(body .. "\n") do
+        local line = linematch3:get(1)
+        if line:startswith("## ") then
             if inside then
                 break
             end
@@ -600,11 +646,11 @@ local function taskSection(body)
         end
     end
 
-    return (table.concat(lines, "\n"):gsub("^%s+", ""):gsub("%s+$", ""))
+    return (table.concat(lines, "\n"):trimstart():trimend())
 end
 
 local function trimmed(text)
-    return ((text or ""):gsub("\r", ""):gsub("[ \t]+\n", "\n"):gsub("%s+$", ""))
+    return (TRIMMEDPATTERN:replace((text or ""):replace("\r", ""), "\n"):trimend())
 end
 
 -- The task graph section of a spec PR body, from its opening marker line to
@@ -612,7 +658,7 @@ end
 -- only the section is compared.
 local function graphSection(body)
     local text = trimmed(body) .. "\n"
-    local start = text:find("<!-- task-graph -->\n", 1, true)
+    local start = text:index("<!-- task-graph -->\n")
     local stop = start and select(2, text:find("<!-- /task-graph -->\n", start, true))
 
     return stop and text:sub(start, stop) or nil
@@ -644,7 +690,7 @@ function M.body(c, ctx)
     handle:close()
     local problems = {}
     if spec then
-        local path = exists(c, spec) and spec or spec:gsub("^specs/todo/", "specs/done/")
+        local path = exists(c, spec) and spec or PLANNEDPATTERN:replace(spec, "specs/done/")
         local want, ok, stopped = ctx.run(
             "sh " .. change.quote(
                 scripts .. "/graph"

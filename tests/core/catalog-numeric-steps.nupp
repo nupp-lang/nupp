@@ -58,12 +58,12 @@ local function zero(step: integer, last: any): nil
 end
 
 local ok, problem = pcall(zero, 0, {})
-if ok or string.find(tostring(problem), "'for' step is zero", 1, true) == nil then
+if ok or not tostring(problem):has("'for' step is zero") then
     error("zero step result: " .. tostring(ok) .. " / " .. tostring(problem), 0)
 end
 assert(closed == 1, "zero step closes owner")
 local limitOk, limitProblem = pcall(zero, 1, {})
-assert(not limitOk and string.find(tostring(limitProblem), "bad 'for' limit", 1, true) ~= nil, "invalid limit raises")
+assert(not limitOk and tostring(limitProblem):has("bad 'for' limit"), "invalid limit raises")
 assert(closed == 2, "invalid limit closes owner")
 
 local function faulty(): any
@@ -73,7 +73,7 @@ end
 
 local faultOk, faultProblem = pcall(faulty)
 assert(not faultOk and type(faultProblem) == "string", "runtime fault retains message")
-assert(string.find(faultProblem, "arithmetic", 1, true) ~= nil, "runtime fault keeps its wording")
+assert(faultProblem:has("arithmetic"), "runtime fault keeps its wording")
 
 local weak: any = setmetatable({}, {__mode = "v"})
 

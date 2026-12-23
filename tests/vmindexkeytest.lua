@@ -6,7 +6,10 @@ local envMod = require("nupp.compiler.project.env")
 local program = require("program")
 local fs = require("nupp.compiler.fs")
 
-local HERE = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")))
+local regex = require("regex")
+local HEREPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
+
+local HERE = fs.absolute(assert(HEREPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)))
 local env = envMod.new(fs.absolute(HERE .. "/.."))
 
 local function checked(moduleName, source)

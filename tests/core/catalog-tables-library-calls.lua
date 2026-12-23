@@ -81,7 +81,7 @@ local broken = setmetatable({}, {
 local ok, err = pcall(function()
     table.insert(broken, "x")
 end)
-if table.concat(outer, "-") == "pq1-pq2" and not ok and string.find(tostring(err), "refused 1") ~= nil then
+if table.concat(outer, "-") == "pq1-pq2" and not ok and tostring(err):has("refused 1") then
     score = score + 64
 end
 
@@ -96,7 +96,7 @@ local odd = setmetatable({}, {
 local lenok, lenerr = pcall(function()
     table.insert(odd, "y")
 end)
-if not lenok and string.find(tostring(lenerr), "object length is not an integer") ~= nil then
+if not lenok and tostring(lenerr):has("object length is not an integer") then
     score = score + 128
 end
 local yields = coroutine.wrap(function()
@@ -128,7 +128,7 @@ local yields = coroutine.wrap(function()
     return joined .. " " .. tostring(refusal)
 end)
 local answer = yields()
-if string.find(answer, "^vv ") ~= nil and string.find(answer, "attempt to yield across a C%-call boundary") ~= nil then
+if answer:startswith("vv ") and answer:has("attempt to yield across a C-call boundary") then
     score = score + 256
 end
 -- A comparator's sort over the proxy reads and writes it through the same

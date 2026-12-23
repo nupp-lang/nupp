@@ -51,7 +51,7 @@ local built = program.compile(recordfactory.describe({input}, NAME), route.profi
 function M.theCoreFormRefusesNoModuleState()
     for _, reasons in pairs(refused) do
         for _, why in ipairs(reasons) do
-            assert(not why:find("module state", 1, true), why)
+            assert(not why:has("module state"), why)
         end
     end
 end
@@ -91,7 +91,7 @@ function M.interpretationRefusesModuleState()
     for _, name in ipairs({"current", "stepped"}) do
         local ok, problem = pcall(interpret.run, core, name, table.pack())
         test(not ok, name)
-        assert(tostring(problem):find("module state", 1, true), tostring(problem))
+        assert(tostring(problem):has("module state"), tostring(problem))
     end
 end
 

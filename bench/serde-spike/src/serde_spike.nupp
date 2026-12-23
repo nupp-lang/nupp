@@ -12,6 +12,9 @@ local typedJSON = require("serde.json")
 local rendering = require("serde.debug")
 local native: any = require("serde_spike_native")
 
+local regex = require("regex")
+local INTPATTERN = regex.compile([[^u?int]])
+
 local type FieldKind = "string" | "integer" | "number" | "boolean"
 
 local record Member
@@ -145,7 +148,7 @@ legacyDebugValue = function(value: any, spec: any, state: any): string
         or spec.kind == "number"
         or spec.kind == "integer"
         or spec.kind == "float"
-        or (spec.kind as string):match("^u?int") ~= nil
+        or INTPATTERN:test(spec.kind as string)
     then
         return tostring(value)
     end

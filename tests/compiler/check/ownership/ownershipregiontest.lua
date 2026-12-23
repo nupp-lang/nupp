@@ -3,6 +3,9 @@ local check = require("helpers.fragment")
 local program = require("program")
 local envMod = require("nupp.compiler.project.env")
 local HERE = require("helpers.paths").tests
+
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[([^\n]*)\n]])
 local M = {}
 
 local function compile(source, opts)
@@ -60,15 +63,18 @@ return run, closed
     end
     assert(table.concat(closed, ",") == "21,20,41,40,61,60")
     local ok, why = pcall(run, 80, 1)
-    assert(not ok and tostring(why):find("acquisition", 1, true))
+    assert(not ok and tostring(why):has("acquisition"))
     assert(closed[#closed] == 80)
     run(90, 2)
     assert(closed[#closed - 1] == 91 and closed[#closed] == 90)
     ok, why = pcall(run, 100, 3)
-    assert(not ok and tostring(why):find("body", 1, true))
+    assert(not ok and tostring(why):has("body"))
     assert(closed[#closed - 1] == 101 and closed[#closed] == 100)
     run(120, 4)
-    assert(table.concat(closed, ","):match("111,110,121,120$"), "recursive invocation must retain each caller's owners")
+    assert(
+        table.concat(closed, ","):endswith("111,110,121,120"),
+        "recursive invocation must retain each caller's owners"
+    )
     local coldRun, coldClosed = execute(checked)
     coldRun(120, 4)
     assert(table.concat(coldClosed, ",") == "111,110,121,120", "the first invocation must support recursion")
@@ -90,14 +96,15 @@ return run, closed
     local run, closed = execute(checked, "hoisted-ownership.nupp")
     assert(run(10, false) == 23 and run(20, false) == 43)
     local line = 1
-    for text in source:gmatch("([^\n]*)\n") do
-        if text:find('error("hoisted-body-line")', 1, true) then
+    for textmatch in LINEPATTERN:each(source) do
+        local text = textmatch:get(1)
+        if text:has("error(\"hoisted-body-line\")") then
             break
         end
         line = line + 1
     end
     local ok, why = pcall(run, 30, true)
-    assert(not ok and tostring(why):find("hoisted-ownership.nupp:" .. line .. ":", 1, true), tostring(why))
+    assert(not ok and tostring(why):has("hoisted-ownership.nupp:" .. line .. ":"), tostring(why))
     assert(table.concat(closed, ",") == "12,11,22,21,32,31")
 end
 

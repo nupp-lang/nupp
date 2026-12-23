@@ -13,6 +13,15 @@ local runner = require("nupp.core.unitrunner")
 local sharedcache = require("nupp.core.sharedcache")
 local kernelcompiler = require("nupp.core.kernelcompiler")
 
+local regex = require("regex")
+local HEREPATTERN = regex.compile([[(?s)^@(/.*)/[^/]*$]])
+local EXITPATTERN = regex.compile([=[__exit__:([0-9]+)[[:space:]]*$]=])
+local EXITPATTERN2 = regex.compile([=[__exit__:[0-9]+[[:space:]]*$]=])
+local BRIDGEPATTERN = regex.compile([[([^\n\r]+)\r?\n?$]])
+local NUPPPATTERN = regex.compile([[^[^\n]*?:[0-9]+: nupp:]])
+local NAMEPATTERN = regex.compile([[unit lowering: [A-Za-z0-9_]+\.([A-Za-z0-9_]+):]])
+local RUNPATTERN = regex.compile([[^[^\n]*]])
+
 local function cwd()
     local pipe = assert(io.popen("pwd"))
     local path = pipe:read("*l")
@@ -20,20 +29,20 @@ local function cwd()
     return path
 end
 
-local HERE = debug.getinfo(1, "S").source:match("^@(/.*)/[^/]*$") or cwd()
+local HERE = HEREPATTERN:find(debug.getinfo(1, "S").source)?.:get(1) or cwd()
 -- Another spelling of the root runs this again under its own (compilerroot).
 local ROOT = require("nupp.core.compilerroot").resolve(arg[0], arg)
 local BUILD = ROOT .. "/build/core-units"
 
 local function quote(value)
-    return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+    return "'" .. tostring(value):replace("'", "'\\''") .. "'"
 end
 
 local function shell(command)
     local pipe = assert(io.popen(command .. " 2>&1; echo __exit__:$?"))
     local output = pipe:read("*a")
     pipe:close()
-    return tonumber(output:match("__exit__:(%d+)%s*$")), (output:gsub("__exit__:%d+%s*$", ""))
+    return tonumber(EXITPATTERN:find(output)?.:get(1)), (EXITPATTERN2:replace(output, ""))
 end
 
 local function write(path, bytes)
@@ -98,7 +107,7 @@ local function bridge()
     local status, output = shell("sh " .. quote(ROOT .. "/scripts/core-bridge"))
     assert(status == 0, "bridge build failed: " .. output)
 
-    return assert(output:match("([^\r\n]+)\r?\n?$"), "bridge build returned no path") .. "/nupp-core"
+    return assert(BRIDGEPATTERN:find(output)?.:get(1), "bridge build returned no path") .. "/nupp-core"
 end
 
 -- Each unit: its fixture modules, the dispatched functions with their arity,
@@ -1238,7 +1247,7 @@ local NAMED = {
 }
 
 local function namedExpected(text)
-    return (text:find("^nupp:") or text:find("^[^\n]-:%d+: nupp:")) and 1 or 0
+    return (text:startswith("nupp:") or NUPPPATTERN:test(text)) and 1 or 0
 end
 
 -- What lstrlib's gmatch_aux yields, measured as the unit does: matches
@@ -1517,7 +1526,7 @@ local GENERATED = {
 -- Where generated file `name` lives: a runtime core module by its name, else
 -- the path from the root it names.
 local function generatedPath(name)
-    if name:find("/", 1, true) then
+    if name:has("/") then
         return ROOT .. "/" .. name .. ".nupp"
     end
 
@@ -1603,7 +1612,7 @@ for _, unit in ipairs(UNITS) do
     if unit.name == "loaderunits" then
         local status, built = shell("sh " .. quote(ROOT .. "/scripts/core-bridge") .. " --test")
         assert(status == 0, built)
-        cbridge = assert(built:match("([^\r\n]+)\r?\n?$"))
+        cbridge = assert(BRIDGEPATTERN:find(built)?.:get(1))
         relocated = BUILD .. "/relocated loader é"
         assert(
             os.execute(
@@ -1613,7 +1622,7 @@ for _, unit in ipairs(UNITS) do
             ) == 0
         )
         local _, platform = shell("uname -s")
-        local flags = platform:find("Darwin", 1, true) and "-dynamiclib" or "-shared -fPIC"
+        local flags = platform:has("Darwin") and "-dynamiclib" or "-shared -fPIC"
         flags = "-std=c11 -Wall -Wextra -Werror " .. flags
         status, built = shell(
             (
@@ -1642,7 +1651,7 @@ for _, unit in ipairs(UNITS) do
         if named then
             include = unit.include
         end
-        local moduleName = name:find(".", 1, true) and name or "nupp.core." .. name
+        local moduleName = name:has(".") and name or "nupp.core." .. name
         fixtureNames[name] = moduleName
         fixtures[#fixtures + 1] = {moduleName = moduleName, path = path, include = include}
     end
@@ -1674,7 +1683,7 @@ for _, unit in ipairs(UNITS) do
                 break
             end
             local message = tostring(result)
-            local name = message:match("unit lowering: [%w_]+%.([%w_]+):")
+            local name = NAMEPATTERN:find(message)?.:get(1)
             local dropped = false
             for at, entry in ipairs(entries) do
                 if entry[2] == name then
@@ -1687,7 +1696,7 @@ for _, unit in ipairs(UNITS) do
             -- A unit that does not build fails itself; the run goes on.
             if not dropped then
                 failures = failures + 1
-                print(("FAIL %s %s build: %s"):format(unit.name, mode, message:match("^[^\n]*"):sub(1, 200)))
+                print(("FAIL %s %s build: %s"):format(unit.name, mode, (RUNPATTERN:find(message)?.text):sub(1, 200)))
                 print(("RESULT %s %s"):format(unit.name, mode))
                 goto nextmode
             end
@@ -1773,7 +1782,7 @@ for _, unit in ipairs(UNITS) do
                                     quote(cbridge .. "/nupp-core-guard")
                                 )
                             )
-                            if checked == 0 and report:find("1 passed; 0 failed; 0 ignored;", 1, true) then
+                            if checked == 0 and report:has("1 passed; 0 failed; 0 ignored;") then
                                 passed = passed + 1
                             else
                                 failures = failures + 1
@@ -1796,7 +1805,7 @@ end
 do
     local outside = {}
     for _, path in ipairs(kernelcompiler.excluded(ROOT)) do
-        outside[(path:gsub("^src/", ""):gsub("%.nupp$", ""):gsub("/", "."))] = path
+        outside[(((path:cutprefix("src/")):cutsuffix(".nupp")):replace("/", "."))] = path
     end
     for name in pairs(package.loaded) do
         if not loadedBefore[name] and outside[name] then

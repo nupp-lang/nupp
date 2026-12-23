@@ -8,19 +8,24 @@ module nupp.util.internal.uuid
 
 local provider = require("nupp.runtime.uuidprovider")
 
+local regex = require("regex")
+local CANONICALPATTERN = regex.compile([=[[^a-f0-9]]=])
+local CANONICALPATTERN2 = regex.compile([=[[ab89]]=])
+
 local function canonical(value: any, version: string): string
     if type(value) ~= "string" or #value ~= 36 then
         error("nupp: UUID provider returned an invalid version " .. version .. " UUID", 0)
     end
-    local compact = value:gsub("-", "")
+    local compact = value:replace("-", "")
     if value:sub(9, 9) ~= "-"
         or value:sub(14, 14) ~= "-"
         or value:sub(19, 19) ~= "-"
         or value:sub(24, 24) ~= "-"
         or #compact ~= 32
-        or compact:find("[^0-9a-f]") ~= nil
+        or CANONICALPATTERN:test(compact)
         or value:sub(15, 15) ~= version
-        or value:sub(20, 20):find("[89ab]") == nil then
+        or not CANONICALPATTERN2:test(value:sub(20, 20))
+    then
         error("nupp: UUID provider returned an invalid version " .. version .. " UUID", 0)
     end
 

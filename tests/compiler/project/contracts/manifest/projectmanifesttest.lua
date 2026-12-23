@@ -13,6 +13,9 @@ local remove = fixture.remove
 local hostSystem = require("helpers.projectfixture").hostSystem
 local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
 
+local regex = require("regex")
+local SEEDPATTERN = regex.compile([=[([^\n\r]+)[[:space:]]*$]=])
+
 local M = {}
 
 local function writeWorkspaceFile(path, content)
@@ -91,9 +94,9 @@ function M.projectDependencyErrorsNameTheDeclaringManifest()
             testAssert.eq(config, nil)
             testAssert.eq(problem.code, case.code)
             testAssert.eq(problem.filename, case.file or "nupp.lua")
-            assert(problem.msg:find(case.text, 1, true), reason)
+            assert(problem.msg:has(case.text), reason)
             if case.note then
-                assert(problem.notes[1]:find(case.note, 1, true), reason)
+                assert(problem.notes[1]:has(case.note), reason)
             end
             local diagnostics = {}
             testAssert.eq(project.check(root, {diagnostics = diagnostics}), 1)
@@ -210,8 +213,8 @@ export const value = model.value
             testAssert.eq(project.check(a, {diagnostics = diagnostics}), 1)
             local refusal = assert(diagnostics[1])
             testAssert.eq(refusal.code, "NUPP2103")
-            assert(refusal.msg:find('project "model"', 1, true), refusal.msg)
-            assert(refusal.notes[1]:find("app reaches model", 1, true), refusal.notes[1])
+            assert(refusal.msg:has("project \"model\""), refusal.msg)
+            assert(refusal.notes[1]:has("app reaches model"), refusal.notes[1])
             local presented = require("nupp.tools.cli.report").diagnosticValues(diagnostics)
             local edit = presented[1].fixes[1].edits[1]
             local manifest = fs.join(a, "nupp.lua")
@@ -227,8 +230,8 @@ export const value = model.value
             local duplicate = {}
             testAssert.eq(project.check(a, {diagnostics = duplicate}), 1)
             testAssert.eq(duplicate[1].code, "NUPP1002")
-            assert(duplicate[1].notes[1]:find("a/src/c.nupp (app)", 1, true), duplicate[1].notes[1])
-            assert(duplicate[1].notes[2]:find("c/src/c.nupp (model)", 1, true), duplicate[1].notes[2])
+            assert(duplicate[1].notes[1]:has("a/src/c.nupp (app)"), duplicate[1].notes[1])
+            assert(duplicate[1].notes[2]:has("c/src/c.nupp (model)"), duplicate[1].notes[2])
         end
     )
 end
@@ -251,7 +254,7 @@ function M.pinnedCoreCanReadTheBootstrapManifest()
         cwd = paths.root,
     })
     testAssert.eq(status, 0, seed)
-    seed = assert(seed:match("([^\r\n]+)%s*$"), seed)
+    seed = assert(SEEDPATTERN:find(seed)?.:get(1), seed)
     local runtime = fs.join(seed, hostSystem == "windows" and "runtime.exe" or "runtime")
     local empty = hostSystem == "windows" and "NUL" or "/dev/null"
     local result, output = process.captureIsolated(
@@ -280,7 +283,7 @@ return {
     })
     local config, err = project.loadManifest(missing)
     testAssert.eq(config, nil, "unknown target dependency rejects the manifest")
-    assert(err:find("references unknown dependency missing", 1, true), err)
+    assert(err:has("references unknown dependency missing"), err)
     remove(missing)
 
     local cyclic = tempProject({
@@ -298,7 +301,7 @@ return {
     })
     config, err = project.loadManifest(cyclic)
     testAssert.eq(config, nil, "dependency cycles reject the manifest")
-    assert(err:find("dependency cycle involving", 1, true), err)
+    assert(err:has("dependency cycle involving"), err)
     remove(cyclic)
 end
 
@@ -326,7 +329,7 @@ return {dependencies = {native = {kind = "c", pkgConfig = {"simdjson", ""}}},
     })
     config, err = project.loadManifest(invalid)
     testAssert.eq(config, nil, "an empty package name rejects the manifest")
-    assert(err:find("pkgConfig%[2%] must be a non%-empty string"), err)
+    assert(err:has("pkgConfig[2] must be a non-empty string"), err)
     remove(invalid)
 end
 
@@ -358,7 +361,7 @@ return {dependencies = {native = {kind = "c", linkage = "dynamic"}},
     })
     local config, err = project.loadManifest(invalid)
     testAssert.eq(config, nil, "an unknown C linkage rejects the manifest")
-    assert(err:find('linkage must be "shared", "static", or "both"', 1, true), err)
+    assert(err:has("linkage must be \"shared\", \"static\", or \"both\""), err)
     remove(invalid)
 
     local strayOutput = tempProject({
@@ -371,7 +374,7 @@ return {dependencies = {native = {kind = "c", staticOutput = "native.a"}},
     })
     config, err = project.loadManifest(strayOutput)
     testAssert.eq(config, nil, "a static output without static linkage rejects the manifest")
-    assert(err:find('staticOutput requires linkage = "static" or "both"', 1, true), err)
+    assert(err:has("staticOutput requires linkage = \"static\" or \"both\""), err)
     remove(strayOutput)
 end
 
@@ -412,7 +415,7 @@ return {
 ]]
     })
     local _, err = project.loadManifest(invalid)
-    assert(err and err:find("format", 1, true), "the importer format is validated")
+    assert(err and err:has("format"), "the importer format is validated")
     remove(invalid)
 end
 
@@ -437,8 +440,8 @@ return {build = {entries = {"main"}, layoutTarget = "mystery-cpu"}}
     })
     config, err = project.loadManifest(invalid)
     testAssert.eq(config, nil, "an unknown layout target rejects the manifest")
-    assert(err:find("layoutTarget names unsupported target mystery-cpu", 1, true), err)
-    assert(err:find("x86_64%-unknown%-linux%-gnu"), err)
+    assert(err:has("layoutTarget names unsupported target mystery-cpu"), err)
+    assert(err:has("x86_64-unknown-linux-gnu"), err)
     remove(invalid)
 end
 
@@ -473,7 +476,7 @@ function M.manifestValidatesCrossTargetBinaryPlatforms()
         })
         local rejected, why = project.loadManifest(dir)
         testAssert.eq(rejected, nil, "invalid cross-target manifest is rejected")
-        assert(why:find(case.message, 1, true), why)
+        assert(why:has(case.message), why)
         remove(dir)
     end
 end
@@ -489,8 +492,8 @@ function M.browserHostsCannotSelectNativeDistributionPlatforms()
     })
     local rejected, why = project.loadManifest(dir)
     testAssert.eq(rejected, nil, "a browser host cannot use native distribution stubs")
-    assert(why:find('platforms selects native binary hosts', 1, true), why)
-    write(dir .. "/nupp.lua", read(dir .. "/nupp.lua"):gsub('host = "browser"', 'host = "native"'))
+    assert(why:has("platforms selects native binary hosts"), why)
+    write(dir .. "/nupp.lua", read(dir .. "/nupp.lua"):replace("host = \"browser\"", "host = \"native\""))
     local accepted, problem = project.loadManifest(dir)
     assert(accepted, problem)
     testAssert.eq(
@@ -504,7 +507,7 @@ function M.browserHostsCannotSelectNativeDistributionPlatforms()
     local root = assert(require("io.internal.path").cwd()):tostring()
     local status, output = process.capture({root .. "/bin/nupp", "build", "--host", "browser"}, {cwd = dir})
     testAssert.eq(status, 1, "the command-line host override is also rejected\n" .. output)
-    assert(output:find('platforms selects native binary hosts', 1, true), output)
+    assert(output:has("platforms selects native binary hosts"), output)
     assert(require("io.internal.files").stat(dir .. "/out") ~= "directory", "rejection writes no build output")
     remove(dir)
 end
@@ -527,7 +530,7 @@ function M.manifestRestrictsPortablePayloadOutputsToBinaryTargets()
     })
     local rejected, why = project.loadManifest(invalidDir)
     testAssert.eq(rejected, nil, "a bundle cannot claim a separately stamped payload")
-    assert(why:find("payloadOutput is only valid for a binary target", 1, true), why)
+    assert(why:has("payloadOutput is only valid for a binary target"), why)
     remove(invalidDir)
 end
 
@@ -567,7 +570,7 @@ function M.aMisspelledDocsKeyIsRejectedWithTheNameItMeant()
         })
         local config, err = project.loadManifest(dir)
         testAssert.eq(config, nil, "a key that configures nothing is refused")
-        assert(err:find(wanted, 1, true), wanted .. " not in: " .. tostring(err))
+        assert(err:has(wanted), wanted .. " not in: " .. tostring(err))
         remove(dir)
     end
 
@@ -594,7 +597,7 @@ function M.retiredManifestKeysFailAsUnknownKeys()
         local dir = tempProject({["nupp.lua"] = manifestSource})
         local config, err = project.loadManifest(dir)
         testAssert.eq(config, nil, manifestSource)
-        assert(err and err:find(wanted, 1, true), wanted .. " not in: " .. tostring(err))
+        assert(err and err:has(wanted), wanted .. " not in: " .. tostring(err))
         remove(dir)
     end
 
@@ -640,7 +643,7 @@ function M.deliverableTargetsStillRequireAnEntry()
         local dir = tempProject({["nupp.lua"] = 'return {include = {"src"}, build = ' .. target .. '}\n',})
         local config, err = project.loadManifest(dir)
         testAssert.eq(config, nil, kind .. " without an entry is refused")
-        assert(err and err:find("build.entries is required", 1, true), tostring(err))
+        assert(err and err:has("build.entries is required"), tostring(err))
         remove(dir)
     end
 end
@@ -660,13 +663,13 @@ function M.fmtManifestKeyIsValidated()
     testAssert.eq(config.fmt.methodParens, false, "and its value survives")
 
     local _, err = loadFmt('"off"')
-    assert(err and err:find("fmt must be a table", 1, true), err)
+    assert(err and err:has("fmt must be a table"), err)
 
     local _, typeErr = loadFmt('{methodParens = "no"}')
-    assert(typeErr and typeErr:find("fmt.methodParens must be a boolean", 1, true), typeErr)
+    assert(typeErr and typeErr:has("fmt.methodParens must be a boolean"), typeErr)
 
     local _, nameErr = loadFmt('{methodParen = false}')
-    assert(nameErr and nameErr:find('fmt has no key "methodParen"; did you mean "methodParens"?', 1, true), nameErr)
+    assert(nameErr and nameErr:has("fmt has no key \"methodParen\"; did you mean \"methodParens\"?"), nameErr)
 end
 
 -- A docs target is still a build target, so what any target takes belongs on
@@ -724,12 +727,9 @@ return {include = {"src"}, build = {targets = {app = {
     testAssert.eq(task.nativeFeatures.uuid, false, "new native providers can be forced out")
 
     local _, unknown = load("{jsoon = true}")
-    assert(unknown and unknown:find("nativeFeatures names no feature jsoon", 1, true), tostring(unknown))
+    assert(unknown and unknown:has("nativeFeatures names no feature jsoon"), tostring(unknown))
     local _, wrongType = load("{compression = 'yes'}")
-    assert(
-        wrongType and wrongType:find("nativeFeatures.compression must be true or false", 1, true),
-        tostring(wrongType)
-    )
+    assert(wrongType and wrongType:has("nativeFeatures.compression must be true or false"), tostring(wrongType))
 end
 
 function M.manifestValidatesReloadComponents()
@@ -752,7 +752,7 @@ return {build = {kind = "bundle", entries = {"main"}, reload = true}}
     })
     config, err = project.loadManifest(wrongKind)
     testAssert.eq(config, nil, "only a component carries the slots a session patches")
-    assert(err:find("reload is only valid for a component target", 1, true), err)
+    assert(err:has("reload is only valid for a component target"), err)
     remove(wrongKind)
 
     -- There is no optimization level to build at, so a target that names one names a
@@ -764,7 +764,7 @@ return {build = {kind = "component", entries = {"main"}, reload = true, optimize
     })
     config, err = project.loadManifest(optimized)
     testAssert.eq(config, nil, "optimize is not a target key")
-    assert(err:find('has no key "optimize"', 1, true), err)
+    assert(err:has("has no key \"optimize\""), err)
     remove(optimized)
 
     local compiled = tempProject({
@@ -774,7 +774,7 @@ return {build = {kind = "component", entries = {"main"}, reload = true, aot = "r
     })
     config, err = project.loadManifest(compiled)
     testAssert.eq(config, nil, "a patched Lua body is not a rebuilt kernel")
-    assert(err:find("reload cannot be combined with aot", 1, true), err)
+    assert(err:has("reload cannot be combined with aot"), err)
     remove(compiled)
 end
 
@@ -823,8 +823,8 @@ function M.exactOverridesDoNotSilentlyFallBack()
         end
     }).bindings.physics
     testAssert.eq(missing.path, nil)
-    assert(missing.error:find("PHYSICS_LIBRARY=", 1, true), missing.error)
-    assert(missing.error:find(fs.absolute(root .. "/missing.dll"), 1, true), missing.error)
+    assert(missing.error:has("PHYSICS_LIBRARY="), missing.error)
+    assert(missing.error:has(fs.absolute(root .. "/missing.dll")), missing.error)
     local empty = libraries.resolve(root, config, {
         getenv = function()
             return ""
@@ -856,7 +856,7 @@ function M.producerRecordsKeepTheirActualNamesAndSharedChildren()
     local bindings = libraries.resolve(root, config, {dependencies = records, packaged = true}).bindings
     testAssert.eq(bindings.physics.reference, "@lib/custom-name.dylib")
     testAssert.eq(table.concat(bindings.physics.dependencies, ","), "child")
-    assert(bindings.static.error:find("only static linkage", 1, true), bindings.static.error)
+    assert(bindings.static.error:has("only static linkage"), bindings.static.error)
     testAssert.eq(
         libraries.resolve(root, config, {
             dependencies = records,
@@ -890,7 +890,7 @@ end
 function M.missingUnusedLibrariesRemainDeclarative()
     local root = fixture.tempProject({["nupp.lua"] = "return {}"})
     local plan = libraries.resolve(root, {libraries = {unused = {search = {"not-built"}}}})
-    assert(plan.bindings.unused.error:find("not-built", 1, true), plan.bindings.unused.error)
+    assert(plan.bindings.unused.error:has("not-built"), plan.bindings.unused.error)
     testAssert.eq(plan.bindings.z, nil)
     fixture.write(root .. "/native/" .. libraries.filename("parent"), "parent")
     local parent = libraries.resolve(root, {
@@ -899,7 +899,7 @@ function M.missingUnusedLibrariesRemainDeclarative()
             missing = {search = {"not-built"}, dependencies = {"parent"}},
         }
     }).bindings.parent
-    assert(parent.error:find('requires "missing"', 1, true), parent.error)
+    assert(parent.error:has("requires \"missing\""), parent.error)
     fixture.remove(root)
 end
 
@@ -986,7 +986,7 @@ function M.nativeForeignDescriptorsUseResolvedIdentitiesAndRejectMissingInputs()
         local call = parsed.root[1][2].exprs[1]
         local ok, descriptor = pcall(tagged.descriptor, call, call.obj.inferredType)
         if problem then
-            assert(not ok and tostring(descriptor):find("NUPP2912", 1, true), tostring(descriptor))
+            assert(not ok and tostring(descriptor):has("NUPP2912"), tostring(descriptor))
         else
             assert(ok, descriptor)
             testAssert.eq(descriptor, "i\0@lib/physical.so\0step")

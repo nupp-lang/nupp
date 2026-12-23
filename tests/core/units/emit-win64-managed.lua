@@ -2,6 +2,9 @@
 -- Run from the checkout root with NUPP_COMPILER_ROOT naming the staged sources.
 local nativegraph = require("nupp.compiler.s0.nativegraph")
 local json = require("serde.json")
+
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([[[^\x00]+$]])
 local out = assert(arg[1], "output directory required")
 local linux = arg[2] == "linux-x64"
 assert(arg[2] == nil or linux, "expected linux-x64 or no target argument")
@@ -20,7 +23,7 @@ if linux then
     required.nupp_core_release_pages = false
 end
 for _, import in ipairs(generated.imports) do
-    local name = import.name:match("[^%z]+$")
+    local name = NAMEPATTERN:find(import.name)?.text
     if required[name] ~= nil then
         required[name] = true
     end

@@ -8,6 +8,9 @@ local lower = require("nupp.compiler.gpu.lower")
 local wgsl = require("nupp.compiler.gpu.wgsl")
 local schema = require("nupp.compiler.vm.coregraphschema")
 
+local regex = require("regex")
+local ROWPATTERN = regex.compile([[[ ]at ([0-9]+):([0-9]+)]])
+
 local function declarations(root: any): ({any}, {any})
     local found = {}
     local cpu = {}
@@ -33,9 +36,10 @@ local function refusal(filename: string, token: any, problem: any): any
     if type(problem) == "table" and type(problem.message) == "string" then
         line, col, message = problem.line, problem.column, problem.message
     elseif type(problem) == "string"
-        and (problem:find("^evaluate: unsupported ") or problem:find("^core form: unsupported "))
+        and (problem:startswith("evaluate: unsupported ") or problem:startswith("core form: unsupported "))
     then
-        local row, column = problem:match(" at (%d+):(%d+)")
+        local rowmatch = ROWPATTERN:find(problem)
+        local row, column = rowmatch?.:get(1), rowmatch?.:get(2)
         line, col = tonumber(row) or line, tonumber(column) or col
     else
         error(problem, 0)
@@ -95,7 +99,7 @@ export function checked(root: any, filename: string): ({any}, {any})
 end
 
 local function quote(value: string): string
-    return (("%q"):format(value):gsub("\\\n", "\\n"))
+    return (("%q"):format(value):replace("\\\n", "\\n"))
 end
 
 local function shaderLiteral(wgslText: string): string

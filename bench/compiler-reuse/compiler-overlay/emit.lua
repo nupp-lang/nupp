@@ -1,5 +1,8 @@
 local compiler = require("nupp.compiler.vm.corechunk")
 local fs = require("nupp.compiler.fs")
+
+local regex = require("regex")
+local EMITPATTERN = regex.compile([[[\n\r]+]])
 local name = "nupp.compiler.check.unused"
 local path = "src/nupp/compiler/check/unused.nupp"
 local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
@@ -24,7 +27,7 @@ else
         if ok then
             io.stdout:write("done\n")
         else
-            io.stdout:write("refused ", tostring(problem):gsub("[\r\n]+", " "), "\n")
+            io.stdout:write("refused ", EMITPATTERN:replace(tostring(problem), " "), "\n")
         end
         io.stdout:flush()
     end

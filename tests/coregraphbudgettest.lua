@@ -51,7 +51,7 @@ end
 local function refuses(action, expected)
     local ok, message = pcall(action)
     test.eq(ok, false)
-    assert(tostring(message):find(expected, 1, true), tostring(message))
+    assert(tostring(message):has(expected), tostring(message))
 end
 
 -- Test-only inspection of already encoded canonical files. The real decoder,

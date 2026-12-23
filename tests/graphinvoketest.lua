@@ -10,7 +10,7 @@ local M = {}
 local function refuses(action, expected)
     local ok, problem = pcall(action)
     assert(not ok, "accepted invalid invoke contract")
-    assert(tostring(problem):find(expected, 1, true), tostring(problem))
+    assert(tostring(problem):has(expected), tostring(problem))
 end
 
 local function checked(source, signatureOnly)

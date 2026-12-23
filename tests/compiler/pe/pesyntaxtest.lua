@@ -265,7 +265,7 @@ function M.functionsCallAsRecorded()
     }
     local graphs = graphops.named(built, NAME)
     for name in pairs(graphs) do
-        assert(expected[name] or name:find("^<"), name .. " has no recorded counts")
+        assert(expected[name] or name:startswith("<"), name .. " has no recorded counts")
     end
     graphops.hold(graphs, {"Require", "LibCall", "invoke", "GetIdx", "SetIdx"}, expected)
 end
@@ -464,7 +464,7 @@ function M.unsignedDivisionFoldsAsTheMachineDivides()
     test.eq(numeric.unsigned("%", math.mininteger, math.maxinteger), 1)
     test.eq(numeric.unsigned("//", -1, 1), -1)
     local ok, why = pcall(numeric.unsigned, "//", 1, 0)
-    assert(not ok and tostring(why):find("unsigned division by zero", 1, true), tostring(why))
+    assert(not ok and tostring(why):has("unsigned division by zero"), tostring(why))
 end
 
 -- All-known interpretation of the core form answers what the core runs.

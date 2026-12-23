@@ -21,6 +21,32 @@ local cdecl = require("nupp.compiler.cinterop.cdecl")
 local ccompiler = require("nupp.compiler.cinterop.ccompiler")
 local hash = require("nupp.compiler.hash")
 
+local regex = require("regex")
+local NEWLINESOFPATTERN = regex.compile([=[[^\n]]=])
+local LINEPATTERN = regex.compile([[(?s)(.*?)\n]])
+local SPACESPATTERN = regex.compile([=[[[:space:]]+]=])
+local IFNDEFPATTERN = regex.compile(
+    [=[^[[:space:]]*#[[:space:]]*ifndef[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*$]=]
+)
+local DEFINEDPATTERN = regex.compile(
+    [=[^[[:space:]]*#[[:space:]]*if[[:space:]]*![[:space:]]*defined[[:space:]]*\([[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*\)[[:space:]]*$]=]
+)
+local DEFINEDPATTERN2 = regex.compile(
+    [=[^[[:space:]]*#[[:space:]]*if[[:space:]]*![[:space:]]*defined[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*$]=]
+)
+local UNPREPROCESSEDLINESPATTERN = regex.compile([[(?s)//.*$]])
+local NONSPACEPATTERN = regex.compile([=[[^[:space:]]]=])
+local DEFINEPATTERN = regex.compile([=[^[[:space:]]*#[[:space:]]*define[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)]=])
+local ENDIFPATTERN = regex.compile([=[^[[:space:]]*#[[:space:]]*endif]=])
+local DIRECTIVEPATTERN = regex.compile([=[^[[:space:]]*#[[:space:]]*([A-Za-z]*)]=])
+local HEADPATTERN = regex.compile([=[^[[:space:]]*(#[[:space:]]*[A-Za-z]*[^\n]*)]=])
+local MARKERPATTERN = regex.compile([=[^[[:space:]]*#[[:space:]]*([0-9]+)[[:space:]]+"([^"]*)"]=])
+local PREPROCESSEDLINESPATTERN = regex.compile([=[^[[:space:]]*#]=])
+local VERSIONPATTERN = regex.compile([[[^\n\r]+]])
+local TEXTPATTERN = regex.compile([=[[[:space:]]*([(-*,;\[\]{}])[[:space:]]*]=])
+local LINEPATTERN2 = regex.compile([[at line ([0-9]+)$]])
+local LINEPATTERN3 = regex.compile([=[[[:space:]]*at line [0-9]+$]=])
+
 -- C type inspection only needs LuaJIT. File and preprocessor operations resolve
 -- their host services lazily so the browser can use the same declaration model.
 local function hostService(name: string): any
@@ -231,12 +257,13 @@ modelFunction = function(fn, structs, resolver)
 end
 
 local function newlinesOf(text: string): string
-    return (text:gsub("[^\n]", ""))
+    return (NEWLINESOFPATTERN:replace(text, ""))
 end
 
 local function linesOf(text: string): {string}
     local lines: {string} = {}
-    for line in (text .. "\n"):gmatch("(.-)\n") do
+    for linematch in LINEPATTERN:each(text .. "\n") do
+        local line = linematch:get(1) as string
         lines[#lines + 1] = line
     end
 
@@ -247,7 +274,7 @@ end
 -- branch is known without a preprocessor. Answers whether the branch it opens is
 -- taken, or nil when the line is some other conditional.
 local function cplusplusBranch(line: string): boolean?
-    local compact = line:gsub("%s+", "")
+    local compact = SPACESPATTERN:replace(line, "")
     if compact == "#ifdef__cplusplus" or compact == "#ifdefined(__cplusplus)" or compact == "#ifdefined__cplusplus" then
         return false
     end
@@ -263,9 +290,9 @@ end
 
 -- The name a whole-file include guard tests, from its opening line.
 local function guardName(line: string): string?
-    return line:match("^%s*#%s*ifndef%s+([%a_][%w_]*)%s*$")
-        or line:match("^%s*#%s*if%s*!%s*defined%s*%(%s*([%a_][%w_]*)%s*%)%s*$")
-        or line:match("^%s*#%s*if%s*!%s*defined%s+([%a_][%w_]*)%s*$")
+    return IFNDEFPATTERN:find(line)?.:get(1)
+        or DEFINEDPATTERN:find(line)?.:get(1)
+        or DEFINEDPATTERN2:find(line)?.:get(1)
 end
 
 -- The lines of a header read without a preprocessor, as LuaJIT will see them:
@@ -283,22 +310,22 @@ local function unpreprocessedLines(text: string, display: string): ({string}?, s
     end)
     local lines = linesOf(text)
     for index, line in ipairs(lines) do
-        lines[index] = line:gsub("//.*$", "")
+        lines[index] = UNPREPROCESSEDLINESPATTERN:replace(line, "")
     end
 
     -- The guard: the first line that says anything opens it, the next defines the
     -- name it tests, and its #endif is the last line that says anything.
     local significant: {integer} = {}
     for index, line in ipairs(lines) do
-        if line:match("%S") then
+        if NONSPACEPATTERN:test(line) then
             significant[#significant + 1] = index
         end
     end
     local guardAt: integer? = nil
     local name = significant[1] and guardName(lines[significant[1]]) or nil
-    local define = significant[2] and lines[significant[2]]:match("^%s*#%s*define%s+([%a_][%w_]*)") or nil
+    local define = significant[2] and DEFINEPATTERN:find(lines[significant[2]])?.:get(1) or nil
     local last = significant[#significant]
-    if name and name == define and last and lines[last]:match("^%s*#%s*endif") then
+    if name and name == define and last and ENDIFPATTERN:test(lines[last]) then
         guardAt = significant[1]
     end
 
@@ -324,11 +351,11 @@ local function unpreprocessedLines(text: string, display: string): ({string}?, s
     end
 
     for index, line in ipairs(lines) do
-        local directive = line:match("^%s*#%s*(%a*)")
+        local directive = DIRECTIVEPATTERN:find(line)?.:get(1)
         if directive then
             out[index] = ""
-            local head = line:match("^%s*(#%s*%a*[^\n]*)") or line
-            head = head:gsub("%s+$", "")
+            local head = HEADPATTERN:find(line)?.:get(1) or line
+            head = head:trimend()
             if directive == "if" or directive == "ifdef" or directive == "ifndef" then
                 local branch = cplusplusBranch(line)
                 if index == guardAt then
@@ -388,11 +415,12 @@ local function preprocessedLines(text: string): ({string}, {{
     local file: string = "?"
     local number: integer = 0
     for index, line in ipairs(lines) do
-        local marker, markerFile = line:match('^%s*#%s*(%d+)%s+"([^"]*)"')
+        local markermatch = MARKERPATTERN:find(line)
+        local marker, markerFile = markermatch?.:get(1), markermatch?.:get(2)
         if marker then
             file, number = markerFile, (tonumber(marker) as integer) - 1
             lines[index] = ""
-        elseif line:match("^%s*#") then
+        elseif PREPROCESSEDLINESPATTERN:test(line) then
             number = number + 1
             lines[index] = ""
         else
@@ -407,11 +435,11 @@ end
 -- The line of a NUL byte, if the text holds one. LuaJIT reads its input as a C
 -- string, so everything after a NUL would silently be no header at all.
 local function nulLine(text: string): integer?
-    local at = text:find("%z")
+    local at = text:index("\0")
     if not at then
         return nil
     end
-    local _, newlines = text:sub(1, at):gsub("\n", "")
+    local newlines = text:sub(1, at):count("\n")
 
     return newlines + 1
 end
@@ -434,7 +462,7 @@ local function toolchainTag(opts)
         return hit
     end
     local code, output = hostService("process").capture(argv)
-    local version = code == 0 and output:match("[^\r\n]+") or "unknown"
+    local version = code == 0 and VERSIONPATTERN:find(output)?.text or "unknown"
     toolchainCache[key] = version
 
     return version
@@ -503,9 +531,9 @@ local function preprocessHeader(path, opts)
 end
 
 local function semanticText(text)
-    text = text:gsub("%s+", " ")
-    text = text:gsub("%s*([{}%(%)%[%],;%*])%s*", "%1")
-    return text:match("^%s*(.-)%s*$") or text
+    text = SPACESPATTERN:replace(text, " ")
+    text = TEXTPATTERN:replace(text, "${1}")
+    return text:trim() or text
 end
 
 local cache = {}
@@ -543,7 +571,7 @@ export function provenance(path: string, opts: Options?): (Provenance?, string?,
     -- line of it becomes a line of generated Lua.
     local kept: {string} = {}
     for _, line in ipairs(lines) do
-        if line:match("%S") then
+        if NONSPACEPATTERN:test(line) then
             kept[#kept + 1] = line
         end
     end
@@ -683,8 +711,8 @@ export function load(path: string, opts: Options?): (Header?, string?, boolean?)
         -- the first. That is the header's own line unless the header was
         -- preprocessed, when the linemarkers say whose line it is.
         local message = tostring(err)
-        local line = (tonumber(message:match("at line (%d+)$") or "") or 1) as integer
-        message = message:gsub("%s*at line %d+$", "")
+        local line = (tonumber(LINEPATTERN2:find(message)?.:get(1) or "") or 1) as integer
+        message = LINEPATTERN3:replace(message, "")
         local where = opts.display or path
         local origin = observed.origins and observed.origins[line] or nil
         if origin then

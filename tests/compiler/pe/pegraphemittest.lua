@@ -139,8 +139,8 @@ block0(v0:i64, v1:i64, v2:i64, v3:i64, v4:i64, v5:i64, v6:i64, v7:i64, v8:i64, v
         local emitted = selector.run(f, systemV)
         local restore = x64.memory(64, "\x8b", 3, 15, 16)
         local overwrite = x64.memory(64, "\x89", 10, 15, 16)
-        local read = assert(emitted.bytes:find(restore, 1, true), "restore RBX from the arena")
-        local write = assert(emitted.bytes:find(overwrite, 1, true), "reuse the same word for the seventh argument")
+        local read = assert(emitted.bytes:index(restore), "restore RBX from the arena")
+        local write = assert(emitted.bytes:index(overwrite), "reuse the same word for the seventh argument")
         test(read < write, "the outgoing argument cannot overwrite the saved register")
     end
 end
@@ -183,8 +183,8 @@ block0(v0:i64, v1:i64, v2:i64):
         local load = systemV and "\x48\x8b\x04\x37" or "\x48\x8b\x04\x11"
         local cas = systemV and "\xf0\x48\x0f\xb1\x0c\x37" or "\xf0\x4c\x0f\xb1\x0c\x11"
         test.eq(#emitted.calls, 0, "atomics need no platform linker symbol")
-        test(emitted.bytes:find(load, 1, true), "load the word at base plus offset")
-        test(emitted.bytes:find(cas, 1, true), "replace the word with a locked compare-and-swap")
+        test(emitted.bytes:has(load), "load the word at base plus offset")
+        test(emitted.bytes:has(cas), "replace the word with a locked compare-and-swap")
     end
 end
 
@@ -203,8 +203,8 @@ block0(v0:i64):
 ]]
     )[1]
     local emitted = selector.run(f, true).bytes
-    test(emitted:find("\x0f\xb6\xc0", 1, true), "zero-extend the low byte of the loaded word")
-    test(not emitted:find("\x0f\x7e", 1, true), "the integer bitcast stays in the integer bank")
+    test(emitted:has("\0015¶À"), "zero-extend the low byte of the loaded word")
+    test(not emitted:has("\0015~"), "the integer bitcast stays in the integer bank")
 end
 
 function M.anX64BranchKeepsComparisonResultsOnlyWhenTheyAreUsed()
@@ -234,8 +234,8 @@ block2(v4:i64):
 ]]
     )
     local materialize = "\x0f\x94"
-    test(not selector.run(functions[1], true).bytes:find(materialize, 1, true), "the branch can use the flags")
-    test(selector.run(functions[2], true).bytes:find(materialize, 1, true), "the edge still needs the boolean")
+    test(not selector.run(functions[1], true).bytes:has(materialize), "the branch can use the flags")
+    test(selector.run(functions[2], true).bytes:has(materialize), "the edge still needs the boolean")
 end
 
 function M.anX64AllocationKeepsValuesLiveThroughNestedLoops()
@@ -284,7 +284,7 @@ function M.emitTimesItsPassesAndRefusesAnotherMachine()
         test(type(phases[pass]) == "number" and phases[pass] >= 0, pass .. " is timed")
     end
     local ok, err = pcall(graphstage.emit, g, {machine = "riscv64", dispatch = DISPATCH})
-    test(not ok and tostring(err):find("no code for machine riscv64", 1, true), tostring(err))
+    test(not ok and tostring(err):has("no code for machine riscv64"), tostring(err))
 end
 
 function M.placedCodeCallsItsCalleesWhereTheyAre()
@@ -302,7 +302,7 @@ function M.placedCodeCallsItsCalleesWhereTheyAre()
     end
     test.eq(code.words[code.calls[1].word], BL, "placing leaves the emitted code as it was")
     local ok, err = pcall(graphstage.place, code, codeAt, {})
-    test(not ok and tostring(err):find("an unbound callee " .. CHARGE, 1, true), tostring(err))
+    test(not ok and tostring(err):has("an unbound callee " .. CHARGE), tostring(err))
 end
 
 function M.aCalleeOutOfReachIsCalledThroughOneVeneer()

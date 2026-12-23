@@ -66,6 +66,6 @@ for _, mode in ipairs({"success", "model-error", "trailing"}) do
     end)
     assert(ok == (mode == "success"), tostring(problem))
     local live, expired = pcall(retained.context, retained)
-    assert(not live and tostring(expired):find("expired", 1, true), tostring(expired))
+    assert(not live and tostring(expired):has("expired"), tostring(expired))
 end
 print("exact decimal normalization and root reader lifetimes passed")

@@ -11,6 +11,17 @@ without the C library.
 ]]
 module serde.yaml.internal.resolve
 
+local regex = require("regex")
+local SIGNPATTERN = regex.compile([[^([+\-]?)([0-9]+)$]])
+local DIGITSPATTERN = regex.compile([[^0+]])
+local DIGITSPATTERN2 = regex.compile([[^0o([0-7]+)$]])
+local DIGITSPATTERN3 = regex.compile([[^0x([A-Fa-f0-9]+)$]])
+local FLOATPATTERN = regex.compile([=[^[+\-]]=])
+local MANTISSAPATTERN = regex.compile([[^[+\-]?(\.?[0-9][0-9.]*)[Ee][+\-]?[0-9]+$]])
+local MANTISSAPATTERN2 = regex.compile([[^[+\-]?(\.?[0-9][0-9.]*)$]])
+local DIGITPATTERN = regex.compile([=[^[0-9]]=])
+local FLOATPATTERN2 = regex.compile([=[^\.[0-9]]=])
+
 --- The core schema's tags, as libyaml reports them once it has expanded `!!`.
 export const STRING = "tag:yaml.org,2002:str"
 
@@ -51,11 +62,12 @@ end
 
 -- The integer a decimal integer lexeme names, or nil and why not.
 local function decimal(text: string): (integer?, string?)
-    local sign, digits = text:match("^([-+]?)(%d+)$")
+    local signmatch = SIGNPATTERN:find(text)
+    local sign, digits = signmatch?.:get(1), signmatch?.:get(2)
     if digits == nil then
         return nil, nil
     end
-    digits = digits:gsub("^0+", "")
+    digits = DIGITSPATTERN:replace(digits, "")
     if digits == "" then
         return 0, nil
     end
@@ -74,10 +86,10 @@ end
 -- The integer an `0o` or `0x` lexeme names, or nil and why not.
 local function radix(text: string): (integer?, string?)
     local base: integer = 8
-    local digits = text:match("^0o([0-7]+)$")
+    local digits = DIGITSPATTERN2:find(text)?.:get(1)
     if digits == nil then
         base = 16
-        digits = text:match("^0x(%x+)$")
+        digits = DIGITSPATTERN3:find(text)?.:get(1)
     end
     if digits == nil then
         return nil, nil
@@ -110,19 +122,19 @@ end
 
 --- The float a core-schema float lexeme names, or nil.
 export function float(text: string): number?
-    if INFINITIES[text] or INFINITIES[text:sub(2)] and text:match("^[-+]") then
+    if INFINITIES[text] or INFINITIES[text:sub(2)] and FLOATPATTERN:test(text) then
         return text:sub(1, 1) == "-" and -math.huge or math.huge
     end
     if NANS[text] then
         return 0.0 / 0.0
     end
-    local mantissa = text:match("^[-+]?(%.?%d[%d%.]*)[eE][-+]?%d+$") or text:match("^[-+]?(%.?%d[%d%.]*)$")
+    local mantissa = MANTISSAPATTERN:find(text)?.:get(1) or MANTISSAPATTERN2:find(text)?.:get(1)
     if mantissa == nil then
         return nil
     end
     -- One point at most, and a digit before it or after it.
-    local _, points = mantissa:gsub("%.", "")
-    if points > 1 or not (mantissa:match("^%d") or mantissa:match("^%.%d")) then
+    local points = mantissa:count(".")
+    if points > 1 or not (DIGITPATTERN:test(mantissa) or FLOATPATTERN2:test(mantissa)) then
         return nil
     end
     local value = tonumber(text)

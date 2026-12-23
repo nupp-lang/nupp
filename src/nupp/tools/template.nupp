@@ -38,6 +38,15 @@ local fs = require("nupp.compiler.fs")
 local process = require("nupp.compiler.process")
 local syntax = require("nupp.compiler.shellsyntax")
 
+local regex = require("regex")
+local ISPATHSPELLINGPATTERN = regex.compile([=[^[A-Za-z]:[/\\]]=])
+local ISURLSPELLINGPATTERN = regex.compile([[^[a-z][a-z0-9+\-.]*://]])
+local NAMEPATTERN = regex.compile([[^([^/]+)/]])
+local BASEPATTERN = regex.compile([[(?s)^(.*?)@([^/@]+)$]])
+local OWNERPATTERN = regex.compile([[(?s)^([^/]+)/([^/]+)/?(.*)$]])
+local EXPANDEDPATTERN = regex.compile([[\$\{([^}]*)\}]])
+local VALUESPATTERN = regex.compile([=[[\-_]]=])
+
 local join, normalize = fs.join, fs.normalize
 local basename = fs.basename
 local readFile, writeFile, exists = fs.readFile, fs.writeFile, fs.exists
@@ -160,13 +169,11 @@ local function isPathSpelling(spelling: string): boolean
     return spelling:sub(1, 1) == "."
         or spelling:sub(1, 1) == "/"
         or spelling:sub(1, 1) == "~"
-        or spelling:match("^[A-Za-z]:[/\\]") ~= nil
+        or ISPATHSPELLINGPATTERN:test(spelling)
 end
 
 local function isUrlSpelling(spelling: string): boolean
-    return spelling:match("^[a-z][a-z0-9+.-]*://") ~= nil
-        or spelling:match("^git@") ~= nil
-        or spelling:match("^ssh://") ~= nil
+    return ISURLSPELLINGPATTERN:test(spelling) or spelling:startswith("git@") or spelling:startswith("ssh://")
 end
 
 --- The built-in templates this compiler carries, by name.
@@ -179,7 +186,7 @@ function template.builtins(): {string}
     local seen: {[string]: boolean} = {}
     local names: {string} = {}
     for _, path in ipairs(bundled.list(BUILTIN_PREFIX)) do
-        local name = path:sub(#BUILTIN_PREFIX + 2):match("^([^/]+)/")
+        local name = NAMEPATTERN:find(path:sub(#BUILTIN_PREFIX + 2))?.:get(1)
         if name and not seen[name] then
             seen[name] = true
             names[#names + 1] = name
@@ -234,7 +241,8 @@ function template.resolve(spelling: string?, from: string?, rev: string?): templ
         return template.Source(kind = "directory", path = normalize(spelling))
     end
     local asked, attached = spelling, nil as string?
-    local base, suffix = spelling:match("^(.-)@([^@/]+)$")
+    local basematch = BASEPATTERN:find(spelling)
+    local base, suffix = basematch?.:get(1), basematch?.:get(2)
     if base and not isUrlSpelling(spelling) then
         asked, attached = base, suffix
     end
@@ -245,7 +253,7 @@ function template.resolve(spelling: string?, from: string?, rev: string?): templ
     if isUrlSpelling(asked) then
         return template.Source(kind = "remote", url = asked, rev = wanted)
     end
-    if not asked:find("/", 1, true) then
+    if not asked:has("/") then
         if wanted then
             return nil, "a built-in template has no revisions to choose between"
         end
@@ -260,7 +268,8 @@ function template.resolve(spelling: string?, from: string?, rev: string?): templ
             ", "
         )
     end
-    local owner, repo, subdir = asked:match("^([^/]+)/([^/]+)/?(.*)$")
+    local ownermatch = OWNERPATTERN:find(asked)
+    local owner, repo, subdir = ownermatch?.:get(1), ownermatch?.:get(2), ownermatch?.:get(3)
     if not owner or owner == "" or repo == "" then
         return nil, "a repository template is spelled owner/repo, optionally followed by a path"
     end
@@ -397,7 +406,7 @@ local function loadSandboxed(text: string, where: string): any?, string?
     if bounded then
         local ok, result = pcall(bounded, chunk, INSTRUCTION_BUDGET)
         if not ok then
-            if tostring(result):find("source chunk instruction limit exceeded", 1, true) then
+            if tostring(result):has("source chunk instruction limit exceeded") then
                 return nil, where .. " runs too long to be a data literal"
             end
             return nil, where .. ": " .. tostring(result)
@@ -620,7 +629,7 @@ local function substitute(text: string, values: {[string]: string}, where: strin
     local parts: {string} = {}
     local index = 1
     while index <= #text do
-        local at = text:find("$${", index, true)
+        local at = text:index("$${", index)
         if not at then
             parts[#parts + 1] = text:sub(index)
             break
@@ -630,7 +639,8 @@ local function substitute(text: string, values: {[string]: string}, where: strin
         index = at + 3
     end
     local joined = table.concat(parts)
-    local expanded = joined:gsub("%${([^}]*)}", function(name: string): string
+    local expanded = EXPANDEDPATTERN:replace(joined, function(namematch: regex.Match): string
+        local name = namematch:get(1) as string
         if failure then
             return ""
         end
@@ -691,7 +701,9 @@ function template.values(
             return nil, key .. " is not a variable of this template" .. hint
         end
     end
-    local values: {[string]: string} = {name = name, moduleName = (name:gsub("[-_]", "")), directory = directory,}
+    local values: {
+        [string]: string
+    } = {name = name, moduleName = (VALUESPATTERN:replace(name, "")), directory = directory,}
     for key, declared in pairs(manifest.variables) do
         if key ~= "name" then
             local value = given[key] or declared.default
@@ -1015,7 +1027,7 @@ function template.fetch(source: template.Source, into: string): template.Source?
             return nil, url .. " has no revision " .. tostring(source.rev)
         end
         local outCode, outOutput = process.capture(
-            {"git", "-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", (verified:gsub("%s+$", ""))},
+            {"git", "-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", (verified:trimend())},
             {cwd = checkout}
         )
         if outCode ~= 0 then
@@ -1028,7 +1040,7 @@ function template.fetch(source: template.Source, into: string): template.Source?
     if revCode ~= 0 then
         return nil, "cannot read the commit " .. url .. " resolved to"
     end
-    source.commit = (head:gsub("%s+$", ""))
+    source.commit = (head:trimend())
     source.path = source.subdir and join(checkout, source.subdir) or checkout
     if not exists(join(source.path, "template.lua")) then
         return nil, template.describe(source) .. " has no template.lua, so it is not a template"

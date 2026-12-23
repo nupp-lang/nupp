@@ -313,7 +313,7 @@ function M.aChildFailureIsTheScopesEvenWhereNobodyAwaitedIt()
         end)
     end)
     assert(
-        tostring(problem):find("the child failed", 1, true) ~= nil,
+        tostring(problem):has("the child failed"),
         "the scope did not answer with the child's failure: " .. tostring(problem)
     )
 end
@@ -335,7 +335,7 @@ function M.aTaskOperationSettlesAgainstTheScopeBeforeItsOwnTask()
         end)
     end)
     assert(
-        tostring(problem):find("the sibling failed", 1, true) ~= nil,
+        tostring(problem):has("the sibling failed"),
         "await answered about its own task instead of the scope: " .. tostring(problem)
     )
 end
@@ -354,10 +354,7 @@ function M.aBlockFailureIsPrimaryAndItsChildrenCompleteFirst()
             error("the body failed")
         end)
     end)
-    assert(
-        tostring(problem):find("the body failed", 1, true) ~= nil,
-        "the body's failure was replaced: " .. tostring(problem)
-    )
+    assert(tostring(problem):has("the body failed"), "the body's failure was replaced: " .. tostring(problem))
     assert(completed, "the child was not settled before the block's failure propagated")
 end
 
@@ -378,10 +375,7 @@ function M.cancellingBeforeAChildStartsNeverRunsItsBody()
             child:await()
         end)
         assert(tasks.iscancelled(problem), "await did not raise a cancellation")
-        assert(
-            tostring(problem):find("not wanted", 1, true) ~= nil,
-            "the reason was not carried: " .. tostring(problem)
-        )
+        assert(tostring(problem):has("not wanted"), "the reason was not carried: " .. tostring(problem))
     end)
 end
 
@@ -457,10 +451,7 @@ function M.cancelIsTheScopesOwnDecisionAndTheExitStaysQuiet()
                 child:await()
             end)
             assert(tasks.iscancelled(problem), "a child did not answer the scope's cancellation")
-            assert(
-                tostring(problem):find("one is enough", 1, true) ~= nil,
-                "the reason was not carried: " .. tostring(problem)
-            )
+            assert(tostring(problem):has("one is enough"), "the reason was not carried: " .. tostring(problem))
         end
         -- Spawned after the request: settles as cancelled without running.
         local ran = false
@@ -727,19 +718,13 @@ function M.aBadLimitOrDeadlineIsRefused()
         local problem = raises(function()
             tasks.scope(nil, bad)
         end)
-        assert(
-            tostring(problem):find("finite non-negative", 1, true) ~= nil,
-            "the refusal did not say why: " .. tostring(problem)
-        )
+        assert(tostring(problem):has("finite non-negative"), "the refusal did not say why: " .. tostring(problem))
     end
     for _, bad in ipairs({0, -3, 1.5}) do
         local problem = raises(function()
             tasks.scope(bad)
         end)
-        assert(
-            tostring(problem):find("positive integer", 1, true) ~= nil,
-            "the refusal did not say why: " .. tostring(problem)
-        )
+        assert(tostring(problem):has("positive integer"), "the refusal did not say why: " .. tostring(problem))
     end
 end
 
@@ -753,10 +738,7 @@ function M.aSettledScopeRefusesNewChildren()
         scope:spawn(function()
         end)
     end)
-    assert(
-        tostring(problem):find("the task scope is closed", 1, true) ~= nil,
-        "a settled scope accepted a child: " .. tostring(problem)
-    )
+    assert(tostring(problem):has("the task scope is closed"), "a settled scope accepted a child: " .. tostring(problem))
 end
 
 function M.aScopeNestsInsideAHostHandlerWithoutAnsweringItsOwnWaits()
@@ -822,7 +804,7 @@ function M.aNamedChildIsTheOperationAStuckHostSees()
         handling:close()
     end
     assert(
-        table.concat(operations, "\n"):find("load the atlas", 1, true) ~= nil,
+        table.concat(operations, "\n"):has("load the atlas"),
         "the named child never reached the host: " .. table.concat(operations, ", ")
     )
 end
@@ -914,7 +896,7 @@ function M.aHostBarrierStaysVisibleThroughAScope()
         handling:close()
     end
     assert(
-        tostring(problem):find("cannot suspend here", 1, true) ~= nil,
+        tostring(problem):has("cannot suspend here"),
         "the barrier was not visible inside the scope: " .. tostring(problem)
     )
 end
@@ -1083,10 +1065,7 @@ function M.gatherRefusesABranchThatReturnsSeveralValues()
         end,
     })
     testAssert.eq(values[1], nil, "the long pack is not truncated into a value")
-    assert(
-        tostring(errors[1]):find("returned 2 values", 1, true) ~= nil,
-        "the branch failed, naming the count: " .. tostring(errors[1])
-    )
+    assert(tostring(errors[1]):has("returned 2 values"), "the branch failed, naming the count: " .. tostring(errors[1]))
     testAssert.eq(values[2], 3, "a sibling is unaffected")
     testAssert.eq(errors[2], nil, "and did not fail")
 end
@@ -1262,7 +1241,7 @@ function M.nestedFamilyCallsPreserveAnOuterBarrier()
     testAssert.eq(saw, false, "the outer barrier remained visible through both drivers")
     testAssert.eq(cancelled, true, "the refused subscription was cancelled")
     assert(
-        tostring(errors[1]):find("cannot suspend here", 1, true) ~= nil,
+        tostring(errors[1]):has("cannot suspend here"),
         "the barrier reported the attempted suspension: " .. tostring(errors[1])
     )
 end
@@ -1360,7 +1339,7 @@ function M.aSettleThatRaisesGivesBackTheFrame()
     end)
     local ok, problem = pcall(scope.close, scope)
     testAssert.eq(ok, false, "a wait nothing can answer settled")
-    assert(tostring(problem):find("no readiness source", 1, true), tostring(problem))
+    assert(tostring(problem):has("no readiness source"), tostring(problem))
     testAssert.eq(withdrawn, 1, "the abandoned wait was withdrawn once")
     testAssert.eq(child:isdone(), true, "the child unwound before close raised")
     testAssert.eq(require("nupp.suspension").handled(), before, "the scope's frame handler outlived its settle")
@@ -1499,7 +1478,7 @@ function M.aFailedChildIsTheScopesBeforeItLeavesIt()
         end)
     end)
     assert(
-        tostring(problem):find("the tenth failed", 1, true) ~= nil,
+        tostring(problem):has("the tenth failed"),
         "the scope lost the failure of a child it no longer lists: " .. tostring(problem)
     )
 end
@@ -1595,10 +1574,7 @@ function M.runKeepsTheBodysFailurePrimaryOverACleanupFailure()
     testAssert.eq(problem.primary, "the body failed", "primary")
     testAssert.eq(problem.suppressed[1], "cleanup failed", "suppressed")
     local text = tostring(problem)
-    assert(
-        text:find("the body failed", 1, true) ~= nil and text:find("cleanup failed", 1, true) ~= nil,
-        "the rendering names both: " .. text
-    )
+    assert(text:has("the body failed") and text:has("cleanup failed"), "the rendering names both: " .. text)
 end
 
 function M.runRaisesItsDeadline()
@@ -1636,7 +1612,7 @@ function M.runRefusesABadLimit()
         tasks.run(0, nil, function()
         end)
     end)
-    assert(tostring(problem):find("limit must be a positive integer", 1, true) ~= nil, tostring(problem))
+    assert(tostring(problem):has("limit must be a positive integer"), tostring(problem))
 end
 
 -- A worker child's whole result pack is vmstandardrootloadertest's
@@ -1765,7 +1741,7 @@ function M.rawCoroutinesInheritTheManagedFrameSchedulingAndCancellation()
                     assert(co.status(rawThread) == "dead")
                     assert(cancelled == (abandon and 1 or 0))
                     if abandon then
-                        assert(tostring(raised):find("cancelled", 1, true), tostring(raised))
+                        assert(tostring(raised):has("cancelled"), tostring(raised))
                     end
                 end)
                 assert(

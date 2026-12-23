@@ -20,7 +20,7 @@ local function checked(n: integer): integer
 end
 
 local function cites(message: string, suffix: string): boolean
-    return string.find(message, suffix, 1, true) ~= nil
+    return message:has(suffix)
 end
 
 local score: integer = 0

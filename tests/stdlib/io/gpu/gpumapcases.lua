@@ -12,6 +12,9 @@ local memory = require("nupp.runtime.provider.wgpumemory")
 local span = require("bytes.span")
 local limits = require("nupp.gpu.limits")
 
+local regex = require("regex")
+local VARBOOLPATTERN = regex.compile([[var v[0-9]+: bool;]])
+
 local function checked(source, path, module)
     local parsed = parser.parse(source, path)
     assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
@@ -56,9 +59,9 @@ end
 
 local function generated(ctx, core, name, check)
     local shader, layout = wgsl.emit(lower.compile(core, name), "main")
-    assert(shader:find("@group(0) @binding(2) var<uniform>", 1, true), shader)
-    assert(shader:find("continuing {", 1, true), shader)
-    assert(shader:find("var v%d+: bool;"), "loop completion must persist between iterations")
+    assert(shader:has("@group(0) @binding(2) var<uniform>"), shader)
+    assert(shader:has("continuing {"), shader)
+    assert(VARBOOLPATTERN:test(shader), "loop completion must persist between iterations")
     local threads = limits.PORTABLE_WORKGROUP_THREADS
     local kernel = check(
         device.creategenerated(ctx, shader, "main", #layout.readonly, #layout.writable, layout.uniformBytes, {
@@ -109,7 +112,7 @@ export const run = run
         assert(#artifacts == 0 and #diagnostics == 1, "expected a positioned GPU refusal for " .. case[4])
         assert(diag.filename == path and diag.code == "NUPP2904" and diag.severity == "error")
         assert(diag.line == case[3] and diag.col > 0, ("%d:%d: %s"):format(diag.line, diag.col, diag.msg))
-        assert(diag.msg:find(case[4], 1, true), diag.msg)
+        assert(diag.msg:has(case[4]), diag.msg)
     end
 end
 
@@ -129,7 +132,7 @@ function M.counted(open, check, upload, readdownload, dispatch)
     assert(
         not admitted and type(refusal) == "table" and refusal.line == 8 + maps.MAX_LOOP_DEPTH and refusal.column == 9
     )
-    assert(refusal.message:find("loops may nest at most", 1, true), refusal.message)
+    assert(refusal.message:has("loops may nest at most"), refusal.message)
 
     local ctx = open()
     local count = limits.PORTABLE_WORKGROUP_THREADS + 1
@@ -302,7 +305,7 @@ export const element = ffi.typeof<boolean>()
     local inBounds, problem = pcall(function()
         return data[size]
     end)
-    assert(not inBounds and tostring(problem):find("index out of range", 1, true), tostring(problem))
+    assert(not inBounds and tostring(problem):has("index out of range"), tostring(problem))
     context:upload(input, span.fromcarray(data, size))
     context:upload(output, span.fromcarray(result, size))
     local spec = publicSpec("boolean", "", "not input[index]", {})

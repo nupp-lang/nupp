@@ -5,7 +5,7 @@
 -- library function, as Lua's do. The patterns are values, past the checker.
 local function says(ok, message, line, text)
     local at = ":" .. tostring(line) .. ": "
-    return not ok and string.find(message, at .. text, 1, true) ~= nil and string.sub(message, -#text) == text
+    return not ok and message:has(at .. text) and string.sub(message, -#text) == text
 end
 
 local subject = "a"

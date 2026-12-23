@@ -48,6 +48,11 @@ const parser = require("nupp.cli.internal.optparser")
 const {type DecodeError} = require("nupp.cli.internal.decode")
 const {type ApplicationOptions, type Application, type Invocation} = require("nupp.cli.internal.application")
 
+local regex = require("regex")
+local KEBABPATTERN = regex.compile([[([a-z])([A-Z])]])
+local FIRSTPARAGRAPHPATTERN = regex.compile([=[(?s)^(.*?)\n[[:space:]]*\n]=])
+local SPACEPATTERN = regex.compile([=[[[:space:]]]=])
+
 type cliModule.TokenKind = parser.TokenKind
 type cliModule.ValueArity = parser.ValueArity
 type cliModule.Pattern = parser.Pattern
@@ -323,7 +328,7 @@ end
 
 @comptime
 local function kebab(name: string): string
-    return name:gsub("(%l)(%u)", "%1-%2"):gsub("_", "-"):lower()
+    return KEBABPATTERN:replace(name, "${1}-${2}"):replace("_", "-"):lower()
 end
 
 @comptime
@@ -331,12 +336,12 @@ local function firstParagraph(documentation: string?): string
     if documentation == nil then
         return ""
     end
-    return documentation:match("^(.-)\n%s*\n") or documentation
+    return FIRSTPARAGRAPHPATTERN:find(documentation)?.:get(1) or documentation
 end
 
 @comptime
 local function optionName(name: string): boolean
-    return name ~= "" and name:sub(1, 1) ~= "-" and name:find("=", 1, true) == nil and name:find("%s") == nil
+    return name ~= "" and name:sub(1, 1) ~= "-" and not name:has("=") and not SPACEPATTERN:test(name)
 end
 
 @comptime

@@ -2,6 +2,9 @@ module nupp.core.producermodules
 
 local process = require("nupp.compiler.process")
 
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[[^\n]+]])
+
 -- compilerPrivate and the incremental host-service resolver use this computed
 -- prefix. Any working compiler module not carried by the image can answer it.
 export function reached(
@@ -15,9 +18,10 @@ export function reached(
         assert(status == 0, "cannot list executable compiler dependencies")
         local prefix = root .. "/src/"
         local computed: {string} = {}
-        for full in listed:gmatch("[^\n]+") do
-            if full:sub(1, #prefix) == prefix and not full:match("%.d%.nupp$") then
-                local name = full:sub(#prefix + 1):gsub("%.nupp$", ""):gsub("/init$", ""):gsub("/", ".")
+        for fullmatch in LINEPATTERN:each(listed) do
+            local full = fullmatch.text
+            if full:sub(1, #prefix) == prefix and not full:endswith(".d.nupp") then
+                local name = ((full:sub(#prefix + 1):cutsuffix(".nupp")):cutsuffix("/init")):replace("/", ".")
                 computed[#computed + 1] = name
             end
         end

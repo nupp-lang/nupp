@@ -3,6 +3,9 @@ module nupp.workers.internal.support
 
 local {type Scope} = require("nupp.workers.contracts")
 
+local regex = require("regex")
+local MODULENAMEPATTERN = regex.compile([[(?s)^(.*?)\x00(.*)$]])
+
 export type Packed = {
     values: {any},
     count: integer
@@ -60,7 +63,8 @@ export function callableAddress(
     if address == nil then
         return nil, nil
     end
-    local moduleName, member = address:match("^(.-)%z(.*)$")
+    local moduleNamematch = MODULENAMEPATTERN:find(address)
+    local moduleName, member = moduleNamematch?.:get(1), moduleNamematch?.:get(2)
     scannedAddresses[fn] = {moduleName as string, member as string}
 
     return moduleName, member

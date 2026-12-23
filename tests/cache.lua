@@ -7,6 +7,16 @@ local parser = require("nupp.compiler.syntax.parser")
 local header = require("nupp.compiler.project.header")
 local cst = require("nupp.compiler.syntax.cst")
 local files = require("io.internal.files")
+
+local regex = require("regex")
+local FLAGSPATTERN = regex.compile([[^--([^=]+)=]])
+local OPENPATTERN = regex.compile([[(?s)^(.*)/]])
+local ITEMPATTERN = regex.compile([[([^\x00]+)]])
+local NAMEPATTERN = regex.compile([[^([^=]+)=]])
+local NUPPCOMPILERPATTERN = regex.compile([[^nupp\.compiler\.?]])
+local NUPPTOOLSPATTERN = regex.compile([[^nupp\.tools\.?]])
+local PATTERNPATTERN = regex.compile([[[^;]+]])
+local RELATIVEPATTERN = regex.compile([[\.nupp$]])
 local digest = fingerprint.contentDigest()
 local M = {}
 
@@ -29,7 +39,7 @@ function M.flags(arguments)
                 ["exclude-group"] = true,
                 color = true,
                 timings = true
-            })[value:match("^%-%-([^=]+)=")]
+            })[FLAGSPATTERN:find(value)?.:get(1)]
         then
             flags[#flags + 1] = value
         end
@@ -46,7 +56,7 @@ function M.open(options)
     local root = fs.absolute(options.root)
     local directories, selected = {}, {}
     for _, suite in ipairs(options.catalog) do
-        directories[suite.path:match("^(.*)/") or "."] = true
+        directories[OPENPATTERN:find(suite.path)?.:get(1) or "."] = true
     end
     for _, suite in ipairs(options.selected) do
         selected[suite.name] = true
@@ -54,7 +64,7 @@ function M.open(options)
     local activeDirectories = {}
     for _, suite in ipairs(options.catalog) do
         if selected[suite.name] then
-            activeDirectories[suite.path:match("^(.*)/") or "."] = true
+            activeDirectories[OPENPATTERN:find(suite.path)?.:get(1) or "."] = true
         end
     end
     local environment, environmentNames = {}, {}
@@ -68,11 +78,12 @@ function M.open(options)
     end
     local values = pipe:read("*a") or ""
     pipe:close()
-    if not values:find("\0", 1, true) then
+    if not values:has("\0") then
         return nil
     end
-    for item in values:gmatch("([^%z]+)") do
-        local name = item:match("^([^=]+)=")
+    for itemmatch in ITEMPATTERN:each(values) do
+        local item = itemmatch:get(1)
+        local name = NAMEPATTERN:find(item)?.:get(1)
         if name and name ~= "CODEX_TOOL_CALL_ID" then
             environment[#environment + 1] = item;
             environmentNames[name] = true
@@ -153,7 +164,7 @@ function M.open(options)
 
     local function program(name)
         if not programs[name] then
-            local quoted = "'" .. name:gsub("'", "'\"'\"'") .. "'"
+            local quoted = "'" .. name:replace("'", "'\"'\"'") .. "'"
             local lookup = "command -v " .. quoted .. " 2>/dev/null"
             if package.config:sub(1, 1) == "\\" then
                 -- Git Bash answers in its own spelling, `/usr/bin/sh` or the
@@ -172,7 +183,7 @@ function M.open(options)
             end
             -- `command -v` names shell builtins without a path. Their code is
             -- the shell executable, not a file named `pwd` in the checkout.
-            programs[name] = path and (path:find("/", 1, true) or path:find("\\", 1, true)) and fs.absolute(path)
+            programs[name] = path and (path:index("/") or path:index("\\")) and fs.absolute(path)
                 or path and name ~= "sh" and program("sh")
                 or false
         end
@@ -183,7 +194,7 @@ function M.open(options)
     local function sources(path)
         if not sourceListings[path] then
             local function quote(value)
-                return "'" .. value:gsub("'", "'\"'\"'") .. "'"
+                return "'" .. value:replace("'", "'\"'\"'") .. "'"
             end
 
             -- An auto-started Git monitor inherits the worker's report
@@ -203,7 +214,8 @@ function M.open(options)
                 return nil
             end
             local paths = {}
-            for relative in output:gmatch("([^%z]+)") do
+            for relativematch in ITEMPATTERN:each(output) do
+                local relative = relativematch:get(1)
                 local path = fs.absolute(root .. "/../" .. relative)
                 if files.stat(path) then
                     paths[#paths + 1] = path
@@ -274,13 +286,13 @@ function M.open(options)
                 return true
             end
             visited[name] = true
-            if name:match("^nupp%.compiler[%.]?") or name:match("^nupp%.tools[%.]?") then
+            if NUPPCOMPILERPATTERN:test(name) or NUPPTOOLSPATTERN:test(name) then
                 compiler = true
                 return true
             end
             local path
-            if name:match("^helpers%.") then
-                path = root .. "/" .. name:gsub("%.", "/") .. ".lua"
+            if name:startswith("helpers.") then
+                path = root .. "/" .. name:replace(".", "/") .. ".lua"
             end
             if not path then
                 env = env or require("nupp.compiler.project.env").new(".")
@@ -290,8 +302,9 @@ function M.open(options)
                 return false
             end
             -- Hash the artifact the ordinary loader executes as well as source.
-            for pattern in package.path:gmatch("[^;]+") do
-                local artifact = pattern:gsub("%?", name:gsub("%.", "/"))
+            for patternmatch in PATTERNPATTERN:each(package.path) do
+                local pattern = patternmatch.text
+                local artifact = pattern:gsub("%?", name:replace(".", "/"))
                 if fs.readFile(artifact) ~= nil then
                     if not add(artifact) then
                         return false
@@ -368,8 +381,8 @@ function M.open(options)
                 end
             elseif policy.compiled then
                 for _, source in ipairs(listing(fs.absolute(policy.compiled))) do
-                    if source:match("%.nupp$") or source:match("%.lua$") then
-                        local relative = source:sub(#fs.absolute(policy.compiled) + 2):gsub("%.nupp$", ".lua")
+                    if source:endswith(".nupp") or source:endswith(".lua") then
+                        local relative = RELATIVEPATTERN:replace(source:sub(#fs.absolute(policy.compiled) + 2), ".lua")
                         local artifact = fs.absolute(options.build .. "/" .. relative)
                         if not add(artifact) then
                             if files.stat(artifact) then
@@ -401,7 +414,7 @@ function M.open(options)
         end
         local complete = true
         for _, suite in ipairs(options.catalog) do
-            if (suite.path:match("^(.*)/") or ".") == directory then
+            if (OPENPATTERN:find(suite.path)?.:get(1) or ".") == directory then
                 complete = cache.source(root .. "/" .. suite.path, add, module) and complete
             end
         end
@@ -520,7 +533,7 @@ function M.open(options)
             local complete = true
             local members = {}
             for _, suite in ipairs(options.catalog) do
-                if (suite.path:match("^(.*)/") or ".") == directory then
+                if (OPENPATTERN:find(suite.path)?.:get(1) or ".") == directory then
                     members[suite.name] = true
                     if not selected[suite.name] then
                         complete = false
@@ -636,7 +649,7 @@ function M.open(options)
     function cache.audit()
         local directory
         for _, suite in ipairs(options.selected) do
-            local name = suite.path:match("^(.*)/") or "."
+            local name = OPENPATTERN:find(suite.path)?.:get(1) or "."
             assert(directory == nil or directory == name, "--audit requires suites from one test package")
             directory = name
         end
@@ -673,7 +686,7 @@ function M.open(options)
 
         local open, getenv = io.open, os.getenv
         io.open = function(path, mode, ...)
-            local reads = mode == nil or mode:sub(1, 1) == "r" or mode:find("+", 1, true) and mode:sub(1, 1) ~= "w"
+            local reads = mode == nil or mode:sub(1, 1) == "r" or mode:index("+") and mode:sub(1, 1) ~= "w"
             if rawget(_G, "__NUPP_TEST_AUDIT_ACTIVE")
                 and reads
                 and type(path) == "string"

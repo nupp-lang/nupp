@@ -11,12 +11,15 @@ local surfaces = require("nupp.window.surfaces")
 local video = require("nupp.runtime.provider.sdlvideo")
 local window = require("io.window")
 
+local regex = require("regex")
+local REQUIREDPATTERN = regex.compile([[require[[:space:](,]*"([A-Za-z0-9._]+)"]])
+
 local M = {}
 
 local function rejects(body, message)
     local ok, problem = pcall(body)
     assert2(not ok, "expected rejection containing " .. message)
-    assert2(tostring(problem):find(message, 1, true), tostring(problem))
+    assert2(tostring(problem):has(message), tostring(problem))
 end
 
 local function needsLibrary()
@@ -36,15 +39,24 @@ function M.eachVideoDriverGetsItsSurfaceSourceTag()
 end
 
 function M.aVideoDriverTheTableHasNoRowForIsRejected()
-    rejects(function()
-        native.platformtag("dummy")
-    end, "dummy video driver has no surface source")
-    rejects(function()
-        native.platformtag(nil)
-    end, "has no surface source")
-    rejects(function()
-        native.platformtag("offscreen")
-    end, "offscreen")
+    rejects(
+        function()
+            native.platformtag("dummy")
+        end,
+        "dummy video driver has no surface source"
+    )
+    rejects(
+        function()
+            native.platformtag(nil)
+        end,
+        "has no surface source"
+    )
+    rejects(
+        function()
+            native.platformtag("offscreen")
+        end,
+        "offscreen"
+    )
 end
 
 function M.logicalSizeIsThePixelSizeOverTheScaleRounded()
@@ -57,7 +69,7 @@ end
 -- (`require "m"`, `require("m")` and `pcall(_G.require, "m")`) in the source tree.
 local function closureOf(entries)
     local function read(name)
-        local base = "src/" .. name:gsub("%.", "/")
+        local base = "src/" .. name:replace(".", "/")
         for _, path in ipairs({base .. ".nupp", base .. "/init.nupp", base .. ".lua", base .. "/init.lua"}) do
             local file = io.open(path, "rb")
             if file ~= nil then
@@ -67,6 +79,7 @@ local function closureOf(entries)
             end
         end
     end
+
     local seen, pending = {}, {table.unpack(entries)}
     while #pending > 0 do
         local name = table.remove(pending)
@@ -74,18 +87,20 @@ local function closureOf(entries)
             seen[name] = true
             local text = read(name)
             if text ~= nil then
-                for required in text:gmatch('require[%s%(,]*"([%w_%.]+)"') do
+                for requiredmatch in REQUIREDPATTERN:each(text) do
+                    local required = requiredmatch:get(1)
                     pending[#pending + 1] = required
                 end
             end
         end
     end
+
     return seen
 end
 
 local function reachesSdl3(seen)
     for name in pairs(seen) do
-        if name:find("^nupp%.runtime%.provider%.sdl") or name == "nupp.runtime.provider.nativewindow" then
+        if name:startswith("nupp.runtime.provider.sdl") or name == "nupp.runtime.provider.nativewindow" then
             return name
         end
     end
@@ -141,7 +156,10 @@ function M.openRaisesWithoutAPresentableDisplayAndRegistersASourceWithOne()
         -- and closing the window gives back everything it held.
         local lease = surfaces.acquire()
         assert2(lease ~= nil, "an open window registered no surface source")
-        assert2(lease.source.platform == native.platformtag(video.currentdriver()), "the source has another driver's tag")
+        assert2(
+            lease.source.platform == native.platformtag(video.currentdriver()),
+            "the source has another driver's tag"
+        )
         lease:close()
         window.close(problem)
         assert2(sdlruntime.holds(sdl.INIT_VIDEO) == 0, "closing kept the video subsystem")
@@ -151,9 +169,9 @@ function M.openRaisesWithoutAPresentableDisplayAndRegistersASourceWithOne()
     local text = tostring(problem)
     if os.getenv("SDL_VIDEODRIVER") == "dummy" then
         -- A window was created and then refused: the driver has no surface source.
-        assert2(text:find("dummy video driver has no surface source", 1, true), text)
+        assert2(text:has("dummy video driver has no surface source"), text)
     else
-        assert2(text:find("could not initialize subsystems", 1, true), text)
+        assert2(text:has("could not initialize subsystems"), text)
     end
     -- And a second open fails the same way, so the first one cleaned up.
     local again, second = pcall(native.provider.open, {})
@@ -166,25 +184,51 @@ end
 -- The fake driver is Metal's, the one that makes a view the open must also undo.
 local function withFakeVideo(replaced, body)
     local saved = {}
+
     local function replace(owner, name, value)
         saved[#saved + 1] = {owner, name, owner[name]}
         owner[name] = value
     end
+
     local log = {}
-    replace(video, "currentdriver", function() return "cocoa" end)
-    replace(video, "createwindow", function() return 42 end)
-    replace(video, "pixelsize", function() return 200, 100 end)
-    replace(video, "displayscale", function() return 2.0 end)
-    replace(video, "refreshrate", function() return nil end)
-    replace(video, "windowid", function() return 7 end)
-    replace(video, "metalview", function() return 1, 2, "view" end)
-    replace(video, "destroymetalview", function(view) log[#log + 1] = "view:" .. tostring(view) end)
-    replace(video, "destroywindow", function(handle) log[#log + 1] = "window:" .. tostring(handle) end)
+    replace(video, "currentdriver", function()
+        return "cocoa"
+    end)
+    replace(video, "createwindow", function()
+        return 42
+    end)
+    replace(video, "pixelsize", function()
+        return 200, 100
+    end)
+    replace(video, "displayscale", function()
+        return 2.0
+    end)
+    replace(video, "refreshrate", function()
+        return nil
+    end)
+    replace(video, "windowid", function()
+        return 7
+    end)
+    replace(video, "metalview", function()
+        return 1, 2, "view"
+    end)
+    replace(video, "destroymetalview", function(view)
+        log[#log + 1] = "view:" .. tostring(view)
+    end)
+    replace(video, "destroywindow", function(handle)
+        log[#log + 1] = "window:" .. tostring(handle)
+    end)
     -- The video subsystem is counted, not started: these cases need no display.
     local held = 0
-    replace(sdlruntime, "acquire", function() held = held + 1 end)
-    replace(sdlruntime, "release", function() held = held - 1 end)
-    replace(sdlruntime, "holds", function() return held end)
+    replace(sdlruntime, "acquire", function()
+        held = held + 1
+    end)
+    replace(sdlruntime, "release", function()
+        held = held - 1
+    end)
+    replace(sdlruntime, "holds", function()
+        return held
+    end)
     for name, value in pairs(replaced) do
         replace(sdlruntime, name, value)
     end
@@ -200,28 +244,40 @@ function M.openFailingAfterTheViewExistsDestroysTheViewThenTheWindow()
     withFakeVideo({}, function(log)
         -- A source is already registered, so registering this window raises.
         local held = surfaces.register(surfaces.Source(surfaces.METAL, 1, 2, 0, "held"), {
-            destroyWindow = function() end,
+            destroyWindow = function()
+            end,
         })
         local ok, problem = pcall(native.provider.open, {})
         held:unregister()
-        assert2(not ok and tostring(problem):find("already registered", 1, true), tostring(problem))
+        assert2(not ok and tostring(problem):has("already registered"), tostring(problem))
         assert2(table.concat(log, ",") == "view:view,window:42", table.concat(log, ","))
         assert2(sdlruntime.holds(sdl.INIT_VIDEO) == 0, "a failed open kept the video subsystem")
     end)
 end
 
 function M.openFailingWhenTheEventRouteRaisesUndoesTheRegistration()
-    withFakeVideo({route = function() error("route refused", 0) end}, function(log)
-        local ok, problem = pcall(native.provider.open, {})
-        assert2(not ok and tostring(problem) == "route refused", tostring(problem))
-        assert2(table.concat(log, ",") == "view:view,window:42", "the view then the window are destroyed once: " .. table.concat(log, ","))
-        assert2(surfaces.acquire() == nil, "a failed open left its registration")
-        assert2(sdlruntime.holds(sdl.INIT_VIDEO) == 0, "a failed open kept the video subsystem")
-        -- Nothing is left in the registry, so a later source registers.
-        surfaces.register(surfaces.Source(surfaces.METAL, 1, 2, 0, "later"), {
-            destroyWindow = function() end,
-        }):unregister()
-    end)
+    withFakeVideo(
+        {
+            route = function()
+                error("route refused", 0)
+            end
+        },
+        function(log)
+            local ok, problem = pcall(native.provider.open, {})
+            assert2(not ok and tostring(problem) == "route refused", tostring(problem))
+            assert2(
+                table.concat(log, ",") == "view:view,window:42",
+                "the view then the window are destroyed once: " .. table.concat(log, ",")
+            )
+            assert2(surfaces.acquire() == nil, "a failed open left its registration")
+            assert2(sdlruntime.holds(sdl.INIT_VIDEO) == 0, "a failed open kept the video subsystem")
+            -- Nothing is left in the registry, so a later source registers.
+            surfaces.register(surfaces.Source(surfaces.METAL, 1, 2, 0, "later"), {
+                destroyWindow = function()
+                end,
+            }):unregister()
+        end
+    )
 end
 
 return M

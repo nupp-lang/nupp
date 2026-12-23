@@ -58,7 +58,7 @@ end
 return passes(nil)
 ]]
         local catalog = assert(corechunk.describeModule(text, "pechunk-goto.nupp", "@pechunk-goto.nupp", "pechunkgoto"))
-        local column = assert(("do " .. body):find("local owner", 1, true))
+        local column = assert(("do " .. body):index("local owner"))
         local profile = route.profile()
         local seen = 0
         for _, owner in ipairs(catalog.owners) do
@@ -468,7 +468,7 @@ function M.whatAGotoRepeatsIsABlockOfItsOwn()
         local catalog = assert(
             corechunk.describeModule(text, "pechunk-label.nupp", "@pechunk-label.nupp", "pechunklabel")
         )
-        local _, above = (TELLING .. "\n"):gsub("\n", "")
+        local above = (TELLING .. "\n"):count("\n")
         local place = ("pechunk-label.nupp:%d:%d"):format(above + 1, assert(case.body:find(case.at, 1, true)))
         local built, problem = pcall(program.compile, catalog, route.profile())
         test.eq(built, false, case.name)
@@ -626,8 +626,8 @@ function M.aTopLevelDeclarationChangesTheWatchedChunk()
 end
 
 -- A reload publishes a body only when its implementation changed, so that holds all the
--- body does, and not where it is written.
--- base-passes: the manifest already held this; the case records it for the evidence page
+-- body does, and not where it is written. base-passes: the manifest already held this;
+-- the case records it for the evidence page
 function M.aWatchedBodysImplementationHoldsWhatItDoes()
     local function body(text)
         local whole = "local function one(x: any): any return x end\nlocal function two(x: any): any return x end\n"

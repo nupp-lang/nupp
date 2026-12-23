@@ -13,6 +13,10 @@ local BUILT = package.config:sub(1, 1) == "\\" and "/build/app.exe" or "/build/a
 
 local tempProject = require("helpers.tempproject").create
 
+local regex = require("regex")
+local PREFIXPATTERN = regex.compile([=[[[:punct:]]]=])
+local LINEPATTERN = regex.compile([[[^\n]+]])
+
 local function readFile(path)
     local f = io.open(path, "rb")
     if not f then
@@ -46,7 +50,7 @@ local function run(dir, argv)
     local command = argv:sub(1, #NUPP + 3) == "'" .. NUPP .. "' " and argv:sub(#NUPP + 4) or nil
     -- `nupp run` stays a process: what it runs saves and restores snapshots
     -- across separate runs (a cold separate-process state).
-    if command and command:match("^run ") then
+    if command and command:startswith("run ") then
         argv = require("helpers.nuppcommand").command .. " " .. command
         command = nil
     end
@@ -66,7 +70,7 @@ local function run(dir, argv)
     -- is the C runtime doing what it is for rather than anything about the
     -- program. These cases compare what was printed, so they compare the line
     -- and not the platform's spelling of the end of one.
-    out = out:gsub("\r\n", "\n")
+    out = out:replace("\r\n", "\n")
     for _, notice in ipairs(LAUNCHER_NOTICES) do
         out = out:gsub(notice, "")
     end
@@ -179,9 +183,10 @@ local STD_MANIFEST = 'return {include = {"."}}\n'
 --- diagnostics, so "NUPP2001 is in there somewhere" would pass for the wrong
 --- reason as easily as for the right one.
 local function diagnosed(report, file, code)
-    local prefix = "^" .. file:gsub("%p", "%%%0") .. ":%d+:%d+:"
-    for line in report:gmatch("[^\n]+") do
-        if line:match(prefix) and line:find(code, 1, true) then
+    local prefix = "^" .. PREFIXPATTERN:replace(file, "%${0}") .. ":%d+:%d+:"
+    for linematch in LINEPATTERN:each(report) do
+        local line = linematch.text
+        if line:match(prefix) and line:has(code) then
             return true
         end
     end

@@ -1,6 +1,10 @@
 -- The deal by recorded time the runner and CI's suite legs share, beside this
 -- file's directory two levels up.
-local here = debug.getinfo(1, "S").source:match("^@(.*)[/\\][^/\\]*$") or "."
+local regex = require("regex")
+local HEREPATTERN = regex.compile([[(?s)^@(.*)[/\\][^/\\]*$]])
+local KINDPATTERN = regex.compile([[^([A-Za-z]+):]])
+
+local here = HEREPATTERN:find(debug.getinfo(1, "S").source)?.:get(1) or "."
 local deal = dofile(here .. "/../../deal.lua")
 
 local function plan(names, cost, audited, requested)
@@ -66,12 +70,12 @@ end
 local function slice(ids, cost, jobs, part, parts)
     local sum, count = {}, {}
     for _, id in ipairs(ids) do
-        local kind = id:match("^(%a+):")
+        local kind = KINDPATTERN:find(id)?.:get(1)
         sum[kind], count[kind] = (sum[kind] or 0) + (cost[id] or 0), (count[kind] or 0) + (cost[id] and 1 or 0)
     end
     local items = {}
     for index, id in ipairs(ids) do
-        local kind = id:match("^(%a+):")
+        local kind = KINDPATTERN:find(id)?.:get(1)
         local seconds = math.max(1, cost[id] or sum[kind] / math.max(1, count[kind]))
         items[index] = {name = id, cost = kind == "unit" and seconds / jobs or seconds}
     end

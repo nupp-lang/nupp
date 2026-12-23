@@ -8,16 +8,19 @@ local incremental = require("nupp.compiler.project.incremental")
 local fs = require("nupp.compiler.fs")
 local scratchdir = require("helpers.scratchdir")
 
+local regex = require("regex")
+local PARENTPATTERN = regex.compile([=[(?s)^(.*)[/\\]]=])
+
 local function diagnosticContaining(diags, text)
     for _, diag in ipairs(diags) do
-        if diag.msg and diag.msg:find(text, 1, true) then
+        if diag.msg and diag.msg:has(text) then
             return diag
         end
     end
 end
 
 local function writeFile(path, text)
-    local parent = assert(path:match("^(.*)[/\\]"))
+    local parent = assert(PARENTPATTERN:find(path)?.:get(1))
     assert(fs.mkdir(parent), "no directory at " .. parent)
     local file = assert(io.open(path, "wb"))
     file:write(text)
@@ -160,7 +163,7 @@ function M.aValueCarryingExportIsRefusedBesideAnExportAssignment()
             testAssert.eq(#diags, 1, "one diagnostic for " .. form)
             testAssert.eq(diags[1].code, "NUPP2143", form .. " is refused beside export =")
             assert(
-                diags[1].help and diags[1].help:find("api.", 1, true),
+                diags[1].help and diags[1].help:has("api."),
                 "the help names the module value: " .. tostring(diags[1].help)
             )
         end)
@@ -264,10 +267,10 @@ function M.rejectsWrongCanonicalNameAndTopLevelReturn()
         local path = dir .. "/src/right.nupp"
         local parsed = parser.parse(readFile(path), path)
         local diags = check.check(parsed, path, projectEnv(dir))
-        assert(diags[1] and diags[1].msg:find("canonical module name", 1, true))
+        assert(diags[1] and diags[1].msg:has("canonical module name"))
         local sawReturn = false
         for _, diag in ipairs(diags) do
-            sawReturn = sawReturn or diag.msg:find("no top-level return", 1, true) ~= nil
+            sawReturn = sawReturn or diag.msg:has("no top-level return")
         end
         assert(sawReturn, "declared modules reject a return table")
     end)
@@ -638,7 +641,7 @@ function M.theNuppImplementationRootIsInternalAcrossStandardRoots()
             "nupp.embedded.private"
         }) do
             local reason = env.moduleAccess(env, "app", name)
-            assert(reason and reason:find("internal", 1, true), name)
+            assert(reason and reason:has("internal"), name)
             testAssert.eq(env.moduleAccess(env, "coroutine", name), nil)
         end
         for _, name in ipairs({"table", "io", "coroutine", "simd", "bytes.span", "io.http", "nupp.embedded"}) do
@@ -750,9 +753,9 @@ function M.nestedManifestsBoundTheSourceWalk()
     )
 end
 
--- An include root is an explicit root: one inside another project is walked
--- as before, though that project's directory holds a manifest.
--- base-passes: a guard that the nested-manifest stop still walks an explicit include root, as the base does
+-- An include root is an explicit root: one inside another project is walked as before,
+-- though that project's directory holds a manifest. base-passes: a guard that the
+-- nested-manifest stop still walks an explicit include root, as the base does
 function M.anIncludeRootInsideAnotherProjectIsStillWalked()
     withProject(
         {

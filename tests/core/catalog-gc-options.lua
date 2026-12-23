@@ -7,7 +7,7 @@
 -- values of type any.
 local function raises(text, f)
     local ok, problem = pcall(f)
-    return not ok and string.find(tostring(problem), text, 1, true) ~= nil
+    return not ok and tostring(problem):has(text)
 end
 
 local function countsTableBacking()

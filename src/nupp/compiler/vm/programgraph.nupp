@@ -31,6 +31,13 @@ local structdefaults = require("nupp.compiler.vm.structdefaults")
 local columnaraccess = require("nupp.compiler.vm.columnaraccess")
 local sendableoutline = require("nupp.compiler.vm.sendableoutline")
 
+local regex = require("regex")
+local TEXTPATTERN = regex.compile([[[Uu]?[Ll][Ll]$]])
+local HEXPATTERN = regex.compile([[^0[Xx]([A-Fa-f0-9]+)$]])
+local ROOTPATTERN = regex.compile([[^[^.]+]])
+local MEMBERPATTERN = regex.compile([[[A-Za-z0-9_]+]])
+local SIMPLEPATTERN = regex.compile([[[^.]+$]])
+
 -- Lua's `f "s"` and `f {...}` as the calls of one argument they are, which
 -- is the only form the core lowers: every call reads its argument list.
 local function positionalArguments(node: any): nil
@@ -484,13 +491,13 @@ local function literal(node: any): any
     local negative = node.kind == "unop" and node.op.text == "-" and node.operand.kind == "number"
     local value = negative and node.operand or node
     if value.kind == "number" then
-        local text = value.token.text:gsub("_", "")
+        local text = value.token.text:replace("_", "")
         local ty = kind(value.inferredType)
         local integer = ty == "integer" or ty == "int64" or ty == "uint64"
-        text = text:gsub("[Uu]?[Ll][Ll]$", "")
+        text = TEXTPATTERN:replace(text, "")
         -- A hexadecimal integer wraps around to 64 bits, as Lua reads one:
         -- only its last sixteen digits count.
-        local hex = text:match("^0[xX](%x+)$")
+        local hex = HEXPATTERN:find(text)?.:get(1)
         if hex and #hex > HEX_DIGITS then
             text = "0x" .. hex:sub(-HEX_DIGITS)
         end
@@ -1109,14 +1116,14 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     if p.chunkModule or moduleNames[sendableoutline.MODULE] ~= nil then
         -- The program's own modules are those outside the compiler's library.
         local compilerRoot = require("nupp.compiler.project.env").compilerRoot()
-        local library = compilerRoot ~= nil and (compilerRoot as string):gsub("\\", "/") .. "/src/" or nil
+        local library = compilerRoot ~= nil and (compilerRoot as string):replace("\\", "/") .. "/src/" or nil
 
         local function own(name: string): boolean
             local found = moduleNames[name]
             if found == nil or found.path == nil then
                 return false
             end
-            local path = (found.path as string):gsub("\\", "/")
+            local path = (found.path as string):replace("\\", "/")
 
             return library == nil or path:sub(1, #(library as string)) ~= library
         end
@@ -1812,7 +1819,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 local name = need(slot, "a materialized local has no binding").token
                 made.locals[item] = chunkLocalRead(anchor, owner, name.text, name.definition)
             elseif item.tag == "typeobject" then
-                local root = need(item.path:match("^[^.]+"), "a materialized type object has no root")
+                local root = need(ROOTPATTERN:find(item.path)?.text, "a materialized type object has no root")
                 if made.tokens[root] == nil then
                     local definition = need(
                         node.materializedTypeObjects[root],
@@ -2101,7 +2108,8 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                     )
                     need(foreign.path == definition.filename, "record test crosses its checked module identity")
                     local members = {}
-                    for member in (origin.runtimePath or declaration.name.text):gmatch("[%w_]+") do
+                    for membermatch in MEMBERPATTERN:each(origin.runtimePath or declaration.name.text) do
+                        local member = membermatch.text
                         members[#members + 1] = member
                     end
                     expression = {kind = "dotIndex", qualifiedModule = foreign.name, qualifiedMembers = members, anchor}
@@ -2136,7 +2144,8 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 -- and the record by its path there, as main's
                 -- `require(...).Record` is read.
                 local members: {string} = {}
-                for member in (origin.runtimePath or declaration.name.text):gmatch("[%w_]+") do
+                for membermatch2 in MEMBERPATTERN:each(origin.runtimePath or declaration.name.text) do
+                    local member = membermatch2.text
                     members[#members + 1] = member
                 end
                 local call = chunkRequire(
@@ -2162,7 +2171,8 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 -- not hold: that module as the running program loads it, by
                 -- name when the test runs, then the record by its path there.
                 local members: {string} = {}
-                for member in (origin.runtimePath or declaration.name.text):gmatch("[%w_]+") do
+                for membermatch3 in MEMBERPATTERN:each(origin.runtimePath or declaration.name.text) do
+                    local member = membermatch3.text
                     members[#members + 1] = member
                 end
                 p.recordTests[
@@ -2486,7 +2496,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                     and type(origin.moduleName) == "string"
                     and origin.moduleName ~= owner.scope.name
                 then
-                    local simple = (origin.name or ""):match("[^.]+$")
+                    local simple = SIMPLEPATTERN:find(origin.name or "")?.text
                     if simple and super.interfaceName == ("require(%q).%s"):format(origin.moduleName, simple) then
                         member, external = simple, true
                     end

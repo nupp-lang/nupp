@@ -32,6 +32,10 @@ local serdeDecoder = require("nupp.codec.json.internal.decoder.serde")
 local newBuffer = require("nupp.io.internal.bytes").newBuffer
 local contracts = require("serde.json.internal.contracts")
 
+local regex = require("regex")
+local TEXTPATTERN = regex.compile([[^[A-Za-z]:[^\n:]*?:[0-9]+: ]])
+local TEXTPATTERN2 = regex.compile([[^[^\n:]*?:[0-9]+: ]])
+
 local json = {}
 local ARRAY_MARKER, OBJECT_MARKER, ARRAY_SHAPE = {}, {}, {}
 local SERDE_ALIASES, SERDE_WILDCARD, SERDE_REJECT, SERDE_METATABLE, SERDE_ORDER, SERDE_KEYS = {}, {}, {}, {}, {}, {}
@@ -70,8 +74,8 @@ json.EMPTY_OBJECT = setmetatable({}, OBJECT_MARKER)
 -- text, as a decode failure does, so the position is dropped.
 local function withoutPosition(problem: any): string
     local text = tostring(problem)
-    text = text:gsub("^%a:[^\n:]-:%d+: ", "", 1)
-    text = text:gsub("^[^\n:]-:%d+: ", "", 1)
+    text = TEXTPATTERN:replace(text, "", 1)
+    text = TEXTPATTERN2:replace(text, "", 1)
 
     return text
 end

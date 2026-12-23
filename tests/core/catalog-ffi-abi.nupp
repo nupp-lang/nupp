@@ -124,12 +124,12 @@ do
     local ok, message = pcall(function(): any
         return nupp_ffi_abi_absent()
     end)
-    check(not ok and string.find(tostring(message), "symbol", 1, true) ~= nil)
+    check(not ok and tostring(message):has("symbol"))
     local wrong: any = "not a Boolean"
     ok, message = pcall(function(): any
         return negate(wrong)
     end)
-    check(not ok and string.find(tostring(message), "Boolean", 1, true) ~= nil)
+    check(not ok and tostring(message):has("Boolean"))
     -- Neither closed the library or poisoned a later call, and the library
     -- was opened once for all of them.
     check(i8widen(-1) == -1 and loads() == 1)

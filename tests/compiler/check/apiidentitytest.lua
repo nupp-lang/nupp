@@ -8,6 +8,12 @@ local providers = require("nupp.compiler.comptime.materialize.providers")
 local T = require("nupp.compiler.types")
 
 local HERE = require("helpers.paths").tests
+
+local regex = require("regex")
+local MODULENAMEPATTERN = regex.compile([[module ([A-Za-z0-9._]+)]])
+local WITHPROJECTPATTERN = regex.compile([[(?s)^(.*)/[^/]+$]])
+local SHADOWPATTERN = regex.compile([[(?s)local plain = types2.describe]])
+local TEXTPATTERN = regex.compile([[([^A-Za-z0-9_])types\.]])
 local M = {}
 
 local sharedEnv
@@ -204,7 +210,7 @@ return 17
     )
     test.eq(errors, "", errors)
     local _, recipeErrors = compile("return types.derive.entry()\n")
-    assert(recipeErrors:find("NUPP2809", 1, true), recipeErrors)
+    assert(recipeErrors:has("NUPP2809"), recipeErrors)
 end
 
 function M.preservesLazyExplicitModuleRequires()
@@ -265,9 +271,9 @@ local function withProject(source, callback)
     local dir = os.tmpname()
     os.remove(dir)
     assert(os.execute("mkdir -p '" .. dir .. "/src'") == 0)
-    local moduleName = assert(source:match("module ([%w_.]+)"))
-    local path = dir .. "/src/" .. moduleName:gsub("%.", "/") .. ".nupp"
-    assert(os.execute("mkdir -p '" .. path:match("^(.*)/[^/]+$") .. "'") == 0)
+    local moduleName = assert(MODULENAMEPATTERN:find(source)?.:get(1))
+    local path = dir .. "/src/" .. moduleName:replace(".", "/") .. ".nupp"
+    assert(os.execute("mkdir -p '" .. WITHPROJECTPATTERN:find(path)?.:get(1) .. "'") == 0)
     local file = assert(io.open(path, "wb"))
     file:write(source)
     file:close()
@@ -398,9 +404,9 @@ return #names
             test.eq(errors, "", errors)
             local exports = env.resolveModuleExports(env, "types")
             local program = exports.comptimeFunctions.Items
-            assert(program.serializedHelpers.list.source:find("types.array", 1, true))
-            assert(not program.serializedHelpers.list.source:find("builders.array", 1, true))
-            assert(program.serializedHelpers.Items.source:find("local builders = 7", 1, true))
+            assert(program.serializedHelpers.list.source:has("types.array"))
+            assert(not program.serializedHelpers.list.source:has("builders.array"))
+            assert(program.serializedHelpers.Items.source:has("local builders = 7"))
             local images = require("nupp.compiler.project.interfaceimage")
             local path = env.rootDir .. "/src/types.nupp"
             local encoded, encodeProblem = images.encode(
@@ -438,7 +444,7 @@ end
             function(env)
                 env.resolveModule(env, "types")
                 local program = env.resolveModuleExports(env, "types").comptimeFunctions.Items
-                assert(program.serializedHelpers.Items.source:find("types.array", 1, true))
+                assert(program.serializedHelpers.Items.source:has("types.array"))
                 if identity then
                     test.eq(program.identity, identity)
                 end
@@ -478,8 +484,8 @@ end
     bind(helper)
     local comptime = require("nupp.compiler.comptime")
     local program = comptime.sealTypeFunction(helper, {}, nil, {filename = "helper.nupp"})
-    assert(program.serializedHelpers.Entry.source:find("runtime.entry", 1, true))
-    assert(not program.serializedHelpers.Entry.source:find("types.derive.entry", 1, true))
+    assert(program.serializedHelpers.Entry.source:has("runtime.entry"))
+    assert(not program.serializedHelpers.Entry.source:has("types.derive.entry"))
     test.eq(program.identity, comptime.typeFunctionProgram(helper, {}).identity)
 end
 
@@ -580,8 +586,8 @@ return names
             local file = assert(io.open(argv[3], "rb"))
             local request = json.decode(file:read("*a"))
             file:close()
-            assert(request.helpers.List.source:find("types.array", 1, true))
-            assert(not request.helpers.List.source:find("builders.array", 1, true))
+            assert(request.helpers.List.source:has("types.array"))
+            assert(not request.helpers.List.source:has("builders.array"))
             local pieces, write = {}, io.write
             io.write = function(...)
                 for _, text in ipairs({...}) do
@@ -619,7 +625,7 @@ function M.formattedLuaDeclarationHelpersCloseImportedNamespaces()
 
     local function collect(node)
         if node.kind == "localFuncStmt" and node.name and wanted[node.name.text] then
-            local text = cst.textOf(node):gsub("nupp%.types", "types2"):gsub("([^%w_])types%.", "%1types2.")
+            local text = TEXTPATTERN:replace(cst.textOf(node):replace("nupp.types", "types2"), "${1}types2.")
             pieces[#pieces + 1] = "@comptime\n" .. text
         end
         for _, child in ipairs(node) do
@@ -641,11 +647,7 @@ accepts(1, 3, "one")
     withProject("module types\nexport const answer: integer = 17", function(env)
         local _, errors = compile(formatted, env)
         test.eq(errors, "", errors)
-        local shadow = formatted:gsub(
-            "local plain = types2.describe",
-            "local types2 = 7\n    local plain = types2.describe",
-            1
-        )
+        local shadow = SHADOWPATTERN:replace(formatted, "local types2 = 7\n    local plain = types2.describe", 1)
         local _, refusal = compile(shadow, env)
         assert(refusal ~= "", "a lexical shadow must not become the imported compiler namespace")
     end)
@@ -732,7 +734,7 @@ local record Point label: string end
 ]],
                 env
             )
-            assert(errors:find("NUPP2810: fixture refusal", 1, true), errors)
+            assert(errors:has("NUPP2810: fixture refusal"), errors)
         end
     )
 end
@@ -935,7 +937,7 @@ export const identity: function(integer): integer = implementation.Identity
     local env = finalEnv(root)
     local saved = {}
     for path in pairs(files) do
-        local name = path:gsub("%.nupp$", ""):gsub("/", ".")
+        local name = (path:cutsuffix(".nupp")):replace("/", ".")
         saved[name] = {loaded = package.loaded[name], preload = package.preload[name]}
         package.loaded[name] = nil
         package.preload[name] = function()
@@ -1006,7 +1008,7 @@ return value
             'local api = require("coroutine.workers.contracts")\nreturn api.answer()',
             fresh
         )
-        assert(runtimeError:find("NUPP2421", 1, true), runtimeError)
+        assert(runtimeError:has("NUPP2421"), runtimeError)
     end)
 end
 
@@ -1017,7 +1019,7 @@ function M.exportedComptimeAliasesKeepRuntimeRefusalsAndOrdinaryShadows()
             'local api = require("coroutine.workers.contracts")\nreturn api.answer()',
         }) do
             local _, errors = compile(source, env)
-            assert(errors:find("NUPP2421", 1, true), errors)
+            assert(errors:has("NUPP2421"), errors)
         end
         local _, localLeak = compile(
             [[
@@ -1028,7 +1030,7 @@ export function leak(): any return identity end
 ]],
             env
         )
-        assert(localLeak:find("NUPP2415", 1, true), localLeak)
+        assert(localLeak:has("NUPP2415"), localLeak)
         local _, invalid = compile(
             [[
 local api = require("coroutine.workers.contracts")
@@ -1036,7 +1038,7 @@ local type Bad = api.identity(integer, string)
 ]],
             env
         )
-        assert(invalid:find("NUPP2421", 1, true), invalid)
+        assert(invalid:has("NUPP2421"), invalid)
         local code, errors, consumer = compile(
             [[
 local api = require("ordinary")
@@ -1101,7 +1103,7 @@ export function escape(borrows scope: coroutine.Scope): coroutine.Task<function(
 end
 ]]
     )
-    assert(escaping:find("NUPP2608", 1, true), escaping)
+    assert(escaping:has("NUPP2608"), escaping)
     local _, capture = compile(
         [[
 module acceptingcapture
@@ -1110,7 +1112,7 @@ export function refuse(borrows scope: coroutine.Scope, value: thread): nil
 end
 ]]
     )
-    assert(capture ~= "" and capture:find("thread", 1, true), capture)
+    assert(capture ~= "" and capture:has("thread"), capture)
     local _, retired = compile(
         [[
 local function stale(borrows scope: coroutine.Scope): nil
@@ -1119,7 +1121,7 @@ end
 return stale
 ]]
     )
-    assert(retired:find("NUPP2004", 1, true), retired)
+    assert(retired:has("NUPP2004"), retired)
     local ordinary = run(
         [[
 local function ordinary(scope: {work: function(any, integer, string): integer}): integer

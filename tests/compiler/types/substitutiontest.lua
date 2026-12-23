@@ -441,16 +441,16 @@ function M.anUninferredResultParameterIsAnError()
     local body = table.concat({"local function make<T>(): T", "   error('not reached')", "end",}, "\n") .. "\n"
     -- A binder written at the same place under another name, as an edit renaming it
     -- leaves it, is a different binder: the diagnostic below names T, not A.
-    local renamed = body:gsub("<T>%(%): T", "<A>(): A")
+    local renamed = body:replace("<T>(): T", "<A>(): A")
     local earlier = diagnostics(renamed .. "local value = make()\n")
     testAssert.eq(#earlier, 1, "one uninferred parameter")
-    assert(earlier[1].msg:find("parameter A ", 1, true), earlier[1].msg)
+    assert(earlier[1].msg:has("parameter A "), earlier[1].msg)
     local found = diagnostics(body .. "local value = make()\n")
     testAssert.eq(#found, 1, "one uninferred parameter")
     testAssert.eq(found[1].code, "NUPP2148")
-    assert(found[1].msg:find("parameter T ", 1, true), "diagnostic names the parameter: " .. found[1].msg)
-    assert(found[1].msg:find("make", 1, true), "diagnostic names the callee")
-    assert(found[1].help and found[1].help:find("make<T>(...)", 1, true), "help shows the explicit form")
+    assert(found[1].msg:has("parameter T "), "diagnostic names the parameter: " .. found[1].msg)
+    assert(found[1].msg:has("make"), "diagnostic names the callee")
+    assert(found[1].help and found[1].help:has("make<T>(...)"), "help shows the explicit form")
     clean(body .. "local value = make<string>()\nreturn value\n")
     clean(body .. "local value: string = make()\nreturn value\n")
 end
@@ -710,7 +710,7 @@ end
 ]]
     local revisions = {
         prefix .. "return cell(0)\n",
-        prefix:gsub("T is 0", "T") .. "local c = cell(0)\nc.value = 5\nlocal d: Cell<integer> = c\nreturn d\n",
+        prefix:replace("T is 0", "T") .. "local c = cell(0)\nc.value = 5\nlocal d: Cell<integer> = c\nreturn d\n",
     }
     local retained = {}
     local revisionEnv = envMod.new(HERE .. "/..")

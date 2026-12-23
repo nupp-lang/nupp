@@ -10,6 +10,9 @@ local trivia = require("nupp.compiler.syntax.triviaarena")
 local provider = require("nupp.compiler.syntax.triviaarena.table")
 local cleanup = require("nupp.compiler.vm.functioncleanup")
 local fs = require("nupp.compiler.fs")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
 local M = {}
 
 local function checked(source)
@@ -28,7 +31,7 @@ end
 local function refuses(action, text)
     local ok, message = pcall(action)
     assert(not ok, "accepted unsupported cleanup")
-    assert(tostring(message):find(text, 1, true), tostring(message))
+    assert(tostring(message):has(text), tostring(message))
 end
 
 -- `release`, `acquire` and the rest note what they do, and raise where the
@@ -209,7 +212,7 @@ end
 
 -- A real checked optional owner whose cleanup is a method.
 local function optionalMethodOwner()
-    local root = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
+    local root = fs.absolute(assert(ROOTPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)) .. "/..")
     local path = root .. "/tests/core/catalog-optional-method-cleanups.nupp"
     local file = assert(io.open(path, "rb"))
     local source = file:read("*a")

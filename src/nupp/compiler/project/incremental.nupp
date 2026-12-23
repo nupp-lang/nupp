@@ -26,6 +26,13 @@ local storeMod = require("nupp.compiler.project.store")
 local T = require("nupp.compiler.types")
 local interfacehash = require("nupp.compiler.project.interfacehash")
 
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([[\.d\.nupp$]])
+local MODULEPATTERN = regex.compile([[(?s)^([^\x00]+)\x00(.+)$]])
+local MODULEPATTERN2 = regex.compile([[^([^\x00]+)\x00([^\x00]+)\x00([^\x00]+)$]])
+local MODULEPATTERN3 = regex.compile([[^([^\x00]+)\x00([^\x00]+)\x00([^\x00]+)\x00([^\x00]+)$]])
+local MODULEPATTERN4 = regex.compile([[^([^\x00]+)]])
+
 -- A compiler session needs its host services; loading the query graph alone
 -- does not. Keep the native implementation outside an alternate runtime image.
 local function hostServices(): any
@@ -766,8 +773,8 @@ export function new(rootDir: string, opts: table?): Inc
     -- nominal declarations retain the same identity as bundled and fresh consumers.
     local function checkedModuleName(path: string): string?
         local name = envMod.moduleNameForPath(env, path)
-        if not name and path:match("%.d%.nupp$") then
-            name = envMod.moduleNameInRoots(env.roots or {}, (path:gsub("%.d%.nupp$", ".nupp")))
+        if not name and path:endswith(".d.nupp") then
+            name = envMod.moduleNameInRoots(env.roots or {}, (NAMEPATTERN:replace(path, ".nupp")))
         end
 
         return name
@@ -1164,7 +1171,8 @@ export function new(rootDir: string, opts: table?): Inc
     q:define(
         "moduleCallGuarantees",
         function(self, key)
-            local module, member = key:match("^([^%z]+)%z(.+)$")
+            local modulematch = MODULEPATTERN:find(key)
+            local module, member = modulematch?.:get(1), modulematch?.:get(2)
             local imported = module and self:get("importedModule", module) or nil
             if imported then
                 local importedExports = imported.exports
@@ -1189,7 +1197,8 @@ export function new(rootDir: string, opts: table?): Inc
     q:define(
         "moduleCallableFact",
         function(self, key)
-            local module, member, fact = key:match("^([^%z]+)%z([^%z]+)%z([^%z]+)$")
+            local modulematch2 = MODULEPATTERN2:find(key)
+            local module, member, fact = modulematch2?.:get(1), modulematch2?.:get(2), modulematch2?.:get(3)
             local entry = module and self:get("moduleCallGuarantees", module .. "\0" .. member) or nil
             return entry and entry[fact] or nil
         end,
@@ -1197,7 +1206,10 @@ export function new(rootDir: string, opts: table?): Inc
     )
 
     q:define("moduleCallGuarantee", function(self, key)
-        local module, member, identity, guarantee = key:match("^([^%z]+)%z([^%z]+)%z([^%z]+)%z([^%z]+)$")
+        local modulematch3 = MODULEPATTERN3:find(key)
+        local module, member, identity, guarantee = modulematch3?.:get(
+            1
+        ), modulematch3?.:get(2), modulematch3?.:get(3), modulematch3?.:get(4)
         local entry = module and self:get("moduleCallGuarantees", module .. "\0" .. member) or nil
         local actualIdentity = entry and entry.identity or identity or ((module or "?") .. "." .. (member or "?"))
         local present = entry and entry[guarantee] == true
@@ -1303,10 +1315,10 @@ export function new(rootDir: string, opts: table?): Inc
     -- records. So when one appears or goes away, the names its path could answer are
     -- resolved again, and an answer that comes out the same stops there.
     local function resolveAgain(path: string): nil
-        local stem = path:gsub("\\", "/"):gsub("%.d%.nupp$", ""):gsub("%.lua$", ""):gsub("/init$", "")
+        local stem = ((path:replace("\\", "/"):cutsuffix(".d.nupp")):cutsuffix(".lua")):cutsuffix("/init")
         for _, query in ipairs({"moduleInterface", "moduleExports"}) do
             for name, memo in pairs(q.memo[query] or {}) do
-                local rel = "/" .. (name as string):gsub("%.", "/")
+                local rel = "/" .. (name as string):replace(".", "/")
                 if ("/" .. stem):sub(-#rel) == rel then
                     memo.stale = true
                 end
@@ -1328,7 +1340,7 @@ export function new(rootDir: string, opts: table?): Inc
         if existed ~= (diskPaths[path] and true or false) then
             updateProjectFiles()
         end
-        if changeType ~= 2 and (path:match("%.d%.nupp$") or path:match("%.lua$")) then
+        if changeType ~= 2 and (path:endswith(".d.nupp") or path:endswith(".lua")) then
             resolveAgain(path)
         end
     end
@@ -1699,7 +1711,7 @@ export function new(rootDir: string, opts: table?): Inc
         end
 
         if name == "moduleCallGuarantees" or name == "moduleCallGuarantee" or name == "moduleCallableFact" then
-            local module = key:match("^([^%z]+)")
+            local module = MODULEPATTERN4:find(key)?.:get(1)
             add(module and modulePath(q, module) or nil)
         elseif name == "projectModulePath" then
             add(value)

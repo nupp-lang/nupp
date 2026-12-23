@@ -5,7 +5,7 @@ local adapter = documents.documentAdapter()
 
 local function refused(fn, text)
     local ok, failure = pcall(fn)
-    assert(not ok and tostring(failure):find(text, 1, true), tostring(failure))
+    assert(not ok and tostring(failure):has(text), tostring(failure))
 end
 
 local function frame(value)
@@ -39,7 +39,7 @@ local prior = rawget(_G, "__nuppBrowser")
 _G.__nuppBrowser = {}
 local ok, problem = pcall(native.decode, binding, "malformed")
 _G.__nuppBrowser = prior
-assert(not ok and tostring(problem):find("requires a native host", 1, true) and not selected, tostring(problem))
+assert(not ok and tostring(problem):has("requires a native host") and not selected, tostring(problem))
 local calls = 0
 local failed = {
     describe = function()
@@ -184,7 +184,7 @@ local invalidBinding = {
 }
 local ok, failure = pcall(native.decode, invalidBinding, bytes)
 assert(not ok and calls == 1)
-assert(tostring(failure):find("did not consume", 1, true), tostring(failure))
+assert(tostring(failure):has("did not consume"), tostring(failure))
 assert(failure.suppressed[1] == cleanupFailure)
 
 -- Typed input never materializes a semantic document, even for scalars.

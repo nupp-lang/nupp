@@ -1,6 +1,9 @@
 -- Emit x64 callers that exercise native register, stack and C call boundaries.
 local reader = require("nupp.compiler.s0.reader")
 local selector = require("nupp.compiler.s0.win64stack")
+
+local regex = require("regex")
+local UNLINKEDPATTERN = regex.compile([[^unlinked_([A-Za-z0-9]+)$]])
 local destination = assert(arg[1], "output assembly required")
 local systemV = arg[2] == "sysv"
 assert(systemV or arg[2] == "win64", "expected sysv or win64")
@@ -324,7 +327,7 @@ for _, fn in ipairs(functions) do
         fn.signatures[1].fixed = 2
     elseif arg[3] == "atomic" or arg[3] == "collector" then
         imports = {fn.importNames[1]}
-        fn.importNames[1] = "routine\0" .. assert(imports[1]:match("^unlinked_(%w+)$"))
+        fn.importNames[1] = "routine\0" .. assert(UNLINKEDPATTERN:find(imports[1])?.:get(1))
     end
     assert(output:write(selector.select(fn, fn.name, imports, systemV)))
 end

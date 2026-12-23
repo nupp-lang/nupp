@@ -80,7 +80,7 @@ function M.aHeadlessProgramLoadsNoSdl3Library()
     if maps ~= nil then
         local text = maps:read("*a")
         maps:close()
-        assert(not text:find("libSDL3", 1, true), "a headless program mapped SDL3")
+        assert(not text:has("libSDL3"), "a headless program mapped SDL3")
     end
 end
 

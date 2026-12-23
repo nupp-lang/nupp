@@ -39,7 +39,7 @@ local function write(path, text)
 end
 
 local function quote(text)
-    return "'" .. tostring(text):gsub("'", "'\\''") .. "'"
+    return "'" .. tostring(text):replace("'", "'\\''") .. "'"
 end
 
 local function shell(command)
@@ -98,19 +98,22 @@ function M.anUnknownBuiltinIsRefusedWithTheNearestName()
     assert(not built)
     local diagnostic = only(report)
     assert(diagnostic.code == "NUPP0003", json.encode(diagnostic))
-    assert(diagnostic.message:find('unknown builtin "crcfixtur"; did you mean "crcfixture"?', 1, true), diagnostic.message)
+    assert(diagnostic.message:has("unknown builtin \"crcfixtur\"; did you mean \"crcfixture\"?"), diagnostic.message)
     -- A target's list is the manifest's, and is refused as the manifest.
-    write(directory .. "/nupp.lua", [[
+    write(
+        directory .. "/nupp.lua",
+        [[
 return {
     include = {"src"},
     build = {kind = "binary", stub = "nupp", entries = {"src/main.nupp"}, without = {"crcfixtur"}},
 }
-]])
+]]
+    )
     report, built = closure.build(directory, "", fixture())
     assert(not built)
     diagnostic = only(report)
     assert(diagnostic.code == "NUPP0002", json.encode(diagnostic))
-    assert(diagnostic.message:find('without: unknown builtin "crcfixtur"; did you mean "crcfixture"?', 1, true))
+    assert(diagnostic.message:has("without: unknown builtin \"crcfixtur\"; did you mean \"crcfixture\"?"))
     shell("rm -rf " .. quote(directory))
 end
 
@@ -121,16 +124,16 @@ local function assertChain(directory, report, headline)
     assert(diagnostic.code == "NUPP0006", json.encode(diagnostic))
     assert(diagnostic.docs == "docs/learn/projects/builtins.md#stripping-a-builtin", tostring(diagnostic.docs))
     local message = diagnostic.message
-    assert(message:find(headline, 1, true), message)
-    assert(message:find('src/main.nupp:1          local checksum = require("app.checksum")', 1, true), message)
-    assert(message:find('src/app/checksum.nupp:3  local crcfixture = require("crcfixture")', 1, true), message)
-    assert(diagnostic.file:match("src/app/checksum%.nupp$"), diagnostic.file)
+    assert(message:has(headline), message)
+    assert(message:has("src/main.nupp:1          local checksum = require(\"app.checksum\")"), message)
+    assert(message:has("src/app/checksum.nupp:3  local crcfixture = require(\"crcfixture\")"), message)
+    assert(diagnostic.file:endswith("src/app/checksum.nupp"), diagnostic.file)
     assert(diagnostic.range.start.line == 3, json.encode(diagnostic.range))
     local related = diagnostic.related
     assert(#related == 2, json.encode(related))
-    assert(related[1].file:match("src/main%.nupp$") and related[1].range.start.line == 1, json.encode(related[1]))
+    assert(related[1].file:endswith("src/main.nupp") and related[1].range.start.line == 1, json.encode(related[1]))
     assert(related[1].message == "reaches app.checksum", related[1].message)
-    assert(related[2].file:match("src/app/checksum%.nupp$") and related[2].range.start.line == 3)
+    assert(related[2].file:endswith("src/app/checksum.nupp") and related[2].range.start.line == 3)
     assert(related[2].message == "reaches crcfixture", related[2].message)
     -- Nothing is written.
     assert(report.artifact == nil and read(directory .. "/build/binary") == nil, "the refused build wrote nothing")
@@ -153,7 +156,9 @@ function M.theTargetsWithoutListStripsToo()
         return
     end
     local directory = project("uses")
-    write(directory .. "/nupp.lua", [[
+    write(
+        directory .. "/nupp.lua",
+        [[
 return {
     include = {"src"},
     build = {
@@ -162,7 +167,8 @@ return {
         },
     },
 }
-]])
+]]
+    )
     local report, built = closure.build(directory, "", fixture())
     assert(not built)
     assertChain(directory, report, 'build target "server" is built without crcfixture, but it reaches crcfixture')
@@ -206,10 +212,10 @@ end
 function M.explainDescribesTheCode()
     local entry = assert(explain.lookup("NUPP0006"))
     assert(entry.family == false, "NUPP0006 has its own entry")
-    assert(entry.rule:find("--without", 1, true) and entry.rule:find("without = {", 1, true), entry.rule)
+    assert(entry.rule:has("--without") and entry.rule:has("without = {"), entry.rule)
     -- A Windows checkout may write the page with CRLF line endings.
-    local page = assert(read(ROOT .. "/docs/learn/projects/builtins.md")):gsub("\r\n", "\n")
-    assert(page:find("\n## Stripping a builtin\n", 1, true), "the docs anchor names a section")
+    local page = assert(read(ROOT .. "/docs/learn/projects/builtins.md")):replace("\r\n", "\n")
+    assert(page:has("\n## Stripping a builtin\n"), "the docs anchor names a section")
 end
 
 function M.theRepositoryManifestStripsNothing()

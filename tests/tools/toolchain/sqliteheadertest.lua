@@ -13,6 +13,18 @@ local importc = require("nupp.compiler.cinterop.importc")
 
 local ROOT = require("helpers.paths").root
 
+local regex = require("regex")
+local TEXTPATTERN = regex.compile([=[^borrows[[:space:]]+]=])
+local TEXTPATTERN4 = regex.compile([=[^const[[:space:]]+]=])
+local NONSPACEPATTERN = regex.compile([=[[^[:space:]]]=])
+local PARAMETERSPATTERN = regex.compile([=[^[[:space:]]*\.\.\.[[:space:]]*$]=])
+local PARAMETERSPATTERN2 = regex.compile([=[(?s):[[:space:]]*(.*?)[[:space:]]*$]=])
+local STARTPATTERN = regex.compile([[cdef function (sqlite3_[A-Za-z0-9_]+)\(]])
+local LIBRARYPATTERN = regex.compile([[NUPP_SQLITE_LIBRARY=([^\n\r]+)]])
+local PREFIXPATTERN = regex.compile([[(?s)^(.*)/[^/]+/[^/]+$]])
+local TEXTPATTERN2 = regex.compile([=[^exclusive[[:space:]]+]=])
+local TEXTPATTERN3 = regex.compile([=[^takes[[:space:]]+]=])
+
 local M = {}
 
 -- Parameters the codec declares otherwise than the header, by function and
@@ -53,13 +65,13 @@ end
 -- What the ABI passes for a declared type: "pointer", a scalar's name, or
 -- "nil" for no result.
 local function class(declared)
-    local text = declared:gsub("^%s+", ""):gsub("%s+$", "")
-    text = text:gsub("^borrows%s+", ""):gsub("^exclusive%s+", ""):gsub("^takes%s+", "")
-    text = text:gsub("^const%s+", ""):gsub("%?$", "")
+    local text = declared:trimstart():trimend()
+    text = TEXTPATTERN3:replace(TEXTPATTERN2:replace(TEXTPATTERN:replace(text, ""), ""), "")
+    text = TEXTPATTERN4:replace(text, ""):cutsuffix("?")
     if text == "" or text == "nil" then
         return "nil"
-    elseif text:find("*", 1, true)
-        or text:match("^function%(")
+    elseif text:has("*")
+        or text:startswith("function(")
         or text == "voidptr"
         or text == "cstring"
         or text == "string"
@@ -84,15 +96,17 @@ local function parameters(list)
             start = index + 1
         end
     end
-    if list:match("%S") then
+    if NONSPACEPATTERN:test(list) then
         found[#found + 1] = list:sub(start)
     end
     local classes = {}
     for index, parameter in ipairs(found) do
-        if parameter:match("^%s*%.%.%.%s*$") then
+        if PARAMETERSPATTERN:test(parameter) then
             classes[index] = "..."
         else
-            classes[index] = class(assert(parameter:match(":%s*(.-)%s*$"), "untyped parameter " .. parameter))
+            classes[
+                index
+            ] = class(assert(PARAMETERSPATTERN2:find(parameter)?.:get(1), "untyped parameter " .. parameter))
         end
     end
 
@@ -105,7 +119,8 @@ local function prototypes(text)
     local found = {}
     local at = 1
     while true do
-        local start, stop, name = text:find("cdef function (sqlite3_[%w_]+)%(", at)
+        local startmatch = STARTPATTERN:find(text, at)
+        local start, stop, name = startmatch?.start, startmatch?.stop, startmatch?.:get(1)
         if start == nil then
             break
         end
@@ -131,8 +146,8 @@ end
 local function header()
     local output, ok = capture("sh '" .. ROOT .. "/scripts/c-library-paths' NUPP_SQLITE_LIBRARY")
     assert(ok, "cannot provision the pinned SQLite library:\n" .. output)
-    local library = assert(output:match("NUPP_SQLITE_LIBRARY=([^\r\n]+)"), "SQLite library path missing:\n" .. output)
-    local prefix = assert(library:match("^(.*)/[^/]+/[^/]+$"), "SQLite library has no install prefix: " .. library)
+    local library = assert(LIBRARYPATTERN:find(output)?.:get(1), "SQLite library path missing:\n" .. output)
+    local prefix = assert(PREFIXPATTERN:find(library)?.:get(1), "SQLite library has no install prefix: " .. library)
 
     return prefix .. "/include/sqlite3.h"
 end

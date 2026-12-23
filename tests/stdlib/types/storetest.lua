@@ -43,7 +43,7 @@ end
 local function raises(body, needle)
     local ok, why = pcall(body)
     check(not ok, "expected a raise")
-    check(tostring(why):find(needle, 1, true) ~= nil, "unexpected message: " .. tostring(why))
+    check(tostring(why):has(needle), "unexpected message: " .. tostring(why))
 end
 
 -- Runtime -------------------------------------------------------------------

@@ -9,9 +9,17 @@
 --
 -- Plain Lua 5.1 with no dependencies, for the same reason the classifier is.
 
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([=[(?s)^(.*)[/\\]\.github[/\\]]=])
+local JOBSPATTERN = regex.compile([=[^jobs:[[:space:]]*$]=])
+local IDPATTERN = regex.compile([=[^  ([A-Za-z0-9\-_]+):[[:space:]]*$]=])
+local NAMEPATTERN = regex.compile([[(?s)^      - name: (.+)$]])
+local TOKENPATTERN = regex.compile([[[^[:space:],]+]])
+local LINEPATTERN = regex.compile([[(?s)(.*?)\n]])
+
 local validator = {}
 
-local root = (arg and type(arg[0]) == "string" and arg[0] or ""):match("^(.*)[/\\]%.github[/\\]") or "."
+local root = ROOTPATTERN:find(arg and type(arg[0]) == "string" and arg[0] or "")?.:get(1) or "."
 
 local function slurp(path)
     local handle = assert(io.open(root .. "/" .. path, "rb"), "cannot open " .. path)
@@ -182,18 +190,19 @@ end
 function validator.workflowShape(text)
     local jobs, order, steps = {}, {}, {}
     local inJobs, current = false, nil
-    for line in ((text:gsub("\r\n", "\n")) .. "\n"):gmatch("(.-)\n") do
-        if line:match("^jobs:%s*$") then
+    for linematch in LINEPATTERN:each((text:replace("\r\n", "\n")) .. "\n") do
+        local line = linematch:get(1)
+        if JOBSPATTERN:test(line) then
             inJobs = true
         elseif inJobs then
-            local id = line:match("^  ([%w%-_]+):%s*$")
+            local id = IDPATTERN:find(line)?.:get(1)
             if id then
                 current = id
                 jobs[id] = true
                 order[#order + 1] = id
                 steps[id] = {}
             elseif current then
-                local name = line:match("^      %- name: (.+)$")
+                local name = NAMEPATTERN:find(line)?.:get(1)
                 if name then
                     steps[current][name] = true
                 end
@@ -230,14 +239,16 @@ function validator.boundaryProblems(boundaries, classifier, jobs)
         local selected = classifier.classify({boundary.path or ""}).jobs
         for _, job in ipairs(required) do
             if not selected[job] then
-                problems[#problems + 1] = (
+                problems[
+                    #problems + 1
+                ] = (
                     "boundary %q requires %q, which the classifier does not select for %s"
                 ):format(name, job, tostring(boundary.path))
             end
             if not jobs[job] then
-                problems[#problems + 1] = (
-                    "boundary %q requires %q, which no job in ci-coverage.json provides"
-                ):format(name, job)
+                problems[
+                    #problems + 1
+                ] = ("boundary %q requires %q, which no job in ci-coverage.json provides"):format(name, job)
             end
         end
     end
@@ -299,7 +310,8 @@ function validator.problems()
     local claimed = {}
     for id, job in pairs(map.jobs) do
         require_(type(job.selectedBy) == "string", ("job %q does not say what selects it"):format(id))
-        for token in tostring(job.selectedBy or ""):gmatch("[^,%s]+") do
+        for tokenmatch in TOKENPATTERN:each(tostring(job.selectedBy or "")) do
+            local token = tokenmatch.text
             if token ~= "always" then
                 require_(
                     selectable[token],
@@ -388,7 +400,7 @@ function validator.problems()
     return problems, #jobOrder
 end
 
-local invokedDirectly = arg ~= nil and type(arg[0]) == "string" and arg[0]:match("validate%-ci%-coverage%.lua$") ~= nil
+local invokedDirectly = arg ~= nil and type(arg[0]) == "string" and arg[0]:endswith("validate-ci-coverage.lua")
 if invokedDirectly then
     local problems, jobs = validator.problems()
     if #problems > 0 then

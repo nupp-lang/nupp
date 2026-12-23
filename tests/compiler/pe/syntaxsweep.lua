@@ -6,6 +6,11 @@
 -- value, `$T` its type. A place holds the operand at `$E` and tells `say` what
 -- became of it. What a program needs declared is found by the names it uses,
 -- so each declaration is used by the code in question alone.
+local regex = require("regex")
+local WORDPATTERN = regex.compile([[[A-Za-z_][A-Za-z0-9_]*]])
+local DECLAREDPATTERN = regex.compile([=[\$[A-Z]]=])
+local COUNTPATTERN = regex.compile([=[[0-9]]=])
+
 local M = {}
 
 -- The classes of value: a plain expression of one and its type.
@@ -736,12 +741,13 @@ local function declared(text, class)
     local needed, names = {}, {}
 
     local function need(source)
-        for word in source:gmatch("[%a_][%w_]*") do
+        for wordmatch in WORDPATTERN:each(source) do
+            local word = wordmatch.text
             names[word] = true
         end
     end
 
-    need((text:gsub("%$[A-Z]", " ")))
+    need((DECLAREDPATTERN:replace(text, " ")))
     for at = #DECLARATIONS, 1, -1 do
         local name, source = DECLARATIONS[at][1], DECLARATIONS[at][2]
         if names[name] then
@@ -753,7 +759,7 @@ local function declared(text, class)
         end
     end
     local before = #needed > 0 and table.concat(needed, "\n") .. "\n" or ""
-    if text:find("$D", 1, true) then
+    if text:has("$D") then
         return (text:gsub("%$D", function()
             return before
         end))
@@ -794,7 +800,7 @@ function M.groups()
                         ] = {
                             name = operand[1],
                             code = fill(place[2], values),
-                            varargs = operand.varargs and not place[1]:find("^returned"),
+                            varargs = operand.varargs and not place[1]:startswith("returned"),
                             differs = operand.differs,
                             leaves = operand.leaves,
                             exits = operand.exits,
@@ -843,8 +849,8 @@ function M.program(entries, surrounding, class)
         end)),
         class
     ) .. "\n"
-    local at = text:find(lines[1], 1, true)
-    local _, before = text:sub(1, at - 1):gsub("\n", "")
+    local at = text:index(lines[1])
+    local before = text:sub(1, at - 1):count("\n")
 
     return text, before + 1
 end
@@ -859,7 +865,7 @@ function M.generics()
     local calls = {"Returns", "Raises", "Several", "Yields", "YieldsRaises"}
 
     local function add(b, f, owner, stop, depth, under, tail)
-        local yields = f:find("^Yields") ~= nil
+        local yields = f:startswith("Yields")
         local given = owner == "none" and "4" or owner == "fresh" and "open(4)" or "p"
         local call = befores[
             b
@@ -887,11 +893,11 @@ function M.generics()
         local results, failure = f == "Several" and tail and "5,6" or "5", nil
         if stopped then
             failure = "stopped"
-        elseif f:find("Raises$") then
+        elseif f:endswith("Raises") then
             failure = "raised"
         end
         local suspended = yields and not stopped
-        local count = select(2, results:gsub("%d", "")) + 1
+        local count = select(2, COUNTPATTERN:replace(results, "")) + 1
         local answer = failure and "2,false," .. failure or count .. ",true," .. results
 
         local function ending()

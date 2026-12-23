@@ -1,6 +1,9 @@
 @!internal
 module nupp.compiler.aot.reducers
 
+local regex = require("regex")
+local SIMDREDUCERPATTERN = regex.compile([[^simd_reducer_([A-Za-z]+)_([A-Za-z]+)_([A-Za-z0-9]+)$]])
+
 --- The closed exact and extremum reducer contracts. The older floating order
 --- contracts keep their existing IR identities; these append the input element
 --- so neither lowering nor verification can lose an integer's width.
@@ -295,7 +298,8 @@ export function typeName(order: string, operation: string, element: string): str
 end
 
 export function parse(name: string): (string?, string?, string?)
-    return name:match("^simd_reducer_(%a+)_(%a+)_(%w+)$")
+    local found = SIMDREDUCERPATTERN:find(name)
+    return found?.:get(1), found?.:get(2), found?.:get(3)
 end
 
 export function valid(order: string, operation: string, element: string): boolean

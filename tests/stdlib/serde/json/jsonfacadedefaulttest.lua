@@ -47,7 +47,7 @@ function M.valueBuildingWithoutByteViewsDoesNotLoadStorage()
         print("done")
     ]]
     )
-    assert(output:find("done", 1, true), output)
+    assert(output:has("done"), output)
 end
 
 function M.scalarFusedDecodingAndSpeciesWitnessesDoNotLoadStorage()
@@ -65,7 +65,7 @@ function M.scalarFusedDecodingAndSpeciesWitnessesDoNotLoadStorage()
         print("done")
     ]]
     )
-    assert(output:find("done", 1, true), output)
+    assert(output:has("done"), output)
 end
 
 function M.theJsonProviderModuleIsLunajson()
@@ -115,7 +115,7 @@ end
 function M.theVendoredDecoderResetsSurrogateStateAfterFailure()
     local decode = assert(loadfile(HERE .. "/../src/nupp/runtime/vendor/lunajson/decoder.lua"))()()
     local ok, problem = pcall(decode, [["\ud800x"]])
-    assert(not ok and tostring(problem):find("surrogate", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("surrogate"), tostring(problem))
     assert(decode([["\n"]]) == "\n", "a failed surrogate decode poisoned the next document")
 end
 

@@ -11,7 +11,7 @@ local M = {}
 local function rejects(body, message)
     local ok, problem = pcall(body)
     assert(not ok, "expected rejection containing " .. message)
-    assert(tostring(problem):find(message, 1, true), tostring(problem))
+    assert(tostring(problem):has(message), tostring(problem))
 end
 
 local function set(name)

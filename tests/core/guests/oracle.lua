@@ -10,6 +10,10 @@
 local producer = require("nupp.core.guestprogramproducer")
 local sharedcache = require("nupp.core.sharedcache")
 local generate = require("generate")
+
+local regex = require("regex")
+local EXITPATTERN = regex.compile([=[__exit__:([0-9]+)[[:space:]]*$]=])
+local EXITPATTERN2 = regex.compile([=[__exit__:[0-9]+[[:space:]]*$]=])
 local ROOT = assert(os.getenv("NUPP_COMPILER_ROOT"), "set NUPP_COMPILER_ROOT to the checkout root")
 local LUA = assert(os.getenv("NUPP_LUA_REFERENCE"), "set NUPP_LUA_REFERENCE to a Lua 5.5 interpreter")
 local OUT = ROOT .. "/build/core-guests/generated"
@@ -18,14 +22,14 @@ local BRIDGE = os.getenv("NUPP_CORE_BRIDGE") or ROOT .. "/build/c-core-bridge/nu
 local SCRATCH = 1048576
 
 local function quote(value)
-    return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+    return "'" .. tostring(value):replace("'", "'\\''") .. "'"
 end
 
 local function shell(command)
     local pipe = assert(io.popen(command .. " 2>&1; echo __exit__:$?"))
     local output = pipe:read("*a")
     pipe:close()
-    return tonumber(output:match("__exit__:(%d+)%s*$")), (output:gsub("__exit__:%d+%s*$", ""))
+    return tonumber(EXITPATTERN:find(output)?.:get(1)), (EXITPATTERN2:replace(output, ""))
 end
 
 local function write(path, bytes)
@@ -132,7 +136,7 @@ for index = 0, count - 1 do
         )
         local got = read(output)
         if status ~= 0 then
-            verdict = "core refused: " .. text:gsub("%s+$", "")
+            verdict = "core refused: " .. text:trimend()
         elseif got ~= u64(expected) then
             verdict = "checksum differs"
         end

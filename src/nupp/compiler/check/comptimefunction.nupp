@@ -14,6 +14,11 @@ local apiidentity = require("nupp.compiler.apiidentity")
 local T = require("nupp.compiler.types")
 local state = require("nupp.compiler.check.state")
 
+local regex = require("regex")
+local MEMBERNAMEPATTERN = regex.compile([[(?s)^"(.*)"$]])
+local MEMBERNAMEPATTERN2 = regex.compile([[(?s)^'(.*)'$]])
+local FIRSTPATTERN = regex.compile([[^[^.]+]])
+
 --- Checks a declaration around the ordinary function-statement handler.
 ---
 --- @param c the run's state
@@ -145,9 +150,12 @@ local function check(c: state.Checker, helper: any, checkOrdinary: function(any)
                         and arguments[2].token
                         and arguments[2].token.text
                         or nil
-                    local memberName = memberText and (memberText:match('^"(.*)"$') or memberText:match("^'(.*)'$"))
+                    local memberName = memberText
+                        and (
+                            MEMBERNAMEPATTERN:find(memberText)?.:get(1) or MEMBERNAMEPATTERN2:find(memberText)?.:get(1)
+                        )
                         or nil
-                    local first = modulePath and modulePath:match("^[^.]+") or nil
+                    local first = modulePath and FIRSTPATTERN:find(modulePath)?.text or nil
                     local holder = first and c.lookupEntry(first) or nil
                     local moduleName = holder and holder.requiredModule
                         or (first ~= nil and first == c.moduleLocal and ownModule or nil)

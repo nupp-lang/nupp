@@ -54,11 +54,11 @@ do
     local ok, message = pcall(function(): any
         return nupp_guest_ffi_absent()
     end)
-    check(not ok and string.find(tostring(message), "symbol", 1, true) ~= nil)
+    check(not ok and tostring(message):has("symbol"))
     ok, message = pcall(function(): any
         return absent_library_call()
     end)
-    check(not ok and string.find(tostring(message), "library", 1, true) ~= nil)
+    check(not ok and tostring(message):has("library"))
     -- One result where a list takes several, and all of them.
     local first, second = labs(-3)
     local all = {labs(-1)}

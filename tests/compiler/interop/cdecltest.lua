@@ -125,7 +125,7 @@ function M.aRejectedDeclarationIsSetAsideNotFatal()
     testAssert.eq(parsed.declared, 3)
     testAssert.eq(#parsed.functions, 1)
     testAssert.eq(parsed.functions[1].name, "nuppCdeclSurvives")
-    assert(parsed.rejected[1].reason:find("size", 1, true), "the reason travels with it: " .. parsed.rejected[1].reason)
+    assert(parsed.rejected[1].reason:has("size"), "the reason travels with it: " .. parsed.rejected[1].reason)
 end
 
 function M.oneBlobIsStillTakenOrLeftWhole()

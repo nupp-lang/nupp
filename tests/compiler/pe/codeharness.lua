@@ -24,6 +24,17 @@ local arm = require("nupp.compiler.s0.arm64")
 local coreform = require("nupp.compiler.pe.coreform")
 local handlers = require("nupp.compiler.pe.handlers")
 local graphstage = require("nupp.compiler.pe.graphstage")
+
+local regex = require("regex")
+local EXITPATTERN = regex.compile([=[__exit__:([0-9]+)[[:space:]]*$]=])
+local EXITPATTERN2 = regex.compile([=[__exit__:[0-9]+[[:space:]]*$]=])
+local MODULEPATTERN = regex.compile([[([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)$]])
+local LINEPATTERN = regex.compile([[[^\n\r]+]])
+local NPATTERN = regex.compile([[0x[A-Fa-f0-9]+]])
+local ARMPATTERN = regex.compile([[arm64]])
+local AARCHPATTERN = regex.compile([[aarch64]])
+local PINPATTERN = regex.compile([[\nBACKEND_CLANG_VERSION=([0-9.]+)\n]])
+local FOUNDPATTERN = regex.compile([=[(?s)^[[:space:]]*(.*?)[[:space:]]*$]=])
 local H = {}
 
 local DERIVED = {"Move", "Nil", "Not", "JmpIf", "JmpIfNot", "GetCell"}
@@ -81,7 +92,7 @@ local function write(path, text)
 end
 
 local function modulePath(name)
-    return SOURCE .. name:gsub("%.", "/") .. ".nupp"
+    return SOURCE .. name:replace(".", "/") .. ".nupp"
 end
 
 local function opcode(name)
@@ -261,16 +272,16 @@ local LIMITED = "perl -e '$p = fork; if (!$p) { setpgrp(0, 0); exec \"/bin/sh\",
     .. "alarm $ARGV[0]; waitpid $p, 0; exit($? >> 8)' "
 
 local function shellRun(command)
-    command = LIMITED .. LIMIT_SECONDS .. " '" .. command:gsub("'", "'\\''") .. "'"
+    command = LIMITED .. LIMIT_SECONDS .. " '" .. command:replace("'", "'\\''") .. "'"
     local pipe = assert(io.popen(command .. " 2>&1; echo __exit__:$?"))
     local output = pipe:read("a")
     pipe:close()
 
-    return tonumber(output:match("__exit__:(%d+)%s*$")), (output:gsub("__exit__:%d+%s*$", ""))
+    return tonumber(EXITPATTERN:find(output)?.:get(1)), (EXITPATTERN2:replace(output, ""))
 end
 
 local function quote(value)
-    return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+    return "'" .. tostring(value):replace("'", "'\\''") .. "'"
 end
 
 -- Scratch layout of a bridge run.
@@ -1124,7 +1135,8 @@ local function runInterpreted(s, programs, dir, perInstruction, compiler)
     end):gsub("STUBS", function()
         local stubs = {}
         for name in pairs(EXTRA.callees) do
-            local module, fn = name:match("([%w_]+)%.([%w_]+)$")
+            local modulematch = MODULEPATTERN:find(name)
+            local module, fn = modulematch?.:get(1), modulematch?.:get(2)
             stubs[#stubs + 1] = ("uint64_t %s_%s (void) { return 0; }"):format(module, fn)
         end
         table.sort(stubs)
@@ -1135,8 +1147,8 @@ local function runInterpreted(s, programs, dir, perInstruction, compiler)
     end)
     write(dir .. "/main.c", main)
     local host = targetlayout.hostKey() or ""
-    local executable = dir .. (host:find("-windows-", 1, true) and "/oracle.exe" or "/oracle")
-    local mathLibrary = host:find("-linux-", 1, true) and " -lm" or ""
+    local executable = dir .. (host:has("-windows-") and "/oracle.exe" or "/oracle")
+    local mathLibrary = host:has("-linux-") and " -lm" or ""
     local status, text = shellRun(
         (
             "%s -std=c11 -O2 -w -I%s %s %s%s -o %s"
@@ -1153,12 +1165,14 @@ local function runInterpreted(s, programs, dir, perInstruction, compiler)
     local status2, output = shellRun(quote(executable))
     test(status2 == 0, output)
     local results, rows = {}, {}
-    for line in output:gmatch("[^\r\n]+") do
+    for linematch in LINEPATTERN:each(output) do
+        local line = linematch.text
         if line == "end" then
             results[#results + 1], rows = rows, {}
         else
             local row = {}
-            for n in line:gmatch("0x%x+") do
+            for nmatch in NPATTERN:each(line) do
+                local n = nmatch.text
                 row[#row + 1] = math.tointeger(tonumber(n))
             end
             rows[#rows + 1] = row
@@ -1170,17 +1184,17 @@ end
 
 local function arm64()
     local _, machine = shellRun("uname -m")
-    return machine:match("arm64") or machine:match("aarch64")
+    return ARMPATTERN:find(machine)?.text or AARCHPATTERN:find(machine)?.text
 end
 
 function H.comparisonClang(run)
     run = run or shellRun
-    local pin = assert(source(paths.root .. "/scripts/toolchain.pins"):match("\nBACKEND_CLANG_VERSION=([%d.]+)\n"))
+    local pin = assert(PINPATTERN:find((source(paths.root .. "/scripts/toolchain.pins")))?.:get(1))
     local found, path = run("command -v clang")
     test(found == 0, "the backend comparison requires Clang " .. pin .. " on PATH")
-    path = path:match("^%s*(.-)%s*$")
+    path = FOUNDPATTERN:find(path)?.:get(1)
     local status, output = run(quote(path) .. " --version")
-    local banner = output:match("[^\r\n]+") or ""
+    local banner = LINEPATTERN:find(output)?.text or ""
     local version = banner:match("%f[%a]clang version (%S+)")
     test(status == 0 and version == pin, "the backend comparison requires Clang " .. pin .. ", found " .. banner)
 

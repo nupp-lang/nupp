@@ -15,8 +15,20 @@
 -- Inputs, all from the environment: BENCH_BRIDGE (nupp-core), BENCH_STAGE (a directory
 -- holding program.bundle, kit.bin and lib/, made by stage.lua), BENCH_LUAJIT, BENCH_CC,
 -- and optionally BENCH_RUNS (default 5), BENCH_REPS (default 5).
+local regex = require("regex")
+local HEREPATTERN = regex.compile([[(?s)^(.*)/[^/]*$]])
+local STATUSPATTERN = regex.compile([=[status=([0-9]+)[[:space:]]*$]=])
+local STATUSPATTERN2 = regex.compile([=[status=[0-9]+[[:space:]]*$]=])
+local FIRSTPATTERN = regex.compile([[[^\n\r]+]])
+local NAMEPATTERN = regex.compile([=[^result ([^[:space:]]+) ([0-9]+) ([0-9]+) ([0-9.]+) ([0-9]+)]=])
+local LINEPATTERN = regex.compile([[[^\n]+]])
+local NAMEPATTERN2 = regex.compile(
+    [=[^result ([^[:space:]]+) ([0-9]+) ([0-9]+) ([0-9.]+) ([^[:space:]]+) ([0-9]+) ([0-9]+) ([0-9.]+)]=]
+)
+local WHYPATTERN = regex.compile([[(?s)^tierup refused: (.*)]])
+
 local unpack = unpack or table.unpack
-local here = arg[0]:match("^(.*)/[^/]*$") or "."
+local here = HEREPATTERN:find(arg[0])?.:get(1) or "."
 local out = assert(arg[1], "usage: run.lua OUTPUT_DIR")
 local runs = tonumber(os.getenv("BENCH_RUNS")) or 5
 local reps = os.getenv("BENCH_REPS") or "5"
@@ -26,29 +38,29 @@ local function env(name)
 end
 
 local function quote(value)
-    return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+    return "'" .. tostring(value):replace("'", "'\\''") .. "'"
 end
 
 local function capture(command)
     local pipe = assert(io.popen(command .. " 2>&1; echo status=$?"))
     local text = pipe:read("*a")
     pipe:close()
-    local status = tonumber(text:match("status=(%d+)%s*$"))
+    local status = tonumber(STATUSPATTERN:find(text)?.:get(1))
 
-    return status, (text:gsub("status=%d+%s*$", ""))
+    return status, (STATUSPATTERN2:replace(text, ""))
 end
 
 local function first(command)
     local status, text = capture(command)
 
-    return status == 0 and text:match("[^\r\n]+") or "unknown"
+    return status == 0 and FIRSTPATTERN:find(text)?.text or "unknown"
 end
 
 os.execute("mkdir -p " .. quote(out))
 -- The Nupp columns need an arm64 host and a staged bundle (stage.lua builds an
 -- aarch64 one); elsewhere only luajit and c run and the table says so.
 local machineName = first("uname -m")
-local arm64 = machineName:match("arm64") ~= nil or machineName:match("aarch64") ~= nil
+local arm64 = machineName:has("arm64") or machineName:has("aarch64")
 local stage = arm64 and env("BENCH_STAGE") or nil
 -- The same bundle on the bridge scripts/core-c builds, whose runtime is the C
 -- that cemit emits and the C compiler builds. Optional.
@@ -69,7 +81,10 @@ local cCompile = wall() - began
 local results, order = {}, {}
 
 local function note(column, line)
-    local name, n, ops, ns, check = line:match("^result (%S+) (%d+) (%d+) ([%d.]+) (%d+)")
+    local namematch = NAMEPATTERN:find(line)
+    local name, n, ops, ns, check = namematch?.:get(
+        1
+    ), namematch?.:get(2), namematch?.:get(3), namematch?.:get(4), namematch?.:get(5)
     if not name then
         return
     end
@@ -85,10 +100,16 @@ local function note(column, line)
 end
 
 local function noteNupp(text, jit, column)
-    for line in text:gmatch("[^\n]+") do
-        local name, n, ops, cold, hot, answer, final, compile = line:match(
-            "^result (%S+) (%d+) (%d+) ([%d.]+) (%S+) (%d+) (%d+) ([%d.]+)"
-        )
+    for linematch in LINEPATTERN:each(text) do
+        local line = linematch.text
+        local namematch2 = NAMEPATTERN2:find(line)
+        local name, n, ops, cold, hot, answer, final, compile = namematch2?.:get(
+            1
+        ), namematch2?.:get(
+            2
+        ), namematch2?.:get(
+            3
+        ), namematch2?.:get(4), namematch2?.:get(5), namematch2?.:get(6), namematch2?.:get(7), namematch2?.:get(8)
         if name then
             -- Only the process with no JIT times the interpreter: the other
             -- one interprets with tier-up counting on.
@@ -108,7 +129,7 @@ local function noteNupp(text, jit, column)
                 end
             end
         end
-        local why = line:match("^tierup refused: (.*)")
+        local why = WHYPATTERN:find(line)?.:get(1)
         if why and jit then
             results.refusals = results.refusals or {}
             results.refusals[why] = true
@@ -140,12 +161,14 @@ for run = 1, runs do
     loads[#loads + 1] = tonumber(first("cut -d' ' -f1 /proc/loadavg"))
     local s, t = capture(("env BENCH_REPS=%s %s"):format(reps, quote(binary)))
     assert(s == 0, t)
-    for line in t:gmatch("[^\n]+") do
+    for linematch2 in LINEPATTERN:each(t) do
+        local line = linematch2.text
         note("c", line)
     end
     s, t = capture(("env BENCH_REPS=%s %s %s/workloads.lua"):format(reps, quote(luajit), quote(here)))
     assert(s == 0, t)
-    for line in t:gmatch("[^\n]+") do
+    for linematch3 in LINEPATTERN:each(t) do
+        local line = linematch3.text
         note("luajit", line)
     end
     if stage then

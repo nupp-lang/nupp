@@ -62,11 +62,7 @@ check(exists("build/app"))
 local bundle = assert(io.open("build/app.bundle", "rb"))
 local lowered = bundle:read("a")
 bundle:close()
-check(
-    lowered:sub(1, 8) == "NUPPCORE"
-    and lowered:find("@main.nupp", 1, true) ~= nil
-    and lowered:find("/main.nupp", 1, true) == nil
-)
+check(lowered:sub(1, 8) == "NUPPCORE" and lowered:has("@main.nupp") and not lowered:has("/main.nupp"))
 -- Through its value, so the handle is a plain value as Lua's files are.
 local popen: any = io.popen
 local ran = popen("./build/app")

@@ -1,25 +1,24 @@
 @!internal
 module nupp.tests.providers.uuid
 
+local regex = require("regex")
+local TESTPATTERN = regex.compile(
+    [[^[a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9]-[a-f0-9][a-f0-9][a-f0-9][a-f0-9]-4[a-f0-9][a-f0-9][a-f0-9]-[ab89][a-f0-9][a-f0-9][a-f0-9]-[a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9]$]]
+)
+local TESTPATTERN2 = regex.compile(
+    [[^[a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9]-[a-f0-9][a-f0-9][a-f0-9][a-f0-9]-7[a-f0-9][a-f0-9][a-f0-9]-[ab89][a-f0-9][a-f0-9][a-f0-9]-[a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9][a-f0-9]$]]
+)
+
 local suite = {}
 function suite.test(provider: any): (boolean, string?)
     local ok, problem = pcall(function()
         local generated = provider.uuid4()
         assert(
-            type(generated) == "string"
-            and generated:match(
-                "^[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]%-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]%-4[0-9a-f][0-9a-f][0-9a-f]%-[89ab][0-9a-f][0-9a-f][0-9a-f]%-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]$"
-            ) ~= nil,
+            type(generated) == "string" and TESTPATTERN:test(generated),
             "uuid4 must return a canonical version-4 UUID"
         )
         local ordered = provider.uuid7()
-        assert(
-            type(ordered) == "string"
-            and ordered:match(
-                "^[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]%-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]%-7[0-9a-f][0-9a-f][0-9a-f]%-[89ab][0-9a-f][0-9a-f][0-9a-f]%-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]$"
-            ) ~= nil,
-            "uuid7 must return a canonical version-7 UUID"
-        )
+        assert(type(ordered) == "string" and TESTPATTERN2:test(ordered), "uuid7 must return a canonical version-7 UUID")
     end)
     if not ok then
         return false, tostring(problem)

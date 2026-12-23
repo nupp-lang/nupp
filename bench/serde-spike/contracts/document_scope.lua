@@ -9,10 +9,10 @@ local ok, problem = pcall(input.readmap, input, {}, {
         key:readstring()
     end,
 })
-assert(not ok and tostring(problem):find("consume both", 1, true), tostring(problem))
+assert(not ok and tostring(problem):has("consume both"), tostring(problem))
 for _, view in ipairs({retainedKey, retainedValue}) do
     local live, expired = pcall(view.kind, view)
-    assert(not live and tostring(expired):find("expired", 1, true), tostring(expired))
+    assert(not live and tostring(expired):has("expired"), tostring(expired))
 end
 input:close()
 
@@ -26,6 +26,6 @@ local ok = pcall(root.readlist, root, {}, {
 })
 assert(not ok)
 local live, expired = pcall(child.readstring, child)
-assert(not live and tostring(expired):find("expired", 1, true), tostring(expired))
+assert(not live and tostring(expired):has("expired"), tostring(expired))
 root:close()
 print("in-memory document readers expire on partial consumption and callback failure")

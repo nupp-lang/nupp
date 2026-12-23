@@ -100,7 +100,7 @@ local function propertyset(p: Parser, start: integer, negated: boolean): Ranges
         fail(p, "incomplete property escape", start, p.at - 1)
     end
     if byte == 123 then
-        local close = string.find(p.source, "}", p.at, true)
+        local close = p.source:index("}", p.at)
         if close == nil then
             fail(p, "unclosed property escape", start, #p.source)
         end
@@ -119,15 +119,15 @@ local function propertyset(p: Parser, start: integer, negated: boolean): Ranges
         name = string.sub(name, 2)
     end
     local found: Ranges? = nil
-    local equals = string.find(name, "=", 1, true)
-    local notequals = string.find(name, "!=", 1, true)
+    local equals = name:index("=")
+    local notequals = name:index("!=")
     if notequals ~= nil then
         negated = not negated
         found = unicode.valued(string.sub(name, 1, notequals - 1), string.sub(name, notequals + 2))
     elseif equals ~= nil then
         found = unicode.valued(string.sub(name, 1, equals - 1), string.sub(name, equals + 1))
-    elseif string.find(name, ":", 1, true) ~= nil then
-        local colon = string.find(name, ":", 1, true) as integer
+    elseif name:has(":") then
+        local colon = name:index(":") as integer
         found = unicode.valued(string.sub(name, 1, colon - 1), string.sub(name, colon + 1))
     else
         found = unicode.named(name)
@@ -194,7 +194,7 @@ export function escape(p: Parser, inclass: boolean): (integer, integer, Ranges?)
     end
     if byte == 98 then
         if peek(p) == 123 then
-            local close = string.find(p.source, "}", p.at, true)
+            local close = p.source:index("}", p.at)
             if close == nil then
                 fail(p, "unclosed word boundary", start, #p.source)
             end
@@ -269,7 +269,7 @@ local function posix(p: Parser): Ranges?
     if peekat(p, 1) ~= 58 then
         return nil
     end
-    local close = string.find(p.source, ":]", p.at + 2, true)
+    local close = p.source:index(":]", p.at + 2)
     if close == nil then
         return nil
     end

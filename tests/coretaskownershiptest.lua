@@ -118,8 +118,7 @@ print(body())
     )
     test.eq(okay, false)
     assert(
-        tostring(problem)
-            :find("owned callable: checked factory is missing: nupp.runtime.provider.corecallable.create", 1, true),
+        tostring(problem):has("owned callable: checked factory is missing: nupp.runtime.provider.corecallable.create"),
         tostring(problem)
     )
 end

@@ -3,15 +3,21 @@
 -- cases assert is what the file on disk says after a run, and running them here
 -- would mean rewriting the timings the rest of this run is packed from.
 local test = require("assert")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([[(?s)^@(.+)/tests/]])
+local STATUSPATTERN = regex.compile([[@@([0-9]+)@@]])
+local SHELLPATTERN = regex.compile([[@@[0-9]+@@\n?]])
+local NAMEPATTERN = regex.compile([["([A-Za-z]+test)"]])
 local M = {}
 
-local ROOT = debug.getinfo(1, "S").source:match("^@(.+)/tests/")
+local ROOT = ROOTPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)
 if not ROOT then
     local pwd = assert(io.popen("pwd"))
     ROOT = pwd:read("*l")
     pwd:close()
 end
-ROOT = ROOT:gsub("\\", "/")
+ROOT = ROOT:replace("\\", "/")
 -- Started as processes: the subject is the runner and its workers.
 local NUPP = require("helpers.nuppcommand").unless(os.getenv("NUPP_TEST_BIN"))
 
@@ -36,9 +42,9 @@ local function shell(command)
     local pipe = assert(io.popen(command .. " 2>&1; printf '@@%d@@\n' $?"))
     local output = pipe:read("*a") or ""
     pipe:close()
-    local status = tonumber(output:match("@@(%d+)@@"))
+    local status = tonumber(STATUSPATTERN:find(output)?.:get(1))
 
-    return (output:gsub("@@%d+@@\n?", "")), status
+    return (SHELLPATTERN:replace(output, "")), status
 end
 
 --- A project with three suites of its own, and a group over two of them.
@@ -73,7 +79,8 @@ end
 local function suitesIn(dir)
     local recorded = read(dir .. "/build/.nupp-test-times.json") or ""
     local names = {}
-    for name in recorded:gmatch('"(%a+test)"') do
+    for namematch in NAMEPATTERN:each(recorded) do
+        local name = namematch:get(1)
         names[name] = true
     end
 
@@ -122,7 +129,7 @@ function M.aRecordThatIsNotADurationIsIgnored()
     )
     test.eq(status, 0, "a damaged record should not stop the run: " .. output)
     local _, recorded = suitesIn(dir)
-    test(not recorded:find("slow", 1, true), "the damaged record should be replaced: " .. recorded)
+    test(not recorded:has("slow"), "the damaged record should be replaced: " .. recorded)
     discard(dir)
 end
 

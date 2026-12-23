@@ -3,6 +3,9 @@ module nupp.gpu.internal
 
 local api = require("nupp.gpu.api")
 local storage = require("nupp.runtime.storage")
+
+local regex = require("regex")
+local WIDTHPATTERN = regex.compile([[^float32x([2-4])$]])
 export type Kernel = api.Kernel
 export type Binding = api.Binding
 export type ArtifactSet = api.ArtifactSet
@@ -43,7 +46,7 @@ local function pack(uniforms: {any}, count: integer, arguments: any): {uint32}
         elseif slot.kind == "int32" or slot.kind == "uint32" then
             words[word] = math.u32.wrap(value as integer)
         else
-            local width = assert(math.tointeger(tonumber(slot.kind:match("^float32x([234])$"))), "GPU uniform kind")
+            local width = assert(math.tointeger(tonumber(WIDTHPATTERN:find(slot.kind)?.:get(1))), "GPU uniform kind")
             for lane = 1, width do
                 words[word + lane - 1] = floatWord(value[lane])
             end

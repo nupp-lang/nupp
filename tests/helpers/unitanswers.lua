@@ -11,6 +11,12 @@ local bytes = require("bytes")
 local compression = require("nupp.compression")
 local io2 = require("io")
 local hash = require("nupp.compiler.hash")
+
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([=[^unit ([^[:space:]]+) ([^[:space:]]+)$]=])
+local KINDPATTERN = regex.compile([[(?s)^([a-z]+) (.+)$]])
+local KEYPATTERN = regex.compile([[[^,]+]])
+local LINEPATTERN = regex.compile([[(?s)(.*?)\n]])
 local M = {}
 
 local FORMAT = "unit answers 1"
@@ -81,13 +87,15 @@ function M.read(path)
     assert(lines() == FORMAT, path .. " is not a record of unit answers")
     local units, unit = {}, nil
     for line in lines do
-        local name, by = line:match("^unit (%S+) (%S+)$")
+        local namematch = NAMEPATTERN:find(line)
+        local name, by = namematch?.:get(1), namematch?.:get(2)
         if name then
             assert(units[name] == nil, path .. " records " .. name .. " twice")
             unit = {by = by, runs = {}, long = {}}
             units[name] = unit
         else
-            local kind, keys = line:match("^(%l+) (.+)$")
+            local kindmatch = KINDPATTERN:find(line)
+            local kind, keys = kindmatch?.:get(1), kindmatch?.:get(2)
             assert(kind == "runs" or kind == "long", path .. " has an unknown line: " .. line)
             local answer = assert(lines(), path .. " is cut short")
             if answer ~= M.UNENDED then
@@ -97,7 +105,8 @@ function M.read(path)
                 end
                 answer = table.concat(parts, "\n")
             end
-            for key in keys:gmatch("[^,]+") do
+            for keymatch in KEYPATTERN:each(keys) do
+                local key = keymatch.text
                 assert(unit.runs[key] == nil, path .. " records a run twice: " .. key)
                 unit.runs[key] = answer
                 unit.long[key] = kind == "long" or nil
@@ -152,10 +161,12 @@ function M.describe(answer, other)
         return "reaches no end"
     end
     local mine, theirs = {}, {}
-    for part in (answer .. "\n"):gmatch("(.-)\n") do
+    for partmatch in LINEPATTERN:each(answer .. "\n") do
+        local part = partmatch:get(1)
         mine[#mine + 1] = part
     end
-    for part in (other .. "\n"):gmatch("(.-)\n") do
+    for partmatch2 in LINEPATTERN:each(other .. "\n") do
+        local part = partmatch2:get(1)
         theirs[#theirs + 1] = part
     end
     local out = table.concat(mine, "; ", 1, 3)

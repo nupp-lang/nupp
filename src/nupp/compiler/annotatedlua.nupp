@@ -12,6 +12,39 @@ local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([=[(?s)^([A-Za-z_][A-Za-z0-9\-_]*)[[:space:]]*(.*)$]=])
+local BODYPATTERN = regex.compile([=[(?s)^---[[:space:]]*@(.+)$]=])
+local BODYPATTERN2 = regex.compile([=[(?s)^--[[:space:]]+@(.+)$]=])
+local MEMBERPATTERN = regex.compile([=[(?s)^---[[:space:]]*\|[[:space:]]*(.+)$]=])
+local OPENERPATTERN = regex.compile([[^(--\[=*\[)]])
+local CONTENTSPATTERN = regex.compile([[\]=*\]$]])
+local LINEPATTERN = regex.compile([[(?s)(.*?)\n]])
+local PREFIXPATTERN = regex.compile([=[(?s)^([[:space:]]*\*?[[:space:]]*)@(.+)$]=])
+local PREFIXPATTERN2 = regex.compile([=[(?s)^([[:space:]]*---?[[:space:]]*)@(.+)$]=])
+local SAFEPATTERN = regex.compile([=[[^A-Za-z0-9_]]=])
+local DIGITPATTERN = regex.compile([=[^[0-9]]=])
+local PARTPATTERN = regex.compile([[[^.]+]])
+local DECLAREDNAMEPATTERN = regex.compile([[^([^[:space:]:]+)]])
+local TEXTPATTERN = regex.compile([=[^async[[:space:]]+]=])
+local TEXTPATTERN2 = regex.compile([=[([A-Za-z_][A-Za-z0-9_]*)\?[[:space:]]*:[[:space:]]*]=])
+local ESCAPEDPATTERN = regex.compile([[([^A-Za-z0-9])]])
+local TRANSLATETYPEPATTERN = regex.compile([[[^A-Za-z0-9_]$]])
+local BEFOREPATTERN = regex.compile([=[([A-Za-z0-9._]+)\[\]]=])
+local BEFOREPATTERN2 = regex.compile(
+    [=[table[[:space:]]*<[[:space:]]*([^,<>]+)[[:space:]]*,[[:space:]]*([^<>]+)[[:space:]]*>]=]
+)
+local HASHPATTERN = regex.compile([=[[[:space:]]+#[[:space:]]+]=])
+local SPACEPATTERN = regex.compile([=[[[:space:]]]=])
+local NAMEPATTERN2 = regex.compile([=[(?s)^([^[:space:]]+)[[:space:]]+(.+)$]=])
+local DECLARATIONSOURCEPATTERN = regex.compile([=[(?s)[[:space:]]+#.*$]=])
+local FOREIGNPATTERN = regex.compile([=[(?s)^([^[:space:]:]+)[[:space:]]*:?[[:space:]]*(.*)$]=])
+local KEYTYPEPATTERN = regex.compile([[(?s)^\[(.+)\]$]])
+local OPERATIONPATTERN = regex.compile([=[(?s)^([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*:[[:space:]]*(.+)$]=])
+local PARTPATTERN2 = regex.compile([[[^,]+]])
+local NAMEPATTERN3 = regex.compile([[^([A-Za-z_][A-Za-z0-9_]*)]])
+local DECORATEBLOCKPATTERN = regex.compile([[^[A-Za-z_][A-Za-z0-9_]*$]])
+
 local annotated = {}
 
 record annotated.Warning
@@ -40,7 +73,7 @@ record annotated.Tag
 end
 
 local function trim(text: string): string
-    return (text:gsub("^%s+", ""):gsub("%s+$", ""))
+    return (text:trimstart():trimend())
 end
 
 local function appendTag(
@@ -55,7 +88,8 @@ local function appendTag(
     if not body then
         return
     end
-    local name, value = body:match("^([%a_][%w_-]*)%s*(.*)$")
+    local namematch = NAMEPATTERN:find(body)
+    local name, value = namematch?.:get(1), namematch?.:get(2)
     if name then
         out[
             #out + 1
@@ -83,10 +117,10 @@ function annotated.tags(source: string, parsedTokens: {lexer.Token}?): {annotate
         for index = 1, token.triviaCount do
             local kind, text, offset, line, col = lexer.triviaFields(token, index)
             if kind == "comment" then
-                local body = text:match("^%-%-%-%s*@(.+)$") or text:match("^%-%-%s+@(.+)$")
-                local member = not body and text:match("^%-%-%-%s*|%s*(.+)$") or nil
+                local body = BODYPATTERN:find(text)?.:get(1) or BODYPATTERN2:find(text)?.:get(1)
+                local member = not body and MEMBERPATTERN:find(text)?.:get(1) or nil
                 if body then
-                    local at = assert(text:find("@", 1, true))
+                    local at = assert(text:index("@"))
                     appendTag(out, body, line, col + at - 1, offset + at - 1, text:sub(at), offset + #text)
                 elseif member then
                     -- A `---|` line lists one member of the multi-line alias above it.
@@ -102,14 +136,17 @@ function annotated.tags(source: string, parsedTokens: {lexer.Token}?): {annotate
                         triviaEnd = offset + #text
                     )
                 else
-                    local opener = text:match("^(%-%-%[=*%[)")
+                    local opener = OPENERPATTERN:find(text)?.:get(1)
                     if opener then
-                        local contents = text:sub(#opener + 1):gsub("%]=*%]$", "")
+                        local contents = CONTENTSPATTERN:replace(text:sub(#opener + 1), "")
                         local cursor, currentLine = 0, line
-                        for written in (contents .. "\n"):gmatch("(.-)\n") do
-                            local prefix, blockBody = written:match("^(%s*%*?%s*)@(.+)$")
+                        for writtenmatch in LINEPATTERN:each(contents .. "\n") do
+                            local written = writtenmatch:get(1) as string
+                            local prefixmatch = PREFIXPATTERN:find(written)
+                            local prefix, blockBody = prefixmatch?.:get(1), prefixmatch?.:get(2)
                             if not blockBody then
-                                prefix, blockBody = written:match("^(%s*%-%-%-?%s*)@(.+)$")
+                                local prefixmatch2 = PREFIXPATTERN2:find(written)
+                                prefix, blockBody = prefixmatch2?.:get(1), prefixmatch2?.:get(2)
                             end
                             if blockBody then
                                 local matchedPrefix = prefix or ""
@@ -131,8 +168,8 @@ function annotated.tags(source: string, parsedTokens: {lexer.Token}?): {annotate
 end
 
 local function safeSegment(name: string): string
-    local safe = name:gsub("[^%w_]", "_")
-    if safe == "" or safe:match("^%d") then
+    local safe = SAFEPATTERN:replace(name, "_")
+    if safe == "" or DIGITPATTERN:test(safe) then
         safe = "_" .. safe
     end
 
@@ -141,7 +178,8 @@ end
 
 local function safeName(name: string): string
     local parts = {}
-    for part in name:gmatch("[^.]+") do
+    for partmatch in PARTPATTERN:each(name) do
+        local part = partmatch.text
         parts[#parts + 1] = safeSegment(part)
     end
 
@@ -149,7 +187,7 @@ local function safeName(name: string): string
 end
 
 local function declaredName(value: string): string?
-    return value:match("^([^%s:]+)")
+    return DECLAREDNAMEPATTERN:find(value)?.:get(1)
 end
 
 local function nameMapOf(tags: {annotated.Tag}): {[string]: string}
@@ -170,14 +208,14 @@ end
 --- parser, which is the authority on the common subset.
 local function translateType(text: string, names: {[string]: string}): string
     text = trim(text)
-    text = text:gsub("^async%s+", "")
+    text = TEXTPATTERN:replace(text, "")
     text = text:gsub("%f[%a]fun%f[^%w_]", "function")
     -- LuaCATS permits an optional marker on a function parameter name.
-    text = text:gsub("([%a_][%w_]*)%?%s*:%s*", "%1: ")
+    text = TEXTPATTERN2:replace(text, "${1}: ")
     for foreign, safe in pairs(names) do
-        local escaped = foreign:gsub("([^%w])", "%%%1")
+        local escaped = ESCAPEDPATTERN:replace(foreign, "%${1}")
         text = text:gsub("%f[%w_]" .. escaped .. "%f[^%w_]", safe)
-        if foreign:match("[^%w_]$") then
+        if TRANSLATETYPEPATTERN:test(foreign) then
             text = text:gsub(escaped, safe)
         end
     end
@@ -187,7 +225,7 @@ local function translateType(text: string, names: {[string]: string}): string
     local changed = true
     while changed do
         local before = text
-        text = text:gsub("([%w_%.]+)%[%]", "{%1}")
+        text = BEFOREPATTERN:replace(text, "{${1}}")
         text = text:gsub("(%b())%[%]", "{%1}")
         changed = text ~= before
     end
@@ -197,7 +235,7 @@ local function translateType(text: string, names: {[string]: string}): string
     changed = true
     while changed do
         local before = text
-        text = text:gsub("table%s*<%s*([^<>,]+)%s*,%s*([^<>]+)%s*>", "{[%1]: %2}")
+        text = BEFOREPATTERN2:replace(text, "{[${1}]: ${2}}")
         changed = text ~= before
     end
 
@@ -237,14 +275,14 @@ end
 --- is a LuaCATS description or a named return value. A `#` description delimiter is
 --- honored before probing whitespace boundaries.
 local function parsedType(written: string, names: {[string]: string}, tag: annotated.Tag): cst.Node?, string?
-    local hash = written:find("%s+#%s+")
+    local hash = HASHPATTERN:find(written)?.start
     if hash then
         written = written:sub(1, hash - 1)
     end
     written = trim(written)
     local cuts = {#written}
     for at = #written, 1, -1 do
-        if written:sub(at, at):match("%s") then
+        if SPACEPATTERN:test(written:sub(at, at)) then
             cuts[#cuts + 1] = at - 1
         end
     end
@@ -281,7 +319,8 @@ local function anyType(tag: annotated.Tag): cst.Node
 end
 
 local function splitFirst(value: string): string?, string?
-    local name, rest = value:match("^(%S+)%s+(.+)$")
+    local namematch2 = NAMEPATTERN2:find(value)
+    local name, rest = namematch2?.:get(1), namematch2?.:get(2)
     return name, rest
 end
 
@@ -372,14 +411,14 @@ local function declarationSource(
             local members = {}
             for _, member in ipairs(following) do
                 member.used = true
-                members[#members + 1] = trim((member.value:gsub("%s+#.*$", "")))
+                members[#members + 1] = trim((DECLARATIONSOURCEPATTERN:replace(member.value, "")))
             end
             rest = table.concat(members, " | ")
         end
         if not foreign or rest == "" then
             warnings[#warnings + 1] = warning(tag, filename, "malformed annotated Lua @alias; using any")
             local name = foreign and (names[foreign] or safeName(foreign)) or "ForeignAlias"
-            return (name:find("%.", 1, false) and "type " or "local type ") .. name .. " = any\n"
+            return (name:has(".") and "type " or "local type ") .. name .. " = any\n"
         end
         local _, translated = parsedType(rest, names, tag)
         if not translated then
@@ -387,7 +426,7 @@ local function declarationSource(
             translated = "any"
         end
         local name = names[foreign] or safeName(foreign)
-        return (name:find("%.", 1, false) and "type " or "local type ") .. name .. " = " .. translated .. "\n"
+        return (name:has(".") and "type " or "local type ") .. name .. " = " .. translated .. "\n"
     end
     if tag.name == "enum" then
         tag.used = true
@@ -400,19 +439,20 @@ local function declarationSource(
             #warnings + 1
         ] = warning(tag, filename, "annotated Lua enum values require runtime table analysis; enum uses any")
         local name = names[foreign] or safeName(foreign)
-        return (name:find("%.", 1, false) and "type " or "local type ") .. name .. " = any\n"
+        return (name:has(".") and "type " or "local type ") .. name .. " = any\n"
     end
     if tag.name ~= "class" then
         return nil
     end
     tag.used = true
-    local foreign, parent = tag.value:match("^([^%s:]+)%s*:?%s*(.*)$")
+    local foreignmatch = FOREIGNPATTERN:find(tag.value)
+    local foreign, parent = foreignmatch?.:get(1), foreignmatch?.:get(2)
     if not foreign then
         warnings[#warnings + 1] = warning(tag, filename, "malformed annotated Lua @class; declaration ignored")
         return nil
     end
     local name = names[foreign] or safeName(foreign)
-    local out = {(name:find("%.", 1, false) and "interface " or "local interface ") .. name}
+    local out = {(name:has(".") and "interface " or "local interface ") .. name}
     if parent and parent ~= "" then
         local _, translated = parsedType(parent, names, tag)
         if translated then
@@ -435,7 +475,7 @@ local function declarationSource(
                 if optional then
                     fieldName = fieldName:sub(1, -2)
                 end
-                local keyType = fieldName:match("^%[(.+)%]$")
+                local keyType = KEYTYPEPATTERN:find(fieldName)?.:get(1)
                 local _, translated = parsedType(rest, names, field)
                 if not translated then
                     warnings[
@@ -468,7 +508,8 @@ local function declarationSource(
             field.used = true
             local operation, arguments, returns = field.value:match("^([%a_][%w_]*)%s*(%b())%s*:%s*(.+)$")
             if not operation then
-                operation, returns = field.value:match("^([%a_][%w_]*)%s*:%s*(.+)$")
+                local operationmatch = OPERATIONPATTERN:find(field.value)
+                operation, returns = operationmatch?.:get(1), operationmatch?.:get(2)
                 arguments = "()"
             end
             local metamethods = {
@@ -544,8 +585,9 @@ local function decorateFunction(
     end
     for _, tag in ipairs(tags) do
         if tag.name == "generic" then
-            for part in tag.value:gmatch("[^,]+") do
-                local name = trim(part):match("^([%a_][%w_]*)")
+            for partmatch2 in PARTPATTERN2:each(tag.value) do
+                local part = partmatch2.text
+                local name = NAMEPATTERN3:find(trim(part))?.:get(1)
                 if name then
                     functionNames[name] = "any"
                 end
@@ -637,7 +679,7 @@ local function decorateFunction(
         local source = "local function __foreign(): "
         local pieces = {}
         for _, node in ipairs(returns) do
-            pieces[#pieces + 1] = cst.textOf(node):gsub("^%s+", "")
+            pieces[#pieces + 1] = cst.textOf(node):trimstart()
         end
         local parsed = parser.parse(source .. table.concat(pieces, ", ") .. " end\n", "nupp:annotated-lua-return")
         if #parsed.errors == 0 then
@@ -688,7 +730,7 @@ local function decorateBlock(
             if tag.name == "cast" then
                 tag.used = true
                 local name, rest = splitFirst(tag.value)
-                if not name or not rest or rest:match("^%-") then
+                if not name or not rest or rest:startswith("-") then
                     warnings[
                         #warnings + 1
                     ] = warning(
@@ -696,7 +738,7 @@ local function decorateBlock(
                         filename,
                         "negative or malformed annotated Lua cast is not representable; cast ignored"
                     )
-                elseif not name:match("^[%a_][%w_]*$") then
+                elseif not DECORATEBLOCKPATTERN:test(name) then
                     warnings[
                         #warnings + 1
                     ] = warning(tag, filename, "annotated Lua cast target is not a local name; cast ignored")
@@ -839,7 +881,7 @@ function annotated.decorate(result: any, filename: string?, dialect: string?): {
     local warnings: {annotated.Warning} = {}
     result.annotationWarnings = warnings
     local source = result.source
-    if type(source) ~= "string" or not filename or not filename:match("%.lua$") then
+    if type(source) ~= "string" or not filename or not filename:endswith(".lua") then
         return warnings
     end
     local tags = annotated.tags(source, result.tokens)
@@ -878,7 +920,7 @@ function annotated.decorate(result: any, filename: string?, dialect: string?): {
                     end
                     local foreign = declaredName(tag.value)
                     local localName = foreign and (names[foreign] or safeName(foreign)) or nil
-                    if moduleLocal and localName and not localName:find("%.") then
+                    if moduleLocal and localName and not localName:has(".") then
                         local exported = parser.parse(
                             "type " .. moduleLocal .. "." .. localName .. " = " .. localName .. "\n",
                             "nupp:annotated-lua-export"

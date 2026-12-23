@@ -66,7 +66,7 @@ function M.retiredStaticHelpersAndUnknownFamiliesAreRejected()
         end
     end
     local ok, problem = pcall(byteapi.formats, "unknown")
-    assert(not ok and tostring(problem):find("unknown bytes format kind unknown", 1, true))
+    assert(not ok and tostring(problem):has("unknown bytes format kind unknown"))
 end
 
 function M.providerSelectionAndCleanup()
@@ -144,7 +144,7 @@ function M.digestAndMacProviderFailuresCloseAndDoNotFallBack()
             else
                 ok, problem = pcall(api(name).computehex, api(name), "key", "abc")
             end
-            assert(not ok and tostring(problem):find("test " .. kind .. " " .. failure .. " failure", 1, true))
+            assert(not ok and tostring(problem):has("test " .. kind .. " " .. failure .. " failure"))
             assert(closed == 1, "failed " .. kind .. " " .. failure .. " closes exactly once")
         end
     end
@@ -173,7 +173,7 @@ function M.checksumProviderFailureClosesAndDoesNotFallBack()
     })
     local checksum = load("bytes").checksum
     local ok, problem = pcall(checksum("crc32c").compute, checksum("crc32c"), "abc")
-    assert(not ok and tostring(problem):find("test checksum provider failure", 1, true))
+    assert(not ok and tostring(problem):has("test checksum provider failure"))
     assert(closed == 1, "failed checksum update closes exactly once")
 end
 
@@ -205,7 +205,7 @@ function M.checksumOneShotClosesSuccessfulAndFailedReads()
         local checksum = load("bytes").checksum
         local ok, answer = pcall(checksum("custom").compute, checksum("custom"), "payload")
         assert(ok ~= failRead)
-        assert(failRead and tostring(answer):find("test checksum read failure", 1, true) or answer == 42)
+        assert(failRead and tostring(answer):has("test checksum read failure") or answer == 42)
         assert(created == 1 and closed == 1, "one-shot checksum closes exactly once")
     end
 end
@@ -226,7 +226,7 @@ function M.invalidDescriptorsFailAtFirstCatalogUse()
             }
         })
         local ok, problem = pcall(load("bytes").formats, case[1])
-        assert(not ok and tostring(problem):find("wrong " .. case[3], 1, true), tostring(problem))
+        assert(not ok and tostring(problem):has("wrong " .. case[3]), tostring(problem))
     end
 end
 
@@ -237,7 +237,7 @@ function M.failedLoadFailsTheFacadeInitialization()
         end
     })
     local ok, problem = pcall(load("bytes").formats, "digest")
-    assert(not ok and tostring(problem):find("loader failure", 1, true))
+    assert(not ok and tostring(problem):has("loader failure"))
 end
 
 function M.digestAndMacCatalogsRetryFailedLoadsBeforePublishing()
@@ -256,7 +256,7 @@ function M.digestAndMacCatalogsRetryFailedLoadsBeforePublishing()
         local byteapi = load("bytes")
         local api = byteapi[kind]
         local ok, problem = pcall(byteapi.formats, kind)
-        assert(not ok and tostring(problem):find("temporary catalog failure", 1, true), tostring(problem))
+        assert(not ok and tostring(problem):has("temporary catalog failure"), tostring(problem))
         local names = byteapi.formats(kind)
         assert(#names > 0 and counts.resolutions == 2)
         for index = 2, #names do

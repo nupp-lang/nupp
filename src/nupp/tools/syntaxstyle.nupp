@@ -19,6 +19,9 @@ local parser = require("nupp.compiler.syntax.parser")
 local semantic = require("nupp.tools.lsp.semantic")
 local types = require("nupp.compiler.types")
 
+local regex = require("regex")
+local UPPERPATTERN = regex.compile([=[^[A-Z]]=])
+
 local syntaxstyle = {}
 
 --- A run of source and the style it carries, in source order and covering
@@ -134,7 +137,7 @@ local function tokenStyle(tokens, index, syntaxKinds)
         if CONTEXTUAL_KEYWORDS[token.text] then
             return "keyword"
         end
-        if TYPE_NAMES[token.text] or token.text:match("^%u") then
+        if TYPE_NAMES[token.text] or UPPERPATTERN:test(token.text) then
             return "type"
         end
         if previous and previous.text == "@" then

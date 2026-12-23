@@ -4,6 +4,10 @@ local graph = require("nupp.compiler.vm.graph")
 local imagebytes = require("nupp.compiler.vm.imagebytes")
 local schema = require("nupp.compiler.vm.coregraphschema")
 local budget = require("nupp.compiler.vm.coregraphbudget")
+
+local regex = require("regex")
+local COPYGRAPHPATTERN = regex.compile([[^-?[0-9]+$]])
+local COPYGRAPHPATTERN2 = regex.compile([[^-?0[Xx][A-Fa-f0-9]+$]])
 local bounds = schema.limits()
 -- A checked graph's values before the executable assigns registers, more
 -- than a raw image's (schema `values`): a block passes every live binding as
@@ -31,7 +35,7 @@ local function fields(value: any, allowed: string): nil
     local names = fieldSets[allowed]
     if not names then
         names = {}
-        for name in allowed:gmatch("%S+") do
+        for _, name in ipairs(allowed:fields()) do
             names[name] = true
         end
         fieldSets[allowed] = names
@@ -127,7 +131,7 @@ export function copyGraph(g: any, version: integer?, fromSource: boolean?): any
         end
         if kind == "int64" and integers and fromSource then
             need(
-                type(value) == "string" and (value:match("^%-?%d+$") or value:match("^%-?0[xX]%x+$")),
+                type(value) == "string" and (COPYGRAPHPATTERN:find(value)?.text or COPYGRAPHPATTERN2:find(value)?.text),
                 "invalid integer constant text"
             )
             local ok, bytes = pcall(imagebytes.widetextbytes, value)
@@ -646,7 +650,7 @@ export function resultKind(g: any, signature: any, output: any): string
                 or output.schema.version >= 7
                 and kinds[term.callee] == "value"
                 or contract.target == output.schema.absent
-                and tostring(kinds[term.callee]):match("^function:") ~= nil
+                and tostring(kinds[term.callee]):startswith("function:")
                 -- From v8 a dynamic call takes any value, its callee checked
                 -- when it runs ("attempt to call a number value").
                 or contract.target == output.schema.absent and output.schema.version >= 8 and kinds[term.callee] ~= nil,

@@ -10,6 +10,11 @@ local fs = require("nupp.compiler.fs")
 local HERE = require("helpers.paths").absoluteTests
 local incli = require("helpers.incli")
 
+local regex = require("regex")
+local FILEPATTERN = regex.compile([[([^/\\]+)$]])
+local DOCSPATTERN = regex.compile([[^docs/[A-Za-z0-9\-/_]+\.md#[A-Za-z0-9\-]+$]])
+local PATHPATTERN = regex.compile([[^([^#]*)]])
+
 local M = {}
 
 -- One build per project, not one per example.
@@ -108,7 +113,7 @@ local function reportedFor(aot)
     local ok, decoded = pcall(json.decode, out)
     assert(ok, "check --json did not produce JSON: " .. out)
     for _, diagnostic in ipairs(decoded.diagnostics or {}) do
-        local file = tostring(diagnostic.file or ""):match("([^/\\]+)$")
+        local file = FILEPATTERN:find(tostring(diagnostic.file or ""))?.:get(1)
         if file and diagnostic.code then
             codes[file] = codes[file] or {}
             codes[file][diagnostic.code] = true
@@ -235,7 +240,7 @@ function M.everyCodeTheCompilerCanEmitHasAReference()
     local pipe = assert(io.popen(("grep -rIhoE '\"NUPP[0-9]{4}\"' '%s/../src' | sort -u"):format(HERE)))
     local seen = 0
     for line in pipe:lines() do
-        local code = line:gsub('"', "")
+        local code = line:replace("\"", "")
         seen = seen + 1
         assert(explain.anchor(code), code .. " has no reference anchor")
     end
@@ -267,16 +272,13 @@ function M.everyDocsPointerLeadsToASection()
         -- One form: a documentation file and an anchor in it. Never a page alone, never
         -- a module name, and a code with no prose section points at its own index
         -- entry.
-        assert(
-            pointer:match("^docs/[%w%-_/]+%.md#[%w%-]+$"),
-            code .. " points at " .. pointer .. ", which is not a file#anchor pointer"
-        )
-        local path = pointer:match("^([^#]*)")
+        assert(DOCSPATTERN:test(pointer), code .. " points at " .. pointer .. ", which is not a file#anchor pointer")
+        local path = PATHPATTERN:find(pointer)?.:get(1)
         local ok = reference.findSection(pointer) ~= nil
         if not ok then
             local found = reference.pointerSections(pointer, root)
             local origin = found[1] and found[1].section.origin
-            if path:find("/", 1, true) then
+            if path:has("/") then
                 ok = origin == path or origin == "the diagnostic index"
             else
                 ok = #found > 0
@@ -296,9 +298,9 @@ function M.everyDocsPointerLeadsToASection()
             "docs/learn/runtime/ownership/borrowing.md#dynamic-boundaries-and-managed-cells"
         })
     )
-    assert(out:find("# Dynamic boundaries and managed cells", 1, true), "the command follows a page pointer: " .. out)
+    assert(out:has("# Dynamic boundaries and managed cells"), "the command follows a page pointer: " .. out)
     out = select(4, incli.run({"reference", "--section", "docs/reference/diagnostics.md#nupp2004"}))
-    assert(out:find("From the diagnostic index.", 1, true), "and a code's index entry: " .. out)
+    assert(out:has("From the diagnostic index."), "and a code's index entry: " .. out)
 end
 
 -- A built-in annotation's hover links to where it is documented, and the link is
@@ -325,8 +327,8 @@ function M.everyAnnotationHoverLinkLeadsToASection()
     local unresolved = {}
     for _, pair in ipairs(pointers) do
         local name, pointer = pair[1], pair[2]
-        local path = pointer:match("^([^#]*)")
-        local ok = pointer:match("^docs/[%w%-_/]+%.md#[%w%-]+$") ~= nil
+        local path = PATHPATTERN:find(pointer)?.:get(1)
+        local ok = DOCSPATTERN:test(pointer)
         if ok then
             local found = reference.pointerSections(pointer, root)
             ok = found[1] ~= nil and found[1].section.origin == path
@@ -370,8 +372,8 @@ end
 function M.listRefusesACodeItWouldIgnore()
     local code, _, _, both = incli.run({"explain", "--list", "NUPP2004"})
     local out = both .. "__exit__:" .. code
-    assert(out:find("__exit__:2", 1, true), "a code beside --list is a usage error: " .. out)
-    assert(out:find("does not take one", 1, true), "and says why: " .. out)
+    assert(out:has("__exit__:2"), "a code beside --list is a usage error: " .. out)
+    assert(out:has("does not take one"), "and says why: " .. out)
 end
 
 function M.malformedCodeIsAUsageErrorOnStderr()
@@ -379,7 +381,7 @@ function M.malformedCodeIsAUsageErrorOnStderr()
 
     assert(status ~= 0, "a malformed code fails")
     assert(out == "", "a usage error writes no stdout: " .. out)
-    assert(err:find("unknown diagnostic code NUPP2wat", 1, true), "stderr identifies the code: " .. err)
+    assert(err:has("unknown diagnostic code NUPP2wat"), "stderr identifies the code: " .. err)
 end
 
 function M.jsonAndSchemaOutputAreByteStable()

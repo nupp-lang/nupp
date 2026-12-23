@@ -42,6 +42,10 @@ local cst = require("nupp.compiler.syntax.cst")
 local docblock = require("nupp.compiler.syntax.docblock")
 local state = require("nupp.compiler.check.state")
 
+local regex = require("regex")
+local PARTPATTERN = regex.compile([[([^.]*)\.]])
+local SPACESPATTERN = regex.compile([=[[[:space:]]+]=])
+
 --- Defines the operations the walk uses for documented function bodies.
 export type Ops = {
     --- Reports an @param name that the documented callable does not declare, and
@@ -125,7 +129,8 @@ export function install(c: state.Checker): Ops
         -- an empty segment here rather than a name silently shorter than what was
         -- written. A raise resolving to something its author did not spell is worse
         -- than one reported.
-        for part in (spelling .. "."):gmatch("([^%.]*)%.") do
+        for partmatch in PARTPATTERN:each(spelling .. ".") do
+            local part = partmatch:get(1) as string
             if not cst.identifier(part) and part ~= "nil" then
                 return nil
             end
@@ -187,7 +192,7 @@ export function install(c: state.Checker): Ops
         end
         for name in pairs(info.params) do
             if not parameters[name] then
-                local label = stat.name and (stat.name.text or cst.textOf(stat.name):gsub("%s+", ""))
+                local label = stat.name and (stat.name.text or SPACESPATTERN:replace(cst.textOf(stat.name), ""))
                     or "this declaration"
                 c.diag(
                     "NUPP1007",
@@ -217,7 +222,7 @@ export function install(c: state.Checker): Ops
         if not raiseTok or not documented or #info.raises > 0 then
             return
         end
-        local label = stat.name and (cst.textOf(stat.name):gsub("%s+", "")) or "this function"
+        local label = stat.name and (SPACESPATTERN:replace(cst.textOf(stat.name), "")) or "this function"
         -- The name it answers to, not the table it hangs off: `function query.Q:get` is
         -- reported at `get`, the way every other diagnostic about a member is.
         local at = stat.name and cst.lastToken(stat.name) or stat
@@ -235,7 +240,7 @@ export function install(c: state.Checker): Ops
         for _, entry in ipairs(written) do
             local stat, raise = entry.stat, entry.raise
             local at = stat.name and cst.lastToken(stat.name) or stat
-            local label = stat.name and (cst.textOf(stat.name):gsub("%s+", "")) or "this declaration"
+            local label = stat.name and (SPACESPATTERN:replace(cst.textOf(stat.name), "")) or "this declaration"
             local spelling = raise.type
             local node = spelling ~= "" and typeNode(spelling, at) or nil
             local resolved = nil

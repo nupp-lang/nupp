@@ -3,6 +3,9 @@
 local compile = require("nupp.tools.cli.compile")
 local envmod = require("nupp.compiler.project.env")
 
+local regex = require("regex")
+local ABSOLUTEPATTERN = regex.compile([=[^[A-Za-z]:[/\\]]=])
+
 local M = {}
 
 function M.open(root)
@@ -16,7 +19,7 @@ function M.open(root)
     local project = {}
 
     local function absolute(path)
-        if path:match("^/") or path:match("^%a:[/\\]") then
+        if path:startswith("/") or ABSOLUTEPATTERN:test(path) then
             return path
         end
         return root .. "/" .. path
@@ -60,7 +63,7 @@ function M.open(root)
             end
             local ok, problem = pcall(function()
                 local chunk
-                if file:match("%.nupp$") then
+                if file:endswith(".nupp") then
                     local text = assert(require("nupp.compiler.fs").readFile(path))
                     local bytes, why = compiler.compileProgram(text, path, "@" .. path, "main", true)
                     if bytes == nil then
@@ -84,7 +87,7 @@ function M.open(root)
                 fs.forgetWorkingDirectory()
             end
             for name in pairs(package.loaded) do
-                if name:match("^contract%.") or name:match("^example%.") or name == "main" then
+                if name:startswith("contract.") or name:startswith("example.") or name == "main" then
                     package.loaded[name] = nil
                 end
             end

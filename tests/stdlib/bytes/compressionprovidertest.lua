@@ -91,7 +91,7 @@ function M.rejectsInvalidProviderAndSourceProgress()
             unbounded = true
         })
         local bytes, reason = reader:read(1)
-        assert(bytes == nil and reason:find("invalid progress", 1, true), tostring(reason))
+        assert(bytes == nil and reason:has("invalid progress"), tostring(reason))
         reader:close()
     end
 
@@ -112,7 +112,7 @@ function M.rejectsInvalidProviderAndSourceProgress()
     }
     local reader = load("bytes").compress("fixture"):reader(source, {workspacebytes = 1, unbounded = true})
     local bytes, reason = reader:read(1)
-    assert(bytes == nil and reason:find("source reader", 1, true), tostring(reason))
+    assert(bytes == nil and reason:has("source reader"), tostring(reason))
     reader:close()
 end
 
@@ -135,7 +135,7 @@ function M.rejectsMalformedUntypedOptions()
         else
             source:close()
         end
-        assert(not ok and tostring(problem):find(expected, 1, true), tostring(problem))
+        assert(not ok and tostring(problem):has(expected), tostring(problem))
     end
 
     rejects(false, "reader options must be a table")
@@ -151,7 +151,7 @@ function M.rejectsMalformedUntypedOptions()
         sink:close()
     end
     destination:close()
-    assert(not ok and tostring(problem):find("writer options must be a table", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("writer options must be a table"), tostring(problem))
 end
 
 function M.cleanupContinuesAfterProviderReleaseFailure()
@@ -202,7 +202,7 @@ function M.cleanupContinuesAfterProviderReleaseFailure()
     }
     local writer = format:writer(destination, {workspacebytes = 1})
     local ok, problem = pcall(writer.finish, writer)
-    assert(not ok and tostring(problem):find("encoder release failed", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("encoder release failed"), tostring(problem))
     assert(released.encoder == 1 and released.destination == 1)
 
     local function input(failure)
@@ -225,20 +225,17 @@ function M.cleanupContinuesAfterProviderReleaseFailure()
     end
 
     ok, problem = closeReader(false)
-    assert(not ok and tostring(problem):find("decoder release failed", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("decoder release failed"), tostring(problem))
     assert(released.decoder == 1 and released.source == 1)
 
     ok, problem = closeReader(true)
-    assert(
-        not ok and tostring(problem):find("decoder release failed (suppressed 1 cleanup failure)", 1, true),
-        tostring(problem)
-    )
+    assert(not ok and tostring(problem):has("decoder release failed (suppressed 1 cleanup failure)"), tostring(problem))
     assert(released.decoder == 2 and released.source == 2)
 
     decoderFailure = false
     ok, problem = closeReader(true)
-    assert(not ok and tostring(problem):find("source release failed", 1, true), tostring(problem))
-    assert(not tostring(problem):find("suppressed", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("source release failed"), tostring(problem))
+    assert(not tostring(problem):has("suppressed"), tostring(problem))
     assert(released.decoder == 3 and released.source == 3)
 
     ok, problem = closeReader(false)
@@ -259,7 +256,7 @@ function M.zstdIsAvailableOnlyOnTargetsWithNativeCompression()
     local facade = load("nupp.compression")
     assert(#facade.formats() == 0)
     local ok, reason = pcall(facade.compress, "zstd")
-    assert(not ok and tostring(reason):find("no implementation is available", 1, true), tostring(reason))
+    assert(not ok and tostring(reason):has("no implementation is available"), tostring(reason))
 end
 
 function M.targetBindingRetainsCatalogWithoutDiscovery()

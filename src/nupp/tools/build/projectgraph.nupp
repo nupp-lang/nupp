@@ -38,7 +38,7 @@ local function missing<Config>(
     local detail = reason and ", whose manifest cannot be used" or ", which has no nupp.lua"
     local notes: {string} = {}
     if reason ~= nil then
-        notes[1] = fs.join(display(root, target), "nupp.lua") .. ": NUPP0002: " .. reason:gsub("^nupp: ", "")
+        notes[1] = fs.join(display(root, target), "nupp.lua") .. ": NUPP0002: " .. reason:cutprefix("nupp: ")
     end
 
     return {

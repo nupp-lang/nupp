@@ -117,13 +117,10 @@ function M.aReportInAnotherFormatIsRefusedOnRead()
     assert(text and value and not err, tostring(err))
     write(dir .. "/coverage.json", json.encode({version = 1, files = {}, summary = {}}))
     text, value, err = coverage.read(dir .. "/coverage.json")
-    assert(
-        not text and err:find("schemaVersion nil", 1, true) and err:find("reads " .. coverage.SCHEMA_VERSION, 1, true),
-        err
-    )
+    assert(not text and err:has("schemaVersion nil") and err:has("reads " .. coverage.SCHEMA_VERSION), err)
     write(dir .. "/coverage.json", json.encode({schemaVersion = 99, files = {}, summary = {}}))
     text, value, err = coverage.read(dir .. "/coverage.json")
-    assert(not text and err:find("schemaVersion 99", 1, true), err)
+    assert(not text and err:has("schemaVersion 99"), err)
     assert(os.execute("rm -rf " .. string.format("%q", dir)) == 0)
 end
 

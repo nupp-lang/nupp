@@ -9,6 +9,9 @@ local hash = require("nupp.compiler.hash")
 local recipeCodec = require("nupp.compiler.comptime.materialize.codec")
 local typeprovider = require("nupp.compiler.comptime.materialize.typeprovider")
 
+local regex = require("regex")
+local NUPPPATTERN = regex.compile([[^NUPP[0-9][0-9][0-9][0-9]$]])
+
 local MAX_NODES = 16384
 
 local function failure(code, message, help)
@@ -275,7 +278,7 @@ export function installEvaluator(state: any, env: any, opaque: any, provenance: 
         if (args.n ~= 1 and args.n ~= 2 and args.n ~= 3)
             or type(message) ~= "string"
             or type(code) ~= "string"
-            or not code:match("^NUPP%d%d%d%d$")
+            or not NUPPPATTERN:test(code)
             or (
                 suppliedReference ~= nil
                 and (not reference or reference.provider ~= "derive" or reference.family ~= "Reference")

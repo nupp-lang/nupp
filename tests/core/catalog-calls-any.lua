@@ -6,12 +6,15 @@
 local function add(a, b)
     return a + b
 end
+
 local function pair(x)
     return x, x
 end
+
 local function kind(value)
     return type(value)
 end
+
 local held = add
 local twice = pair
 local named = {}
@@ -30,7 +33,7 @@ local ok, e = pcall(function()
     local nope = 5
     return nope()
 end)
-if not ok and string.find(tostring(e), "attempt to call a number value", 1, true) ~= nil then
+if not ok and tostring(e):has("attempt to call a number value") then
     score = score + 100000
 end
 return score

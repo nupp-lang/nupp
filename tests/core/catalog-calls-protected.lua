@@ -42,7 +42,7 @@ if ok1 and v1 == 6 then
     score = score + 1
 end
 local ok2, v2 = pcall(deep, 9)
-if not ok2 and string.find(tostring(v2), "too big", 1, true) ~= nil then
+if not ok2 and tostring(v2):has("too big") then
     score = score + 10
 end
 local ok3, a, b = pcall(pair, 4)
@@ -53,7 +53,7 @@ if nested(8) == -1 and nested(2) == 4 then
     score = score + 1000
 end
 local ok5, v5 = pcall(rethrow, 7)
-if not ok5 and string.find(tostring(v5), "too big", 1, true) ~= nil then
+if not ok5 and tostring(v5):has("too big") then
     score = score + 10000
 end
 local ok6, v6 = pcall(function()

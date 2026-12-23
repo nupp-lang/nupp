@@ -1,6 +1,10 @@
 -- A checked fragment as a running program: compiled to a core chunk by the
 -- chunk compiler the core compiler carries, which is how `nupp run` and
 -- `nupp test` execute Nupp.
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[[^\n]+]])
+local KINDPATTERN = regex.compile([=[(?s)^  const [0-9]+ ([^[:space:]]+) ?(.*)$]=])
+
 local program = {}
 
 local function hasModuleSyntax(result)
@@ -222,7 +226,7 @@ end
 -- reads another module's value (a bare bundled root, `serde`) does not, and
 -- compiles as a module instance, whose requires the running program answers.
 local function unresolved(problem)
-    return tostring(problem):find("unresolved executable reference", 1, true) ~= nil
+    return tostring(problem):has("unresolved executable reference")
 end
 
 --- Loads a checked parse as a function that runs the fragment's body and
@@ -320,14 +324,16 @@ function program.listing(result, name, path)
     -- The image writes each function in order: a `function` row, then its
     -- constants as `const INDEX KIND TEXT`.
     local byName, constants, at = {}, nil, 0
-    for row in listed.image:gmatch("[^\n]+") do
+    for rowmatch in LINEPATTERN:each(listed.image) do
+        local row = rowmatch.text
         if row:sub(1, 9) == "function " then
             at = at + 1
             constants = {}
             listed.functions[at].constants = constants
             byName[listed.functions[at].name] = listed.functions[at]
         else
-            local kind, text = row:match("^  const %d+ (%S+) ?(.*)$")
+            local kindmatch = KINDPATTERN:find(row)
+            local kind, text = kindmatch?.:get(1), kindmatch?.:get(2)
             if kind then
                 constants[#constants + 1] = {kind = kind, text = text}
             end

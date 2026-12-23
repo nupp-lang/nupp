@@ -11,6 +11,16 @@ module serde.yaml.internal.style
 
 const resolve = require("serde.yaml.internal.resolve")
 
+local regex = require("regex")
+local PLAINPATTERN = regex.compile([=[^[+\-]?\.?[0-9]]=])
+local PLAINPATTERN2 = regex.compile([=[^[+\-]?\.[INin]]=])
+local SPACEPATTERN = regex.compile([=[^[[:space:]]]=])
+local SPACEPATTERN2 = regex.compile([=[[[:space:]]$]=])
+local PLAINPATTERN3 = regex.compile([=[[^[:print:]]]=])
+local PLAINPATTERN4 = regex.compile([=[[,\[\]{}]]=])
+local FLOATPATTERN = regex.compile([=[[INin]]=])
+local MANTISSAPATTERN = regex.compile([[(?s)^([^Ee]*)([Ee].*)$]])
+
 -- YAML 1.1's Booleans and its merge and value keys, which a 1.1 reader would
 -- resolve a plain scalar to and the 1.2 core schema does not.
 local WORDS: {
@@ -58,25 +68,25 @@ export function plain(text: string): boolean
     end
     -- A number or a date to YAML 1.1, its sexagesimal and underscored forms
     -- included: anything that starts like one is quoted.
-    if text:match("^[-+]?%.?%d") or text:match("^[-+]?%.[iInN]") then
+    if PLAINPATTERN:test(text) or PLAINPATTERN2:test(text) then
         return false
     end
-    if INDICATORS:find(text:sub(1, 1), 1, true) then
+    if INDICATORS:has(text:sub(1, 1)) then
         return false
     end
-    if text:match("^%s") or text:match("%s$") then
+    if SPACEPATTERN:test(text) or SPACEPATTERN2:test(text) then
         return false
     end
     -- Only printable ASCII: line breaks, tabs, controls and every non-ASCII
     -- character go to the quoted style.
-    if text:find("[^ -~]") then
+    if PLAINPATTERN3:test(text) then
         return false
     end
-    if text:find(": ", 1, true) or text:find(" #", 1, true) or text:sub(-1) == ":" then
+    if text:has(": ") or text:has(" #") or text:sub(-1) == ":" then
         return false
     end
     -- A flow indicator anywhere would end the scalar in a flow collection.
-    if text:find("[,%[%]{}]") then
+    if PLAINPATTERN4:test(text) then
         return false
     end
 
@@ -101,8 +111,9 @@ export function float(value: number): string
         end
     end
     -- A point before any exponent, so neither schema reads an integer.
-    if not text:find(".", 1, true) and not text:find("[iInN]") then
-        local mantissa, exponent = text:match("^([^eE]*)([eE].*)$")
+    if not text:has(".") and not FLOATPATTERN:test(text) then
+        local mantissamatch = MANTISSAPATTERN:find(text)
+        local mantissa, exponent = mantissamatch?.:get(1), mantissamatch?.:get(2)
         if mantissa ~= nil then
             text = mantissa .. ".0" .. exponent
         else

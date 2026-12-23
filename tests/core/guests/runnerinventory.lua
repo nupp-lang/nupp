@@ -16,6 +16,20 @@ local json = require("serde.json")
 local chunkfiles = require("nupp.runtime.chunkfiles")
 local sharedcache = require("nupp.core.sharedcache")
 
+local regex = require("regex")
+local EXITPATTERN = regex.compile([=[__exit__:([0-9]+)[[:space:]]*$]=])
+local EXITPATTERN2 = regex.compile([=[__exit__:[0-9]+[[:space:]]*$]=])
+local LINEPATTERN = regex.compile([[[^\n]+]])
+local RUNNERINVENTORYPATTERN = regex.compile([[^[A-Za-z0-9\-_]+$]])
+local NAMEPATTERN = regex.compile([[([^/]+)\.lua$]])
+local NAMEPATTERN2 = regex.compile([[([^/]+)\.nupp$]])
+local KEYPATTERN = regex.compile([[(NUPP_[A-Z_]+_LIBRARY)=([^\n\r]+)]])
+local PUNCTPATTERN = regex.compile([=[[[:punct:]]]=])
+local DIGITSPATTERN = regex.compile([[[0-9]+]])
+local DOCUMENTPATTERN = regex.compile([=[(?s)(\{.*\})[[:space:]]*$]=])
+local CAUSEOFPATTERN = regex.compile([[^[^\n]*]])
+local LASTPATTERN = regex.compile([[([^\n]*)$]])
+
 local function cwd()
     local pipe = assert(io.popen("pwd"))
     local path = pipe:read("*l")
@@ -57,14 +71,14 @@ local CAUSES = {
 }
 
 local function quote(value)
-    return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+    return "'" .. tostring(value):replace("'", "'\\''") .. "'"
 end
 
 local function shell(command)
     local pipe = assert(io.popen(command .. " 2>&1; echo __exit__:$?"))
     local output = pipe:read("*a")
     pipe:close()
-    return tonumber(output:match("__exit__:(%d+)%s*$")), (output:gsub("__exit__:%d+%s*$", ""))
+    return tonumber(EXITPATTERN:find(output)?.:get(1)), (EXITPATTERN2:replace(output, ""))
 end
 
 local function read(path)
@@ -113,8 +127,9 @@ local listed = {}
 do
     local status, output = shell("cd " .. quote(ROOT) .. " && ./bin/nupp test --list-suites --scope=all")
     assert(status == 0, "could not list the runner's suites:\n" .. output)
-    for name in output:gmatch("[^\n]+") do
-        if name:match("^[%w_%-]+$") then
+    for namematch in LINEPATTERN:each(output) do
+        local name = namematch.text
+        if RUNNERINVENTORYPATTERN:test(name) then
             listed[#listed + 1] = name
         end
     end
@@ -122,8 +137,9 @@ end
 local paths = {}
 do
     local _, output = shell("cd " .. quote(ROOT) .. " && find tests -name '*.lua' -o -name '*test.nupp'")
-    for path in output:gmatch("[^\n]+") do
-        local name = path:match("([^/]+)%.lua$") or path:match("([^/]+)%.nupp$")
+    for pathmatch in LINEPATTERN:each(output) do
+        local path = pathmatch.text
+        local name = NAMEPATTERN:find(path)?.:get(1) or NAMEPATTERN2:find(path)?.:get(1)
         if name and not paths[name] then
             paths[name] = path
         end
@@ -152,7 +168,8 @@ do
     os.execute("mkdir -p " .. quote(OUT .. "/chunks"))
     local _, output = shell("cd " .. quote(ROOT) .. " && find tests -name '*.lua' | sort")
     local compiled, refused = 0, 0
-    for path in output:gmatch("[^\n]+") do
+    for pathmatch2 in LINEPATTERN:each(output) do
+        local path = pathmatch2.text
         local text = read(ROOT .. "/" .. path)
         local kept = OUT .. "/chunks/" .. chunkfiles.name(path)
         local held = read(kept)
@@ -180,9 +197,12 @@ end
 -- CRC library), as scripts/c-library-paths names them.
 local libraries = ""
 do
-    local status, output = shell("sh " .. quote(ROOT .. "/scripts/c-library-paths") .. " NUPP_ZLIB_LIBRARY NUPP_CRC_LIBRARY")
+    local status, output = shell(
+        "sh " .. quote(ROOT .. "/scripts/c-library-paths") .. " NUPP_ZLIB_LIBRARY NUPP_CRC_LIBRARY"
+    )
     assert(status == 0, "could not provision the pinned C libraries:\n" .. output)
-    for key, value in output:gmatch("(NUPP_[%u_]+_LIBRARY)=([^\r\n]+)") do
+    for keymatch in KEYPATTERN:each(output) do
+        local key, value = keymatch:get(1), keymatch:get(2)
         libraries = libraries .. key .. "=" .. quote(value) .. " "
     end
 end
@@ -234,11 +254,11 @@ local function causeOf(message)
     for _, rule in ipairs(CAUSES) do
         local captured = message:match(rule[1])
         if captured then
-            return rule[2]:find("%s", 1, true) and rule[2]:format(captured) or rule[2]
+            return rule[2]:has("%s") and rule[2]:format(captured) or rule[2]
         end
     end
 
-    return (message:gsub(ROOT:gsub("%p", "%%%0"), "<root>"):match("^[^\n]*") or ""):sub(1, 160)
+    return (CAUSEOFPATTERN:find((message:gsub(PUNCTPATTERN:replace(ROOT, "%${0}"), "<root>")))?.text or ""):sub(1, 160)
 end
 
 -- What each run says about its suite.
@@ -246,18 +266,18 @@ local rows = {}
 local tally = {}
 for _, suite in ipairs(suites) do
     local log = read(WORK .. "/" .. suite .. ".log") or ""
-    local status = tonumber((read(WORK .. "/" .. suite .. ".status") or ""):match("%d+"))
+    local status = tonumber(DIGITSPATTERN:find(read(WORK .. "/" .. suite .. ".status") or "")?.text)
     local row = {suite = suite, path = paths[suite]}
-    local document = log:match("(%{.*%})%s*$")
+    local document = DOCUMENTPATTERN:find(log)?.:get(1)
     local ok, report = pcall(json.decodevalue, document or "")
-    if log:find(TIMED_OUT, 1, true) then
+    if log:has(TIMED_OUT) then
         row.outcome, row.cause = "bound", causeOf(TIMED_OUT)
-    elseif paths[suite] and paths[suite]:match("%.nupp$") then
+    elseif paths[suite] and paths[suite]:endswith(".nupp") then
         row.outcome, row.cause = "load-error", "a Nupp suite, which the runner loads only on the VM"
     elseif not ok or type(report) ~= "table" or type(report.total) ~= "number" then
-        local last = (log:gsub("%s+$", "")):match("([^\n]*)$") or ""
+        local last = LASTPATTERN:find((log:trimend()))?.:get(1) or ""
         row.outcome, row.cause = "no-report", causeOf(last ~= "" and last or ("status " .. tostring(status)))
-        row.first = (last:gsub(ROOT:gsub("%p", "%%%0"), "<root>")):sub(1, 240)
+        row.first = (last:gsub(PUNCTPATTERN:replace(ROOT, "%${0}"), "<root>")):sub(1, 240)
     else
         row.tests, row.passed, row.failed = report.total, report.passed, report.failed
         if report.total > 0 and report.passed == report.total then
@@ -269,14 +289,17 @@ for _, suite in ipairs(suites) do
                     local message = tostring(test.failure.message or "")
                     row.cause = causeOf(message)
                     row.first = (
-                        tostring(test.name or "") .. ": " .. message:gsub(ROOT:gsub("%p", "%%%0"), "<root>")
-                    ):match("^[^\n]*")
-                        :sub(1, 240)
+                        CAUSEOFPATTERN:find(
+                            tostring(
+                                test.name or ""
+                            ) .. ": " .. message:gsub(PUNCTPATTERN:replace(ROOT, "%${0}"), "<root>")
+                        )?.text
+                    ):sub(1, 240)
                     break
                 end
             end
             if not row.cause then
-                local last = (log:gsub("%s+$", "")):match("([^\n]*)$") or ""
+                local last = LASTPATTERN:find((log:trimend()))?.:get(1) or ""
                 row.cause = causeOf(last)
             end
         end

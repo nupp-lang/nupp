@@ -463,7 +463,7 @@ function M.aChildThatCannotStartIsAnAnswerNotARaise()
     local ok, child, reason = pcall(instance.spawn, {"missing"})
     assert(ok, "spawn did not raise: " .. tostring(child))
     testAssert.eq(child, nil, "there is no child")
-    assert(tostring(reason):find("no such program", 1, true) ~= nil, "and the reason says why: " .. tostring(reason))
+    assert(tostring(reason):has("no such program"), "and the reason says why: " .. tostring(reason))
     testAssert.eq(instance.Process.__nuppCtor1, nil, "and no public constructor stands beside spawn")
 end
 
@@ -636,14 +636,14 @@ function M.processStreamsRejectMalformedProviderResults()
     end
 
     local ok, problem = pcall(child.stdout.poll, child.stdout, 2)
-    assert(not ok and tostring(problem):find("non-string read result", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("non-string read result"), tostring(problem))
 
     function backend:read(_handle, _limit)
         return "too many"
     end
 
     ok, problem = pcall(child.stdout.poll, child.stdout, 2)
-    assert(not ok and tostring(problem):find("more bytes than requested", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("more bytes than requested"), tostring(problem))
 
     local writeResults = {
         {-1, false, "invalid write count"},
@@ -662,9 +662,9 @@ function M.processStreamsRejectMalformedProviderResults()
         writeResult = result
         ok, problem = pcall(child.stdin.offer, child.stdin, "input")
         local message = tostring(problem)
-        local expected = message:find(result[3], 1, true)
+        local expected = message:index(result[3])
         if result[4] then
-            expected = expected or message:find(result[4], 1, true)
+            expected = expected or message:index(result[4])
         end
         assert(not ok and expected, message)
     end
@@ -684,7 +684,7 @@ function M.aComplainingStreamCloseStillReapsTheChild()
         child:_drop()
     end)
     assert(not ok, "the complaint was still reported")
-    assert(tostring(reported):find("complained", 1, true) ~= nil, "got: " .. tostring(reported))
+    assert(tostring(reported):has("complained"), "got: " .. tostring(reported))
     assert(backend.state.reaped, "and the child was reaped anyway")
     assert(child.state.childReleased, "which the child records as its handle being gone")
     assert(child.state.reaped, "and with every piece released, the teardown is complete")
@@ -727,10 +727,7 @@ function M.aReapThatReleasedAndComplainedIsStillAReap()
         child:_drop()
     end)
     assert(not ok, "the complaint was reported")
-    assert(
-        tostring(reported):find("complained", 1, true) ~= nil,
-        "carrying the platform's words, got: " .. tostring(reported)
-    )
+    assert(tostring(reported):has("complained"), "carrying the platform's words, got: " .. tostring(reported))
     assert(child.state.reaped, "and the child counts as released, because it was")
     local calls = 0
     local realReap = backend.reap
@@ -754,7 +751,7 @@ function M.aRefusalWithNoReasonIsStillARefusal()
         child.stdin:close()
     end)
     assert(not ok, "the silent refusal was still an error")
-    assert(tostring(reported):find("did not say why", 1, true) ~= nil, "and said so, got: " .. tostring(reported))
+    assert(tostring(reported):has("did not say why"), "and said so, got: " .. tostring(reported))
     assert(not child.stdin.closed, "with the stream still open, since it is still ours")
 
     local other = fakeBackend({out = {}, err = {}, exitAfter = 1, code = 0})
@@ -764,7 +761,7 @@ function M.aRefusalWithNoReasonIsStillARefusal()
         second:_drop()
     end)
     assert(not reapOk, "and the same for a reap")
-    assert(tostring(reapReported):find("did not say why", 1, true) ~= nil, "got: " .. tostring(reapReported))
+    assert(tostring(reapReported):has("did not say why"), "got: " .. tostring(reapReported))
     assert(not second.state.reaped, "the child is not released")
     second:_drop()
 end
@@ -787,7 +784,7 @@ function M.aStreamReleasedWithAComplaintStaysClosed()
         end)
         assert(not ok, which .. ": the complaint was reported")
         assert(
-            tostring(reported):find("complained", 1, true) ~= nil,
+            tostring(reported):has("complained"),
             which .. ": carrying the platform's words, got: " .. tostring(reported)
         )
         assert(stream.closed, which .. ": this end is shut, because the descriptor really was given up")
@@ -820,10 +817,7 @@ function M.aRefusedStreamCloseBecomesAnErrorAtTheStreamEdge()
         child.stdin:close()
     end)
     assert(not ok, "the refusal was raised")
-    assert(
-        tostring(reported):find("declined", 1, true) ~= nil,
-        "carrying the platform's reason, got: " .. tostring(reported)
-    )
+    assert(tostring(reported):has("declined"), "carrying the platform's reason, got: " .. tostring(reported))
     assert(not child.stdin.closed, "and this end is still open, not pretending")
     backend.state.refuseClose = nil
     child.stdin:close()
@@ -848,10 +842,7 @@ function M.dropCanBeRetriedAfterItFails()
         child:_drop()
     end)
     assert(not ok, "the failure was reported rather than swallowed")
-    assert(
-        tostring(reported):find("declined", 1, true) ~= nil,
-        "and it said what the platform said, got: " .. tostring(reported)
-    )
+    assert(tostring(reported):has("declined"), "and it said what the platform said, got: " .. tostring(reported))
     assert(not backend.state.reaped, "and nothing was reaped")
     assert(not child.state.childReleased, "the child is still ours, which is why a retry is safe")
     child:_drop()
@@ -873,7 +864,7 @@ function M.aBackendThatRaisesIsReadAsHavingReleased()
         child.stdin:close()
     end)
     assert(not ok, "the broken contract was still reported")
-    assert(tostring(reported):find("raised", 1, true) ~= nil, "and named as a raise, got: " .. tostring(reported))
+    assert(tostring(reported):has("raised"), "and named as a raise, got: " .. tostring(reported))
     assert(child.stdin.closed, "with the descriptor treated as gone, since nothing said otherwise")
 
     local other = fakeBackend({out = {}, err = {}, exitAfter = 1, code = 0})
@@ -903,7 +894,7 @@ function M.aRaiseWithNothingToSayIsStillAFailure()
         child.stdin:close()
     end)
     assert(not ok, "the silent raise was still an error")
-    assert(tostring(reported):find("without saying why", 1, true) ~= nil, "and said so, got: " .. tostring(reported))
+    assert(tostring(reported):has("without saying why"), "and said so, got: " .. tostring(reported))
 
     -- And through the teardown, where a nil would have been stored as the first error
     -- and then compared against nil to decide whether anything went wrong at all.
@@ -917,7 +908,7 @@ function M.aRaiseWithNothingToSayIsStillAFailure()
         second:_drop()
     end)
     assert(not reapOk, "a reap that raised nothing was reported")
-    assert(tostring(reapReported):find("without saying why", 1, true) ~= nil, "got: " .. tostring(reapReported))
+    assert(tostring(reapReported):has("without saying why"), "got: " .. tostring(reapReported))
     -- Complete, and rightly so: the conservative reading says the child was released,
     -- every stream was, and the pump is gone -- there is nothing left to hold. The
     -- failure is reported once and a retry has no work, which is the difference between
@@ -940,7 +931,7 @@ function M.aRaiseWithNothingToSayIsStillAFailure()
         running:_drop()
     end)
     assert(not killOk, "a step that raised nothing was still a failure")
-    assert(tostring(killReported):find("without saying why", 1, true) ~= nil, "got: " .. tostring(killReported))
+    assert(tostring(killReported):has("without saying why"), "got: " .. tostring(killReported))
 end
 
 function M.aWriteEndsWhenTheChildDoesRatherThanWaitingForever()
@@ -1036,7 +1027,7 @@ function M.aSecondCloserWithNothingToScheduleItIsToldSoRatherThanHanging()
     child:_drop()
     assert(backend.state.reaped, "the first caller finished its teardown")
     assert(
-        secondResult ~= nil and tostring(secondResult):find("another coroutine", 1, true) ~= nil,
+        secondResult ~= nil and tostring(secondResult):has("another coroutine"),
         "and the second was told why it could not wait, got: " .. tostring(secondResult)
     )
 end
@@ -1314,13 +1305,13 @@ function M.plainLuaInputsAreValidatedBeforeTheyReachTheProvider()
     }
     for _, case in ipairs(invalidOptions) do
         local ok, problem = pcall(spawnOn, backend, case[1])
-        assert(not ok and tostring(problem):find(case[2], 1, true), tostring(problem))
+        assert(not ok and tostring(problem):has(case[2]), tostring(problem))
     end
 
     local child = spawnOn(backend, {args = {"echo"}})
     local result, reason = child:communicate({maxoutputbytes = 1.5})
     testAssert.eq(result, nil, "a fractional byte limit is rejected")
-    assert(tostring(reason):find("non%-negative integer") ~= nil, tostring(reason))
+    assert(tostring(reason):has("non-negative integer"), tostring(reason))
     child:_drop()
 end
 

@@ -15,6 +15,9 @@ local check = require("assert")
 local digest = require("nupp.digest.internal.sha256")
 local data = require("bytes").digest
 
+local regex = require("regex")
+local ANSWERSSIXTYFOURLOWERCASEHEXADECIMALDIGITSATEVERYLENGTHPATTERN = regex.compile([[^[a-f0-9]+$]])
+
 local M = {}
 
 -- FIPS 180-4's examples and the two long messages published with them.
@@ -54,7 +57,10 @@ end
 function M.answersSixtyFourLowercaseHexadecimalDigitsAtEveryLength()
     for length = 0, 200 do
         local answer = digest.sha256(("abcdefghij"):rep(21):sub(1, length))
-        check(answer:match("^[0-9a-f]+$") ~= nil and #answer == 64, ("length %d answered %q"):format(length, answer))
+        check(
+            ANSWERSSIXTYFOURLOWERCASEHEXADECIMALDIGITSATEVERYLENGTHPATTERN:test(answer) and #answer == 64,
+            ("length %d answered %q"):format(length, answer)
+        )
     end
 end
 

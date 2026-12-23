@@ -68,8 +68,8 @@ local sample = codec:decode(
 assert(sample.names[2] == "b" and sample.coordinates[1] == 1.5 and sample.counts["a"] == 4)
 assert(sample.signed == -9223372036854775808LL and sample.unsigned == 18446744073709551615ULL)
 local encoded = codec:encode(containers, sample)
-assert(encoded:find('"signed":-9223372036854775808', 1, true))
-assert(encoded:find('"unsigned":18446744073709551615', 1, true))
+assert(encoded:has("\"signed\":-9223372036854775808"))
+assert(encoded:has("\"unsigned\":18446744073709551615"))
 assert(codec:decode(containers, encoded).unsigned == sample.unsigned)
 
 local record Enumerated

@@ -7,6 +7,9 @@ module nupp.tools.build.capabilities
 local fs = require("nupp.compiler.fs")
 local json = require("serde.json")
 
+local regex = require("regex")
+local IDENTIFIERPATTERN = regex.compile([[^[A-Za-z0-9][A-Za-z0-9\-._]*$]])
+
 export type Entry = {
     kind: string,
     name: string,
@@ -17,7 +20,7 @@ export type Entry = {
 local ENTRY_KEYS = {api = true, entry = true, kind = true, name = true}
 
 local function identifier(value)
-    return type(value) == "string" and value:match("^[A-Za-z0-9][A-Za-z0-9_.-]*$") ~= nil
+    return type(value) == "string" and IDENTIFIERPATTERN:test(value)
 end
 
 local function readDescriptor(record, dependencyName): {Entry}?, string?

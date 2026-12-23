@@ -39,9 +39,9 @@ return {
     testAssert.eq(project.build(dir), 0)
     assert(exists(dir .. "/out/lib/" .. libraryName("tiny")), "C shared library emitted")
     local binding = read(dir .. "/out/generated/tiny.nupp")
-    assert(binding:find("module tiny", 1, true), "C binding is a declared module")
-    assert(binding:find("export = {", 1, true), "C binding exports its collected declarations")
-    assert(binding:find("cdef function tiny_add", 1, true), "typed binding generated")
+    assert(binding:has("module tiny"), "C binding is a declared module")
+    assert(binding:has("export = {"), "C binding exports its collected declarations")
+    assert(binding:has("cdef function tiny_add"), "typed binding generated")
     write(dir .. "/native/tiny.h", table.concat({"int tiny_add(int a, int b);", "int tiny_sub(int a, int b);",}, "\n"))
     write(
         dir .. "/native/tiny.c",
@@ -51,10 +51,7 @@ return {
         )
     )
     testAssert.eq(project.build(dir), 0, "changed native input rebuilds")
-    assert(
-        read(dir .. "/out/generated/tiny.nupp"):find("cdef function tiny_sub", 1, true),
-        "header change reimports bindings"
-    )
+    assert(read(dir .. "/out/generated/tiny.nupp"):has("cdef function tiny_sub"), "header change reimports bindings")
     remove(dir)
 end
 

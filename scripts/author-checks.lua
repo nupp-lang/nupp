@@ -69,7 +69,7 @@ local checks = runner.checks(options)
 if options.only then
     local kept = {}
     for _, entry in ipairs(checks) do
-        if ("," .. options.only:lower() .. ","):find("," .. entry.name:lower() .. ",", 1, true) then
+        if ("," .. options.only:lower() .. ","):has("," .. entry.name:lower() .. ",") then
             kept[#kept + 1] = entry
         end
     end

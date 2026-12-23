@@ -11,6 +11,9 @@ local remove = fixture.remove
 local hostSystem = require("helpers.projectfixture").hostSystem
 local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
 
+local regex = require("regex")
+local CANONICALPATHSFOLLOWLINKSANDKEEPMISSINGONESOBSERVABLEPATTERN = regex.compile([[^[A-Za-z]:/]])
+
 local M = {}
 
 function M.projectFixturesWriteNestedPathsLiterally()
@@ -27,7 +30,10 @@ end
 function M.canonicalPathsFollowLinksAndKeepMissingOnesObservable()
     local dir = tempProject({["real/file.txt"] = "x\n"})
     local real = fs.canonical(dir .. "/real/file.txt")
-    assert(real:sub(1, 1) == "/" or real:match("^%a:/"), "a canonical path is absolute: " .. real)
+    assert(
+        real:sub(1, 1) == "/" or CANONICALPATHSFOLLOWLINKSANDKEEPMISSINGONESOBSERVABLEPATTERN:test(real),
+        "a canonical path is absolute: " .. real
+    )
     assert(read(real) == "x\n", "the canonical path names the same file")
     testAssert.eq(fs.canonical(dir .. "/real/../real/./file.txt"), real, "dot segments are resolved")
     local missing = fs.canonical(dir .. "/real/absent.txt")
@@ -36,7 +42,7 @@ function M.canonicalPathsFollowLinksAndKeepMissingOnesObservable()
         testAssert.eq(process.run({"ln", "-s", "real", dir .. "/link"}), 0)
         testAssert.eq(fs.canonical(dir .. "/link/file.txt"), real, "a symbolic link is followed")
         local _, printed = process.capture({"realpath", dir .. "/link/file.txt"})
-        testAssert.eq(real, (printed:gsub("%s+$", "")), "the answer agrees with realpath")
+        testAssert.eq(real, (printed:trimend()), "the answer agrees with realpath")
         testAssert.eq(
             fs.canonical(dir .. "/link/absent.txt"),
             fs.absolute(dir .. "/link/absent.txt"),

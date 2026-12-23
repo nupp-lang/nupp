@@ -16,6 +16,14 @@ local cleanup = require("nupp.compiler.vm.nativecleanup")
 local sink = require("nupp.compiler.s0.nativegraph")
 local fs = require("nupp.compiler.fs")
 local oracle = require("nupp.compiler.s0.oracle")
+
+local regex = require("regex")
+local ANSWERASRECORDEDPATTERN = regex.compile([[^[^\n]*\n[^\n]*\n([^\n]*)]])
+local STORINGPATTERN = regex.compile([[\n[^\n]+$]])
+local CALLEEPATTERN = regex.compile([[([A-Za-z0-9_]+)$]])
+local GUESTHEAPOPENPATTERN = regex.compile([[^guestheap open1 appendString [A-Za-z0-9_]+ close1 -> 0$]])
+local OPENCREATEPATTERN = regex.compile([[[ ]open1 create [A-Za-z0-9 ]* start fail retain close1 -> 0$]])
+local PASSEDPATTERN = regex.compile([[\(-?[0-9]+,]])
 local M = {}
 
 -- Units of this suite's own, built in the runtime's session.
@@ -501,10 +509,10 @@ local function answerAsRecorded(part)
             if did ~= nil then
                 ended = ended + 1
                 failing = failing + (failed and 1 or 0)
-                local _, made = did:match("^[^\n]*\n[^\n]*\n([^\n]*)"):gsub("%(", "")
+                local made = (ANSWERASRECORDEDPATTERN:find(did)?.:get(1)):count("(")
                 calling = calling + (made > 0 and 1 or 0)
                 several = several + (made > 1 and 1 or 0)
-                storing = storing + (did:find("\n[^\n]+$") and 1 or 0)
+                storing = storing + (STORINGPATTERN:test(did) and 1 or 0)
             else
                 unended = unended + 1
             end
@@ -805,7 +813,7 @@ end
 -- values the evaluator computed, read back through its address.
 function M.aStructOfTheUnitsModuleIsMadeInItsFrame()
     local r = runtime()
-    assert(operations(r, "localStruct"):find(" NativeLocal:voidptr ", 1, true), operations(r, "localStruct"))
+    assert(operations(r, "localStruct"):has(" NativeLocal:voidptr "), operations(r, "localStruct"))
     test.eq(8, answer(fixture(r, "localStruct"), 5), "the two fields of the struct")
 end
 
@@ -816,7 +824,7 @@ function M.aVariableWrittenALiteralAndAFieldKeepsItsKind()
     local r = runtime()
     local mine = fixture(r, "narrowWrittenTwice")
     local made = operations(r, "narrowWrittenTwice")
-    assert(made:find(" NativeConstant:uint32 ", 1, true), made)
+    assert(made:has(" NativeConstant:uint32 "), made)
     local field = {}
     for index = 1, 16 do
         field[256 + index] = 0
@@ -851,7 +859,7 @@ end
 function M.aLiteralIsAConstantOfTheThirtyTwoBitsItIsGivenTo()
     local r = runtime()
     local made = operations(r, "narrowLiteral")
-    assert(made:find(" NativeConstant:int32 ", 1, true), made)
+    assert(made:has(" NativeConstant:int32 "), made)
     local mine = called(fixture(r, "narrowLiteral"), 64, 9)
     assert(mine:find("," .. wordAt(64) .. ",1%) %-> 9$"), mine)
 end
@@ -874,12 +882,12 @@ function M.aLiteralOfThirtyTwoBitsKeepsItsSign()
     local zero = NULL_WORD
     for name, wanted in pairs(wants) do
         local made = operations(r, name)
-        assert(made:find(wanted, 1, true), name .. ": " .. made)
+        assert(made:has(wanted), name .. ": " .. made)
     end
 
     -- What each call was passed after the callee's address, and the answer.
     local function passed(name, argument, word)
-        return (called(fixture(r, name), argument, word):gsub("%(%) ", ""):gsub("%(%-?%d+,", "("))
+        return (PASSEDPATTERN:replace(called(fixture(r, name), argument, word):replace("() ", ""), "("))
     end
 
     local wide = wordAt(64)
@@ -901,10 +909,10 @@ end
 function M.aForeignResultOfThirtyTwoBitsIsReadAtThatKind()
     local r = runtime()
     local widened = operations(r, "narrowResult")
-    assert(widened:find(" NativeHelperCall:uint32 NativeWordCast:uint64 ", 1, true), widened)
+    assert(widened:has(" NativeHelperCall:uint32 NativeWordCast:uint64 "), widened)
     for _, name in ipairs({"narrowBinding", "narrowAssigned"}) do
         local made = operations(r, name)
-        assert(made:find(" NativeHelperCall:uint32 ", 1, true), made)
+        assert(made:has(" NativeHelperCall:uint32 "), made)
     end
     for _, name in ipairs({"narrowResult", "narrowBinding", "narrowAssigned"}) do
         local mine = called(fixture(r, name), 64, 9)
@@ -1035,7 +1043,7 @@ local function linked(r, name, arguments, words)
     local machine, within = fixture(r, name), fixture(r, "within")
     local hooks = {
         call = function(import, _, passed)
-            assert(machine.importNames[import]:find("within$"), machine.importNames[import])
+            assert(machine.importNames[import]:endswith("within"), machine.importNames[import])
             local result = oracle.run(within, passed, memory, {}, 1000)
 
             return result.status, result.word, result.word2
@@ -1213,7 +1221,7 @@ function M.aHandlerIsBuiltAndEndsInItsTransfers()
     for _, opcode in ipairs({1, 2, 3}) do
         assert(did(opcode, 2) ~= plain, "opcode " .. opcode .. " does not run its arm")
     end
-    assert(did(1, 2):find("checked(" .. wordAt(136), 1, true), did(1, 2))
+    assert(did(1, 2):has("checked(" .. wordAt(136)), did(1, 2))
     local ended, distinct = handlerRuns(r, FIXTURE .. ".stepped", {0, 1, 2, 3, 4})
     assert(ended > 0 and distinct >= 4, "the handler's arms did " .. distinct .. " things")
     local every = {}
@@ -1295,7 +1303,7 @@ function M.aServiceThatRecordsItsOperationsProvesTheEvaluatorsGraph()
         end
         assert(replaced, name .. " does not call " .. callee)
         local ok, why = pcall(service.verifyScope, g)
-        assert(not ok and tostring(why):find("^native service: "), name .. ": a replaced call: " .. tostring(why))
+        assert(not ok and tostring(why):startswith("native service: "), name .. ": a replaced call: " .. tostring(why))
     end
     -- A store of what the unit initializes, given another value.
     for _, name in ipairs({"nupp.runtime.vm.arena.openWith", "nupp.runtime.vm.heap.allocRaw"}) do
@@ -1312,7 +1320,7 @@ function M.aServiceThatRecordsItsOperationsProvesTheEvaluatorsGraph()
         end
         assert(changed, name .. " stores no field")
         local ok, why = pcall(service.verifyScope, g)
-        assert(not ok and tostring(why):find("^native service: "), name .. ": a changed store: " .. tostring(why))
+        assert(not ok and tostring(why):startswith("native service: "), name .. ": a changed store: " .. tostring(why))
     end
 end
 
@@ -1442,7 +1450,7 @@ local function calls(r, name, machine, answers, fails, retained)
     local trace, opened, opens = {}, {}, 0
     local hooks = {
         call = function(import, _, passed)
-            local callee = machine.importNames[import]:match("([%w_]+)$")
+            local callee = CALLEEPATTERN:find(machine.importNames[import])?.:get(1)
             local answer = answers and answers[callee] or 3072 + 8 * #trace
             if callee == "open" then
                 opens = opens + 1
@@ -1515,7 +1523,7 @@ function M.aScopedUnitReleasesItsOwnerWhereACallFails()
     )
     test.eq(released(r, "ownerHeldToReturn", nil, "open1"), "guestheap open1 -> 0")
     local raised = released(r, "ownerFromCall", {appendString = 1})
-    assert(raised:find("^guestheap open1 appendString [%w_]+ close1 %-> 0$"), raised)
+    assert(GUESTHEAPOPENPATTERN:test(raised), raised)
     test.eq(released(r, "ownerFromCall", {appendString = 0}), "guestheap open1 appendString finish close1 -> 0")
 end
 
@@ -1552,7 +1560,7 @@ function M.aUnitThatHoldsOwnersRetainsItsRootsBeforeAFailureReleasesThem()
     local r = runtime()
     local answers = {range = 1, extent = 1 << 20, overlap = 0, base = 2048, start = 0}
     local trace = releasedIn(r, CONSTRUCTS[2], answers)
-    assert(trace:find(" open1 create [%w ]* start fail retain close1 %-> 0$"), trace)
+    assert(OPENCREATEPATTERN:test(trace), trace)
 end
 
 -- Nothing but the evaluator builds a unit of the runtime: a unit it
@@ -1576,8 +1584,8 @@ function M.aUnitTheEvaluatorRefusesIsAnErrorThatNamesIt()
     end
     local ok, why = pcall(units.graph, item.owner, copied, item.profile)
     assert(not ok, "a fault of the evaluator's was hidden")
-    assert(tostring(why):find("issued unit options required", 1, true), tostring(why))
-    assert(not tostring(why):find("is not built", 1, true), tostring(why))
+    assert(tostring(why):has("issued unit options required"), tostring(why))
+    assert(not tostring(why):has("is not built"), tostring(why))
 end
 
 -- The reviewed heap services (`nativeframecontract.buildHeapServices`),

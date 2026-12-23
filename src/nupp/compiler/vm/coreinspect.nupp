@@ -28,6 +28,10 @@ local fs = require("nupp.compiler.fs")
 local parser = require("nupp.compiler.syntax.parser")
 local checker: any = require("nupp.compiler.check")
 
+local regex = require("regex")
+local FLOATTEXTPATTERN = regex.compile([=[[Ee.]]=])
+local SPACEPATTERN = regex.compile([=[[[:space:]]]=])
+
 -- What a listing reports as the backend that lowered it.
 export const BACKEND = "core"
 -- The graph profile and executable version the core runs.
@@ -149,7 +153,7 @@ local function floatText(bytes: string): string
     for digits = 15, 16 do
         local text = string.format("%." .. tostring(digits) .. "g", value)
         if tonumber(text) == value then
-            return text:find("[.eE]") and text or text .. ".0"
+            return FLOATTEXTPATTERN:test(text) and text or text .. ".0"
         end
     end
 
@@ -272,7 +276,9 @@ local function describeFunction(fn: any, owner: any, module: string, rows: {stri
         }
     end
 
-    rows[#rows + 1] = ("function %s %d %d %d"):format((name:gsub("%s", "_")), fn.owner, fn.nparams, fn.valueCount)
+    rows[
+        #rows + 1
+    ] = ("function %s %d %d %d"):format((SPACEPATTERN:replace(name, "_")), fn.owner, fn.nparams, fn.valueCount)
     local first = instructions[1]
     if first ~= nil and first.line ~= nil then
         mapping[#mapping + 1] = {generatedLine = #rows, sourceLine = first.line as integer, role = "derived"}

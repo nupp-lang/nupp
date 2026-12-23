@@ -7,6 +7,9 @@ local closure = require("tools.packaging.builtinclosure")
 
 local FIXTURES = require("helpers.paths").absoluteTests .. "/tools/packaging/fixtures/builtinclosure"
 
+local regex = require("regex")
+local XMLISCARRIEDONLYWHEREITISREACHEDPATTERN = regex.compile([[([^/]+)$]])
+
 local M = {}
 
 function M.aFixtureBuiltinIsCarriedOnlyWhereItIsReached()
@@ -67,7 +70,7 @@ function M.xmlIsCarriedOnlyWhereItIsReached()
             (
                 "builtin closure: %s %d bytes, xml uses %d bytes, serde.xml %d bytes\n"
             ):format(
-                hellos[index].source:match("([^/]+)$"),
+                XMLISCARRIEDONLYWHEREITISREACHEDPATTERN:find(hellos[index].source)?.:get(1),
                 result.sizes.hello,
                 result.sizes.uses,
                 result.sizes.difference

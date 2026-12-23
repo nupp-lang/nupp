@@ -4,7 +4,7 @@ module nupp.core.catalogerrorslibrary
 -- line that called the library function.
 local function says(ok: boolean, message: string, line: integer, text: string): boolean
     local at = ":" .. tostring(line) .. ": "
-    return not ok and string.find(message, at .. text, 1, true) ~= nil and string.sub(message, -#text) == text
+    return not ok and message:has(at .. text) and string.sub(message, -#text) == text
 end
 
 local nothing: string? = nil
@@ -75,7 +75,7 @@ end
 local ok11, e11 = pcall(function(): number
     return (nothing as number) ^ 2
 end)
-if not ok11 and string.find(tostring(e11), "attempt to perform arithmetic on a nil value", 1, true) then
+if not ok11 and tostring(e11):has("attempt to perform arithmetic on a nil value") then
     score = score + 1024
 end
 local ok12, e12 = pcall(function(): string

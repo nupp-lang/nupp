@@ -229,7 +229,7 @@ local function occurrence(filter: Prefilter, state: Cursor, s: string, index: in
     local from = state.from[index]
     local found = state.found[index]
     if from == 0 or from > at or (found ~= 0 and found < at) then
-        found = string.find(s, filter.needles[index], at, true) ?? 0
+        found = s:index(filter.needles[index], at) ?? 0
         state.from[index] = at
         state.found[index] = found
     end

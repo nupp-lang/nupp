@@ -7,6 +7,10 @@ local reader = require("nupp.compiler.s0.reader")
 local allocate = require("nupp.compiler.s0.allocate")
 local check = require("nupp.compiler.s0.allocationcheck")
 
+local regex = require("regex")
+local TWINPATTERN = regex.compile([[(?s)vload.i64x2 v0]])
+local TWINPATTERN2 = regex.compile([[(?s)vreduce.i64x2 add v1]])
+
 local function target(tiny: boolean): allocate.Target
     local preserved: {boolean} = {}
     for r = 25, 29 do
@@ -345,14 +349,14 @@ block0(v0: i64):
 ]]
         ):format(convention)
         local ok, problem = pcall(allocate.run, parse(across), wide)
-        assert(not ok and tostring(problem):find("live across a call", 1, true), tostring(problem))
+        assert(not ok and tostring(problem):has("live across a call"), tostring(problem))
         -- The checker finds it by its own dataflow, whatever the allocator said.
-        local twin = across:gsub("vload.i64x2 v0", "iadd v0, v0"):gsub("vreduce.i64x2 add v1", "iadd v1, v1")
+        local twin = TWINPATTERN2:replace(TWINPATTERN:replace(across, "iadd v0, v0"), "iadd v1, v1")
         local scalar = parse(twin)
         local sa = allocate.run(scalar, wide)
         local crossing = parse(across)
         ok, problem = pcall(check.run, crossing, wide, sa)
-        assert(not ok and tostring(problem):find("live across a call", 1, true), tostring(problem))
+        assert(not ok and tostring(problem):has("live across a call"), tostring(problem))
     end
     -- A vector dead before the call is fine.
     local early = parse(

@@ -2,19 +2,25 @@
 -- "stack traceback:" listing of the levels from `level` outward. A message
 -- that is no string or number is answered unchanged.
 local test = require("assert")
+
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[[^\n]+]])
+local SKIPPEDPATTERN = regex.compile([[\(skipping ([0-9]+) levels\)]])
 local M = {}
 
 -- The VM lists its frames in a form of its own; the core lists them as Lua's
 -- luaL_traceback does, which the checks of the listing itself read.
-local LISTS_AS_LUA = debug.traceback():find(" at pc ", 1, true) == nil
+local LISTS_AS_LUA = not debug.traceback():has(" at pc ")
 
 local HERE = debug.getinfo(1, "S").short_src
 
 local function lines(text)
     local found = {}
-    for line in text:gmatch("[^\n]+") do
+    for linematch in LINEPATTERN:each(text) do
+        local line = linematch.text
         found[#found + 1] = line
     end
+
     return found
 end
 
@@ -92,12 +98,13 @@ function M.aDeepStackSkipsItsMiddleLevels()
             return (debug.traceback("deep"))
         end
         local text = deep(n - 1)
+
         return text
     end
 
     local text = deep(40)
-    assert(text:find("\n\t...\t(skipping ", 1, true), text)
-    local skipped = tonumber(text:match("%(skipping (%d+) levels%)"))
+    assert(text:has("\n\t...\t(skipping "), text)
+    local skipped = tonumber(SKIPPEDPATTERN:find(text)?.:get(1))
     -- Ten levels before the skipped ones and eleven after, Lua's, each
     -- level a line, and a tail call's note one more.
     local levels = 0
@@ -111,7 +118,8 @@ function M.aDeepStackSkipsItsMiddleLevels()
 end
 
 function M.anotherThreadsListingIsItsOwn()
-    local co = coroutine.create(function() end)
+    local co = coroutine.create(function()
+    end)
     local text = debug.traceback(co, "suspended")
     test.eq(text:sub(1, #"suspended\nstack traceback:"), "suspended\nstack traceback:")
     if LISTS_AS_LUA then
@@ -132,12 +140,12 @@ function M.xpcallTakesItAsItsMessageHandler()
     local ok, text = xpcall(fails, debug.traceback)
     test.eq(ok, false)
     test.eq(type(text), "string")
-    assert(text:find("boom\nstack traceback:", 1, true), text)
+    assert(text:has("boom\nstack traceback:"), text)
     if LISTS_AS_LUA then
         -- The handler runs on the failing stack: its listing names the line
         -- that raised.
         local line = debug.getinfo(fails, "S").linedefined + 1
-        assert(text:find("\n\t" .. HERE .. ":" .. line .. ": in ", 1, true), text)
+        assert(text:has("\n\t" .. HERE .. ":" .. line .. ": in "), text)
     end
 end
 

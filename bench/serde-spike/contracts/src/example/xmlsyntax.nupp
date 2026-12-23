@@ -3,6 +3,17 @@ module example.xmlsyntax
 local core = require("serde")
 local utf8 = require("utf8")
 
+local regex = require("regex")
+local DECIMALPATTERN = regex.compile([[^#([0-9]+)$]])
+local HEXPATTERN = regex.compile([[^#x([A-Fa-f0-9]+)$]])
+local PREFIXPATTERN = regex.compile([[^([^:]+):([^:]+)$]])
+local SPACEPATTERN = regex.compile([=[[[:space:]]]=])
+local VALUEPATTERN = regex.compile([[^([A-Za-z_][A-Za-z0-9\-.:_]*)]])
+local NONSPACEPATTERN = regex.compile([=[[^[:space:]]]=])
+local VALUEPATTERN2 = regex.compile([=[[\t\n]]=])
+local PREFIXPATTERN2 = regex.compile([[(?s)^xmlns:(.+)$]])
+local READERPATTERN = regex.compile([=[[\x00-\x08\x0B\x0C\x0E-\x1F]]=])
+
 -- This fixture accepts ASCII qualified names and UTF-8 content. It deliberately
 -- refuses DTDs and processing instructions; it never fetches external entities.
 export record Field is core.WireField
@@ -39,21 +50,21 @@ local function unescape(text: string): string
     local parts: {string} = {}
     local position: integer = 1
     while true do
-        local first = text:find("&", position, true)
+        local first = text:index("&", position)
         if first == nil then
             parts[#parts + 1] = text:sub(position);
             break
         end
         parts[#parts + 1] = text:sub(position, first - 1)
-        local last = text:find(";", first + 1, true)
+        local last = text:index(";", first + 1)
         if last == nil then
             error("unterminated XML entity", 2)
         end
         local entity = text:sub(first + 1, last - 1)
         local value = entities[entity]
         if value == nil then
-            local decimal = entity:match("^#(%d+)$")
-            local hex = entity:match("^#x([%da-fA-F]+)$")
+            local decimal = DECIMALPATTERN:find(entity)?.:get(1)
+            local hex = HEXPATTERN:find(entity)?.:get(1)
             local number = decimal ~= nil and tonumber(decimal) or hex ~= nil and tonumber(hex, 16) or nil
             if number == nil
                 or number > 1114111
@@ -74,7 +85,8 @@ local function unescape(text: string): string
 end
 
 local function field(qualified: string, role: "attribute" | "element", bindings: {[string]: string}): Field
-    local prefix, name = qualified:match("^([^:]+):([^:]+)$")
+    local prefixmatch = PREFIXPATTERN:find(qualified)
+    local prefix, name = prefixmatch?.:get(1), prefixmatch?.:get(2)
     local uri: string = ""
     if prefix ~= nil then
         local found = bindings[prefix]
@@ -83,7 +95,7 @@ local function field(qualified: string, role: "attribute" | "element", bindings:
         end
         uri = found
     else
-        if qualified:find(":", 1, true) then
+        if qualified:has(":") then
             error("invalid XML qualified name", 2)
         end
         name = qualified
@@ -104,13 +116,13 @@ export record Reader
     @private events: integer
 
     function space(self): nil
-        while self.input:sub(self.position, self.position):match("%s") do
+        while SPACEPATTERN:test(self.input:sub(self.position, self.position)) do
             self.position += 1
         end
     end
 
     function name(self): string
-        local value = self.input:sub(self.position):match("^([A-Za-z_][A-Za-z0-9_.:-]*)")
+        local value = VALUEPATTERN:find(self.input:sub(self.position))?.:get(1)
         if value == nil then
             error("expected an ASCII XML qualified name", 2)
         end
@@ -138,21 +150,21 @@ export record Reader
                 return nil
             end
             if self.input:sub(position, position + 3) == "<!--" then
-                local last = self.input:find("-->", position + 4, true)
-                if last == nil or self.input:sub(position + 4, last - 1):find("--", 1, true) then
+                local last = self.input:index("-->", position + 4)
+                if last == nil or self.input:sub(position + 4, last - 1):has("--") then
                     error("invalid XML comment", 2)
                 end
                 self.position = last + 3
             elseif self.input:sub(position, position) ~= "<" then
-                local last = self.input:find("<", position, true) or #self.input + 1
+                local last = self.input:index("<", position) or #self.input + 1
                 local text = self.input:sub(position, last - 1)
                 self.position = last
                 if #self.frames == 0 then
-                    if text:find("%S") then
+                    if NONSPACEPATTERN:test(text) then
                         error("text outside XML root", 2)
                     end
                 else
-                    if text:find("]]>", 1, true) then
+                    if text:has("]]>") then
                         error("invalid XML text", 2)
                     end
                     return Event(kind = "text", attributes = {}, text = unescape(text))
@@ -210,17 +222,17 @@ export record Reader
                     if quote ~= '"' and quote ~= "'" then
                         error("expected quoted XML attribute", 2)
                     end
-                    local last = self.input:find(quote, self.position + 1, true)
+                    local last = self.input:index(quote, self.position + 1)
                     if last == nil then
                         error("unterminated XML attribute", 2)
                     end
                     local text = self.input:sub(self.position + 1, last - 1)
-                    if text:find("<", 1, true) then
+                    if text:has("<") then
                         error("invalid XML attribute value", 2)
                     end
-                    local value = unescape((text:gsub("[\t\n]", " ")))
+                    local value = unescape((VALUEPATTERN2:replace(text, " ")))
                     self.position = last + 1
-                    local prefix = name:match("^xmlns:(.+)$")
+                    local prefix = PREFIXPATTERN2:find(name)?.:get(1)
                     if name == "xmlns" then
                         bindings[""] = value
                     elseif prefix ~= nil then
@@ -276,12 +288,12 @@ end
 export function reader(input: string): Reader
     if #input > 16777216
         or not utf8.isvalid(input)
-        or input:find("[%z\1-\8\11\12\14-\31]")
+        or READERPATTERN:test(input)
         or input:find("\239\191[\190\191]")
     then
         error("invalid XML input", 2)
     end
-    input = input:gsub("\r\n", "\n"):gsub("\r", "\n")
+    input = input:replace("\r\n", "\n"):replace("\r", "\n")
 
     return Reader(input = input, position = 1, frames = {}, pendingEnd = false, roots = 0, events = 0)
 end

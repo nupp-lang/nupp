@@ -6,6 +6,9 @@ local check = require("nupp.compiler.check")
 local program = require("program")
 local envMod = require("nupp.compiler.project.env")
 
+local regex = require("regex")
+local FUNCTIONTOTALPATTERN = regex.compile([[(?s)function m.total\(\)]])
+
 local sharedEnv = envMod.new(".")
 
 local function diagnostics(src, enabled)
@@ -61,15 +64,15 @@ function M.reportsClosedRuntimeWorkWithTheComputedResult()
     local at = found[1]
     testAssert.eq(at.lint, "prefer-comptime", "lint name")
     testAssert.eq(at.severity, "warning", "configured level")
-    assert(at.help and at.help:find("reduces to `140`", 1, true), at.help)
+    assert(at.help and at.help:has("reduces to `140`"), at.help)
 end
 
 function M.offersAnApiPreservingComptimeFix()
     local at = diagnostics(TOTAL)[1]
     testAssert.eq(#(at.fixes or {}), 1, "one unambiguous fix")
     local rewritten = applyFix(TOTAL, at.fixes[1])
-    assert(rewritten:find("function m.total%(%)"), rewritten)
-    assert(rewritten:find("return comptime do", 1, true), rewritten)
+    assert(FUNCTIONTOTALPATTERN:test(rewritten), rewritten)
+    assert(rewritten:has("return comptime do"), rewritten)
     local parsed = parser.parse(rewritten, "fixed.nupp")
     testAssert.eq(#parsed.errors, 0, "the fix parses")
     for _, diagnostic in ipairs(

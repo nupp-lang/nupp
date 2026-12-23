@@ -3,7 +3,10 @@
 -- and run against their current outputs. The geometry library is measured
 -- against these, so they stay as they are while the library changes.
 local fs = require("nupp.compiler.fs")
-local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/../../..")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
+local ROOT = fs.absolute(assert(ROOTPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)) .. "/../../..")
 
 local M = {}
 

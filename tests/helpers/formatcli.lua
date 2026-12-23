@@ -8,6 +8,9 @@ local NUPP = HERE .. "/../bin/nupp"
 
 local tempProject = require("helpers.tempproject").create
 
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[([^\n]+)]])
+
 local function readFile(path)
     local f = assert(io.open(path, "rb"))
     local text = f:read("*a")
@@ -28,7 +31,8 @@ end
 
 local function lines(text)
     local out = {}
-    for line in text:gmatch("([^\n]+)") do
+    for linematch in LINEPATTERN:each(text) do
+        local line = linematch:get(1)
         out[#out + 1] = line
     end
     table.sort(out)

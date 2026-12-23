@@ -38,19 +38,27 @@
 -- an interpreter with no JIT compiled in, so NO_JIT changes nothing there.
 -- The core bundles come from the guest runner (`run.lua benchworkloads
 -- workloadLoops` in ../guests); the bridge from scripts/core-bridge.
-local HERE = debug.getinfo(1, "S").source:match("^@(/.*)/[^/]*$")
+local regex = require("regex")
+local HEREPATTERN = regex.compile([[(?s)^@(/.*)/[^/]*$]])
+local ITEMPATTERN = regex.compile([[[^,]+]])
+local NAMEPATTERN = regex.compile([[(?s)^([^=]+)=(.+)$]])
+local MEDIANPATTERN = regex.compile([["medianMs":([Ee0-9+\-.]+)]])
+local NAMEPATTERN2 = regex.compile([["name":"([^"]+)"]])
+
+local HERE = HEREPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)
 local ROOT = os.getenv("NUPP_COMPILER_ROOT") or (HERE and HERE .. "/../../..") or "../../.."
 local BRIDGE = os.getenv("NUPP_CORE_BRIDGE") or ROOT .. "/build/c-core-bridge/nupp-core"
 local SOURCE = ROOT .. "/bench/vm/workloads.bench.nupp"
 local CASES = {"fib", "closures", "records", "tables", "strings", "loops"}
 
 local function quote(value)
-    return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+    return "'" .. tostring(value):replace("'", "'\\''") .. "'"
 end
 
 local function split(text)
     local list = {}
-    for item in text:gmatch("[^,]+") do
+    for itemmatch in ITEMPATTERN:each(text) do
+        local item = itemmatch.text
         list[#list + 1] = item
     end
 
@@ -58,7 +66,8 @@ local function split(text)
 end
 
 local function pair(text, option)
-    local name, value = assert(text, option .. " takes NAME=BUNDLE"):match("^([^=]+)=(.+)$")
+    local namematch = NAMEPATTERN:find((assert(text, option .. " takes NAME=BUNDLE")))
+    local name, value = namematch?.:get(1), namematch?.:get(2)
     return assert(name, option .. " takes NAME=BUNDLE"), value
 end
 
@@ -107,8 +116,8 @@ local function record(command, case)
     local pipe = assert(io.popen(command .. " 2>/dev/null"))
     local printed = pipe:read("*a")
     pipe:close()
-    local median = tonumber(printed:match('"medianMs":([%d%.eE+-]+)'))
-    if not median or printed:match('"name":"([^"]+)"') ~= case then
+    local median = tonumber(MEDIANPATTERN:find(printed)?.:get(1))
+    if not median or NAMEPATTERN2:find(printed)?.:get(1) ~= case then
         return nil
     end
 

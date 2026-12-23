@@ -18,6 +18,12 @@ local scalars = require("serde.xml.internal.scalars")
 local reflect = require("types.reflect")
 local byteapi = require("bytes")
 
+local regex = require("regex")
+local WIRENAMEPATTERN = regex.compile([[([A-Z])([A-Z][a-z])]])
+local PREFIXPATTERN = regex.compile([[^([^:]+):]])
+local LOCALNAMEPATTERN = regex.compile([[([^:]*)$]])
+local WIRENAMEPATTERN2 = regex.compile([[([a-z])([A-Z])]])
+
 local type Cursor = cursors.Cursor
 
 local find = string.find
@@ -164,7 +170,7 @@ export type Options = {
 
 local function wireName(name: string, naming: string?): string
     if naming == "snakecase" then
-        return name:gsub("(%u)(%u%l)", "%1_%2"):gsub("(%l)(%u)", "%1_%2"):lower()
+        return WIRENAMEPATTERN2:replace(WIRENAMEPATTERN:replace(name, "${1}_${2}"), "${1}_${2}"):lower()
     elseif naming == "camelcase" then
         local result = name:gsub("_([%a])", string.upper)
         return result
@@ -711,7 +717,7 @@ end
 
 local function member(wire: string, field: string?, value: Value, fast: boolean, namespace: string?): Member
     local lit = literal(wire)
-    local prefix = string.match(wire, "^([^:]+):")
+    local prefix = PREFIXPATTERN:find(wire)?.:get(1)
     local declaration = prefix ~= nil and " xmlns:" .. (prefix as string) .. "=\"" or " xmlns=\""
     local open = namespace ~= nil and "<" .. wire .. declaration .. escapeattribute(namespace) .. "\">"
         or "<" .. wire .. ">"
@@ -728,7 +734,7 @@ local function member(wire: string, field: string?, value: Value, fast: boolean,
         openfast = "^%s*<" .. lit .. ">",
         closefast = "^%s*</" .. lit .. "%s*>",
         uri = namespace,
-        localname = string.match(wire, "([^:]*)$") as string
+        localname = LOCALNAMEPATTERN:find(wire)?.:get(1) as string
     )
 end
 

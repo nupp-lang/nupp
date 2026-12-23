@@ -1,5 +1,9 @@
 module nupp.core.catalogosfilesystem
 
+local regex = require("regex")
+local NAMESPATTERN = regex.compile([[(?s)^.*/fs-[^/]*/]])
+local PRETXTPATTERN = regex.compile([[/pre[^/]*\.txt$]])
+
 -- Main's os filesystem and system functions on the core, as main answers
 -- them: mkdir, exists, stat, list, copy, symlink, readlink, glob,
 -- writeatomic, mktemp, mktempdir, uuid, randombytes, the clocks, io.Path
@@ -111,7 +115,7 @@ do
         local paths = assert(os.glob(pattern))
         local out: {string} = {}
         for _, path in ipairs(paths) do
-            out[#out + 1] = (tostring(path):gsub("^.*/fs%-[^/]*/", ""))
+            out[#out + 1] = (NAMESPATTERN:replace(tostring(path), ""))
         end
 
         return table.concat(out, ",")
@@ -132,7 +136,7 @@ do
     if temporary then
         name = temporary:tostring()
     end
-    check(temporaryError == nil and os.exists(name) == true and string.match(name, "/pre[^/]*%.txt$") ~= nil)
+    check(temporaryError == nil and os.exists(name) == true and PRETXTPATTERN:test(name))
     if temporary then
         temporary:close()
     end

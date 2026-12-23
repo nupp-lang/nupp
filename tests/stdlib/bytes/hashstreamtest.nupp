@@ -6,6 +6,9 @@ local io = require("io")
 local array = table.Array
 local span = require("bytes.span")
 local test = require("assert")
+
+local regex = require("regex")
+local HEXCODECISSTRICTANDROUNDTRIPSBYTESPATTERN = regex.compile([=[[^a-f0-9]]=])
 local M = {}
 
 function M.hashFamiliesKeepSeparateAlgorithmCatalogs(): nil
@@ -239,7 +242,7 @@ function M.hexCodecIsStrictAndRoundTripsBytes(): nil
     end
     local input = table.concat(parts)
     local encoded = byteapi.hexencode(input)
-    test(#encoded == 512 and not encoded:find("[^0-9a-f]"))
+    test(#encoded == 512 and not HEXCODECISSTRICTANDROUNDTRIPSBYTESPATTERN:test(encoded))
     test(byteapi.hexdecode(encoded) == input)
     test(byteapi.hexdecode(encoded:upper()) == input)
     test(byteapi.hexdecode("") == "")

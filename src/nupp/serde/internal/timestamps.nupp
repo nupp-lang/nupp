@@ -2,6 +2,16 @@ module nupp.serde.internal.timestamps
 
 local core = require("nupp.serde.internal.value")
 
+local regex = require("regex")
+local YPATTERN = regex.compile(
+    [[(?s)^([0-9][0-9][0-9][0-9])-([0-9][0-9])-([0-9][0-9])T([0-9][0-9]):([0-9][0-9]):([0-9][0-9])(.*)Z$]]
+)
+local DIGITSPATTERN = regex.compile([[^\.([0-9]+)$]])
+local FRACTIONPATTERN = regex.compile([[0+$]])
+local TEXTPATTERN = regex.compile([[^0+]])
+local SECONDSPATTERN = regex.compile([[^-?[0-9]+$]])
+local WHOLEPATTERN = regex.compile([[^(-?[0-9]+)\.([0-9]+)$]])
+
 local function leap(year: integer): boolean
     return year % 4 == 0 and (year % 100 ~= 0 or year % 400 == 0)
 end
@@ -14,7 +24,10 @@ end
 local months: {integer} = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
 
 export function parseDateTime(text: string): core.Timestamp
-    local y, m, d, h, minute, second, fraction = text:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)(.*)Z$")
+    local ymatch = YPATTERN:find(text)
+    local y, m, d, h, minute, second, fraction = ymatch?.:get(
+        1
+    ), ymatch?.:get(2), ymatch?.:get(3), ymatch?.:get(4), ymatch?.:get(5), ymatch?.:get(6), ymatch?.:get(7)
     if y == nil then
         error("expected a UTC date-time", 2)
     end
@@ -29,7 +42,7 @@ export function parseDateTime(text: string): core.Timestamp
     end
     local nanos: integer = 0
     if fraction ~= "" then
-        local digits = fraction:match("^%.(%d+)$")
+        local digits = DIGITSPATTERN:find(fraction)?.:get(1)
         if digits == nil or #digits > 9 then
             error("invalid nanosecond fraction", 2)
         end
@@ -77,7 +90,7 @@ export function dateTime(borrows value: core.Timestamp): string
         month += 1
     end
     local time = seconds - days * 86400
-    local fraction = value.nanos == 0 and "" or "." .. ("%09d"):format(value.nanos):gsub("0+$", "")
+    local fraction = value.nanos == 0 and "" or "." .. FRACTIONPATTERN:replace(("%09d"):format(value.nanos), "")
 
     return (
         "%04d-%02d-%02dT%02d:%02d:%02d%sZ"
@@ -103,13 +116,13 @@ local function step(digits: string, increase: boolean): string
     if carry == 1 then
         text = "1" .. text
     end
-    text = text:gsub("^0+", "")
+    text = TEXTPATTERN:replace(text, "")
 
     return text == "" and "0" or text
 end
 
 local function seconds(text: string): nil
-    if not text:match("^%-?%d+$") then
+    if not SECONDSPATTERN:test(text) then
         error("invalid epoch seconds", 2)
     end
     local digits = text:sub(1, 1) == "-" and text:sub(2) or text
@@ -133,11 +146,12 @@ export function epoch(borrows value: core.Timestamp): string
         whole = "0"
     end
 
-    return whole .. "." .. ("%09d"):format(nanos):gsub("0+$", "")
+    return whole .. "." .. FRACTIONPATTERN:replace(("%09d"):format(nanos), "")
 end
 
 export function parseEpoch(text: string): core.Timestamp
-    local whole, fraction = text:match("^(%-?%d+)%.(%d+)$")
+    local wholematch = WHOLEPATTERN:find(text)
+    local whole, fraction = wholematch?.:get(1), wholematch?.:get(2)
     if whole == nil then
         seconds(text)
         return core.Timestamp(seconds = text == "-0" and "0" or text, nanos = 0)

@@ -1,4 +1,8 @@
 local fixture = require("helpers.benchprocess")
+
+local regex = require("regex")
+local CURRENTBINPATTERN = regex.compile([[(?s)^current:.*[/\\]bin[/\\]nupp$]])
+local CURRENTPATTERN = regex.compile([[(?s)^current:(.+)$]])
 local testAssert = fixture.testAssert
 local json = fixture.json
 local NUPP = fixture.NUPP
@@ -130,7 +134,7 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch()
     testAssert.eq(report.ok, false, "and the document says so")
     local mismatch = false
     for _, diagnostic in ipairs(report.diagnostics) do
-        if tostring(diagnostic.message or diagnostic.msg):find("checksum mismatch", 1, true) then
+        if tostring(diagnostic.message or diagnostic.msg):has("checksum mismatch") then
             mismatch = true
         end
     end
@@ -140,7 +144,7 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch()
     testAssert.eq(comparison.noninferiorityPass, false, "and nothing passes")
     local candidate, baseline = report.benchmarks[1], comparison.baseline.benchmarks[1]
     assert(
-        candidate.summary.checksum:find("^current:.*[/\\]bin[/\\]nupp$"),
+        CURRENTBINPATTERN:test(candidate.summary.checksum),
         "this side kept the current compiler: " .. candidate.summary.checksum
     )
     testAssert.eq(baseline.summary.checksum, "other:" .. other, "the other side selected its own launcher")
@@ -159,7 +163,7 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch()
         end
     end
 
-    local current = assert(candidate.summary.checksum:match("^current:(.+)$"))
+    local current = assert(CURRENTPATTERN:find(candidate.summary.checksum)?.:get(1))
     status, report = run(current)
     testAssert.eq(status, 0, "the same executable on both sides agrees: " .. read(stdout))
     testAssert.eq(report.ok, true, "and the run succeeds")

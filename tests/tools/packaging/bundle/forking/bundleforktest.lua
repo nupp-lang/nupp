@@ -8,6 +8,9 @@ local test = require("helpers.bundlefixture").test
 local EXECUTABLE = require("helpers.bundlefixture").EXECUTABLE
 local BUILT = require("helpers.bundlefixture").BUILT
 
+local regex = require("regex")
+local TRUEPATTERN = regex.compile([[^true\t[0-9]+\n$]])
+
 local M = {}
 
 -- The task-scopes guide's fork inside a spawned child, with more items than
@@ -61,7 +64,7 @@ print(total == expected, total)
     local built, builtOk = run(dir, "'" .. NUPP .. "' build")
     assert(builtOk, "the forking binary builds: " .. built)
     local output, ranOk = run(dir, EXECUTABLE)
-    assert(ranOk and output:match("^true\t%d+\n$"), "children forking on a full scope all answered: " .. output)
+    assert(ranOk and TRUEPATTERN:test(output), "children forking on a full scope all answered: " .. output)
     os.execute("rm -rf '" .. dir .. "'")
 end
 

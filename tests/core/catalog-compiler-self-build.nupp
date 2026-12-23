@@ -12,6 +12,9 @@ module nupp.core.catalogcompilerselfbuild
 const cli = require("nupp.tools.vm.root")
 const {readFile} = require("nupp.compiler.fs")
 
+local regex = require("regex")
+local GENERATIONPATTERN = regex.compile([[bundle="\$here"/'?([^\n']+)'?]])
+
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = [[
 @requires-dynamically nupp.compiler.vm.corechunk
@@ -37,7 +40,7 @@ if status == 0 then
 end
 -- The launcher names its generation as `bundle="$here"/'nupp.core/DIGEST'`.
 local launcher = readFile(LAUNCHER)
-local generation = launcher and launcher:match("bundle=\"%$here\"/'?([^'\n]+)'?")
+local generation = launcher and GENERATIONPATTERN:find(launcher)?.:get(1)
 if generation ~= nil then
     score = score + 2
 end

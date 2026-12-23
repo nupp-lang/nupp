@@ -3,7 +3,10 @@ local span = require("bytes.span")
 local gpu = require("io.gpu")
 local generated = require("quantgemv")
 
-local here = assert(debug.getinfo(1, "S").source:match("^@(.*[/\\])"))
+local regex = require("regex")
+local HEREPATTERN = regex.compile([[(?s)^@(.*[/\\])]])
+
+local here = assert(HEREPATTERN:find(debug.getinfo(1, "S").source)?.:get(1))
 local now = dofile(here .. "clock.lua")
 local rows = tonumber(os.getenv("QUANT_ROWS") or 1024)
 local width = tonumber(os.getenv("QUANT_WIDTH") or 1024)

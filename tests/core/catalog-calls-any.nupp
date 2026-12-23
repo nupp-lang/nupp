@@ -33,7 +33,7 @@ local ok, e = pcall(function(): any
     local nope: any = 5
     return nope()
 end)
-if not ok and string.find(tostring(e), "attempt to call a number value", 1, true) ~= nil then
+if not ok and tostring(e):has("attempt to call a number value") then
     score = score + 100000
 end
 export const result = score

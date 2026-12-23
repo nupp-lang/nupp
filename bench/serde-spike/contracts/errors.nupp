@@ -13,7 +13,7 @@ assert(not ok and getmetatable(problem) == errors.Error)
 local diagnostic = problem as errors.Error
 assert(diagnostic.code == "syntax")
 assert(diagnostic.path == '$["id"]')
-assert(diagnostic.byte == input:find("42", 1, true))
+assert(diagnostic.byte == input:index("42"))
 
 local validSyntax = '{"identifier":"ok","created":"not an epoch"}'
 local success, failure = pcall(function(): unknown

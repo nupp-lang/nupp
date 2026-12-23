@@ -2,6 +2,9 @@ module nupp.core.librarycallsgen
 
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local coretexts = require("nupp.compiler.vm.coretexts")
+
+local regex = require("regex")
+local FAMILYPATTERN = regex.compile([[^([A-Za-z0-9]+)\.([A-Za-z0-9]+)$]])
 const SELECTOR_BITS: integer = 32
 const SELECTOR_BASE: integer = 4294967296
 
@@ -109,7 +112,8 @@ export function scalars(): string
     for _, group in ipairs(corelibrary.subjects()) do
         for _, entry in ipairs(group.calls) do
             if entry.scalar then
-                local family, operation = entry.scalar:match("^(%w+)%.(%w+)$")
+                local familymatch = FAMILYPATTERN:find(entry.scalar)
+                local family, operation = familymatch?.:get(1), familymatch?.:get(2)
                 assert(family and operation, "invalid core scalar identity")
                 if not seenFamilies[family] then
                     seenFamilies[family] = true

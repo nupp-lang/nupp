@@ -109,7 +109,7 @@ end
 function M.interpretationRefusesModuleState()
     local ok, problem = pcall(interpret.run, core, "tally", table.pack(2))
     test(not ok)
-    assert(tostring(problem):find("module state", 1, true), tostring(problem))
+    assert(tostring(problem):has("module state"), tostring(problem))
 end
 
 return M

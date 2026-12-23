@@ -109,11 +109,11 @@ local FAILURES = failures()
 -- else is the provider rejecting the stream.
 local function classify(reason)
     reason = tostring(reason)
-    if reason:find("ended before its trailer", 1, true) then
+    if reason:has("ended before its trailer") then
         return "truncated"
-    elseif reason:find("trailing bytes", 1, true) then
+    elseif reason:has("trailing bytes") then
         return "trailing"
-    elseif reason:find("exceeds max", 1, true) then
+    elseif reason:has("exceeds max") then
         return "limit"
     end
 
@@ -551,7 +551,7 @@ function M.abortReleasesUnfinishedStreams()
             local writer = facade.api.compress(format):writer(sink, {workspacebytes = 7})
             assert(writer:write(original))
             local ok, problem = pcall(writer.close, writer)
-            assert(not ok and tostring(problem):find("closed without finish", 1, true), tostring(problem))
+            assert(not ok and tostring(problem):has("closed without finish"), tostring(problem))
             collect()
 
             local bytes = read(format .. "-dynamic.bin")

@@ -15,6 +15,10 @@ local bridge = require("serde.document")
 local contexts = require("serde.codec")
 local utf8 = require("utf8")
 
+local regex = require("regex")
+local PLANPATTERN = regex.compile([[^[A-Za-z_][A-Za-z0-9\-._]*$]])
+local BLANKPATTERN = regex.compile([=[^[[:space:]]*$]=])
+
 export interface Policy
     field: function<M is core.Member>(self, member: M): syntax.Field
     flattened: function<M is core.Member>(self, member: M): boolean
@@ -50,7 +54,7 @@ local function plan<M is core.Member>(
     local kind = description.kind
     assert2(supported[kind], "unsupported XML fixture kind: " .. kind)
     local field = policy:field(description.member)
-    assert2(field.localName:match("^[A-Za-z_][A-Za-z0-9_.-]*$") ~= nil, "invalid XML local name")
+    assert2(PLANPATTERN:test(field.localName), "invalid XML local name")
     local flattened = policy:flattened(description.member)
     assert2(not flattened or kind == "list", "only XML lists can be flattened")
     assert2(
@@ -349,7 +353,7 @@ local record Input<M is core.Member> is core.Reader<M>, own.Closeable
         local index: integer = 0
         for _, item in ipairs(self.value.content) do
             if type(item) == "string" then
-                assert2((item as string):match("^%s*$") ~= nil, "XML list has mixed content")
+                assert2(BLANKPATTERN:test(item as string), "XML list has mixed content")
             else
                 local node = item as assembly.Node
                 assert2(

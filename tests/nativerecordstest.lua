@@ -5,7 +5,10 @@ local parser = require("nupp.compiler.syntax.parser")
 local check = require("helpers.fragment")
 local program = require("program")
 local envMod = require("nupp.compiler.project.env")
-local HERE = assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"))
+
+local regex = require("regex")
+local HEREPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
+local HERE = assert(HEREPATTERN:find(debug.getinfo(1, "S").source)?.:get(1))
 local env = envMod.new(HERE .. "/..")
 
 -- Each case names its own module. A struct's native layout is keyed by its

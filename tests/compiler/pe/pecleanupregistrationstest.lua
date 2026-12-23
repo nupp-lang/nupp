@@ -20,6 +20,9 @@ local artifact = require("nupp.compiler.vm.coreartifact")
 local recordfactory = require("helpers.recordfactory")
 local graph = require("nupp.compiler.vm.graph")
 local route = require("nupp.compiler.pe.route")
+
+local regex = require("regex")
+local SUFFIXESPATTERN = regex.compile([[(?s)#(.*)$]])
 local M = {}
 
 local NAME = "pecleanupregistrations"
@@ -183,7 +186,7 @@ end
 local function suffixes(keys)
     local out = {}
     for key in pairs(keys) do
-        out[#out + 1] = key:match("#(.*)$") or key
+        out[#out + 1] = SUFFIXESPATTERN:find(key)?.:get(1) or key
     end
     table.sort(out)
 
@@ -236,7 +239,7 @@ local function registered(complete)
                 test.eq(value.op, "Closure", key)
                 local target = named[value.args[1]]
                 test.eq(target.scope.name, NAME, key)
-                local suffix = key:match("#(.*)$")
+                local suffix = SUFFIXESPATTERN:find(key)?.:get(1)
                 local name = tostring(target.name)
                 assert(suffix == name or suffix:sub(-#name - 1) == "." .. name, key .. " is set to " .. name)
                 seen = seen + 1

@@ -121,7 +121,7 @@ function M.cleanupHooksNeedAFunctionThatAcquiresCleanups()
     test.eq(ctx.trackTemporary({}, 1), nil)
     local ok, problem = pcall(ctx.afterCall, {}, nil, 1)
     test.eq(ok, false)
-    assert(problem:find("acquires cleanups", 1, true), problem)
+    assert(problem:has("acquires cleanups"), problem)
 end
 
 -- `if x = e then` whose `e` the target never answers (`simd.vectors` where

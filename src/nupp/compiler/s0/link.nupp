@@ -5,6 +5,11 @@ local reader = require("nupp.compiler.s0.reader")
 local allocate = require("nupp.compiler.s0.allocate")
 local selector = require("nupp.compiler.s0.select")
 local arm = require("nupp.compiler.s0.arm64")
+
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([[^N:([A-Za-z0-9_]+)$]])
+local BUNDLEPATTERN = regex.compile([[^[a-f0-9]+$]])
+local BUNDLEPATTERN2 = regex.compile([[^[A-Za-z0-9_]+$]])
 local link = {}
 
 record link.Image
@@ -56,7 +61,7 @@ function link.build(functions: {ir.Function}, entry: string, spill: boolean, bin
             boundHost = "nupp_rt_power"
             boundSignature = ir.Signature(params = {ir.F64, ir.F64}, results = {ir.F64}, convention = ir.C)
         else
-            local name = assert(binding:match("^N:([%w_]+)$"), "S0 link: unknown indirect binding")
+            local name = assert(NAMEPATTERN:find(binding)?.:get(1), "S0 link: unknown indirect binding")
             boundTarget = assert(named[name], "S0 link: missing indirect target")
             boundSignature = functions[boundTarget].signature
             assert(boundSignature.convention == ir.INTERNAL, "S0 link: indirect target convention")
@@ -280,7 +285,7 @@ function link.bundle(
     mode: string,
     binding: string?
 ): string
-    assert(digest:match("^[%da-f]+$") and #digest == 64, "S0 link: invalid layout digest")
+    assert(BUNDLEPATTERN:test(digest) and #digest == 64, "S0 link: invalid layout digest")
     local input = assert(io.open(corpus, "rb"))
     local image = link.build(reader.read(assert(input:read("*a"))), entry, mode == "spill", binding)
     input:close()
@@ -295,7 +300,7 @@ function link.bundle(
     data:close()
     local names: {string} = {}
     for _, name in ipairs(image.imports) do
-        assert(name:match("^[%w_]+$"), "S0 link: invalid import name")
+        assert(BUNDLEPATTERN2:test(name), "S0 link: invalid import name")
         names[#names + 1] = '"' .. name .. '"'
     end
     local manifest = assert(io.open(directory .. "/bundle.json", "wb"))

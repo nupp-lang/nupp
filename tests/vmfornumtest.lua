@@ -4,7 +4,10 @@ local checker = require("helpers.fragment")
 local environment = require("nupp.compiler.project.env")
 local program = require("program")
 
-local HERE = assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"))
+local regex = require("regex")
+local HEREPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
+
+local HERE = assert(HEREPATTERN:find(debug.getinfo(1, "S").source)?.:get(1))
 local env = environment.new(HERE .. "/..")
 local M = {}
 local serial = 0
@@ -23,7 +26,7 @@ end
 
 local function run(source)
     local parsed, name = checked(source)
-    return program.run(parsed, (name:gsub("%.nupp$", "")))
+    return program.run(parsed, (name:cutsuffix(".nupp")))
 end
 
 local COLLECT = [[
@@ -187,11 +190,11 @@ end
 function M.zeroStepRaisesEvenWhenTheInitialRangeIsEmpty()
     for _, step in ipairs({"0LL", "0.0", "-0.0"}) do
         local parsed, name = checked("for i = 3LL, 1LL, " .. step .. " do end")
-        local chunk, problem = program.load(parsed, (name:gsub("%.nupp$", "")))
+        local chunk, problem = program.load(parsed, (name:cutsuffix(".nupp")))
         test(chunk ~= nil, problem)
         local ok, message = pcall(chunk)
         test.eq(ok, false)
-        test(tostring(message):find("'for' step is zero", 1, true) ~= nil)
+        test(tostring(message):has("'for' step is zero"))
     end
 end
 

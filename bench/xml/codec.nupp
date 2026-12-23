@@ -18,6 +18,9 @@ cases run in the default mode. The JSON is shaped like `bench/xml/baseline`'s, s
 local model = require("bench.xml.model")
 local json = require("serde.json")
 
+local regex = require("regex")
+local BODYPATTERN = regex.compile([[^<\?xml[^>]*\?>]])
+
 const REPEATS = 5
 const SAMPLE_SECONDS = 0.5
 
@@ -130,7 +133,7 @@ local function input(mode: string, document: string): string
     if mode == "utf16" then
         return utf16(document)
     elseif mode == "cp1252" then
-        local body = document:gsub("^<%?xml[^>]*%?>", "")
+        local body = BODYPATTERN:replace(document, "")
         return "<?xml version=\"1.0\" encoding=\"windows-1252\"?>" .. body
     end
 
@@ -224,7 +227,7 @@ local function loadavg(): string
     local text = pipe:read("a") as string
     pipe:close()
 
-    return (text:gsub("%s+$", ""))
+    return (text:trimend())
 end
 
 local arguments: {string} = (rawget(_G, "arg") or {}) as {string}

@@ -26,7 +26,21 @@ function M.nullsAndBooleansAreTheCoreSchemas()
 end
 
 function M.yamlOneOneWordsAreStrings()
-    for _, text in ipairs({"yes", "no", "on", "off", "Yes", "NO", "y", "n", "nULL", "tRUE", "2026-11-20", "1_000", "0b101"}) do
+    for _, text in ipairs({
+        "yes",
+        "no",
+        "on",
+        "off",
+        "Yes",
+        "NO",
+        "y",
+        "n",
+        "nULL",
+        "tRUE",
+        "2026-11-20",
+        "1_000",
+        "0b101"
+    }) do
         local kind, value = resolved(text)
         test(kind == "string" and value == text, text)
     end
@@ -57,7 +71,12 @@ function M.integersAreDecimalOctalAndHexadecimal()
 end
 
 function M.anIntegerOutOfRangeIsAnError()
-    for _, text in ipairs({"9223372036854775808", "-9223372036854775809", "0x8000000000000000", "0o1000000000000000000000"}) do
+    for _, text in ipairs({
+        "9223372036854775808",
+        "-9223372036854775809",
+        "0x8000000000000000",
+        "0o1000000000000000000000"
+    }) do
         local kind, value, problem = resolve.plain(text)
         test(kind == "integer" and value == nil and problem ~= nil, text)
     end
@@ -114,7 +133,7 @@ end
 function M.anyOtherTagIsRefusedByName()
     for _, tag in ipairs({"tag:yaml.org,2002:binary", "tag:yaml.org,2002:timestamp", "!python/object", "!local"}) do
         local kind, _, problem = resolve.tagged(tag, "x")
-        test(kind == nil and problem ~= nil and (problem):find(tag, 1, true) ~= nil, tag)
+        test(kind == nil and problem ~= nil and (problem):has(tag), tag)
     end
 end
 

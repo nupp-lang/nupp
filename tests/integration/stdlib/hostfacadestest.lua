@@ -3,6 +3,14 @@ local random = require("nupp.runtime.standardmath").value
 local uuid = os
 local providerstate = require("helpers.providerstate")
 local targetLayout = require("nupp.compiler.targetlayout")
+
+local regex = require("regex")
+local IDENTIFIERSAREMEMBERSOFTHEOSNAMESPACEPATTERN = regex.compile(
+    [[^[A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9]-[A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9]-4[A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9]-[ab89][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9]-[A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9]$]]
+)
+local IDENTIFIERSAREMEMBERSOFTHEOSNAMESPACEPATTERN2 = regex.compile(
+    [[^[A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9]-[A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9]-7[A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9]-[ab89][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9]-[A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9]$]]
+)
 local M = {}
 
 function M.generatorNamespacePreservesTheHostRandomFunction()
@@ -42,7 +50,7 @@ function M.systemReportsExecutingAbiWithoutWorkers()
     -- The host's modeled target: every one is little-endian, and the i686 and
     -- wasm32 ones are the 32-bit targets.
     local key = assert(targetLayout.hostKey(), "the host is a modeled target")
-    assert(system.pointerbits == ((key:match("^i686") or key:match("^wasm32")) and 32 or 64))
+    assert(system.pointerbits == ((key:startswith("i686") or key:startswith("wasm32")) and 32 or 64))
     assert(system.endianness == "little")
     local count = system.parallelism
     assert(type(count) == "number" and count >= 1 and count == math.floor(count))
@@ -59,8 +67,8 @@ function M.secureRandomBytesSizesAndValidation()
 end
 
 function M.identifiersAreMembersOfTheOsNamespace()
-    assert(uuid.uuid(4):match("^%x%x%x%x%x%x%x%x%-%x%x%x%x%-4%x%x%x%-[89ab]%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$"))
-    assert(uuid.uuid(7):match("^%x%x%x%x%x%x%x%x%-%x%x%x%x%-7%x%x%x%-[89ab]%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$"))
+    assert(IDENTIFIERSAREMEMBERSOFTHEOSNAMESPACEPATTERN:test((uuid.uuid(4))))
+    assert(IDENTIFIERSAREMEMBERSOFTHEOSNAMESPACEPATTERN2:test((uuid.uuid(7))))
     assert(uuid.uuid4 == nil and uuid.uuid7 == nil and uuid.v4 == nil, "the earlier spellings are gone")
 end
 
@@ -87,8 +95,8 @@ function M.identifiersRejectMalformedProviderResults()
         local generated = load("nupp.util.internal.uuid")
         local ok4, problem4 = pcall(generated.uuid4)
         local ok7, problem7 = pcall(generated.uuid7)
-        assert(not ok4 and tostring(problem4):find("invalid version 4 UUID", 1, true), tostring(problem4))
-        assert(not ok7 and tostring(problem7):find("invalid version 7 UUID", 1, true), tostring(problem7))
+        assert(not ok4 and tostring(problem4):has("invalid version 4 UUID"), tostring(problem4))
+        assert(not ok7 and tostring(problem7):has("invalid version 7 UUID"), tostring(problem7))
     end
 
     local wrongVersion = providerstate.instance({["nupp.util.internal.uuid"] = true}, {
@@ -103,8 +111,8 @@ function M.identifiersRejectMalformedProviderResults()
     })("nupp.util.internal.uuid")
     local ok4, problem4 = pcall(wrongVersion.uuid4)
     local ok7, problem7 = pcall(wrongVersion.uuid7)
-    assert(not ok4 and tostring(problem4):find("invalid version 4 UUID", 1, true), tostring(problem4))
-    assert(not ok7 and tostring(problem7):find("invalid version 7 UUID", 1, true), tostring(problem7))
+    assert(not ok4 and tostring(problem4):has("invalid version 4 UUID"), tostring(problem4))
+    assert(not ok7 and tostring(problem7):has("invalid version 7 UUID"), tostring(problem7))
 
     local load = providerstate.instance({["nupp.util.internal.uuid"] = true}, {
         ["nupp.runtime.uuidprovider"] = {
@@ -419,7 +427,7 @@ function M.suspensionProvidersPublishCompleteTurnBudgetsOrNone()
     )
     local ok, problem = pcall(load, "nupp.suspension")
     assert(not ok, "a partial turn-budget extension was accepted")
-    assert(tostring(problem):find("every turn-budget operation or none", 1, true), tostring(problem))
+    assert(tostring(problem):has("every turn-budget operation or none"), tostring(problem))
 end
 
 function M.suspensionProvidersPublishTheirDriverSeam()
@@ -443,10 +451,7 @@ function M.suspensionProvidersPublishTheirDriverSeam()
     )
     local ok, problem = pcall(load, "nupp.suspension")
     assert(not ok, "an implementation without delegatedPark or derive was accepted")
-    assert(
-        tostring(problem):find("installdriver, delegatedcanpark, delegatedpark and derive", 1, true),
-        tostring(problem)
-    )
+    assert(tostring(problem):has("installdriver, delegatedcanpark, delegatedpark and derive"), tostring(problem))
 end
 
 function M.moduleStagingDistinguishesTheHostFromTheVm()
@@ -488,7 +493,7 @@ function M.browserMemoryIsTheActiveGuestTransport()
     for _, globals in ipairs({{__nuppBrowser = {}}, {}}) do
         local missing = instances.instance(owned, {}, nil, globals)
         local ok, problem = pcall(missing, name)
-        assert(not ok and tostring(problem):find("memory transport is unavailable", 1, true), tostring(problem))
+        assert(not ok and tostring(problem):has("memory transport is unavailable"), tostring(problem))
     end
 end
 

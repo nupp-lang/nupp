@@ -11,12 +11,19 @@
 -- NUPP_S0_DISASSEMBLE=1 prints each case's code (clang and llvm-objdump).
 -- NUPP_S0_MEASURE=1 also times the cases that ask to be (`measure`), and
 -- prints the nanoseconds each takes per element (perl's Time::HiRes).
+local regex = require("regex")
+local EXITPATTERN = regex.compile([=[__exit__:([0-9]+)[[:space:]]*$]=])
+local EXITPATTERN2 = regex.compile([=[__exit__:[0-9]+[[:space:]]*$]=])
+local NAMEPATTERN = regex.compile([[[A-Za-z0-9_]+\.nupp]])
+local BRIDGEPATTERN = regex.compile([[([^\n\r]+)\r?\n?$]])
+local SECONDSPATTERN = regex.compile([[__seconds__:([0-9.]+)]])
+
 local ROOT = assert(os.getenv("NUPP_COMPILER_ROOT"), "set NUPP_COMPILER_ROOT")
 local STAGE = ROOT .. "/build/s0cases"
 local OUT = STAGE .. "/out"
 
 local function quote(value)
-    return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+    return "'" .. tostring(value):replace("'", "'\\''") .. "'"
 end
 
 local function read(path)
@@ -41,20 +48,21 @@ local function shell(command)
     local output = pipe:read("*a")
     pipe:close()
 
-    return tonumber(output:match("__exit__:(%d+)%s*$")), (output:gsub("__exit__:%d+%s*$", ""))
+    return tonumber(EXITPATTERN:find(output)?.:get(1)), (EXITPATTERN2:replace(output, ""))
 end
 
 -- Stage the backend under s0lab.*, with the internal module it reads.
 assert(os.execute("mkdir -p " .. quote(STAGE .. "/s0lab") .. " " .. quote(OUT)))
 local _, listing = shell("ls " .. quote(ROOT .. "/src/nupp/compiler/s0"))
 local sources = {}
-for name in listing:gmatch("[%w_]+%.nupp") do
+for namematch in NAMEPATTERN:each(listing) do
+    local name = namematch.text
     sources[#sources + 1] = {ROOT .. "/src/nupp/compiler/s0/" .. name, STAGE .. "/s0lab/" .. name}
 end
 sources[#sources + 1] = {ROOT .. "/src/nupp/compiler/floatparts.nupp", STAGE .. "/s0lab/floatparts.nupp"}
 for _, pair in ipairs(sources) do
     local text = assert(read(pair[1]), pair[1])
-    text = text:gsub("nupp%.compiler%.s0%.", "s0lab."):gsub("nupp%.compiler%.floatparts", "s0lab.floatparts")
+    text = text:replace("nupp.compiler.s0.", "s0lab."):replace("nupp.compiler.floatparts", "s0lab.floatparts")
     if read(pair[2]) ~= text then
         write(pair[2], text)
     end
@@ -83,7 +91,7 @@ local function bridge()
     local status, output = shell("sh " .. quote(ROOT .. "/scripts/core-bridge"))
     assert(status == 0, "bridge build failed: " .. output)
 
-    return assert(output:match("([^\r\n]+)\r?\n?$")) .. "/nupp-core"
+    return assert(BRIDGEPATTERN:find(output)?.:get(1)) .. "/nupp-core"
 end
 
 local function le(words, size)
@@ -457,7 +465,7 @@ local function timed(path, values)
         ) .. " " .. quote(tool) .. " " .. quote(path) .. " " .. quote(path .. ".in") .. " " .. quote(path .. ".out")
     )
     local bytes = read(path .. ".out")
-    local seconds = tonumber(text:match("__seconds__:([%d.]+)"))
+    local seconds = tonumber(SECONDSPATTERN:find(text)?.:get(1))
     assert(status == 0 and seconds and bytes and #bytes == 16, "timed run " .. tostring(status) .. " " .. text)
 
     return seconds, word64(bytes, 1)

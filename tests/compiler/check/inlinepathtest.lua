@@ -10,6 +10,9 @@ local parser = require("nupp.compiler.syntax.parser")
 local check = require("nupp.compiler.check")
 local program = require("program")
 
+local regex = require("regex")
+local MIXEDPATTERN = regex.compile([[return kind\n$]])
+
 local CODE = "NUPP2520"
 local FILE = "format.nupp"
 
@@ -147,7 +150,12 @@ function M.reportsEachPathWithAnImportFix()
         assert(found[1].help == 'add `const files = require("app.files")` and write `files`', found[1].help)
         local edits = found[1].fixes[1].edits
         assert(#edits == 3, "one insertion and a replacement per path, not the whole file: " .. #edits)
-        assert(organized(source, env) == 'const files = require("app.files")\n\nreturn files.read("a"), files.exists("b")\n')
+        assert(
+            organized(
+                source,
+                env
+            ) == 'const files = require("app.files")\n\nreturn files.read("a"), files.exists("b")\n'
+        )
     end)
 end
 
@@ -171,8 +179,8 @@ function M.honorsLevelAndSuppression()
         local found = diagnostics(source, env)
         assert(#found == 1 and found[1].line == 3, "only the unsuppressed path reports")
         local output = organized(source, env)
-        assert(output:find("local read = app.files.read", 1, true), output)
-        assert(output:find('files.exists("b")', 1, true), output)
+        assert(output:has("local read = app.files.read"), output)
+        assert(output:has("files.exists(\"b\")"), output)
     end)
 end
 
@@ -186,7 +194,7 @@ function M.builtinTypeAccessRemainsQualifiedAndErased()
     assert(#diagnostics(source) == 0)
     -- The image does not require the module at run time.
     local built = image(source)
-    assert(not built:find('"nupp.mem.span"', 1, true), built)
+    assert(not built:has("\"nupp.mem.span\""), built)
 end
 
 function M.keepsDirectBuiltinAliases()
@@ -197,16 +205,16 @@ function M.avoidsCapturingNamesInAnyScope()
     local output = userOrganized(
         'local files = 1\nlocal function read(files2)\nreturn app.files.read("a"), files2\nend\nreturn read, files\n'
     )
-    assert(output:find('const files3 = require("app.files")', 1, true), output)
-    assert(output:find('return files3.read("a"), files2', 1, true), output)
+    assert(output:has("const files3 = require(\"app.files\")"), output)
+    assert(output:has("return files3.read(\"a\"), files2"), output)
 end
 
 function M.respectsShadowedPackageRoots()
     local output = userOrganized(
         'local function fake(app)\nreturn app.files.read("a")\nend\nreturn app.files.read("b"), fake\n'
     )
-    assert(output:find('return app.files.read("a")', 1, true), output)
-    assert(output:find('return files.read("b"), fake', 1, true), output)
+    assert(output:has("return app.files.read(\"a\")"), output)
+    assert(output:has("return files.read(\"b\"), fake"), output)
 end
 
 function M.avoidsTheLeafNameOfAQualifiedDeclaration()
@@ -215,8 +223,8 @@ function M.avoidsTheLeafNameOfAQualifiedDeclaration()
             'local process = {}\ninterface process.Reader is app.files.Reader\nend\nreturn process\n',
             env
         )
-        assert(output:find('const {type Reader as Reader2} = require("app.files")', 1, true), output)
-        assert(output:find('interface process.Reader is Reader2', 1, true), output)
+        assert(output:has("const {type Reader as Reader2} = require(\"app.files\")"), output)
+        assert(output:has("interface process.Reader is Reader2"), output)
         compile(output, env)
     end)
 end
@@ -229,8 +237,8 @@ end
 function M.preservesCommentsAndStrings()
     withUserModules(function(env)
         local output = organized('-- app.files.read\nreturn "app.files.read", app.files.read("a")\n', env)
-        assert(output:find('-- app.files.read', 1, true), output)
-        assert(output:find('"app.files.read", files.read', 1, true), output)
+        assert(output:has("-- app.files.read"), output)
+        assert(output:has("\"app.files.read\", files.read"), output)
         assert(#diagnostics('return app -- keep this\n.files.read("a")\n', env) == 0)
     end)
 end
@@ -239,15 +247,18 @@ function M.importsFollowModuleHeaderAndPreserveDocblocks()
     local output = userOrganized(
         'module app.reader -- module comment\n\n--- Read a file.\nexport function read(): string?\nreturn app.files.read("a")\nend\n'
     )
-    assert(output:find('module app.reader -- module comment\n\nconst files = require("app.files")\n\n--- Read', 1, true), output)
-    assert(output:find('--- Read a file.\nexport function read', 1, true), output)
+    assert(
+        output:has("module app.reader -- module comment\n\nconst files = require(\"app.files\")\n\n--- Read"),
+        output
+    )
+    assert(output:has("--- Read a file.\nexport function read"), output)
 end
 
 function M.keepsModuleDocumentationAheadOfImports()
     local output = userOrganized(
         '--[[A documented module.]]\nmodule format\n\nexport function read(): (string?, string?)\nreturn app.files.read("a")\nend\n'
     )
-    assert(output:find('--[[A documented module.]]\nmodule format\n\nconst files', 1, true), output)
+    assert(output:has("--[[A documented module.]]\nmodule format\n\nconst files"), output)
     local documented = require("nupp.tools.doc.extract").extract(output, FILE, "format")
     assert(documented.text == "A documented module.", documented.text)
 end
@@ -321,12 +332,11 @@ end
 
 function M.keepsInnerAnnotationsBeforeImports()
     local output = userOrganized('@!internal\nreturn app.files.read("a")\n')
-    assert(output:find('@!internal\nconst files', 1, true), output)
+    assert(output:has("@!internal\nconst files"), output)
 end
 
 function M.keepsDirectBuiltinTypeAliases()
-    local source =
-        'local type Bytes = bytes.span.Span\nlocal function count(values: Bytes<uint8>): integer\nreturn #values\nend\nreturn count\n'
+    local source = 'local type Bytes = bytes.span.Span\nlocal function count(values: Bytes<uint8>): integer\nreturn #values\nend\nreturn count\n'
     assert(#diagnostics(source) == 0)
     compile(source)
 end
@@ -334,7 +344,7 @@ end
 function M.constructsTheSameRecordThroughItsBuiltinNamespace()
     local source = 'local function make(): io.http.FileBody\nreturn io.http.FileBody(path = "fmt-test")\nend\nreturn make()\n'
     assert(#diagnostics(source) == 0)
-    local baseline = 'local files = require("io.http")\n' .. source:gsub("io%.http%.FileBody", "files.FileBody")
+    local baseline = 'local files = require("io.http")\n' .. source:replace("io.http.FileBody", "files.FileBody")
     local original = program.run(compile(baseline), "format", FILE)
     local qualified = program.run(compile(source), "format", FILE)
     assert(original.path == qualified.path)
@@ -345,8 +355,8 @@ function M.preservesCodeOnTheModuleHeadersLine()
     local output = userOrganized(
         'module app; export function read(): (string?, string?) return app.files.read("a") end\n'
     )
-    assert(output:find('const files = require("app.files")', 1, true), output)
-    assert(output:find('return files.read("a")', 1, true), output)
+    assert(output:has("const files = require(\"app.files\")"), output)
+    assert(output:has("return files.read(\"a\")"), output)
 end
 
 function M.compileTimeCapabilitiesDoNotIntroduceRuntimeImports()
@@ -366,17 +376,17 @@ return kind
     assert(#diagnostics(source) == 0)
     assert(program.run(compile(source), "format", FILE) == "array")
 
-    local mixed = userOrganized((source:gsub("return kind\n$", 'return app.files.exists("a"), kind\n')))
-    assert(mixed:find('const files2 = require("app.files")', 1, true), mixed)
-    assert(not mixed:find('require("types")', 1, true), mixed)
-    assert(mixed:find("types.array(files)", 1, true), mixed)
+    local mixed = userOrganized((MIXEDPATTERN:replace(source, "return app.files.exists(\"a\"), kind\n")))
+    assert(mixed:has("const files2 = require(\"app.files\")"), mixed)
+    assert(not mixed:has("require(\"types\")"), mixed)
+    assert(mixed:has("types.array(files)"), mixed)
 end
 
 function M.ambientDeclarationsKeepTheirQualifiedNamespaces()
     local source = '@comptime local function read(): io.http.FileBody return io.http.file("a") end\n'
     assert(#diagnostics(source, nil, "prelude.d.nupp") == 0)
     assert(#diagnostics(source) == 0)
-    assert(#diagnostics((source:gsub("@comptime ", ""))) == 0)
+    assert(#diagnostics((source:replace("@comptime ", ""))) == 0)
 end
 
 function M.shortensUserModuleAndGenericTypeAliases()
@@ -387,7 +397,7 @@ function M.shortensUserModuleAndGenericTypeAliases()
             'local type Bytes = app.span.Span\nlocal function count(values: Bytes<uint8>): integer return #values end\nreturn count\n',
             env
         )
-        assert(typed:find('const {type Span as Bytes} = require("app.span")', 1, true), typed)
+        assert(typed:has("const {type Span as Bytes} = require(\"app.span\")"), typed)
         compile(typed, env)
     end)
 end
@@ -403,12 +413,12 @@ local type Bytes = bytes.span.Span
 return app.files.read("user"), io.http.file("builtin"), files, fake
 ]]
     )
-    assert(output:find('const files2 = require("app.files")', 1, true), output)
-    assert(output:find('io.http.file("shadow")', 1, true), output)
-    assert(output:find('io.http.file("builtin")', 1, true), output)
-    assert(output:find('local files = io.http', 1, true), output)
-    assert(output:find('local type Bytes = bytes.span.Span', 1, true), output)
-    assert(not output:find('require("io.http")', 1, true) and not output:find('require("bytes.span")', 1, true), output)
+    assert(output:has("const files2 = require(\"app.files\")"), output)
+    assert(output:has("io.http.file(\"shadow\")"), output)
+    assert(output:has("io.http.file(\"builtin\")"), output)
+    assert(output:has("local files = io.http"), output)
+    assert(output:has("local type Bytes = bytes.span.Span"), output)
+    assert(not output:has("require(\"io.http\")") and not output:has("require(\"bytes.span\")"), output)
 end
 
 function M.keepsBuiltinScopeBorrowingAndCallableLastSubmission()

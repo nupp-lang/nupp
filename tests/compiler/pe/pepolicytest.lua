@@ -539,7 +539,7 @@ end
     test.eq(evaluate.specialize(loaded.core, "independent", {}, options).values[1], 41)
     local ok, problem = pcall(evaluate.specialize, loaded.core, "dependent", {}, options)
     test(not ok, "module state cannot become a build-time value")
-    test(tostring(problem):find("read of module state state", 1, true), tostring(problem))
+    test(tostring(problem):has("read of module state state"), tostring(problem))
 end
 
 -- Bullet 1: budgets bound unrolling, inlining and evaluation-time work; the
@@ -556,10 +556,10 @@ function M.budgetsStopWorkAndFallBackToResidualCode()
     end
     local d = specialize("forever", {1}, "comptime")
     test(d.diagnostics and d.diagnostics[1].code == "NUPP2412", "comptime reports an endless loop")
-    test(d.diagnostics[1].message:find("100000 steps", 1, true), d.diagnostics[1].message)
+    test(d.diagnostics[1].message:has("100000 steps"), d.diagnostics[1].message)
     local deep = specialize("descend", {200}, "comptime")
     test(deep.diagnostics and deep.diagnostics[1].code == "NUPP2412", "comptime bounds recursion")
-    test(deep.diagnostics[1].message:find("128 frames", 1, true), deep.diagnostics[1].message)
+    test(deep.diagnostics[1].message:has("128 frames"), deep.diagnostics[1].message)
     test.eq(specialize("descend", {100}, "comptime").values[1], 0, "within the frame limit comptime answers")
     local fallback = specialize("descend", {200}, "build")
     graph.verify(fallback.graph)
@@ -686,7 +686,7 @@ function M.cacheKeysKeepSignedZerosAndIdentities()
         ),
         cache.key(c, corpus.core, walk, {}, "build")
     )
-    local changed = load(nil, "pepolicy", (text:gsub("return a %- b\n", "return a - b - 1\n", 1)))
+    local changed = load(nil, "pepolicy", (text:replace("return a - b\n", "return a - b - 1\n", 1)))
     test(
         cache.key(
             c,

@@ -66,7 +66,7 @@ local record Pair
 end
 local leaf = Node(name = "shared")
 local rendered = debug.render(declarations.binding(Pair), Pair(first = leaf, second = leaf))
-assert2(not rendered:find("<cycle>", 1, true))
+assert2(not rendered:has("<cycle>"))
 local record Wide
     signed: int64
     unsigned: uint64

@@ -5,6 +5,9 @@ local check = require("helpers.fragment")
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([[(?s)e.name]])
+
 -- Runs the checker; returns the list of "CODE:line" strings. The snippets are
 -- checked with no environment, so even the builtins they call are unknown names;
 -- they are checked without the strict rules a project file is held to, which
@@ -387,7 +390,7 @@ function M.absentOptionalMemberNeedsAClosedSource()
         "NUPP2006:8"
     )
     local _, diags = diagsOf(record .. "\nlocal function forward(h: {@readonly id: integer}): nil show(h) end")
-    assert(diags[1].msg:find("only a fresh table, a record or a struct may omit", 1, true), diags[1].msg)
+    assert(diags[1].msg:has("only a fresh table, a record or a struct may omit"), diags[1].msg)
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -1128,7 +1131,7 @@ function M.propertyCapabilities()
         )
     )
     testAssert.eq(denied, "NUPP2009:3 NUPP2009:4 NUPP2009:5")
-    assert(details[1].help and details[1].help:match("write access"))
+    assert(details[1].help and details[1].help:has("write access"))
 
     local variance = diagsOf(
         table.concat(
@@ -1598,8 +1601,8 @@ function M.aLaterLocalRecordStaysOutOfAnEarlierMethodsScope()
     )
     -- An unknown name: NUPP2105 when checked strictly, and in this unchecked
     -- snippet a construction with no known callable.
-    assert(got:find("NUPP2105:2", 1, true) or got:find("NUPP2006:2", 1, true), got)
-    assert(not got:find(":6", 1, true), "B names itself in its own method: " .. got)
+    assert(got:has("NUPP2105:2") or got:has("NUPP2006:2"), got)
+    assert(not got:has(":6"), "B names itself in its own method: " .. got)
 end
 
 function M.recordsWorkWithPairs()
@@ -1641,7 +1644,7 @@ function M.aCustomaryOperatorFixKeepsItsOperandsApart()
             end
             source = applyFix(source, fix)
         end
-        assert(source:find(case[2], 1, true), "fixed source:\n" .. source)
+        assert(source:has(case[2]), "fixed source:\n" .. source)
         assertClean(source)
     end
 end
@@ -1651,9 +1654,9 @@ end
 function M.aDeclarationIsNotAttachedToItself()
     local _, found = diagsOf("record Loose\n    x: number\nend\nreturn Loose")
     testAssert.eq(found[1] and found[1].code, "NUPP2119")
-    assert(not found[1].msg:find("Loose.Loose", 1, true), found[1].msg)
+    assert(not found[1].msg:has("Loose.Loose"), found[1].msg)
     for _, fix in ipairs(found[1].fixes or {}) do
-        assert(not fix.title:find("attach", 1, true), fix.title)
+        assert(not fix.title:has("attach"), fix.title)
         assertClean(applyFix("record Loose\n    x: number\nend\nreturn Loose", fix))
     end
     local module = "local shapes = {}\nrecord Point\n    x: number\nend\nreturn shapes"
@@ -1922,7 +1925,7 @@ function M.callChecking()
     local code, callDiags = diagsOf(callSource)
     testAssert.eq(code, "NUPP2006:2")
     testAssert.eq(#(callDiags[1].related or {}), 1, "bad argument points back to the callable declaration")
-    assert(callDiags[1].help:find("parameter list", 1, true), "bad call says what to compare")
+    assert(callDiags[1].help:has("parameter list"), "bad call says what to compare")
     testAssert.eq((diagsOf("local f = function(n: number) end\nf(1, 2)")), "NUPP2007:2")
     testAssert.eq((diagsOf("local n: number = 1\nn(2)")), "NUPP2005:2")
     assertClean("local f = function(...: number): number return 0 end\nf(1, 2, 3)")
@@ -1933,7 +1936,7 @@ function M.omittedArgumentMustAcceptNil()
     -- it whether or not the callable has a computed tail.
     local code, diags = diagsOf("local function f(x: string): string return x end\nlocal s: string = f()")
     testAssert.eq(code, "NUPP2006:2")
-    assert(diags[1].msg:find("omitted argument 1 supplies nil", 1, true), diags[1].msg)
+    assert(diags[1].msg:has("omitted argument 1 supplies nil"), diags[1].msg)
     testAssert.eq((diagsOf("local function f(x: string, y: integer): string return x end\nf('a')")), "NUPP2006:2")
     testAssert.eq((diagsOf("local m = {}\nfunction m.f(x: string): string return x end\nm.f()")), "NUPP2006:3")
     assertClean("local function f(x: string, y: integer?): string return x end\nf('a')")
@@ -1952,7 +1955,7 @@ function M.fallingOffTheEndNeedsAnOptionalResult()
         )
     )
     testAssert.eq(code, "NUPP2002:3")
-    assert(diags[1].msg:find("end of the function without returning", 1, true), diags[1].msg)
+    assert(diags[1].msg:has("end of the function without returning"), diags[1].msg)
     testAssert.eq((diagsOf("local function f(): integer, string\n    return 1\nend")), "NUPP2002:2")
     assertClean("local function maybe(flag: boolean): string?\n    if flag then return 's' end\nend")
     assertClean("local function f(): string, integer?\n    return 's'\nend")
@@ -2121,10 +2124,10 @@ function M.shortFunctionsInferCallbackParameters()
         "\n"
     )
     assertClean(src)
-    testAssert.eq((diagsOf(src:gsub("e.name", "e.missing"))), "NUPP2004:6")
-    local longSrc = src:gsub("e %-%> do", "function(e)")
+    testAssert.eq((diagsOf(NAMEPATTERN:replace(src, "e.missing"))), "NUPP2004:6")
+    local longSrc = src:replace("e -> do", "function(e)")
     assertClean(longSrc)
-    testAssert.eq((diagsOf(longSrc:gsub("e.name", "e.missing"))), "NUPP2004:6")
+    testAssert.eq((diagsOf(NAMEPATTERN:replace(longSrc, "e.missing"))), "NUPP2004:6")
 end
 
 function M.numberIsExactlyTheClosedIntegerAndFloat64Domain()

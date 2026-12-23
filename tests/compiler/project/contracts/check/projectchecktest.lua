@@ -104,7 +104,7 @@ return {
     testAssert.eq(warm.reusedModules, 2, "a warm check reuses the closure")
 
     -- A body edit stops at the unchanged interface, exactly as a build does.
-    write(dir .. "/src/lib.nupp", libV1:gsub("return 1", "return 2"))
+    write(dir .. "/src/lib.nupp", libV1:replace("return 1", "return 2"))
     local bodyEdit = {}
     testAssert.eq(project.check(dir, {stats = bodyEdit, diagnostics = {}}), 0)
     testAssert.eq(bodyEdit.checkedModules, 1, "a body edit checks only the changed module")
@@ -223,7 +223,7 @@ end
         testAssert.eq(project.build(dir, {checkOnly = checkOnly, diagnostics = diagnostics}), 1, verb .. " refuses")
         local found = false
         for _, diagnostic in ipairs(diagnostics) do
-            found = found or (diagnostic.msg or diagnostic.message or ""):find("more than one file", 1, true) ~= nil
+            found = found or (diagnostic.msg or diagnostic.message or ""):has("more than one file")
         end
         assert(found, verb .. " says two files provide the module")
     end
@@ -531,7 +531,7 @@ return {
     })
     testAssert.eq(project.check(dir, {diagnostics = {}}), 0)
 
-    write(dir .. "/src/provider.nupp", (provider:gsub("x: integer", "z: integer"):gsub("x = 3", "z = 3")))
+    write(dir .. "/src/provider.nupp", (provider:replace("x: integer", "z: integer"):replace("x = 3", "z = 3")))
     local diags = {}
     assert(project.check(dir, {diagnostics = diags}) ~= 0, "the warm check rejects the stale field")
     local codes = {}
@@ -601,7 +601,7 @@ end
 -- renames the field.
 local function nestedFieldRenameIsCaught(inner, files)
     aChangedRecordRechecksTheReader(files, "provider.holder().p.x", function(given)
-        return inner, (given[inner]:gsub("x: integer", "z: integer"):gsub("x = 3", "z = 3"))
+        return inner, (given[inner]:replace("x: integer", "z: integer"):replace("x = 3", "z = 3"))
     end)
 end
 

@@ -1,4 +1,8 @@
 local fixture = require("helpers.benchprocess")
+
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[[^\n\r]+]])
+local NAMEPATTERN = regex.compile([=[^([^[:space:]]+)]=])
 local testAssert = fixture.testAssert
 local HERE = fixture.HERE
 local NUPP = fixture.NUPP
@@ -41,8 +45,9 @@ function M.eachSelectorNarrowsOnItsOwn()
         -- The heading row is dropped rather than counted: the listing is a table now,
         -- and every count below is a count of benchmarks.
         local names = {}
-        for line in read(stdout):gmatch("[^\r\n]+") do
-            local name = line:match("^(%S+)")
+        for linematch in LINEPATTERN:each((read(stdout))) do
+            local line = linematch.text
+            local name = NAMEPATTERN:find(line)?.:get(1)
             if name ~= "benchmark" then
                 names[#names + 1] = name
             end
@@ -71,7 +76,7 @@ function M.eachSelectorNarrowsOnItsOwn()
         ) ~= 0,
         "a case pattern matching nothing selects nothing rather than everything"
     )
-    assert(read(stdout):find("no benchmark matched") ~= nil, "and says so")
+    assert(read(stdout):has("no benchmark matched"), "and says so")
 
     local byCase = listed("--case", "'^work$'")
     testAssert.eq(#byCase, #everything, "every benchmark here is that case, so all of them match")
@@ -80,14 +85,14 @@ function M.eachSelectorNarrowsOnItsOwn()
     assert(#byVariant > 0, "--variant selects something")
     assert(#byVariant < #everything, "--variant narrows")
     for _, name in ipairs(byVariant) do
-        assert(name:find("%.base") ~= nil, "--variant selected " .. name .. ", which is not that variant")
+        assert(name:has(".base"), "--variant selected " .. name .. ", which is not that variant")
     end
 
     local byParameter = listed("--parameter", "'^size=1$'")
     assert(#byParameter > 0, "--parameter selects something")
     assert(#byParameter < #everything, "--parameter narrows")
     for _, name in ipairs(byParameter) do
-        assert(name:find("size=1$") ~= nil, "--parameter selected " .. name .. ", which is not that parameter")
+        assert(name:endswith("size=1"), "--parameter selected " .. name .. ", which is not that parameter")
     end
 
     os.execute(("rm -rf %q"):format(working))

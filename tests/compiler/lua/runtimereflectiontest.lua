@@ -96,7 +96,7 @@ end
 local quiet = Quiet(value = 1)
 return quiet.value
 ]])
-    testAssert.eq(code:find("__reflect", 1, true), nil, "unused reflection runtime")
+    testAssert.eq(code:index("__reflect"), nil, "unused reflection runtime")
 end
 
 function M.extensionsAreTypedAndLazy()
@@ -120,7 +120,7 @@ return {target = User, info = User.reflect() as types.reflect.Info}
             return "untyped"
         end
     })
-    assert(not ok and tostring(problem):find("not an extension key", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("not an extension key"), tostring(problem))
 end
 
 function M.genericConsumersReceiveUnannotatedTypeMetadata()
@@ -190,20 +190,25 @@ end
     -- Differences from Lua), and these frames end before each collection.
     local held = {}
     local weak = setmetatable({}, {__mode = "v"})
+
     local function start()
         local witness, info = make()
         weak[1], weak[2] = witness, info
         held.witness, held.info = witness, info
     end
+
     local function descriptorKept()
         return weak[2] == require("types.reflect").runtime(held.witness)
     end
+
     local function keepDescriptorOnly()
         held.info, held.witness = weak[2], nil
     end
+
     local function typeKept()
         return weak[1] == held.info.type
     end
+
     local function collected(index)
         return weak[index] == nil
     end
@@ -361,7 +366,7 @@ local value = User(name = "a")
 return getmetatable(value) == Alias and User == (Alias as any)
 ]]
     testAssert.eq(run("runtimereflectiontest.identityAndMetatableUsesDoNotCarryDescriptors", source), true)
-    testAssert.eq(compile(source):find("__reflect", 1, true), nil)
+    testAssert.eq(compile(source):index("__reflect"), nil)
 end
 
 function M.lowercaseReflectionFunctionsKeepHandlesAndWitnessIdentity()

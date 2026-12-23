@@ -7,7 +7,10 @@ local graph = require("nupp.compiler.vm.graph")
 local units = require("nupp.compiler.pe.units")
 local native = require("nupp.compiler.vm.nativegraph")
 local fs = require("nupp.compiler.fs")
-local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
+local ROOT = fs.absolute(assert(ROOTPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)) .. "/..")
 local unitoptions = require("helpers.unitoptions")
 local M = {}
 

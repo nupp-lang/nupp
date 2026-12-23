@@ -1,5 +1,8 @@
 module nupp.compiler.numbertext
 
+local regex = require("regex")
+local LITERALPATTERN = regex.compile([=[[Ee.]]=])
+
 -- Exact numeric text for compiler constants and generated source.
 
 export function literal(value: number): string
@@ -13,7 +16,7 @@ export function literal(value: number): string
         return "-0.0"
     end
     local text = string.format("%.17g", value)
-    if value == value and value ~= math.huge and value ~= -math.huge and not text:find("[.eE]") then
+    if value == value and value ~= math.huge and value ~= -math.huge and not LITERALPATTERN:test(text) then
         return text .. ".0"
     end
 

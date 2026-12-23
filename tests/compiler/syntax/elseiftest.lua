@@ -5,6 +5,10 @@ local parser = require("nupp.compiler.syntax.parser")
 local check = require("helpers.fragment")
 local envMod = require("nupp.compiler.project.env")
 
+local regex = require("regex")
+local ELSEIFSECONDPATTERN = regex.compile([=[elseif[[:space:]]+second then]=])
+local ELSEIFTHENPATTERN = regex.compile([=[elseif[[:space:]]+c == "b" then]=])
+
 -- One environment for the whole suite.
 --
 -- Every case checks against an environment built exactly this way, and
@@ -96,7 +100,7 @@ function M.offersAMachineApplicableFix()
     local fix = at.fixes[1]
     testAssert.eq(fix.title, "write `elseif`", "names the rewrite")
     local rewritten = applyFix(CHAIN, fix)
-    assert(rewritten:find("elseif%s+second then"), "joins the condition to elseif")
+    assert(ELSEIFSECONDPATTERN:test(rewritten), "joins the condition to elseif")
     assertQuiet(rewritten, "the rewritten source has no else-if lint")
 end
 
@@ -109,7 +113,7 @@ function M.flagsAdjacentMutuallyExclusiveConditions()
         "explains the adjacent rewrite"
     )
     local rewritten = applyFix(ADJACENT, at.fixes[1])
-    assert(rewritten:find("elseif%s+c == \"b\" then"), "changes the second if")
+    assert(ELSEIFTHENPATTERN:test(rewritten), "changes the second if")
     assertQuiet(rewritten, "the rewritten source has no else-if lint")
 end
 
@@ -168,7 +172,7 @@ end
 -- particular here is where each form's report is allowed from.
 function M.eachFormIsAllowedWhereItStarts()
     assertQuiet('@allow("else-if")\n' .. CHAIN, "allowed at the outer if")
-    assertQuiet(ADJACENT:gsub("if c == \"a\"", '@allow("else-if")\nif c == "a"'), "allowed at the first if")
+    assertQuiet(ADJACENT:replace("if c == \"a\"", "@allow(\"else-if\")\nif c == \"a\""), "allowed at the first if")
 end
 
 return M

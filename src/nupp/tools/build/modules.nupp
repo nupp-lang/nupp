@@ -41,6 +41,12 @@ local normalize, join = fs.normalize, fs.join
 local readFile, writeFile = fs.readFile, fs.writeFile
 local stable = require("nupp.compiler.stable")
 local interfacehash = require("nupp.compiler.project.interfacehash")
+
+local regex = require("regex")
+local SELECTEDSOURCEFILESPATTERN = regex.compile([[^[A-Za-z]:/]])
+local BUILDMODULESPATTERN = regex.compile([=[[/\\]]=])
+local NAMEDPATTERN = regex.compile([[^([^\x00]+)]])
+local FAMILYPATTERN = regex.compile([[[^\x00]+$]])
 local hashFile, jsonArray = fingerprint.hashFile, cache.jsonArray
 local expandGlob = deps.expandGlob
 local isFatal, printErrors = diagnosticMod.isFatal, diagnosticMod.report
@@ -78,7 +84,7 @@ function modules.linkPackagedRuntime(name: string, context: modules.RuntimeSourc
         return
     end
     local path = context.checked[name] and existing or context.stage(name)
-    if path ~= nil and not path:match("%.d%.nupp$") then
+    if path ~= nil and not path:endswith(".d.nupp") then
         context.linked[name] = true
         context.packaged[name] = true
         local record = context.records[name]
@@ -127,8 +133,8 @@ local function selectedSourceFiles(root: string, target: Target): ({string}?, st
         local normalized = normalize(source)
         if normalized == ""
             or normalized:sub(1, 1) == "/"
-            or normalized:match("^[A-Za-z]:/")
-            or ("/" .. normalized .. "/"):find("/../", 1, true)
+            or SELECTEDSOURCEFILESPATTERN:test(normalized)
+            or ("/" .. normalized .. "/"):has("/../")
         then
             return nil, "build.sources must stay inside the project: " .. source
         end
@@ -149,7 +155,7 @@ local function selectedSourceFiles(root: string, target: Target): ({string}?, st
         local accepted = 0
         for _, path in ipairs(candidates) do
             path = normalize(path)
-            if (path:match("%.nupp$") and not path:match("%.d%.nupp$")) or path:match("%.lua$") then
+            if (path:endswith(".nupp") and not path:endswith(".d.nupp")) or path:endswith(".lua") then
                 accepted = accepted + 1
                 if not seen[path] then
                     seen[path] = true
@@ -461,7 +467,7 @@ local function openSession(
         -- rather than Nupp it compiles. Staging it is what puts it on the ordinary
         -- path: linked like any dependency, carried into the artifact like any module.
         for _, suffix in ipairs({".nupp", "/init.nupp", ".d.nupp", ".lua"}) do
-            resource = "/" .. name:gsub("%.", "/") .. suffix
+            resource = "/" .. name:replace(".", "/") .. suffix
             source = carried.source(resource)
             if source ~= nil then
                 break
@@ -478,11 +484,11 @@ local function openSession(
             inc.env.roots[#inc.env.roots + 1] = stagedRoot
             stagedReady = true
         end
-        local suffix = resource:match("/init%.nupp$") and "/init.nupp"
-            or resource:match("%.d%.nupp$") and ".d.nupp"
-            or resource:match("%.lua$") and ".lua"
+        local suffix = resource:endswith("/init.nupp") and "/init.nupp"
+            or resource:endswith(".d.nupp") and ".d.nupp"
+            or resource:endswith(".lua") and ".lua"
             or ".nupp"
-        local path = join(stagedRoot, name:gsub("%.", "/") .. suffix)
+        local path = join(stagedRoot, name:replace(".", "/") .. suffix)
         if not isolated then
             local wrote, problem = writeFile(path, source)
             assert2(wrote, problem)
@@ -692,7 +698,7 @@ function modules.compileChecked(job: modules.CompileJob): modules.Compiled
     end
     local output: string? = nil
     if not external then
-        output = join(job.root, join(job.outDir, name:gsub("%.", "/") .. ".lua"))
+        output = join(job.root, join(job.outDir, name:replace(".", "/") .. ".lua"))
     end
     local artifactHash, code, coverage
     local runtimeModules = jsonArray({} as {string})
@@ -939,7 +945,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
         end
         linkingRuntimeSource[name] = true
         local path = inc.modulePath(name) or stageBundled(name)
-        if path ~= nil and not path:match("%.d%.nupp$") then
+        if path ~= nil and not path:endswith(".d.nupp") then
             linkedModules[name] = true
             if enqueueLinked ~= nil then
                 enqueueLinked(name)
@@ -969,7 +975,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
         end
         stagingPackagedChecks[name] = true
         local path = stageBundled(name, true)
-        if path ~= nil and not path:match("%.d%.nupp$") then
+        if path ~= nil and not path:endswith(".d.nupp") then
             packagedCheckSources[name] = true
             for _, dependency in ipairs(moduleDependencies(name, path)) do
                 stagePackagedChecks(dependency)
@@ -1088,7 +1094,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
     else
         for _, entry in ipairs(target.entries or {}) do
             local path, name
-            if entry:match("%.nupp$") or entry:find("[/\\]") then
+            if entry:endswith(".nupp") or BUILDMODULESPATTERN:test(entry) then
                 path = join(root, entry)
                 name = envMod.moduleNameForPath(inc.env, path)
             else
@@ -1218,7 +1224,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
             local bundled = require("nupp.compiler.bundled")
             local source: string? = nil
             for _, suffix in ipairs({".nupp", "/init.nupp", ".d.nupp", ".lua"}) do
-                source = bundled.source("/" .. name:gsub("%.", "/") .. suffix)
+                source = bundled.source("/" .. name:replace(".", "/") .. suffix)
                 if source ~= nil then
                     break
                 end
@@ -1250,7 +1256,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
             return false
         end
         local bundled = require("nupp.compiler.bundled")
-        local modulePath = name:gsub("%.", "/") .. ".lua"
+        local modulePath = name:replace(".", "/") .. ".lua"
         if compilerGeneration == nil then
             compilerGeneration = cache.loadState(join(bundled.moduleDir(), "../../.nupp-state.json"))
         end
@@ -1290,7 +1296,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
                 carriedEffects[#carriedEffects + 1] = moduleEffect
             end
         end
-        local output = join(root, join(outDir, name:gsub("%.", "/") .. ".lua"))
+        local output = join(root, join(outDir, name:replace(".", "/") .. ".lua"))
         local artifactHash = contentDigest(text)
         records[
             name
@@ -1372,7 +1378,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
     local linkCompiled: function(name: string, record: any): nil
 
     local function compile(name, path, sourceHash)
-        local external = path:match("%.d%.nupp$") ~= nil
+        local external = path:endswith(".d.nupp")
             or envMod.isDependencyTypePath(inc.env, path) and not linkedModules[name]
         local result = inc.checkFile(path)
         stats.checkedModules = stats.checkedModules + 1
@@ -1452,11 +1458,11 @@ local function buildModules(root: string, outDir: string, config: Config, target
                 report:step(item.name)
                 local sourceHash = sourceContentHash(path)
                 local previous = oldState.modules[item.name]
-                local external = path:match("%.d%.nupp$") ~= nil
+                local external = path:endswith(".d.nupp")
                     or envMod.isDependencyTypePath(inc.env, path) and not linkedModules[item.name]
                 local output: string? = nil
                 if not external then
-                    output = join(root, join(outDir, item.name:gsub("%.", "/") .. ".lua"))
+                    output = join(root, join(outDir, item.name:replace(".", "/") .. ".lua"))
                 end
                 -- A build has to find the artifact it would have written still sitting
                 -- there and still what it wrote; a check writes no artifact and so has
@@ -1651,7 +1657,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
                     local depPath = inc.modulePath(depName)
                     local workspaceInput = workspaceinterfaces.key(foreign[depName])
                     local priorInput = (record.checkInterfaces or {})[depName]
-                    if workspaceInput ~= nil or (priorInput and priorInput:match("^workspace%z")) then
+                    if workspaceInput ~= nil or (priorInput and priorInput:startswith("workspace\0")) then
                         dependencyChanged = workspaceInput ~= priorInput
                         if dependencyChanged then
                             break
@@ -1688,7 +1694,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
                             -- the answer it gave then still stands and nothing is
                             -- asked. Only one that was recompiled has to be, and by
                             -- now it is checked, so asking is a memo hit.
-                            local named = tostring(dependency.key):match("^([^%z]+)")
+                            local named = NAMEDPATTERN:find(tostring(dependency.key))?.:get(1)
                             if not (named ~= nil and reused[named as string] and records[named as string]) then
                                 if inc.projectDependencyFingerprint(
                                     dependency.name as string,
@@ -1769,7 +1775,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
                 factConsumers = factConsumers + 1
                 if not seenFacts[edge.key] then
                     seenFacts[edge.key], uniqueFacts = true, uniqueFacts + 1
-                    local family = edge.key:match("[^%z]+$") or "unknown"
+                    local family = FAMILYPATTERN:find(edge.key)?.text or "unknown"
                     factCounts[family] = (factCounts[family] or 0) + 1
                 end
             end
@@ -1959,7 +1965,7 @@ local function targetScope(root: string, target: Target, session: modules.Sessio
 
     for _, entry in ipairs(target.entries or {}) do
         local path: string? = nil
-        if entry:match("%.nupp$") or entry:find("[/\\]") then
+        if entry:endswith(".nupp") or BUILDMODULESPATTERN:test(entry) then
             path = join(root, entry)
         else
             path = inc.modulePath(entry)

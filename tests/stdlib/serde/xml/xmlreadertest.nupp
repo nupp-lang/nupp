@@ -130,7 +130,7 @@ end
 
 function M.refusesOtherEncodingsNamingTheOption(): nil
     local err = refuses("<?xml version='1.0' encoding='ISO-8859-1'?><a/>", "undeclared-encoding")
-    test(err.message:find("ISO-8859-1", 1, true) and err.message:find("encoding = true", 1, true))
+    test(err.message:has("ISO-8859-1") and err.message:has("encoding = true"))
     refuses("\xff\xfe<\0a\0/\0>\0", "undeclared-encoding")
     refuses("\xfe\xff\0<\0a\0/\0>", "undeclared-encoding")
     refuses("<\0a\0/\0>\0", "undeclared-encoding")
@@ -224,7 +224,7 @@ function M.errorsComputeLinesOnlyWhenRaised(): nil
     local err = failure("<a>\n\n  <b></a>")
     test(xml.counters.positions == before + 1)
     test(err.line == 3 and err.column == 6 and err.byte == 11)
-    test(tostring(err):find("line 3, column 6", 1, true) ~= nil, tostring(err))
+    test(tostring(err):has("line 3, column 6"), tostring(err))
 end
 
 return M

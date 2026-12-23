@@ -75,6 +75,16 @@ local reflection = require("nupp.compiler.reflection")
 local hash = require("nupp.compiler.hash")
 local stable = require("nupp.compiler.stable")
 
+local regex = require("regex")
+local SEGMENTPATTERN = regex.compile([[[^.]+]])
+local CHECKPATTERN = regex.compile([[^[a-z][a-z0-9]*$]])
+local ROOTPATTERN = regex.compile([[^([^.]+)\.]])
+local MODULENAMEPATTERN = regex.compile([[(?s)^(.*)\.([^.]+)$]])
+local REQUIREDLITERALPATTERN = regex.compile([[(?s)^"(.*)"$]])
+local REQUIREDLITERALPATTERN2 = regex.compile([[(?s)^'(.*)'$]])
+local MODULEPATTERN = regex.compile([[(?s)^(.*)#(.*)$]])
+local MEMBERPATTERN = regex.compile([[([^.]+)$]])
+
 local checkMod = {}
 
 --- A type, as nupp.compiler.types builds them.
@@ -256,7 +266,7 @@ function checkMod.strictByDefault(filename: string?): boolean
     if not filename then
         return true
     end
-    return not (filename:match("%.d%.nupp$") or filename:match("%.lua$"))
+    return not (filename:endswith(".d.nupp") or filename:endswith(".lua"))
 end
 
 --- Every node the typed layer is written with: the type productions themselves, the
@@ -611,7 +621,7 @@ local function requirePublicCapabilityContracts(c: state.Checker): nil
     -- standard-library module fields pass through this one boundary check regardless
     -- of declaration spelling (`function M.f` or `M.f = function`).
     local moduleName = c.result.moduleName
-    if moduleName and (moduleName:match("^nupp%.compiler") or moduleName:match("^nupp%.tools")) then
+    if moduleName and (moduleName:startswith("nupp.compiler") or moduleName:startswith("nupp.tools")) then
         return
     end
     for name, exported in pairs(c.moduleFields or {}) do
@@ -1044,7 +1054,7 @@ function checkMod.check(
     checkpoint.withdrawSpecialized(checkedState)
     checkedState.optimizationSyntax = nil
     opts = opts or {} as state.Options
-    if filename and filename:match("%.lua$") then
+    if filename and filename:endswith(".lua") then
         require("nupp.compiler.annotatedlua").decorate(result, filename)
     end
     if opts.strict == nil then
@@ -1090,7 +1100,7 @@ function checkMod.check(
         -- attach to. Bundled declarations are checked under their module name
         -- rather than a path, so they say so directly.
         declarationFile = (opts and (opts.declarationFile or opts.declareGlobals)) and true
-        or (filename and filename:match("%.d%.nupp$")) and true
+        or (filename and filename:endswith(".d.nupp")) and true
         or false,
         -- The table qualified declarations attach to, so `record M.Point` in a file
         -- that returns M exports Point while `record Other.Point` does not.
@@ -1449,11 +1459,12 @@ function checkMod.check(
         if declarations > 1 then
             c.diag("NUPP1002", declaredModuleNode, "a source file declares exactly one module")
         end
-        if filename and filename:match("%.d%.nupp$") then
+        if filename and filename:endswith(".d.nupp") then
             c.diag("NUPP1002", declaredModuleNode, "declaration files cannot declare source modules")
         end
-        for segment in declaredModuleName:gmatch("[^.]+") do
-            if not segment:match("^[a-z][a-z0-9]*$") then
+        for segmentmatch in SEGMENTPATTERN:each(declaredModuleName) do
+            local segment = segmentmatch.text
+            if not CHECKPATTERN:test(segment) then
                 c.diag("NUPP1002", declaredModuleNode, ("module segment %q must use lowercase luacase"):format(segment))
                 break
             end
@@ -1598,7 +1609,7 @@ function checkMod.check(
     --- The type a name denotes and the declaration that introduced it, resolving a
     --- hoisted alias that is still pending on the way.
     c.lookupType = function(name)
-        local root = name:match("^([^.]+)%.")
+        local root = ROOTPATTERN:find(name)?.:get(1)
         local extensionRoot = root and builtinExtensions.has(root)
         local shadowed = false
         local s = c.scope
@@ -2739,7 +2750,8 @@ function checkMod.check(
                 local path = apiidentity.sourceExpression(c, stat.exprs[1])
                 local moduleName, member = nil, nil
                 if path then
-                    moduleName, member = path:match("^(.*)%.([^.]+)$")
+                    local moduleNamematch = MODULENAMEPATTERN:find(path)
+                    moduleName, member = moduleNamematch?.:get(1), moduleNamematch?.:get(2)
                 end
                 if moduleName then
                     local exports = c.env.resolveModuleExports(c.env, moduleName)
@@ -2849,7 +2861,7 @@ function checkMod.check(
             return nil
         end
 
-        return tok.text:match('^"(.*)"$') or tok.text:match("^'(.*)'$")
+        return REQUIREDLITERALPATTERN:find(tok.text)?.:get(1) or REQUIREDLITERALPATTERN2:find(tok.text)?.:get(1)
     end
 
     -- A nominal can outlive the check that declared it: a project-index skeleton keeps
@@ -3406,7 +3418,7 @@ function checkMod.check(
 
     -- Said once, before anything is checked, so the answer does not depend on how far
     -- checking got.
-    if filename and filename:match("%.lua$") then
+    if filename and filename:endswith(".lua") then
         for _, block in ipairs(result.root.blocks) do
             reportTypedLayer(c, block)
         end
@@ -3574,9 +3586,10 @@ function checkMod.check(
         -- terminal harmless without importing its complete effect summary.
         local module, qualified
         if cleanup.key then
-            module, qualified = cleanup.key:match("^(.*)#(.*)$")
+            local modulematch = MODULEPATTERN:find(cleanup.key)
+            module, qualified = modulematch?.:get(1), modulematch?.:get(2)
         end
-        local member = qualified and qualified:match("([^.]+)$") or nil
+        local member = qualified and MEMBERPATTERN:find(qualified)?.:get(1) or nil
         local guarantee = module
             and member
             and c.env

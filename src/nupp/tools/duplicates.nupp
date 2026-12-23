@@ -4,6 +4,9 @@ module nupp.tools.duplicates
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
 
+local regex = require("regex")
+local SPACESPATTERN = regex.compile([=[[[:space:]]+]=])
+
 local duplicates = {}
 
 --- Validates audit options and supplies defaults.
@@ -207,7 +210,7 @@ local function indexFile(file, checkpoint)
             if kind == "constructorDecl" then
                 name = "constructor"
             elseif node.name then
-                name = cst.isToken(node.name) and node.name.text or cst.textOf(node.name):gsub("%s+", "")
+                name = cst.isToken(node.name) and node.name.text or SPACESPATTERN:replace(cst.textOf(node.name), "")
             end
             for _, child in ipairs(node) do
                 if not cst.isToken(child) then
@@ -482,7 +485,7 @@ function duplicates.scan(sources: {any}, given: any, checkpoint: any): any
                     local codeLines = file.codeLines[last] - file.codeLines[first] + 1
                     if codeLines >= options.minLines then
                         local a, b = tokens[first], tokens[last]
-                        local _, newlines = b.text:gsub("\n", "")
+                        local newlines = b.text:count("\n")
                         local endColumn = newlines == 0 and b.col + #b.text
                             or #b.text - (b.text:match(".*()\n") or 0) + 1
                         occurrences[

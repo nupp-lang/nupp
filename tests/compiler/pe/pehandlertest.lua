@@ -23,6 +23,11 @@ local selector = require("nupp.compiler.s0.select")
 local units = require("nupp.compiler.pe.units")
 local basegraph = require("nupp.compiler.vm.nativegraph")
 local cleanup = require("nupp.compiler.vm.nativecleanup")
+
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[([^\n]*)\n]])
+local LOCALCODEPATTERN = regex.compile([=[^[[:space:]]*local code = tiering\.backEdge\(]=])
+local THENPATTERN = regex.compile([=[(?s)^[[:space:]]*if .*? then$]=])
 local M = {}
 
 local windows = package.config:sub(1, 1) == "\\"
@@ -43,7 +48,7 @@ local REPORT = paths.root .. "/build/pe-tierup-measure.md"
 
 -- A uint64 constant `name` of runtime module `module`, from its source.
 local function constant(module, name)
-    local file = assert(io.open(SOURCE .. module:gsub("%.", "/") .. ".nupp", "rb"))
+    local file = assert(io.open(SOURCE .. module:replace(".", "/") .. ".nupp", "rb"))
     local text = file:read("a")
     file:close()
 
@@ -88,7 +93,7 @@ local function source(path)
 end
 
 local function modulePath(name)
-    return SOURCE .. name:gsub("%.", "/") .. ".nupp"
+    return SOURCE .. name:replace(".", "/") .. ".nupp"
 end
 
 local runtimeCache
@@ -363,7 +368,7 @@ function M.everyDispatchedHandlerDerives()
                 test.eq(g.native.abi, "handler", name)
                 -- Only the counted handlers count and enter compiled code.
                 if not COUNTED[name] then
-                    test(not callees(g):find(COUNTER, 1, true), name .. " counts back edges")
+                    test(not callees(g):has(COUNTER), name .. " counts back edges")
                     for _, block in ipairs(g.blocks) do
                         test(block.term.kind ~= "enter", name .. " enters compiled code")
                     end
@@ -395,7 +400,7 @@ function M.everyDispatchedHandlerIsDerivedByName()
         end
     end
     local ok, problem = pcall(handlers.dispatched, runtime(), "NoSuchHandler")
-    test(not ok and tostring(problem):find("no arm for NoSuchHandler", 1, true), tostring(problem))
+    test(not ok and tostring(problem):has("no arm for NoSuchHandler"), tostring(problem))
 end
 
 -- A derived handler verifies and calls the runtime operations the shipped one
@@ -669,7 +674,7 @@ function M.derivedHandlersRunThroughGeneratedCAsTheShippedOnesDo()
     local output = pipe:read("a")
     local ok = pipe:close()
     test(ok, output)
-    test(output:find("failures 0", 1, true), output)
+    test(output:has("failures 0"), output)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -700,10 +705,11 @@ end
 -- The guards immediately around the step function's tier-up calls.
 local function counterLines()
     local lines, n, previous = {}, 0, ""
-    for line in (source(modulePath(handlers.STEP_MODULE)) .. "\n"):gmatch("([^\n]*)\n") do
+    for linematch in LINEPATTERN:each(source(modulePath(handlers.STEP_MODULE)) .. "\n") do
+        local line = linematch:get(1)
         n = n + 1
-        if line:match("^%s*local code = tiering%.backEdge%(") then
-            assert(previous:match("^%s*if .- then$"), "tier-up call lacks a guard")
+        if LOCALCODEPATTERN:test(line) then
+            assert(THENPATTERN:test(previous), "tier-up call lacks a guard")
             lines[n - 1] = true
         end
         previous = line

@@ -8,6 +8,10 @@ local compilerCheck = require("nupp.compiler.check")
 local envMod = require("nupp.compiler.project.env")
 
 local HERE = require("helpers.paths").tests
+
+local regex = require("regex")
+local EVERYLINTISWELLFORMEDPATTERN = regex.compile([[^[a-z][a-z0-9\-]*$]])
+local NUPPPATTERN = regex.compile([[^NUPP[0-9]+$]])
 local env = envMod.new(HERE .. "/..")
 
 -- These cases are about how a level resolves, so a fixture carries one lint on
@@ -279,7 +283,7 @@ function M.preludeWarningsDoNotBecomeTypeErrors()
 
     local errored, errorFailure = environmentWithPreludeDiagnostic("error")
     assert(not errored, "an error in the prelude must still stop environment creation")
-    assert(tostring(errorFailure):find("injected prelude diagnostic", 1, true), tostring(errorFailure))
+    assert(tostring(errorFailure):has("injected prelude diagnostic"), tostring(errorFailure))
 end
 
 function M.everyDiagnosticCarriesASeverity()
@@ -298,8 +302,8 @@ function M.everyLintIsWellFormed()
     local categoryMembers = {}
     for _, lint in ipairs(check.lints) do
         local at = "lint " .. tostring(lint.name)
-        assert(lint.name and lint.name:match("^[a-z][a-z0-9-]*$"), at .. ": name must be kebab-case")
-        assert(lint.code and lint.code:match("^NUPP%d+$"), at .. ": code must be NUPPnnnn")
+        assert(lint.name and EVERYLINTISWELLFORMEDPATTERN:test(lint.name), at .. ": name must be kebab-case")
+        assert(lint.code and NUPPPATTERN:test(lint.code), at .. ": code must be NUPPnnnn")
         assert(check.lintCategories[lint.category], at .. ": no such category: " .. tostring(lint.category))
         categoryMembers[lint.category] = true
         -- `off` is a legal default for an opt-in category only. Everywhere else it
@@ -411,7 +415,7 @@ function M.anErrorCannotBeAllowed()
     -- and naming it is itself reported.
     testAssert.eq(diagsOf('@allow(NUPP2001)\nlocal x: number = "no"'), "NUPP2108 NUPP2001")
     local d = checkOf('@allow(NUPP2001)\nlocal x: number = "no"')[1]
-    assert(d.msg:find("not a lint", 1, true), "says why: " .. d.msg)
+    assert(d.msg:has("not a lint"), "says why: " .. d.msg)
 end
 
 -- A lint is a judgement, so a statement may disagree with one at any level --
@@ -430,7 +434,7 @@ end
 
 function M.itCoversOnlyWhatItDecorates()
     testAssert.eq(
-        diagsOf(COLOR .. "\n@allow(NUPP2107)\n" .. CHAIN .. "\n" .. CHAIN:gsub("name", "other")),
+        diagsOf(COLOR .. "\n@allow(NUPP2107)\n" .. CHAIN .. "\n" .. CHAIN:replace("name", "other")),
         "NUPP2107",
         "the next chain still reports"
     )
@@ -442,7 +446,7 @@ function M.severalCodesAtOnce()
         "\n"
     )
     testAssert.eq(diagsOf(src, {strict = true}), "")
-    testAssert.eq(diagsOf((src:gsub("@allow%(NUPP2107, NUPP2504%)", "@allow(NUPP2107)")), {strict = true}), "NUPP2504")
+    testAssert.eq(diagsOf((src:replace("@allow(NUPP2107, NUPP2504)", "@allow(NUPP2107)")), {strict = true}), "NUPP2504")
 end
 
 function M.itReachesNestedStatements()
@@ -477,17 +481,14 @@ function M.fixedWidthMigrationFixesAreComplete()
     local rewritten = applyFix(source, fixes[1])
     testAssert.eq(diagsOf(rewritten, strict), "", "the widening fix checks")
 
-    source = source:gsub("wide: number", "wide: integer")
+    source = source:replace("wide: number", "wide: integer")
     diagnostics = checkOf(source, strict)
     fixes = diagnostics[1] and diagnostics[1].fixes
     testAssert.eq(fixes and #fixes or 0, 2, "an integer can wrap or widen")
     testAssert.eq(fixes[1].title, "convert with `math.i32.wrap`")
     testAssert.eq(fixes[2].title, "change the type to `integer`")
     rewritten = applyFix(source, fixes[1])
-    assert(
-        rewritten:find("math.i32.wrap(wide)", 1, true),
-        "the conversion encloses the complete initializer: " .. rewritten
-    )
+    assert(rewritten:has("math.i32.wrap(wide)"), "the conversion encloses the complete initializer: " .. rewritten)
     testAssert.eq(diagsOf(rewritten, strict), "", "the conversion establishes the value")
 end
 

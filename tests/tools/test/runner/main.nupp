@@ -40,7 +40,7 @@ end
 -- them beside a project's empty build directory.
 -- The LuaJIT host names itself in __NUPP_EXECUTABLE; the VM in arg[0].
 const program = tostring(rawget(_G, "__NUPP_EXECUTABLE") or io.cli.args[0])
-rawset(_G, "__NUPP_TEST_RUNNER_COMMAND", "'" .. program:gsub("'", "'\\''") .. "'")
+rawset(_G, "__NUPP_TEST_RUNNER_COMMAND", "'" .. program:replace("'", "'\\''") .. "'")
 io.cli.args[0] = "tests/run.lua"
 
 -- The runner is loaded as a file, so its dependency is invisible to the module

@@ -44,7 +44,7 @@ function M.aTemplateCannotRebindThePlannersLibraries()
     local plan, err, into, changed = planWhileTampered({["template.lua"] = blind, ["${up}/escaped.txt"] = "x"})
     testAssert.eq(table.concat(changed, ", "), "", "what the template changed in the host's libraries")
     testAssert.eq(plan, nil, "a template blinding the string library produces no plan")
-    assert(err:find("leaves the destination", 1, true), err)
+    assert(err:has("leaves the destination"), err)
     assert(not exists(into), "and the destination was left alone")
 end
 
@@ -91,7 +91,7 @@ function M.thePathCheckDoesNotAskTheSharedStringLibrary()
         end
     )
     testAssert.eq(plan, nil, "a path check asking a blinded string library produces no plan")
-    assert(err:find("leaves the destination", 1, true), err)
+    assert(err:has("leaves the destination"), err)
     assert(not exists(into), "and the destination was left alone")
 end
 

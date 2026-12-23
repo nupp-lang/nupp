@@ -9,6 +9,9 @@ local device = require("nupp.runtime.provider.gpudevice")
 local costs = require("nupp.runtime.provider.gpucosts")
 local json = require("nupp.codec.json.provider")
 
+local regex = require("regex")
+local LOOPSPATTERN = regex.compile([[^([^:]*)]])
+
 local function upload(context, buffer, offset, source, length)
     return device.upload(context, buffer, offset, memory.raw(source), length)
 end
@@ -27,13 +30,13 @@ local function fails(body, message)
     local ok, problem = pcall(body)
     assert(not ok, "expected a failure containing " .. message)
     local text = type(problem) == "table" and problem.message or tostring(problem)
-    assert(text:find(message, 1, true), text)
+    assert(text:has(message), text)
 end
 
 local function temporary(name)
     local directory = os.getenv("TMPDIR") or os.getenv("TEMP") or os.getenv("TMP") or "/tmp"
     return (
-        directory:gsub("\\", "/")
+        directory:replace("\\", "/")
     ) .. "/nupp-gpu-" .. name .. "-" .. tostring(os.time()) .. "-" .. tostring(math.random(1, 1000000)) .. ".jsonl"
 end
 
@@ -965,11 +968,11 @@ function M.recordsAreJsonAndKeepHostAndGpuTimesDistinct()
         {sourceFile = "a\"b\\c.nupp", hostMs = 1.0, gpuMs = costs.NULL, gpuTiming = "unavailable"},
         1
     )
-    local row = assert(json.decode(line:gsub("\n$", ""), json.NULL))
+    local row = assert(json.decode(line:cutsuffix("\n"), json.NULL))
     assert(row.sourceFile == "a\"b\\c.nupp")
     assert(row.gpuMs == json.NULL)
     assert(row.hostMs == 1.0 and row.sequence == 1 and row.context == 7 and row.target == "gpu")
-    assert(line:find('"gpuMs":null', 1, true), line)
+    assert(line:has("\"gpuMs\":null"), line)
 end
 
 function M.narrowBuffersMoveBytesThatEndPartwayThroughAWordWhenAvailable()
@@ -1050,7 +1053,7 @@ function M.invalidSpirvIsAValidationFailureWhenAvailable()
     local gpu = open()
     local module = moduleWithLocalSize(64, 1, 1)
     local _, problem = device.createkernel(gpu, words(module), "main", 0, 1, 0, {64, 1, 1})
-    assert(problem and problem:find("^gpu: GPU validation: "), tostring(problem))
+    assert(problem and problem:startswith("gpu: GPU validation: "), tostring(problem))
     local buffer = check(device.createbuffer(gpu, 16))
     check(device.releasebuffer(gpu, buffer))
     check(device.close(gpu))
@@ -1088,7 +1091,7 @@ function M.aModuleNagaRefusesFailsWithoutEndingTheProcessWhenAvailable()
     -- An OpIAdd one operand short.
     local module = words(kernel({body = {op(128, 3, 30, 20)}}))
     local _, problem = device.createkernel(gpu, module, "main", 0, 1, 0, {1, 1, 1})
-    assert(problem and problem:find("^gpu: GPU validation: "), tostring(problem))
+    assert(problem and problem:startswith("gpu: GPU validation: "), tostring(problem))
     local buffer = check(device.createbuffer(gpu, 16))
     check(device.releasebuffer(gpu, buffer))
     check(device.close(gpu))
@@ -1100,7 +1103,7 @@ end
 -- minutes over a dozen nested loops, so loops stop at that backend's bound.
 function M.modulesAtTheNestingBoundCompileWithoutEndingTheProcessWhenAvailable()
     local gpu = open()
-    local loops = device.loopnesting(device.description(gpu):match("^([^:]*)"))
+    local loops = device.loopnesting(LOOPSPATTERN:find((device.description(gpu)))?.:get(1))
     local cases = {}
     for name, case in pairs(NESTING) do
         cases[name] = case
@@ -1117,10 +1120,7 @@ function M.modulesAtTheNestingBoundCompileWithoutEndingTheProcessWhenAvailable()
     }
     for index, module in ipairs(deep) do
         local _, refused = device.createkernel(gpu, words(module[1]), "main", 0, 1, 0, {1, 1, 1})
-        assert(
-            refused and refused:find("^gpu: ") and refused:find(module[2], 1, true),
-            index .. ": " .. tostring(refused)
-        )
+        assert(refused and refused:startswith("gpu: ") and refused:has(module[2]), index .. ": " .. tostring(refused))
     end
     for name, case in pairs(cases) do
         local kernel, problem = device.createkernel(gpu, words(case[1]), "main", 0, 1, 0, {1, 1, 1})
@@ -1129,7 +1129,7 @@ function M.modulesAtTheNestingBoundCompileWithoutEndingTheProcessWhenAvailable()
         local _, refused = device.createkernel(gpu, words(case[2]), "main", 0, 1, 0, {1, 1, 1})
         local past = name == "loops" and loopsRefused or PAST_THE_BOUND
         assert(
-            refused and refused:find("^gpu: ") and refused:find(case[3], 1, true) and refused:find(past, 1, true),
+            refused and refused:startswith("gpu: ") and refused:has(case[3]) and refused:has(past),
             name .. ": " .. tostring(refused)
         )
     end
@@ -1149,7 +1149,7 @@ function M.adapterComputeRoundTripWhenAvailable()
     local description = device.description(gpu)
     local backend, adapter = os.getenv("NUPP_EXPECT_GPU_BACKEND"), os.getenv("NUPP_EXPECT_GPU_ADAPTER")
     assert(backend == nil or description:find("^" .. backend .. ": "), description)
-    assert(adapter == nil or description:lower():find(adapter:lower(), 1, true), description)
+    assert(adapter == nil or description:lower():has(adapter:lower()), description)
     local contextId = device.costid(gpu)
     local timestamps = device.timestamps(gpu)
     local kernel = check(device.createwgslkernel(gpu, ROUND_TRIP, {1, 1, 1}))

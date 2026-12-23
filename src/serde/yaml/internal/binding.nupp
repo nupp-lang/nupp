@@ -25,6 +25,10 @@ local timestamps = require("nupp.serde.internal.timestamps")
 local errors = require("nupp.serde.internal.errors")
 local reader = require("serde.yaml.internal.reader")
 
+local regex = require("regex")
+local MANTISSAPATTERN = regex.compile([[(?s)^([^Ee]*)[Ee]?(.*)$]])
+local WHOLEPATTERN = regex.compile([[(?s)^([^.]*)\.?(.*)$]])
+
 -- Where each document the reader built started.
 local record Source
     @readonly locations: reader.Locations
@@ -213,8 +217,10 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
             return core.Decimal(coefficient = self.value:integer().decimal, exponent = 0)
         end
         local text = ("%.17g"):format(self.value:float().value)
-        local mantissa, exponent = text:match("^([^eE]*)[eE]?(.*)$")
-        local whole, fraction = (mantissa as string):match("^([^.]*)%.?(.*)$")
+        local mantissamatch = MANTISSAPATTERN:find(text)
+        local mantissa, exponent = mantissamatch?.:get(1), mantissamatch?.:get(2)
+        local wholematch = WHOLEPATTERN:find(mantissa as string)
+        local whole, fraction = wholematch?.:get(1), wholematch?.:get(2)
         local scale = (tonumber(exponent) or 0) as integer
 
         return core.Decimal(

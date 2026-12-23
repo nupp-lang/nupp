@@ -98,7 +98,7 @@ local rows = values:read()
 return rows[1], rows[5]
 ]]
         if not imported then
-            source = source:gsub('local lanes = require%("simd"%)', "local lanes = simd")
+            source = source:replace("local lanes = require(\"simd\")", "local lanes = simd")
         end
         local parsed = parser.parse(source, "simd-identity.nupp")
         test.eq(#parsed.errors, 0)
@@ -134,7 +134,7 @@ function M.importAndGlobalRootKeepTheCheckedWorkgroupContract()
         local env = envMod.new(HERE .. "/..")
         local source = WORKGROUP:format("io.gpu")
         if not imported then
-            source = source:gsub('local gpu = require%("io%.gpu"%)', "local gpu = io.gpu")
+            source = source:replace("local gpu = require(\"io.gpu\")", "local gpu = io.gpu")
         end
         local parsed = parser.parse(source, "gpu-identity.nupp")
         test.eq(#parsed.errors, 0)
@@ -207,9 +207,9 @@ function M.formerPublicModulesAreAbsentAndGpuImplementationStaysPrivate()
     assert(env.resolveModule(env, "nupp.gpu.layout"))
     test.eq(env.moduleAccess(env, "io.gpu", "nupp.gpu.layout"), nil)
     local layoutReason = env.moduleAccess(env, "application", "nupp.gpu.layout")
-    assert(layoutReason and layoutReason:find("internal", 1, true), tostring(layoutReason))
+    assert(layoutReason and layoutReason:has("internal"), tostring(layoutReason))
     local reason = env.moduleAccess(env, "application", "nupp.gpu.api")
-    assert(reason and reason:find("internal", 1, true), tostring(reason))
+    assert(reason and reason:has("internal"), tostring(reason))
 end
 
 local function simdEnvironment()

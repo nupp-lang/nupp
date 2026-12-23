@@ -25,6 +25,9 @@ module nupp.tools.doc.diagnostics
 local explainMod = require("nupp.tools.explain")
 local lintsMod = require("nupp.compiler.lints")
 
+local regex = require("regex")
+local TARGETPATTERN = regex.compile([[^([^#]+)]])
+
 --- The generated page: the route it is written to, its title, its markdown, and the
 --- handwritten file whose prose opens it.
 export type Page = {
@@ -59,7 +62,7 @@ local function anchor(code: string): string
 end
 
 local function fence(caption: string, source: string): string
-    return "```nupp [" .. caption .. "]\n" .. source:gsub("%s+$", "") .. "\n```"
+    return "```nupp [" .. caption .. "]\n" .. source:trimend() .. "\n```"
 end
 
 local function section(
@@ -114,7 +117,7 @@ local function section(
         end
         trail[#trail + 1] = "Related: " .. table.concat(names, ", ") .. "."
     end
-    local target = entry.docs:match("^([^#]+)") or entry.docs
+    local target = TARGETPATTERN:find(entry.docs)?.:get(1) or entry.docs
     if entry.docs == "docs/reference/diagnostics.md" .. anchor(code) then
         -- This entry is the whole of what the documentation says about the code, so a
         -- reference to it would only point at itself.
@@ -144,7 +147,7 @@ export function page(settings: Settings?, published: Published?): Page?
 
     local out: {string} = {}
     if settings.prose then
-        out[#out + 1] = (settings.prose:gsub("%s+$", ""))
+        out[#out + 1] = (settings.prose:trimend())
         out[#out + 1] = ""
     else
         out[#out + 1] = "# " .. title

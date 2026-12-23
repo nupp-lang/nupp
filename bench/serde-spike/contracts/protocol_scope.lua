@@ -107,7 +107,7 @@ for _, variant in ipairs(variants) do
                     retained:isnull()
                 end
             end)
-            assert(not alive and tostring(expired):find("expired", 1, true), tostring(expired))
+            assert(not alive and tostring(expired):has("expired"), tostring(expired))
             assert(not pcall(retainedRoot.isnull, retainedRoot))
         end
     end
@@ -120,7 +120,7 @@ for _, variant in ipairs(variants) do
     })
     for i = 1, 2 do
         local ok, failure = pcall(variant.codec.decode, variant.codec, broken, "malformed input")
-        assert(not ok and tostring(failure):find("unsupported selection", 1, true), tostring(failure))
+        assert(not ok and tostring(failure):has("unsupported selection"), tostring(failure))
     end
     assert(calls == 1, "failed schema extension was initialized again")
 end

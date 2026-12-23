@@ -14,6 +14,11 @@ local timestamps = require("nupp.serde.internal.timestamps")
 local lowering = require("nupp.serde.internal.json.lower")
 local carrier = require("nupp.serde.internal.carrier")
 
+local regex = require("regex")
+local WIRENAMEPATTERN = regex.compile([[([A-Z])([A-Z][a-z])]])
+local DIGITSPATTERN = regex.compile([[[0-9]+]])
+local WIRENAMEPATTERN2 = regex.compile([[([a-z])([A-Z])]])
+
 export interface View
     --- Returns the adapter for a type where it sits, or nil to keep the
     --- default.
@@ -506,7 +511,7 @@ end
 
 local function wireName(name: string, naming: "identity" | "snakecase" | "camelcase"): string
     if naming == "snakecase" then
-        return name:gsub("(%u)(%u%l)", "%1_%2"):gsub("(%l)(%u)", "%1_%2"):lower()
+        return WIRENAMEPATTERN2:replace(WIRENAMEPATTERN:replace(name, "${1}_${2}"), "${1}_${2}"):lower()
     elseif naming == "camelcase" then
         local result = name:gsub("_([%a])", string.upper)
         return result
@@ -868,7 +873,9 @@ resolve = function(graph: Graph, index: integer, member: Member): core.Adapter<u
             or kind == "int64"
             or kind == "uint64"
         then
-            scalar, width, signed = "integer", tonumber(kind:match("%d+")) as integer, kind:sub(1, 1) == "i"
+            scalar, width, signed = "integer", tonumber(
+                DIGITSPATTERN:find(kind)?.text
+            ) as integer, kind:sub(1, 1) == "i"
         end
         if member.representation == "iso8601seconds" then
             assert2(
@@ -1052,7 +1059,7 @@ local function nativeCarrier(info: types.reflect.Info, index: integer, syntax: a
         or kind == "uint16"
         or kind == "uint32"
     then
-        local width = assert2(tonumber(kind:match("%d+")))
+        local width = assert2(tonumber(DIGITSPATTERN:find(kind)?.text))
         local signed = kind:sub(1, 1) == "i"
         local limit = 2 ^ (width - (signed and 1 or 0))
         return (syntax.kind == "integer" or syntax.kind == "unsigned")

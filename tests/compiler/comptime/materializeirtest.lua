@@ -32,17 +32,17 @@ function M.rendersAHygienicFactoryOnOneLine()
         "function(_nupp_m1) local _nupp_m2=(_nupp_m1).build;return (_nupp_m2)(3) end",
         "locals are renderer-owned"
     )
-    testAssert.eq(rendered:find("\n", 1, true), nil, "the factory occupies one logical line")
+    testAssert.eq(rendered:index("\n"), nil, "the factory occupies one logical line")
 end
 
 function M.rejectsAnUndeclaredLocal()
     local _, failure = ir.render({tag = "local", id = 99})
-    assert(failure and failure.message:find("undeclared", 1, true), failure and failure.message)
+    assert(failure and failure.message:has("undeclared"), failure and failure.message)
 end
 
 function M.rejectsRawSourceAndUnknownOperations()
     local _, failure = ir.render({tag = "source", text = "os.execute('no')"})
-    assert(failure and failure.message:find("unknown", 1, true), failure and failure.message)
+    assert(failure and failure.message:has("unknown"), failure and failure.message)
 end
 
 function M.canonicalDataOrdersEncodedEntriesRatherThanAmbiguousKeys()
@@ -58,7 +58,7 @@ end
 function M.renderedDataIsClosedAndStaysOnOneLine()
     local rendered, failure = codec.render({line = "first\nsecond"})
     testAssert.eq(failure, nil, "a newline string renders")
-    testAssert.eq(rendered:find("\n", 1, true), nil, "rendered data occupies one logical line")
+    testAssert.eq(rendered:index("\n"), nil, "rendered data occupies one logical line")
     local value = assert(loadstring("return " .. rendered))()
     testAssert.eq(value.line, "first\nsecond", "one-line quoting preserves the value")
 
@@ -78,14 +78,14 @@ function M.rejectsMalformedCollectionsAndInvalidLuaForms()
     })
     assert(ok, "malformed worker IR must return a failure")
     testAssert.eq(rendered, nil, "malformed call does not render")
-    assert(failure and failure.message:find("not a list", 1, true), failure and failure.message)
+    assert(failure and failure.message:has("not a list"), failure and failure.message)
 
     local _, keyword = ir.render({tag = "table", fields = {{name = "end", value = {tag = "literal", value = 1}}},})
-    assert(keyword and keyword.message:find("invalid", 1, true), keyword and keyword.message)
+    assert(keyword and keyword.message:has("invalid"), keyword and keyword.message)
 
     local newline, newlineFailure = ir.render({tag = "literal", value = "first\nsecond"})
     testAssert.eq(newlineFailure, nil, "newline literal renders")
-    testAssert.eq(newline:find("\n", 1, true), nil, "IR output occupies one logical line")
+    testAssert.eq(newline:index("\n"), nil, "IR output occupies one logical line")
     testAssert.eq(assert(loadstring("return " .. newline))(), "first\nsecond", "IR quoting preserves the value")
 
     local _, afterReturn = ir.render({
@@ -95,7 +95,7 @@ function M.rejectsMalformedCollectionsAndInvalidLuaForms()
             {tag = "callstat", value = {tag = "call", callee = {tag = "helper", name = "nupp.fieldcodec.keyed"}}},
         },
     })
-    assert(afterReturn and afterReturn.message:find("after return", 1, true), afterReturn and afterReturn.message)
+    assert(afterReturn and afterReturn.message:has("after return"), afterReturn and afterReturn.message)
 end
 
 function M.rejectsAMalformedWorkerEnvelope()

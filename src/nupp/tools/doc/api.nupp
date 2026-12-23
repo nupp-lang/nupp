@@ -9,6 +9,16 @@ local formatter = require("nupp.tools.fmt")
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
 
+local regex = require("regex")
+local SPACESPATTERN = regex.compile([=[[[:space:]]+]=])
+local OWNERPATTERN = regex.compile([[(?s)^(.*)\.[^.]+$]])
+local NILPATTERN = regex.compile([=[:[[:space:]]*nil[[:space:]]*$]=])
+local TYPEDPATTERN = regex.compile([=[(?s)^local[[:space:]]+[A-Za-z0-9._]+:[[:space:]]*(.*)$]=])
+local TYPEDPATTERN2 = regex.compile([=[(?s)^const[[:space:]]+[A-Za-z0-9._]+:[[:space:]]*(.*)$]=])
+local PREFIXPATTERN = regex.compile([=[(?s)^(.*?function)[[:space:]]+[A-Za-z0-9.:_]+(.*)$]=])
+local SIGNATUREPATTERN = regex.compile([=[(?s)^(.*?function)[[:space:]]+[A-Za-z0-9.:_]+]=])
+local NAMEPATTERN = regex.compile([[^[A-Za-z0-9._]+]])
+
 export type ItemGroup = {
     title: string,
     path: string,
@@ -91,13 +101,13 @@ local function hasReceiver(params: {extractMod.Param}, path: string, typeargs: {
     if not node or node.kind ~= "tname" then
         return false
     end
-    local name = cst.textOf(node):gsub("%s+", ""):match("^[%w_%.]+")
+    local name = NAMEPATTERN:find((SPACESPATTERN:replace(cst.textOf(node), "")))?.text
     for _, generic in ipairs(typeargs or {}) do
         if name == generic.name then
             return false
         end
     end
-    local owner = path:match("^(.*)%.[^.]+$")
+    local owner = OWNERPATTERN:find(path)?.:get(1)
 
     return name == "self" or owner ~= nil and name ~= nil and (owner == name or owner:sub(-#name - 1) == "." .. name)
 end
@@ -120,8 +130,8 @@ export function hasReturns(returns: {extractMod.Result}): boolean
 end
 
 local function omitNilResult(signature, returns): string
-    if #returns == 1 and returns[1].type == "nil" and not signature:find(" & ", 1, true) then
-        return (signature:gsub(":%s*nil%s*$", ""))
+    if #returns == 1 and returns[1].type == "nil" and not signature:has(" & ") then
+        return (NILPATTERN:replace(signature, ""))
     end
     return signature
 end
@@ -136,7 +146,7 @@ local function formatType(source: string, prefix: string?, width: integer?): str
                 parts[#parts + 1] = token.line > line and "\n" .. string.rep(" ", token.col - 1) or " "
             end
             parts[#parts + 1] = token.text
-            local _, newlines = token.text:gsub("\n", "")
+            local newlines = token.text:count("\n")
             line = token.line + newlines
         end
     end
@@ -144,7 +154,7 @@ local function formatType(source: string, prefix: string?, width: integer?): str
     prefix = prefix or ""
     local formatted = formatter.format(prefix .. table.concat(parts), nil, {width = width})
 
-    return (formatted:sub(#prefix + 1):gsub("\n$", ""))
+    return (formatted:sub(#prefix + 1):cutsuffix("\n"))
 end
 
 local function callableSignature(signature, returns): string
@@ -164,13 +174,14 @@ export function displaySignature(item: extractMod.Item): string
     end
     if item.kind == "function" then
         local signature = item.signature
-        local typed = signature:match("^local%s+[%w_%.]+:%s*(.*)$") or signature:match("^const%s+[%w_%.]+:%s*(.*)$")
+        local typed = TYPEDPATTERN:find(signature)?.:get(1) or TYPEDPATTERN2:find(signature)?.:get(1)
         if typed then
             return callableSignature(typed, item.returns)
         end
         signature = signature:gsub("%f[%a]local%s+function%s+", "function ", 1)
         signature = signature:gsub("%f[%a]const%s+function%s+", "function ", 1)
-        local prefix, suffix = signature:match("^(.-function)%s+[%w_%.:]+(.*)$")
+        local prefixmatch = PREFIXPATTERN:find(signature)
+        local prefix, suffix = prefixmatch?.:get(1), prefixmatch?.:get(2)
         if prefix then
             return callableSignature(prefix .. suffix, item.returns)
         end
@@ -239,7 +250,7 @@ export function memberSpelling(member: extractMod.Member): string
     end
 
     if member.isFunction then
-        local signature = member.type:gsub("^(.-function)%s+[%w_%.:]+", "%1", 1)
+        local signature = SIGNATUREPATTERN:replace(member.type, "${1}", 1)
         return callableSignature(signature, member.returns)
     end
 

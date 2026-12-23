@@ -34,8 +34,8 @@ function M.literalUnionMembersAssignDirectly()
     -- the message names the offending value and the members it is not one of
     local result = parser.parse(COLOR .. "\nlocal c: Color = 'purple'", "t")
     local d = check.check(result, "t.nupp", env)[1]
-    assert(d.msg:find('"purple"', 1, true), "names the value: " .. d.msg)
-    assert(d.msg:find('"blue"', 1, true), "names the members: " .. d.msg)
+    assert(d.msg:has("\"purple\""), "names the value: " .. d.msg)
+    assert(d.msg:has("\"blue\""), "names the members: " .. d.msg)
 end
 
 function M.literalUnionsRemainStrings()
@@ -113,7 +113,7 @@ function M.unknownNamesAreReported()
     local diags = check.check(result, "test.nupp", env)
     testAssert.eq(#diags, 1, "one unknown name")
     testAssert.eq(diags[1].code, "NUPP2105")
-    assert(diags[1].msg:find("undefinedThing", 1, true), "names the variable: " .. diags[1].msg)
+    assert(diags[1].msg:has("undefinedThing"), "names the variable: " .. diags[1].msg)
     -- plain Lua is not held to it: an unknown name there is a global read
     local lua = parser.parse(src, "test.lua")
     local luaDiags = check.check(lua, "test.lua", env)
@@ -157,7 +157,7 @@ function M.differentArgumentsAreDifferentTypes()
     -- and the message distinguishes them
     local result = parser.parse(BOX .. "\nlocal n: Box<number> = Box(value = 0)\nlocal s: Box<string> = n", "t")
     local d = check.check(result, "t.nupp", env)[1]
-    assert(d.msg:find("Box<number>", 1, true), "renders arguments: " .. d.msg)
+    assert(d.msg:has("Box<number>"), "renders arguments: " .. d.msg)
 end
 
 function M.constructionInfersTheArgument()

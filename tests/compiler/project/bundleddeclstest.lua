@@ -14,6 +14,10 @@ local program = require("program")
 local T = require("nupp.compiler.types")
 
 local HERE = require("helpers.paths").tests
+
+local regex = require("regex")
+local EXAMPLEPATTERN = regex.compile([[(?s)## TLS.*?```nupp\n(.*?)\n```]])
+local PUBLICPATTERN = regex.compile([[^nupp\.]])
 local ROOT = HERE .. "/.."
 
 -- An environment the strict checks below run in.
@@ -123,7 +127,7 @@ end
 
 function M.tlsOverviewExampleChecksAgainstItsPublicApi()
     local source = assert(require("nupp.compiler.bundled").source("/io/net/init.nupp"))
-    local example = assert(source:match("## TLS.-```nupp\n(.-)\n```"))
+    local example = assert(EXAMPLEPATTERN:find(source)?.:get(1))
     testAssert.eq(diagsUnderPrelude(example), "")
 end
 
@@ -195,7 +199,7 @@ assert(#hmac:compute("key", "hello") == 32)
         ),
         ""
     )
-    assert(diagsUnderPrelude('bytes.formats("unknown")'):find("NUPP2006", 1, true))
+    assert(diagsUnderPrelude('bytes.formats("unknown")'):has("NUPP2006"))
     for _, expression in ipairs({
         "bytes.compression",
         "bytes.compressionformats",
@@ -203,7 +207,7 @@ assert(#hmac:compute("key", "hello") == 32)
         "bytes.Checksum.compute",
         "bytes.Mac.Algorithm"
     }) do
-        assert(diagsUnderPrelude("return " .. expression):find("NUPP2004", 1, true), expression)
+        assert(diagsUnderPrelude("return " .. expression):has("NUPP2004"), expression)
     end
 end
 
@@ -297,7 +301,7 @@ function M.vmSourcesAndPackagedProvidersUseTheSameModule()
         "nupp.vm.storagebinding",
         "nupp.vm.systembinding",
     }) do
-        local path = "/" .. name:gsub("%.", "/") .. ".nupp"
+        local path = "/" .. name:replace(".", "/") .. ".nupp"
         local source = assert(envMod.findModulePath(env, name))
         local origin = "/src" .. path
         testAssert.eq(source:sub(-#origin), origin, name)
@@ -346,8 +350,8 @@ function M.compilerCarriesEveryFeatureRuntimeSource()
     for _, effect in ipairs(native.effectNames()) do
         local feature = native.feature(effect)
         local module = feature.runtimeModule
-        if module and not module:match("^nupp%.compiler%.") and not module:match("^nupp%.tools%.") then
-            local path = "nupp/compiler/" .. module:gsub("%.", "/")
+        if module and not module:startswith("nupp.compiler.") and not module:startswith("nupp.tools.") then
+            local path = "nupp/compiler/" .. module:replace(".", "/")
             assert(
                 resources[path .. ".nupp"] or resources[path .. "/init.nupp"] or resources[path .. ".lua"],
                 effect .. " has no carried runtime source: " .. module
@@ -859,11 +863,11 @@ function M.everyPublicStandardModuleResolves()
     for name, classification in pairs(surface.all()) do
         -- `members` classifies a namespace that holds no module of its own, and
         -- the compiler's own internals are not something a project requires.
-        local public = name:match("^nupp%.")
+        local public = PUBLICPATTERN:find(name)?.text
             and classification.kind ~= "members"
-            and not name:match("^nupp%.compiler%.")
-            and not name:match("^nupp%.runtime%.")
-            and not name:match("^nupp%.browser%.")
+            and not name:startswith("nupp.compiler.")
+            and not name:startswith("nupp.runtime.")
+            and not name:startswith("nupp.browser.")
         if public then
             local resolved = env.resolveModule(env, name)
             if not resolved or resolved == T.any or resolved.tag == "unknown" then
@@ -900,7 +904,7 @@ end
     -- the File terminal at lexical scope exit.
     local terminal = false
     for constant in pairs(program.constants(program.image(parsed, "files-owner"))) do
-        terminal = terminal or constant:match("#__nuppCloseFile$") ~= nil
+        terminal = terminal or constant:endswith("#__nuppCloseFile")
     end
     assert(terminal, "the public File terminal runs at lexical scope exit")
 end
@@ -1001,7 +1005,7 @@ end
 ]],
     }) do
         local diagnostics = diagsUnderPrelude(source)
-        assert(diagnostics:find("NUPP26", 1, true), source .. diagnostics)
+        assert(diagnostics:has("NUPP26"), source .. diagnostics)
     end
 end
 

@@ -23,6 +23,15 @@ local state = require("nupp.compiler.check.state")
 local capabilities = require("nupp.compiler.capabilities")
 local targetLayout = require("nupp.compiler.targetlayout")
 
+local regex = require("regex")
+local CDEFBODYPATTERN = regex.compile([[(?s)^\[\[(.*)\]\]$]])
+local CDEFBODYPATTERN2 = regex.compile([[(?s)^"(.*)"$]])
+local CDEFBODYPATTERN3 = regex.compile([[(?s)^'(.*)'$]])
+local CDEFBODYPATTERN4 = regex.compile([[(?s)^\[=+\[(.*)\]=+\]$]])
+local INSTALLPATTERN = regex.compile([=[^[/\\]]=])
+local INSTALLPATTERN2 = regex.compile([=[^[A-Za-z]:[/\\]]=])
+local DIRPATTERN = regex.compile([[(?s)^(.*)[/\\][^/\\]*$]])
+
 local isA = relations.isA
 local subtract = narrowing.subtract
 local rawType = T.unwrapOwnership
@@ -93,10 +102,10 @@ end
 
 --- The text inside a string literal, whichever way it was quoted.
 local function cdefBody(text: string): string?
-    return text:match("^%[%[(.*)%]%]$")
-        or text:match('^"(.*)"$')
-        or text:match("^'(.*)'$")
-        or text:match("^%[=+%[(.*)%]=+%]$")
+    return CDEFBODYPATTERN:find(text)?.:get(1)
+        or CDEFBODYPATTERN2:find(text)?.:get(1)
+        or CDEFBODYPATTERN3:find(text)?.:get(1)
+        or CDEFBODYPATTERN4:find(text)?.:get(1)
 end
 
 --- Installs the FFI intrinsics on a run.
@@ -150,7 +159,9 @@ export function install(c: state.Checker): Intrinsic
             local specTok = firstArg and firstArg.kind == "string" and firstArg.token or nil
             if specTok then
                 local t = specTok.text
-                spec = t:match('^"(.*)"$') or t:match("^'(.*)'$") or t:match("^%[%[(.*)%]%]$")
+                spec = CDEFBODYPATTERN2:find(t)?.:get(1)
+                    or CDEFBODYPATTERN3:find(t)?.:get(1)
+                    or CDEFBODYPATTERN:find(t)?.:get(1)
             end
             local resolved
             if spec then
@@ -455,7 +466,7 @@ export function install(c: state.Checker): Intrinsic
             local function literal(e)
                 if e and e.kind == "string" then
                     local t = e.token.text
-                    return t:match('^"(.*)"$') or t:match("^'(.*)'$")
+                    return CDEFBODYPATTERN2:find(t)?.:get(1) or CDEFBODYPATTERN3:find(t)?.:get(1)
                 end
 
                 return nil
@@ -489,10 +500,10 @@ export function install(c: state.Checker): Intrinsic
             -- header: a later candidate that does not exist must not replace the reason
             -- an earlier one failed.
             local candidates: {string}
-            if headerPath:match("^[/\\]") or headerPath:match("^%a:[/\\]") then
+            if INSTALLPATTERN:test(headerPath) or INSTALLPATTERN2:test(headerPath) then
                 candidates = {headerPath}
             else
-                local dir = (c.filename as string):match("^(.*)[/\\][^/\\]*$") or "."
+                local dir = DIRPATTERN:find(c.filename as string)?.:get(1) or "."
                 candidates = {dir .. "/" .. headerPath, headerPath}
                 for _, root in ipairs(c.env and c.env.roots or {}) do
                     candidates[#candidates + 1] = root .. "/" .. headerPath

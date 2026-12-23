@@ -2,7 +2,10 @@
 -- representative five-way ceiling comparison lives in main.lua.
 local ffi = require("ffi")
 
-local here = assert(debug.getinfo(1, "S").source:match("^@(.*[/\\])"))
+local regex = require("regex")
+local HEREPATTERN = regex.compile([[(?s)^@(.*[/\\])]])
+
+local here = assert(HEREPATTERN:find(debug.getinfo(1, "S").source)?.:get(1))
 local out = here .. "build/"
 package.path = out .. "runtime/?.lua;" .. out .. "runtime/?/init.lua;" .. package.path
 

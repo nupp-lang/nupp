@@ -21,6 +21,10 @@ local coretarget = require("nupp.compiler.vm.coretarget")
 -- Use the same data codecs as the module pieces. The core carries the plain
 -- codec rather than the VM's persist module.
 local persisted, persist = pcall(require, "nupp.vm.persist")
+
+local regex = require("regex")
+local COMPILERIMAGEPATTERN = regex.compile([[compiler\.image$]])
+local LENGTHPATTERN = regex.compile([[^([0-9]+)\n]])
 local saveData: function(any): string
 local loadData: function(string): any
 if persisted then
@@ -68,7 +72,7 @@ local function generation(): string?
         return nil
     end
     local named = image:match(GENERATION)
-    if named == nil or #named ~= GENERATION_LENGTH or runtime ~= image:gsub("compiler%.image$", "runtime") then
+    if named == nil or #named ~= GENERATION_LENGTH or runtime ~= COMPILERIMAGEPATTERN:replace(image, "runtime") then
         return nil
     end
 
@@ -231,7 +235,7 @@ export function lookup(root: string, parts: {string}, target: coretarget.Snapsho
     if not text then
         return nil, nil
     end
-    local length = tonumber(text:match("^(%d+)\n"))
+    local length = tonumber(LENGTHPATTERN:find(text)?.:get(1))
     local opened, envelope = false, nil
     if length then
         local at = #tostring(length) + 2

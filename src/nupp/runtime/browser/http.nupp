@@ -37,6 +37,11 @@ local MAX_EXACT_INTEGER = 9007199254740991
 
 const messages = require("nupp.io.http.messages")
 
+local regex = require("regex")
+local COPYHEADERSPATTERN = regex.compile([=[[\n\r:]]=])
+local COPYHEADERSPATTERN2 = regex.compile([=[[\n\r]]=])
+local SENDPATTERN = regex.compile([=[[^A-Za-z0-9!#-'*+\-.\^-`|\~]]=])
+
 type http.Capabilities = messages.Capabilities
 
 --- Reports the guarantees of the selected HTTP provider.
@@ -77,8 +82,8 @@ local function copyHeaders(values: any, what: string): {[string]: string}
         if type(name) ~= "string"
             or type(value) ~= "string"
             or name == ""
-            or name:find("[\r\n:]") ~= nil
-            or value:find("[\r\n]") ~= nil
+            or COPYHEADERSPATTERN:test(name)
+            or COPYHEADERSPATTERN2:test(value)
         then
             error("nupp: HTTP headers need valid string names and values", 3)
         end
@@ -113,8 +118,8 @@ local function responseHeaders(values: any): ({[string]: {string}}?, string?)
             or type(pair[1]) ~= "string"
             or type(pair[2]) ~= "string"
             or pair[1] == ""
-            or pair[1]:find("[\r\n:]") ~= nil
-            or pair[2]:find("[\r\n]") ~= nil
+            or COPYHEADERSPATTERN:test(pair[1])
+            or COPYHEADERSPATTERN2:test(pair[2])
         then
             return nil, "browser HTTP host returned invalid response headers"
         end
@@ -264,7 +269,7 @@ record http.Client is contracts.Client
             error("nupp: HTTP request URL must use http or https", 2)
         end
         local method = request.method or "GET"
-        if type(method) ~= "string" or method == "" or method:find("[^!#$%%&'*+%.^_`|~%w%-]") ~= nil then
+        if type(method) ~= "string" or method == "" or SENDPATTERN:test(method) then
             error("nupp: HTTP method is not a valid token", 2)
         end
         local headers: {any} = {}

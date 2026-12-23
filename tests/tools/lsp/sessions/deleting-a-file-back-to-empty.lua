@@ -1,6 +1,9 @@
 -- Select-all and delete, then start over. The buffer passes through empty,
 -- through a lone `end` with nothing to close, and through an incomplete lexical
 -- scope — states where every position a request could name has gone.
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[([^\n]*)\n]])
+
 local FULL = table.concat(
     {
         "local files = {}",
@@ -20,7 +23,8 @@ local FULL = table.concat(
 local states = {FULL}
 -- Deleted from the bottom up, which is what backspacing out of a file does.
 local lines = {}
-for line in FULL:gmatch("([^\n]*)\n") do
+for linematch in LINEPATTERN:each(FULL) do
+    local line = linematch:get(1)
     lines[#lines + 1] = line
 end
 for count = #lines - 1, 0, -1 do

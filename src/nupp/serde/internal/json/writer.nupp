@@ -9,6 +9,9 @@ local numbers = require("nupp.serde.internal.numbers")
 local identities = require("nupp.serde.internal.json.document")
 local extensions = require("nupp.serde.internal.json.extensions")
 
+local regex = require("regex")
+local WRITEBIGINTEGERPATTERN = regex.compile([[^-?[0-9]+$]])
+
 export record Budget
     @readonly maxDepth: integer = 128
     @readonly maxValues: integer = 1000000
@@ -228,7 +231,7 @@ export record Output<M is core.Member> is core.Writer<M>
     function writebiginteger(exclusive self, member: M, value: string): nil
         self:live()
         self:select(member)
-        if not value:match("^%-?%d+$") then
+        if not WRITEBIGINTEGERPATTERN:test(value) then
             error("expected big integer", 2)
         end
         self:position(member)
@@ -238,7 +241,7 @@ export record Output<M is core.Member> is core.Writer<M>
     function writedecimal(exclusive self, member: M, borrows value: core.Decimal): nil
         self:live()
         self:select(member)
-        if not value.coefficient:match("^%-?%d+$") then
+        if not WRITEBIGINTEGERPATTERN:test(value.coefficient) then
             error("invalid decimal coefficient", 2)
         end
         if value.exponent < -2147483648 or value.exponent > 2147483647 then

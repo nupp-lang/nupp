@@ -13,6 +13,9 @@ local imagebytes = require("nupp.compiler.vm.imagebytes")
 local values = require("nupp.compiler.vm.taggedvalues")
 local calls = require("nupp.compiler.vm.graphcalls")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
+
+local regex = require("regex")
+local ARGUMENTPATTERN = regex.compile([[[^.]+$]])
 local need = values.need
 local refuseUnless = values.refuseUnless
 
@@ -145,7 +148,7 @@ local function argument(ctx: any, spec: any, member: any, stat: any, locals: {an
         local definition = declaration and declaration.name and declaration.name.definition
         if origin.moduleName and (definition == nil or definition.filename ~= ctx.fn.scope.path) then
             found.module = origin.moduleName
-            found.member = (origin.name or ""):match("[^.]+$") or origin.name
+            found.member = ARGUMENTPATTERN:find(origin.name or "")?.text or origin.name
         elseif definition and not (declaration.qualifiers and #declaration.qualifiers > 0) then
             locals[#locals + 1] = definition
             found.localIndex = #locals

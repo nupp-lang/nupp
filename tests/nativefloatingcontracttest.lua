@@ -14,7 +14,7 @@ end
 local function refuses(call)
     local ok, problem = pcall(call)
     assert(not ok, "accepted an ambiguous native floating contract")
-    assert(tostring(problem):find("invalid kind", 1, true), tostring(problem))
+    assert(tostring(problem):has("invalid kind"), tostring(problem))
 end
 
 function M.programFloatLoadsRetainExactFloat64MeaningAndBodyLifetime()
@@ -82,7 +82,7 @@ function M.cLogicalOperatorsRefuseNumericValueSelection()
     assert(expressions.text(logical) == "true && false")
     local selected = checked("return true and 10ULL or 20ULL")
     local ok, problem = pcall(expressions.expression, writer, selected)
-    assert(not ok and tostring(problem):find("and/or operands must be Boolean", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("and/or operands must be Boolean"), tostring(problem))
 end
 
 return M

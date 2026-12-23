@@ -6,7 +6,7 @@ local errors = require("nupp.serde.internal.errors")
 
 local function refused(fn, text)
     local ok, problem = pcall(fn)
-    assert(not ok and tostring(problem):find(text, 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has(text), tostring(problem))
 end
 
 for _, mode in ipairs({"consume", "under", "over", "raise"}) do

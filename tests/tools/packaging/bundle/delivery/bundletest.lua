@@ -17,6 +17,11 @@ local test = require("helpers.bundlefixture").test
 local EXECUTABLE = require("helpers.bundlefixture").EXECUTABLE
 local BUILT = require("helpers.bundlefixture").BUILT
 
+local regex = require("regex")
+local EXECUTABLEPATTERN = regex.compile([[[^/]+$]])
+local BUILDPATTERN = regex.compile([[(?s)^(.+)/[^/]+$]])
+local ONEBUNDLETREECARRIESRUNSREBUILDSANDTRAVELSALONEPATTERN = regex.compile([[([^/]+)/*$]])
+
 local M = {}
 
 -- The bytes of the program `dir` built: the binary, and on the native core
@@ -38,14 +43,14 @@ end
 -- Moves a built program's executable and sidecars together, preserving the
 -- name the Windows bridge uses to find its package selector.
 local function copyProgram(dir, destination)
-    local executable = assert(BUILT:match("[^/]+$"))
+    local executable = assert(EXECUTABLEPATTERN:find(BUILT)?.text)
     assert(os.execute(("cp '%s%s' '%s/'"):format(dir, BUILT, destination)) == 0)
     local package = dir .. BUILT .. ".core"
     if os.execute(("test -d '%s'"):format(package)) == 0 then
         assert(os.execute(("cp -R '%s' '%s/'"):format(package, destination)) == 0)
     end
-    if executable:match("%.exe$") then
-        local build = assert((dir .. BUILT):match("^(.+)/[^/]+$"))
+    if executable:endswith(".exe") then
+        local build = assert(BUILDPATTERN:find(dir .. BUILT)?.:get(1))
         assert(
             os.execute(
                 (
@@ -88,15 +93,15 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
     -- Its sources are named relative to the project, so where the project sat
     -- is not part of the program, the core's bundle included.
     assert(
-        not first:find(assert(dir:match("([^/]+)/*$")), 1, true),
+        not first:has(assert(ONEBUNDLETREECARRIESRUNSREBUILDSANDTRAVELSALONEPATTERN:find(dir)?.:get(1))),
         "the program does not name the directory it was built in" .. where
     )
 
     -- One file, runnable with no toolchain beside it.
     local ran, ranOk = run(dir, EXECUTABLE)
     assert(ranOk, "the program runs on its own" .. where .. ": " .. ran)
-    assert(ran:find("hello, world", 1, true), "its modules came with it" .. where .. ": " .. ran)
-    assert(ran:find("carried along", 1, true), "and its resources came with it" .. where .. ": " .. ran)
+    assert(ran:has("hello, world"), "its modules came with it" .. where .. ": " .. ran)
+    assert(ran:has("carried along"), "and its resources came with it" .. where .. ": " .. ran)
 
     -- Taken now, run in the last phase with this project deleted out from under it.
     local elsewhere = os.tmpname()
@@ -125,7 +130,7 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
     local beside, besideOk = run(dir, "'" .. NUPP .. "' build")
     assert(besideOk, "the build still succeeds beside a foreign tree" .. where .. ": " .. beside)
     local program = programBytes(dir)
-    assert(not program:find("not a module", 1, true), "somebody else's script is not carried as a module" .. where)
+    assert(not program:has("not a module"), "somebody else's script is not carried as a module" .. where)
     local again, againOk = run(dir, EXECUTABLE)
     assert(againOk, "and the program still runs" .. where .. ": " .. again)
 
@@ -134,7 +139,7 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
     -- the manifest is rewritten here to ask for one that cannot be named, and the
     -- output directory goes again: this report is one a build makes from nothing
     -- rather than one an incremental build happened to keep.
-    local reaching = MANIFEST:gsub('"src/app/data/%*%.txt"', '"src/app/data/*.txt", "extra/*.txt"')
+    local reaching = MANIFEST:replace("\"src/app/data/*.txt\"", "\"src/app/data/*.txt\", \"extra/*.txt\"")
     local rewritten = assert(io.open(dir .. "/nupp.lua", "wb"))
     rewritten:write(reaching)
     rewritten:close()
@@ -145,16 +150,13 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
     os.execute("rm -rf '" .. dir .. "/build'")
     local reported, reportedOk = run(dir, "'" .. NUPP .. "' build")
     assert(reportedOk, "the build still succeeds with an unreachable resource" .. where .. ": " .. reported)
-    assert(
-        reported:find("could not be bundled", 1, true),
-        "and says what it could not carry" .. where .. ": " .. reported
-    )
+    assert(reported:has("could not be bundled"), "and says what it could not carry" .. where .. ": " .. reported)
     program = programBytes(dir)
     assert(
-        not program:find("not reachable", 1, true),
+        not program:has("not reachable"),
         "the unreachable resource is not embedded under a name nothing reads" .. where
     )
-    assert(program:find("carried along", 1, true), "the reachable one still is" .. where)
+    assert(program:has("carried along"), "the reachable one still is" .. where)
 
     -- Nothing beside it. A program that still needed its build tree would be one
     -- file in name only, and the failure would be somebody else's, later.
@@ -162,7 +164,7 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
     local alone, aloneOk = run(elsewhere, relocated)
     assert(aloneOk, "the copy runs with its whole project deleted (copied to " .. elsewhere .. "): " .. alone)
     assert(
-        alone:find("hello, world", 1, true) and alone:find("carried along", 1, true),
+        alone:has("hello, world") and alone:has("carried along"),
         "modules and resources both survived the move (copied to " .. elsewhere .. "): " .. alone
     )
     os.execute("rm -rf '" .. elsewhere .. "'")
@@ -1027,10 +1029,10 @@ function M.runSnapshotsRestoreLoadedClosuresOnlyWithTheSameCode()
     assert(restoredOk and restored == "restored closure\n", "the next run restored it: " .. restored)
 
     local source = assert(io.open(dir .. "/" .. SNAPSHOT_PATH, "wb"))
-    source:write((SNAPSHOT_PROGRAM:gsub("return 7", "return 8")))
+    source:write((SNAPSHOT_PROGRAM:replace("return 7", "return 8")))
     source:close()
     local changed, changedOk = run(dir, command)
-    assert(not changedOk and changed:find("snapshot: function/compiler digest changed", 1, true), changed)
+    assert(not changedOk and changed:has("snapshot: function/compiler digest changed"), changed)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -1053,7 +1055,7 @@ function M.aBundleCarriesTheRockModulesItWasToldTo()
     -- answer the require: what runs is what the program brought.
     local ran, ranOk = run(dir, "LUA_PATH= LUA_CPATH= " .. EXECUTABLE)
     assert(ranOk, "the program runs with nothing on its path: " .. ran)
-    assert(ran:find("answer 42", 1, true), "the rock's module came with it: " .. ran)
+    assert(ran:has("answer 42"), "the rock's module came with it: " .. ran)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -1114,7 +1116,7 @@ return true
 
     assert(diagnosed(report, "typed.nupp", "NUPP2001"), "the std surface is typed, not any" .. where .. ": " .. report)
     assert(
-        not report:find("format.nupp", 1, true),
+        not report:has("format.nupp"),
         "types checked functions are carried with the compiler" .. where .. ": " .. report
     )
     assert(
@@ -1134,12 +1136,9 @@ return true
     -- And each of the two checks clean rather than merely escaping that one code,
     -- which is what their own `check` exiting zero used to say before the files
     -- were checked together with the ones that are meant to fail.
+    assert(not report:has("leak.nupp"), "an ordinary owner is diagnosed for nothing at all" .. where .. ": " .. report)
     assert(
-        not report:find("leak.nupp", 1, true),
-        "an ordinary owner is diagnosed for nothing at all" .. where .. ": " .. report
-    )
-    assert(
-        not report:find("workersowned.nupp", 1, true),
+        not report:has("workersowned.nupp"),
         "an owned worker scope is diagnosed for nothing at all" .. where .. ": " .. report
     )
 
@@ -1168,7 +1167,7 @@ return {
     })
     local out, ok = run(dir, "'" .. NUPP .. "' build")
     os.execute("rm -rf '" .. dir .. "'")
-    assert(not ok and out:find('stub must be "nupp"', 1, true), "a foreign stub is refused: " .. out)
+    assert(not ok and out:has("stub must be \"nupp\""), "a foreign stub is refused: " .. out)
 end
 
 return M

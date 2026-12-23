@@ -8,7 +8,7 @@ local marker = {}
 local ok, message = pcall(original, false, marker)
 assert(not ok and message == marker)
 local absent, reason = pcall(original)
-assert(not absent and type(reason) == "string" and string.find(reason, "value expected", 1, true) ~= nil)
+assert(not absent and type(reason) == "string" and reason:has("value expected"))
 
 local assertions = assert
 local a, b, c = assertions("module", nil, 9)

@@ -4,7 +4,7 @@ local M = {}
 function M.malformedTablePathPreservesMainWrapperBehavior()
     local ok, message = pcall(namespace.open, {}, 'r')
     assert(not ok and type(message) == 'string')
-    assert(message:find('nil value', 1, true), message)
+    assert(message:has("nil value"), message)
 end
 
 function M.stringAndDuckPathKeepSharedOpenBehavior()

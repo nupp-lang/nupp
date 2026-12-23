@@ -8,6 +8,11 @@ their manifests.
 module nupp.compiler.native
 
 local apiidentity = require("nupp.compiler.apiidentity")
+
+local regex = require("regex")
+local PARTPATTERN = regex.compile([[[^.]+]])
+local MODULENAMEPATTERN = regex.compile([[^[A-Za-z_][A-Za-z0-9_]*$]])
+local MODULENAMEPATTERN2 = regex.compile([[(?s)^(.*)\.([^.]+)$]])
 local native = {}
 
 --- A compiler-recognized runtime feature: what it is called, where its implementation
@@ -885,11 +890,12 @@ local FEATURES: {[string]: native.Feature} = {
 -- Facades can load their backend by a computed name. This relation is a
 -- prerequisite for optional source discovery, separate from feature effects.
 local function modulename(name: string): boolean
-    if name == "" or name:sub(1, 1) == "." or name:sub(-1) == "." or name:find("..", 1, true) then
+    if name == "" or name:sub(1, 1) == "." or name:sub(-1) == "." or name:has("..") then
         return false
     end
-    for part in name:gmatch("[^.]+") do
-        if not part:match("^[%a_][%w_]*$") then
+    for partmatch in PARTPATTERN:each(name) do
+        local part = partmatch.text
+        if not MODULENAMEPATTERN:test(part) then
             return false
         end
     end
@@ -933,7 +939,8 @@ for effect, feature in pairs(FEATURES) do
         byModule[moduleName] = effect
     end
     for _, path in ipairs(feature.exports or {}) do
-        local moduleName, member = path:match("^(.*)%.([^.]+)$")
+        local moduleNamematch = MODULENAMEPATTERN2:find(path)
+        local moduleName, member = moduleNamematch?.:get(1), moduleNamematch?.:get(2)
         if moduleName and member then
             byModuleMember[moduleName] = byModuleMember[moduleName] or {}
             byModuleMember[moduleName][member] = effect
@@ -958,7 +965,8 @@ function native.decorateGlobals(globals: {[string]: any}, globalTypes: {[string]
 
     for path, effect in pairs(byGlobal) do
         local parts = {}
-        for part in path:gmatch("[^.]+") do
+        for partmatch2 in PARTPATTERN:each(path) do
+            local part = partmatch2.text
             parts[#parts + 1] = part
         end
         local entry = globals[parts[1]]

@@ -144,7 +144,7 @@ function M.aConditionalNeedsThePreprocessor()
     local path, dir = scratchHeader("cond.h", header)
     local res, err = cheaderMod.load(path)
     testAssert.eq(res, nil, "both branches would reach LuaJIT")
-    assert(err:find("cond.h:3: #ifdef _WIN32 needs cheader's \"preprocess\" argument", 1, true), err)
+    assert(err:has("cond.h:3: #ifdef _WIN32 needs cheader's \"preprocess\" argument"), err)
     if os.execute(CC .. " --version >/dev/null 2>&1") == 0 then
         local preprocessed = assert(cheaderMod.load(path, {preprocess = true}))
         local want = windows and "function(uint16): uint16" or "function(uint32): uint32"
@@ -158,7 +158,7 @@ function M.aConditionalNeedsThePreprocessor()
     )
     local _, offErr = cheaderMod.load(disabled)
     os.execute("rm -rf '" .. disabledDir .. "'")
-    assert(offErr and offErr:find("off.h:1: #if 0 needs", 1, true), tostring(offErr))
+    assert(offErr and offErr:has("off.h:1: #if 0 needs"), tostring(offErr))
 end
 
 function M.aCplusplusGuardIsSettledWithoutAPreprocessor()
@@ -233,11 +233,11 @@ function M.aParseErrorNamesTheHeadersOwnLine()
     ) .. "\n"
     local path, dir = scratchHeader("bad.h", header)
     local _, err = cheaderMod.load(path)
-    assert(err and err:find("bad.h:9: ", 1, true), "the broken declaration is on line 9: " .. tostring(err))
+    assert(err and err:has("bad.h:9: "), "the broken declaration is on line 9: " .. tostring(err))
     if os.execute(CC .. " --version >/dev/null 2>&1") == 0 then
         local _, preprocessedErr = cheaderMod.load(path, {preprocess = true})
         assert(
-            preprocessedErr and preprocessedErr:find("bad.h:9: ", 1, true),
+            preprocessedErr and preprocessedErr:has("bad.h:9: "),
             "linemarkers name the header's line: " .. tostring(preprocessedErr)
         )
     end
@@ -257,9 +257,9 @@ function M.aNulByteIsRefused()
         nil,
         (
             "nothing past the NUL would be declared (read %s bytes from %s, NUL at %s)"
-        ):format(tostring(read and #read), path, tostring(read and read:find("%z")))
+        ):format(tostring(read and #read), path, tostring(read and read:index("\0")))
     )
-    assert(err:find("zerobyte.h:2: the header holds a NUL byte", 1, true), err)
+    assert(err:has("zerobyte.h:2: the header holds a NUL byte"), err)
 end
 
 -- MinGW installs gcc and no cc, so a Windows machine with only MinGW
@@ -304,7 +304,7 @@ end
 function M.missingHeaderIsReported()
     local res, err = cheaderMod.load(HERE .. "/fixtures/nope.h")
     assert(not res, "missing header fails")
-    assert(err:find("cannot read", 1, true), "says why: " .. tostring(err))
+    assert(err:has("cannot read"), "says why: " .. tostring(err))
 end
 
 local function diagsOf(src)
@@ -368,10 +368,10 @@ function M.theFirstHeaderThatExistsIsTheOneReported()
     local path, dir = scratchHeader("broken.h", "int nupp_broken(int a b);\n")
     local diags = diagnosticsAt(dir .. "/probe.nupp", "local x = cheader('broken.h')")
     testAssert.eq(diags[1] and diags[1].code, "NUPP2302")
-    assert(diags[1].msg:find("could not parse", 1, true), diags[1].msg)
+    assert(diags[1].msg:has("could not parse"), diags[1].msg)
     local absolute = diagnosticsAt(HERE .. "/probe.nupp", ("local x = cheader(%q)"):format(path))
     testAssert.eq(#absolute, 1, "an absolute path names the one file")
-    assert(absolute[1].msg:find("broken.h:1: ", 1, true), absolute[1].msg)
+    assert(absolute[1].msg:has("broken.h:1: "), absolute[1].msg)
     os.execute("rm -rf '" .. dir .. "'")
 end
 

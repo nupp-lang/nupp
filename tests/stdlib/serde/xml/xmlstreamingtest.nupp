@@ -4,6 +4,9 @@
 
 local xml = require("serde.xml")
 local test = require("assert")
+
+local regex = require("regex")
+local DOCPATTERN = regex.compile([[(?s)<price>250.0</price>]])
 local M = {}
 
 --- The tokens of a document, or the rule and path of its error.
@@ -181,7 +184,7 @@ function M.decodefromReadsAnIoReader(): nil
 end
 
 function M.streamedErrorsMatchWholeErrors(): nil
-    local doc = bigCatalog(500):gsub("<price>250.0</price>", "<price>oops</price>")
+    local doc = DOCPATTERN:replace(bigCatalog(500), "<price>oops</price>")
 
     local function rule(source: string | xml.Chunks): string
         local ok, problem = pcall(function(): any
@@ -203,7 +206,7 @@ function M.theWindowIsBoundedByTheTokenLimit(): nil
     local huge = "<a>" .. string.rep("x", 5000) .. "</a>"
     local ok, problem = pcall(tokens, sized(huge, 100), {maxtokenbytes = 1000})
     test(ok)
-    test((problem as string):find("token-limit", 1, true) ~= nil, problem as string)
+    test((problem as string):has("token-limit"), problem as string)
     test(tokens(sized(huge, 100), {maxtokenbytes = 10000}) == tokens(huge))
 end
 

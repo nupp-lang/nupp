@@ -135,7 +135,7 @@ export record Reader
     --- The prefix of the current tag's name, or nil when it has none.
     function prefix(self): string?
         local name = self.cursor.tname
-        local colon = string.find(name, ":", 1, true)
+        local colon = name:index(":")
         return colon ~= nil and string.sub(name, 1, colon - 1) or nil
     end
 
@@ -145,7 +145,7 @@ export record Reader
             return self.cursor.tlocal
         end
         local name = self.cursor.tname
-        local colon = string.find(name, ":", 1, true)
+        local colon = name:index(":")
 
         return colon ~= nil and string.sub(name, colon + 1) or name
     end

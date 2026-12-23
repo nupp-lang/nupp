@@ -9,6 +9,13 @@ local types = require("nupp.compiler.types")
 local generics = require("nupp.compiler.types.generics")
 
 local HERE = require("helpers.paths").tests
+
+local regex = require("regex")
+local ONEDIAGNOSTICPATTERN = regex.compile([[([^A-Za-z0-9])]])
+local NUPPPATTERN = regex.compile([[NUPP2421]])
+local ALPHAPATTERN = regex.compile([[([0-9]+)$]])
+local NUPPPATTERN2 = regex.compile([[NUPP[0-9]+]])
+local AREFUSEDADMISSIONNAMESITSCALLERPATTERN = regex.compile([[[^/\\]+$]])
 local env = envMod.new(HERE .. "/..")
 
 local diagnosticRun = 0
@@ -51,7 +58,9 @@ local function oneDiagnostic(source, code, message)
     local found = diagnostics(source)
     testAssert.eq(#found, 1, "one diagnostic for:\n" .. source)
     testAssert.eq(found[1].code, code)
-    if found[1].msg ~= message and not found[1].msg:match("^" .. message:gsub("([^%w])", "%%%1") .. "\n  called ") then
+    if found[1].msg ~= message
+        and not found[1].msg:match("^" .. ONEDIAGNOSTICPATTERN:replace(message, "%${1}") .. "\n  called ")
+    then
         testAssert.eq(found[1].msg, message)
     end
 end
@@ -308,8 +317,14 @@ function M.scalarTypeFunctionsKeepIntegerConstDomainsDistinctFromFractions()
 end
 ]]
     clean(declaration .. "local value: Literal(1) = 1\nreturn value")
-    testAssert.eq(codes(declaration .. "local value: Literal(1.5) = 1\nreturn value"):match("NUPP2421"), "NUPP2421")
-    testAssert.eq(codes(declaration .. "local value: Literal('1') = 1\nreturn value"):match("NUPP2421"), "NUPP2421")
+    testAssert.eq(
+        NUPPPATTERN:find((codes(declaration .. "local value: Literal(1.5) = 1\nreturn value")))?.text,
+        "NUPP2421"
+    )
+    testAssert.eq(
+        NUPPPATTERN:find((codes(declaration .. "local value: Literal('1') = 1\nreturn value")))?.text,
+        "NUPP2421"
+    )
 end
 
 function M.comptimeTypeFunctionsPreserveExistingNominalIdentity()
@@ -763,7 +778,7 @@ function M.computedTypesExpandIntoCallablePacks()
     )
     testAssert.eq(#failure, 1, "one authored type-function diagnostic")
     testAssert.eq(failure[1].code, "NUPP2420")
-    assert(failure[1].msg:match("^computed contract failed"), "the authored message begins the diagnostic")
+    assert(failure[1].msg:startswith("computed contract failed"), "the authored message begins the diagnostic")
 end
 
 function M.stringFormatDerivesArgumentsFromLiteralFormats()
@@ -1131,7 +1146,7 @@ end
 function M.removedTypeProgrammingSyntaxHasNoSpecialCst()
     local parsed = parser.parse("local value: typeerror<'broken'>", "removed.nupp")
     testAssert.eq(#parsed.errors, 0)
-    assert(not cst.dump(parsed.root):find("ttypeerror", 1, true), "typeerror is now an ordinary generic type name")
+    assert(not cst.dump(parsed.root):has("ttypeerror"), "typeerror is now an ordinary generic type name")
     local matched = parser.parse("local type Old<T> = match T when infer X then X end", "removed.nupp")
     assert(#matched.errors > 0, "type-level match and infer are no longer grammar")
 end
@@ -1455,8 +1470,8 @@ function M.genericMemberIdentitiesIgnoreHashIterationOrder()
         local members = instance[surface]
         testAssert.eq(members.alpha.elems[1], argument, surface .. " alpha argument")
         testAssert.eq(members.zeta.elems[1], argument, surface .. " zeta argument")
-        local alpha = assert(tonumber(members.alpha.id:match("(%d+)$")))
-        local zeta = assert(tonumber(members.zeta.id:match("(%d+)$")))
+        local alpha = assert(tonumber(ALPHAPATTERN:find(members.alpha.id)?.:get(1)))
+        local zeta = assert(tonumber(ALPHAPATTERN:find(members.zeta.id)?.:get(1)))
         assert(alpha < zeta, surface .. " identities depend on member map enumeration")
     end
 end
@@ -1621,7 +1636,7 @@ function M.failedSubstitutionsRestoreEnclosingRefreshScope()
             error("substitution failure", 0)
         elseif declaration == trigger then
             local ok, problem = pcall(generics.rebind, inner, bindings)
-            assert(not ok and tostring(problem):find("substitution failure", 1, true))
+            assert(not ok and tostring(problem):has("substitution failure"))
             nested.byname.late = types.string
             testAssert.eq(generics.rebind(open[nested], bindings).byname.late, types.string)
         end
@@ -1630,7 +1645,7 @@ function M.failedSubstitutionsRestoreEnclosingRefreshScope()
     end
     local ok, problem = pcall(generics.rebind, outer, bindings)
     generics.instantiate, types.funcWith = instantiate, funcWith
-    assert(not ok and tostring(problem):find("substitution failure", 1, true))
+    assert(not ok and tostring(problem):has("substitution failure"))
     testAssert.eq(outerRefreshes, 1, "failed nested substitution preserves enclosing visits")
     first.byname.afterFailure = types.boolean
     testAssert.eq(generics.rebind(open[first], bindings).byname.afterFailure, types.boolean)
@@ -2623,9 +2638,9 @@ end
 return total
 ]]
     clean(source)
-    local bad = source:gsub("fold:add%(seed%)", "if i > 2 then fold:add(seed) end")
+    local bad = source:replace("fold:add(seed)", "if i > 2 then fold:add(seed) end")
     clean(bad)
-    testAssert.eq(codes(source:gsub("fold:add%(seed%)", "fold:add(true)")), "NUPP2006")
+    testAssert.eq(codes(source:replace("fold:add(seed)", "fold:add(true)")), "NUPP2006")
     clean(
         [[
 local simd = require("simd")
@@ -2737,23 +2752,31 @@ return sum, product, bits, least, position
 ]]
     )
     testAssert.eq(
-        codes(
-            [[
+        NUPPPATTERN2:find(
+            (
+                codes(
+                    [[
 local array = table.Array
 local simd = require("simd")
 return simd.reducer.wrappingsum<uint32>(array.int32, 0)
 ]]
-        )
-            :match("NUPP%d+"),
+                )
+            )
+        )?.text,
         "NUPP2006"
     )
     testAssert.eq(
-        codes([[
+        NUPPPATTERN2:find(
+            (
+                codes(
+                    [[
 local array = table.Array
 local simd = require("simd")
 return simd.reducer.xorbits(array.float, 0)
-]])
-            :match("NUPP%d+"),
+]]
+                )
+            )
+        )?.text,
         "NUPP2116"
     )
 end
@@ -2766,8 +2789,8 @@ local value: simd.Vector<float32, simd.Fixed<4>> = nil as any
 local prefix: simd.Vector<float32, simd.Fixed<4>> = value:NAME()
 return prefix
 ]]
-    clean((source:gsub("NAME", "orderedprefixsum")))
-    testAssert.eq(codes((source:gsub("NAME", "prefixSumOrdered"))), "NUPP2004")
+    clean((source:replace("NAME", "orderedprefixsum")))
+    testAssert.eq(codes((source:replace("NAME", "prefixSumOrdered"))), "NUPP2004")
 end
 
 function M.reducerLifecyclesAreCheckedWithoutTargetLowering()
@@ -2809,8 +2832,7 @@ function M.reducerLifecyclesAreCheckedWithoutTargetLowering()
     )
     local lifecycle = false
     for _, diagnostic in ipairs(found) do
-        lifecycle = lifecycle
-            or diagnostic.msg:find("a reducer cannot be copied or passed through another value", 1, true) ~= nil
+        lifecycle = lifecycle or diagnostic.msg:has("a reducer cannot be copied or passed through another value")
     end
     assert(lifecycle, "nupp check did not enforce reducer ownership")
 end
@@ -2917,7 +2939,10 @@ function M.aRefusedAdmissionNamesItsCaller()
         "admission-caller"
     )
     -- The VM can report an absolute source path.
-    testAssert.eq(problem:match("[^/\\]+$"), "admission-caller.nupp:6: value is not established as Small")
+    testAssert.eq(
+        AREFUSEDADMISSIONNAMESITSCALLERPATTERN:find(problem)?.text,
+        "admission-caller.nupp:6: value is not established as Small"
+    )
 end
 
 function M.admissionUsesTheTypesBindingAndRejectsRetiredNames()
@@ -3325,7 +3350,7 @@ function M.aMidFillFailureRestoresTheEnclosingDependencyCollector()
         elseif source == parent.byname.aTrigger then
             attempts = attempts + 1
             local ok, problem = pcall(generics.rebind, openBad, {[parameter] = types.string})
-            assert(not ok and tostring(problem):find("mid-fill failure", 1, true))
+            assert(not ok and tostring(problem):has("mid-fill failure"))
         end
 
         return original(source, changes)

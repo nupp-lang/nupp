@@ -9,7 +9,10 @@ local check = require("helpers.fragment")
 local program = require("program")
 local envMod = require("nupp.compiler.project.env")
 
-local HERE = assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"))
+local regex = require("regex")
+local HEREPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
+
+local HERE = assert(HEREPATTERN:find(debug.getinfo(1, "S").source)?.:get(1))
 local env = envMod.new(HERE .. "/..")
 
 local function run(lines)
@@ -441,9 +444,9 @@ function M.nilAndNaNKeysAreErrorsAndReadNil()
         "return nilOk, tostring(nilMessage), nanOk, tostring(nanMessage), t[nan]",
     })
     testAssert.eq(nilOk, false, "storing under nil raises")
-    assert(nilMessage:find("nil", 1, true), "the nil message names nil: " .. nilMessage)
+    assert(nilMessage:has("nil"), "the nil message names nil: " .. nilMessage)
     testAssert.eq(nanOk, false, "storing under NaN raises")
-    assert(nanMessage:find("NaN", 1, true), "the NaN message names NaN: " .. nanMessage)
+    assert(nanMessage:has("NaN"), "the NaN message names NaN: " .. nanMessage)
     testAssert.eq(readNaN, nil, "reading under NaN is nil")
 end
 

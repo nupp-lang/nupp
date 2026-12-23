@@ -1,5 +1,24 @@
 module nupp.compiler.syntax.docsyntax
 
+local regex = require("regex")
+local BOUNDARYPATTERN = regex.compile([=[[A-Za-z0-9\-_]]=])
+local PREFIXPATTERN = regex.compile([=[(?s)^([[:space:]]*)(```+)(.*)$]=])
+local MATCHERPATTERN = regex.compile([=[(?s)^([[:space:]]*)(~~~+)(.*)$]=])
+local PREFIXPATTERN2 = regex.compile([[^( ? ? ?)]])
+local MARKERPATTERN = regex.compile([[(?s)^(```+)(.*)$]])
+local MARKERPATTERN2 = regex.compile([[(?s)^(~~~+)(.*)$]])
+local LASTPATTERN = regex.compile([=[^@([A-Za-z0-9\-_]+)[[:space:]]*]=])
+local MATCHERPATTERN2 = regex.compile([=[(?s)^(#+)[[:space:]]+(.+)$]=])
+local MATCHERPATTERN3 = regex.compile([=[(?s)^[[:space:]]*:::[[:space:]]+([A-Za-z0-9\-_]+)[[:space:]]*(.*)$]=])
+local MATCHERPATTERN4 = regex.compile([[(?s)^---* ?(.*)$]])
+local MATCHERPATTERN5 = regex.compile([=[(?s)^([^[:space:]]+)[[:space:]]*(.*)$]=])
+local BLANKPATTERN = regex.compile([=[^[[:space:]]*$]=])
+local SPACEPATTERN = regex.compile([=[^[[:space:]]]=])
+local MATCHERPATTERN6 = regex.compile([=[^    [^[:space:]]]=])
+local MATCHERPATTERN7 = regex.compile([=[(?s)^[[:space:]]*([A-Za-z0-9+\-_]*)[[:space:]]*(.*)$]=])
+local MATCHERPATTERN8 = regex.compile([=[\[([^\]]+)\]]=])
+local DIGITSPATTERN = regex.compile([[^=([0-9]+)]])
+
 -- Fixed line recognizers shared by documentation extraction, rendering, and
 -- formatting. Keeping them as checked source avoids a compiler-startup PEG runtime.
 
@@ -16,23 +35,28 @@ end
 
 local function boundary(subject: string, after: integer): boolean
     local byte = subject:sub(after, after)
-    return byte == "" or not byte:match("[A-Za-z0-9_-]")
+    return byte == "" or not BOUNDARYPATTERN:test(byte)
 end
 
 syntax.fence = matcher(function(line: string): ...any
-    local prefix, marker, rest = line:match("^(%s*)(```+)(.*)$")
+    local prefixmatch = PREFIXPATTERN:find(line)
+    local prefix, marker, rest = prefixmatch?.:get(1), prefixmatch?.:get(2), prefixmatch?.:get(3)
     if marker then
         return prefix, marker, rest
     end
 
-    return line:match("^(%s*)(~~~+)(.*)$")
+    local found = MATCHERPATTERN:find(line)
+
+    return found?.:get(1), found?.:get(2), found?.:get(3)
 end)
 syntax.markdownFence = matcher(function(line: string): ...any
-    local prefix = line:match("^( ? ? ?)") or ""
+    local prefix = PREFIXPATTERN2:find(line)?.:get(1) or ""
     local rest = line:sub(#prefix + 1)
-    local marker, trailing = rest:match("^(```+)(.*)$")
+    local markermatch = MARKERPATTERN:find(rest)
+    local marker, trailing = markermatch?.:get(1), markermatch?.:get(2)
     if not marker then
-        marker, trailing = rest:match("^(~~~+)(.*)$")
+        local markermatch2 = MARKERPATTERN2:find(rest)
+        marker, trailing = markermatch2?.:get(1), markermatch2?.:get(2)
     end
     if marker then
         return prefix, marker, trailing
@@ -42,7 +66,8 @@ syntax.tag = matcher(function(line: string): ...any
     if line:byte(1) ~= 64 then
         return nil
     end
-    local _, last, name = line:find("^@([A-Za-z0-9_-]+)%s*")
+    local lastmatch = LASTPATTERN:find(line)
+    local _, last, name = lastmatch?.start, lastmatch?.stop, lastmatch?.:get(1)
     if not last then
         return nil
     end
@@ -50,13 +75,15 @@ syntax.tag = matcher(function(line: string): ...any
     return name, line:sub(last + 1)
 end)
 syntax.heading = matcher(function(line: string): ...any
-    return line:match("^(#+)%s+(.+)$")
+    local found2 = MATCHERPATTERN2:find(line)
+    return found2?.:get(1), found2?.:get(2)
 end)
 syntax.directive = matcher(function(line: string): ...any
-    return line:match("^%s*:::%s+([A-Za-z0-9_-]+)%s*(.*)$")
+    local found3 = MATCHERPATTERN3:find(line)
+    return found3?.:get(1), found3?.:get(2)
 end)
 syntax.comment = matcher(function(line: string): ...any
-    return line:match("^%-%-%-* ?(.*)$")
+    return MATCHERPATTERN4:find(line)?.:get(1)
 end)
 syntax.docComment = matcher(function(line: string): ...any
     if line:sub(1, 3) ~= "---" then
@@ -66,38 +93,41 @@ syntax.docComment = matcher(function(line: string): ...any
     return line:sub(line:byte(4) == 32 and 5 or 4)
 end)
 syntax.nameValue = matcher(function(line: string): ...any
-    return line:match("^(%S+)%s*(.*)$")
+    local found4 = MATCHERPATTERN5:find(line)
+    return found4?.:get(1), found4?.:get(2)
 end)
 syntax.blank = matcher(function(line: string): integer?
-    if line:match("^%s*$") then
+    if BLANKPATTERN:test(line) then
         return #line + 1
     end
 end)
 syntax.indented = matcher(function(line: string): integer?
-    if line:match("^%s") then
+    if SPACEPATTERN:test(line) then
         return 2
     end
 end)
 syntax.codeIndented = matcher(function(line: string): integer?
-    if line:match("^    %S") then
+    if MATCHERPATTERN6:test(line) then
         return 6
     end
 end)
 syntax.fenceInfo = matcher(function(line: string): ...any
-    return line:match("^%s*([A-Za-z0-9_+%-]*)%s*(.*)$")
+    local found5 = MATCHERPATTERN7:find(line)
+    return found5?.:get(1), found5?.:get(2)
 end)
 syntax.caption = matcher(function(line: string): string?
-    return line:match("%[([^%]]+)%]")
+    return MATCHERPATTERN8:find(line)?.:get(1)
 end)
 syntax.lineNumber = matcher(function(line: string): string?
     local from = 1
     while true do
-        local first, last = line:find(":line-numbers", from, true)
+        local first = line:index(":line-numbers", from)
+        local last = first and first + 13 - 1
         if not first or not last then
             return nil
         end
         local suffix = line:sub(last + 1)
-        local digits = suffix:match("^=(%d+)")
+        local digits = DIGITSPATTERN:find(suffix)?.:get(1)
         if suffix:sub(1, 1) ~= "=" or digits ~= nil then
             local after = digits and last + #digits + 2 or last + 1
             if boundary(line, after) then
@@ -110,7 +140,7 @@ end)
 syntax.lines = matcher(function(value: string): {string}
     local lines, from = {}, 1
     while true do
-        local newline = value:find("\n", from, true)
+        local newline = value:index("\n", from)
         if not newline then
             lines[#lines + 1] = value:sub(from)
             return lines
@@ -130,7 +160,7 @@ end
 function syntax.fenceState(line: string, opened: string?, markdown: boolean?): (string?, string?, string?)
     -- Prose cannot open or close either kind of fence without a run
     -- of at least three markers. Only then check indentation and info.
-    if not line:find("```", 1, true) and not line:find("~~~", 1, true) then
+    if not line:has("```") and not line:has("~~~") then
         return opened, nil, nil
     end
     local _, marker, rest = (markdown and syntax.markdownFence or syntax.fence):match(line)

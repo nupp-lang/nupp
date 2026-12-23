@@ -49,7 +49,7 @@ function M.directOperationsAreCheckedAndRegionsErase()
     local program = require("program")
     local permitted, quiet = refusals("local n = 0\n@noalloc do n = n + 1 end\nreturn n")
     testAssert.eq(#permitted, 0, "arithmetic allocates nothing")
-    assert(not program.image(quiet, "effect-region"):find("noalloc", 1, true), "no runtime guard remains")
+    assert(not program.image(quiet, "effect-region"):has("noalloc"), "no runtime guard remains")
     testAssert.eq(program.run(quiet, "effect-region"), 1, "the region's block remains")
 end
 
@@ -358,7 +358,7 @@ function M.gainingAGuaranteeInvalidatesARejectedObservation()
         local before = inc.checkFile(mainPath)
         testAssert.eq(before.diags[1] and before.diags[1].code, "NUPP2710", "initial refusal")
         local cold = inc.q.stats.checkModule
-        inc.changeDocument(depPath, PROVIDER:gsub("local t = {}", "local n = 1"))
+        inc.changeDocument(depPath, PROVIDER:replace("local t = {}", "local n = 1"))
         local after = inc.checkFile(mainPath)
         testAssert.eq(
             #after.diags,
@@ -375,7 +375,7 @@ function M.unobservingDependantsIgnoreBodyOnlyGuaranteeChanges()
     withProject("local D = require('dep')\nlocal f = D.allocates", function(inc, depPath, mainPath)
         inc.checkFile(mainPath)
         local cold = inc.q.stats.checkModule
-        inc.changeDocument(depPath, PROVIDER:gsub("local t = {}", "local n = 1"))
+        inc.changeDocument(depPath, PROVIDER:replace("local t = {}", "local n = 1"))
         inc.checkFile(mainPath)
         testAssert.eq(inc.q.stats.checkModule, cold + 1, "only provider rechecks")
     end)
@@ -406,14 +406,14 @@ function M.effectFactsCutOffUnchangedAndUnrelatedBodies()
         function(inc, depPath, path)
             inc.checkFile(path)
             local before = inc.q.stats.checkModule
-            inc.changeDocument(depPath, PROVIDER:gsub("local n = 1", "local n = 2"))
+            inc.changeDocument(depPath, PROVIDER:replace("local n = 1", "local n = 2"))
             inc.checkFile(path)
             testAssert.eq(inc.q.stats.checkModule, before + 1, "same effects do not invalidate their observer")
             before = inc.q.stats.checkModule
-            inc.changeDocument(depPath, PROVIDER:gsub("local t = {}", "local n = 2"))
+            inc.changeDocument(depPath, PROVIDER:replace("local t = {}", "local n = 2"))
             inc.checkFile(path)
             testAssert.eq(inc.q.stats.checkModule, before + 1, "another export does not invalidate this observer")
-            inc.changeDocument(depPath, PROVIDER:gsub("local n = 1", "error('changed')"))
+            inc.changeDocument(depPath, PROVIDER:replace("local n = 1", "error('changed')"))
             local changed = inc.checkFile(path)
             local refused = false
             for _, diag in ipairs(changed.diags) do
@@ -535,7 +535,7 @@ if index ~= nil then
 end
 ]],
         function(source)
-            return source:gsub("return nil", "return 999")
+            return source:replace("return nil", "return 999")
         end
     )
     testAssert.eq(#found, 1, "all normal returns must establish the relationship")
@@ -560,16 +560,10 @@ function M.providerReplacementDoesNotPublishOneBodyAsTheCallable()
     local found = relationRefusals(
         "for index = 1, #values do @noraise do local value = D.get(values, index) end end",
         function(source)
-            source = source:gsub("return values%[index%]", 'error("original") return values[index]', 1)
-            return source:gsub(
+            source = source:replace("return values[index]", "error(\"original\") return values[index]", 1)
+            return source:replace(
                 "return M",
-                [[
-function M.replace(): nil
-    M.get = function(borrows values: span.Span<uint8>, index: integer): integer
-        return values[index]
-    end
-end
-return M]]
+                "function M.replace(): nil\n    M.get = function(borrows values: span.Span<uint8>, index: integer): integer\n        return values[index]\n    end\nend\nreturn M"
             )
         end
     )
@@ -613,13 +607,9 @@ for index = 1, #values do
 end
 ]],
         function(source)
-            return source:gsub(
+            return source:replace(
                 "return M",
-                [[
-function M.combined(borrows values: span.Span<uint8>, index: integer, other: integer): integer
-    return values[index] + M.get(values, other)
-end
-return M]]
+                "function M.combined(borrows values: span.Span<uint8>, index: integer, other: integer): integer\n    return values[index] + M.get(values, other)\nend\nreturn M"
             )
         end
     )
@@ -651,7 +641,7 @@ if index ~= nil then @noraise do local value = values[index] end end
             inc.changeDocument(dep, RELATIONAL_PROVIDER .. "\n-- unchanged facts\n")
             testAssert.eq(count(), 0)
             testAssert.eq(inc.q.stats.checkModule, checks + 1)
-            inc.changeDocument(dep, RELATIONAL_PROVIDER:gsub("return nil", "return 999"))
+            inc.changeDocument(dep, RELATIONAL_PROVIDER:replace("return nil", "return 999"))
             testAssert.eq(count(), 1, "a lost result fact invalidates its consumer")
             inc.changeDocument(dep, RELATIONAL_PROVIDER)
             testAssert.eq(count(), 0, "an unknown result becoming known also invalidates")

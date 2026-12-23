@@ -27,7 +27,7 @@ local adapter = {
 }
 for _, bytes in ipairs({"", "null", "true"}) do
     local ok, problem = pcall(json.decodedocument, adapter, bytes)
-    assert(not ok and tostring(problem):find("incomplete root value", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("incomplete root value"), tostring(problem))
     assert(not pcall(retained.kind, retained), "root document reader escaped")
 end
 assert(disposed == 3, "a rejected owned document was not disposed exactly once")

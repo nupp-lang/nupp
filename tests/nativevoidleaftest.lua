@@ -6,7 +6,10 @@ local G = require("nupp.compiler.vm.graph")
 local profile = require("nupp.compiler.vm.nativegraph")
 local units = require("nupp.compiler.pe.units")
 local fs = require("nupp.compiler.fs")
-local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
+local ROOT = fs.absolute(assert(ROOTPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)) .. "/..")
 local unitoptions = require("helpers.unitoptions")
 local M = {}
 
@@ -49,7 +52,7 @@ local function rejects(call, fragment)
     local ok, problem = pcall(call)
     assert(not ok, "accepted unsupported void contract")
     if fragment then
-        assert(tostring(problem):find(fragment, 1, true), tostring(problem))
+        assert(tostring(problem):has(fragment), tostring(problem))
     end
 end
 

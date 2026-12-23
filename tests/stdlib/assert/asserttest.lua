@@ -58,7 +58,7 @@ function M.boundsRenderedValuesBySize()
         test.eq(value, {}, "large value")
     end)
     test(#err < 700, "rendered assertion exceeded its size budget")
-    test(err:find("...", 1, true), "rendered assertion did not mark its truncation")
+    test(err:has("..."), "rendered assertion did not mark its truncation")
 end
 
 function M.comparesStructuresAndReportsTheFirstPath()

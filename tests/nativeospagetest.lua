@@ -4,8 +4,11 @@ local units = require("nupp.compiler.pe.units")
 local profile = require("nupp.compiler.vm.nativegraph")
 local graph = require("nupp.compiler.vm.graph")
 local fs = require("nupp.compiler.fs")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
 local M = {}
-local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
+local ROOT = fs.absolute(assert(ROOTPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)) .. "/..")
 local TARGET = "aarch64-apple-darwin"
 
 local function read(path)
@@ -25,7 +28,7 @@ local function refuses(call, text)
     local ok, message = pcall(call)
     assert(not ok, "unsupported OS contract accepted")
     if text then
-        assert(tostring(message):find(text, 1, true), tostring(message))
+        assert(tostring(message):has(text), tostring(message))
     end
 end
 

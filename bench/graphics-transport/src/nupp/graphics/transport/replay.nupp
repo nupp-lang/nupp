@@ -9,6 +9,9 @@ local resources = require("nupp.graphics.transport.resources")
 local pipelines = require("nupp.graphics.transport.pipelines")
 local E = require("nupp.graphics.transport.wgpuflags")
 
+local regex = require("regex")
+local FEATUREPATTERN = regex.compile([[[A-Za-z0-9_]+]])
+
 local value = resources.value
 local named = resources.named
 local handle = resources.handle
@@ -89,7 +92,8 @@ local function opendevice(context: any, requested: string): nil
     local adapter = assert(result.value, tostring(result.message))
     context.adapter = adapter
     local features: {integer} = {}
-    for feature in requested:gmatch("[%w_]+") do
+    for featurematch in FEATUREPATTERN:each(requested) do
+        local feature = featurematch.text
         local id = named("feature", feature)
         assert(lib.wgpuAdapterHasFeature(adapter, id) ~= 0, "GPU adapter lacks " .. feature)
         features[#features + 1] = id

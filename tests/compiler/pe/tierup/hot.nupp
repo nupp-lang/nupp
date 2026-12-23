@@ -259,7 +259,7 @@ local function programs(
                     local competing = tierup.open(state.kit)
                     local staged, reason = pcall(tierup.stage, competing)
                     assert(
-                        not staged and string.find(tostring(reason), "previous batch is still active", 1, true) ~= nil,
+                        not staged and tostring(reason):has("previous batch is still active"),
                         "another compiler state took requests during an active batch"
                     )
                     assert(tierup.refuse(competing) == 0, "a second compiler state took records to refuse")

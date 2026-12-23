@@ -67,9 +67,7 @@ function M.aBrowserHostCannotProvideIt()
     -- the builtin check is reached; either way the refusal names the host.
     local named = false
     for _, diagnostic in ipairs(report.diagnostics or {}) do
-        if (diagnostic.code == "NUPP0006" or diagnostic.code == "NUPP3006")
-            and diagnostic.message:find("browser", 1, true)
-        then
+        if (diagnostic.code == "NUPP0006" or diagnostic.code == "NUPP3006") and diagnostic.message:has("browser") then
             named = true
         end
     end

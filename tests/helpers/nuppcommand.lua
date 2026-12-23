@@ -19,7 +19,7 @@ local M = {}
 M.path = paths.root .. "/bin/nupp"
 
 local function quote(text)
-    return "'" .. text:gsub("'", "'\\''") .. "'"
+    return "'" .. text:replace("'", "'\\''") .. "'"
 end
 
 local argv = package.config:sub(1, 1) == "\\" and {M.path} or process.isolatedArguments({M.path})

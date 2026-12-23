@@ -17,6 +17,43 @@ local json = require("serde.json")
 local sharedcache = require("nupp.core.sharedcache")
 local selectioncache = require("nupp.core.selectioncache")
 local coretarget = require("nupp.compiler.vm.coretarget")
+
+local regex = require("regex")
+local HEREPATTERN = regex.compile([[(?s)^@(/.*)/[^/]*$]])
+local MODEPATTERN = regex.compile([[[^,]+]])
+local COMPILERCHECKBROKENPATTERN = regex.compile([[compilercheck-broken\.nupp:1:[0-9]+: error: NUPP[0-9]+]])
+local LINEPATTERN = regex.compile([[[^\n]+]])
+local GUESTRUNTIMEPATTERN = regex.compile([[^guest runtime [A-Za-z ]+ [0-9]+s$]])
+local GUESTPIECESPATTERN = regex.compile([[^guest pieces: [^\n]+ [0-9]+s[^\n]*$]])
+local BEFOREERRORPATTERN = regex.compile(
+    [[^before error\nprinted\t1\nnupp: [^\n]*catalogerrorsuncaught\.nupp:12: boom\n$]]
+)
+local RAISINGNUPPPATTERN = regex.compile(
+    [[^raising\nnupp: [^\n]*catalog-?gc-?raise\.nupp:20: boom\nclosed\t2\nclosed\t1\n$]]
+)
+local PROGRESSPATTERN = regex.compile([[(?s)^([\n.]+)(\{.*)$]])
+local EXITPATTERN = regex.compile([=[__exit__:([0-9]+)[[:space:]]*$]=])
+local EXITPATTERN2 = regex.compile([=[__exit__:[0-9]+[[:space:]]*$]=])
+local CODEPATTERN = regex.compile([[^([0-9]+) ([0-9]+) ([0-9]+)\n$]])
+local CORPUSPATTERN = regex.compile([[([^\n\r]+)\r?\n?$]])
+local DIRECTORYPATTERN = regex.compile([[(?s)^(.*)/[^/]+$]])
+local SOURCEPATTERN = regex.compile([[(?s)^(.*)/src/lua$]])
+local LINEPATTERN2 = regex.compile([[[^\n]*\n?]])
+local LINEPATTERN3 = regex.compile([[^export const result = ]])
+local RESULTPATTERN = regex.compile([[([^\n]*)$]])
+local NUMBERSPATTERN = regex.compile([=[allocsite ([0-9 ]+) ([^[:space:]]+)]=])
+local DIGITSPATTERN = regex.compile([[[0-9]+]])
+local OUTSIDEPATTERN = regex.compile([[gc outside ([0-9]+)]])
+local EXPECTEDPATTERN = regex.compile([[gc alloc ([0-9]+)]])
+local NAMEPATTERN = regex.compile([[^([^\t]+)\t([0-9.]+)$]])
+local DONEPATTERN = regex.compile([[shard result ([0-9]+) ([0-9]+)]])
+local NAMEPATTERN2 = regex.compile([[export const ([A-Z_]+): uint64 = ([0-9]+)ULL]])
+local DIGITPATTERN = regex.compile([[^([0-9]+)]])
+local KINDPATTERN = regex.compile([[[ ]([A-Za-z]+)]])
+local ARGUMENTSPATTERN = regex.compile([[^([A-Za-z0-9]+)]])
+local MAINPATTERN = regex.compile([[^[^\n]*]])
+local LINEPATTERN4 = regex.compile([[^export = ]])
+local LINEPATTERN5 = regex.compile([[^local ([A-Za-z0-9]+): [A-Za-z0-9]+ =]])
 -- The producer and the guest build carry the compiler, and a checkout that has
 -- not lowered them yet spends a minute doing so as they load. A run whose every
 -- selection is kept in the shared store (`nupp.core.selectioncache`) never needs
@@ -30,7 +67,7 @@ local function cwd()
     return path
 end
 
-local HERE = debug.getinfo(1, "S").source:match("^@(/.*)/[^/]*$") or cwd()
+local HERE = HEREPATTERN:find(debug.getinfo(1, "S").source)?.:get(1) or cwd()
 -- Another spelling of the root runs this again under its own (compilerroot).
 local ROOT = require("nupp.core.compilerroot").resolve(arg[0], arg)
 local shardplan = dofile(ROOT .. "/tests/core/guests/shardplan.lua")
@@ -55,7 +92,8 @@ local EMIT_ONLY = os.getenv("NUPP_GUEST_EMIT_ONLY") == "1"
 -- collect-at-every-allocation and interleaved runs, which a change to the heap,
 -- the collector, frames or ownership needs and others do not.
 local MODES = {}
-for mode in (os.getenv("NUPP_GUEST_MODES") or "normal,spill"):gmatch("[^,]+") do
+for modematch in MODEPATTERN:each(os.getenv("NUPP_GUEST_MODES") or "normal,spill") do
+    local mode = modematch.text
     MODES[#MODES + 1] = mode
 end
 local stress = os.getenv("NUPP_GUEST_STRESS")
@@ -528,15 +566,16 @@ local OUTPUT = {
 -- checksum (SETUP) are what is checked, not what it measured.
 -- The broken file's diagnostic, as check prints it: position, code, message.
 OUTPUT.compilercheck = function(printed)
-    return printed:find("compilercheck%-broken%.nupp:1:%d+: error: NUPP%d+") ~= nil
+    return COMPILERCHECKBROKENPATTERN:test(printed)
 end
 
 OUTPUT.compilerselfbuild = dofile(ROOT .. "/tests/core/guests/selfbuildoutput.lua").compilerselfbuild
 
 -- A nested binary build reports its progress on stderr, and nothing else.
 local function nestedBuildProgress(printed)
-    for line in printed:gmatch("[^\n]+") do
-        if not line:find("^guest runtime [%a ]+ %d+s$") and not line:find("^guest pieces: [^\n]+ %d+s[^\n]*$") then
+    for linematch in LINEPATTERN:each(printed) do
+        local line = linematch.text
+        if not GUESTRUNTIMEPATTERN:test(line) and not GUESTPIECESPATTERN:test(line) then
             return false
         end
     end
@@ -582,7 +621,7 @@ end
 -- The uncaught error's report names its chunk as the core does: a long
 -- path, shortened as Lua shortens one.
 OUTPUT.errorsuncaught = function(printed)
-    return printed:find("^before error\nprinted\t1\nnupp: [^\n]*catalogerrorsuncaught%.nupp:12: boom\n$") ~= nil
+    return BEFOREERRORPATTERN:test(printed)
 end
 
 -- The finalizers' failures, warned of as Lua's luaE_warnerror words them,
@@ -597,7 +636,7 @@ end
 
 -- The report comes first, then the finalizers, newest first.
 OUTPUT.gcraise = function(printed)
-    return printed:find("^raising\nnupp: [^\n]*catalog%-?gc%-?raise%.nupp:20: boom\nclosed\t2\nclosed\t1\n$") ~= nil
+    return RAISINGNUPPPATTERN:test(printed)
 end
 
 -- Whether `printed` is what case `name` prints.
@@ -843,7 +882,8 @@ local RUNNER_SUITES = {
 OUTPUT.testrunner = function(printed)
     -- Bridge jobs combine stdout and stderr. A passing serial runner emits
     -- one progress dot per test on stderr before its JSON document.
-    local progress, document = printed:match("^([%.\n]+)(%{.*)$")
+    local progressmatch = PROGRESSPATTERN:find(printed)
+    local progress, document = progressmatch?.:get(1), progressmatch?.:get(2)
     if not document then
         return false
     end
@@ -1136,7 +1176,7 @@ local AUDITS = {
 }
 
 local function quote(value)
-    return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+    return "'" .. tostring(value):replace("'", "'\\''") .. "'"
 end
 
 SETUP.catalogtls = "cd " .. quote(ROOT) .. " && "
@@ -1169,7 +1209,7 @@ local function shell(command)
     pipe:close()
     account(os.time() - began)
 
-    return tonumber(output:match("__exit__:(%d+)%s*$")), (output:gsub("__exit__:%d+%s*$", ""))
+    return tonumber(EXITPATTERN:find(output)?.:get(1)), (EXITPATTERN2:replace(output, ""))
 end
 
 local function read(path)
@@ -1224,14 +1264,15 @@ local function acceptReady()
         local job = queue[index]
         if job.base then
             local status = read(job.base .. ".status") or ""
-            local code, began, ended = status:match("^(%d+) (%d+) (%d+)\n$")
+            local codematch = CODEPATTERN:find(status)
+            local code, began, ended = codematch?.:get(1), codematch?.:get(2), codematch?.:get(3)
             if not code then
                 return
             end
             timing.phase, timing.case = job.phase, job.case
             account(tonumber(ended) - tonumber(began))
             local printed = read(job.base .. ".out") or ""
-            if job.limit > 0 and tonumber(code) == 124 and printed:find(TIMED_OUT, 1, true) then
+            if job.limit > 0 and tonumber(code) == 124 and printed:has(TIMED_OUT) then
                 jobTimedOut(job)
             else
                 job.done(tonumber(code), printed)
@@ -1378,7 +1419,7 @@ end
 local function prepareYamlSuite()
     local status, output = shell("sh " .. quote(ROOT .. "/scripts/toolchain") .. " yaml-test-suite")
     assert(status == 0, "YAML corpus provisioning failed: " .. output)
-    local corpus = assert(output:match("([^\r\n]+)\r?\n?$"), "YAML corpus provisioning returned no path")
+    local corpus = assert(CORPUSPATTERN:find(output)?.:get(1), "YAML corpus provisioning returned no path")
     local index = quote(OUT .. "/yamlsuite.index")
     status, output = shell(
         "(cd " .. quote(
@@ -1400,7 +1441,7 @@ local function tools(selectedCases)
     -- sidecar before any jobs/shards start, with its notice.
     local provisionStatus, provisionOutput = shell("sh " .. quote(ROOT .. "/scripts/native-libraries") .. " libffi")
     assert(provisionStatus == 0, "libffi provisioning failed: " .. provisionOutput)
-    local ffiPrefix = assert(provisionOutput:match("([^\r\n]+)\r?\n?$"), "libffi provisioning returned no path")
+    local ffiPrefix = assert(CORPUSPATTERN:find(provisionOutput)?.:get(1), "libffi provisioning returned no path")
     local copyStatus, copyOutput = shell(
         "mkdir -p " .. quote(
             OUT .. "/lib"
@@ -1453,7 +1494,7 @@ local function tools(selectedCases)
     if needsMarkdown and (not override or override == "") then
         local status, output = shell("sh " .. quote(ROOT .. "/scripts/toolchain") .. " cmark")
         assert(status == 0, "Markdown provider build failed: " .. output)
-        local prefix = assert(output:match("([^\r\n]+)\r?\n?$"), "Markdown provider build returned no path")
+        local prefix = assert(CORPUSPATTERN:find(output)?.:get(1), "Markdown provider build returned no path")
         local filename = require("nupp.compiler.project.libraries").filename("nupp_markdown")
         local library = prefix .. (filename:sub(-4) == ".dll" and "/bin/" or "/lib/") .. filename
         local destination = OUT .. "/lib/" .. filename
@@ -1476,7 +1517,7 @@ local function tools(selectedCases)
     end
     local status, output = shell("sh " .. quote(ROOT .. "/scripts/core-bridge") .. " --test")
     assert(status == 0, "C bridge contract build failed: " .. output)
-    local prefix = assert(output:match("([^\r\n]+)\r?\n?$"), "C bridge build returned no path")
+    local prefix = assert(CORPUSPATTERN:find(output)?.:get(1), "C bridge build returned no path")
 
     return prefix .. "/nupp-core", prefix .. "/nupp-core-guard"
 end
@@ -1495,8 +1536,8 @@ local function stage()
         end
         local directories = {}
         for _, fixture in ipairs(fixtures) do
-            local path = base .. "/source/" .. fixture.module:gsub("%.", "/") .. ".nupp"
-            local directory = assert(path:match("^(.*)/[^/]+$"))
+            local path = base .. "/source/" .. fixture.module:replace(".", "/") .. ".nupp"
+            local directory = assert(DIRECTORYPATTERN:find(path)?.:get(1))
             if not directories[directory] then
                 os.execute("mkdir -p " .. quote(directory))
                 directories[directory] = true
@@ -1516,7 +1557,7 @@ local function posixreference(lua)
     if posixbuilt[lua] then
         return posixbuilt[lua]
     end
-    local source = assert(lua:match("^(.*)/src/lua$"), "reference Lua is not a source tree's src/lua: " .. lua)
+    local source = assert(SOURCEPATTERN:find(lua)?.:get(1), "reference Lua is not a source tree's src/lua: " .. lua)
     local tree = OUT .. "/lua-posix"
     local built = tree .. "/src/lua"
     local version = OUT .. "/lua-posix.source"
@@ -1544,11 +1585,13 @@ local function oracle(lua, fixture)
     local source = twin
     if not source then
         local lines = {}
-        for line in assert(read(TESTS .. "/" .. fixture .. ".nupp")):gmatch("[^\n]*\n?") do
-            if not line:match("^module ") then
-                line = line:gsub("^export const result = ", "return ")
-                    :gsub("^export = ", "return ")
-                    :gsub("^local (%w+): %w+ =", "local %1 =")
+        for linematch2 in LINEPATTERN2:each((assert(read(TESTS .. "/" .. fixture .. ".nupp")))) do
+            local line = linematch2.text
+            if not line:startswith("module ") then
+                line = LINEPATTERN5:replace(
+                    LINEPATTERN4:replace(LINEPATTERN3:replace(line, "return "), "return "),
+                    "local ${1} ="
+                )
                 lines[#lines + 1] = line
             end
         end
@@ -1568,7 +1611,7 @@ local function oracle(lua, fixture)
     local status, output = shell(GUEST_ENV .. quote(lua) .. " " .. quote(program))
     assert(status == 0, output)
     -- The result is written last, after whatever the fixture prints.
-    local result = output:match("([^\n]*)$")
+    local result = RESULTPATTERN:find(output)?.:get(1)
     local kind, value = result:sub(1, 1), result:sub(2)
     if kind == "E" then
         return "error"
@@ -1614,9 +1657,11 @@ local function allocationProfile(printed, label)
     local rows = {}
     local total, fallback = 0, 0
     local mul = require("nupp.compiler.vm.corebytecode").describe("Mul").id
-    for numbers, encoded in printed:gmatch("allocsite ([%d ]+) (%S+)") do
+    for numbersmatch in NUMBERSPATTERN:each(printed) do
+        local numbers, encoded = numbersmatch:get(1), numbersmatch:get(2)
         local fields = {}
-        for number in numbers:gmatch("%d+") do
+        for numbermatch in DIGITSPATTERN:each(numbers) do
+            local number = numbermatch.text
             fields[#fields + 1] = tonumber(number)
         end
         if check(#fields == 9, label .. " profile row shape") then
@@ -1626,7 +1671,7 @@ local function allocationProfile(printed, label)
             if opcode == mul and line == 6 and kind == 12 then
                 local source = encoded ~= "-" and fromHex(encoded) or ""
                 check(
-                    owner == body and source:match("catalogintegerswide%.nupp$") ~= nil,
+                    owner == body and source:endswith("catalogintegerswide.nupp"),
                     label .. " wide allocation identifies its function, body, and source"
                 )
                 check(requested == 32 and rounded == 32, label .. " wide allocation byte counts")
@@ -1634,10 +1679,10 @@ local function allocationProfile(printed, label)
             end
         end
     end
-    local outside = tonumber(printed:match("gc outside (%d+)"))
-    local expected = tonumber(printed:match("gc alloc (%d+)"))
+    local outside = tonumber(OUTSIDEPATTERN:find(printed)?.:get(1))
+    local expected = tonumber(EXPECTEDPATTERN:find(printed)?.:get(1))
     check(#rows > 0 and fallback == 1, label .. " one box for the wide multiplication fallback")
-    check(printed:match("gc dropped 0\n") ~= nil, label .. " no dropped allocation sites")
+    check(printed:has("gc dropped 0\n"), label .. " no dropped allocation sites")
     check(outside ~= nil and outside + total == expected, label .. " allocations reconcile with the heap total")
     table.sort(rows)
 
@@ -1822,7 +1867,8 @@ local function shards(selectedCases, bridge, guard)
     local listing = io.popen("cat " .. quote(OUT) .. "/costs/* 2>/dev/null")
     if listing then
         for line in listing:lines() do
-            local name, seconds = line:match("^([^\t]+)\t([%d%.]+)$")
+            local namematch = NAMEPATTERN:find(line)
+            local name, seconds = namematch?.:get(1), namematch?.:get(2)
             if name then
                 cost[name] = (cost[name] or 0) + tonumber(seconds)
             end
@@ -1869,9 +1915,11 @@ local function shards(selectedCases, bridge, guard)
     local total, failed = checks, #failures
     for index = 1, count do
         local log = read(("%s/shard-%d.log"):format(OUT, index)) or ""
-        local done, bad = log:match("shard result (%d+) (%d+)")
-        for line in log:gmatch("[^\n]+") do
-            if line:match("^FAIL ") or line:match("^RESULT ") or line:match("^COST ") then
+        local donematch = DONEPATTERN:find(log)
+        local done, bad = donematch?.:get(1), donematch?.:get(2)
+        for linematch3 in LINEPATTERN:each(log) do
+            local line = linematch3.text
+            if line:startswith("FAIL ") or line:startswith("RESULT ") or line:startswith("COST ") then
                 print(line)
             end
         end
@@ -1994,9 +2042,8 @@ local function main()
     -- Library names and texts share one id space in guesttexts: an id two
     -- of them claim prints the one in place of the other.
     local claimed = {}
-    for name, id in (
-        shard and "" or read(ROOT .. "/src/nupp/runtime/core/guesttexts.nupp")
-    ):gmatch("export const ([%u_]+): uint64 = (%d+)ULL") do
+    for namematch2 in NAMEPATTERN2:each(shard and "" or read(ROOT .. "/src/nupp/runtime/core/guesttexts.nupp")) do
+        local name, id = namematch2:get(1), namematch2:get(2)
         check(claimed[id] == nil, ("text id %s is both %s and %s"):format(id, tostring(claimed[id]), name))
         claimed[id] = name
     end
@@ -2026,7 +2073,7 @@ local function main()
         end
     end
     local started = os.time()
-    timing.jobs = OUT .. "/jobs" .. (shard and "-" .. shard:match("^(%d+)") or "")
+    timing.jobs = OUT .. "/jobs" .. (shard and "-" .. DIGITPATTERN:find(shard)?.:get(1) or "")
     -- Each case is selected as its turn comes, while the runs queued for
     -- the cases before it go on.
     local selectedSeconds = 0
@@ -2072,13 +2119,13 @@ local function main()
     -- Queues a bridge run; `after` gets what it printed, its output and
     -- errors together.
     local function bridgeRun(label, bundle, input, output, expectedStatus, environment, after, runtime)
-        local kind = label:match(" (%a+)") or "bridge"
-        local phase = label:match("^audit") and "audit bridge" or ("bridge " .. kind)
-        local arguments = ARGUMENTS[label:match("^(%w+)")]
+        local kind = KINDPATTERN:find(label)?.:get(1) or "bridge"
+        local phase = label:startswith("audit") and "audit bridge" or ("bridge " .. kind)
+        local arguments = ARGUMENTS[ARGUMENTSPATTERN:find(label)?.:get(1)]
         defer(
             phase,
             (
-                SETUP[label:match("^(%w+)")] or ""
+                SETUP[ARGUMENTSPATTERN:find(label)?.:get(1)] or ""
             ) .. (
                 environment or GUEST_ENV
             ) .. (
@@ -2154,7 +2201,7 @@ local function main()
                 function(printed)
                     check(read(output) == expected, label .. " kind counts leave the result unchanged")
                     check(
-                        printed:find("gc obj12cnt ", 1, true) ~= nil and printed:find("allocsite ", 1, true) == nil,
+                        printed:has("gc obj12cnt ") and not printed:has("allocsite "),
                         label .. " kind-only mode emits its existing counts"
                     )
                 end,
@@ -2166,15 +2213,15 @@ local function main()
     local guardPassed = "1 passed; 0 failed; 0 ignored;"
 
     local function guarded(label, bundle, input, highWater, expectedPath, status, after)
-        if QUICK or HEAVY[label:match("^(%w+)")] then
+        if QUICK or HEAVY[ARGUMENTSPATTERN:find(label)?.:get(1)] then
             return
         end
         local env = (
-            SETUP[label:match("^(%w+)")] or ""
+            SETUP[ARGUMENTSPATTERN:find(label)?.:get(1)] or ""
         ) .. GUEST_ENV .. (
             "CORE_TEST_BUNDLE=%s CORE_TEST_INPUT=%s CORE_TEST_HIGH_WATER=%d "
         ):format(quote(bundle), quote(input), highWater)
-        local arguments = ARGUMENTS[label:match("^(%w+)")]
+        local arguments = ARGUMENTS[ARGUMENTSPATTERN:find(label)?.:get(1)]
         if arguments then
             env = env .. "CORE_TEST_ARGUMENTS=" .. quote(arguments) .. " "
         end
@@ -2185,9 +2232,9 @@ local function main()
         else
             env = env .. "CORE_TEST_EXPECTED=" .. quote(expectedPath) .. " "
         end
-        local phase = label:match("^audit") and "audit guard" or "guard"
+        local phase = label:startswith("audit") and "audit guard" or "guard"
         defer(phase, env .. quote(guard) .. " --ignored --exact " .. test .. " --test-threads=1", function(_, output)
-            if check(output:find(guardPassed, 1, true) ~= nil, label .. " guard") and after then
+            if check(output:has(guardPassed), label .. " guard") and after then
                 local summary = guardPassed .. "\n"
                 if check(output:sub(-#summary) == summary, label .. " guard summary") then
                     after(output:sub(1, -#summary - 1))
@@ -2384,7 +2431,7 @@ local function main()
             -- the run goes on to the next.
             local chosen, selected, profile = pcall(selection, name, mode)
             if not chosen then
-                check(false, ("%s selection: %s"):format(label, tostring(selected):match("^[^\n]*")))
+                check(false, ("%s selection: %s"):format(label, MAINPATTERN:find(tostring(selected))?.text))
                 if mode == MODES[1] then
                     local listed, refusals = pcall(function()
                         compiler()
@@ -2396,7 +2443,7 @@ local function main()
                                 false,
                                 (
                                     "%s refused %s: %s"
-                                ):format(label, owner.owner, tostring(owner.problem):match("^[^\n]*"))
+                                ):format(label, owner.owner, MAINPATTERN:find(tostring(owner.problem))?.text)
                             )
                         end
                     end
@@ -2447,7 +2494,7 @@ local function main()
             end
             for index, raise in ipairs(RAISES[name] or {}) do
                 for _, run in ipairs(modes) do
-                    local output = OUT .. "/" .. label .. "-raises" .. index .. run[1]:gsub(" ", "-") .. ".out"
+                    local output = OUT .. "/" .. label .. "-raises" .. index .. run[1]:replace(" ", "-") .. ".out"
                     local raised = ("%s%s raises (%s)"):format(label, run[1], raise[1])
                     write(output, sentinel)
                     defer(
@@ -2481,7 +2528,7 @@ local function main()
                     runs[#runs + 1] = {" interleaved", stepped}
                 end
                 for _, run in ipairs(runs) do
-                    local output = OUT .. "/" .. label .. run[1]:gsub(" ", "-") .. ".out"
+                    local output = OUT .. "/" .. label .. run[1]:replace(" ", "-") .. ".out"
                     write(output, sentinel)
                     defer(
                         "bridge exit",
@@ -2555,7 +2602,7 @@ local function main()
                 end
                 -- The workloads read BENCH_SCALE at run time; scale 2 has its own
                 -- checksums (bench/vm/workloads.bench.nupp).
-                if SCALED[name] and label:match("%-normal$") then
+                if SCALED[name] and label:endswith("-normal") then
                     local scaled = OUT .. "/" .. label .. "-scale2.out"
                     os.remove(scaled)
                     bridgeRun(label .. " scale 2", bundle, empty, scaled, 0, GUEST_ENV .. "BENCH_SCALE=2 ", function()
@@ -2568,14 +2615,11 @@ local function main()
                         "CORE_TEST_BUNDLE=%s CORE_TEST_INPUT=%s CORE_TEST_HIGH_WATER=0 %s --ignored --exact abi::generated_entry_refuses_short_regions --test-threads=1"
                     ):format(quote(bundle), quote(empty), quote(guard)),
                     function(_, short)
-                        check(
-                            short:find("1 passed; 0 failed; 0 ignored;", 1, true) ~= nil,
-                            label .. " short regions refused"
-                        )
+                        check(short:has("1 passed; 0 failed; 0 ignored;"), label .. " short regions refused")
                     end
                 )
                 local body = selected.programs[#selected.programs]
-                if name:match("^numeric") then
+                if name:startswith("numeric") then
                     local loop = false
                     for _, functionBody in ipairs(selected.programs) do
                         local seen, backward = {}, false
@@ -2780,7 +2824,7 @@ local function main()
             costs[#costs + 1] = name .. "\t" .. tostring(seconds)
         end
         os.execute("mkdir -p " .. quote(OUT .. "/costs"))
-        write(OUT .. "/costs/" .. shard:match("^(%d+)"), table.concat(costs, "\n") .. "\n")
+        write(OUT .. "/costs/" .. DIGITPATTERN:find(shard)?.:get(1), table.concat(costs, "\n") .. "\n")
     end
 
     local function summary(title, map, limit)

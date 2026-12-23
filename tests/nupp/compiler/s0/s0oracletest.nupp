@@ -112,7 +112,7 @@ block0:
     local result = run(trap, {}, memory(), h, 1)
     assert(result.status == oracle.TRAP and result.word == 7)
     for _, op in ipairs({"call", "call_indirect", "return_call", "return_call_indirect"}) do
-        local indirect = op:find("indirect") ~= nil
+        local indirect = op:has("indirect")
         local expression = op .. (indirect and " sig0, v0(v1)" or " fn0(v1)")
         local code = (
             "function %%caller(i64, i64) -> i64 tail {\n sig0 = (i64) -> i64 tail\n fn0 = %%test sig0\nblock0(v0: i64, v1: i64):\n %s\n}\n"

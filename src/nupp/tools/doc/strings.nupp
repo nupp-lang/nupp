@@ -7,63 +7,79 @@ literally.
 ]]
 module nupp.tools.doc.strings
 
+local regex = require("regex")
+local MARKDOWNESCAPEPATTERN = regex.compile([[([*<>\[-\]_`])]])
+local MARKDOWNCELLPATTERN = regex.compile([[([\\|])]])
+local TEXTPATTERN = regex.compile([[\[\]\(([^)]+)\)]])
+local SENTENCEPATTERN = regex.compile([=[(?s)^(.*?[!.?])[[:space:]]]=])
+local TEXTPATTERN5 = regex.compile([=[(?s)^(.*)[[:space:]]+[^[:space:]]*$]=])
+local IDPATTERN = regex.compile([[<[^>]+>]])
+local TEXTPATTERN2 = regex.compile([=[\[([^\]]+)\]\([^)]+\)]=])
+local IDPATTERN2 = regex.compile([=[[^[:space:]A-Za-z0-9\-_]]=])
+local TEXTPATTERN3 = regex.compile([[`([^`]*)`]])
+local IDPATTERN3 = regex.compile([[[[:space:]_]+]])
+local TEXTPATTERN4 = regex.compile([=[[#*_\~]]=])
+local IDPATTERN4 = regex.compile([[-+]])
+local SPACESPATTERN = regex.compile([=[[[:space:]]+]=])
+
 export function trim(text: string): string
-    return (text:gsub("^%s+", ""):gsub("%s+$", ""))
+    return (text:trimstart():trimend())
 end
 
 -- The replacement count `gsub` returns beside the text is not parenthesized away here,
 -- so it is part of what a caller receives and the signature has to say so.
 export function markdownEscape(text: string): string, integer?
-    return text:gsub("([\\`*_%[%]<>])", "\\%1")
+    return MARKDOWNESCAPEPATTERN:replace(text, "\\${1}")
 end
 
 -- A description is markdown and renders as markdown; only the table syntax around it is
 -- escaped. Escaping the markdown as well would turn `like this` into visible backticks
 -- in every cell.
 export function markdownCell(text: string): string
-    return (text:gsub("([\\|])", "\\%1"):gsub("\n", " "))
+    return (MARKDOWNCELLPATTERN:replace(text, "\\${1}"):replace("\n", " "))
 end
 
 export function htmlEscape(text: string?): string, integer?
     return tostring(text or "")
-        :gsub("&", "&amp;")
-        :gsub("<", "&lt;")
-        :gsub(">", "&gt;")
-        :gsub('"', "&quot;")
-        :gsub("'", "&#39;")
+        :replace("&", "&amp;")
+        :replace("<", "&lt;")
+        :replace(">", "&gt;")
+        :replace("\"", "&quot;")
+        :replace("'", "&#39;")
 end
 
 export function headingId(text: string): string
-    local id = text:lower()
-        :gsub("`", "")
-        :gsub("<[^>]+>", "")
-        :gsub("[^%w%s_-]", "")
-        :gsub("[%s_]+", "-")
-        :gsub("%-+", "-")
-        :gsub("^%-", "")
-        :gsub("%-$", "")
+    local id = (
+        IDPATTERN4:replace(
+            IDPATTERN3:replace(IDPATTERN2:replace(IDPATTERN:replace(text:lower():replace("`", ""), ""), ""), "-"),
+            "-"
+        )
+            :cutprefix("-")
+    ):cutsuffix("-")
 
     return id ~= "" and id or "section"
 end
 
 export function summaryText(text: string?): string
-    text = tostring(text or ""):gsub("```[%s%S]-```", " "):gsub(
-        -- A cross-reference written with no link text stands for the name it points at,
-        -- so that name is what it reduces to here. Letting the general rule below take
-        -- it leaves the sentence a word short.
-        "%[%]%(([^%)]+)%)",
-        "%1"
+    text = SPACESPATTERN:replace(
+        TEXTPATTERN4:replace(
+            TEXTPATTERN3:replace(
+                TEXTPATTERN2:replace(
+                    TEXTPATTERN:replace(tostring(text or ""):gsub("```[%s%S]-```", " "), "${1}"),
+                    "${1}"
+                ),
+                "${1}"
+            ),
+            ""
+        ),
+        " "
     )
-        :gsub("%[([^%]]+)%]%([^%)]+%)", "%1")
-        :gsub("`([^`]*)`", "%1")
-        :gsub("[*_~#]", "")
-        :gsub("%s+", " ")
-        :gsub("^%s+", "")
-        :gsub("%s+$", "")
-    local sentence = text:match("^(.-[.!?])%s")
+        :trimstart()
+        :trimend()
+    local sentence = SENTENCEPATTERN:find(text)?.:get(1)
     text = sentence or text
     if #text > 120 then
-        text = text:sub(1, 117):match("^(.*)%s+%S*$") or text:sub(1, 117)
+        text = TEXTPATTERN5:find(text:sub(1, 117))?.:get(1) or text:sub(1, 117)
         text = text .. "..."
     end
 
@@ -72,6 +88,11 @@ end
 
 export function escapeJs(text: string?): string
     return (
-        tostring(text or ""):gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("\r", "\\r"):gsub("\n", "\\n"):gsub("</", "<\\/")
+        tostring(text or "")
+            :replace("\\", "\\\\")
+            :replace("\"", "\\\"")
+            :replace("\r", "\\r")
+            :replace("\n", "\\n")
+            :replace("</", "<\\/")
     )
 end

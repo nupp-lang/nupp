@@ -5,6 +5,9 @@ module nupp.compiler.vm.taggedvalues
 -- checked types are numbers, integers or arrays that pack.
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 
+local regex = require("regex")
+local RECORDPATTERN = regex.compile([[(?s)^(.*?)\.([A-Za-z0-9_]+)$]])
+
 -- The graphs built with the cleanup protocol (a graph carries no extra
 -- fields), whose calls report ownership moves to it.
 export const cleanupGraphs: {[any]: boolean} = setmetatable({}, {__mode = "k"})
@@ -63,7 +66,7 @@ end
 -- `message` says what they take, and the refusal that it is not supported.
 export function refuseUnless(ok: any, message: string): any
     if not ok then
-        local plain = message:find("unsupported", 1, true) ~= nil
+        local plain = message:has("unsupported")
         error("tagged graph: " .. (plain and "" or "unsupported: ") .. message, 0)
     end
 
@@ -113,7 +116,8 @@ export const typeNames: {
 --- (`Record.method`, or `t.Record.method` for `record t.Record`), or nil
 --- when the cleanup is not one of the record's own methods.
 export function cleanupMethod(declaration: any, name: any): string?
-    local record, method = tostring(name):match("^(.-)%.([%w_]+)$")
+    local recordmatch = RECORDPATTERN:find(tostring(name))
+    local record, method = recordmatch?.:get(1), recordmatch?.:get(2)
     if record == nil or declaration == nil or declaration.name == nil then
         return nil
     end

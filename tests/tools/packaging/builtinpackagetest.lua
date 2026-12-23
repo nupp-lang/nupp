@@ -13,6 +13,10 @@ local closure = require("tools.packaging.builtinclosure")
 local ROOT = require("helpers.paths").root
 local FIXTURES = require("helpers.paths").absoluteTests .. "/tools/packaging/fixtures/builtinclosure"
 
+local regex = require("regex")
+local BUILDPATTERN = regex.compile([[([^/]+)$]])
+local UNRELATEDPATTERN = regex.compile([[[\n\r]+$]])
+
 local M = {}
 
 function M.resolvesTheStandardSidecarNamedByTheBundle()
@@ -99,7 +103,7 @@ local function write(path, text)
 end
 
 local function quote(text)
-    return "'" .. tostring(text):gsub("'", "'\\''") .. "'"
+    return "'" .. tostring(text):replace("'", "'\\''") .. "'"
 end
 
 local function capture(command)
@@ -157,12 +161,12 @@ function M.identicalProjectsReuseTheProgramBeforeLowering()
         local report = json.decode(assert(read(dir .. "/" .. copy .. "/report.json")))
         local generationDir = generation(dir .. "/" .. copy, report)
 
-        return assert(read(generationDir .. "/" .. report.artifact:match("([^/]+)$") .. ".bundle")), progress
+        return assert(read(generationDir .. "/" .. BUILDPATTERN:find(report.artifact)?.:get(1) .. ".bundle")), progress
     end
 
     local unrelated, created = capture("mktemp -d " .. quote(ROOT .. "/build/packaging-reuse-XXXXXX"))
     assert(created, unrelated)
-    unrelated = unrelated:gsub("[\r\n]+$", "")
+    unrelated = UNRELATEDPATTERN:replace(unrelated, "")
     local ok, err = pcall(function()
         local _, made = capture("mkdir -p " .. quote(dir .. "/cache"))
         assert(made)
@@ -174,10 +178,10 @@ function M.identicalProjectsReuseTheProgramBeforeLowering()
         -- Another package writes generated code while both projects are unchanged.
         write(require("nupp.compiler.fs").fromShell(unrelated) .. "/generated.lua", "return 42")
         local again, progress = build("longer-copy")
-        assert(again == first and progress:find("0 modules lowered", 1, true), progress)
+        assert(again == first and progress:has("0 modules lowered"), progress)
         write(dir .. "/longer-copy/src/main.nupp", 'print("different")\n')
         local changed, rebuild = build("longer-copy")
-        assert(changed ~= first and not rebuild:find("0 modules lowered", 1, true), rebuild)
+        assert(changed ~= first and not rebuild:has("0 modules lowered"), rebuild)
         assert(build("longer-copy", "NUPP_GUEST_PIECE_STORE=0") == changed)
     end)
     capture("rm -rf " .. quote(dir) .. " " .. quote(unrelated))
@@ -201,7 +205,7 @@ function M.aBundleThatBindsTheLibraryStagesItWithItsNotices()
     )
     assert(read(at .. "/runtime") or read(at .. "/runtime.exe"), "beside the runtime")
     local text = capture(quote(directory .. "/" .. report.artifact))
-    assert(text:find("907060870", 1, true), "the program calls the library: " .. text)
+    assert(text:has("907060870"), "the program calls the library: " .. text)
     assert(#report.builtins == 1, json.encode(report.builtins))
     local carried = report.builtins[1]
     assert(carried.name == "crcfixture")
@@ -243,7 +247,7 @@ function M.aBundleThatBindsNothingStagesNoneOfIt()
         assert(executable:sub(1, 2) == "MZ", "the application starts outside Git Bash")
     end
     local text = capture(quote(artifact))
-    assert(text:find("hello", 1, true), text)
+    assert(text:has("hello"), text)
     capture("rm -rf " .. quote(directory))
 end
 
@@ -281,7 +285,7 @@ function M.theBridgeLinksNoBuiltinLibrary()
         if text ~= nil then
             for _, library in ipairs(registeredLibraries()) do
                 for _, name in ipairs({library.name, library.file}) do
-                    assert(not text:find(name, 1, true), script .. " names builtin library " .. name)
+                    assert(not text:has(name), script .. " names builtin library " .. name)
                 end
             end
         end
@@ -319,11 +323,11 @@ function M.theBridgeRefusesToStageABuiltinsLibrary()
     assert(ok, "a stage with no builtin library passes: " .. text)
     write(directory .. "/stage/lib/" .. closure.filename("nupp_seeded"), "")
     text, ok = capture(check)
-    assert(not ok and text:find("lib/" .. closure.filename("nupp_seeded"), 1, true), text)
+    assert(not ok and text:has("lib/" .. closure.filename("nupp_seeded")), text)
     os.remove(directory .. "/stage/lib/" .. closure.filename("nupp_seeded"))
     write(directory .. "/stage/notices/seeded-LICENSE.txt", "")
     text, ok = capture(check)
-    assert(not ok and text:find("notices/seeded-LICENSE.txt", 1, true), text)
+    assert(not ok and text:has("notices/seeded-LICENSE.txt"), text)
     -- The real registry passes over what this checkout's bridge staged.
     local bridge = ROOT .. "/build/c-core-bridge"
     if read(bridge .. "/nupp-core") ~= nil then

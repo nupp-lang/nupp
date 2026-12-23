@@ -13,6 +13,11 @@
 local test = require("assert")
 local stdlib = require("nupp.compiler.stdlib")
 
+local regex = require("regex")
+local UNIQUEPATTERN = regex.compile([[([A-Fa-f0-9]+)$]])
+local HOSTHREFSPATTERN = regex.compile([=[^v[0-9]]=])
+local SEEDEDREFERENCESRESOLVEASTHEHOSTDOESPATTERN = regex.compile([[^[A-Za-z]+:]])
+
 local M = {}
 
 -- The host's own provider, as `io.URI` reaches it: the VM's `url` crate, or
@@ -27,14 +32,14 @@ local unavailable
 
 local function temporaryRoot()
     local base = os.getenv("TMPDIR") or os.getenv("TEMP") or "/tmp"
-    base = base:gsub("\\", "/")
+    base = base:replace("\\", "/")
     -- Two workers sharding this suite can start in the same clock second and
     -- draw the same seeded random suffix, so a per-process address keeps one
     -- worker's teardown out of the other's root.
-    local unique = tostring({}):match("(%x+)$") or "0"
+    local unique = UNIQUEPATTERN:find(tostring({}))?.:get(1) or "0"
 
     return (
-        base:gsub("/$", "")
+        base:cutsuffix("/")
     ) .. "/nupp-uri-test-" .. tostring(os.time()) .. "-" .. unique .. "-" .. tostring(math.random(1, 1e9))
 end
 
@@ -260,7 +265,7 @@ function M.derivingReplacesOneComponentAtATime()
             return base:withport(70000)
         end)
     )
-    assert(tostring(raised):find("0 through 65535", 1, true), "a port outside the range raises: " .. tostring(raised))
+    assert(tostring(raised):has("0 through 65535"), "a port outside the range raises: " .. tostring(raised))
 end
 
 -- One separator between the two, whichever of them wrote it.
@@ -309,7 +314,7 @@ function M.composingRefusesComponentsThatShiftBoundaries()
     for _, row in ipairs(refused) do
         local value, why = module.URI.of(row[1])
         test.eq(value, nil, row[2] .. ": refused")
-        assert(tostring(why):find(row[2], 1, true), row[2] .. ": the reason says which rule, got " .. tostring(why))
+        assert(tostring(why):has(row[2]), row[2] .. ": the reason says which rule, got " .. tostring(why))
     end
 
     -- The shapes the rules describe still compose.
@@ -772,7 +777,7 @@ local function hostHrefs(texts, bases)
     if probe then
         probe:close()
     end
-    if not version:match("^v%d") then
+    if not HOSTHREFSPATTERN:test(version) then
         return nil
     end
     local json = require("serde.json")
@@ -977,7 +982,8 @@ function M.seededReferencesResolveAsTheHostDoes()
     for index, reference in ipairs(references) do
         -- Relative references are what resolution is for, so the scheme is
         -- dropped from most of the corpus.
-        texts[index] = index % 3 == 0 and reference or (reference:gsub("^[%a]+:", "", 1))
+        texts[index] = index % 3 == 0 and reference
+            or (SEEDEDREFERENCESRESOLVEASTHEHOSTDOESPATTERN:replace(reference, "", 1))
         baseTexts[index] = bases[(index % #bases) + 1]
     end
     local hrefs = hostHrefs(texts, baseTexts)

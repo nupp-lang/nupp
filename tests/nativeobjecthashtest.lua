@@ -1,7 +1,11 @@
 local G = require("nupp.compiler.vm.graph")
 local clif = require("nupp.compiler.clif.graph")
 local fs = require("nupp.compiler.fs")
-local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
+local PATTERNPATTERN = regex.compile([[([()])]])
+local ROOT = fs.absolute(assert(ROOTPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)) .. "/..")
 local M = {}
 
 local checkedOwners = {}
@@ -55,7 +59,7 @@ end
 
 local function checkedOwner(moduleName, name)
     if not checkedOwners[moduleName] then
-        local path = ROOT .. "/src/" .. moduleName:gsub("%.", "/") .. ".nupp"
+        local path = ROOT .. "/src/" .. moduleName:replace(".", "/") .. ".nupp"
         local file = assert(io.open(path, "rb"))
         local source = file:read("*a")
         file:close()
@@ -72,7 +76,7 @@ end
 local function rejects(call, fragment)
     local ok, problem = pcall(call)
     assert(not ok, "accepted invalid object leaf")
-    assert(tostring(problem):find(fragment, 1, true), tostring(problem))
+    assert(tostring(problem):has(fragment), tostring(problem))
 end
 
 function M.leafReturnsKeepExactGraphValuesWithoutVmEntryArguments()
@@ -87,10 +91,10 @@ function M.leafReturnsKeepExactGraphValuesWithoutVmEntryArguments()
     G.verify(g)
     assert(#target.params == 1 and g.native.frameFromWindow == nil and g.native.tableArgument == nil)
     local text = clif.emit(g, {name = "slotHash"})
-    assert(text:find("function %slotHash(i64) -> i64 tail {", 1, true))
-    assert(text:find("return v", 1, true))
-    assert(not text:find("sig0", 1, true) and not text:find("return_call", 1, true))
-    assert(not text:find("-32", 1, true))
+    assert(text:has("function %slotHash(i64) -> i64 tail {"))
+    assert(text:has("return v"))
+    assert(not text:has("sig0") and not text:has("return_call"))
+    assert(not text:has("-32"))
 end
 
 function M.leavesCannotAcquireHandlerFramesOrCallManagedServices()
@@ -177,7 +181,7 @@ end
         local found = {}
         for _, block in ipairs(g.blocks) do
             for index, op in ipairs(block.op) do
-                assert(not op:find("Call", 1, true), "layout intrinsic left a call: " .. op)
+                assert(not op:has("Call"), "layout intrinsic left a call: " .. op)
                 if op == "NativeConstant" then
                     found[#found + 1] = block.args[index][1] .. ":" .. g.exactTypes[block.dst[index]]
                 end
@@ -197,7 +201,7 @@ end
         {"sizeOf<Alias>", "sizeOf", "native layout requires one explicit type argument"},
         {'fieldOffset<Alias>("word")', 'fieldOffset<Alias>("missing")', "native field offset: unknown field"}
     }) do
-        local pattern = invalid[1]:gsub("([%(%)])", "%%%1")
+        local pattern = PATTERNPATTERN:replace(invalid[1], "%${1}")
         local changed, replacements = source:gsub(pattern, invalid[2], 1)
         assert(replacements == 1)
         rejects(
@@ -217,7 +221,7 @@ function M.nativeUnsignedDivisionKeepsItsExactKindAndTrapOperation()
     G.verify(g)
     G.prune(g)
     G.verify(g)
-    assert(clif.emit(g, {name = "unusedDivision"}):find("udiv", 1, true))
+    assert(clif.emit(g, {name = "unusedDivision"}):has("udiv"))
     local bad = G.newNative({"uint64", "uint64"}, "uint64", "leaf")
     local entry = G.block(bad)
     G.emitNative(bad, entry, "NativeUDiv", {1, 2}, "int64")
@@ -247,9 +251,9 @@ function M.localLeafCallsRetainKindsAndRefuseManagedOrChangedCallees()
     G.prune(g)
     G.verify(g)
     local text = clif.emit(g, {name = "shapeCapacity"})
-    assert(text:find("fn0 = %slotHash sig1", 1, true), text)
-    assert(text:find("sig1 = (i64) -> i64 tail", 1, true), text)
-    assert(not text:find("nupp_rt_", 1, true), text)
+    assert(text:has("fn0 = %slotHash sig1"), text)
+    assert(text:has("sig1 = (i64) -> i64 tail"), text)
+    assert(not text:has("nupp_rt_"), text)
     for _, mutation in ipairs({
         {"moduleName", "nupp.runtime.vm.helpers", "native checked declaration source"},
         {"name", "newTable", "native checked declaration source"},
@@ -292,12 +296,12 @@ function M.leafDeclarationsRequireTheCheckedOwnerAndBody()
     owner.body = {}
     local ok, problem = pcall(G.nativeLeafDeclaration, owner)
     owner.body = body
-    assert(not ok and tostring(problem):find("checked body identity", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("checked body identity"), tostring(problem))
     local kind = owner.paramKinds[1]
     owner.paramKinds[1] = "float64"
     ok, problem = pcall(G.nativeLeafDeclaration, owner)
     owner.paramKinds[1] = kind
-    assert(not ok and tostring(problem):find("checked parameter kind", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("checked parameter kind"), tostring(problem))
     assert(G.nativeLeafDeclaration(owner).params[1] == "uint64")
 end
 
@@ -313,8 +317,8 @@ function M.borrowedLeafMemoryKeepsItsGuardsAndCannotClaimHandlerAccess()
     G.prune(g)
     G.verify(g)
     local text = clif.emit(g, {name = "shapeFind"})
-    assert(text:find("load.i64 v", 1, true) and text:find("store v", 1, true), text)
-    assert(not text:find("notrap", 1, true), text)
+    assert(text:has("load.i64 v") and text:has("store v"), text)
+    assert(not text:has("notrap"), text)
     read.source = "live"
     rejects(
         function()
@@ -334,8 +338,8 @@ function M.rawLeafCallContractsKeepPointersAndEveryTransportedWord()
     G.prune(g)
     G.verify(g)
     local text = clif.emit(g, {name = "tableRehash"})
-    assert(text:find("(i64, i64, i64, i64) -> i64 tail", 1, true), text)
-    assert(text:find("call fn0(v1, v2, v3, v4)", 1, true), text)
+    assert(text:has("(i64, i64, i64, i64) -> i64 tail"), text)
+    assert(text:has("call fn0(v1, v2, v3, v4)"), text)
     declaration.params[1] = "uint64"
     rejects(
         function()
@@ -355,7 +359,7 @@ function M.nativeUnsignedRemainderRetainsItsTrapAndExactKind()
     G.verify(g)
     G.prune(g)
     G.verify(g)
-    assert(clif.emit(g, {name = "unusedRemainder"}):find("urem", 1, true))
+    assert(clif.emit(g, {name = "unusedRemainder"}):has("urem"))
     for _, operandKind in ipairs({"int64", "boolean"}) do
         local bad = G.newNative({operandKind, operandKind}, "uint64", "leaf")
         local entry = G.block(bad)

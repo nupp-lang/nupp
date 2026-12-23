@@ -6,6 +6,9 @@ local program = require("program")
 local stdlib = require("nupp.compiler.stdlib")
 
 local HERE = require("helpers.paths").tests
+
+local regex = require("regex")
+local SAMEPATTERN = regex.compile([[same\((a[0-9])\)]])
 local env = envMod.new(HERE .. "/..")
 local M = {}
 
@@ -78,13 +81,13 @@ local LIBRARY_MATH = {
 local function libraryForm(form, aot)
     for _, case in ipairs(LIBRARY_MATH) do
         local params, passed = {}, {}
-        for index = 1, select(2, case.args:gsub(",", ",")) + 1 do
+        for index = 1, case.args:count(",") + 1 do
             params[index] = "a" .. index .. ": number"
             passed[index] = "same(a" .. index .. ")"
         end
         local expression = form:gsub("NAME", case.name)
             :gsub("CALLED", table.concat(passed, ", "))
-            :gsub("PLAIN", (table.concat(passed, ", "):gsub("same%((a%d)%)", "%1")))
+            :gsub("PLAIN", (SAMEPATTERN:replace(table.concat(passed, ", "), "${1}")))
         local source = (
             [[
 local function same(x: number): number

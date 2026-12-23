@@ -26,7 +26,7 @@ function M.checkedCatalogKeepsItsFiniteOwnerLimit()
         assert(#service.owners(exact.catalog) == service.MAX_OWNERS)
         roots[#roots + 1] = {name, "f" .. (service.MAX_OWNERS - infrastructure + 1)}
         local accepted, refusal = pcall(service.buildUnits, fixtures, roots)
-        assert(not accepted and tostring(refusal):find("service owner limit", 1, true), tostring(refusal))
+        assert(not accepted and tostring(refusal):has("service owner limit"), tostring(refusal))
     end)
     os.execute("rm -rf '" .. directory .. "'")
     if not okay then

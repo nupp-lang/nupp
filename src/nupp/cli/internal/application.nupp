@@ -7,6 +7,17 @@ local decoder = require("nupp.cli.internal.decode")
 local derive = require("nupp.derive")
 local terminal = require("nupp.cli.internal.terminal")
 
+local regex = require("regex")
+local WANTEDPATTERN = regex.compile([[(?s)^--color=(.*)$]])
+local BAREPATTERN = regex.compile([[^--?([^=]+)$]])
+local SPELLINGPATTERN = regex.compile([[[^,]+]])
+local LINEPATTERN = regex.compile([[(?s)(.*?)\n]])
+local STYLEDPATTERN = regex.compile([=[^    [^[:space:]]]=])
+local BAREPATTERN2 = regex.compile([[^--?]])
+local ATTACHEDNAMEPATTERN = regex.compile([[^--?([^=]+)=]])
+local ATTACHEDSTEMPATTERN = regex.compile([[(?s)^(.*?=)]])
+local WORDPATTERN = regex.compile([=[[^[:space:]]+]=])
+
 --- Runtime-only settings for a CLI application.
 export type ApplicationOptions = {
     name: string?,
@@ -474,7 +485,7 @@ export record Application
                     out[#out + 1] = word
                 end
             else
-                local wanted = word:match("^%-%-color=(.*)$")
+                local wanted = WANTEDPATTERN:find(word)?.:get(1)
                 if wanted == "always" or wanted == "never" or wanted == "auto" then
                     if colorSeen then
                         colorProblem = "color was both asked for and refused"
@@ -486,7 +497,7 @@ export record Application
                     end
                 else
                     out[#out + 1] = word
-                    local bare = word:match("^%-%-?([^=]+)$")
+                    local bare = BAREPATTERN:find(word)?.:get(1)
                     expectingValue = bare ~= nil and takesNext[bare] == true
                     if stopAtFirstArgument and word:sub(1, 1) ~= "-" then
                         literal = true
@@ -556,8 +567,9 @@ export record Application
     function optionspellings(self, field: any): {string}
         local names: {string} = {}
         if field.pattern ~= nil then
-            for spelling in tostring(field.displayOverride):gmatch("[^,]+") do
-                names[#names + 1] = spelling:match("^%s*(.-)%s*$") as string
+            for spellingmatch in SPELLINGPATTERN:each(tostring(field.displayOverride)) do
+                local spelling = spellingmatch.text
+                names[#names + 1] = spelling:trim() as string
             end
             return names
         end
@@ -639,7 +651,7 @@ export record Application
     function wrap(self, text: string, width: integer): {string}
         local lines: {string} = {}
         local line = ""
-        for word in text:gmatch("%S+") do
+        for _, word in ipairs(text:fields()) do
             if line == "" then
                 line = word
             elseif #line + 1 + #word <= width then
@@ -661,16 +673,18 @@ export record Application
         local style = terminal.style(stream)
         local inExamples = false
         local lines: {string} = {}
-        for raw in (text .. "\n"):gmatch("(.-)\n") do
+        for rawmatch in LINEPATTERN:each(text .. "\n") do
+            local raw = rawmatch:get(1) as string
             -- Lua 5.5 holds a loop variable constant, so the coloured line is
             -- its own name.
             local line = raw
             if line == "Examples:" then
                 inExamples = true
-            elseif inExamples and line:match("^    %S") then
+            elseif inExamples and STYLEDPATTERN:test(line) then
                 local position = 0
                 local command: Descriptor? = self.root
-                line = line:gsub("%S+", function(token: string): string
+                line = WORDPATTERN:replace(line, function(tokenmatch: regex.Match): string
+                    local token = tokenmatch.text
                     position = position + 1
                     if token == self:programname() then
                         return style.cyan(token)
@@ -685,7 +699,7 @@ export record Application
                         end
                         command = nil
                     end
-                    if token:find("/", 1, true) or token:find(".", 1, true) then
+                    if token:has("/") or token:has(".") then
                         return style.blue(token)
                     end
 
@@ -748,8 +762,8 @@ export record Application
             elseif not literal and word == "--" then
                 literal = true
             elseif not literal and word:sub(1, 1) == "-" then
-                local bare = word:gsub("^%-%-?", "")
-                local equals = bare:find("=", 1, true)
+                local bare = BAREPATTERN2:replace(word, "")
+                local equals = bare:index("=")
                 local field = byName[equals and bare:sub(1, equals - 1) or bare]
                 if field ~= nil and field.arity == "required" and equals == nil then
                     expecting = field
@@ -763,8 +777,8 @@ export record Application
             index = index + 1
         end
         local field = expecting
-        local attachedName = prefix:match("^%-%-?([^=]+)=")
-        local attachedStem = attachedName and prefix:match("^(.-=)") or nil
+        local attachedName = ATTACHEDNAMEPATTERN:find(prefix)?.:get(1)
+        local attachedStem = attachedName and ATTACHEDSTEMPATTERN:find(prefix)?.:get(1) or nil
         local valuePrefix = attachedStem and prefix:sub(#attachedStem + 1) or prefix
         if attachedName ~= nil then
             field = byName[attachedName]

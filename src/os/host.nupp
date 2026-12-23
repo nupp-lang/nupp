@@ -155,6 +155,9 @@ local suspensionContract = require("nupp.suspension.contracts")
 -- task in a field across calls, which an affine thread cannot be stored in.
 local coroutines = require("nupp.suspension.internal.coroutines")
 
+local regex = require("regex")
+local CHECKEDKINDPATTERN = regex.compile([[^[A-Za-z0-9\-_]+\.[A-Za-z0-9\-._]*[A-Za-z0-9\-_]$]])
+
 --- Called with the results of a call whose caller stopped waiting.
 export type Late = contracts.Late
 
@@ -199,7 +202,7 @@ local function checkedKind(kind: string): string
     if #kind > MAX_KIND_BYTES then
         error("nupp: host kind " .. kind:sub(1, 32) .. "... is longer than 128 bytes", 3)
     end
-    if not kind:match("^[%w_%-]+%.[%w_%-%.]*[%w_%-]$") or kind:find("..", 1, true) then
+    if not CHECKEDKINDPATTERN:test(kind) or kind:has("..") then
         error("nupp: host kind " .. string.format("%q", kind) .. " must be dot-separated names", 3)
     end
     if kind:sub(1, 5) == "nupp." then

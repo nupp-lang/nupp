@@ -77,7 +77,7 @@ function M.protocolClausesAfterResultsHaveMachineApplicableFixes()
         end
         assert(diagnostic, source)
         testAssert.eq(diagnostic.code, "NUPP1005")
-        assert(diagnostic.help:find("before ':'", 1, true), diagnostic.help)
+        assert(diagnostic.help:has("before ':'"), diagnostic.help)
         testAssert.eq(#diagnostic.fixes, 1)
         local fixed = applyFix(source, diagnostic.fixes[1])
         local corrected = assertRoundtrip(fixed)
@@ -250,7 +250,7 @@ function M.nestingTooDeepIsASyntaxError()
     assert(ok, "the parser does not throw: " .. tostring(result))
     testAssert.eq(#result.errors, 1, "one error for the whole nesting")
     testAssert.eq(result.errors[1].code, "NUPP1005")
-    assert(result.errors[1].msg:find("nested more than 1000 levels deep", 1, true), result.errors[1].msg)
+    assert(result.errors[1].msg:has("nested more than 1000 levels deep"), result.errors[1].msg)
     testAssert.eq(cst.textOf(result.root), deep, "the refused file round-trips")
 
     local shallow = "return " .. ("("):rep(900) .. "1" .. (")"):rep(900) .. "\n"
@@ -355,7 +355,7 @@ function M.borrowedSourcesAreAlwaysParenthesised()
     -- the source list takes parentheses.
     local bare = parser.parse("local view: function(borrows source: any): any borrows source", "test")
     assert(#bare.errors > 0, "a bare source list is refused")
-    assert(bare.errors[1].msg:find("borrow sources", 1, true), bare.errors[1].msg)
+    assert(bare.errors[1].msg:has("borrow sources"), bare.errors[1].msg)
 end
 
 function M.cdefOutputsUseTheOrdinaryBorrowRelation()
@@ -634,7 +634,7 @@ function M.safeMethodCallsAndTheTernary()
     -- spellings are no exception, which is what LuaJIT does.
     local result = parser.parse("x = c ? o?.:m() : y")
     assert(#result.errors > 0, "?.: must not parse in the second arm")
-    assert(result.errors[1].msg:find("ternary", 1, true), result.errors[1].msg)
+    assert(result.errors[1].msg:has("ternary"), result.errors[1].msg)
     testAssert.eq(#parser.parse("x = c ? (o?.:m()) : y").errors, 0, "parenthesized is fine")
     assertRoundtrip("x = c ? o?.:m() : y")
 end
@@ -825,16 +825,13 @@ function M.syntaxDiagnosticsHaveCodesSpansAndFoundTokens()
     assert(#result.errors >= 2, "both malformed expressions are reported")
     testAssert.eq(result.errors[1].code, "NUPP1004", "expression code")
     testAssert.eq(result.errors[1].length, #"local", "whole token span")
-    assert(
-        result.errors[1].msg:find('found "local"', 1, true),
-        "message names the recovery token: " .. result.errors[1].msg
-    )
+    assert(result.errors[1].msg:has("found \"local\""), "message names the recovery token: " .. result.errors[1].msg)
     testAssert.eq(result.errors[2].code, "NUPP1004", "second expression code")
 
     local unclosed = assertRoundtrip("if true then")
     local last = unclosed.errors[#unclosed.errors]
     testAssert.eq(last.code, "NUPP1002", "missing token code")
-    assert(last.msg:find("found end of file", 1, true), last.msg)
+    assert(last.msg:has("found end of file"), last.msg)
 end
 
 function M.selfParseClean()
@@ -937,7 +934,7 @@ function M.bareReturnListsAcceptLiteralTypes()
         local result = assertRoundtrip(src)
         testAssert.eq(#result.errors, 0, src .. ": " .. (result.errors[1] and result.errors[1].msg or ""))
         local body = result.root.blocks[1].stats[1].body
-        testAssert.eq(#body.rets, select(2, src:gsub(",", ",")) / 2 + 1, "every result was read")
+        testAssert.eq(#body.rets, src:count(",") / 2 + 1, "every result was read")
     end
 end
 
@@ -1045,7 +1042,7 @@ function M.messagesQuoteNonASCIIBytesInHex()
     end
     local named = false
     for _, e in ipairs(result.errors) do
-        named = named or e.msg:find('found "\\xFF"', 1, true) ~= nil
+        named = named or e.msg:has("found \"\\xFF\"")
     end
     testAssert.eq(named, true, "the byte is named")
 end

@@ -343,7 +343,7 @@ function M.temporaryNamesReportDeprecation()
         assert(#diagnostics > 0, "deprecation was lost: " .. source)
         for _, diagnostic in ipairs(diagnostics) do
             test.eq(diagnostic.code, "NUPP2513", source)
-            assert(diagnostic.msg:find("manual cleanup", 1, true))
+            assert(diagnostic.msg:has("manual cleanup"))
         end
     end
     local source = "local os = {tmpname = function(): string return 'local' end}\nreturn os.tmpname()"

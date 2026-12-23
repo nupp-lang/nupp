@@ -8,14 +8,23 @@ local incli = require("helpers.incli")
 local inlsp = require("helpers.inlsp")
 local scratchdir = require("helpers.scratchdir")
 
+local regex = require("regex")
+local FILEURIPATTERN = regex.compile([=[^[A-Za-z]:[/\\]]=])
+local PARENTPATTERN = regex.compile([[(?s)^(.*)/[^/]+$]])
+local NUPPPATTERN = regex.compile([[^NUPP100[0-9]$]])
+local RENAMESACROSSFILESTHEEDITORHASNOTOPENEDPATTERN = regex.compile([[([^/]+)$]])
+local ELSEIFTRYPATTERN = regex.compile([=[elseif -- try the secondary choice\n[[:space:]]+second then]=])
+local LITERALPATTERN = regex.compile([[([^A-Za-z0-9])]])
+local NAMEPATTERN = regex.compile([[(?s)^(.*)\.lua$]])
+
 -- The URI the server answers with for a path. RFC 8089 gives a Windows drive
 -- path a leading slash, so `C:/x` is `file:///C:/x`, not `file://C:/x`.
 local function fileUri(path)
-    return "file://" .. (path:match("^[A-Za-z]:[/\\]") and "/" or "") .. path
+    return "file://" .. (FILEURIPATTERN:test(path) and "/" or "") .. path
 end
 
 local function assertContains(haystack, needle, label)
-    if not haystack:find(needle, 1, true) then
+    if not haystack:has(needle) then
         error(("%s: %q not found in output:\n%s"):format(label or "missing", needle, haystack:sub(1, 2000)), 2)
     end
 end
@@ -225,7 +234,7 @@ local function makeDir()
 end
 
 local function writeInto(dir, name, text)
-    local parent = dir .. "/" .. (name:match("^(.*)/[^/]+$") or ".")
+    local parent = dir .. "/" .. (PARENTPATTERN:find(name)?.:get(1) or ".")
     assert(os.execute("mkdir -p '" .. parent .. "'") == 0)
     local file = assert(io.open(dir .. "/" .. name, "wb"))
     file:write(text)
@@ -346,12 +355,12 @@ function M.bareLspPrintsHelpAndServingIsSpelledServe()
     end
 
     local bare = run("lsp")
-    assert(bare:find("__exit__:0", 1, true), "bare lsp exits cleanly: " .. bare)
-    assert(bare:find("Commands:", 1, true) and bare:find("serve", 1, true), "bare lsp prints help: " .. bare)
+    assert(bare:has("__exit__:0"), "bare lsp exits cleanly: " .. bare)
+    assert(bare:has("Commands:") and bare:has("serve"), "bare lsp prints help: " .. bare)
     local alias = run("lsp server")
-    assert(alias:find("__exit__:2", 1, true), "server is not a spelling of serve: " .. alias)
+    assert(alias:has("__exit__:2"), "server is not a spelling of serve: " .. alias)
     local rooted = run("lsp .")
-    assert(rooted:find("__exit__:2", 1, true), "a root belongs to lsp serve: " .. rooted)
+    assert(rooted:has("__exit__:2"), "a root belongs to lsp serve: " .. rooted)
 end
 
 function M.readerRejectsATruncatedFrame()
@@ -443,7 +452,7 @@ function M.positionsAgreeWithAScanFromTheStart()
     -- Worked out by hand rather than with the helper under test: `\240\159\152\128` is
     -- one character outside the Basic Multilingual Plane, which UTF-16 spells as a
     -- surrogate pair, so the `w` after it and a space is at character 10, not 9.
-    local wide = source:find("wide", 1, true)
+    local wide = source:index("wide")
     local at = text.positionAtOffset(source, wide)
     assert(
         at.line == 1 and at.character == 10,
@@ -467,24 +476,24 @@ end
 function M.aLoneCarriageReturnEndsALine()
     local text = require("nupp.tools.lsp.text")
     local source = "local s = \"a\"\r\nprint(s)\rlocal y = \"b\"\nreturn y\r"
-    local y = source:find("y", 1, true)
+    local y = source:index("y")
     local at = text.positionAtOffset(source, y)
     assert(at.line == 2 and at.character == 6, ("a lone CR ends line 1: got %d:%d"):format(at.line, at.character))
     assert(text.offsetAtPosition(source, {line = 2, character = 6}) == y, "and the position reads back")
-    local returned = source:find("return", 1, true)
+    local returned = source:index("return")
     assert(text.positionAtOffset(source, returned).line == 3, "LF after the CR-ended line is one break")
     assert(
         text.offsetAtPosition(source, {
             line = 1,
             character = 99
-        }) == source:find("\rlocal", 1, true),
+        }) == source:index("\rlocal"),
         "a character past the end stops at the break"
     )
     assert(
         text.offsetAtPosition(source, {
             line = 0,
             character = 99
-        }) == source:find("\r\n", 1, true),
+        }) == source:index("\r\n"),
         "a CRLF line stops at its CR"
     )
     local lines = text.splitLines(source)
@@ -1233,7 +1242,7 @@ function M.syntaxErrorsPublished()
     assertContains(out, "expected", "syntax error message")
     local published = diagnosticsFor(out, uri)
     local diagnostic = published[1] and published[1][1]
-    assert(diagnostic and diagnostic.code:match("^NUPP100%d$"), "syntax diagnostic has a stable code")
+    assert(diagnostic and NUPPPATTERN:test(diagnostic.code), "syntax diagnostic has a stable code")
 end
 
 -- Every other case here opens a document inside the workspace it named, which
@@ -1312,7 +1321,7 @@ function M.crossFileDiagnosticsPublishRelatedInformation()
     local diagnostic = published[1] and published[1][1]
     assert(diagnostic and diagnostic.code == "NUPP2102", "ambiguous type is published")
     assert(#(diagnostic.relatedInformation or {}) == 2, "both declarations reach LSP related information")
-    assert(diagnostic.message:find("help:", 1, true), "LSP message preserves repair help")
+    assert(diagnostic.message:has("help:"), "LSP message preserves repair help")
     os.execute("rm -rf '" .. projectDir .. "'")
 end
 
@@ -2457,7 +2466,7 @@ function M.renamesAcrossFilesTheEditorHasNotOpened()
 
     local edited = {}
     for uri, edits in pairs(responseWithId(out, 10).result.changes) do
-        edited[uri:match("([^/]+)$")] = #edits
+        edited[RENAMESACROSSFILESTHEEDITORHASNOTOPENEDPATTERN:find(uri)?.:get(1)] = #edits
     end
     assert(edited["closed.nupp"] == 1, "the file nobody opened is renamed too")
     assert(edited["opened.nupp"] == 1 and edited["model.nupp"] == 1, "and so are the declaration and the open use")
@@ -2467,7 +2476,7 @@ function M.renamesAcrossFilesTheEditorHasNotOpened()
     -- parsed twice and so hold two token objects standing in one place.
     local named = {}
     for _, location in ipairs(responseWithId(out, 11).result) do
-        named[#named + 1] = location.uri:match("([^/]+)$")
+        named[#named + 1] = RENAMESACROSSFILESTHEEDITORHASNOTOPENEDPATTERN:find(location.uri)?.:get(1)
     end
     table.sort(named)
     assert(
@@ -2603,7 +2612,7 @@ function M.completionAfterAModuleDotOffersOnlyItsMembers()
     assert(byName.double, "and a plain member it carries")
     assert(byName.double.tags and byName.double.tags[1] == 1, "with its deprecated completion tag")
     assert(
-        byName.double.documentation and byName.double.documentation:find("Doubles a number.", 1, true),
+        byName.double.documentation and byName.double.documentation:has("Doubles a number."),
         "with the docblock it was written under"
     )
     assert(not byName.hidden, "a file-private function is not a member")
@@ -2648,8 +2657,8 @@ function M.completionAfterAValueDotOffersItsFields()
         },
         "\n"
     ) .. "\n"
-    local typing = source:gsub("local n = p%.x", "local n = p.")
-    local method = source:gsub("local n = p%.x", "local n = p:")
+    local typing = source:replace("local n = p.x", "local n = p.")
+    local method = source:replace("local n = p.x", "local n = p:")
     local uri = fileUri(projectDir .. "/shapes.nupp")
     writeInto(projectDir, "shapes.nupp", source)
     local out = runSession(
@@ -2761,8 +2770,8 @@ function M.completionOffersCdefMembersAndRequirePaths()
         },
         "\n"
     ) .. "\n"
-    local cTyping = source:gsub("ffi%.C%.magnitude%(1%)", "ffi.C.")
-    local requireTyping = source:gsub('require%("lib%.math"%)', 'require("lib.')
+    local cTyping = source:replace("ffi.C.magnitude(1)", "ffi.C.")
+    local requireTyping = source:replace("require(\"lib.math\")", "require(\"lib.")
     local uri = fileUri(projectDir .. "/main.nupp")
     local out = runSession(
         {
@@ -3036,7 +3045,7 @@ function M.plainModuleMembersNavigateAndRenameAcrossTheProject()
 
     local location = responseWithId(out, 20).result
     assert(location and location.uri, "plain member definition missing")
-    assert(location.uri:match("util%.nupp$"), "the definition is in the declaring module: " .. tostring(location.uri))
+    assert(location.uri:endswith("util.nupp"), "the definition is in the declaring module: " .. tostring(location.uri))
     assert(
         location.range.start.line == 3,
         "on the `function util.double` line: " .. tostring(location.range.start.line)
@@ -3060,7 +3069,7 @@ function M.plainModuleMembersNavigateAndRenameAcrossTheProject()
 
     local counted = {}
     for _, location in ipairs(responseWithId(out, 10).result) do
-        local name = location.uri:match("([^/]+)$")
+        local name = RENAMESACROSSFILESTHEEDITORHASNOTOPENEDPATTERN:find(location.uri)?.:get(1)
         counted[name] = (counted[name] or 0) + 1
     end
     assert(counted["use.nupp"] == 1, "the open use is a reference")
@@ -3073,7 +3082,7 @@ function M.plainModuleMembersNavigateAndRenameAcrossTheProject()
     local uses = 0
     for _, location in ipairs(responseWithId(out, 11).result) do
         assert(
-            not (location.uri:match("util%.nupp$") and location.range.start.line == 3),
+            not (location.uri:endswith("util.nupp") and location.range.start.line == 3),
             "the declaration is excluded when it was not asked for"
         )
         uses = uses + 1
@@ -3083,7 +3092,7 @@ function M.plainModuleMembersNavigateAndRenameAcrossTheProject()
     local changes = responseWithId(out, 12).result.changes
     local edited = {}
     for uri, edits in pairs(changes) do
-        edited[uri:match("([^/]+)$")] = #edits
+        edited[RENAMESACROSSFILESTHEEDITORHASNOTOPENEDPATTERN:find(uri)?.:get(1)] = #edits
         for _, edit in ipairs(edits) do
             assert(edit.newText == "twice", "every edit renames the member")
             local width = edit.range["end"].character - edit.range.start.character
@@ -3162,7 +3171,7 @@ function M.initializeAdoptsTheClientsWorkspaceFolders()
     assert(last and #last == 0, "a module in the second folder resolves: " .. json.encode(last or json.NULL))
     local location = responseWithId(out, 10).result
     assert(
-        location and location.uri:match("shared%.nupp$"),
+        location and location.uri:endswith("shared.nupp"),
         "and its declaration is navigable: " .. json.encode(location)
     )
     os.execute("rm -rf '" .. rootDir .. "' '" .. otherDir .. "'")
@@ -3742,7 +3751,7 @@ function M.formattingAnswersWithTheLinesThatChanged()
     assert(#edits == 2, "two lines changed far apart, so two edits: " .. tostring(#edits))
     for _, edit in ipairs(edits) do
         assert(edit.range["end"].line - edit.range.start.line == 1, "each covers the one line it rewrites")
-        assert(not edit.newText:find("untouched", 1, true), "and no edit carries a line that did not change")
+        assert(not edit.newText:has("untouched"), "and no edit carries a line that did not change")
     end
 
     local ranged = responseWithId(out, 11).result
@@ -3963,7 +3972,7 @@ function M.workspaceSymbolsFindDeclarationsAcrossTheProject()
     end
     assert(found.Point, "a declaration in a file nobody opened is found")
     assert(found.Point.containerName == "shapes", "named with the module it belongs to")
-    assert(found.Point.location.uri:match("shapes%.nupp$"), "and pointing at the file that declares it")
+    assert(found.Point.location.uri:endswith("shapes.nupp"), "and pointing at the file that declares it")
     assert(found.Pointer, "the query matches by substring, not by whole name")
     assert(not found.Colour, "and a name it does not match is not returned")
 
@@ -3972,7 +3981,7 @@ function M.workspaceSymbolsFindDeclarationsAcrossTheProject()
         functions[symbol.name] = symbol
     end
     local greet = assert(functions.greet, "a local function is found: " .. out)
-    assert(greet.kind == 12 and greet.location.uri:match("greet%.nupp$"), "as a function, where it is declared")
+    assert(greet.kind == 12 and greet.location.uri:endswith("greet.nupp"), "as a function, where it is declared")
     assert(
         greet.location.range.start.line == 1 and greet.location.range.start.character == 15,
         "at its name: " .. json.encode(greet.location.range)
@@ -4090,10 +4099,10 @@ end
 -- Where `needle` starts, so a test says what it is pointing at instead of
 -- counting lines that move whenever the fixture around them does.
 local function positionOf(source, needle)
-    local at = assert(source:find(needle, 1, true), "fixture has no " .. needle)
+    local at = assert(source:index(needle), "fixture has no " .. needle)
     local line, from = 0, 1
     while true do
-        local newline = source:find("\n", from, true)
+        local newline = source:index("\n", from)
         if not newline or newline >= at then
             break
         end
@@ -4106,7 +4115,7 @@ end
 local function offsetAt(text, position)
     local offset, line = 1, 0
     while line < position.line do
-        local newline = text:find("\n", offset, true)
+        local newline = text:index("\n", offset)
         if not newline then
             return #text + 1
         end
@@ -4362,7 +4371,7 @@ local function codeActionSession(projectDir, name, source, position, applyTitle)
     local rewritten = applied(source, actionNamed(actions, applyTitle), uri)
     -- The suffix goes before the extension, not after it: a file's kind is its
     -- extension, so `x.nupp.applied` would not be checked as Nupp at all.
-    local base = path:gsub("%.nupp$", "")
+    local base = path:cutsuffix(".nupp")
     local appliedPath = base .. ".applied.nupp"
     local appliedUri = fileUri(appliedPath)
     table.insert(messages, 3, {
@@ -4384,7 +4393,7 @@ function M.codeActionConvertsAPlainModuleTable()
     assert(action and action.kind == "refactor.rewrite")
     local rewritten = applied(source, action, fileUri(scratchRoot() .. "/sample.nupp"))
     assertContains(rewritten, "export function answer", "direct declaration")
-    assert(not rewritten:find("export =", 1, true))
+    assert(not rewritten:has("export ="))
 end
 
 function M.codeActionRewritesElseIf()
@@ -4419,10 +4428,7 @@ function M.codeActionRewritesElseIf()
     assert(#actions == 1, "the nested branch has one direct rewrite")
     assert(actions[1].kind == "quickfix", "the rewrite is a diagnostic quick fix")
     assert(actions[1].diagnostics[1].code == "NUPP2510", "the action carries the else-if diagnostic")
-    assert(
-        rewritten:find("elseif %-%- try the secondary choice\n%s+second then"),
-        "the condition follows elseif and the comment is kept"
-    )
+    assert(ELSEIFTRYPATTERN:test(rewritten), "the condition follows elseif and the comment is kept")
     assertContains(rewritten, "        -- nested branch\n    end", "the removed nested end leaves its comment behind")
     assert(diagnostics and #diagnostics == 0, "the rewritten file checks clean")
 end
@@ -4542,7 +4548,7 @@ function M.codeActionAddsTheMissingRequire()
         "local helper = require(\"mathutil\")\nlocal mathutil = require(\"mathutil\")",
         "the require joins the ones already there"
     )
-    assert(rewritten:match("^%-%-%- Uses the math helpers%."), "the header comment still opens the file")
+    assert(rewritten:startswith("--- Uses the math helpers."), "the header comment still opens the file")
     assert(diagnostics and #diagnostics == 0, "the rewritten file checks clean")
 end
 
@@ -4755,7 +4761,7 @@ function M.artifactsLowerTheBufferRatherThanTheFileOnDisk()
     os.execute("rm -rf '" .. projectDir .. "'")
     assert(result.available, "the buffer lowers")
     assertContains(result.text, "inBuffer", "the buffer's text is what was lowered")
-    assert(not result.text:find("onDisk", 1, true), "the file on disk is not what was lowered")
+    assert(not result.text:has("onDisk"), "the file on disk is not what was lowered")
 end
 
 -- The bytecode is the same lowering laid out against the buffer, so it reads the
@@ -4769,7 +4775,7 @@ function M.theBytecodeArtifactListsTheBufferOnTheCore()
     assert(result.available, "the buffer lowers: " .. json.encode(result.unavailable or {}))
     test.eq(result.metadata.backend, "core")
     test.eq(result.mapping.kind, "lines-collapsible")
-    assert(not result.text:find("onDisk", 1, true), "the file on disk is not what was listed")
+    assert(not result.text:has("onDisk"), "the file on disk is not what was listed")
     local body = false
     for _, entry in ipairs(result.mapping.entries) do
         body = body or entry.sourceLine == 4
@@ -4808,7 +4814,7 @@ end
 function M.codeLensesOfferOneInspectPerFunction()
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
-    local source = ARTIFACT_SOURCE:gsub(
+    local source = ARTIFACT_SOURCE:replace(
         "return scale\n",
         "local function second(): integer\n    return 1\nend\n\nreturn scale, second\n"
     )
@@ -4966,7 +4972,7 @@ local function playRecording(recording, mode)
         -- then stayed in the answer, where it differs between two runs that each
         -- got their own directory, and a replay that agreed read as one that did
         -- not.
-        local literal = projectDir:gsub("(%W)", "%%%1")
+        local literal = LITERALPATTERN:replace(projectDir, "%${1}")
         local written = canonical(response.result):gsub(literal, "<project>")
         -- A probe that resolves to nothing would make the comparison say nothing
         -- either. The recording names a position that means something once the
@@ -5031,7 +5037,7 @@ do
     local listing = assert(io.popen("ls '" .. HERE .. "/tools/lsp/sessions'"), "cannot list the recorded sessions")
     local names = {}
     for entry in listing:lines() do
-        local name = entry:match("^(.*)%.lua$")
+        local name = NAMEPATTERN:find(entry)?.:get(1)
         if name then
             names[#names + 1] = name
         end
@@ -5039,7 +5045,7 @@ do
     listing:close()
     assert(#names > 0, "no recorded sessions to replay")
     for _, name in ipairs(names) do
-        M["replays_" .. name:gsub("%-", "_")] = function()
+        M["replays_" .. name:replace("-", "_")] = function()
             replayRecording(name)
         end
     end
@@ -5069,7 +5075,7 @@ function M.plansAnnotatedLuaWithoutClaimingTheLuaDocument()
     os.execute("rm -rf '" .. projectDir .. "'")
     local result = responseWithId(out, 10).result
     assert(result and result.ok, "migration request failed")
-    assert(result.destinationUri:match("legacy%.nupp$"))
+    assert(result.destinationUri:endswith("legacy.nupp"))
     assertContains(result.text, "local function keep(value: integer): integer", "unsaved Lua text was planned")
 end
 
@@ -5112,10 +5118,7 @@ function M.blockCommentDocsHoverWithoutTheirDelimiters()
     local hover = responseWithId(out, 10).result
     assert(hover and hover.contents, "hover result missing")
     assertContains(hover.contents.value, "Documented in a block.", "block docs")
-    assert(
-        not hover.contents.value:find("[[", 1, true),
-        "block comment delimiters leak into hover: " .. hover.contents.value
-    )
+    assert(not hover.contents.value:has("[["), "block comment delimiters leak into hover: " .. hover.contents.value)
 end
 
 -- The vararg tail is one more parameter label in the signature, so a cursor
@@ -5247,7 +5250,7 @@ function M.anOversizedFrameEndsTheServerWithAFailure()
         assert(responseWithId(out, 1), "the frame before it is answered")
         assert(status ~= 0, length .. ": the server reports a failure: " .. tostring(status))
         assertContains(err, "more than", length .. ": and says why")
-        assert(not err:find("not enough memory", 1, true), err)
+        assert(not err:has("not enough memory"), err)
     end
 end
 

@@ -60,14 +60,14 @@ local half: any = 1.5
 local ok, problem = pcall(function(): any
     return half & 1
 end)
-if not ok and tostring(problem):find("number has no integer representation", 1, true) then
+if not ok and tostring(problem):has("number has no integer representation") then
     score = score + 128
 end
 local text: any = "1"
 local ok2, problem2 = pcall(function(): any
     return text | 1
 end)
-if not ok2 and tostring(problem2):find("bitwise operation on a string value", 1, true) then
+if not ok2 and tostring(problem2):has("bitwise operation on a string value") then
     score = score + 256
 end
 local absent: any = nil
@@ -79,7 +79,7 @@ local ok3, problem3 = pcall(function(): number
 
     return sum
 end)
-if not ok3 and tostring(problem3):find("bad 'for' limit (number expected, got nil)", 1, true) then
+if not ok3 and tostring(problem3):has("bad 'for' limit (number expected, got nil)") then
     score = score + 512
 end
 export const result = score

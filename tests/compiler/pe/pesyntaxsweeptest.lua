@@ -11,6 +11,11 @@ local checker = require("nupp.compiler.check")
 local M = {}
 
 local sweep = dofile(require("helpers.paths").tests .. "/compiler/pe/syntaxsweep.lua")
+
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([[[A-Za-z]+]])
+local NAMEDPATTERN = regex.compile([[main\.nupp:([0-9]+)]])
+local NUMBERPATTERN = regex.compile([[^#([0-9]+)$]])
 local NAME = "main.nupp"
 
 -- What the evaluator does not build yet, by what the refusal says.
@@ -29,12 +34,15 @@ local OPTIONAL_LAST = {selectCount = true, packArgument = true, yieldArgument = 
 -- Where only some paths make an operand, which an owner is refused in. A slice
 -- leaves those pairs out: each costs the program another compile.
 local CONDITIONAL = {}
-for name in (
-    [[
+for namematch in NAMEPATTERN:each(
+    (
+        [[
     andLeft andRight orLeft orRight coalesceRight compoundCoalesce ternaryTest ternaryYes ternaryNo ifTest ifNotTest
     elseifTest whileTest repeatTest switchGuard switchResult switchElse safeArgument safeMethodArgument safeKey
 ]]
-):gmatch("%a+") do
+    )
+) do
+    local name = namematch.text
     CONDITIONAL[name] = true
 end
 
@@ -91,7 +99,8 @@ function answers(entries, surrounding, class, refused)
             bytes, problem = corechunk.compileProgram(text, NAME, "@" .. NAME, "main")
             if not bytes then
                 local line = nil
-                for named in tostring(problem):gmatch("main%.nupp:(%d+)") do
+                for namedmatch in NAMEDPATTERN:each(tostring(problem)) do
+                    local named = namedmatch:get(1)
                     line = tonumber(named)
                 end
                 local at = line and line - first + 1
@@ -103,7 +112,7 @@ function answers(entries, surrounding, class, refused)
         if bytes then
             local at, ended, real = nil, false, print
             rawset(_G, "print", function(value)
-                local number = tostring(value):match("^#(%d+)$")
+                local number = NUMBERPATTERN:find(tostring(value))?.:get(1)
                 if number then
                     at = kept[tonumber(number)].at
                     said[at] = said[at] or ""
@@ -153,7 +162,7 @@ local function report(refused, differing)
     for _, item in ipairs(refused) do
         local known = false
         for _, reason in ipairs(UNSUPPORTED) do
-            known = known or item.problem:find(reason, 1, true) ~= nil
+            known = known or item.problem:has(reason)
         end
         if not known then
             differing[#differing + 1] = item.entry.name .. " (" .. item.entry.code .. "): " .. item.problem
@@ -182,7 +191,7 @@ local function operandsAnswerAlike(className, surroundings, spread, stride)
                         if (named or ALL or (o + g // spread + s) % stride == 0)
                             and not entry.leaves
                             and (ALL or not (entry.owner and CONDITIONAL[group.place]))
-                            and not (entry.name:lower():find("safecall") and OPTIONAL_LAST[group.place])
+                            and not (entry.name:lower():has("safecall") and OPTIONAL_LAST[group.place])
                             and (not entry.varargs or surrounding.varargs)
                         then
                             entry.group = group
@@ -267,7 +276,7 @@ function M.statementsSayTheSameInEveryBlock()
         for index, entry in ipairs(entries) do
             if said[index] and entry.alone then
                 tried = tried + 1
-                if not said[index]:find(entry.alone, 1, true) then
+                if not said[index]:has(entry.alone) then
                     differing[
                         #differing + 1
                     ] = (
@@ -294,7 +303,7 @@ function M.ownersCloseBeforeTheNextStatement()
         for _, entry in ipairs(group.entries) do
             local wanted = false
             if group.name == "statement plain" then
-                wanted = entry.name:find("^owner") ~= nil
+                wanted = entry.name:startswith("owner")
             elseif group.className == "int" and entry.owner and not entry.leaves and not CONDITIONAL[group.place] then
                 taken = taken + 1
                 wanted = ALL or (taken + g) % 8 == 0

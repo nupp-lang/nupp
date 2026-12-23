@@ -62,7 +62,7 @@ local function nominalTests(): nil
     end
 
     local replaced, problem = replace(firstClass)
-    assert(not replaced and string.find(tostring(problem), "cannot change a protected metatable", 1, true) ~= nil)
+    assert(not replaced and tostring(problem):has("cannot change a protected metatable"))
     assert(not replace(secondClass))
     assert(firstClass ~= secondClass)
     firstClass.__metatable = "protected record"

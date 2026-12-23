@@ -159,7 +159,7 @@ function M.everyScalarFunctionAgreesWithInterpretation()
         local want = REFUSED[name]
         if want then
             test(evaluatorRefused[name] ~= nil, name .. " is no longer refused; move it into the corpus")
-            test(evaluatorRefused[name]:find(want, 1, true), name .. ": " .. tostring(evaluatorRefused[name]))
+            test(evaluatorRefused[name]:has(want), name .. ": " .. tostring(evaluatorRefused[name]))
         else
             test(evaluatorRefused[name] == nil, name .. ": " .. tostring(evaluatorRefused[name]))
             local inputs = assert(samples[name], "no samples for " .. name)
@@ -458,10 +458,7 @@ function M.numericCorpusFoldsAndEmitsWithTheContractsRules()
     for _, name in ipairs(numbers.order) do
         local mixed = MIXED[name]
         if mixed then
-            test(
-                refused[name] ~= nil and refused[name]:find(mixed.refused, 1, true),
-                name .. ": " .. tostring(refused[name])
-            )
+            test(refused[name] ~= nil and refused[name]:has(mixed.refused), name .. ": " .. tostring(refused[name]))
             local position = mixed.position
             for _, k in ipairs(mixed.known) do
                 local result = evaluate.specialize(numbers.core, name, {[position] = k}, numbers.options)
@@ -514,7 +511,7 @@ function M.knownOperandsFoldToConstantsWithExactBits()
             end
         end
     end
-    test(table.concat(words, ","):find("0x8000000000000000", 1, true), "-0.0 keeps its sign bit")
+    test(table.concat(words, ","):has("0x8000000000000000"), "-0.0 keeps its sign bit")
     local nan = evaluate.specialize(numbers.core, "differsFromNaN", nil, numbers.options).graph
     local found = {}
     for _, b in ipairs(nan.blocks) do
@@ -524,7 +521,7 @@ function M.knownOperandsFoldToConstantsWithExactBits()
             end
         end
     end
-    test(table.concat(found, ","):find("0x7ff8000000000000", 1, true), "a computed NaN is the canonical one")
+    test(table.concat(found, ","):has("0x7ff8000000000000"), "a computed NaN is the canonical one")
     -- Every input known: interpreted, and 3^41 wraps.
     local all = evaluate.specialize(numbers.core, "powers", {41}, numbers.options)
     local wrapped = 1

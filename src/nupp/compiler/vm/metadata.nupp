@@ -11,6 +11,11 @@ local namedArguments = require("nupp.compiler.vm.namedarguments")
 -- Declaration keys are spelled independently of the checkout's location.
 local portable = require("nupp.compiler.reflection").portableKey
 
+local regex = require("regex")
+local HEADERNAMESPACEPATTERN = regex.compile([[^[^:]*:[0-9]+: ]])
+local MODULEPATTERN = regex.compile([[(?s)^require\("([^"]+)"\)\.(.+)$]])
+local MEMBERPATTERN = regex.compile([[[^.]+]])
+
 local function node(kind, fields)
     local result: table = fields or {}
     result.kind = kind
@@ -322,7 +327,7 @@ export function headerNamespace(exports: any, constants: any): (any, any)
                 ] = {
                     unsupported = (
                         "C function %s cannot be called on the VM: %s"
-                    ):format(name, (tostring(signature):gsub("^[^:]*:%d+: ", "")))
+                    ):format(name, (HEADERNAMESPACEPATTERN:replace(tostring(signature), "")))
                 }
             end
         elseif constants and constants[name] ~= nil then
@@ -606,11 +611,13 @@ end
 local function path(text)
     local result
     -- A declaration another module owns is spelled `require("module").Name`.
-    local module, rest = text:match('^require%("([^"]+)"%)%.(.+)$')
+    local modulematch = MODULEPATTERN:find(text)
+    local module, rest = modulematch?.:get(1), modulematch?.:get(2)
     if module then
         result, text = required(module), rest
     end
-    for member in text:gmatch("[^.]+") do
+    for membermatch in MEMBERPATTERN:each(text) do
+        local member = membermatch.text
         result = result and field(result, member) or name(member)
     end
 

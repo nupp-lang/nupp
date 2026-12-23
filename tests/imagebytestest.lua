@@ -12,7 +12,7 @@ end
 local function refuses(action, message)
     local ok, problem = pcall(action)
     assert(not ok, "accepted an invalid byte encoding")
-    assert(tostring(problem):find(message, 1, true), tostring(problem))
+    assert(tostring(problem):has(message), tostring(problem))
 end
 
 function M.wordsAndShiftedVarintsKeepExactBoundaries()

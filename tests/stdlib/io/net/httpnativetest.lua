@@ -10,6 +10,9 @@ local tasks = require("coroutine")
 local M = {}
 
 local HERE = require("helpers.paths").tests
+
+local regex = require("regex")
+local UNIQUEPATTERN = regex.compile([[([A-Fa-f0-9]+)$]])
 local root, http, buffers, process, files, port, server, unavailable
 
 local function startProcess(command, options)
@@ -25,9 +28,9 @@ local function temporaryRoot()
     -- Two workers sharding this suite can start in the same clock second and
     -- draw the same seeded random suffix, so a per-process address keeps one
     -- worker's teardown out of the other's root.
-    local unique = tostring({}):match("(%x+)$") or "0"
+    local unique = UNIQUEPATTERN:find(tostring({}))?.:get(1) or "0"
     return (
-        base:gsub("/$", "")
+        base:cutsuffix("/")
     ) .. "/nupp-http-test-" .. tostring(os.time()) .. "-" .. unique .. "-" .. tostring(math.random(1, 1e9))
 end
 
@@ -542,7 +545,7 @@ function M.aFileBodyThatIsNotARegularFileIsRefused()
     local path = windows and HERE or "/dev/null"
     local response, reason = client:send({url = endpoint("/echo"), method = "POST", body = http.file(path),})
     test.eq(response, nil)
-    assert(reason and tostring(reason):find("is not a regular file", 1, true), tostring(reason))
+    assert(reason and tostring(reason):has("is not a regular file"), tostring(reason))
     client:close()
 end
 

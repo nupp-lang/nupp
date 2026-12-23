@@ -60,7 +60,7 @@ local function packProtocols(protocols: {string}?, level: integer): string
         if #protocol < 1 or #protocol > 255 then
             error("nupp: tls protocol " .. index .. " must be 1 through 255 bytes", level + 1)
         end
-        if protocol:find("\0", 1, true) ~= nil then
+        if protocol:has("\0") then
             error("nupp: tls protocol " .. index .. " must not hold a NUL", level + 1)
         end
         packed[index] = protocol

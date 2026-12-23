@@ -18,6 +18,9 @@ local hash = require("nupp.compiler.hash")
 local stable = require("nupp.compiler.stable")
 
 local HERE = require("helpers.paths").tests
+
+local regex = require("regex")
+local REFUSESTHENONDETERMINISTICLIBRARIESPATTERN = regex.compile([[^[A-Za-z0-9.]+]])
 local env = envMod.new(HERE .. "/..")
 
 -- Checks. Comptime runs during checking, so a diagnostic it produced is in the list
@@ -160,7 +163,7 @@ function M.rejectsANonHandleMapWriteSide()
       return types.map(types.string, types.number, 42)
    ]])
     testAssert.eq(failure.code, "NUPP2415", "a stray write key fails at the call")
-    assert(failure.message:find("types.map", 1, true), failure.message)
+    assert(failure.message:has("types.map"), failure.message)
 end
 
 function M.finalizesAndValidatesStructuralTypeHandles()
@@ -243,7 +246,7 @@ end, resource)
 print(resource.value)
 ]]
     )
-    assert(table.concat(codes, " "):find("NUPP2601", 1, true), table.concat(codes, " "))
+    assert(table.concat(codes, " "):has("NUPP2601"), table.concat(codes, " "))
 end
 
 function M.aTakingChildCannotKeepAnOwnerBorrowedFromAnotherScope()
@@ -265,7 +268,7 @@ do
 end
 ]]
     )
-    assert(table.concat(codes, " "):find("NUPP2621", 1, true), table.concat(codes, " "))
+    assert(table.concat(codes, " "):has("NUPP2621"), table.concat(codes, " "))
 end
 
 function M.preservesStructuralFieldAndIndexerCapabilities()
@@ -570,7 +573,7 @@ function M.compilerTypeIntrinsicsRequireTheTypesNamespace()
         local codes = errorsOf(("return comptime do return %s(%s) end"):format(name, argument))
         -- "reflect" also names a module of this repository, reported at the same
         -- position; diagnostics at one position have no order to rely on.
-        assert(table.concat(codes, ","):find("NUPP2410", 1, true), name .. " is not a bare comptime global")
+        assert(table.concat(codes, ","):has("NUPP2410"), name .. " is not a bare comptime global")
     end
 end
 
@@ -584,7 +587,7 @@ return comptime do return types.sizeof(Value) end
 ]]
     )
     testAssert.eq(codes[1], "NUPP2419", "missing target")
-    assert(diags[1].help and diags[1].help:find("layoutTarget", 1, true), "the diagnostic names the manifest selection")
+    assert(diags[1].help and diags[1].help:has("layoutTarget"), "the diagnostic names the manifest selection")
 
     local _, invalid = compile(
         [[
@@ -596,7 +599,7 @@ return comptime do return types.sizeof(Value) end
         layoutEnv("x86_64-unknown-linux-gnu")
     )
     testAssert.eq(invalid[1].code, "NUPP2419", "records have no C layout")
-    assert(invalid[1].msg:find("no runtime layout", 1, true), invalid[1].msg)
+    assert(invalid[1].msg:has("no runtime layout"), invalid[1].msg)
 end
 
 function M.offsetofRequiresAKnownExistingField()
@@ -610,7 +613,7 @@ return comptime do return types.offsetof(Value, "missing") end
         layoutEnv("x86_64-unknown-linux-gnu")
     )
     testAssert.eq(unknown[1].code, "NUPP2419", "unknown field")
-    assert(unknown[1].msg:find('no field "missing"', 1, true), unknown[1].msg)
+    assert(unknown[1].msg:has("no field \"missing\""), unknown[1].msg)
 
     local _, dynamic = compile(
         [[
@@ -628,7 +631,7 @@ return comptime do return types.offsetof(Value, name) end
         dynamicCodes[#dynamicCodes + 1] = diag.code
     end
     -- The layout query refuses the unknown field at the same position.
-    assert(table.concat(dynamicCodes, ","):find("NUPP2410", 1, true), "runtime locals remain unavailable")
+    assert(table.concat(dynamicCodes, ","):has("NUPP2410"), "runtime locals remain unavailable")
 end
 
 function M.evaluatesAnArithmeticBlock()
@@ -851,7 +854,11 @@ function M.refusesTheNondeterministicLibraries()
                 found = diag.msg
             end
         end
-        testAssert.eq(found, expr:match("^[%w.]+") .. " is unavailable at comptime", expr .. " names the absent member")
+        testAssert.eq(
+            found,
+            REFUSESTHENONDETERMINISTICLIBRARIESPATTERN:find(expr)?.text .. " is unavailable at comptime",
+            expr .. " names the absent member"
+        )
     end
     for _, expr in ipairs({"os.clock()", "os.time()"}) do
         local codes = errorsOf(("return comptime do return %s end"):format(expr))
@@ -969,13 +976,13 @@ function M.boundsAnEndlessLoop()
         end
     end
     assert(
-        found and (found:find("steps", 1, true) or found:find("timeout", 1, true)),
+        found and (found:has("steps") or found:has("timeout")),
         "the diagnostic names the bound: " .. tostring(found)
     )
 end
 
 function M.recoversWhenTheWorkerCrashes()
-    if (require("nupp.compiler.targetlayout").hostKey() or ""):find("windows", 1, true) then
+    if (require("nupp.compiler.targetlayout").hostKey() or ""):has("windows") then
         return
     end
     local root = os.tmpname()
@@ -988,7 +995,7 @@ function M.recoversWhenTheWorkerCrashes()
     local worker = require("nupp.compiler.comptime.worker")
     local _, failure = worker.evaluate("comptime do return 1 end", root .. "/bin/nupp")
     os.execute(("rm -rf %q"):format(root))
-    assert(failure and failure.message:find("crashed", 1, true), "the parent converts a worker crash into one failure")
+    assert(failure and failure.message:has("crashed"), "the parent converts a worker crash into one failure")
 end
 
 --- The worker protocol carries bytes, because a string is bytes.
@@ -1044,7 +1051,7 @@ function M.workerCancellationStopsIsolatedEvaluation()
             return true
         end,
     })
-    assert(failure and failure.message:find("canceled", 1, true), "canceled worker reports a cancellation failure")
+    assert(failure and failure.message:has("canceled"), "canceled worker reports a cancellation failure")
     assert(pumped > 0, "the host is serviced while the worker is in flight")
 end
 
@@ -1052,7 +1059,7 @@ function M.boundsAComptimeStringSizeBomb()
     local codes, diags = errorsOf([[return comptime do return string.rep("x", 600000) end]])
     assert(codes[1] == "NUPP2412" or codes[1] == "NUPP2416", "the string allocation is bounded")
     local message = diags[1] and diags[1].msg or ""
-    assert(message:find("limit", 1, true) ~= nil, "the diagnostic names the size limit: " .. message)
+    assert(message:has("limit"), "the diagnostic names the size limit: " .. message)
 end
 
 function M.boundsAComptimeResultGraph()
@@ -1175,7 +1182,7 @@ function M.callableAssertionFailuresKeepTheLuaErrorContract()
             "return comptime do local verify = assert; verify(" .. value .. ", \"assertion marker\"); return 1 end"
         )
         testAssert.eq(codes[1], "NUPP2412", "a falsy assertion raises through the call boundary")
-        assert(diags[1].msg:find("assertion marker", 1, true), diags[1].msg)
+        assert(diags[1].msg:has("assertion marker"), diags[1].msg)
     end
     local codes = errorsOf("return comptime do assert(); return 1 end")
     testAssert.eq(codes[1], "NUPP2412", "omitting the condition keeps the Lua argument error")
@@ -1189,7 +1196,7 @@ return comptime do
 end
 ]])
     testAssert.eq(codes[1], "NUPP2411", "a shadowed table is not the registered callable")
-    assert(diags[1].msg:find("a table is not callable", 1, true), diags[1].msg)
+    assert(diags[1].msg:has("a table is not callable"), diags[1].msg)
     testAssert.eq(
         run(
             "comptimetest.callableAssertionCapabilitiesDoNotAdmitOtherTables",
@@ -1206,7 +1213,7 @@ end
     for _, member in ipairs({"suite.fixture", "raises"}) do
         local unavailable, failures = errorsOf("return comptime do return assert." .. member .. " end")
         testAssert.eq(unavailable[1], "NUPP2411", "effectful and callback helpers stay outside the allowlist")
-        assert(failures[1].msg:find("assert.", 1, true), failures[1].msg)
+        assert(failures[1].msg:has("assert."), failures[1].msg)
     end
 end
 
@@ -1250,7 +1257,7 @@ return comptime do return descend(200) end
     )
     testAssert.eq(codes[1], "NUPP2412", "helper recursion has a frame limit")
     local message = diags[1] and diags[1].msg or ""
-    assert(message:find("128 frames", 1, true) ~= nil, "the diagnostic names the recursion bound: " .. message)
+    assert(message:has("128 frames"), "the diagnostic names the recursion bound: " .. message)
 end
 
 function M.materializesACyclicOpaqueGraphAtAnExplicitBoundary()
@@ -1267,7 +1274,7 @@ return graph.value, graph.nodes
     local value, nodes = run("comptimetest.materializesACyclicOpaqueGraphAtAnExplicitBoundary", src)
     testAssert.eq(value, 18, "the provider lowers its canonical payload")
     testAssert.eq(nodes, 2, "the cyclic graph crosses the worker as flat data")
-    testAssert.eq(image(src):find("__materializationTest", 1, true), nil, "no opaque construction reaches runtime")
+    testAssert.eq(image(src):index("__materializationTest"), nil, "no opaque construction reaches runtime")
 end
 
 function M.materializesAFactoryWithOrdinaryRuntimeInputs()
@@ -1299,7 +1306,7 @@ return ANSWER
     testAssert.eq(run("comptimetest.callsTypedComptimeHelpersAndErasesThem", src), 42, "comptime helpers compose")
     local _, diags = compile(src)
     testAssert.eq(#diags, 0, "typed helpers check")
-    testAssert.eq(image(src):find("double", 1, true), nil, "a comptime helper has no runtime declaration")
+    testAssert.eq(image(src):index("double"), nil, "a comptime helper has no runtime declaration")
 end
 
 function M.recursesWithinTheSharedEvaluationBudget()
@@ -1340,7 +1347,7 @@ return comptime do return explode(1) end
         end
     end
     assert(
-        message and message:find("called explode", 1, true),
+        message and message:has("called explode"),
         "the failure retains its comptime call frame: " .. tostring(message)
     )
 end
@@ -1417,7 +1424,7 @@ function M.refusesATableValuedKey()
     local codes, diags = errorsOf("return comptime do local a, b = {}, {} return {[a] = 1, [b] = 2} end")
     testAssert.eq(codes[1], "NUPP2413", "a table key is refused")
     assert(
-        (diags[1] and diags[1].msg or ""):find("quotable key", 1, true) ~= nil,
+        (diags[1] and diags[1].msg or ""):has("quotable key"),
         "and named as a key: " .. tostring(diags[1] and diags[1].msg)
     )
 end

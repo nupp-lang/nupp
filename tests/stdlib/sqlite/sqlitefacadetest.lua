@@ -18,12 +18,12 @@ end
 
 function M.optionsAreCheckedBeforeSQLiteIsCalled()
     local sqlite = require("sqlite")
-    assert(raised(sqlite.open, 7):find("path must be a string", 1, true))
-    assert(raised(sqlite.open, ":memory:", {journals = "wal"}):find('no option "journals"', 1, true))
-    assert(raised(sqlite.open, ":memory:", {readonly = "yes"}):find("readonly must be a boolean", 1, true))
-    assert(raised(sqlite.open, ":memory:", {journal = "truncate"}):find("delete, wal or memory", 1, true))
-    assert(raised(sqlite.open, ":memory:", {busytimeout = 1.5}):find("milliseconds", 1, true))
-    assert(raised(sqlite.blob, 1):find("bytes must be a string", 1, true))
+    assert(raised(sqlite.open, 7):has("path must be a string"))
+    assert(raised(sqlite.open, ":memory:", {journals = "wal"}):has("no option \"journals\""))
+    assert(raised(sqlite.open, ":memory:", {readonly = "yes"}):has("readonly must be a boolean"))
+    assert(raised(sqlite.open, ":memory:", {journal = "truncate"}):has("delete, wal or memory"))
+    assert(raised(sqlite.open, ":memory:", {busytimeout = 1.5}):has("milliseconds"))
+    assert(raised(sqlite.blob, 1):has("bytes must be a string"))
     assert(sqlite.blob("\0x").bytes == "\0x")
 end
 
@@ -51,7 +51,7 @@ function M.aStatementCannotOutliveItsConnection()
     end
     assert(#codes > 0, "the checker accepted a statement that outlives its connection: " .. text)
     for _, code in ipairs(codes) do
-        assert(code:match("^NUPP26"), "an ownership diagnostic, not " .. code .. ": " .. text)
+        assert(code:startswith("NUPP26"), "an ownership diagnostic, not " .. code .. ": " .. text)
     end
 end
 

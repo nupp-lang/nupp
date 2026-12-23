@@ -448,7 +448,7 @@ local function inlineCost(callee: any): integer
     for _, block in ipairs(callee.blocks) do
         size += #block.op
         for _, op in ipairs(block.op) do
-            if op:find("Call", 1, true) or op:find("Tail", 1, true) then
+            if op:has("Call") or op:has("Tail") then
                 return 0
             end
         end

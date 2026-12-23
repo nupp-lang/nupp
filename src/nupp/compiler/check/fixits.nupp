@@ -15,6 +15,14 @@ module nupp.compiler.check.fixits
 local cst = require("nupp.compiler.syntax.cst")
 local state = require("nupp.compiler.check.state")
 
+local regex = require("regex")
+local REPLACEWITHWORDPATTERN = regex.compile([=[^[A-Za-z0-9_]]=])
+local REPLACEWITHWORDPATTERN2 = regex.compile([=[[A-Za-z0-9_]]=])
+local REPLACEWITHWORDPATTERN3 = regex.compile([[[A-Za-z0-9_]$]])
+local NAMEPATTERN = regex.compile([=[^[[:space:]]*([A-Za-z_][A-Za-z0-9._]*)[[:space:]]*$]=])
+local MODULEPATTERN = regex.compile([[(?s)^"(.*)"$]])
+local MODULEPATTERN2 = regex.compile([[(?s)^'(.*)'$]])
+
 --- The edits a file's diagnostics can offer. Built once per file and asked, since
 --- none of it reads the walk's scopes, only the parse and the project index.
 export type Edits = {
@@ -119,10 +127,10 @@ export function new(result: state.Parse, env: state.Env?): Edits
         if type(source) == "string" then
             local before = source:sub(tok.offset - 1, tok.offset - 1)
             local after = source:sub(tok.offset + #tok.text, tok.offset + #tok.text)
-            if text:match("^[%w_]") and before:match("[%w_]") then
+            if REPLACEWITHWORDPATTERN:test(text) and REPLACEWITHWORDPATTERN2:test(before) then
                 newText = " " .. newText
             end
-            if text:match("[%w_]$") and after:match("[%w_]") then
+            if REPLACEWITHWORDPATTERN3:test(text) and REPLACEWITHWORDPATTERN2:test(after) then
                 newText = newText .. " "
             end
         end
@@ -138,7 +146,7 @@ export function new(result: state.Parse, env: state.Env?): Edits
             return nil
         end
         local compared = tok.text
-        if not compared:match("^__") then
+        if not compared:startswith("__") then
             compared = compared:sub(1, 1) == "_" and "_" .. compared or "__" .. compared
         end
         local best, distance, tied = nil, nil, false
@@ -190,7 +198,7 @@ export function new(result: state.Parse, env: state.Env?): Edits
     function self.castFix(expr: any, target: any): {any}?
         local first, last = cst.firstToken(expr), cst.lastToken(expr)
         local rendered = target and cst.textOf(target) or ""
-        local name = rendered:match("^%s*([%a_][%w_%.]*)%s*$")
+        local name = NAMEPATTERN:find(rendered)?.:get(1)
         if not first or not last or not name then
             return nil
         end
@@ -257,7 +265,7 @@ export function new(result: state.Parse, env: state.Env?): Edits
                     ] = {
                         stat = stat,
                         name = stat.names[1].text,
-                        module = text:match('^"(.*)"$') or text:match("^'(.*)'$")
+                        module = MODULEPATTERN:find(text)?.:get(1) or MODULEPATTERN2:find(text)?.:get(1)
                     }
                 end
             end

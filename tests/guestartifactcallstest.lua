@@ -7,6 +7,9 @@ local route = require("nupp.compiler.pe.route")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local unit = require("nupp.compiler.vm.nativeunit")
+
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([=[id == ([A-Za-z0-9_]+) then[[:space:]]+return ([0-9]+)ULL]=])
 local ROOT = assert(environment.compilerRoot())
 local M = {}
 local held
@@ -104,7 +107,7 @@ end
 local function refuses(f, scopes, message)
     local ok, problem = pcall(encode, f, scopes)
     test.eq(ok, false)
-    assert(tostring(problem):find(message, 1, true), tostring(problem))
+    assert(tostring(problem):has(message), tostring(problem))
 end
 
 function M.generatedSubjectFilesMatchTheCanonicalTable()
@@ -123,7 +126,8 @@ function M.generatedLibraryNamesKeepEveryCanonicalTextId()
         texts[item.name] = item.id
     end
     local actual, total = {}, 0
-    for name, id in fixture().generator.source():gmatch("id == ([%w_]+) then%s+return (%d+)ULL") do
+    for namematch in NAMEPATTERN:each((fixture().generator.source())) do
+        local name, id = namematch:get(1), namematch:get(2)
         assert(actual[name] == nil)
         actual[name] = tonumber(id)
         total = total + 1
@@ -183,7 +187,7 @@ end
 function M.storageNamedViewCallsStillRequireTheDefaultOwner()
     local f = fixture()
     local entry = f.subjects.views.calls[1]
-    assert(entry.name:match("^STORAGE_"))
+    assert(entry.name:startswith("STORAGE_"))
     local scopes, constants = changed(f, "librarycalls")
     local value = assert(constants[entry.name])
     constants[entry.name] = nil

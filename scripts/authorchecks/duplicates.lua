@@ -3,6 +3,11 @@
 -- (AGENTS.md, "Landing an epic"). A group with an occurrence on an added line
 -- is a `warn`: which repetition to share is the author's judgement.
 
+local regex = require("regex")
+local INPUTSPATTERN = regex.compile([[(?s)^(.*)/[^/]+$]])
+local LINEPATTERN = regex.compile([[[^\n]+]])
+local PUNCTPATTERN = regex.compile([=[[[:punct:]]]=])
+
 local change = dofile("scripts/authorchecks/change.lua")
 local json = dofile("scripts/authorchecks/json.lua")
 local M = {}
@@ -15,12 +20,12 @@ function M.inputs(c, list)
         local path = file.path
         if path
             and file.status ~= "D"
-            and path:match("%.nupp$")
-            and not path:match("%.d%.nupp$")
+            and path:endswith(".nupp")
+            and not path:endswith(".d.nupp")
             and #file.added > 0
         then
             changed[#changed + 1] = path
-            folders[path:match("^(.*)/[^/]+$")] = true
+            folders[INPUTSPATTERN:find(path)?.:get(1)] = true
         end
     end
     local set = {}
@@ -29,7 +34,7 @@ function M.inputs(c, list)
     end
     for folder in pairs(folders) do
         for _, path in ipairs(list(folder)) do
-            if path:match("%.nupp$") and not path:match("%.d%.nupp$") then
+            if path:endswith(".nupp") and not path:endswith(".d.nupp") then
                 set[path] = true
             end
         end
@@ -81,8 +86,9 @@ function M.check(c, ctx)
     local inputs = M.inputs(c, function(folder)
         local out = change.command("git ls-files -- " .. change.quote(folder .. "/*.nupp"))
         local paths = {}
-        for path in out:gmatch("[^\n]+") do
-            if path:match("^" .. folder:gsub("%p", "%%%0") .. "/[^/]+$") then
+        for pathmatch in LINEPATTERN:each(out) do
+            local path = pathmatch.text
+            if path:match("^" .. PUNCTPATTERN:replace(folder, "%${0}") .. "/[^/]+$") then
                 paths[#paths + 1] = path
             end
         end
@@ -117,7 +123,7 @@ function M.check(c, ctx)
     if not ok or type(report) ~= "table" then
         return {notRun = "nupp duplicates wrote no report: " .. tostring(report)}
     end
-    local root = change.command("pwd -P"):gsub("%s+$", "")
+    local root = change.command("pwd -P"):trimend()
     local found = {warnings = M.added(c, report, root), notes = {}}
     if report.complete == false then
         found.notes[#found.notes + 1] = "the audit ran out of its work budget; groups past it are not listed"

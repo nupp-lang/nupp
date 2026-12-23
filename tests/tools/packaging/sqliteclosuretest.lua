@@ -11,7 +11,7 @@ local FIXTURES = require("helpers.paths").absoluteTests .. "/tools/packaging/fix
 local M = {}
 
 local function quote(text)
-    return "'" .. tostring(text):gsub("'", "'\\''") .. "'"
+    return "'" .. tostring(text):replace("'", "'\\''") .. "'"
 end
 
 local function shell(command)
@@ -31,18 +31,21 @@ function M.sqliteIsCarriedOnlyWhereItIsReached()
         name = "sqlite",
         hello = FIXTURES .. "/hello",
         uses = FIXTURES .. "/uses",
-        reaches = {"sqlite", "sqlite.internal.contracts", "nupp.runtime.provider.nativesqlite", "nupp.runtime.core.sqlitecodec"},
+        reaches = {
+            "sqlite",
+            "sqlite.internal.contracts",
+            "nupp.runtime.provider.nativesqlite",
+            "nupp.runtime.core.sqlitecodec"
+        },
         chain = {"src/main.nupp", "src/app/store.nupp"},
         record = os.getenv("NUPP_BUILTIN_CLOSURE_RECORD"),
     })
     assert(#result.problems == 0, "the closure harness found:\n  " .. table.concat(result.problems, "\n  "))
     assert(result.sizes.uses > result.sizes.hello, "uses carries more than hello")
     io.stderr:write(
-        ("sqlite closure: hello %d bytes, uses %d bytes, sqlite %d bytes\n"):format(
-            result.sizes.hello,
-            result.sizes.uses,
-            result.sizes.difference
-        )
+        (
+            "sqlite closure: hello %d bytes, uses %d bytes, sqlite %d bytes\n"
+        ):format(result.sizes.hello, result.sizes.uses, result.sizes.difference)
     )
 end
 
@@ -58,8 +61,11 @@ function M.aBrowserTargetThatReachesItFailsNamingTheHost()
     shell("rm -rf " .. quote(directory))
     assert(not built, "a browser build reached sqlite")
     local diagnostic = (report.diagnostics or {})[1]
-    assert(diagnostic ~= nil and diagnostic.code == "NUPP0006", "the browser build reported " .. tostring(diagnostic and diagnostic.code))
-    assert(diagnostic.message:find("reaches sqlite, which host browser cannot provide", 1, true), diagnostic.message)
+    assert(
+        diagnostic ~= nil and diagnostic.code == "NUPP0006",
+        "the browser build reported " .. tostring(diagnostic and diagnostic.code)
+    )
+    assert(diagnostic.message:has("reaches sqlite, which host browser cannot provide"), diagnostic.message)
 end
 
 return M

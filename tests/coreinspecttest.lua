@@ -6,6 +6,16 @@ local corebytecode = require("nupp.compiler.vm.corebytecode")
 local listing = require("nupp.tools.bytecodelisting")
 local fs = require("nupp.compiler.fs")
 
+local regex = require("regex")
+local PARTPATTERN = regex.compile([[[^/]+]])
+local LISTSTHECHUNKANDEACHFUNCTIONWITHMONOTONICPROGRAMCOUNTERSPATTERN = regex.compile([=[^[0-9]+ ([^[:space:]]+)]=])
+local LINEPATTERN = regex.compile([[([^\n]*)\n]])
+local THELISTINGRENDERSUNCHANGEDPATTERN = regex.compile([=[^[0-9][0-9][0-9][0-9] [A-Z]]=])
+local MULPATTERN = regex.compile([[[ ]\| [0-9][0-9][0-9][0-9] Mul ]])
+local THEIMAGEMAPSITSROWSFROMTHERECORDSPATTERN = regex.compile([=[^  [A-Z]]=])
+local CONSTNUMPATTERN = regex.compile([[\n  const [0-9]+ num 2\.5\n]])
+local CONSTNUMPATTERN2 = regex.compile([[\n  const [0-9]+ num 0\.1\n]])
+
 local M = {}
 
 local SOURCE = table.concat(
@@ -49,7 +59,8 @@ local function project(files, within)
     os.remove(top)
     assert(fs.mkdir(top))
     local dir = top
-    for part in (within or ""):gmatch("[^/]+") do
+    for partmatch in PARTPATTERN:each(within or "") do
+        local part = partmatch.text
         dir = dir .. "/" .. part
         assert(fs.mkdir(dir))
     end
@@ -95,7 +106,11 @@ function M.listsTheChunkAndEachFunctionWithMonotonicProgramCounters()
         for index, ins in ipairs(fn.instructions) do
             test.eq(ins.pc, index - 1, "a program counter is the instruction's index")
             test.eq(ins.text:sub(1, 5), ("%04d "):format(ins.pc))
-            test.eq(ins.text:match("^%d+ (%S+)"), ins.op, "the text opens with the opcode")
+            test.eq(
+                LISTSTHECHUNKANDEACHFUNCTIONWITHMONOTONICPROGRAMCOUNTERSPATTERN:find(ins.text)?.:get(1),
+                ins.op,
+                "the text opens with the opcode"
+            )
             assert(ids[ins.op], "an opcode is one of the core's: " .. ins.op)
             assert(ins.line == nil or ins.line >= 1, "a line is a line of the file")
         end
@@ -121,39 +136,44 @@ function M.theListingRendersUnchanged()
     assert(result, problem and problem.message)
     local aligned, mappings = listing.aligned(result.functions, SOURCE)
     local rows = {}
-    for row in aligned:gmatch("([^\n]*)\n") do
+    for rowmatch in LINEPATTERN:each(aligned) do
+        local row = rowmatch:get(1)
         if row:sub(1, 2) ~= "  " then
             rows[#rows + 1] = row
         end
     end
     test.eq(#rows, 10, "one folded row per source line")
-    assert(rows[4]:match("^%d%d%d%d %u"), "the loop body's row holds an instruction: " .. rows[4])
+    assert(THELISTINGRENDERSUNCHANGEDPATTERN:test(rows[4]), "the loop body's row holds an instruction: " .. rows[4])
     test.eq(rows[6], "")
     assert(#mappings > 0)
     local rendered = listing.render(result.functions, SOURCE, {width = 120})
-    assert(rendered:find("total = total + value * by", 1, true), "the source is echoed")
-    assert(rendered:find(" | %d%d%d%d Mul "), "beside what it compiled to:\n" .. rendered)
+    assert(rendered:has("total = total + value * by"), "the source is echoed")
+    assert(MULPATTERN:test(rendered), "beside what it compiled to:\n" .. rendered)
 end
 
 function M.theImageMapsItsRowsFromTheRecords()
     local result, problem = inspected({["sample.nupp"] = SOURCE}, "sample.nupp")
     assert(result, problem and problem.message)
-    assert(result.image:find("function scale ", 1, true), "the image holds the function")
-    assert(result.image:find("\n  lines ", 1, true), "with its line table")
+    assert(result.image:has("function scale "), "the image holds the function")
+    assert(result.image:has("\n  lines "), "with its line table")
     local rows = {}
-    for row in result.image:gmatch("([^\n]*)\n") do
+    for rowmatch2 in LINEPATTERN:each(result.image) do
+        local row = rowmatch2:get(1)
         rows[#rows + 1] = row
     end
     local body = false
     for _, entry in ipairs(result.mapping) do
         local row = rows[entry.generatedLine]
         if entry.role == "exact" then
-            assert(row and row:match("^  %u"), "an exact entry is an instruction row: " .. tostring(row))
+            assert(
+                row and THEIMAGEMAPSITSROWSFROMTHERECORDSPATTERN:test(row),
+                "an exact entry is an instruction row: " .. tostring(row)
+            )
         else
             test.eq(entry.role, "derived")
-            assert(row and row:match("^function "), "a derived entry is a header: " .. tostring(row))
+            assert(row and row:startswith("function "), "a derived entry is a header: " .. tostring(row))
         end
-        body = body or entry.sourceLine == 4 and entry.role == "exact" and row:match("^  Mul ") ~= nil
+        body = body or entry.sourceLine == 4 and entry.role == "exact" and row:startswith("  Mul ")
     end
     assert(body, "the multiplication's row is mapped to the loop body")
 end
@@ -162,12 +182,12 @@ function M.aBrokenFileIsRefusedWithItsReason()
     local result, problem = inspected({["broken.nupp"] = "local value: integer = \n"}, "broken.nupp")
     test.eq(result, nil)
     test.eq(problem.stage, "check")
-    assert(problem.message:find("broken.nupp:", 1, true), "the refusal names the file: " .. problem.message)
+    assert(problem.message:has("broken.nupp:"), "the refusal names the file: " .. problem.message)
 
     local typed, mistyped = inspected({["typed.nupp"] = "local value: integer = 'text'\nreturn value\n"}, "typed.nupp")
     test.eq(typed, nil)
     test.eq(mistyped.stage, "check")
-    assert(mistyped.message:find("typed.nupp:1:", 1, true), "a type error names its line: " .. mistyped.message)
+    assert(mistyped.message:has("typed.nupp:1:"), "a type error names its line: " .. mistyped.message)
 end
 
 function M.aMissingFileIsRefusedAsUnread()
@@ -179,11 +199,11 @@ end
 function M.unsavedBufferTextIsWhatGetsListed()
     local result, problem = inspected({["unsaved.nupp"] = "return 'onDisk'\n"}, "unsaved.nupp", "return 'inBuffer'\n")
     assert(result, problem and problem.message)
-    assert(result.image:find("inBuffer", 1, true), "the buffer's text is what was lowered")
-    assert(not result.image:find("onDisk", 1, true), "the file on disk is not")
+    assert(result.image:has("inBuffer"), "the buffer's text is what was lowered")
+    assert(not result.image:has("onDisk"), "the file on disk is not")
     local hinted = false
     for _, ins in ipairs(result.functions[1].instructions) do
-        hinted = hinted or ins.text:find('; "inBuffer"', 1, true) ~= nil
+        hinted = hinted or ins.text:has("; \"inBuffer\"")
     end
     assert(hinted, "the instruction loading the constant names it")
 end
@@ -200,7 +220,7 @@ function M.aRequiredModuleIsCheckedAgainstButNotListed()
     )
     assert(result, problem and problem.message)
     test.eq(#result.functions, 1, "only the file's own chunk is listed")
-    assert(not result.image:find("function double", 1, true), "the required module is not lowered")
+    assert(not result.image:has("function double"), "the required module is not lowered")
 end
 
 function M.numberAndBooleanConstantsAreWrittenAsTheirValues()
@@ -210,13 +230,13 @@ function M.numberAndBooleanConstantsAreWrittenAsTheirValues()
         .. "return pick\n"
     local result, problem = inspected({["constants.nupp"] = source}, "constants.nupp")
     assert(result, problem and problem.message)
-    assert(result.image:find("\n  const %d+ num 2%.5\n"), "a number constant is written as a number:\n" .. result.image)
-    assert(result.image:find("\n  const %d+ num 0%.1\n"), "to the digits that name it:\n" .. result.image)
-    assert(not result.image:find("\\000", 1, true), "and never as its bytes:\n" .. result.image)
-    assert(not result.image:find('""', 1, true), "a constant with no bytes writes none:\n" .. result.image)
+    assert(CONSTNUMPATTERN:test(result.image), "a number constant is written as a number:\n" .. result.image)
+    assert(CONSTNUMPATTERN2:test(result.image), "to the digits that name it:\n" .. result.image)
+    assert(not result.image:has("\\0000"), "and never as its bytes:\n" .. result.image)
+    assert(not result.image:has("\"\""), "a constant with no bytes writes none:\n" .. result.image)
     local hinted = false
     for _, ins in ipairs(named(result.functions, "pick").instructions) do
-        hinted = hinted or ins.text:find("; 2.5", 1, true) ~= nil
+        hinted = hinted or ins.text:has("; 2.5")
     end
     assert(hinted, "the instruction loading the number names it")
 end
@@ -230,15 +250,15 @@ function M.aFileTheProjectCheckRefusesIsNotListed()
     )
     test.eq(result, nil)
     test.eq(problem.stage, "check")
-    assert(problem.message:find("loose.nupp:1:24: ", 1, true), "the refusal has line and column: " .. problem.message)
-    assert(problem.message:find("undeclaredName", 1, true), problem.message)
+    assert(problem.message:has("loose.nupp:1:24: "), "the refusal has line and column: " .. problem.message)
+    assert(problem.message:has("undeclaredName"), problem.message)
 end
 
 function M.aProjectBelowASrcDirectoryKeepsItsOwnModuleNames()
     local result, problem = inspected({["main.nupp"] = "return 1\n"}, "main.nupp", nil, "src/proj")
     assert(result, problem and problem.message)
     test.eq(result.functions[1].name, "main")
-    assert(result.image:find("\n  source main\n", 1, true), result.image)
+    assert(result.image:has("\n  source main\n"), result.image)
 end
 
 -- The root and the file may be spelled differently and still be one project:
@@ -251,7 +271,7 @@ function M.aRootSpelledAnotherWayStillNamesTheFileFromTheProject()
     removeTree(top)
     assert(ok, tostring(result))
     assert(result, problem and problem.message)
-    assert(result.image:find("\n  source main\n", 1, true), result.image)
+    assert(result.image:has("\n  source main\n"), result.image)
 end
 
 -- A file outside the project has no name from its root, and is not named by
@@ -264,7 +284,7 @@ function M.aFileOutsideTheProjectIsNotNamedByWhereItIsKept()
     removeTree(top)
     assert(ok, tostring(result))
     assert(result, problem and problem.message)
-    assert(not result.image:find("proj", 1, true), result.image)
+    assert(not result.image:has("proj"), result.image)
 end
 
 function M.aListingLeavesTheChunkCompilersCheckingAsItWas()

@@ -22,7 +22,13 @@ local testAssert = require("assert")
 local json = require("testjson")
 
 local HERE = require("helpers.paths").absoluteTests
-if HERE:sub(1, 1) ~= "/" and not HERE:match("^%a:[/\\]") then
+
+local regex = require("regex")
+local BENCHPROCESSPATTERN = regex.compile([=[^[A-Za-z]:[/\\]]=])
+local LINEPATTERN = regex.compile([[[^\n\r]+]])
+local ROOTPATTERN = regex.compile([[(?s)^(.*)/[^/]+$]])
+local VALUEPATTERN = regex.compile([[[^\x00]+]])
+if HERE:sub(1, 1) ~= "/" and not BENCHPROCESSPATTERN:test(HERE) then
     local pipe = assert(io.popen("pwd"))
     HERE = assert(pipe:read("*l")) .. "/" .. HERE
     pipe:close()
@@ -47,7 +53,8 @@ end
 
 local function jsonLines(path)
     local values = {}
-    for line in read(path):gmatch("[^\r\n]+") do
+    for linematch in LINEPATTERN:each((read(path))) do
+        local line = linematch.text
         values[#values + 1] = json.decode(line)
     end
 
@@ -106,7 +113,7 @@ local function benchmarkProgram(name)
     local fingerprint = require("nupp.compiler.project.fingerprint")
     local digest = require("nupp.compiler.hostservices").hash.digest
     if not programIdentity then
-        local root = assert(HERE:match("^(.*)/[^/]+$"))
+        local root = assert(ROOTPATTERN:find(HERE)?.:get(1))
         local env = require("nupp.compiler.project.env")
         local sources = env.listSourceFiles(env.new(root))
         assert(#sources > 100, "benchmark fixture key must cover the real project sources")
@@ -143,9 +150,10 @@ local function benchmarkProgram(name)
         local environment = pipe:read("*a")
         pipe:close()
         local values = {}
-        for value in environment:gmatch("[^%z]+") do
+        for valuematch in VALUEPATTERN:each(environment) do
+            local value = valuematch.text
             -- Content-validated compiler stores do not change the artifact.
-            if not value:match("^NUPP_CACHE_DIR=") then
+            if not value:startswith("NUPP_CACHE_DIR=") then
                 values[#values + 1] = value
             end
         end

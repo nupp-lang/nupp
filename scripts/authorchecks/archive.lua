@@ -1,4 +1,11 @@
 -- Normalize relocated links only where the Markdown parser identifies a link.
+local regex = require("regex")
+local SPACEPATTERN = regex.compile([=[[[:space:]]$]=])
+local ADDRESSATPATTERN = regex.compile([=[\]\([[:space:]]*$]=])
+local FIRSTPATTERN = regex.compile(
+    [[<link sourcepos="([0-9]+):([0-9]+)-([0-9]+):([0-9]+)" destination="([^"]*)" title="([^"]*)"]]
+)
+
 local change = dofile("scripts/authorchecks/change.lua")
 local M = {}
 
@@ -8,13 +15,13 @@ local function addressAt(link, target, title)
     if link:sub(1, 1) ~= "[" or link:sub(-1) ~= ")" then
         return nil
     end
-    local body = link:sub(1, -2):gsub("%s+$", "")
+    local body = link:sub(1, -2):trimend()
     local titled = false
     for _, quoted in ipairs({'"' .. title .. '"', "'" .. title .. "'", "(" .. title .. ")"}) do
         if body:sub(-#quoted) == quoted then
             local prefix = body:sub(1, -#quoted - 1)
-            if prefix:match("%s$") then
-                body, titled = prefix:gsub("%s+$", ""), true
+            if SPACEPATTERN:test(prefix) then
+                body, titled = prefix:trimend(), true
                 break
             end
         end
@@ -26,16 +33,17 @@ local function addressAt(link, target, title)
     local bracketed = body:sub(-#angle) == angle
     local raw = bracketed and angle or target
     local prefix = #body - #raw
-    if body:sub(prefix + 1) == raw and body:sub(1, prefix):match("%]%(%s*$") then
+    if body:sub(prefix + 1) == raw and ADDRESSATPATTERN:test(body:sub(1, prefix)) then
         return prefix + (bracketed and 2 or 1)
     end
 end
 
 local function addresses(lines, xml, destination)
     local edits = {}
-    for first, start, last, finish, escaped, title in xml:gmatch(
-        '<link sourcepos="(%d+):(%d+)%-(%d+):(%d+)" destination="([^"]*)" title="([^"]*)"'
-    ) do
+    for firstmatch in FIRSTPATTERN:each(xml) do
+        local first, start, last, finish, escaped, title = firstmatch:get(
+            1
+        ), firstmatch:get(2), firstmatch:get(3), firstmatch:get(4), firstmatch:get(5), firstmatch:get(6)
         local line, from, to = tonumber(first), tonumber(start), tonumber(finish)
         if first == last and lines[line] and from >= 1 and from <= to and to <= #lines[line] then
             local link = lines[line]:sub(from, to)
@@ -58,11 +66,11 @@ local function addresses(lines, xml, destination)
             if edit.first < at then
                 error("overlapping Markdown link positions")
             end
-            parts[#parts + 1] = (source:sub(at, edit.first - 1):gsub("%z", "\0\0"))
+            parts[#parts + 1] = (source:sub(at, edit.first - 1):replace("\0", "\0\0"))
             parts[#parts + 1] = "\0L" .. #edit.key .. ":" .. edit.key
             at = edit.last + 1
         end
-        parts[#parts + 1] = (source:sub(at):gsub("%z", "\0\0"))
+        parts[#parts + 1] = (source:sub(at):replace("\0", "\0\0"))
         out[line] = table.concat(parts)
     end
 
@@ -78,7 +86,7 @@ function M.reader(ctx)
             -- A cold runner may have to download and build cmark first.
             local prefix, ok = ctx.provision("sh scripts/toolchain cmark", 45)
             assert(ok, "cannot provision the Markdown parser for a spec archive")
-            parser = change.quote(prefix:gsub("%s+$", "") .. "/bin/cmark-gfm")
+            parser = change.quote(prefix:trimend() .. "/bin/cmark-gfm")
         end
         local name = os.tmpname()
         local source = assert(io.open(name, "wb"))

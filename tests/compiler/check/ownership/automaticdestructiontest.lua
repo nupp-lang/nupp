@@ -6,6 +6,9 @@ local fmt = require("nupp.tools.fmt")
 local envMod = require("nupp.compiler.project.env")
 
 local HERE = require("helpers.paths").tests
+
+local regex = require("regex")
+local NUPPPATTERN = regex.compile([=[NUPP260[27]]=])
 local env = envMod.new(HERE .. "/..")
 
 local checkedRun = 0
@@ -246,7 +249,7 @@ do local value = open_resource('fresh') ;
 end
 ]]
     testAssert.eq(codes(source), "NUPP2607")
-    testAssert.eq(codes((source:gsub("        rename%(value%)\n", ""))), "")
+    testAssert.eq(codes((source:replace("        rename(value)\n", ""))), "")
 end
 
 local SPAN_SOURCE = [[
@@ -280,7 +283,7 @@ print(result[1])
 
     for _, operation in ipairs({"local other = values:write()", "local other = values:read()", "own.drop(values)",}) do
         local actual = codes(SPAN_SOURCE .. "\ndo local writable = values:write() ;\n" .. operation .. "\nend")
-        assert(actual:find("NUPP260[27]"), operation .. ": " .. actual)
+        assert(NUPPPATTERN:test(actual), operation .. ": " .. actual)
     end
 end
 
@@ -294,7 +297,7 @@ do local left = values:write(); local right = values:write() ;
 end
 ]]
     )
-    assert(actual:find("NUPP2607", 1, true), actual)
+    assert(actual:has("NUPP2607"), actual)
 end
 
 function M.scopedWritableSpansRejectLiveDerivedViews()
@@ -314,7 +317,7 @@ do local writable = values:write() ;
 end
 ]]
         testAssert.eq(codes(source), "NUPP2607", derive)
-        testAssert.eq(codes((source:gsub("        fill%(writable%)\n", ""))), "", derive)
+        testAssert.eq(codes((source:replace("        fill(writable)\n", ""))), "", derive)
     end
 end
 

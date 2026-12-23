@@ -14,6 +14,10 @@ local encodings = require("serde.xml.internal.encoding")
 local chars = require("serde.xml.internal.chars")
 local doctypes = require("serde.xml.internal.doctype")
 
+local regex = require("regex")
+local DATAPATTERN = regex.compile([[\r\n?]])
+local RAWPATTERN = regex.compile([=[[\t\n]]=])
+
 local find = string.find
 local sub = string.sub
 local byte = string.byte
@@ -271,7 +275,7 @@ export record Cursor
             self.heldcr = true
         end
         if find(data, "\r", 1, true) then
-            data = string.gsub(data, "\r\n?", "\n")
+            data = DATAPATTERN:replace(data, "\n")
         end
         self.src = self.src .. data
         self.len = #self.src
@@ -289,7 +293,7 @@ export record Cursor
         end
         local src = self.src
         local dropped = sub(src, 1, drop)
-        local _, newlines = string.gsub(dropped, "\n", "")
+        local newlines = dropped:count("\n")
         if newlines > 0 then
             local last = find(dropped, "\n[^\n]*$") as integer
             self.linestart = self.base + last + 1
@@ -945,7 +949,7 @@ export record Cursor
     function attrvalue(self, index: integer): string
         local raw = sub(self.src, self.avs[index], self.ave[index])
         if self.strict and find(raw, "[\t\n]") then
-            raw = string.gsub(raw, "[\t\n]", " ")
+            raw = RAWPATTERN:replace(raw, " ")
         end
 
         return self.aref[index] and text.decode(raw) or raw
@@ -1246,7 +1250,7 @@ export function open(source: string, options: Options?, transcoded: boolean?): C
     end
     -- XML reads every line ending as a newline before anything else.
     if find(source, "\r", 1, true) then
-        source = string.gsub(source, "\r\n?", "\n")
+        source = DATAPATTERN:replace(source, "\n")
     end
     local cursor = Cursor(
         src = source,

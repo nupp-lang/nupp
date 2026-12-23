@@ -72,7 +72,7 @@ function M.integralRemainderAndFloorQuotientStayIntegral()
         testAssert.eq(ok, false, "integer zero divisor " .. operator)
         -- The core raises Lua's own message.
         local message = "attempt to perform 'n" .. operator .. "0'"
-        assert(tostring(problem):find(message, 1, true), tostring(problem))
+        assert(tostring(problem):has(message), tostring(problem))
     end
     testAssert.eq(run("local m = 7.0 % 0.0\nreturn m ~= m"), true)
     testAssert.eq(run("return -7 % 2"), 1)
@@ -339,7 +339,7 @@ local value = reader["count"]
 own.drop(reader)
 ]]
     )
-    assert(got:find("NUPP2608", 1, true), got)
+    assert(got:has("NUPP2608"), got)
 end
 
 return M

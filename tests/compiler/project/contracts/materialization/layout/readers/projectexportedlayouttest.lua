@@ -43,13 +43,13 @@ return comptime do return types.sizeof(models.Wire) end
     local runtime = compiledRuntimeSources(dir, {"main", "models"})
     testAssert.eq(cold.checkedModules, 2 + runtime, "the layout reader, declaration and runtime source check cold")
 
-    write(dir .. "/src/models.nupp", model:gsub("return 1", "return 2"))
+    write(dir .. "/src/models.nupp", model:replace("return 1", "return 2"))
     local body = {}
     testAssert.eq(project.build(dir, {stats = body}), 0)
     testAssert.eq(body.checkedModules, 1, "a body edit checks only its module")
     testAssert.eq(body.reusedModules, 1 + runtime, "the layout reader and runtime cut off at the interface")
 
-    write(dir .. "/src/models.nupp", model:gsub("value: int32", "value: float64"))
+    write(dir .. "/src/models.nupp", model:replace("value: int32", "value: float64"))
     local changed = {}
     testAssert.eq(project.build(dir, {stats = changed}), 0)
     testAssert.eq(changed.checkedModules, 2, "a field layout edit rechecks its reader")

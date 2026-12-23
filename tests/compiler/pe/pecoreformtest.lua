@@ -446,8 +446,8 @@ function M.unsupportedSyntaxIsRefusedByName()
     end
     test.eq(#reasons, 2, table.concat(reasons, "; "))
     local what = "unsupported goto into statements another goto repeats at "
-    assert(reasons[1]:find(what .. "2:19", 1, true), reasons[1])
-    assert(reasons[2]:find(what .. "3:19", 1, true), reasons[2])
+    assert(reasons[1]:has(what .. "2:19"), reasons[1])
+    assert(reasons[2]:has(what .. "3:19"), reasons[2])
     local inner
     for _, fn in ipairs(core.functions) do
         if fn.name == "<function>" then
@@ -458,7 +458,7 @@ function M.unsupportedSyntaxIsRefusedByName()
     assert(inner.body[1] and inner.body[1].kind == "return", "the closure's body is read")
     local ok, problem = pcall(coreform.desugar, parsed.root, "pegoto.nupp")
     test(not ok, "goto desugared")
-    assert(tostring(problem):find(what .. "2:19", 1, true), tostring(problem))
+    assert(tostring(problem):has(what .. "2:19"), tostring(problem))
 end
 
 return M

@@ -3,6 +3,17 @@
 -- of a spec. It flags that something public changed; whether that is a
 -- one-way door stays with the author and review.
 
+local regex = require("regex")
+local SCHEMAPATTERN = regex.compile([=[[A-Z_]+_SCHEMA[[:space:]]*=[[:space:]]*\{]=])
+local CODEPATTERN = regex.compile([["[^"]*"]])
+local EXTPATTERN = regex.compile([[\.([A-Za-z0-9]+)$]])
+local SRCNUPPPATTERN = regex.compile([[^src/nupp/tools/cli/[^/]+\.nupp$]])
+local NUPPPATTERN = regex.compile([[([^/]+)\.nupp$]])
+local LINEPATTERN = regex.compile([[(?s)(.*?)\r?\n]])
+local TOKENPATTERN = regex.compile([[[A-Za-z0-9\--/_]+]])
+local CHECKPATTERN = regex.compile([[\.+$]])
+local CODEPATTERN2 = regex.compile([[(?s)--.*$]])
+
 local change = dofile("scripts/authorchecks/change.lua")
 local M = {}
 
@@ -42,12 +53,12 @@ local function schemaRanges(lines)
     local ranges = {}
     local n = 1
     while n <= #lines do
-        if lines[n]:match("[%u_]+_SCHEMA%s*=%s*{") then
+        if SCHEMAPATTERN:test(lines[n]) then
             local depth, stop = 0, n
             for k = n, #lines do
-                local code = lines[k]:gsub('"[^"]*"', ""):gsub("%-%-.*$", "")
-                local _, opens = code:gsub("{", "")
-                local _, closes = code:gsub("}", "")
+                local code = CODEPATTERN2:replace(CODEPATTERN:replace(lines[k], ""), "")
+                local opens = code:count("{")
+                local closes = code:count("}")
                 depth = depth + opens - closes
                 stop = k
                 if depth <= 0 then
@@ -77,12 +88,12 @@ end
 local CODE = {nupp = true, lua = true, c = true, h = true, sh = true, py = true, mjs = true}
 
 local function isCode(path)
-    local ext = path:match("%.(%w+)$")
+    local ext = EXTPATTERN:find(path)?.:get(1)
     if ext then
         return CODE[ext] == true
     end
 
-    return path:match("^scripts/") ~= nil or path:match("^bin/") ~= nil
+    return path:startswith("scripts/") or path:startswith("bin/")
 end
 
 --- The public changes in change `c`, each `{kind, name, where}`. `grep(name,
@@ -116,7 +127,7 @@ function M.find(c, grep, named)
                 add(path == OPCODES and "opcode" or "call id", name, path)
             end)
         end
-        if not path:match("^tests/") and isCode(path) then
+        if not path:startswith("tests/") and isCode(path) then
             for name in pairs(captured(file.added, "getenv%s*%(%s*[\"']([%w_]+)[\"']")) do
                 envAdded[name] = envAdded[name] or path
             end
@@ -124,7 +135,7 @@ function M.find(c, grep, named)
                 envRemoved[name] = envRemoved[name] or path
             end
         end
-        if path:match("^src/") and not path:match("^src/nupp/") and path:match("%.nupp$") then
+        if path:startswith("src/") and not path:startswith("src/nupp/") and path:endswith(".nupp") then
             local function exported(lines)
                 local set = {}
                 each(lines, function(entry)
@@ -150,7 +161,7 @@ function M.find(c, grep, named)
                 end
             end
         end
-        if path:match("^src/nupp/tools/cli/[^/]+%.nupp$") then
+        if SRCNUPPPATTERN:test(path) then
             local headRanges = file.path and schemaRanges(change.lines(c.head(file.path) or "")) or {}
             local baseRanges = file.old and schemaRanges(change.lines(c.base(file.old) or "")) or {}
             local touched = false
@@ -161,11 +172,11 @@ function M.find(c, grep, named)
                 touched = touched or inRanges(baseRanges, entry.line)
             end)
             if touched then
-                add("schema", path:match("([^/]+)%.nupp$"), path)
+                add("schema", NUPPPATTERN:find(path)?.:get(1), path)
             end
         end
         if file.status == "D" then
-            if file.old:match("^bin/") or (file.old:match("^scripts/") and named(file.old)) then
+            if file.old:startswith("bin/") or (file.old:startswith("scripts/") and named(file.old)) then
                 add("removed script", file.old, file.old)
             end
         end
@@ -191,7 +202,8 @@ end
 
 --- Whether `body` has the exact `## One-way doors` heading.
 function M.bodyNames(body)
-    for line in ((body or "") .. "\n"):gmatch("(.-)\r?\n") do
+    for linematch in LINEPATTERN:each((body or "") .. "\n") do
+        local line = linematch:get(1)
         if line == "## One-way doors" then
             return true
         end
@@ -235,8 +247,9 @@ function M.check(c, ctx)
     -- Each whole token of the bullets: a name passes only when a bullet
     -- holds it as a word of its own, so `Get` is not `DataGet`.
     local tokens = {}
-    for token in bullets:gmatch("[%w_%.%-/]+") do
-        tokens[(token:gsub("%.+$", ""))] = true
+    for tokenmatch in TOKENPATTERN:each(bullets) do
+        local token = tokenmatch.text
+        tokens[(CHECKPATTERN:replace(token, ""))] = true
     end
     local heading = M.bodyNames(c.body)
     local problems, warnings, notes = {}, {}, {}

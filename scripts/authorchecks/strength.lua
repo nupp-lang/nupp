@@ -3,13 +3,20 @@
 -- each on the base commit's compiler with the change's test files over the
 -- base's (scripts/test-strength).
 
+local regex = require("regex")
+local TESTSTESTPATTERN = regex.compile([[(?s)^tests/.*?([A-Za-z0-9_]+test)\.lua$]])
+local TESTSTESTPATTERN2 = regex.compile([[(?s)^tests/.*?([A-Za-z0-9_]+test)\.nupp$]])
+local TOPPATTERN = regex.compile([[^([^/]+)/]])
+local NAMEPATTERN = regex.compile([=[^function M\.([A-Za-z0-9_]+)[[:space:]]*\(]=])
+local REASONPATTERN = regex.compile([=[(?s)^[[:space:]]*--[[:space:]]*base-passes:[[:space:]]*([^[:space:]].*)$]=])
+
 local change = dofile("scripts/authorchecks/change.lua")
 local M = {}
 
 local function suiteOf(path)
     -- The runner finds a suite by its file name anywhere under tests/,
     -- top level included.
-    return path:match("^tests/.-([%w_]+test)%.lua$") or path:match("^tests/.-([%w_]+test)%.nupp$")
+    return TESTSTESTPATTERN:find(path)?.:get(1) or TESTSTESTPATTERN2:find(path)?.:get(1)
 end
 
 local IGNORED_TOP = {docs = true, specs = true}
@@ -19,8 +26,8 @@ local IGNORED_TOP = {docs = true, specs = true}
 function M.touchesCode(c)
     for _, file in ipairs(c.files) do
         local path = file.path or file.old
-        local top = path:match("^([^/]+)/")
-        if not path:match("^tests/") and not IGNORED_TOP[top or ""] and not path:match("%.md$") then
+        local top = TOPPATTERN:find(path)?.:get(1)
+        if not path:startswith("tests/") and not IGNORED_TOP[top or ""] and not path:endswith(".md") then
             return true
         end
     end
@@ -39,17 +46,17 @@ function M.newCases(c)
             local before = {}
             local baseText = file.old and c.base(file.old)
             for _, line in ipairs(baseText and change.lines(baseText) or {}) do
-                local name = line:match("^function M%.([%w_]+)%s*%(")
+                local name = NAMEPATTERN:find(line)?.:get(1)
                 if name then
                     before[name] = true
                 end
             end
             local lines = change.lines(c.head(file.path) or "")
             for _, entry in ipairs(file.added) do
-                local name = entry.text:match("^function M%.([%w_]+)%s*%(")
+                local name = NAMEPATTERN:find(entry.text)?.:get(1)
                 if name and not before[name] then
                     local above = lines[entry.line - 1] or ""
-                    local reason = above:match("^%s*%-%-%s*base%-passes:%s*(%S.*)$")
+                    local reason = REASONPATTERN:find(above)?.:get(1)
                     if reason then
                         marked[#marked + 1] = {case = suite .. "/" .. name, reason = reason}
                     else

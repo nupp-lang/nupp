@@ -120,7 +120,7 @@ end
 
 local function rejects(operation, text)
     local ok, problem = pcall(operation)
-    assert(not ok and tostring(problem):find(text, 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has(text), tostring(problem))
 end
 
 function M.portableFilesReadLuaFormatsAndRetainOneLogicalCursor()
@@ -218,7 +218,7 @@ function M.portableFilesExposeCleanupStateAndRejectUnsupportedBuffering()
     assert(file:setvbuf("no"))
     for _, mode in ipairs({"full", "line"}) do
         local ok, reason = file:setvbuf(mode, 32)
-        assert(ok == nil and reason:find("only unbuffered", 1, true))
+        assert(ok == nil and reason:has("only unbuffered"))
     end
     rejects(
         function()
@@ -273,7 +273,7 @@ function M.portableFilesNormalizeModesAndKeepOpenFailures()
     for _, mode in ipairs({"r", "rb", "r+", "rb+", "r+b", "w", "wb+", "a+b"}) do
         local files, state = fixture("")
         local file = assert(files.open({}, mode))
-        assert(state.mode == mode:gsub("b", ""))
+        assert(state.mode == mode:replace("b", ""))
         assert(file:close())
     end
     for _, mode in ipairs({"", "read", "rbb", "r++", "br"}) do

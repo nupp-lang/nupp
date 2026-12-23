@@ -35,7 +35,7 @@ local function run(source, name)
     end
     testAssert.eq(#diagnostics, 0, table.concat(messages, "; "))
 
-    return program.run(result, (name:gsub("%.nupp$", "")))
+    return program.run(result, (name:cutsuffix(".nupp")))
 end
 
 local M = {}
@@ -454,7 +454,7 @@ local function withFloatOracle(fn)
     end
     local base = os.tmpname()
     os.remove(base)
-    local darwin = (require("nupp.compiler.targetlayout").hostKey() or ""):find("apple-darwin", 1, true) ~= nil
+    local darwin = (require("nupp.compiler.targetlayout").hostKey() or ""):has("apple-darwin")
     local source, output = base .. ".c", base .. (darwin and ".dylib" or ".so")
     local file = assert(io.open(source, "wb"))
     file:write(
@@ -1159,8 +1159,8 @@ function M.aNarrowUnsignedLoadAccumulatesIntoASignedWidthInsideAot()
         "\n"
     )
     testAssert.eq(errorCodes(body), "", "an int32 accumulator takes a byte read inside an @aot body")
-    local plain = body:gsub("@aot\n", "")
-    assert(errorCodes(plain):find("NUPP2011", 1, true), "outside an @aot body the mixed widths stay an integer")
+    local plain = body:replace("@aot\n", "")
+    assert(errorCodes(plain):has("NUPP2011"), "outside an @aot body the mixed widths stay an integer")
     local result = parser.parse(body, "byte-carry.nupp")
     testAssert.eq(#result.errors, 0, "the body parses")
     testAssert.eq(#check.check(result, "byte-carry.nupp", sharedEnv), 0, "and checks")

@@ -116,7 +116,7 @@ local function depfile(text: string): {string}?
         elseif continued > 0 then
             at = at + continued
         elseif text:sub(at, at) == "#" then
-            local newline = text:find("\n", at, true)
+            local newline = text:index("\n", at)
             if newline ~= nil and newline ~= #text then
                 return nil
             end
@@ -156,7 +156,7 @@ local function compileGlob(glob: string): function(string): boolean
             if not token then
                 return pathIndex > #path
             elseif token == "**/" then
-                local slash = path:find("/", pathIndex, true)
+                local slash = path:index("/", pathIndex)
                 return match(tokenIndex + 1, pathIndex)
                     or (slash ~= nil and slash > pathIndex and match(tokenIndex, slash + 1))
             elseif token == "**" then

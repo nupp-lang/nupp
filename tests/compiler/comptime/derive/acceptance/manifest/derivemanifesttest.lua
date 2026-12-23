@@ -70,7 +70,7 @@ return {bytes = bytes, accepted = accepted, rejected = rejected, failure = failu
         "derived cache bytes differ from the pinned ordering"
     )
     assert(
-        result.rejected == nil and result.failure:find("unknown member", 1, true),
+        result.rejected == nil and result.failure:has("unknown member"),
         "strict manifest validation accepted an unknown key"
     )
 end

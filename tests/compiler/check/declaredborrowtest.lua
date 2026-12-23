@@ -122,7 +122,7 @@ function R:view(borrows other: R): (R borrows(other), R)
 end
 ]]
     )
-    assert(codes:find("NUPP2621", 1, true), codes)
+    assert(codes:has("NUPP2621"), codes)
 end
 
 function M.anUnrelatedOrFreshResultDoesNotSatisfyTheDeclaration()
@@ -138,7 +138,7 @@ function R:view(borrows other: R): R
             .. expression
             .. "\nend\n"
         )
-        assert(codes:find("NUPP2619", 1, true), codes)
+        assert(codes:has("NUPP2619"), codes)
     end
 end
 
@@ -209,7 +209,7 @@ function R:view(borrows other: R): R borrows(other)
 end
 ]]
     )
-    assert(codes:find("NUPP2619", 1, true), codes)
+    assert(codes:has("NUPP2619"), codes)
 end
 
 function M.anUnnamedVariadicSourceCannotEraseTheBorrowObligation()
@@ -224,7 +224,7 @@ function R:view(...): R
 end
 ]]
     )
-    assert(codes:find("NUPP2619", 1, true), codes)
+    assert(codes:has("NUPP2619"), codes)
 end
 
 function M.inlineMethodsBorrowTheExplicitArgumentAfterSelf()
@@ -339,7 +339,7 @@ function R:pair(borrows other: R): (R, R)
             .. returned
             .. "\nend\n"
         )
-        assert(codes:find("NUPP2619", 1, true), codes)
+        assert(codes:has("NUPP2619"), codes)
     end
 end
 

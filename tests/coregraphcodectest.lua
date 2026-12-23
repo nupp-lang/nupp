@@ -66,7 +66,7 @@ local function refuses(action, text)
     local ok, message = pcall(action)
     test.eq(ok, false)
     if text then
-        assert(tostring(message):find(text, 1, true), tostring(message))
+        assert(tostring(message):has(text), tostring(message))
     end
 end
 

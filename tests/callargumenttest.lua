@@ -38,7 +38,7 @@ export = nil
         assert(d.severity ~= 'error', d.msg)
     end
     local modules = {{name = name, path = path, parsed = parsed, diagnostics = ds}}
-    if source and source:find('rawget(_G', 1, true) then
+    if source and source:has("rawget(_G") then
         -- Establish _G through a checked module, as the full guest catalog does.
         -- Metadata tests do not execute this deliberately empty host table.
         local libraryName = 'nupp.runtime.libraryvalues'
@@ -59,7 +59,7 @@ end
 local function refuses(f, text)
     local ok, msg = pcall(f);
     assert(not ok, 'accepted forged diagnostic metadata');
-    assert(tostring(msg):find(text, 1, true), tostring(msg))
+    assert(tostring(msg):has(text), tostring(msg))
 end
 
 function M.checkedSourceKeepsSemanticResultAndSeparateCallDiagnostics()

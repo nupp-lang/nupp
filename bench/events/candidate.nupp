@@ -6,6 +6,9 @@
 -- the last read, which the harness asserts equal across the two sides.
 local events = require("events")
 
+local regex = require("regex")
+local COUNTPATTERN = regex.compile([[[0-9]+$]])
+
 --- A scalar event: the one-field record most rows emit.
 @derive(events.event)
 local record Tick
@@ -75,7 +78,7 @@ function candidate.make(name: string): Scenario
             read = read
         )
     elseif name == "observers-1" or name == "observers-4" or name == "observers-32" then
-        local count = tonumber(name:match("%d+$")) as integer
+        local count = tonumber(COUNTPATTERN:find(name)?.text) as integer
         for _ = 1, count do
             bus:observe(1, Tick, tick)
         end

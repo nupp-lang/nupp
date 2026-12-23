@@ -2,6 +2,11 @@ module example.routing
 
 local core = require("serde")
 
+local regex = require("regex")
+local ESCAPEPATTERN = regex.compile([=[[^A-Za-z0-9\-._\~]]=])
+local TOKENPATTERN = regex.compile([=[[\n\r]]=])
+local RESOLVEPATTERN = regex.compile([[^[A-Za-z0-9!#-'*+\-.\^-`|\~]+$]])
+
 export type Location = "header" | "query" | "body" | "stream"
 export record Route
     @readonly location: Location
@@ -20,7 +25,8 @@ export record Parameter
 end
 
 local function escape(value: string): string
-    return (value:gsub("[^A-Za-z0-9_.~-]", function(byte: string): string
+    return (ESCAPEPATTERN:replace(value, function(bytematch: regex.Match): string
+        local byte = bytematch.text
         return ("%%%02X"):format(assert(byte:byte()))
     end))
 end
@@ -39,7 +45,7 @@ local record Output<M is core.Member> is core.Writer<M>
         local route = assert(self.selected[member])
         assert(route.location == "header" or route.location == "query", "parameter has another location")
         if route.location == "header" then
-            assert(not value:find("[\r\n]"), "invalid header value")
+            assert(not TOKENPATTERN:test(value), "invalid header value")
         end
         self.parameters[
             #self.parameters + 1
@@ -205,7 +211,7 @@ local record Scope
                     assert(not names[identity], "colliding parameter name")
                     names[identity] = true
                     if route.location == "header" then
-                        assert(route.name:match("^[!#$%%&'*+.^_`|~%w-]+$"), "invalid header name")
+                        assert(RESOLVEPATTERN:test(route.name), "invalid header name")
                     end
                     routes[
                         child.member

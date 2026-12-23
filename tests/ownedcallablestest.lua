@@ -65,7 +65,7 @@ end
 
 local function module(name)
     if not actual[name] then
-        local path = ROOT .. "/src/" .. name:gsub("%.", "/") .. ".nupp"
+        local path = ROOT .. "/src/" .. name:replace(".", "/") .. ".nupp"
         local file = assert(io.open(path, "rb"))
         local source = file:read("*a")
         file:close()
@@ -171,7 +171,7 @@ function M.uncalledReleaseRunsEveryCaptureOnceInReverseOrder()
     wrapper.__nuppRelease()
     assert(table.concat(events, ",") == "second,first")
     local okay, problem = pcall(wrapper)
-    assert(not okay and tostring(problem):find("already called or dropped", 1, true))
+    assert(not okay and tostring(problem):has("already called or dropped"))
 end
 
 function M.callsPreserveEmptyNilAndVariadicPacksAndConsumeTheWrapper()

@@ -22,6 +22,9 @@ const luaargs = require("nupp.runtime.luaargs")
 const hostcalls = require("nupp.runtime.hostcalls")
 const transfers = require("nupp.runtime.filetransfers")
 
+local regex = require("regex")
+local LINEITERATORPATTERN = regex.compile([[0x[A-Fa-f0-9]+]])
+
 -- The bytes a read asks the file for at a time, as stdio's buffer holds.
 const BUFFER = 4096
 
@@ -285,7 +288,7 @@ local function readline(s: Stream, chop: boolean): string?
     local parts: {string} = {}
     local newline = false
     while fill(s) do
-        local stop = string.find(s.input, "\n", s.at, true)
+        local stop = s.input:index("\n", s.at)
         if stop ~= nil then
             parts[#parts + 1] = string.sub(s.input, s.at, chop and stop - 1 or stop)
             s.at = stop + 1
@@ -718,5 +721,5 @@ meta.__tostring = function(self: any): string
         return "file (closed)"
     end
 
-    return "file (" .. (string.match(tostring(s), "0x%x+") or "?") .. ")"
+    return "file (" .. (LINEITERATORPATTERN:find(tostring(s))?.text or "?") .. ")"
 end

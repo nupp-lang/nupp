@@ -25,6 +25,10 @@ const terminal = require("io.cli")
 
 local policy = require("nupp.compiler.diagnosticpolicy")
 
+local regex = require("regex")
+local LINETEXTPATTERN = regex.compile([[\r$]])
+local PREFIXPATTERN = regex.compile([=[[^\t]]=])
+
 export const isFatal = policy.isFatal
 
 export const severityOf = policy.severityOf
@@ -46,15 +50,15 @@ local function lineText(source, wanted)
     end
     local line, start = 1, 1
     while line < wanted do
-        local newline = source:find("\n", start, true)
+        local newline = source:index("\n", start)
         if not newline then
             return nil
         end
         start, line = newline + 1, line + 1
     end
-    local finish = source:find("\n", start, true) or (#source + 1)
+    local finish = source:index("\n", start) or (#source + 1)
 
-    return source:sub(start, finish - 1):gsub("\r$", "")
+    return LINETEXTPATTERN:replace(source:sub(start, finish - 1), "")
 end
 
 --- The quoted source line and the caret run under it, appended to the report. Nothing
@@ -69,7 +73,7 @@ local function writeSourceMark(out, style, paint, source, diagnostic)
     local col = math.max(1, diagnostic.col or 1)
     -- Tabs are copied through rather than counted as one column, so the carets land
     -- under the span however the line was indented.
-    local prefix = shown:sub(1, col - 1):gsub("[^\t]", " ")
+    local prefix = PREFIXPATTERN:replace(shown:sub(1, col - 1), " ")
     local available = math.max(1, #shown - col + 1)
     local length = math.max(1, math.min(diagnostic.length or 1, available))
     local rail = style.gutter(" " .. number .. " |")

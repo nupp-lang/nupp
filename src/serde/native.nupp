@@ -60,6 +60,10 @@ local contexts = require("nupp.serde.internal.context")
 local memos = require("nupp.serde.internal.memo")
 const {type Buffer} = require("nupp.io.internal.bytes")
 
+local regex = require("regex")
+local VALIDATETREEPATTERN = regex.compile([[^-?[0-9]+$]])
+local VALIDATETREEPATTERN2 = regex.compile([[^-?[1-9][0-9]*$]])
+
 --- Identifies this codec in a [](serde.Context) it attaches.
 export const identity: table = {}
 
@@ -318,7 +322,8 @@ local function validateTree(value: unknown, budget: Budget, depth: integer): nil
             json.numberToken(scalar)
         elseif kind == "bigInteger" then
             assert(
-                scalar:match("^-?[0-9]+$") and (scalar == "0" or scalar == "-0" or scalar:match("^-?[1-9][0-9]*$")),
+                VALIDATETREEPATTERN:test(scalar)
+                and (scalar == "0" or scalar == "-0" or VALIDATETREEPATTERN2:test(scalar)),
                 "invalid big integer"
             )
         end
@@ -338,8 +343,8 @@ local function validateTree(value: unknown, budget: Budget, depth: integer): nil
         assert(size == 3, "invalid native decimal")
         local coefficient = text(node[2])
         assert(
-            coefficient:match("^-?[0-9]+$")
-            and (coefficient == "0" or coefficient == "-0" or coefficient:match("^-?[1-9][0-9]*$")),
+            VALIDATETREEPATTERN:test(coefficient)
+            and (coefficient == "0" or coefficient == "-0" or VALIDATETREEPATTERN2:test(coefficient)),
             "invalid big integer"
         )
         integer(node[3])

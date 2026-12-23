@@ -38,7 +38,7 @@ local suite = {}
 
 function suite.legacyKeywordIsAnUnboundIdentifier()
     local _, errors = compile("local record Point end\nlocal value = new Point()\nreturn value")
-    assert(table.concat(errors, "\n"):find('unknown variable "new"', 1, true))
+    assert(table.concat(errors, "\n"):has("unknown variable \"new\""))
 end
 
 function suite.defaultConstructionAndAliases()
@@ -157,7 +157,7 @@ local record Pick
 end
 ]]
     )
-    assert(table.concat(errors, " "):find("cannot be distinguished at runtime", 1, true))
+    assert(table.concat(errors, " "):has("cannot be distinguished at runtime"))
 end
 
 function suite.declarationsWorkAsTypedReferences()
@@ -232,7 +232,7 @@ local Alias: Type<R> = R
 setmetatable(Alias, {__call = function(): R return R() end})
 ]]
     )
-    assert(table.concat(errors, " "):find("construction handler cannot be replaced", 1, true))
+    assert(table.concat(errors, " "):has("construction handler cannot be replaced"))
 end
 
 function suite.portableStructHookKeepsRawAllocationSeparate()
@@ -274,7 +274,7 @@ end
 
 function suite.callableConstructionRetainsAllocationEffect()
     local _, errors = compile("local record R end @noalloc do local value = R() end")
-    assert(table.concat(errors, " "):find("constructs a managed value", 1, true))
+    assert(table.concat(errors, " "):has("constructs a managed value"))
     local _, explicitErrors = compile(
         [[
 local record R constructor(self) end end
@@ -344,7 +344,7 @@ constructor(self) self.x = 1 local later = function(): nil self.x = 2 end later(
 constructor(self) self.x = 1 local self = V() self.x = 2 end end]],
     }) do
         local _, errors = compile(source)
-        assert(table.concat(errors, " "):find("read-only", 1, true), table.concat(errors, "\n"))
+        assert(table.concat(errors, " "):has("read-only"), table.concat(errors, "\n"))
     end
 end
 

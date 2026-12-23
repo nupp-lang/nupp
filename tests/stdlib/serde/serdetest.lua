@@ -72,9 +72,9 @@ function M.readPlansPreserveRecursiveDescriptionsAndRejectDuplicateNames()
         }
     }
     local ok, problem = pcall(plans.plan, duplicate, {})
-    assert(not ok and tostring(problem):find("duplicate logical member name", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("duplicate logical member name"), tostring(problem))
     ok, problem = pcall(plans.plan, {kind = "string", canread = false, children = {}}, {})
-    assert(not ok and tostring(problem):find("binding has no construction operation", 1, true), tostring(problem))
+    assert(not ok and tostring(problem):has("binding has no construction operation"), tostring(problem))
 end
 
 function M.publicNamespacesKeepOneJsonIdentityAndRespectLocalShadowing()
@@ -185,9 +185,7 @@ print(narrowed)
         end
     end
     assert(
-        first
-        and first.code == "NUPP2001"
-        and first.msg:find("ExtensionKey<string> is not a ExtensionKey<integer>", 1, true),
+        first and first.code == "NUPP2001" and first.msg:has("ExtensionKey<string> is not a ExtensionKey<integer>"),
         "an extension key was narrowed to another value type"
     )
 end
@@ -458,10 +456,10 @@ return {
 ]]
     )
     assert(result.unencodable ~= "")
-    assert(result.trailing:find("trailing bytes", 1, true), result.trailing)
-    assert(result.empty:find("empty input", 1, true), result.empty)
-    assert(result.repeated:find("duplicate table key", 1, true), result.repeated)
-    assert(result.slot:find("duplicate table key", 1, true), result.slot)
+    assert(result.trailing:has("trailing bytes"), result.trailing)
+    assert(result.empty:has("empty input"), result.empty)
+    assert(result.repeated:has("duplicate table key"), result.repeated)
+    assert(result.slot:has("duplicate table key"), result.slot)
 end
 
 function M.bindingsKeepTheirValueType()

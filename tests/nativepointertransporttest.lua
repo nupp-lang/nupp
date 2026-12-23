@@ -5,7 +5,10 @@ local profile = require("nupp.compiler.vm.nativegraph")
 local graph = require("nupp.compiler.vm.graph")
 local physical = require("nupp.compiler.vm.nativephysical")
 local trivia = require("nupp.compiler.syntax.triviaarena")
-local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
+local ROOT = fs.absolute(assert(ROOTPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)) .. "/..")
 local TARGET = "aarch64-apple-darwin"
 local M = {}
 local SOURCE = [[
@@ -104,7 +107,7 @@ local function refuses(action, fragment)
     local ok, message = pcall(action)
     assert(not ok, "invalid pointer transport accepted")
     if fragment then
-        assert(tostring(message):find(fragment, 1, true), tostring(message))
+        assert(tostring(message):has(fragment), tostring(message))
     end
 end
 
@@ -131,8 +134,8 @@ local function edgeMutation(g, item, replacement)
     assert(not ok, "invalid pointer transport accepted")
     -- A parameter every edge gives one origin keeps it, and any other is a phi.
     assert(
-        message:find("physical phi type, roots or local origin differ", 1, true)
-        or message:find("graph edge physical type mismatch", 1, true),
+        message:has("physical phi type, roots or local origin differ")
+        or message:has("graph edge physical type mismatch"),
         message
     )
     item.edge.args[item.index] = old

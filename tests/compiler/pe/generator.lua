@@ -18,6 +18,9 @@
 -- programs, and `shrink` keeps the first that still fails until none does.
 -- Loop counters and recursion guards are part of their nodes rather than
 -- statements, so no reduction can make a program run forever.
+local regex = require("regex")
+local NUMBERPATTERN = regex.compile([=[[Een.]]=])
+
 local M = {}
 
 local MAX, MIN = math.maxinteger, math.mininteger
@@ -404,11 +407,11 @@ local function number(v)
         return v < 0 and "(" .. tostring(v) .. ")" or tostring(v)
     end
     local text = string.format("%.17g", v)
-    if not text:find("[%.eEn]") then
+    if not NUMBERPATTERN:test(text) then
         text = text .. ".0"
     end
     if v < 0 or (v == 0 and 1 / v < 0) then
-        return "(-" .. text:gsub("^%-", "") .. ")"
+        return "(-" .. text:cutprefix("-") .. ")"
     end
 
     return text

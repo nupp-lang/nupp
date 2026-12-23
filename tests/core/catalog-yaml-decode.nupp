@@ -92,7 +92,7 @@ local refusals = {
 local refused = 0
 for _, case in ipairs(refusals) do
     local problem = failure(case[1])
-    if problem ~= nil and problem.message:find(case[2], 1, true) ~= nil then
+    if problem ~= nil and problem.message:has(case[2]) then
         refused = refused + 1
     end
 end
@@ -155,7 +155,7 @@ if duplicate ~= nil
     and duplicate.byte == 45
     and syntax ~= nil
     and syntax.code == "syntax"
-    and syntax.message:find("while parsing a flow sequence", 1, true) ~= nil
+    and syntax.message:has("while parsing a flow sequence")
     and syntax.line == 2
     and syntax.column == 1
 then

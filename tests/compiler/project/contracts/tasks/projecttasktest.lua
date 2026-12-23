@@ -62,8 +62,8 @@ end
 function M.aTaskFromTheCurrentDirectoryChangesNoDirectory()
     local process = require("nupp.compiler.process")
     local command = process.command({"luajit", "greet.lua"}, {cwd = ""})
-    assert(not command:find("cd ", 1, true), command)
-    assert(command:find("greet.lua", 1, true), command)
+    assert(not command:has("cd "), command)
+    assert(command:has("greet.lua"), command)
 end
 
 function M.taskWorkingDirectoryMustBeANonEmptyString()
@@ -79,7 +79,7 @@ return {
     })
     local config, err = project.loadManifest(dir)
     testAssert.eq(config, nil, "an empty task working directory rejects the manifest")
-    assert(err and err:find("tasks.greet.cwd must be a non-empty string", 1, true), tostring(err))
+    assert(err and err:has("tasks.greet.cwd must be a non-empty string"), tostring(err))
     remove(dir)
 end
 

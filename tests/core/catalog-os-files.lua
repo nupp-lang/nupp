@@ -1,5 +1,8 @@
 -- Lua twin of catalog-os-files.nupp.
 
+local regex = require("regex")
+local TMPLUAPATTERN = regex.compile([[(?s)^/tmp/lua_......$]])
+
 local unique = os.tmpname()
 
 -- Lua's calls on file names on the core, as reference Lua 5.5 (built with
@@ -69,17 +72,14 @@ end
 -- back what it was given.
 do
     local name = os.tmpname()
-    check(string.match(name, "^/tmp/lua_......$") ~= nil and os.tmpname() ~= name)
+    check(TMPLUAPATTERN:test(name) and os.tmpname() ~= name)
     local made = assert(io.open(name, "r"))
     check(made:read("a") == "")
     made:close()
     check(os.remove(name) == true)
     local t = assert(io.tmpfile())
     check(
-        string.match(tostring(t), "^file %(") ~= nil
-        and t:write("abc", 12) == t
-        and t:seek("set") == 0
-        and t:read("a") == "abc12"
+        tostring(t):startswith("file (") and t:write("abc", 12) == t and t:seek("set") == 0 and t:read("a") == "abc12"
     )
     check(t:seek("end") == 5 and t:close() == true and tostring(t) == "file (closed)")
 end

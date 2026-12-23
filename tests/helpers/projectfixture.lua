@@ -14,6 +14,10 @@ local buildSyntax = require("nupp.compiler.shellsyntax")
 local hostSystem = buildPlatform.hostSystem()
 
 local temporary = require("helpers.tempproject")
+
+local regex = require("regex")
+local PROGRAMPATTERN = regex.compile([=[entries[[:space:]]*=[[:space:]]*\{[[:space:]]*"main"[[:space:]]*\}]=])
+local VALUEPATTERN = regex.compile([[VALUE ([^\n\r]+)]])
 local write = temporary.write
 local tempProject = temporary.create
 
@@ -79,9 +83,9 @@ end
 -- else, so no part of the answer can come from where the process was started.
 local function answerFrom(dir)
     local manifest = read(dir .. "/nupp.lua")
-    local program, replaced = manifest:gsub(
-        'entries%s*=%s*{%s*"main"%s*}',
-        'kind = "binary", stub = "nupp", entries = {"answer"}',
+    local program, replaced = PROGRAMPATTERN:replace(
+        manifest,
+        "kind = \"binary\", stub = \"nupp\", entries = {\"answer\"}",
         1
     )
     assert(replaced == 1, "the manifest builds main: " .. manifest)
@@ -99,7 +103,7 @@ local function answerFrom(dir)
         return out or ""
     end
 
-    return out:match("VALUE ([^\r\n]+)") or out
+    return VALUEPATTERN:find(out)?.:get(1) or out
 end
 
 -- Sets or clears a variable of this process's own environment, which the

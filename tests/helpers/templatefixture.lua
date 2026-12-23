@@ -9,6 +9,9 @@ local testAssert = require("assert")
 local template = require("nupp.tools.template")
 
 local HERE = require("helpers.paths").absoluteTests
+
+local regex = require("regex")
+local WRITEPATTERN = regex.compile([[(?s)^(.*)/[^/]+$]])
 local ROOT = HERE .. "/.."
 local NUPP = os.getenv("NUPP_TEST_BIN") or ROOT .. "/bin/nupp"
 
@@ -23,7 +26,7 @@ local function exists(path)
 end
 
 local function write(path, text)
-    os.execute("mkdir -p '" .. path:match("^(.*)/[^/]+$") .. "'")
+    os.execute("mkdir -p '" .. WRITEPATTERN:find(path)?.:get(1) .. "'")
     local file = assert(io.open(path, "wb"))
     file:write(text)
     file:close()
@@ -88,7 +91,7 @@ local function planRefuses(files, label, needle, name)
     local into = tempDirectory()
     local plan, err = template.plan({kind = "directory", path = dir}, into, {name = name})
     testAssert.eq(plan, nil, label)
-    assert(err:find(needle, 1, true), err)
+    assert(err:has(needle), err)
     assert(not exists(into), "and the destination was left alone")
     remove(dir)
 end
@@ -211,7 +214,7 @@ local function scaffoldAndVerify(name, project, expectedOutput, prepare)
     assert(ok, scaffolded .. " does not check:\n" .. out)
     -- A template is what somebody's first project looks like, so it is held to the
     -- one formatted spelling, and warns about nothing.
-    assert(not out:find("warning", 1, true), scaffolded .. " checks with warnings:\n" .. out)
+    assert(not out:has("warning"), scaffolded .. " checks with warnings:\n" .. out)
     ok, out = nupp("fmt --check")
     assert(ok, scaffolded .. " is not formatted:\n" .. out)
     ok, out = nupp("build")
@@ -226,10 +229,7 @@ local function scaffoldAndVerify(name, project, expectedOutput, prepare)
     if expectedOutput then
         ok, out = nupp("run src/main.nupp")
         assert(ok, scaffolded .. " does not run:\n" .. out)
-        assert(
-            out:find(expectedOutput, 1, true),
-            scaffolded .. " ran but printed " .. out .. " rather than " .. expectedOutput
-        )
+        assert(out:has(expectedOutput), scaffolded .. " ran but printed " .. out .. " rather than " .. expectedOutput)
     end
     remove(into)
 end

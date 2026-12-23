@@ -203,7 +203,7 @@ end
 -- A frozen packed table stays packed and refuses every write.
 local function refused(f: function(): nil): boolean
     local ok, problem = pcall(f)
-    return not ok and tostring(problem):find("attempt to modify a readonly table", 1, true) ~= nil
+    return not ok and tostring(problem):has("attempt to modify a readonly table")
 end
 
 local still: {integer} = table.freeze({4, 5, 6})

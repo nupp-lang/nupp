@@ -45,7 +45,7 @@ export function install(
     ): any
         local env = moduleEnv or env
         local chunk, loadErr
-        if source ~= nil or path:match("%.nupp$") then
+        if source ~= nil or path:endswith(".nupp") then
             compiling = true
             local ok, code, compileErr = pcall(compile, path, env, compiledName or name, source)
             compiling = false
@@ -80,7 +80,7 @@ export function install(
             error(("error loading project module '%s' " .. "from '%s': %s"):format(name, path, tostring(loadErr)), 0)
         end
 
-        if not loaded or source ~= nil or not path:match("%.nupp$") then
+        if not loaded or source ~= nil or not path:endswith(".nupp") then
             return chunk
         end
 
@@ -152,7 +152,7 @@ export function install(
         if envMod.packageNamespace(name) ~= "nupp" or not root then
             return ("\n\tno standard library source for module '%s'"):format(name)
         end
-        local rel = name:gsub("%.", "/")
+        local rel = name:replace(".", "/")
         local candidates = {root .. "/src/" .. rel .. ".nupp", root .. "/src/" .. rel .. "/init.nupp"}
         for _, path in ipairs(candidates) do
             local file = io.open(path, "rb")

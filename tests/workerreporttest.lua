@@ -1,15 +1,19 @@
 -- Process report transport controls through the ordinary installed CLI.
 -- Fixtures poison a local runner so every process must use the carried source.
 local test = require("assert")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([[(?s)^@(.+)/tests/]])
+local PATHPATTERN = regex.compile([[^/([A-Za-z])/]])
 local M = {}
 
-local ROOT = debug.getinfo(1, "S").source:match("^@(.+)/tests/")
+local ROOT = ROOTPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)
 if not ROOT then
     local p = assert(io.popen("pwd"))
     ROOT = p:read("*l")
     p:close()
 end
-ROOT = ROOT:gsub("\\", "/")
+ROOT = ROOT:replace("\\", "/")
 -- Started as processes: the subject is the runner and its workers.
 local NUPP = require("helpers.nuppcommand").unless(os.getenv("NUPP_TEST_BIN"))
 
@@ -71,7 +75,7 @@ local function evidence(...)
 end
 
 local function shellWord(text)
-    return "'" .. text:gsub("'", "'\\''") .. "'"
+    return "'" .. text:replace("'", "'\\''") .. "'"
 end
 
 local RUNNER = NUPP .. " test --internal-runner"
@@ -116,11 +120,11 @@ local function workerArtifactsIn(dir, suffix)
     )
     local paths = {}
     for path in pipe:lines() do
-        if path:find("/reports-", 1, true) then
+        if path:has("/reports-") then
             -- Git Bash answers on Windows, in its own spelling of the drive; the
             -- files are opened natively.
             if package.config:sub(1, 1) == "\\" then
-                path = path:gsub("^/(%a)/", "%1:/")
+                path = PATHPATTERN:replace(path, "${1}:/")
             end
             paths[#paths + 1] = path
         end
@@ -301,8 +305,8 @@ function M.workerReportsRejectMissingMalformedAndAbnormalChildren()
                 or badMetrics[mode] and "invalid worker metric"
                 or mode == "exit" and "worker exit 2"
                 or "worker killed by signal 9"
-            test(failures:find(expected, 1, true), failures)
-            test(failures:find("artifacts:", 1, true), failures)
+            test(failures:has(expected), failures)
+            test(failures:has("artifacts:"), failures)
             local outFiles = workerArtifactsIn(dir, "out")
             test(#outFiles > 0)
             test.matches(read(outFiles[1]), "q bad%-child")
@@ -380,7 +384,7 @@ function M.explicitWorkerReportRequiresAUsableUniquePath()
     )
     test(invocation.status ~= 0, "an explicit report write failure cannot pass" .. evidence(invocation))
     test.eq(io.open(path, "rb"), nil)
-    test.eq(output:find('"schemaVersion"', 1, true), nil, "no silent stdout report fallback")
+    test.eq(output:index("\"schemaVersion\""), nil, "no silent stdout report fallback")
     os.execute("rm -rf " .. shellWord(dir))
 end
 
@@ -409,7 +413,7 @@ function M.internalCliWorkersUseTheCarriedReportTransport()
             ):format(shellWord(dir), env, shellWord(dir .. "/build"), NUPP, shellWord(reportPath), arguments)
         )
         test.eq(invocation.status, 1, "only the intentional failures fail" .. evidence(invocation))
-        test.eq(output:find('"schemaVersion"', 1, true), nil, "the private report was not written on stdout")
+        test.eq(output:index("\"schemaVersion\""), nil, "the private report was not written on stdout")
         local report = decode(read(reportPath))
         test.eq(report.total, 3)
         test.eq(report.passed, 1)

@@ -8,6 +8,10 @@ local formats = require("io.internal.fileformat")
 local messages = require("io.internal.files.messages")
 const {type Reader, type Writer} = require("nupp.io.internal.bytes")
 
+local regex = require("regex")
+local NORMALIZEDPATTERN = regex.compile([[^[arw]b?\+?$]])
+local NORMALIZEDPATTERN2 = regex.compile([[^[arw]\+b$]])
+
 local MODES: {[string]: boolean} = {r = true, w = true, a = true, ["r+"] = true, ["w+"] = true, ["a+"] = true}
 local ORIGINS: {[string]: messages.Origin} = {set = "set", cur = "current", ["end"] = "end"}
 local MAX_EXACT: integer = 9007199254740991
@@ -31,10 +35,10 @@ local function normalized(mode: string?): string
     end
     -- Lua accepts a binary marker before or after '+'. Browser storage is bytes
     -- in either case; it does not perform the host C library's text conversion.
-    if string.match(selected, "^[rwa]b?%+?$") == nil and string.match(selected, "^[rwa]%+b$") == nil then
+    if not NORMALIZEDPATTERN:test(selected) and not NORMALIZEDPATTERN2:test(selected) then
         error("bad argument #2 to 'open' (invalid mode)", 3)
     end
-    selected = string.gsub(selected, "b", "")
+    selected = selected:replace("b", "")
     if not MODES[selected] then
         error("bad argument #2 to 'open' (invalid mode)", 3)
     end
@@ -86,8 +90,8 @@ local close: @nosuspend function(file: any): (boolean?, string?) = function(file
 end
 
 local function wrap(backend: any, mode: string): any
-    local writable = string.sub(mode, 1, 1) ~= "r" or string.find(mode, "+", 1, true) ~= nil
-    local readable = string.sub(mode, 1, 1) == "r" or string.find(mode, "+", 1, true) ~= nil
+    local writable = string.sub(mode, 1, 1) ~= "r" or mode:has("+")
+    local readable = string.sub(mode, 1, 1) == "r" or mode:has("+")
     local data: any = {
         state = {reaped = false, filetext = false},
         _backend = backend,

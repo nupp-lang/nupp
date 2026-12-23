@@ -53,7 +53,7 @@ recursive = setmetatable(
 )
 for _ = 1, 2 do
     local ok, err = pcall(renderer.render, renderer, recursive, "outer")
-    assert(not ok and tostring(err):find("recursive Debug extension initialization", 1, true))
+    assert(not ok and tostring(err):has("recursive Debug extension initialization"))
 end
 
 local function borrow()

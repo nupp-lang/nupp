@@ -8,10 +8,12 @@ package.preload["nupp.core.catalogmodulesfaulty"] = function()
     function M.answer()
         return 42
     end
+
     tally.runs.loads = tally.runs.loads + 1
     if tally.runs.loads == 1 then
         error("faulty module failed to load")
     end
+
     return M
 end
 local tally = require("nupp.core.catalogmodulestally")
@@ -23,7 +25,7 @@ end)
 if not ok1 then
     score = score + 1
 end
-if string.find(tostring(e1), "faulty module failed to load", 1, true) ~= nil then
+if tostring(e1):has("faulty module failed to load") then
     score = score + 2
 end
 local ok2, m2 = pcall(function()

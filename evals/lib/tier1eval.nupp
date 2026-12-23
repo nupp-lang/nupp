@@ -34,13 +34,13 @@ return mathutil
 ]]
 
 local function shellQuote(value: string): string
-    return "'" .. value:gsub("'", "'\\''") .. "'"
+    return "'" .. value:replace("'", "'\\''") .. "'"
 end
 
 function tier1.loadTask(nupp: string, code: string): any
     local done = harness.run({nupp, "explain", code, "--json"})
     if done.returncode ~= 0 then
-        error("nupp explain " .. code .. " failed: " .. (done.stderr:match("^%s*(.-)%s*$") or ""), 2)
+        error("nupp explain " .. code .. " failed: " .. (done.stderr:trim() or ""), 2)
     end
     local ok, entry = pcall(json.decodevalue, done.stdout, json.NULL)
     if not ok then
@@ -78,7 +78,7 @@ end
 
 function tier1.check(nupp: string, workspace: string, entry: any): {any}
     local code = tostring(entry.code)
-    local verb = code:match("^NUPP3") and "build" or "check"
+    local verb = code:startswith("NUPP3") and "build" or "check"
     local argv = {nupp, verb, "--json"}
     local done = harness.run(argv, workspace)
     local ok, answer = pcall(json.decodevalue, done.stdout, json.NULL)
@@ -121,8 +121,8 @@ function tier1.grade(before: {any}, after: {any}, entry: any, source: string): a
             errors = errors + 1
         end
     end
-    local original = tostring(entry.wrong):match("^%s*(.-)%s*$") or ""
-    local repaired = source:match("^%s*(.-)%s*$") or ""
+    local original = tostring(entry.wrong):trim() or ""
+    local repaired = source:trim() or ""
 
     return {
         code = code,

@@ -13,6 +13,9 @@ local wire = require("nupp.tools.lsp.wire")
 local lexer = require("nupp.compiler.syntax.lexer")
 local T = require("nupp.compiler.types")
 
+local regex = require("regex")
+local NEWLINEPATTERN = regex.compile([=[[\n\r]]=])
+
 local semantic = {}
 
 --- A coloured span, before the protocol's relative encoding flattens it. A token that
@@ -343,7 +346,7 @@ function semantic.addSemanticSpan(
     local pos = 1
     while pos <= #spanText do
         -- Split where the protocol ends a line: `\n`, `\r\n`, or a lone `\r`.
-        local newline = spanText:find("[\r\n]", pos)
+        local newline = NEWLINEPATTERN:find(spanText, pos)?.start
         local finish = newline and newline - 1 or #spanText
         if finish >= pos then
             local startOffset = offset + pos - 1

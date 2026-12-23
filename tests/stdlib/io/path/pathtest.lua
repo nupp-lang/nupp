@@ -13,6 +13,9 @@ local native = require("nupp.compiler.native")
 local stdlib = require("nupp.compiler.stdlib")
 local pathtext = require("nupp.io.path.pathtext")
 
+local regex = require("regex")
+local UNIQUEPATTERN = regex.compile([[([A-Fa-f0-9]+)$]])
+
 local M = {}
 
 local path, previous, root
@@ -21,13 +24,13 @@ local unavailable
 
 local function temporaryRoot()
     local base = os.getenv("TMPDIR") or os.getenv("TEMP") or "/tmp"
-    base = base:gsub("\\", "/")
+    base = base:replace("\\", "/")
     -- Suite shards start in the same second with the same random seed. Include
     -- a per-process address so one shard cannot remove another shard's root.
-    local unique = tostring({}):match("(%x+)$") or "0"
+    local unique = UNIQUEPATTERN:find(tostring({}))?.:get(1) or "0"
 
     return (
-        base:gsub("/$", "")
+        base:cutsuffix("/")
     ) .. "/nupp-path-test-" .. tostring(os.time()) .. "-" .. unique .. "-" .. tostring(math.random(1, 1e9))
 end
 
@@ -228,14 +231,11 @@ function M.pathStagesOnlyTheGenericFilesystemSlice()
     local source = assert(io.open("src/io/internal/path.nupp", "rb"))
     local text = source:read("*a")
     source:close()
-    assert(not text:find("nupp.runtime.native", 1, true), "the shared path implementation has no provider dependency")
+    assert(not text:has("nupp.runtime.native"), "the shared path implementation has no provider dependency")
     local provider = assert(io.open("src/nupp/runtime/provider/nativepath.nupp", "rb"))
     local providerText = provider:read("*a")
     provider:close()
-    assert(
-        providerText:find('require("nupp.vm.files")', 1, true),
-        "the native path provider calls the VM's filesystem host"
-    )
+    assert(providerText:has("require(\"nupp.vm.files\")"), "the native path provider calls the VM's filesystem host")
 end
 
 -- The scalar rules take the spelling convention as data, so both platforms are
@@ -405,10 +405,10 @@ function M.storageDerivationKeepsItsRootAndPortableComponents()
     )
     local canonical, reason = file:canonicalize()
     test.eq(canonical, nil)
-    assert(reason:find("canonicalize", 1, true))
+    assert(reason:has("canonicalize"))
     local relative, relativeReason = file:relativeto(root)
     test.eq(relative, nil)
-    assert(relativeReason:find("relativeto", 1, true))
+    assert(relativeReason:has("relativeto"))
 end
 
 function M.pathCachingNeverGrantsStorageAuthorityFromText()

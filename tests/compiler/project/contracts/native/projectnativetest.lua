@@ -10,6 +10,10 @@ local remove = fixture.remove
 local hostSystem = require("helpers.projectfixture").hostSystem
 local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
 
+local regex = require("regex")
+local COREBUNDLEPATTERN = regex.compile([[\.core/[A-Fa-f0-9]+/[^/]+\.bundle$]])
+local NAMEPATTERN = regex.compile([[[^/]+$]])
+
 local M = {}
 
 function M.subprocessPreservesEmptyArguments()
@@ -37,7 +41,7 @@ end
 local function builtBundle(dir)
     local state = assert(fixture.json.decode(fixture.read(dir .. "/out/.nupp-state.json")))
     for path in pairs(state.outputs) do
-        if path:match("%.core/%x+/[^/]+%.bundle$") then
+        if COREBUNDLEPATTERN:test(path) then
             return fs.join(dir, path), state
         end
     end
@@ -111,7 +115,7 @@ end
         buildAndRun("42")
         buildAndRun("42")
         local model = fs.join(root, "model/src/model.nupp")
-        fixture.write(model, (fixture.read(model):gsub("return 40", "return 45")))
+        fixture.write(model, (fixture.read(model):replace("return 40", "return 45")))
         buildAndRun("47")
     end)
     remove(root)
@@ -160,7 +164,7 @@ export function add(a: int32, b: int32): int32 return physics_add(a, b) end
     local copied, detail = process.capture({"cp", "-R", dir .. "/dist/.", moved})
     testAssert.eq(copied, 0, detail)
     remove(dir)
-    local name = executable:match("[^/]+$")
+    local name = NAMEPATTERN:find(executable)?.text
     local status, result = process.capture({moved .. "/" .. name}, {cwd = away})
     remove(moved);
     remove(away)
@@ -207,7 +211,7 @@ function M.logicalLibraryDestinationCollisionsAreRefused()
         {["one/" .. filename] = "first library", ["two/" .. filename] = "second library", ["out/lib/.keep"] = "",},
         {first = {file = filename, from = "one/" .. filename}, second = {file = filename, from = "two/" .. filename}}
     )
-    assert(problem:find("different contents", 1, true), problem)
+    assert(problem:has("different contents"), problem)
 end
 
 function M.logicalLibraryCollisionsFollowTheTargetFileSystem()
@@ -216,7 +220,7 @@ function M.logicalLibraryCollisionsFollowTheTargetFileSystem()
         {upper = {file = "Tiny.dll", from = "one/Tiny.dll"}, lower = {file = "tiny.dll", from = "two/tiny.dll"}},
         {target = "x86_64-pc-windows-msvc"}
     )
-    assert(problem:find("different contents", 1, true), problem)
+    assert(problem:has("different contents"), problem)
 end
 
 function M.standaloneLogicalLibrariesRefuseSharedSidecars()
@@ -226,7 +230,7 @@ function M.standaloneLogicalLibrariesRefuseSharedSidecars()
         {physics = {file = filename, from = "vendor/" .. filename}},
         {standalone = true}
     )
-    assert(problem:find("standalone", 1, true), problem)
+    assert(problem:has("standalone"), problem)
 end
 
 -- Two companions that name each other, and an unused library that did not
@@ -302,7 +306,7 @@ function M.logicalLibrariesTravelBesideTheirArtifact()
     local refused, changed = libraries.beside(dir .. "/dist/app", sidecars, {}, digest)
     remove(dir)
     testAssert.eq(refused, nil, "a sidecar changed after staging is not carried")
-    assert(tostring(changed):find("changed before packaging", 1, true), tostring(changed))
+    assert(tostring(changed):has("changed before packaging"), tostring(changed))
 end
 
 function M.removingACaseAliasKeepsTheLibraryTheTargetStillOwns()
@@ -346,7 +350,7 @@ build = {kind = "binary", stub = "nupp", entries = {"main"}, outDir = "out"}}]],
     for _, diagnostic in ipairs(diagnostics) do
         messages[#messages + 1] = diagnostic.msg or diagnostic.message or ""
     end
-    assert(table.concat(messages, "\n"):find("NUPP2912", 1, true), table.concat(messages, "\n"))
+    assert(table.concat(messages, "\n"):has("NUPP2912"), table.concat(messages, "\n"))
 end
 
 return M

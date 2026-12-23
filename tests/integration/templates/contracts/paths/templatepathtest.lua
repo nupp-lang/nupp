@@ -46,7 +46,7 @@ function M.aDestinationIsFreeWhenItHoldsNothingButGit()
     write(occupied .. "/something.txt", "x")
     local no, occupiedErr = template.plan(source, occupied)
     testAssert.eq(no, nil, "a directory with a file in it is refused")
-    assert(occupiedErr:find("not empty", 1, true), occupiedErr)
+    assert(occupiedErr:has("not empty"), occupiedErr)
 
     remove(dir)
     remove(empty)

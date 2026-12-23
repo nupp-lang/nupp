@@ -1,5 +1,8 @@
 module nupp.core.catalogpeclosures
 
+local regex = require("regex")
+local FOUNDPATTERN = regex.compile([[(?s)^(.*)/src$]])
+
 -- Closures, captures, errors and metamethods built by the partial evaluator
 -- (peclosurestest): every function here, nested ones included, is evaluated
 -- into its guest graph, and this module's initializer, lowered as any other,
@@ -134,7 +137,7 @@ end
 -- files it carries: a call's value, a test of it, and the next choice.
 local function chosen(make: any, named: any, fallback: any): any
     local made = make and make() or false
-    local found = named ~= nil and named ~= "" and named or fallback():match("^(.*)/src$")
+    local found = named ~= nil and named ~= "" and named or FOUNDPATTERN:find((fallback()))?.:get(1)
     if made then
         return found
     end

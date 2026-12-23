@@ -6,6 +6,22 @@
 -- fixture text; `check` takes the runs from `ctx.runBlocks` when a test
 -- gives one, and starts `./bin/nupp run` once a block otherwise.
 
+local regex = require("regex")
+local DOCSPATTERN = regex.compile([[(?s)^docs/.+\.md$]])
+local OPTIONSPATTERN = regex.compile([=[(?s)^[[:space:]]*lua(.*)$]=])
+local BLOCKSPATTERN = regex.compile([=[^[[:space:]:\[]]=])
+local NORMALIZEPATTERN = regex.compile([[[\t ]+]])
+local TEXTPATTERN = regex.compile([=[(?s)^(.*?)[[:space:]]+--[[:space:]]]=])
+local TEXTPATTERN2 = regex.compile([=[(?s)^(.*?)[[:space:]]+--$]=])
+local CODEPATTERN = regex.compile([[(?s)^(.*?)--]])
+local PRINTPATTERN = regex.compile([=[print[[:space:]]*\(]=])
+local PIECEPATTERN = regex.compile([[(?s)(.*?)\.\.\.]])
+local PUNCTPATTERN = regex.compile([=[[[:punct:]]]=])
+local FIRSTPATTERN = regex.compile([=[[^\n]*[^[:space:]][^\n]*]=])
+local DIGITSPATTERN = regex.compile([[[0-9]+]])
+local NAMEPATTERN = regex.compile([=[[^A-Za-z0-9]]=])
+local LINEPATTERN = regex.compile([[[^\n]+]])
+
 local change = dofile("scripts/authorchecks/change.lua")
 local markdown = dofile("scripts/authorchecks/markdown.lua")
 local M = {}
@@ -18,7 +34,7 @@ M.JOBS = 4
 
 --- Whether `path` is a page whose examples run.
 function M.isPage(path)
-    return path ~= nil and (path:match("^docs/.+%.md$") ~= nil or path == "README.md")
+    return path ~= nil and (DOCSPATTERN:test(path) or path == "README.md")
 end
 
 --- The `lua` blocks of page `lines`, each with `line`, `last`, `body`, and
@@ -26,10 +42,10 @@ end
 function M.blocks(lines)
     local out = {}
     for _, block in ipairs(markdown.blocks(lines)) do
-        local options = block.info:match("^%s*lua(.*)$")
-        if options and (options == "" or options:match("^[%s:%[]")) then
+        local options = OPTIONSPATTERN:find(block.info)?.:get(1)
+        if options and (options == "" or BLOCKSPATTERN:test(options)) then
             for _, marker in ipairs(M.MARKERS) do
-                if options:find(":" .. marker, 1, true) then
+                if options:has(":" .. marker) then
                     block.marker = marker
                     break
                 end
@@ -42,7 +58,7 @@ function M.blocks(lines)
 end
 
 local function normalize(text)
-    return (text:gsub("[ \t]+", " "):gsub("^ ", ""):gsub(" $", ""))
+    return ((NORMALIZEPATTERN:replace(text, " "):cutprefix(" ")):cutsuffix(" "))
 end
 
 --- The claims of `block`, in order, each `{line = N, text = T}` with N the
@@ -50,16 +66,16 @@ end
 function M.claims(block)
     local claims, unclaimed = {}, {}
     for i, line in ipairs(block.body) do
-        local at = line:find("-->", 1, true)
+        local at = line:index("-->")
         local page = block.line + i
         if at then
             local text = line:sub(at + 3)
             -- A note may follow the claim after ` -- `.
-            text = text:match("^(.-)%s+%-%-%s") or text:match("^(.-)%s+%-%-$") or text
+            text = TEXTPATTERN:find(text)?.:get(1) or TEXTPATTERN2:find(text)?.:get(1) or text
             claims[#claims + 1] = {line = page, text = normalize(text)}
         else
-            local code = line:match("^(.-)%-%-")
-            if code and code:find("print%s*%(") then
+            local code = CODEPATTERN:find(line)?.:get(1)
+            if code and PRINTPATTERN:test(code) then
                 unclaimed[#unclaimed + 1] = page
             end
         end
@@ -72,8 +88,9 @@ end
 --- space, ends trimmed, and `...` standing for any text.
 function M.matches(claim, text)
     local pieces = {}
-    for piece in (claim .. "..."):gmatch("(.-)%.%.%.") do
-        pieces[#pieces + 1] = piece:gsub("%p", "%%%0")
+    for piecematch in PIECEPATTERN:each(claim .. "...") do
+        local piece = piecematch:get(1)
+        pieces[#pieces + 1] = PUNCTPATTERN:replace(piece, "%${0}")
     end
 
     return normalize(text):match("^" .. table.concat(pieces, ".-") .. "$") ~= nil
@@ -81,7 +98,7 @@ end
 
 --- Nil when `output` is what `claims` say, else why not.
 function M.compare(claims, output)
-    local lines = change.lines((output or ""):gsub("\r\n", "\n"))
+    local lines = change.lines((output or ""):replace("\r\n", "\n"))
     for i = 1, math.max(#claims, #lines) do
         local claim, got = claims[i], lines[i]
         if not claim then
@@ -158,7 +175,7 @@ function M.judge(examples, runs, ctx)
         elseif run.hung then
             why = ("ran past its %d s bound"):format(M.RUN_BOUND)
         elseif run.status ~= 0 then
-            local first = (run.err or ""):match("[^\n]*%S[^\n]*") or ""
+            local first = FIRSTPATTERN:find(run.err or "")?.text or ""
             why = ("exited %d: %s"):format(run.status, first)
         else
             why = M.compare(example.claims, run.out)
@@ -212,13 +229,13 @@ local function runFiles(ctx, names, killer)
         -- Each run has a process group of its own, which the row's kill does
         -- not reach, so the runs still going are killed by their file's path.
         if stopped then
-            change.command("pkill -KILL -f " .. change.quote(change.command("pwd -P"):gsub("%s+$", "") .. "/" .. dir))
+            change.command("pkill -KILL -f " .. change.quote(change.command("pwd -P"):trimend() .. "/" .. dir))
         end
     end
     local runs = {}
     for i, name in ipairs(names) do
         local file = dir .. name
-        local status = tonumber((change.readFile(file .. ".status") or ""):match("%d+"))
+        local status = tonumber(DIGITSPATTERN:find(change.readFile(file .. ".status") or "")?.text)
         -- 142 is 128 + SIGALRM: the block's own bound stopped it.
         if status == 142 then
             runs[i] = {hung = true}
@@ -236,7 +253,7 @@ function M.runAll(ctx, examples)
     change.command("mkdir -p build/doc-examples")
     local names = {}
     for i, example in ipairs(examples) do
-        local name = example.path:gsub("[^%w]", "_") .. "_" .. example.block.line .. ".lua"
+        local name = NAMEPATTERN:replace(example.path, "_") .. "_" .. example.block.line .. ".lua"
         local handle = assert(io.open("build/doc-examples/" .. name, "wb"))
         handle:write(table.concat(example.block.body, "\n"), "\n")
         handle:close()
@@ -253,7 +270,8 @@ function M.check(c, ctx)
         local listed = ctx.listPages and ctx.listPages()
             or c.commit and change.command("git ls-tree -r --name-only " .. change.quote(c.commit))
             or change.command("git ls-files")
-        for path in listed:gmatch("[^\n]+") do
+        for pathmatch in LINEPATTERN:each(listed) do
+            local path = pathmatch.text
             if M.isPage(path) then
                 pages[#pages + 1] = path
             end

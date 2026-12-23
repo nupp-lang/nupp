@@ -25,6 +25,10 @@ local indexedViews = require("nupp.compiler.types.indexedviews")
 local settypes = require("nupp.compiler.types.settypes")
 local state = require("nupp.compiler.check.state")
 
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([[^[^.]+]])
+local ROOTPATTERN2 = regex.compile([[^[^*.]+]])
+
 local isA = relations.isA
 local rawType = T.unwrapOwnership
 
@@ -1100,7 +1104,7 @@ export function install(c: state.Checker): state.StatHandlers
         for _, target in ipairs(stat.targets) do
             local key = pathKey(target)
             if key then
-                local root = key:match("^[^.]+")
+                local root = ROOTPATTERN:find(key)?.text
                 local rootEntry = root and c.lookupEntry(root) or nil
                 local functionBody: any = c.functionBodies[#c.functionBodies]
                 if root and rootEntry and functionBody then
@@ -1119,7 +1123,7 @@ export function install(c: state.Checker): state.StatHandlers
                         recordWrite(functionBody, rootEntry, key:sub(#root + 1))
                     end
                 end
-                if key:find(".", 1, true) then
+                if key:has(".") then
                     -- A write beneath a name reaches every copy that speaks for it.
                     facts.clearWrite(key)
                 else
@@ -1153,7 +1157,7 @@ export function install(c: state.Checker): state.StatHandlers
                         facts.clearWrite(baseKey, true)
                         facts.clearAliasesBelow(baseKey)
                     end
-                    local root = written and written:match("^[^.*]+") or nil
+                    local root = written and ROOTPATTERN2:find(written)?.text or nil
                     local rootEntry = root and c.lookupEntry(root) or nil
                     local functionBody: any = c.functionBodies[#c.functionBodies]
                     if written

@@ -6,7 +6,10 @@ local test = require("assert")
 local route = require("nupp.compiler.pe.route")
 local native = require("nupp.compiler.vm.nativegraph")
 local fs = require("nupp.compiler.fs")
-local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
+local ROOT = fs.absolute(assert(ROOTPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)) .. "/..")
 local graph = require("nupp.compiler.vm.graph")
 local units = require("nupp.compiler.pe.units")
 local unitoptions = require("helpers.unitoptions")
@@ -50,7 +53,7 @@ end
 local function refuses(action, text)
     local ok, problem = pcall(action)
     assert(not ok, "accepted invalid frontend state")
-    assert(tostring(problem):find(text, 1, true), tostring(problem))
+    assert(tostring(problem):has(text), tostring(problem))
 end
 
 local function calls(g)
@@ -616,7 +619,7 @@ function M.closedGuestFixtureRetainsOuterComparisonAcrossLogicalRHS()
     graph.verify(g)
     -- Its one variable is known, so the fixture's answer is computed.
     assert(#g.blocks == 1 and g.blocks[1].term.value == constant(g, "42"))
-    p = checked((source:gsub("answer%(%): integer\n    local n: integer = 4", "answer(n: integer): integer")))
+    p = checked((source:replace("answer(): integer\n    local n: integer = 4", "answer(n: integer): integer")))
     owner = program.select(p, "callfront_fixture", "First.answer")
     g = program.ownerGraph(p, owner, route.profile())
     graph.verify(g)
@@ -721,7 +724,7 @@ function M.dynamicStringReadsCarryCanonicalLibrary()
         "local function use(value) return value.sub end; return use('abc')"
     }) do
         assert(graph.mayTakeLibraryValue(parser.parse(source, "=string-meta-discovery.nupp").root), source)
-        if not source:find("_G", 1, true) and not source:find("local get=", 1, true) then
+        if not source:has("_G") and not source:has("local get=") then
             assert(not graph.mayTakeLibraryValue(parser.parse(source, "=string-meta-discovery.nupp").root, false))
         end
     end

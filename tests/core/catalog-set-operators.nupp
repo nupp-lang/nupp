@@ -195,7 +195,7 @@ local untouched = table.createset("existing")
 local ok, reason = pcall(function(): nil
     table.setunion(untouched, RefusingView(destination = untouched))
 end)
-assert(not ok and tostring(reason):find("view stopped", 1, true) and #untouched == 1 and untouched.new == nil)
+assert(not ok and tostring(reason):has("view stopped") and #untouched == 1 and untouched.new == nil)
 
 local calls = 0
 local slots = {a}

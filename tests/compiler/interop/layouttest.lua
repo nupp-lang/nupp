@@ -126,7 +126,7 @@ function M.retiredGlobalDescriptorTypesAreRejected()
     for _, name in ipairs({"Layout", "LayoutField", "LuaFile", "Assertion", "DateFields"}) do
         local found = false
         for _, diagnostic in ipairs(diagnostics("local value: " .. name .. " = nil\n")) do
-            if diagnostic.severity == "error" and diagnostic.msg:find(name, 1, true) then
+            if diagnostic.severity == "error" and diagnostic.msg:has(name) then
                 found = true
             end
         end
@@ -142,7 +142,7 @@ local struct Point
 end
 return layoutof(Point)
 ]])) do
-        refused = refused or diagnostic.severity == "error" and diagnostic.msg:find("layoutof", 1, true) ~= nil
+        refused = refused or diagnostic.severity == "error" and diagnostic.msg:has("layoutof")
     end
     testAssert.eq(refused, true, "the bare layoutof global is removed")
 end
@@ -326,7 +326,7 @@ return types.layoutof(Point)
         end
     end
     assert(found, "a record is a table and has no C layout")
-    assert(found.help and found.help:find("record", 1, true), "and the message says why")
+    assert(found.help and found.help:has("record"), "and the message says why")
 end
 
 function M.aNonStructArgumentIsRefused()
@@ -455,7 +455,7 @@ return Loop
         end
     end
     assert(found, "a struct containing itself by value has no size")
-    assert(found.help and found.help:find("pointer", 1, true), "and the repair is a pointer")
+    assert(found.help and found.help:has("pointer"), "and the repair is a pointer")
 end
 
 function M.aMutualCycleIsCaughtToo()

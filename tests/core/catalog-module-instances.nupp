@@ -10,7 +10,7 @@ const luaload = require("nupp.runtime.luaload")
 const path = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/catalog-instance-module.chunk"
 
 local function cites(message: any, text: string): boolean
-    return string.find(tostring(message), text, 1, true) ~= nil
+    return tostring(message):has(text)
 end
 
 -- The program's own require, as a value: what it answers for a core call

@@ -43,7 +43,7 @@ end
 
 local function refuses(action, expected)
     local okay, why = pcall(action)
-    assert(not okay and tostring(why):find(expected, 1, true), tostring(why))
+    assert(not okay and tostring(why):has(expected), tostring(why))
 end
 
 local function copy(value)

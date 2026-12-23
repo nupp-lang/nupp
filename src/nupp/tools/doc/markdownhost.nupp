@@ -15,6 +15,10 @@ const envMod = require("nupp.compiler.project.env")
 const fs = require("nupp.compiler.fs")
 const process = require("nupp.compiler.process")
 
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[[^\n\r]+]])
+local NONSPACEPATTERN = regex.compile([=[[^[:space:]]]=])
+
 const windows = package.config:sub(1, 1) == "\\"
 
 local settled = false
@@ -33,8 +37,9 @@ local function provision(): string?
     -- Progress goes to standard error and the path to standard output; the
     -- capture merges them, so the path is the last line that says anything.
     local answer: string? = nil
-    for line in text:gmatch("[^\r\n]+") do
-        if line:match("%S") then
+    for linematch in LINEPATTERN:each(text) do
+        local line = linematch.text
+        if NONSPACEPATTERN:test(line) then
             answer = line
         end
     end

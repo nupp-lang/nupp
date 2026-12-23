@@ -4,7 +4,7 @@ local ROOT = HERE .. "/.."
 local M = {}
 
 local function quote(value)
-    return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+    return "'" .. tostring(value):replace("'", "'\\''") .. "'"
 end
 
 local function write(path, text)
@@ -80,7 +80,7 @@ function M.helperSeedsOnlyReusableWorktreeState()
     ):format(quote(origin), quote(task))
     assert(os.execute(command) == 0, "worktree helper failed")
     assert(read(task .. "/build/cache/checks.buf") == "compiler-cache\n", "the incremental cache was not seeded")
-    assert(read(task .. "/build/.nupp-test-times.json"):find('"slow":10', 1, true), "test timings were not seeded")
+    assert(read(task .. "/build/.nupp-test-times.json"):has("\"slow\":10"), "test timings were not seeded")
     assert(read(task .. "/build/nupp/tools/main.lua") == "return true\n", "a current compiler was not seeded")
     for _, name in ipairs({"serde", "bytes", "io"}) do
         assert(

@@ -1,4 +1,7 @@
 local fixture = require("helpers.templatefixture")
+
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[[^\n]+]])
 local testAssert = fixture.testAssert
 local template = fixture.template
 local ROOT = fixture.ROOT
@@ -17,7 +20,7 @@ function M.everyBuiltInTemplateFileIsStagedByTheManifest()
     local staged = {}
     for _, target in pairs(manifest.build.targets) do
         for _, resource in ipairs(target.resources or {}) do
-            if type(resource) == "table" and resource.source:match("^templates/") then
+            if type(resource) == "table" and resource.source:startswith("templates/") then
                 staged[resource.source] = true
             end
         end
@@ -33,7 +36,8 @@ function M.everyBuiltInTemplateFileIsStagedByTheManifest()
         "cd '" .. ROOT .. "' && git -c core.fsmonitor=false ls-files --cached --others --exclude-standard templates"
     )
     local missing = {}
-    for relative in listing:gmatch("[^\n]+") do
+    for relativematch in LINEPATTERN:each(listing) do
+        local relative = relativematch.text
         if not staged[relative] then
             missing[#missing + 1] = relative
         end

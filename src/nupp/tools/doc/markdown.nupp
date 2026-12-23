@@ -18,6 +18,17 @@ local constructors = require("nupp.tools.doc.constructors")
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
 
+local regex = require("regex")
+local TYPECONTEXTPATTERN = regex.compile([[^[A-Za-z0-9_]+]])
+local OWNERPATTERN = regex.compile([[(?s)^(.*)\.[^.]+$]])
+local FIRSTPATTERN = regex.compile([[(?s)^([A-Za-z0-9_]+)\.(.*)$]])
+local RESOLVEPATTERN = regex.compile([[([^.]+)$]])
+local LEADINGPATTERN = regex.compile([=[(?s)^([[:space:]]*)(.*?)([[:space:]]*)$]=])
+local TEXTPATTERN = regex.compile([[\r\n?]])
+local LINEPATTERN = regex.compile([[(?s)(.*?)\n]])
+local NAMEPATTERN = regex.compile([[^([A-Za-z0-9._]+)]])
+local WRAPPEDPATTERN = regex.compile([=[=[[:space:]]*affine[[:space:]]*\([[:space:]]*([A-Za-z_][A-Za-z0-9._]*)]=])
+
 local markdownEscape, markdownCell = stringsMod.markdownEscape, stringsMod.markdownCell
 local childModules = extractMod.children
 local symbolLinkIndex = urlsMod.symbolLinkIndex
@@ -41,10 +52,12 @@ local constructionIndex = {}
 local typeOwner = ""
 local typeParameters: {[string]: boolean} = {}
 local primitiveTypes: {[string]: boolean} = {}
-for name in (
-    "any unknown never nil boolean string number integer table thread userdata cdata cstring voidptr "
-    .. "float int8 int16 int32 int64 uint8 uint16 uint32 uint64 type typepack"
-):gmatch("%S+") do
+for _, name in ipairs(
+    (
+        "any unknown never nil boolean string number integer table thread userdata cdata cstring voidptr "
+        .. "float int8 int16 int32 int64 uint8 uint16 uint32 uint64 type typepack"
+    ):fields()
+) do
     primitiveTypes[name] = true
 end
 
@@ -55,7 +68,7 @@ local function typeContext(path, parameters)
         typeParameters[name] = true
     end
     for _, parameter in ipairs(parameters or {}) do
-        typeParameters[parameter.name:match("^[%w_]+") or parameter.name] = true
+        typeParameters[TYPECONTEXTPATTERN:find(parameter.name)?.text or parameter.name] = true
     end
 
     return function()
@@ -95,7 +108,7 @@ end
 
 local function codeSpan(value: string): string
     local delimiter = "`"
-    while value:find(delimiter, 1, true) do
+    while value:has(delimiter) do
         delimiter = delimiter .. "`"
     end
     if value:sub(1, 1) == "`" or value:sub(-1) == "`" then
@@ -126,11 +139,12 @@ local function typeSpan(source: string): string
             if url then
                 return url ~= "" and url or nil
             end
-            owner = owner:match("^(.*)%.[^.]+$") or ""
+            owner = OWNERPATTERN:find(owner)?.:get(1) or ""
         end
         local context = typeModule
         if context then
-            local first, rest = name:match("^([%w_]+)%.(.*)$")
+            local firstmatch = FIRSTPATTERN:find(name)
+            local first, rest = firstmatch?.:get(1), firstmatch?.:get(2)
             first = first or name
             local imported = context.imports and context.imports[first]
             local canonical
@@ -138,7 +152,7 @@ local function typeSpan(source: string): string
                 local member = context.importedMembers and context.importedMembers[first]
                 local selected = member and (member .. (rest and "." .. rest or "")) or rest or ""
                 canonical = imported .. "." .. selected
-            elseif rest and (first == context.moduleLocal or first == context.name:match("([^.]+)$")) then
+            elseif rest and (first == context.moduleLocal or first == RESOLVEPATTERN:find(context.name)?.:get(1)) then
                 canonical = context.name .. "." .. rest
             end
             if canonical then
@@ -197,7 +211,8 @@ local function typeSpan(source: string): string
     end)
 
     local function fragment(value)
-        local leading, body, trailing = value:match("^(%s*)(.-)(%s*)$")
+        local leadingmatch = LEADINGPATTERN:find(value)
+        local leading, body, trailing = leadingmatch?.:get(1), leadingmatch?.:get(2), leadingmatch?.:get(3)
         return leading .. (body ~= "" and codeSpan(body) or "") .. trailing
     end
 
@@ -231,9 +246,10 @@ end
 
 local function definition(out, term, description)
     out[#out + 1] = term
-    local text = prose(description):gsub("\r\n?", "\n")
+    local text = TEXTPATTERN:replace(prose(description), "\n")
     local first = true
-    for line in (text .. "\n"):gmatch("(.-)\n") do
+    for linematch in LINEPATTERN:each(text .. "\n") do
+        local line = linematch:get(1) as string
         out[#out + 1] = (first and ":   " or "    ") .. line
         first = false
     end
@@ -390,8 +406,8 @@ local function markdownMemberSummary(out, members, heading, title, path, superty
     local overview = {}
     local implemented = {}
     for _, supertype in ipairs(supertypes or {}) do
-        local name = supertype:match("^([%w_.]+)") or supertype
-        local owner = path:match("^(.*)%.[^.]+$")
+        local name = NAMEPATTERN:find(supertype)?.:get(1) or supertype
+        local owner = OWNERPATTERN:find(path)?.:get(1)
         local target = anchors and (anchors[name] or owner and anchors[owner .. "." .. name]) or known and known[name]
         local label = codeSpan(supertype)
         implemented[#implemented + 1] = target and target ~= "" and "[" .. label .. "](" .. target .. ")" or label
@@ -434,7 +450,7 @@ local function renderMarkdownMembers(out, members, level)
                 and not member.isAlias
                 and typeSpan(member.type)
                 or nil
-            if fieldType and fieldType:find("](", 1, true) then
+            if fieldType and fieldType:has("](") then
                 out[#out + 1] = codeSpan(member.name .. ":") .. " " .. fieldType
             else
                 out[#out + 1] = "```nupp"
@@ -508,9 +524,9 @@ local function renderMarkdownItem(out, item, level, bodyOnly, path)
         out[#out + 1] = prose(item.doc.text);
         out[#out + 1] = ""
     end
-    local wrapped = item.kind == "type" and item.signature:match("=%s*affine%s*%(%s*([%a_][%w_%.]*)") or nil
+    local wrapped = item.kind == "type" and WRAPPEDPATTERN:find(item.signature)?.:get(1) or nil
     local linked = wrapped and typeSpan(wrapped) or nil
-    if linked and linked:find("](", 1, true) then
+    if linked and linked:has("](") then
         out[#out + 1] = "See " .. linked .. " for the wrapped type's operations."
         out[#out + 1] = ""
     end
@@ -655,7 +671,7 @@ function markdown.moduleOverview(module: Module, all: {Module}, prefix: string?)
         end
         groups[#groups + 1] = {title = "Submodules", entries = entries}
     end
-    local tail = module.name:match("([^.]+)$") or module.name
+    local tail = RESOLVEPATTERN:find(module.name)?.:get(1) or module.name
     local comptimeEntries: {string} = {}
     for _, group in ipairs(itemGroups(module.items)) do
         local entries: {string} = {}

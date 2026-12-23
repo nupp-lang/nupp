@@ -52,7 +52,7 @@ print(range)
         text[#text + 1] = diagnostic.msg or diagnostic.message
     end
     text = table.concat(text, "\n")
-    assert(text:find("standard Span or SoA view", 1, true), text)
+    assert(text:has("standard Span or SoA view"), text)
 end
 
 -- NaN fails every comparison, so a guard written `index < 1 or index > count`
@@ -123,10 +123,10 @@ return Probe
             -- Refused by the bounds check, or earlier, where an integer is required.
             local message = tostring(got)
             assert(
-                message:find("out of bounds", 1, true)
-                or message:find("cannot be negative", 1, true)
-                or message:find("expected an exact integer", 1, true)
-                or message:find("integer out of range", 1, true),
+                message:has("out of bounds")
+                or message:has("cannot be negative")
+                or message:has("expected an exact integer")
+                or message:has("integer out of range"),
                 ("%s(%s): %s"):format(name, tostring(bad), tostring(got))
             )
             for at = 1, 4 do

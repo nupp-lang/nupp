@@ -10,6 +10,12 @@ local HERE = require("helpers.paths").absoluteTests
 local NUPP = require("helpers.nuppcommand").command
 local incli = require("helpers.incli")
 
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([[(?s)^#/definitions/(.+)$]])
+local CODEPATTERN = regex.compile([=[__exit__:([0-9]+)[[:space:]]*$]=])
+local EXITPATTERN = regex.compile([=[__exit__:[0-9]+[[:space:]]*$]=])
+local NUPPPATTERN = regex.compile([[^NUPP[0-9][0-9][0-9][0-9]$]])
+
 local M = {}
 
 --- A JSON Schema validator covering exactly the keywords the schemas use:
@@ -19,7 +25,7 @@ local function validate(value, schema, root, path)
     root, path = root or schema, path or "$"
     local ref = schema["$ref"]
     if ref then
-        local name = ref:match("^#/definitions/(.+)$")
+        local name = NAMEPATTERN:find(ref)?.:get(1)
         assert(name, "unsupported $ref " .. ref)
         local target = (root.definitions or {})[name]
         assert(target, "no definition named " .. name)
@@ -115,14 +121,14 @@ local function statusOf(dir, argv)
     local words = incli.words(argv)
     -- `nupp test` starts the test runner and its workers, which a run inside
     -- this runner cannot stand in for: kept as a process (real worker processes).
-    if words[1] == "test" and not argv:find("--schema", 1, true) then
+    if words[1] == "test" and not argv:has("--schema") then
         local prefix = dir and ("cd '" .. dir .. "' && ") or ""
         local pipe = assert(io.popen(prefix .. ("%s %s 2>/dev/null; echo \"__exit__:$?\""):format(NUPP, argv)))
         local out = pipe:read("*a")
         pipe:close()
-        local code = assert(tonumber(out:match("__exit__:(%d+)%s*$")), "no exit status in:\n" .. out)
+        local code = assert(tonumber(CODEPATTERN:find(out)?.:get(1)), "no exit status in:\n" .. out)
 
-        return (out:gsub("__exit__:%d+%s*$", "")), code
+        return (EXITPATTERN:replace(out, "")), code
     end
     local code, out = incli.run(words, {cwd = dir})
 
@@ -310,7 +316,7 @@ local function holdsTheContract(dir, argv, options)
     local out, code = statusOf(dir, full)
     local label = full .. " (in " .. tostring(options.where or dir) .. ")"
     assert(code == 0 or code == 1, label .. " exits " .. code .. ", which is neither an answer nor a failure:\n" .. out)
-    assert(select(2, out:gsub("\n", "")) == 1 and out:sub(-1) == "\n", label .. " writes one line of JSON:\n" .. out)
+    assert(out:count("\n") == 1 and out:sub(-1) == "\n", label .. " writes one line of JSON:\n" .. out)
     local ok, decoded = pcall(json.decode, out)
     assert(ok and type(decoded) == "table", label .. " writes no JSON document:\n" .. out)
     local schemaText = capture(dir, schemaArgv .. " --schema")
@@ -337,7 +343,7 @@ local function holdsTheContract(dir, argv, options)
             for _, diagnostic in ipairs(decoded.diagnostics or {}) do
                 if diagnostic.severity == "error"
                     and type(diagnostic.code) == "string"
-                    and diagnostic.code:match("^NUPP%d%d%d%d$")
+                    and NUPPPATTERN:test(diagnostic.code)
                 then
                     coded = coded or diagnostic
                 end
@@ -535,10 +541,10 @@ function M.everyCommandDescribesItsJsonWithASchemaThatRequiresOk()
     for _, name in ipairs(cli.names()) do
         if name ~= "help" then
             local help = capture(nil, "help " .. name)
-            if help:find("--json", 1, true) then
-                assert(help:find("--schema", 1, true), name .. " offers --json without --schema")
+            if help:has("--json") then
+                assert(help:has("--schema"), name .. " offers --json without --schema")
             end
-            if name ~= "lsp" and help:find("--schema", 1, true) then
+            if name ~= "lsp" and help:has("--schema") then
                 local schema = json.decode(capture(nil, name .. " --schema"))
                 requiredAreDescribed(schema, name)
                 -- `run` is the exception: the program owns stdout.

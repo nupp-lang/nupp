@@ -6,12 +6,17 @@ local HERE = require("helpers.paths").absoluteTests
 local incli = require("helpers.incli")
 local json = require("testjson")
 
+local regex = require("regex")
+local SUBPATTERN = regex.compile([[(?s)^(.*)/[^/]+$]])
+local LINEPATTERN = regex.compile([[[^\n\r]+]])
+local PUNCTPATTERN = regex.compile([=[[[:punct:]]]=])
+
 local function tempProject(files)
     local dir = os.tmpname()
     os.remove(dir)
     assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
     for name, text in pairs(files) do
-        local sub = name:match("^(.*)/[^/]+$")
+        local sub = SUBPATTERN:find(name)?.:get(1)
         if sub then
             assert(os.execute("mkdir -p '" .. dir .. "/" .. sub .. "'") == 0)
         end
@@ -256,7 +261,7 @@ function M.buildReportsErrorsInDependencies()
         ["main.nupp"] = APP,
     })
     local out = nupp(dir, "build")
-    assert(out:find("NUPP2002", 1, true), "a type error inside a dependency is reported: " .. out)
+    assert(out:has("NUPP2002"), "a type error inside a dependency is reported: " .. out)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -303,7 +308,7 @@ function M.importCWritesAModule()
     -- runtime, so it is a module and must be built like one
     local dir = tempProject({["nupp.lua"] = 'return {include = {"."}}\n'})
     local out = nupp(dir, ("import-c '%s/fixtures/mini.h' --lib mini"):format(HERE))
-    assert(out:find("mini.nupp", 1, true), "names the module it wrote: " .. out)
+    assert(out:has("mini.nupp"), "names the module it wrote: " .. out)
     assert(exists(dir .. "/mini.nupp"), "output is a module, not a .d.nupp")
     assert(not exists(dir .. "/mini.d.nupp"), "no declaration file written")
     os.execute("rm -rf '" .. dir .. "'")
@@ -324,8 +329,8 @@ function M.buildTakesNoPositionalArguments()
     })
 
     local named = nupp(dir, "build docs")
-    assert(named:find("docs", 1, true), "the stray argument is named: " .. named)
-    assert(named:find("nupp help build", 1, true), "validation errors point to command help: " .. named)
+    assert(named:has("docs"), "the stray argument is named: " .. named)
+    assert(named:has("nupp help build"), "validation errors point to command help: " .. named)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -336,26 +341,26 @@ function M.readingSomethingThatIsNotAFileSaysWhy()
     local dir = tempProject({["src/mini.nupp"] = "function value(): number return 1 end\n"})
 
     local directory = nupp(dir, "check src")
-    assert(directory:find("src is a directory", 1, true), "a directory says it is one: " .. directory)
-    assert(not directory:find("nupp: nil", 1, true), "no failure reports itself as nil: " .. directory)
+    assert(directory:has("src is a directory"), "a directory says it is one: " .. directory)
+    assert(not directory:has("nupp: nil"), "no failure reports itself as nil: " .. directory)
 
     local missing = nupp(dir, "check nosuch.nupp")
-    assert(missing:find("nosuch.nupp", 1, true), "a missing file is named: " .. missing)
-    assert(not missing:find("nupp: nil", 1, true), "no failure reports itself as nil: " .. missing)
+    assert(missing:has("nosuch.nupp"), "a missing file is named: " .. missing)
+    assert(not missing:has("nupp: nil"), "no failure reports itself as nil: " .. missing)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
 function M.cliProvidesCommandHelpAndValidatesOptions()
     local help = nupp(nil, "help build")
-    assert(help:find("Build a configured project target", 1, true), "build help has a command summary: " .. help)
-    assert(help:find("--target NAME", 1, true), "build help documents target selection: " .. help)
+    assert(help:has("Build a configured project target"), "build help has a command summary: " .. help)
+    assert(help:has("--target NAME"), "build help documents target selection: " .. help)
 
     local missing = nupp(nil, "build --target")
-    assert(missing:find("option --target requires a value", 1, true), "missing option values are rejected: " .. missing)
-    assert(missing:find("nupp help build", 1, true), "validation errors point to command help: " .. missing)
+    assert(missing:has("option --target requires a value"), "missing option values are rejected: " .. missing)
+    assert(missing:has("nupp help build"), "validation errors point to command help: " .. missing)
 
     local unknown = nupp(nil, "check --wat")
-    assert(unknown:find("unknown option --wat", 1, true), "unknown options are rejected: " .. unknown)
+    assert(unknown:has("unknown option --wat"), "unknown options are rejected: " .. unknown)
 end
 
 -- There is one lowering, so there is no axis to select it: the flag, the manifest
@@ -373,27 +378,27 @@ function M.theLoweringDialectIsNotAnOptionAKeyOrAField()
     testAssert.eq(checked.dialect, nil, "the check report has no dialect")
     for _, command in ipairs({"check main.nupp", "build"}) do
         local refused = nupp(dir, ("%s --dialect luajit"):format(command))
-        assert(refused:find("unknown option --dialect", 1, true), command .. ": " .. refused)
+        assert(refused:has("unknown option --dialect"), command .. ": " .. refused)
     end
     local keyed = tempProject({
         ["nupp.lua"] = 'return {include = {"."}, build = {entries = {"main"}, dialect = "luajit"}}\n',
         ["main.nupp"] = "return 42\n",
     })
     local refused = nupp(keyed, "check")
-    assert(refused:find('has no key "dialect"', 1, true), refused)
+    assert(refused:has("has no key \"dialect\""), refused)
     os.execute("rm -rf '" .. dir .. "' '" .. keyed .. "'")
 end
 
 function M.cliProvidesMainHelpAndRefusesRemovedCommands()
     local main = nupp(nil, "--help")
-    assert(main:find("Usage:\n  nupp <command>", 1, true), "--help prints main help: " .. main)
-    assert(main:find("Commands:", 1, true), "main help lists commands: " .. main)
+    assert(main:has("Usage:\n  nupp <command>"), "--help prints main help: " .. main)
+    assert(main:has("Commands:"), "main help lists commands: " .. main)
 
     -- Each command's own `--help` is clitest's everyPublicCommandHelpHasExamples,
     -- which walks every subcommand and resolves the examples it prints.
 
     local removed = nupp(nil, "tasks")
-    assert(removed:find("unknown command tasks", 1, true), "the standalone tasks command still exists: " .. removed)
+    assert(removed:has("unknown command tasks"), "the standalone tasks command still exists: " .. removed)
 end
 
 -- The indented form is the same document with whitespace in it, so it is checked
@@ -407,7 +412,7 @@ function M.astCommandDumpsJsonSyntaxTreesCompactOrPretty()
     })
     local json = require("testjson")
     local compact = nuppJson(dir, "ast sample.nupp")
-    testAssert.eq(select(2, compact:gsub("\n", "")), 1, "the default report is one line")
+    testAssert.eq(compact:count("\n"), 1, "the default report is one line")
     local decoded = json.decode(compact)
     testAssert.eq(decoded.file, "sample.nupp", "JSON identifies the input")
     testAssert.eq(decoded.root.tag, "node", "JSON distinguishes nodes")
@@ -431,9 +436,9 @@ function M.astCommandDumpsJsonSyntaxTreesCompactOrPretty()
     assert(containsKind(decoded.root, "binop"), "JSON includes structural expression children")
 
     local pretty = nuppJson(dir, "ast --json-pretty sample.nupp")
-    assert(select(2, pretty:gsub("\n", "")) > 10, "the pretty report spans lines: " .. pretty)
-    assert(pretty:find('{\n  "', 1, true), "the pretty report indents members: " .. pretty)
-    assert(pretty:find('"diagnostics": []', 1, true), "an empty list stays on one line: " .. pretty)
+    assert(pretty:count("\n") > 10, "the pretty report spans lines: " .. pretty)
+    assert(pretty:has("{\n  \""), "the pretty report indents members: " .. pretty)
+    assert(pretty:has("\"diagnostics\": []"), "an empty list stays on one line: " .. pretty)
 
     local function same(a, b)
         if type(a) ~= type(b) then
@@ -502,7 +507,7 @@ return {
     assert(exists(dir .. "/out/app/main.lua"), "target clean preserves other outputs")
 
     local all = nupp(dir, "clean")
-    assert(all:find("removed out", 1, true), "clean reports all outputs: " .. all)
+    assert(all:has("removed out"), "clean reports all outputs: " .. all)
     assert(not exists(dir .. "/out/app/main.lua"), "clean removes module outputs")
     os.execute("rm -rf '" .. dir .. "'")
 end
@@ -512,7 +517,7 @@ function M.cleanRefusesPathsOutsideTheProject()
 return {build = {entries = {"main"}, outDir = "../outside"}}
 ]],})
     local out = nupp(dir, "clean")
-    assert(out:find("refusing to clean unsafe build output path", 1, true), "clean rejects parent traversal: " .. out)
+    assert(out:has("refusing to clean unsafe build output path"), "clean rejects parent traversal: " .. out)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -547,8 +552,9 @@ return {
     -- The listing is a table, so a row is a name, a kind and a description separated
     -- by runs of padding rather than by a fixed " - ".
     local function row(name)
-        for line in listed:gmatch("[^\r\n]+") do
-            if line:match("^" .. name:gsub("%p", "%%%0") .. "%f[%s]") then
+        for linematch in LINEPATTERN:each(listed) do
+            local line = linematch.text
+            if line:match("^" .. PUNCTPATTERN:replace(name, "%${0}") .. "%f[%s]") then
                 return line
             end
         end
@@ -558,31 +564,28 @@ return {
 
     assert(row("app (default)"), "text listing marks the default: " .. listed)
     assert(
-        row("app (default)"):find("Build the application", 1, true),
+        row("app (default)"):has("Build the application"),
         "text listing includes the default's description: " .. listed
     )
     assert(row("tools"), "text listing includes every task: " .. listed)
     assert(
-        row("test") and row("test"):find("Build and run", 1, true),
+        row("test") and row("test"):has("Build and run"),
         "text listing includes the configured test task: " .. listed
     )
     assert(
-        row("fixpoint") and row("fixpoint"):find("Verify", 1, true),
+        row("fixpoint") and row("fixpoint"):has("Verify"),
         "text listing includes the configured self-host task: " .. listed
     )
     assert(
-        row("release") and row("release"):find("Run the release tool", 1, true),
+        row("release") and row("release"):has("Run the release tool"),
         "text listing includes custom tasks: " .. listed
     )
-    assert(row("app (default)"):find("modules", 1, true), "and says what kind of entry each one is: " .. listed)
-    assert(
-        listed:find("app", 1, true) < listed:find("tools", 1, true),
-        "text listing is sorted by task name: " .. listed
-    )
+    assert(row("app (default)"):has("modules"), "and says what kind of entry each one is: " .. listed)
+    assert(listed:index("app") < listed:index("tools"), "text listing is sorted by task name: " .. listed)
 
     local detail = nupp(dir, "task --list --text app")
-    assert(detail:find("Output directory: out", 1, true), "text detail includes inherited configuration: " .. detail)
-    assert(detail:find("  - app.main", 1, true), "text detail includes entries: " .. detail)
+    assert(detail:has("Output directory: out"), "text detail includes inherited configuration: " .. detail)
+    assert(detail:has("  - app.main"), "text detail includes entries: " .. detail)
 
     local encoded = nupp(dir, "task --list --json app")
     local decoded = require("testjson").decode(encoded)
@@ -599,12 +602,12 @@ return {
 
     local fixpoint = nupp(dir, "task --list --text fixpoint")
     assert(
-        fixpoint:find("Stage zero: scripts/find-stage0", 1, true),
+        fixpoint:has("Stage zero: scripts/find-stage0"),
         "text detail includes self-host configuration: " .. fixpoint
     )
     local release = nupp(dir, "task --list --text release")
     assert(
-        release:find("Working directory: tools", 1, true),
+        release:has("Working directory: tools"),
         "text detail includes the configured working directory: " .. release
     )
     encoded = nupp(dir, "task --list --json release")
@@ -646,10 +649,7 @@ return {
 ]],
     })
     local out = nupp(dir, "task --list")
-    assert(
-        out:find("build.default references unknown target missing", 1, true),
-        "task discovery validates the manifest: " .. out
-    )
+    assert(out:has("build.default references unknown target missing"), "task discovery validates the manifest: " .. out)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -688,9 +688,9 @@ function M.aComputedRequireFindsItsModule()
     local out = nupp(dir, "build")
     testAssert.eq(out, "", "the program builds: " .. out)
     local built = capture(("cd '%s' && ./build/app"):format(dir))
-    assert(built:find("found", 1, true), "the module named only by a computed require is in the build: " .. built)
+    assert(built:has("found"), "the module named only by a computed require is in the build: " .. built)
     local ran = nupp(dir, "run src/app/main.nupp")
-    assert(ran:find("found", 1, true), "and the program finds it at run time: " .. ran)
+    assert(ran:has("found"), "and the program finds it at run time: " .. ran)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -705,8 +705,8 @@ function M.checksModulesNothingRequires()
         ] = "local orphan = {}\n\nfunction orphan.wrong(): string\n" .. "    return 42\nend\n\nreturn orphan\n",
     })
     local out = nupp(dir, "check")
-    assert(out:find("NUPP2002", 1, true), "the orphan's type error is reported: " .. out)
-    assert(out:find("orphan.nupp", 1, true), "and named: " .. out)
+    assert(out:has("NUPP2002"), "the orphan's type error is reported: " .. out)
+    assert(out:has("orphan.nupp"), "and named: " .. out)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -743,7 +743,7 @@ function M.targetSourcesRejectEmptyAndEscapingSelections()
     })
     local missingOut = nupp(missing, "build")
     assert(
-        missingOut:find("build.sources matched nothing: src/missing", 1, true),
+        missingOut:has("build.sources matched nothing: src/missing"),
         "a misspelled source set fails: " .. missingOut
     )
     os.execute("rm -rf '" .. missing .. "'")
@@ -756,7 +756,7 @@ function M.targetSourcesRejectEmptyAndEscapingSelections()
     })
     local escapingOut = nupp(escaping, "build")
     assert(
-        escapingOut:find("build.sources must stay inside the project", 1, true),
+        escapingOut:has("build.sources must stay inside the project"),
         "a source set cannot escape its project: " .. escapingOut
     )
     os.execute("rm -rf '" .. escaping .. "'")

@@ -10,6 +10,9 @@ local remove = fixture.remove
 local hostSystem = require("helpers.projectfixture").hostSystem
 local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
 
+local regex = require("regex")
+local RELATIVEPATTERN = regex.compile([[(?s)^<root>(.*)$]])
+
 local M = {}
 
 function M.testCommandBuildsThenRunsArgv()
@@ -70,7 +73,7 @@ end
 local function retainedProgram(dir)
     local state = fixture.json.decode(read(dir .. "/out/.nupp-state.json"))
     local payload = assert(state.testBuild and state.testBuild.payload, "the test build retains no program")
-    local relative = payload:match("^<root>(.*)$")
+    local relative = RELATIVEPATTERN:find(payload)?.:get(1)
 
     return relative and dir .. relative or payload
 end
@@ -217,7 +220,7 @@ function M.testBuildReuseSurvivesSeparateCliProcessesAndToolCallIds()
         })
         testAssert.eq(code, 0, output)
         -- Windows writes print's newline as CRLF.
-        testAssert.eq((output:gsub("\r\n", "\n")), "ok\n")
+        testAssert.eq((output:replace("\r\n", "\n")), "ok\n")
 
         -- An extensionless `output` gains the host's suffix; a missing file must
         -- not compare equal to itself and pass as a reuse.

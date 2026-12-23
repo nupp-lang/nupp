@@ -45,7 +45,7 @@ local adapter = {
 recursive = setmetatable({adapter = adapter}, core.Bound)
 for _ = 1, 2 do
     local ok, problem = pcall(codec.decode, codec, recursive, '{}')
-    assert(not ok and tostring(problem):find("recursive JSON extension initialization", 1, true))
+    assert(not ok and tostring(problem):has("recursive JSON extension initialization"))
 end
 assert(calls == 1, "recursive initialization was retried")
 codec:clear()

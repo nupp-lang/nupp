@@ -78,11 +78,11 @@ function M.headerOrdersByValueDependenciesAndAssertsEveryOffset()
     local position = assert(cabi.aggregate(exports.types.Position, TARGET))
     local motion = assert(cabi.aggregate(exports.types.Motion, TARGET))
     local header = assert(cabi.header({position, motion}, {}, "GAME_NUPP_H"))
-    local positionAt = assert(header:find("struct " .. position.tag, 1, true))
-    local motionAt = assert(header:find("struct " .. motion.tag, 1, true))
+    local positionAt = assert(header:index("struct " .. position.tag))
+    local motionAt = assert(header:index("struct " .. motion.tag))
     assert(positionAt < motionAt, "an embedded dependency is defined first")
-    assert(header:find("offsetof(" .. motion.typedef .. ", position) == 0", 1, true))
-    assert(header:find("offsetof(" .. motion.typedef .. ", flags) == 8", 1, true))
+    assert(header:has("offsetof(" .. motion.typedef .. ", position) == 0"))
+    assert(header:has("offsetof(" .. motion.typedef .. ", flags) == 8"))
     local repeated = assert(cabi.header({position, motion}, {}, "GAME_NUPP_H"))
     testAssert.eq(repeated, header, "header output is deterministic")
 end
@@ -119,12 +119,9 @@ function M.aGuardIsAlwaysACIdentifier()
     local exports = checked(SOURCE)
     local position = assert(cabi.aggregate(exports.types.Position, TARGET))
     local header = assert(cabi.header({position}, {}, "3d-game.h"))
-    assert(header:find("#ifndef NUPP_3D_GAME_H\n", 1, true), header:sub(1, 120))
+    assert(header:has("#ifndef NUPP_3D_GAME_H\n"), header:sub(1, 120))
     local absolute = assert(cabi.header({position}, {}, "/tmp/out/game.h"))
-    assert(
-        absolute:find("#ifndef TMP_OUT_GAME_H\n", 1, true),
-        "no reserved leading underscore: " .. absolute:sub(1, 120)
-    )
+    assert(absolute:has("#ifndef TMP_OUT_GAME_H\n"), "no reserved leading underscore: " .. absolute:sub(1, 120))
 end
 
 function M.functionRecordsRejectUnmodelledCallingConventions()
@@ -136,13 +133,13 @@ end
 
 function M.layoutAndSemanticChangesAlterThePublishedFingerprints()
     local first = checked(SOURCE)
-    local changed = checked(SOURCE:gsub("flags: uint32", "flags: uint16"))
+    local changed = checked(SOURCE:replace("flags: uint32", "flags: uint16"))
     local a = assert(cabi.aggregate(first.types.Motion, TARGET))
     local b = assert(cabi.aggregate(changed.types.Motion, TARGET))
     assert(a.semanticFingerprint ~= b.semanticFingerprint, "field width is semantic")
     assert(a.layoutFingerprint ~= b.layoutFingerprint, "field width changes the ABI")
 
-    local wide = checked(SOURCE:gsub("flags: uint32", "flags: float64"))
+    local wide = checked(SOURCE:replace("flags: uint32", "flags: float64"))
     local lp64 = assert(cabi.aggregate(wide.types.Motion, TARGET))
     local ilp32 = assert(cabi.aggregate(wide.types.Motion, "i686-unknown-linux-gnu"))
     assert(lp64.layoutFingerprint ~= ilp32.layoutFingerprint, "target is fingerprinted")
@@ -165,8 +162,8 @@ return game
     testAssert.eq(#node.dependencies, 0, "a pointer is not a by-value dependency")
     testAssert.eq(node.pointerDependencies[1], exports.types.Node, "the recursive pointer is recorded")
     local header = assert(cabi.header({node}, {}, "NODE_H"))
-    local forward = assert(header:find("typedef struct " .. node.tag, 1, true))
-    local body = assert(header:find("struct " .. node.tag .. " {", 1, true))
+    local forward = assert(header:index("typedef struct " .. node.tag))
+    local body = assert(header:index("struct " .. node.tag .. " {"))
     assert(forward < body, "the recursive tag is declared before its pointer field")
 end
 
@@ -193,10 +190,7 @@ return game
         }
     )
     testAssert.eq(diagnostics[1] and diagnostics[1].code, "NUPP2201")
-    assert(
-        diagnostics[1].msg:find("contain itself", 1, true),
-        "the source diagnostic explains why the layout is impossible"
-    )
+    assert(diagnostics[1].msg:has("contain itself"), "the source diagnostic explains why the layout is impossible")
 end
 
 function M.vmForeignSignaturesUseCheckedTypes()
@@ -242,7 +236,7 @@ function M.vmForeignSignaturesUseCheckedTypes()
         local candidate = {cAbiSignature = cabi.functionRecord("test", {{type = T.cstring, mode = "plain"}}, T.uint64)}
         case.change(candidate)
         local ok, why = pcall(metadata.foreignSignature, candidate)
-        assert(not ok and tostring(why):find(case.reason, 1, true), case.reason .. ": " .. tostring(why))
+        assert(not ok and tostring(why):has(case.reason), case.reason .. ": " .. tostring(why))
     end
 end
 

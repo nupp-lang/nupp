@@ -8,7 +8,7 @@ function literal.integer(text: string): int64
     if negative or text:sub(1, 1) == "+" then
         text = text:sub(2)
     end
-    text = text:gsub("_", ""):lower()
+    text = text:replace("_", ""):lower()
     local base: int64 = 10
     if text:sub(1, 2) == "0x" then
         base, text = 16, text:sub(3)

@@ -37,7 +37,7 @@ end
 --- Whether `diagnostics` holds the selected-platform refusal.
 function M.refused(diagnostics)
     for _, diagnostic in ipairs(diagnostics) do
-        if diagnostic.code == "NUPP0002" and tostring(diagnostic.msg):find(M.REFUSAL, 1, true) then
+        if diagnostic.code == "NUPP0002" and tostring(diagnostic.msg):has(M.REFUSAL) then
             return true
         end
     end

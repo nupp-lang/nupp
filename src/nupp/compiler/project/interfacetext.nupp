@@ -7,6 +7,9 @@ which a digest of it names: what a guest's module pieces are keyed by.
 ]]
 module nupp.compiler.project.interfacetext
 
+local regex = require("regex")
+local ESCAPEDPATTERN = regex.compile([=[[$%(-+\-.?\[\]\^]]=])
+
 -- Tables that are copies of a source token: their positions say where, not what.
 const POSITION_KEYS: {[string]: boolean} = {line = true, col = true, offset = true}
 
@@ -65,7 +68,7 @@ export function text(image: any, path: string, keepPositions: boolean?): string
             end
         end
     end
-    local escaped = path:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")
+    local escaped = ESCAPEDPATTERN:replace(path, "%${0}")
     local pattern = "(" .. escaped .. "[:%z])(%d+)([:%z])"
     local offsets: {[string]: boolean} = {}
 

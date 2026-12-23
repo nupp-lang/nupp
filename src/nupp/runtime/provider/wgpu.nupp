@@ -19,6 +19,9 @@ settled the request has returned.
 local memory = require("nupp.runtime.provider.wgpumemory")
 local storage = require("nupp.vm.storagebinding")
 
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([[[^[:space:],]+]])
+
 const WINDOWS = package.config:sub(1, 1) == "\\"
 
 cdef function dlopen(path: voidptr?, mode: int32): voidptr?
@@ -182,7 +185,8 @@ export function requestedbackends(): integer
         return 0
     end
     local bits = 0
-    for name in wanted:lower():gmatch("[^,%s]+") do
+    for namematch in NAMEPATTERN:each(wanted:lower()) do
+        local name = namematch.text
         local bit = BACKENDS[name]
         if bit == nil then
             error(("WGPU_BACKEND names unknown backend %q"):format(name), 0)

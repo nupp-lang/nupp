@@ -80,7 +80,7 @@ for _, write in ipairs(writes) do
     end)
     assert(not stored, field .. " took a value of another kind")
     local expected = "value does not match the declared type of field " .. field .. " of Typed"
-    assert(tostring(problem):find(expected, 1, true) ~= nil, tostring(problem))
+    assert(tostring(problem):has(expected), tostring(problem))
 end
 assert(typed.count == 1 and typed.ratio == 0.5 and typed.ready == true and typed.label == "kept")
 dynamic.count = 4

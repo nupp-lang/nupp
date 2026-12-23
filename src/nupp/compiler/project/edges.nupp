@@ -30,6 +30,9 @@ local storeMod = require("nupp.compiler.project.store")
 local fs = require("nupp.compiler.fs")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 
+local regex = require("regex")
+local NAMEDPATTERN = regex.compile([[^([^\x00]+)]])
+
 --- Bumped when a record's shape or meaning changes.
 export const FORMAT = "edges/1"
 
@@ -91,7 +94,7 @@ export function recordOf(inc: any, path: string, source: string, deps: {any}): (
         if MODULE_READS[name] and type(key) == "string" then
             module(key as string)
         elseif MODULE_FACTS[name] and type(key) == "string" then
-            local named = (key as string):match("^([^%z]+)")
+            local named = NAMEDPATTERN:find(key as string)?.:get(1)
             if named == nil then
                 return nil, "a callable fact names no module: " .. name
             end

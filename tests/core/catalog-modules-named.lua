@@ -51,7 +51,7 @@ local missing = "nupp.core.absent"
 local found, reason = pcall(function()
     return require(missing)
 end)
-if not found and string.find(tostring(reason), "module 'nupp.core.absent' not found", 1, true) ~= nil then
+if not found and tostring(reason):has("module 'nupp.core.absent' not found") then
     dynamic = dynamic + 10000
 end
 check(dynamic == 11040)

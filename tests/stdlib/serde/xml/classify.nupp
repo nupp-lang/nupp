@@ -24,7 +24,7 @@ for _, case in ipairs(cases) do
     local recommendation = case.recommendation or ""
     if case.version == "1.1" or recommendation == "XML1.1" or recommendation == "NS1.1" then
         class, reason = "out", "XML 1.1"
-    elseif case.edition ~= nil and not (case.edition as string):find("5") then
+    elseif case.edition ~= nil and not (case.edition as string):has("5") then
         class, reason = "out", "the rules of an edition before the fifth"
     elseif case.type == "error" then
         class, reason = "out", "an optional error"
@@ -65,7 +65,7 @@ for _, case in ipairs(cases) do
             if expected ~= nil and canonical.expected(expected as string) ~= result then
                 if case.entities ~= "none" then
                     class, reason = "out", "the output depends on external DTD declarations, which are never read"
-                elseif (document as string):find("<!ATTLIST") then
+                elseif (document as string):has("<!ATTLIST") then
                     class, reason = "out", "the canonical output holds attribute defaults from the DTD, which are never applied"
                 else
                     residue[#residue + 1] = case.id

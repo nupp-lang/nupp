@@ -39,14 +39,14 @@ local function answer(id)
             local wrote = assert(net:write(handle, unsent))
             unsent = unsent:sub(wrote + 1)
         end
-        local at = buffered:find("\n", 1, true)
+        local at = buffered:index("\n")
         while at do
             local message = json.decodevalue(buffered:sub(1, at - 1), json.NULL)
             buffered = buffered:sub(at + 1)
             if type(message) == "table" and message.id == id then
                 return message
             end
-            at = buffered:find("\n", 1, true)
+            at = buffered:index("\n")
         end
         local chunk = assert(net:read(handle, 65536))
         if chunk == "" then

@@ -16,8 +16,11 @@
 --
 -- Run through bench/events/run.sh, which builds the candidate at -O2 and
 -- invokes this with the pinned LuaJIT.
+local regex = require("regex")
+local HEREPATTERN = regex.compile([[(?s)^(.*)/[^/]*$]])
+
 local root = assert(arg[1], "build directory required")
-local here = arg[0]:match("^(.*)/[^/]*$") or "."
+local here = HEREPATTERN:find(arg[0])?.:get(1) or "."
 package.path = table.concat(
     {
         root .. "/?.lua",

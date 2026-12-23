@@ -105,8 +105,7 @@ function M.bareArgIsNotACheckedGlobal()
     local diagnostics = checker.check(source, "bare-arg.nupp", env)
     local refused = false
     for _, diagnostic in ipairs(diagnostics) do
-        refused = refused
-            or diagnostic.code == "NUPP2105" and diagnostic.msg:find('unknown variable "arg"', 1, true) ~= nil
+        refused = refused or diagnostic.code == "NUPP2105" and diagnostic.msg:has("unknown variable \"arg\"")
     end
     test(refused, "bare arg must not expose the CLI library or raw argv")
 end

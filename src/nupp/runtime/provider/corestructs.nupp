@@ -20,6 +20,9 @@ their type id finds, through which Lua reads and writes a field by name.
 const storage = require("nupp.runtime.storagecalls")
 const heap = require("nupp.runtime.provider.heapstorage")
 
+local regex = require("regex")
+local FIELDNAMEPATTERN = regex.compile([[([^,:]+):([^,]+)]])
+
 const _ARRAY_REQUIRES = "@requires-dynamically nupp.array"
 
 const LAYOUT_KEY = "\0nupp:structLayout"
@@ -255,7 +258,8 @@ local function facts(raw: any, element: any): any
     local fields: {any} = {}
     local ordinal: integer = 0
     local consumed: integer = 0
-    for fieldName, ctype in (raw.spec as string):gmatch("([^:,]+):([^,]+)") do
+    for fieldNamematch in FIELDNAMEPATTERN:each(raw.spec as string) do
+        local fieldName, ctype = fieldNamematch:get(1) as string, fieldNamematch:get(2) as string
         ordinal = ordinal + 1
         local member = members[ordinal]
         if member == nil or member.name ~= fieldName then

@@ -21,6 +21,10 @@ module nupp.runtime.browser.crypto
 local byteapi = require("bytes")
 local contracts = require("nupp.runtime.contracts")
 local response = require("nupp.runtime.browser.response")
+
+local regex = require("regex")
+local SHA256PATTERN = regex.compile([=[[^a-f0-9]]=])
+local HEXPATTERN = regex.compile([[(?s).]])
 local crypto = {}
 
 local function invalid(kind: string): never
@@ -66,7 +70,7 @@ end
 
 function crypto.sha256(value: string): string
     local digest = response.await("sha256", {bytesBase64 = byteapi.base64encode(value),})
-    if type(digest) ~= "string" or #digest ~= 64 or digest:find("[^0-9a-f]") ~= nil then
+    if type(digest) ~= "string" or #digest ~= 64 or SHA256PATTERN:test(digest) then
         invalid("SHA-256 digest")
     end
 
@@ -84,7 +88,8 @@ end
 
 function crypto.hex(key: string, message: string): string
     local digest = crypto.digest(key, message)
-    return (digest:gsub(".", function(byte: string): string
+    return (HEXPATTERN:replace(digest, function(bytematch: regex.Match): string
+        local byte = bytematch.text
         return ("%02x"):format(byte:byte())
     end))
 end

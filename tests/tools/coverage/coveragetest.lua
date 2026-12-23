@@ -3,9 +3,15 @@
 local test = require("assert")
 local json = require("testjson")
 local highlight = require("nupp.tools.doc.highlight")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([[(?s)^@(.+)/tests/]])
+local TREEPATTERN = regex.compile([[(?s)<nav class=tree>(.*?)</nav>]])
+local LINEPATTERN = regex.compile([[(?s)(.*?)\n]])
+local IDPATTERN = regex.compile([[(?s)^([0-9]+)(.*)$]])
 local M = {}
 
-local ROOT = debug.getinfo(1, "S").source:match("^@(.+)/tests/")
+local ROOT = ROOTPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)
 if not ROOT then
     local p = assert(io.popen("pwd"))
     ROOT = p:read("*l")
@@ -59,36 +65,33 @@ local function coverageReportRunsAndWritesBrowsableArtifacts()
     test.matches(index, "<details")
     test.matches(index, "Missed arms")
     assert(#index < 1024 * 1024, "coverage index stays below one megabyte")
-    assert(not index:find("Nupp source", 1, true), "coverage index does not embed source pages")
-    assert(index:find("--bg:#0d1117", 1, true), "coverage report uses dark theme")
-    assert(index:find(".nuppdoc-token-keyword", 1, true), "coverage CSS styles syntax")
-    assert(
-        index:find("href='files/src/nupp/tools/coverage.nupp/index.html'", 1, true),
-        "coverage index links to a file page"
-    )
+    assert(not index:has("Nupp source"), "coverage index does not embed source pages")
+    assert(index:has("--bg:#0d1117"), "coverage report uses dark theme")
+    assert(index:has(".nuppdoc-token-keyword"), "coverage CSS styles syntax")
+    assert(index:has("href='files/src/nupp/tools/coverage.nupp/index.html'"), "coverage index links to a file page")
     local filePage = read(out .. "/files/src/nupp/tools/coverage.nupp/index.html")
     test.matches(filePage, "Nupp source")
-    assert(filePage:find("<nav class=breadcrumbs aria-label=Breadcrumb>", 1, true), "coverage pages have breadcrumbs")
+    assert(filePage:has("<nav class=breadcrumbs aria-label=Breadcrumb>"), "coverage pages have breadcrumbs")
     assert(
-        filePage:find("href='../../../../../directories/src/index.html'>src</a>", 1, true),
+        filePage:has("href='../../../../../directories/src/index.html'>src</a>"),
         "coverage breadcrumbs link each parent layer"
     )
     assert(
-        filePage:find("href='../../../../../directories/src/nupp/tools/index.html'>tools</a>", 1, true),
+        filePage:has("href='../../../../../directories/src/nupp/tools/index.html'>tools</a>"),
         "coverage breadcrumbs link nested parent layers"
     )
-    assert(not index:find("location.hash", 1, true), "coverage navigation uses real pages")
+    assert(not index:has("location.hash"), "coverage navigation uses real pages")
     assert(
-        index:find("<details open><summary><a href='directories/src/index.html'", 1, true),
+        index:has("<details open><summary><a href='directories/src/index.html'"),
         "coverage tree opens its first level"
     )
     assert(
-        index:find("<details open><summary><a href='directories/src/nupp/index.html'", 1, true),
+        index:has("<details open><summary><a href='directories/src/nupp/index.html'"),
         "coverage tree opens its second level"
     )
     local toolsPage = read(out .. "/directories/src/nupp/tools/index.html")
     assert(
-        toolsPage:find("href='../../../../files/src/nupp/tools/coverage.nupp/index.html'", 1, true),
+        toolsPage:has("href='../../../../files/src/nupp/tools/coverage.nupp/index.html'"),
         "directory summaries link to file pages"
     )
     local query = assert(
@@ -100,19 +103,19 @@ local function coverageReportRunsAndWritesBrowsableArtifacts()
     local queriedReport = json.decode(queried)
     test.eq(queriedReport.schemaVersion, 1)
     assert(#queriedReport.files > 0, "report JSON query has every file")
-    assert(index:find(".tree a:hover", 1, true), "coverage tree has a hover state")
-    assert(index:find("class=sort-indicator", 1, true), "sortable headings show an indicator")
-    assert(index:find("aria-sort=none", 1, true), "sortable headings expose their state")
-    assert(index:find("td>.status{margin-right:.45rem}", 1, true), "table status dots leave room before filenames")
-    local tree = assert(index:match("<nav class=tree>(.-)</nav>"), "coverage tree")
-    assert(not tree:find("class='status", 1, true), "file tree omits status circles")
-    assert(tree:find("class='file partial'", 1, true), "file tree colors coverage state")
-    assert(not tree:find("class=badge", 1, true), "file tree omits percentage badges")
-    assert(index:find("class=sidebar-resizer role=separator", 1, true), "sidebar is resizable")
-    assert(index:find("data-key=missedLines", 1, true), "missed lines are sortable")
-    assert(index:find("data-key=functions", 1, true), "functions are sortable")
-    assert(index:find("data-key=missedFunctions", 1, true), "missed functions are sortable")
-    assert(index:find("data-key=missedArms", 1, true), "missed arms are sortable")
+    assert(index:has(".tree a:hover"), "coverage tree has a hover state")
+    assert(index:has("class=sort-indicator"), "sortable headings show an indicator")
+    assert(index:has("aria-sort=none"), "sortable headings expose their state")
+    assert(index:has("td>.status{margin-right:.45rem}"), "table status dots leave room before filenames")
+    local tree = assert(TREEPATTERN:find(index)?.:get(1), "coverage tree")
+    assert(not tree:has("class='status"), "file tree omits status circles")
+    assert(tree:has("class='file partial'"), "file tree colors coverage state")
+    assert(not tree:has("class=badge"), "file tree omits percentage badges")
+    assert(index:has("class=sidebar-resizer role=separator"), "sidebar is resizable")
+    assert(index:has("data-key=missedLines"), "missed lines are sortable")
+    assert(index:has("data-key=functions"), "functions are sortable")
+    assert(index:has("data-key=missedFunctions"), "missed functions are sortable")
+    assert(index:has("data-key=missedArms"), "missed arms are sortable")
     test.matches(read(out .. "/lcov.info"), "SF:src/nupp/compiler/")
     assert(os.execute("rm -rf " .. string.format("%q", out)) == 0)
 end
@@ -126,13 +129,13 @@ end
 
 function M.highlightsLongCommentsAcrossSourceLines()
     local nupp = highlight.codeLines("--[[ outer\ninside\n]]\nlocal value = 1", "nupp")
-    assert(nupp[1]:find("nuppdoc-token-comment", 1, true))
-    assert(nupp[2]:find("nuppdoc-token-comment", 1, true))
-    assert(nupp[3]:find("nuppdoc-token-comment", 1, true))
+    assert(nupp[1]:has("nuppdoc-token-comment"))
+    assert(nupp[2]:has("nuppdoc-token-comment"))
+    assert(nupp[3]:has("nuppdoc-token-comment"))
     local lua = highlight.codeLines("--[[ outer\ninside\n]]\nlocal value = 1", "lua")
-    assert(lua[1]:find("nuppdoc-token-comment", 1, true))
-    assert(lua[2]:find("nuppdoc-token-comment", 1, true))
-    assert(lua[3]:find("nuppdoc-token-comment", 1, true))
+    assert(lua[1]:has("nuppdoc-token-comment"))
+    assert(lua[2]:has("nuppdoc-token-comment"))
+    assert(lua[3]:has("nuppdoc-token-comment"))
 end
 
 -- The core lowering instruments a module with the sites `nupp.compiler.coverage`
@@ -229,9 +232,10 @@ end
 -- The line of the fixture that holds `text`, which only one does.
 local function lineOf(text)
     local found, at = nil, 0
-    for line in (FIXTURE .. "\n"):gmatch("(.-)\n") do
+    for linematch in LINEPATTERN:each(FIXTURE .. "\n") do
+        local line = linematch:get(1)
         at = at + 1
-        if line:find(text, 1, true) then
+        if line:has(text) then
             assert(found == nil, "two fixture lines hold " .. text)
             found = at
         end
@@ -297,10 +301,10 @@ end
 function M.anUninstrumentedChunkIsUnchanged()
     local path = fixturePath()
     local ordinary = lowered(path, "sample", false)
-    assert(not ordinary:find("nupp.runtime.coveragecounter", 1, true), "an ordinary chunk carries no probes")
+    assert(not ordinary:has("nupp.runtime.coveragecounter"), "an ordinary chunk carries no probes")
     local instrumented, manifest = lowered(path, "sample", true)
-    assert(instrumented:find("nupp.runtime.coveragecounter", 1, true), "an instrumented chunk probes")
-    assert(instrumented:find(path, 1, true), "a probe files its hits under the module's path")
+    assert(instrumented:has("nupp.runtime.coveragecounter"), "an instrumented chunk probes")
+    assert(instrumented:has(path), "a probe files its hits under the module's path")
     assert(#manifest.sites > 40, "the fixture's sites are numbered")
     local again = lowered(path, "sample", false)
     test.eq(again, ordinary, "a module no longer instrumented lowers as it did")
@@ -372,7 +376,8 @@ local function assertFixtureCounts(hits, manifest)
     end
     local reached = 0
     for key, count in pairs(hits) do
-        local id, outcome = key:match("^(%d+)(.*)$")
+        local idmatch = IDPATTERN:find(key)
+        local id, outcome = idmatch?.:get(1), idmatch?.:get(2)
         local site = assert(numbered[id], "the run counted site " .. key .. ", which the build never numbered")
         test.eq(outcome ~= "", site.kind == "branch", "only a branch counts an outcome: " .. key)
         assert(count > 0, "a counted site was reached")
@@ -530,7 +535,7 @@ function M.aCoverageBuildPackagesAnInstrumentedProgram()
         test.eq(status, 0, "the build succeeds: " .. table.concat(seen, "; "))
         local bundle = nil
         for _, output in ipairs(produced.outputs or {}) do
-            if output:match("%.bundle$") then
+            if output:endswith(".bundle") then
                 assert(bundle == nil, "a binary has one program bundle")
                 bundle = read(fs.join(dir, output))
             end
@@ -549,16 +554,16 @@ function M.aCoverageBuildPackagesAnInstrumentedProgram()
 
     local ok, problem = pcall(function()
         local ordinary, unrecorded = build(false)
-        assert(not ordinary:find("nupp.runtime.coveragecounter", 1, true), "an ordinary program carries no counters")
+        assert(not ordinary:has("nupp.runtime.coveragecounter"), "an ordinary program carries no counters")
         test.eq(unrecorded, nil, "an ordinary build records no sites")
 
         local instrumented, manifest = build(true)
         assert(
-            instrumented:find("nupp.runtime.coveragecounter", 1, true),
+            instrumented:has("nupp.runtime.coveragecounter"),
             "a coverage build is not handed the ordinary bundle, and its program carries the counters"
         )
         assert(manifest, "a coverage build records the module it instrumented")
-        assert(instrumented:find(manifest.path, 1, true), "a probe files its hits under the recorded path")
+        assert(instrumented:has(manifest.path), "a probe files its hits under the recorded path")
         local kinds = {}
         for _, site in ipairs(manifest.sites) do
             kinds[site.kind] = (kinds[site.kind] or 0) + 1

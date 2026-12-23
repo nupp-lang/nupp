@@ -52,7 +52,7 @@ function M.ordinaryCallChecksTheHandler()
     local diagnostics = diagnose('do local installation = require("coroutine.host").install(42) ;\nend')
     local found = false
     for _, diagnostic in ipairs(diagnostics) do
-        if diagnostic.code == "NUPP2006" and diagnostic.msg:find("Handler", 1, true) then
+        if diagnostic.code == "NUPP2006" and diagnostic.msg:has("Handler") then
             found = true
         end
     end

@@ -5,7 +5,10 @@ local span = require("bytes.span")
 local gpu = require("io.gpu")
 local generated = require("reduction")
 
-local here = assert(debug.getinfo(1, "S").source:match("^@(.*[/\\])"))
+local regex = require("regex")
+local HEREPATTERN = regex.compile([[(?s)^@(.*[/\\])]])
+
+local here = assert(HEREPATTERN:find(debug.getinfo(1, "S").source)?.:get(1))
 local now = dofile(here .. "clock.lua")
 local workgroupSize = 256
 local count = tonumber(os.getenv("REDUCTION_COUNT") or 65536)

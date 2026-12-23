@@ -64,11 +64,11 @@ end
 
 --- Returns the operating-system family of a modeled triple.
 function targetProfile.system(target: string): string
-    if target:find("apple", 1, true) ~= nil then
+    if target:has("apple") then
         return "darwin"
-    elseif target:find("windows", 1, true) ~= nil then
+    elseif target:has("windows") then
         return "windows"
-    elseif target:find("emscripten", 1, true) ~= nil then
+    elseif target:has("emscripten") then
         return "emscripten"
     end
 

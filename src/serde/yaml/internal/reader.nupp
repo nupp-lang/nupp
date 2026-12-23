@@ -23,6 +23,9 @@ const documents = require("nupp.serde.internal.document")
 const core = require("nupp.serde.internal.value")
 const marks = require("nupp.serde.internal.json.values")
 
+local regex = require("regex")
+local ESCAPEDPATTERN = regex.compile([=[[[:cntrl:]"\\]]=])
+
 --- The bounds on what one decode reads.
 export type Options = {
     maxbytes: integer?,
@@ -129,7 +132,8 @@ local ESCAPES: {
 } = {['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t",}
 
 local function quoted(text: string): string
-    local escaped = text:gsub('[%c"\\]', function(character: string): string
+    local escaped = ESCAPEDPATTERN:replace(text, function(charactermatch: regex.Match): string
+        local character = charactermatch.text
         return ESCAPES[character] or ("\\u%04x"):format(character:byte())
     end)
 

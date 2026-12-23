@@ -9,6 +9,11 @@
 -- `tests/tools/repository/cichangeclassifiertest.lua` has to be able to require it and
 -- assert on representative files.
 
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([[/([A-Za-z0-9_]+test)\.lua$]])
+local NAMEPATTERN2 = regex.compile([[/([A-Za-z0-9_]+test)\.nupp$]])
+local CLASSIFYPATTERN = regex.compile([[\.[ch]$]])
+
 local classifier = {}
 
 -- Repository-relative C inputs keyed by the names accepted by nupp task proofs.
@@ -440,15 +445,15 @@ local function needsBackend(paths, suites)
         return true
     end
     local reached = {}
-    for name in suites:gmatch("%S+") do
+    for _, name in ipairs(suites:fields()) do
         if backendSuites[name] then
             return true
         end
         reached[name] = true
     end
     for _, path in ipairs(paths) do
-        local name = path:match("/([%w_]+test)%.lua$") or path:match("/([%w_]+test)%.nupp$")
-        if not path:match("^tests/") or not reached[name] then
+        local name = NAMEPATTERN:find(path)?.:get(1) or NAMEPATTERN2:find(path)?.:get(1)
+        if not path:startswith("tests/") or not reached[name] then
             return true
         end
     end
@@ -466,7 +471,7 @@ function classifier.classify(paths, suites)
     local surfaces, jobs, reasons = {}, {}, {}
     local changedC = {}
     for _, path in ipairs(paths) do
-        if path:match("%.[ch]$") then
+        if CLASSIFYPATTERN:test(path) then
             changedC[path] = true
         end
         for surface in pairs(classifier.surfacesOf(path)) do
@@ -723,7 +728,7 @@ end
 -- Run as a program: paths on the command line, or on standard input when none
 -- are given. Writes the JSON document on standard output, and one
 -- `name=true|false` line per job to `$GITHUB_OUTPUT` when that is set.
-local invokedDirectly = arg ~= nil and type(arg[0]) == "string" and arg[0]:match("classify%-changes%.lua$") ~= nil
+local invokedDirectly = arg ~= nil and type(arg[0]) == "string" and arg[0]:endswith("classify-changes.lua")
 if invokedDirectly then
     local paths = {}
     for index = 1, #arg do
@@ -731,7 +736,7 @@ if invokedDirectly then
     end
     if #paths == 0 then
         for line in io.stdin:lines() do
-            line = line:gsub("%s+$", "")
+            line = line:trimend()
             if line ~= "" then
                 paths[#paths + 1] = line
             end

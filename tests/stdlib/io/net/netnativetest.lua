@@ -11,12 +11,21 @@ local test = require("assert")
 
 local HERE = require("helpers.paths").tests
 
+local regex = require("regex")
+local PATHPATTERN = regex.compile([=[[^A-Za-z0-9]]=])
+local EXITPATTERN = regex.compile([=[__exit__:([0-9]+)[[:space:]]*$]=])
+local EXITPATTERN2 = regex.compile([=[__exit__:[0-9]+[[:space:]]*$]=])
+local EXAMPLEPATTERN = regex.compile([[(?s)```nupp\n(.*?)\n```]])
+local INTERFACEPATTERN = regex.compile(
+    [=[[0-9]+:[[:space:]]+([^[:space:]]+)[[:space:]]+inet6[[:space:]]+(fe80:[A-Fa-f0-:]+)]=]
+)
+
 -- Runs Nupp `source` as a program on the VM, through `nupp run` on a copy
 -- under build/: its exit status and what it wrote.
 local function runOnVm(root, name, source)
     local directory = root .. "/build/doc-examples"
     os.execute("mkdir -p '" .. directory .. "'")
-    local path = directory .. "/" .. name:gsub("[^%w]", "_") .. ".nupp"
+    local path = directory .. "/" .. PATHPATTERN:replace(name, "_") .. ".nupp"
     local file = assert(io.open(path, "wb"))
     file:write(source, "\n")
     file:close()
@@ -24,12 +33,12 @@ local function runOnVm(root, name, source)
     local output = pipe:read("*a")
     pipe:close()
 
-    return tonumber(output:match("__exit__:(%d+)%s*$")), (output:gsub("__exit__:%d+%s*$", ""))
+    return tonumber(EXITPATTERN:find(output)?.:get(1)), (EXITPATTERN2:replace(output, ""))
 end
 
 local HOST = require("nupp.compiler.targetlayout").hostKey() or ""
 local WINDOWS = package.config:sub(1, 1) == "\\"
-local MACOS = HOST:find("apple-darwin", 1, true) ~= nil
+local MACOS = HOST:has("apple-darwin")
 
 -- A listener, a connection to it, and the connection it accepted.
 local function pair()
@@ -49,7 +58,7 @@ function M.theModuleExampleConnectsItsOwnPeer()
     local file = assert(io.open(path, "rb"))
     local source = file:read("*a")
     file:close()
-    local example = assert(source:match("```nupp\n(.-)\n```"), "the module has an opening example")
+    local example = assert(EXAMPLEPATTERN:find(source)?.:get(1), "the module has an opening example")
     local parser = require("nupp.compiler.syntax.parser")
     local parsed = parser.parse(example, "net-doc-example.nupp")
     test.eq(#parsed.errors, 0)
@@ -199,7 +208,7 @@ function M.connectingNowhereReportsWhy()
     testAssert.eq(stream, nil, "a refused connect answers nil")
     assert(why ~= nil, "and says why")
     testAssert.eq(why.kind, "refused", "as a refusal, whatever words the platform used: " .. tostring(why))
-    assert(("connect: " .. why):find(why.message, 1, true) ~= nil, "and it joins text as its message")
+    assert(("connect: " .. why):has(why.message), "and it joins text as its message")
 end
 
 function M.aNameThatDoesNotResolveReportsWhy()
@@ -714,7 +723,7 @@ function M.lineLimitsHoldWhereverTheStreamSplits()
         local line, why = lines:read()
         testAssert.eq(line, nil, label .. ": " .. (row.refused and "the read is refused" or "then the end"))
         if row.refused then
-            assert(why ~= nil and why:find("longer than the limit", 1, true) ~= nil, label .. ": " .. tostring(why))
+            assert(why ~= nil and why:has("longer than the limit"), label .. ": " .. tostring(why))
         end
         lines:close()
     end
@@ -777,9 +786,10 @@ local function linkLocalAddress()
     local text = pipe:read("*a")
     pipe:close()
     if MACOS then
-        return text:find("fe80::1%lo0", 1, true) and "fe80::1%lo0" or nil
+        return text:has("fe80::1%lo0") and "fe80::1%lo0" or nil
     end
-    local interface, address = text:match("%d+:%s+(%S+)%s+inet6%s+(fe80:[%x:]+)")
+    local interfacematch = INTERFACEPATTERN:find(text)
+    local interface, address = interfacematch?.:get(1), interfacematch?.:get(2)
 
     return interface and (address .. "%" .. interface) or nil
 end
@@ -797,7 +807,7 @@ function M.aLinkLocalPeerCanBeAnswered()
     assert(a:sendto({host = zoned, port = b:port()}, "ping"), "a sends to its own link-local address")
     local message = assert(b:receivefrom(buffer, 64))
     testAssert.eq(buffer:readstring(0, message.len), "ping", "b receives it")
-    assert(message.address.host:find("%", 1, true) ~= nil, "the peer arrives with its scope")
+    assert(message.address.host:has("%"), "the peer arrives with its scope")
     local replied, why = b:sendto(message.address, "pong")
     assert(replied, "b answers the peer it heard from: " .. tostring(why))
     local answer = assert(a:receivefrom(buffer, 64))

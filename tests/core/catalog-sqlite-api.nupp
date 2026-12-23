@@ -64,7 +64,7 @@ do
             error("stop")
         end
     end)
-    check(tostring(problem):find("stop", 1, true) ~= nil and provider.openhandles() == 1)
+    check(tostring(problem):has("stop") and provider.openhandles() == 1)
 
     -- first answers a row or nil.
     local andor = db:first("select title, rating, art from shows where id = ?", 2)
@@ -94,7 +94,7 @@ do
     local refused = raised(function(): nil
         local _ = db:run("select ?", {} as any)
     end)
-    check(type(refused) == "string" and tostring(refused):find("cannot bind a table", 1, true) ~= nil)
+    check(type(refused) == "string" and tostring(refused):has("cannot bind a table"))
     check(provider.openhandles() == 1)
 
     -- A prepared statement: bound by index and name, stepped, read, reset.
@@ -128,27 +128,27 @@ do
         check(
             failure.code == 2067 and failure.primary == sqlite.CONSTRAINT and failure.name == "SQLITE_CONSTRAINT_UNIQUE"
         )
-        check(failure.message:find("UNIQUE", 1, true) ~= nil and failure.sql == "insert into shows (title) values (?)")
+        check(failure.message:has("UNIQUE") and failure.sql == "insert into shows (title) values (?)")
     end
     local syntax = raised(function(): nil
         db:exec("select 1;\nselect 1 frm shows")
     end)
     check(getmetatable(syntax) == sqlite.Error and (syntax as sqlite.Error).offset == 23)
-    check(tostring(syntax):find("SQLITE_ERROR: ", 1, true) == 1)
+    check(tostring(syntax):index("SQLITE_ERROR: ") == 1)
 
     -- Misuse raises an ordinary error.
     local count = raised(function(): nil
         local _ = db:run("select ?, ?", 1)
     end)
-    check(tostring(count):find("takes 2 parameters, not 1", 1, true) ~= nil)
+    check(tostring(count):has("takes 2 parameters, not 1"))
     local several = raised(function(): nil
         local _ = db:run("select 1; select 2")
     end)
-    check(tostring(several):find("takes one statement", 1, true) ~= nil)
+    check(tostring(several):has("takes one statement"))
     local twice = raised(function(): nil
         local _ = db:first("select 1 as a, 2 as a")
     end)
-    check(tostring(twice):find("give one another name with AS", 1, true) ~= nil)
+    check(tostring(twice):has("give one another name with AS"))
     check(provider.openhandles() == 1)
 end
 

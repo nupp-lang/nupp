@@ -14,20 +14,20 @@ local function spans(pattern: string, subject: string, init: integer?): string
 end
 
 function M.matchesSpanInclusiveOneBasedOffsets(): nil
-    local m = regex.compile("b+"):find("abbbc") as regex.Match
+    local m = regex.compile("b+"):index("abbbc") as regex.Match
     test(m.start == 2 and m.stop == 4 and m.text == "bbb")
     test(string.sub("abbbc", m.start, m.stop) == m.text)
-    local empty = regex.compile("x*"):find("abc") as regex.Match
+    local empty = regex.compile("x*"):index("abc") as regex.Match
     test(empty.start == 1 and empty.stop == 0 and empty.text == "")
-    test(regex.compile("z"):find("abc") == nil)
+    test(not regex.compile("z"):has("abc"))
 end
 
 function M.initCountsLikeStringSubAndKeepsContext(): nil
     local re = regex.compile("a")
-    test((re:find("aXa", 2) as regex.Match).start == 3)
-    test((re:find("aXa", -1) as regex.Match).start == 3)
-    test((re:find("aXa", -10) as regex.Match).start == 1)
-    test(re:find("aXa", 10) == nil)
+    test((re:index("aXa", 2) as regex.Match).start == 3)
+    test((re:index("aXa", -1) as regex.Match).start == 3)
+    test((re:index("aXa", -10) as regex.Match).start == 1)
+    test(re:index("aXa", 10) == nil)
     test(not regex.compile("^X"):test("aXa", 2))
     test(regex.compile("(?m)^X"):test("a\nX", 3))
     test(not regex.compile("\\bX"):test("aXa", 2))
@@ -43,17 +43,17 @@ function M.iterationSkipsEmptyMatchesAfterAMatch(): nil
 end
 
 function M.leftmostFirstPrefersEarlierAlternatives(): nil
-    test((regex.compile("a|ab"):find("ab") as regex.Match).text == "a")
-    test((regex.compile("ab|a"):find("ab") as regex.Match).text == "ab")
-    test((regex.compile("a+?"):find("aaa") as regex.Match).text == "a")
-    test((regex.compile("a+", {lazy = true}):find("aaa") as regex.Match).text == "a")
-    test((regex.compile("(?U)a+?"):find("aaa") as regex.Match).text == "aaa")
+    test((regex.compile("a|ab"):index("ab") as regex.Match).text == "a")
+    test((regex.compile("ab|a"):index("ab") as regex.Match).text == "ab")
+    test((regex.compile("a+?"):index("aaa") as regex.Match).text == "a")
+    test((regex.compile("a+", {lazy = true}):index("aaa") as regex.Match).text == "a")
+    test((regex.compile("(?U)a+?"):index("aaa") as regex.Match).text == "aaa")
 end
 
 function M.groupsByNumberAndName(): nil
     local re = regex.compile("(?<key>\\w+)=(\\d+)?(x)?")
     test(re.groups == 3 and re.names.key == 1)
-    local m = re:find("size=42") as regex.Match
+    local m = re:index("size=42") as regex.Match
     test(m:get(0) == "size=42" and m:get(1) == "size" and m:get("key") == "size")
     test(m:get(2) == "42" and m:get(3) == nil)
     local first, last = m:span(2)
@@ -62,7 +62,7 @@ function M.groupsByNumberAndName(): nil
     test(absentFirst == nil and absentLast == nil)
     test(not pcall(m.get, m, 4))
     test(not pcall(m.get, m, "missing"))
-    local empty = regex.compile("(a*)b"):find("b") as regex.Match
+    local empty = regex.compile("(a*)b"):index("b") as regex.Match
     test(empty:get(1) == "")
 end
 
@@ -113,7 +113,7 @@ end
 
 function M.badPatternsRaiseWithASpan(): nil
     local ok, message = pcall(regex.compile, "ab(c")
-    test(not ok and string.find(tostring(message), "unclosed group at bytes 3-4", 1, true) ~= nil)
+    test(not ok and tostring(message):has("unclosed group at bytes 3-4"))
     local compiled, problem = regex.trycompile("a{2,1}")
     test(compiled == nil and problem ~= nil)
     local failure = problem as regex.Error
@@ -151,7 +151,7 @@ end
 function M.workLimitStopsALongSearch(): nil
     local re = regex.compile("(a|aa)*b", {worklimit = 10000})
     local ok, message = pcall(re.test, re, string.rep("a", 50000))
-    test(not ok and string.find(tostring(message), "work limit", 1, true) ~= nil)
+    test(not ok and tostring(message):has("work limit"))
     local polls = 0
     local cancelling = regex.compile("(a|aa)*b", {
         cancelled = function(): boolean
@@ -160,16 +160,16 @@ function M.workLimitStopsALongSearch(): nil
         end
     })
     local stopped, why = pcall(cancelling.test, cancelling, string.rep("a", 200000))
-    test(not stopped and polls == 1 and string.find(tostring(why), "cancelled", 1, true) ~= nil)
+    test(not stopped and polls == 1 and tostring(why):has("cancelled"))
 end
 
 function M.invalidUtf8MatchesNoClass(): nil
     local re = regex.compile(".+")
-    local m = re:find("ab\255cd") as regex.Match
+    local m = re:index("abÿcd") as regex.Match
     test(m.text == "ab")
     test(spans(".+", "ab\255cd") == "1-2 4-5")
-    test(regex.compile("\\xFF"):find("\255Ã¿") ~= nil)
-    test((regex.compile("\\xFF"):find("\255Ã¿") as regex.Match).start == 2)
+    test(regex.compile("\\xFF"):has("ÿÃ¿"))
+    test((regex.compile("\\xFF"):index("ÿÃ¿") as regex.Match).start == 2)
 end
 
 return M

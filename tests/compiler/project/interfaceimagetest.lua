@@ -24,7 +24,7 @@ local function semantic(name, exported)
             comptimeFunctions = {},
             callGuarantees = {},
         },
-        path = "/project/" .. name:gsub("%.", "/") .. ".nupp",
+        path = "/project/" .. name:replace(".", "/") .. ".nupp",
     }
 end
 
@@ -86,7 +86,7 @@ function M.vmLayoutsSupportUnionsAndRejectGenericStructs()
     aggregate.typeParams = {T.typevar("Unused", "vm-layout:unused")}
     local generic = metadata.structLayout({resolvedType = aggregate}, "aarch64-apple-darwin")
     assert(not generic.supported and generic.size == nil)
-    assert(generic.error:find("generic struct", 1, true))
+    assert(generic.error:has("generic struct"))
 end
 
 -- A record's stored fields are its slots and the order its construction takes
@@ -121,7 +121,7 @@ function M.roundTripsDeferredFunctionThreadTypes()
     testAssert.eq(reduced, T.threadOf(signature), "the imported protocol is interned identically")
     testAssert.eq(roundTrip(reduced), reduced, "concrete protocol round trip")
     local _, invalid = generics.reduce(deferred, {[deferred.subject] = T.number})
-    assert(invalid and invalid:find("function type", 1, true), "an imported constructor validates its argument")
+    assert(invalid and invalid:has("function type"), "an imported constructor validates its argument")
 end
 
 function M.copyabilityIsPreservedAcrossInterfaceImages()
@@ -423,7 +423,7 @@ function M.referencesPreviouslyLoadedStructuralArenas()
 
     local decoded, problem = interfaceimage.decode(consumer, {arenas = {}})
     testAssert.eq(decoded, nil, "missing arena")
-    assert(problem:find("unavailable arena", 1, true), problem)
+    assert(problem:has("unavailable arena"), problem)
 end
 
 function M.roundTripsDefinitionsComptimeProgramsEffectsAndDiagnostics()
@@ -533,13 +533,13 @@ function M.rejectsUnknownSchemasAndMalformedGraphs()
     image.schema = schema + 1
     local decoded, problem = interfaceimage.decode(image)
     testAssert.eq(decoded, nil, "unknown schema")
-    assert(problem:find("malformed", 1, true), problem)
+    assert(problem:has("malformed"), problem)
     image.schema = schema
 
     image.descriptor.types[#image.descriptor.types + 1] = {kind = "tuple", members = {#image.descriptor.types + 7}}
     decoded, problem = interfaceimage.decode(image)
     testAssert.eq(decoded, nil, "dangling edge")
-    assert(problem:find("invalid type edge", 1, true), problem)
+    assert(problem:has("invalid type edge"), problem)
 end
 
 function M.referencesAnotherFilesIndexedDeclarationByKey()
@@ -559,7 +559,7 @@ function M.referencesAnotherFilesIndexedDeclarationByKey()
 
     local decoded, problem = interfaceimage.decode(image, {nominals = {}})
     testAssert.eq(decoded, nil, "an unindexed reader")
-    assert(problem:find("unavailable declaration", 1, true), problem)
+    assert(problem:has("unavailable declaration"), problem)
 
     local own = indexed("Shared", producerPath)
     own.selfType = T.typevar("self", "interface-image:shared-self")
@@ -643,7 +643,7 @@ function M.usesTheReadersOwnCarriedDeclaration()
         end,
     })
     testAssert.eq(decoded, nil, "a reader that cannot produce its own declaration")
-    assert(problem:find("does not check", 1, true), problem)
+    assert(problem:has("does not check"), problem)
 
     -- With no environment to ask, the image's description is all there is.
     local alone = assert(interfaceimage.decode(image, {nominals = {}}))
@@ -887,7 +887,7 @@ function M.failedCompletionBatchesRestoreEnclosingRefreshScope()
                 {origin = nested, map = bindings},
                 {origin = failure, map = {}},
             })
-            assert(not ok and tostring(problem):find("completion failure", 1, true))
+            assert(not ok and tostring(problem):has("completion failure"))
             nested.byname.late = T.string
             local retried = generics.instantiate(nested, bindings)
             testAssert.eq(retried.byname.late, T.string, "failed nested visits must not leak")
@@ -902,7 +902,7 @@ function M.failedCompletionBatchesRestoreEnclosingRefreshScope()
         {origin = failure, map = {}},
     })
     generics.instantiate, T.funcWith = instantiate, funcWith
-    assert(not ok and tostring(problem):find("completion failure", 1, true))
+    assert(not ok and tostring(problem):has("completion failure"))
     testAssert.eq(outerRefreshes, 1, "nested failure restores the enclosing visited set")
     first.byname.afterFailure = T.boolean
     testAssert.eq(generics.instantiate(first, bindings).byname.afterFailure, T.boolean)
@@ -1069,7 +1069,7 @@ function M.refusesUnsupportedWrittenDefaults()
     testAssert.eq(#diagnostics, 0, "producer diagnostics")
     local image, problem = encode({producer = {interface = {type = moduleType}, exports = exports, path = path}})
     testAssert.eq(image, nil, "an unsupported default refuses the whole interface")
-    assert(problem:find("unsupported generic default", 1, true), problem)
+    assert(problem:has("unsupported generic default"), problem)
 end
 
 function M.keepsTransportStateOutOfThePublicDescriptor()
@@ -1101,8 +1101,8 @@ end
     local moved = compile("-- a comment above the record\n\n" .. source)
     local descriptor = reflection.describe(nominal, "Model")
     local text = stable(descriptor)
-    assert(not text:find("declarationKey", 1, true), "transport state reached the public descriptor")
-    assert(not text:find("privateFields", 1, true), "transport state reached the public descriptor")
+    assert(not text:has("declarationKey"), "transport state reached the public descriptor")
+    assert(not text:has("privateFields"), "transport state reached the public descriptor")
     testAssert.eq(reflection.describe(moved, "Model").fingerprint, descriptor.fingerprint, "fingerprint after moving")
 end
 

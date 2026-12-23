@@ -53,7 +53,7 @@ end
 local function refuses(fn, text)
     local ok, message = pcall(fn)
     test.eq(ok, false)
-    assert(tostring(message):find(text, 1, true), tostring(message))
+    assert(tostring(message):has(text), tostring(message))
 end
 
 function M.reservesRealInitializersBeforeFunctionOwners()
@@ -183,7 +183,7 @@ own.drop(borrowed)
 ]]
     )
     local module = require("nupp.compiler.vm.ownedcallables").MODULE
-    local path = assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/src/" .. module:gsub("%.", "/") .. ".nupp"
+    local path = assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/src/" .. module:replace(".", "/") .. ".nupp"
     local factory = checked(assert(require("nupp.compiler.fs").readFile(path)), module, nil, path)
     local p = program.describe({input, factory}, input.name)
     test.eq(#owner(p, "close").captures, 0)
@@ -888,7 +888,7 @@ return answer
     for _, diagnostic in ipairs(input.diagnostics) do
         if diagnostic.code == "NUPP2513" then
             warnings = warnings + 1
-            assert(diagnostic.msg:find("legacy answer", 1, true))
+            assert(diagnostic.msg:has("legacy answer"))
             test.eq(diagnostic.help, "use current answer instead")
         end
     end
@@ -1903,7 +1903,7 @@ function M.legacyBuiltinFieldsAndIntrinsicCallsDoNotLoadUnusedExtensions()
         local inputs = {}
         for _, module in ipairs(described.modules) do
             if module.name == consumer.name
-                or source:find("io.type", 1, true)
+                or source:has("io.type")
                 and (module.name == "nupp.runtime.luaio" or module.name == "nupp.runtime.luaos")
             then
                 inputs[#inputs + 1] = {name = module.name, path = module.path, parsed = module.parsed, diagnostics = {}}
@@ -1914,7 +1914,7 @@ function M.legacyBuiltinFieldsAndIntrinsicCallsDoNotLoadUnusedExtensions()
             test.eq(site.builtin, nil)
             assert(site.module == "nupp.runtime.luaio" or site.module == "nupp.runtime.luaos")
         end
-        test.eq(#p.requires, source:find("io.type", 1, true) and 2 or 0)
+        test.eq(#p.requires, source:has("io.type") and 2 or 0)
         test.eq(p.qualifiedLoads[p.entry], nil)
         test.eq(program.verify(p), true)
         assert(require("nupp.compiler.vm.coregraphcontracts").normalize(program.compile(p, route.profile()), 8))
@@ -2129,7 +2129,7 @@ function M.checkedBuiltinProjectionRevalidatesItsExactPreludeAnchors()
         local ok, problem = pcall(program.verify, p)
         object[key] = previous
         test.eq(ok, false)
-        assert(tostring(problem):find(expected or "checked builtin projection", 1, true), tostring(problem))
+        assert(tostring(problem):has(expected or "checked builtin projection"), tostring(problem))
         assert(program.verify(p))
     end
 

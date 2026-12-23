@@ -41,11 +41,11 @@ end
 function M.rejectsMalformedAndTrailingPayloads()
     local decoded, problem = protocol.decode("not-a-buffer")
     testAssert.eq(decoded, nil, "malformed payload")
-    assert(problem:find("malformed", 1, true), problem)
+    assert(problem:has("malformed"), problem)
 
     decoded, problem = protocol.decode(protocol.encode({a = 1}) .. "\0damage")
     testAssert.eq(decoded, nil, "a damaged payload is refused rather than read short")
-    assert(problem:find("malformed", 1, true), problem)
+    assert(problem:has("malformed"), problem)
 end
 
 function M.assemblesFramesSplitAcrossReads()

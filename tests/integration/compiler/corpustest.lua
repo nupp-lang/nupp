@@ -10,6 +10,9 @@ local envMod = require("nupp.compiler.project.env")
 
 local HERE = require("helpers.paths").tests
 
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([=[(?s)^(.*)[/\\]]=])
+
 -- A bare checkout has no third-party corpus, while CI supplies the pinned
 -- tl.lua it promises to exercise. Naming one is a contract: a misspelled or
 -- missing configured file fails instead of turning the oracle into a skip.
@@ -45,7 +48,7 @@ function M.realWorldLuaStaysClean()
             -- This source is not part of Nupp's project. Resolving its bare
             -- requires against Nupp's module graph would turn an ordinary
             -- `require("utf8")` into project-specific module-name advice.
-            local root = path:match("^(.*)[/\\]") or "."
+            local root = ROOTPATTERN:find(path)?.:get(1) or "."
             local env = envMod.new(root, {config = {}, cache = false})
             local result = parser.parse(src, path)
             if #result.errors > 0 then

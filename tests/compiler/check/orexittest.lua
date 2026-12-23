@@ -215,7 +215,7 @@ function M.aVariableNamedContinueStillReadsAsAName()
     -- Directly after `or`, the same spelling is now the exit word, so this is a
     -- loop exit rather than a disjunction and reports outside a loop.
     local failure = assertSyntaxError("local continue = 1\nlocal value = nil or continue\nreturn value\n")
-    assert(failure.msg:find("no loop to continue", 1, true), failure.msg)
+    assert(failure.msg:has("no loop to continue"), failure.msg)
 end
 
 --- `break` and `continue` do not cross a function boundary or leave a loopless
@@ -260,15 +260,15 @@ return wrapped(1)
 ]]
     local formatted = fmt.format(source)
     assert(fmt.format(formatted) == formatted, formatted)
-    assert(formatted:find("or return", 1, true), "the exit stays beside its or: " .. formatted)
+    assert(formatted:has("or return"), "the exit stays beside its or: " .. formatted)
     -- The customary spelling is left as written, as it is everywhere else.
     local customary = fmt.format(HELPER .. "local value = ok(1) || return\n")
-    assert(customary:find("|| return", 1, true), customary)
+    assert(customary:has("|| return"), customary)
     assert(fmt.format(customary) == customary, customary)
     -- A suffix whose operand is broken across lines keeps the exit word on the
     -- last one, because the formatter never breaks at the suffix's own `or`.
     local wide = fmt.format(HELPER .. "local total = ok(1) " .. ("+ 100000 "):rep(14) .. "or return\n")
-    assert(wide:find("or return", 1, true), wide)
+    assert(wide:has("or return"), wide)
     assert(fmt.format(wide) == wide, wide)
 end
 
@@ -1283,7 +1283,7 @@ function M.xpcallRunsItsHandlerBeforeTheStackUnwinds()
         -1
     )
     assert(not ok and type(value) == "table", tostring(value))
-    assert(value.message:find("negative", 1, true), value.message)
+    assert(value.message:has("negative"), value.message)
     assert(workIsOnStack, "the handler ran before the stack unwound")
 end
 

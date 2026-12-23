@@ -46,7 +46,7 @@ assert(element(view, 1) == 97 and closed == 1, "successful indexed calls close t
 for _, index in ipairs({0, 5}) do
     local okay, why = pcall(element, view, index)
     assert(not okay and type(why) == "string", "out-of-range span reads raise")
-    assert((why as string):find("span index out of bounds", 1, true) ~= nil, "get supplies the bounds error")
+    assert((why as string):has("span index out of bounds"), "get supplies the bounds error")
 end
 assert(closed == 3, "both indexed bounds errors land and close the live owner")
 assert(view[2] == 0 and view[3] == 98, "failed reads leave the view intact")

@@ -33,6 +33,11 @@ local newDecoder = require(
 ) as function(): function(string, integer?, any?, boolean?): any
 local newEncoder = require("nupp.runtime.vendor.lunajson.encoder") as function(): function(any, any?): string
 local contracts = require("serde.json.internal.contracts")
+
+local regex = require("regex")
+local TEXTPATTERN = regex.compile([[^[A-Za-z]:[^\n:]*?:[0-9]+: ]])
+local TEXTPATTERN2 = regex.compile([[^[^\n:]*?:[0-9]+: ]])
+local ATPATTERN = regex.compile([[(?s)^parse error at ([0-9]+): (.*)$]])
 local core = {decode = newDecoder(), encode = newEncoder(),}
 local json = {}
 
@@ -141,9 +146,10 @@ end
 -- noticed.
 local function vendorProblem(problem: any): string
     local text = tostring(problem)
-    text = text:gsub("^%a:[^\n:]-:%d+: ", "", 1)
-    text = text:gsub("^[^\n:]-:%d+: ", "", 1)
-    local at, reason = text:match("^parse error at (%d+): (.*)$")
+    text = TEXTPATTERN:replace(text, "", 1)
+    text = TEXTPATTERN2:replace(text, "", 1)
+    local atmatch = ATPATTERN:find(text)
+    local at, reason = atmatch?.:get(1), atmatch?.:get(2)
     if at ~= nil then
         return "invalid JSON at byte " .. at .. ": " .. reason
     end

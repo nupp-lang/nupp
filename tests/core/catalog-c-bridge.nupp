@@ -10,7 +10,7 @@ local score = 0
 local missing, detail = pcall(function(): any
     return nuppbridgemissingsymbol()
 end)
-if not missing and tostring(detail):find("symbol", 1, true) ~= nil then
+if not missing and tostring(detail):has("symbol") then
     score = score + 8
 end
 if nuppbridgefixture(0x55ULL, 0xaaULL) == 0xffULL then
@@ -22,14 +22,14 @@ end
 local ok, problem = pcall(function(): any
     return nuppbridgemissing()
 end)
-if not ok and tostring(problem):find("library", 1, true) ~= nil then
+if not ok and tostring(problem):has("library") then
     score = score + 4
 end
 -- A failed lookup in an already owned library must not unload cached code.
 missing, detail = pcall(function(): any
     return nuppbridgemissingsymbol()
 end)
-if not missing and tostring(detail):find("symbol", 1, true) ~= nil then
+if not missing and tostring(detail):has("symbol") then
     score = score + 16
 end
 if nuppbridgefixture(0x55ULL, 0xaaULL) == 0xffULL then

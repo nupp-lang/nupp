@@ -17,6 +17,13 @@ local relations = require("nupp.compiler.types.relations")
 local cst = require("nupp.compiler.syntax.cst")
 local state = require("nupp.compiler.check.state")
 
+local regex = require("regex")
+local OWNNAMEPATTERN = regex.compile([[(?s)^(.*)\.([^.]*)$]])
+local ROOTPATTERN = regex.compile([[(?s)^([^.]+)\.(.+)$]])
+local PARTPATTERN = regex.compile([[[^.]+]])
+local MODULENAMEPATTERN = regex.compile([[(?s)^(.*)\.([^.]+)$]])
+local FIRSTPATTERN = regex.compile([[^[^.]+]])
+
 local isA = relations.isA
 local rawType = T.unwrapOwnership
 
@@ -364,7 +371,7 @@ export function install(c: state.Checker): Ops
     local function declaredFunctionEntry(name)
         local direct = c.lookupEntry(name) or c.qualifiedFunctionEntries[name]
         if not direct
-            and not name:find("%.")
+            and not name:has(".")
             and c.moduleExports
             and c.moduleExports.values
             and c.moduleExports.values[name]
@@ -380,7 +387,8 @@ export function install(c: state.Checker): Ops
             -- inside nupp.array and `arrays.destroyarray` through a require of it
             -- must mint one key, or the declaring module registers a terminal no
             -- other module's drop can find.
-            local ownName, ownMember = name:match("^(.*)%.([^.]*)$")
+            local ownNamematch = OWNNAMEPATTERN:find(name)
+            local ownName, ownMember = ownNamematch?.:get(1), ownNamematch?.:get(2)
             if ownName ~= nil and ownName == c.moduleLocal and direct.canonicalName == nil then
                 return {t = direct.t, definition = direct.definition, canonicalName = ownMember}
             end
@@ -389,13 +397,15 @@ export function install(c: state.Checker): Ops
         local publicPath = apiidentity.sourcePath(c, name)
         local root, suffix = nil, nil
         if publicPath then
-            root, suffix = publicPath:match("^([^.]+)%.(.+)$")
+            local rootmatch = ROOTPATTERN:find(publicPath)
+            root, suffix = rootmatch?.:get(1), rootmatch?.:get(2)
         end
         local implementation = root and builtinExtensions.implementation(c.env, root) or nil
         if implementation and suffix and c.env and c.env.resolveModuleExports then
             local exports = c.env.resolveModuleExports(c.env, implementation)
             local value, definition = nil, nil
-            for part in suffix:gmatch("[^.]+") do
+            for partmatch in PARTPATTERN:each(suffix) do
+                local part = partmatch.text
                 if exports then
                     value = exports.values and exports.values[part]
                     definition = exports.valueDefs and exports.valueDefs[part]
@@ -418,17 +428,19 @@ export function install(c: state.Checker): Ops
                 end
             end
         end
-        local ownerName, member = name:match("^(.*)%.([^.]*)$")
+        local ownerNamematch = OWNNAMEPATTERN:find(name)
+        local ownerName, member = ownerNamematch?.:get(1), ownerNamematch?.:get(2)
         local owner = ownerName and c.lookupType(ownerName) or nil
         if not owner or owner.tag ~= "nominal" then
-            local moduleName, exportName = name:match("^(.*)%.([^.]+)$")
+            local moduleNamematch = MODULENAMEPATTERN:find(name)
+            local moduleName, exportName = moduleNamematch?.:get(1), moduleNamematch?.:get(2)
             -- A terminal is written under the local name its module was bound to
             -- rather than the module's own name, so `const handles =
             -- require("resources.handles")` reaches `resources.handles.release` as
             -- `handles.release`. Substitute the binding's module before asking
             -- for exports, the same way a qualified type resolves.
             if moduleName then
-                local first = moduleName:match("^[^.]+")
+                local first = FIRSTPATTERN:find(moduleName)?.text
                 local holder = first and c.lookupEntry(first) or nil
                 if holder and holder.requiredModule then
                     local firstName = first as string

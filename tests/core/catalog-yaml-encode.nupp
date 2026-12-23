@@ -108,7 +108,7 @@ if functionValue ~= nil
     and cycle ~= nil
     and cycle.path == '$["self"]["inner"]'
     and floatKey ~= nil
-    and floatKey.message:find("float", 1, true) ~= nil
+    and floatKey.message:has("float")
 then
     score = score + 16
 end

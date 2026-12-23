@@ -101,7 +101,7 @@ function M.builtinCliCannotBeReplacedByTheFormerBootstrapPath()
             targets = {"record", "field"}
         })
         testAssert.eq(defined, nil, "a source file cannot replace builtin cli")
-        assert(problem and problem:find("already defined", 1, true), problem)
+        assert(problem and problem:has("already defined"), problem)
         testAssert.eq(registry:get("cli"), builtin, "the builtin remains registered")
     end
 end
@@ -324,7 +324,7 @@ end
 
 function M.constDeclarationBindingsCannotBeReassigned()
     local codes = checked(table.concat({"ipairs = function(values)", "    return next, values, nil", "end",}, "\n"))
-    assert(codes:find("NUPP2008", 1, true), codes)
+    assert(codes:has("NUPP2008"), codes)
 end
 
 function M.unknownAnnotationsAreErrors()
@@ -389,7 +389,7 @@ function M.definitionTargetsAreValidated()
     local registry = annotations.new()
     local definition, err = registry:define({name = "bad", arguments = "none", targets = {"expression"},})
     testAssert.eq(definition, nil)
-    assert(err:find("expression annotations must be compiler-registered", 1, true), err)
+    assert(err:has("expression annotations must be compiler-registered"), err)
 end
 
 function M.reservedAnnotationsAreNotSilentlyErased()
@@ -458,7 +458,7 @@ function M.deprecatedUsesReportAcrossApiKinds()
     testAssert.eq(codes, "NUPP2513 NUPP2513 NUPP2513 NUPP2513")
     testAssert.eq(diagnostics[1].help, "use Box instead")
     testAssert.eq(diagnostics[3].help, "use current instead")
-    assert(diagnostics[2].msg:find("old field", 1, true), diagnostics[2].msg)
+    assert(diagnostics[2].msg:has("old field"), diagnostics[2].msg)
 end
 
 function M.deprecatedLintCanBeAllowed()
@@ -493,8 +493,8 @@ function M.deprecatedAnnotationsEmitNoRuntimeBehavior()
     )
     testAssert.eq(codes, "NUPP2513")
     local image = program.image(result, "test")
-    assert(not image:find("deprecated", 1, true), image)
-    assert(not image:find("compatibility", 1, true), image)
+    assert(not image:has("deprecated"), image)
+    assert(not image:has("compatibility"), image)
 end
 
 function M.stackedAnnotationsUseTheUnderlyingStatementAsTheirTarget()
@@ -570,7 +570,7 @@ function M.annotationValueDesignatesThePositionalMember()
     testAssert.eq(codes, "")
     local definition = result.root.blocks[1].stats[1].stat.annotationDefinition
     testAssert.eq(definition.singleValue, "text")
-    testAssert.eq(checked((src:gsub('"A user"', "42"))), "NUPP2115", "the positional value has the member's type")
+    testAssert.eq(checked((src:replace("\"A user\"", "42"))), "NUPP2115", "the positional value has the member's type")
 end
 
 function M.lowercaseAnnotationValueUsesTheExistingDefinition()
@@ -731,8 +731,8 @@ function M.formatterPrefersTheSingleValueSpelling()
     )
     local formatted, errors = fmt.format(src, "test")
     testAssert.eq(#errors, 0, "format diagnostics")
-    assert(formatted:find('@documentation("A user")', 1, true), formatted)
-    assert(not formatted:find("@documentation(text", 1, true), formatted)
+    assert(formatted:has("@documentation(\"A user\")"), formatted)
+    assert(not formatted:has("@documentation(text"), formatted)
     testAssert.eq(fmt.format(formatted, "test"), formatted, "format idempotency")
 end
 
@@ -909,7 +909,7 @@ function M.unsafePermissionStopsAtEveryFunctionBody()
             checked(
                 POINTERS
                 .. "@unsafe do "
-                .. statement:gsub("return p", "return @unsafe p"):gsub("-> p", "-> @unsafe p")
+                .. statement:replace("return p", "return @unsafe p"):replace("-> p", "-> @unsafe p")
                 .. " end"
             ),
             "",
@@ -946,7 +946,7 @@ function M.unsafeRejectsUnsupportedTargetsAndCannotBeRedefined()
         "local v = do @unsafe yield 1 end",
     }) do
         local codes_ = checked(source)
-        assert(codes_:find("NUPP2112", 1, true), source .. ": " .. codes_)
+        assert(codes_:has("NUPP2112"), source .. ": " .. codes_)
     end
     for _, source in ipairs({"@!unsafe do end", "@unsafe(enabled = true) do end"}) do
         local parsed = parser.parse(source)
@@ -955,7 +955,7 @@ function M.unsafeRejectsUnsupportedTargetsAndCannotBeRedefined()
     local registry = annotations.new()
     local defined, problem = registry:define({name = "unsafe", arguments = "none", targets = {"statement"}})
     testAssert.eq(defined, nil)
-    assert(problem:find("already defined", 1, true))
+    assert(problem:has("already defined"))
     testAssert.eq(checked([[
 @annotation(targets = {"statement"})
 record unsafe end
@@ -991,7 +991,7 @@ function M.contextualFunctionTypesStillValidateExpressionAnnotations()
     }) do
         local codes, _, diagnostics = checked(source)
         testAssert.eq(codes, "NUPP2112", source)
-        testAssert.eq(diagnostics[1].col, assert(source:find("@unsafe", 1, true)) + 1)
+        testAssert.eq(diagnostics[1].col, assert(source:index("@unsafe")) + 1)
     end
 end
 
@@ -1012,10 +1012,10 @@ end
 function M.unsafeCannotBypassAotOrComptimeAdmission()
     for _, body in ipairs({"@unsafe do end", "return @unsafe 1", "@unsafe local value = 1"}) do
         local codes_ = checked("@aot local function f(): number " .. body .. " end")
-        assert(codes_:find("NUPP2903", 1, true), codes_)
+        assert(codes_:has("NUPP2903"), codes_)
     end
     local codes_ = checked("local x = comptime do return @unsafe ffi.new('int[1]') end")
-    assert(codes_:find("NUPP2410", 1, true), codes_)
+    assert(codes_:has("NUPP2410"), codes_)
 end
 
 function M.unsafePreservesValuesOrderLazinessAndResultCounts()

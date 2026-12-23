@@ -6,6 +6,10 @@ module nupp.compiler.scalarintrinsics
 
 local bit = require("nupp.compiler.bitops")
 
+local regex = require("regex")
+local FAMILYPATTERN = regex.compile([[(?s)^(i32)\.(.+)$]])
+local FAMILYPATTERN2 = regex.compile([[(?s)^(u32)\.(.+)$]])
+
 export type Folded = number | boolean
 
 local PATHS = {}
@@ -95,9 +99,11 @@ end
 --- implement that identity. Binary32 stays an ordinary call until the folder has its
 --- own holder-independent bit implementation.
 export function fold(identity: string, args: {number}): Folded?
-    local family, operation = identity:match("^(i32)%.(.+)$")
+    local familymatch = FAMILYPATTERN:find(identity)
+    local family, operation = familymatch?.:get(1), familymatch?.:get(2)
     if not family then
-        family, operation = identity:match("^(u32)%.(.+)$")
+        local familymatch2 = FAMILYPATTERN2:find(identity)
+        family, operation = familymatch2?.:get(1), familymatch2?.:get(2)
     end
     if not family then
         return nil

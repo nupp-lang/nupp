@@ -6,6 +6,12 @@ local hash = require("nupp.compiler.hash")
 local process = require("nupp.compiler.process")
 local imagemodules = require("nupp.compiler.imagemodules")
 
+local regex = require("regex")
+local PATHPATTERN = regex.compile([[[^\x00]+]])
+local GENERATIONPATTERN = regex.compile([=[^([A-Fa-f0-9]+)[[:space:]]*$]=])
+local DIRECTORYPATTERN = regex.compile([[(?s)^(.*)/compiler\.image$]])
+local GENERATIONPATTERN2 = regex.compile([[/([A-Fa-f0-9]+)$]])
+
 export function fileDigest(path: string): string?
     local text = fs.readFile(path)
     return text and hash.sha256(text) or nil
@@ -18,7 +24,8 @@ export function inventory(root: string): string
     )
     assert(status == 0, "cannot list producer sources")
     local paths: {string} = {}
-    for path in text:gmatch("[^%z]+") do
+    for pathmatch in PATHPATTERN:each(text) do
+        local path = pathmatch.text
         paths[#paths + 1] = path
     end
     table.sort(paths)
@@ -62,7 +69,7 @@ end
 export function selected(root: string, base: string): string?
     local okay, result = pcall(function(): string?
         local packages = root .. "/.nupp/native-producer"
-        local generation = assert(fs.readFile(packages .. "/current")):match("^(%x+)%s*$")
+        local generation = GENERATIONPATTERN:find((assert(fs.readFile(packages .. "/current"))))?.:get(1)
         if not generation or #generation ~= 64 then
             return nil
         end
@@ -123,8 +130,8 @@ end
 export function running(root: string): string?
     local okay, result = pcall(function(): string?
         local image = os.getenv("NUPP_VM_CLI_IMAGE") or ""
-        local directory = image:match("^(.*)/compiler%.image$")
-        local generation = directory and directory:match("/(%x+)$")
+        local directory = DIRECTORYPATTERN:find(image)?.:get(1)
+        local generation = directory and GENERATIONPATTERN2:find(directory)?.:get(1)
         if generation == nil
             or #generation ~= 64
             or directory ~= root .. "/.nupp/native-producer/" .. generation
@@ -140,7 +147,7 @@ export function running(root: string): string?
         if type(identify) ~= "function" or identify() ~= hash.digest((assert(fs.readFile(image)))) then
             return nil
         end
-        local base = (fs.readFile(root .. "/.nupp/vm-cli/current") or ""):match("^(%x+)%s*$")
+        local base = GENERATIONPATTERN:find(fs.readFile(root .. "/.nupp/vm-cli/current") or "")?.:get(1)
         if base == nil or #base ~= 64 or selected(root, base) ~= directory then
             return nil
         end

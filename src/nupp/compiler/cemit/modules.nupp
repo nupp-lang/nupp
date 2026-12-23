@@ -12,6 +12,15 @@ local functions = require("nupp.compiler.cemit.functions")
 local handlergraph = require("nupp.compiler.cemit.handlergraph")
 local handlers = require("nupp.compiler.pe.handlers")
 
+local regex = require("regex")
+local LITERALPATTERN = regex.compile([[[LUlu]$]])
+local LITERALPATTERN2 = regex.compile([=[[EPep.]]=])
+local LITERALPATTERN3 = regex.compile([=[^0[Xx]]=])
+local WORDPATTERN = regex.compile([[[A-Za-z_][A-Za-z0-9_]*]])
+local BODYPATTERN = regex.compile([=[(?s)^---?[[:space:]]?(.*)$]=])
+local BLANKPATTERN = regex.compile([=[^[[:space:]]*$]=])
+local LINEPATTERN = regex.compile([[([^\n]*)\n]])
+
 const TARGET = "aarch64-apple-darwin"
 
 local function sourceLines(path: string): {string}
@@ -31,7 +40,7 @@ end
 -- A literal constant's C text: suffixed so C reads it at the constant's width.
 local function literal(t: any, raw: string): string
     local tag = types.tag(t)
-    if raw:match("[UuLl]$") or raw:match("[%.eEpP]") and not raw:match("^0[xX]") then
+    if LITERALPATTERN:test(raw) or LITERALPATTERN2:test(raw) and not LITERALPATTERN3:test(raw) then
         return raw
     elseif tag == "uint64" then
         return raw .. "ULL"
@@ -50,7 +59,7 @@ local function requireTarget(e: any): string?
         and e.args.exprs[1] ~= nil
         and e.args.exprs[1].kind == "string"
     then
-        return ((e.args.exprs[1].token.text as string):gsub('^"', ""):gsub('"$', ""))
+        return (((e.args.exprs[1].token.text as string):cutprefix("\"")):cutsuffix("\""))
     end
 
     return nil
@@ -115,7 +124,8 @@ end
 local function forwardDeclarations(state: any, lines: {string}): {string}
     local found: {[string]: boolean} = {}
     for _, textLine in ipairs(lines) do
-        for word in textLine:gmatch("[%a_][%w_]*") do
+        for wordmatch in WORDPATTERN:each(textLine) do
+            local word = wordmatch.text
             if state.structs[word] ~= nil then
                 found[word] = true
             end
@@ -182,15 +192,15 @@ local function moduleComment(m: any): {string}
     local started = false
     for index = 1, #m.lines do
         local textLine = m.lines[index]
-        local body = textLine:match("^%-%-%-?%s?(.*)$")
+        local body = BODYPATTERN:find(textLine)?.:get(1)
         if body ~= nil then
             started = true
-            found[#found + 1] = ((body as string):gsub("%*/", "* /"))
-        elseif started or not (textLine:match("^module ") or textLine:match("^%s*$")) then
+            found[#found + 1] = ((body as string):replace("*/", "* /"))
+        elseif started or not (textLine:startswith("module ") or BLANKPATTERN:test(textLine)) then
             break
         end
     end
-    local origin = "Emitted from src/" .. m.name:gsub("%.", "/") .. ".nupp by nupp.compiler.cemit."
+    local origin = "Emitted from src/" .. m.name:replace(".", "/") .. ".nupp by nupp.compiler.cemit."
     if #found == 0 then
         return {"/* " .. m.name .. ": " .. origin .. " */"}
     end
@@ -356,7 +366,8 @@ export function source(state: any, m: any): {string}
                 end,
                 true
             )
-            for textLine in text:gmatch("([^\n]*)\n") do
+            for textLinematch in LINEPATTERN:each(text) do
+                local textLine = textLinematch:get(1) as string
                 bodies[#bodies + 1] = textLine
             end
             bodies[#bodies + 1] = ""

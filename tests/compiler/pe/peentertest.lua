@@ -186,8 +186,8 @@ function M.cemitEmitsASourceEntryAsATailCall()
     assert(ok, state)
     cmodules.prepare(state)
     local c = table.concat(cmodules.source(state, state.modules[FIXTURE]), "\n")
-    test(c:find("NUPP_MUSTTAIL return NUPP_ENTER(", 1, true), c)
-    test(not c:find("NUPP_DISPATCH", 1, true), c)
+    test(c:has("NUPP_MUSTTAIL return NUPP_ENTER("), c)
+    test(not c:has("NUPP_DISPATCH"), c)
 end
 
 -- In generated C the entry is the same tail call, of the code at the address
@@ -202,10 +202,10 @@ function M.generatedCEntersThroughTheRuntimesHandlerConvention()
                 args[i] = "v" .. a
             end
             local call = "NUPP_MUSTTAIL return NUPP_ENTER(" .. table.concat(args, ", ") .. ");"
-            test(c:find(call, 1, true), c)
+            test(c:has(call), c)
         end
     end
-    test(not c:find("NUPP_DISPATCH", 1, true), c)
+    test(not c:has("NUPP_DISPATCH"), c)
 end
 
 return M

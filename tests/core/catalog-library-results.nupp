@@ -1,5 +1,8 @@
 module nupp.core.cataloglibraryresults
 
+local regex = require("regex")
+local DIGITPATTERN = regex.compile([[([0-9]+)]])
+
 -- Library calls given a call with several results last, or `...` as comptime's
 -- bounded adapters spread it: Lua passes every value, so each call goes through
 -- the library function's value. Each check is a bit of the score.
@@ -91,7 +94,7 @@ do
     local first, second = assert(pair())
     check(first == "one" and second == 2)
     check(tonumber(digits()) == 255)
-    check(tonumber(("n=42"):match("(%d+)")) == 42)
+    check(tonumber(DIGITPATTERN:find(("n=42"))?.:get(1)) == 42)
     check(string.char(table.unpack({104, 105, 33})) == "hi!")
     local caught, reason = pcall(function()
         assert(pcall(error, "bad", 0))
@@ -106,7 +109,7 @@ do
     local positioned, where = pcall(function()
         error(only("boom"))
     end)
-    check(not positioned and string.find(tostring(where), ":107: boom", 1, true) ~= nil)
+    check(not positioned and tostring(where):has(":107: boom"))
 end
 
 local function chars(...: integer): string

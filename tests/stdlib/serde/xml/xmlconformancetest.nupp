@@ -19,7 +19,7 @@ local function suiteRoot(): string
         return configured as string
     end
     local pipe = assert(io.popen("sh scripts/toolchain xmlts 2>/dev/null"))
-    local path = (pipe:read("a") as string):gsub("%s+$", "")
+    local path = (pipe:read("a") as string):trimend()
     pipe:close()
     test(path ~= "", "scripts/toolchain xmlts could not provide the suite; set NUPP_XMLTS")
 

@@ -9,7 +9,7 @@ local function RouteParameters(path: string): type
     local fields = {}
     local cursor = 1
     while cursor <= #path do
-        local slash = path:find("/", cursor, true) or #path + 1
+        local slash = path:index("/", cursor) or #path + 1
         local segment = path:sub(cursor, slash - 1)
         if segment:sub(1, 1) == ":" then
             fields[#fields + 1] = {name = segment:sub(2), read = types.string,}

@@ -20,6 +20,10 @@ local process = require("nupp.compiler.process")
 local fixpoint = require("nupp.tools.vm.fixpoint")
 local packaging = require("nupp.tools.vm.packaging")
 
+local regex = require("regex")
+local RUNTIMETOKENSPATTERN = regex.compile([[(?s)^runtime/.+\.tokens$]])
+local HEXPATTERN = regex.compile([[^([A-Fa-f0-9]+)]])
+
 local ROOT = fs.absolute(os.getenv("NUPP_COMPILER_ROOT") or ".")
 local OUT = ROOT .. "/build/core-fixpoint-fixture"
 local SOURCES = {
@@ -100,7 +104,7 @@ check(
 )
 local outputs = 0
 for name in pairs(found.ok and found.stages[3].files or {}) do
-    if name:match("^runtime/.+%.tokens$") then
+    if RUNTIMETOKENSPATTERN:test(name) then
         outputs = outputs + 1
     end
 end
@@ -111,7 +115,7 @@ if found.ok then
     check(packaged ~= nil, "the stage-three pair packages" .. (problem and ": " .. problem or ""))
     if packaged then
         local sum = fs.readFile(packaged.archive .. ".sha256") or ""
-        check(sum:match("^(%x+)") == packaged.sha256, "the archive's digest is written beside it")
+        check(HEXPATTERN:find(sum)?.:get(1) == packaged.sha256, "the archive's digest is written beside it")
         local _, listing = process.capture({"tar", "-tzf", packaged.archive})
         check(
             listing == "NOTICE.md\ncompiler.bundle\nmanifest.json\nruntime\n",

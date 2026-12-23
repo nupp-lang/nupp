@@ -559,6 +559,10 @@ export type RenderPassDescriptor = WGPURenderPassDescriptor
 
 local storage = require("nupp.vm.storagebinding")
 
+local regex = require("regex")
+local ELEMENTPATTERN = regex.compile([[(?s)^(.*?)\[([0-9]+)\]$]])
+local UNSIZEDPATTERN = regex.compile([[(?s)^(.*?)\[\?\]$]])
+
 cdef function memcpy(borrows target: voidptr, borrows source: voidptr, count: uint64): voidptr
 cdef function strlen(borrows text: voidptr): uint64
 
@@ -674,7 +678,8 @@ export function new(name: string, initializer: any): any
     if name == "uint64_t" then
         return initializer as uint64
     end
-    local element, size = name:match("^(.-)%[(%d+)%]$")
+    local elementmatch = ELEMENTPATTERN:find(name)
+    local element, size = elementmatch?.:get(1), elementmatch?.:get(2)
     if element ~= nil then
         local count = tonumber(size) as integer
         local value = array(element, count)
@@ -689,7 +694,7 @@ export function new(name: string, initializer: any): any
         end
         return value
     end
-    local unsized = name:match("^(.-)%[%?%]$")
+    local unsized = UNSIZEDPATTERN:find(name)?.:get(1)
     if unsized ~= nil then
         return array(unsized, initializer as integer)
     end

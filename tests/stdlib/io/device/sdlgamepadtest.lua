@@ -55,15 +55,19 @@ local function backend(names)
         fake.opened[#fake.opened + 1] = id
         return names[id]
     end
+
     function fake.close(id)
         fake.closed[#fake.closed + 1] = id
     end
+
     function fake.axis(id, index)
         return fake.axes[id .. ":" .. index] or 0
     end
+
     function fake.button(id, index)
         return fake.buttons[id .. ":" .. index] or false
     end
+
     return fake
 end
 
@@ -97,12 +101,22 @@ function M.padsAreOpenedOnAddedAndClosedOnRemovedAndTakeTheLowestSlots()
     local fake = backend({[7] = "seven", [9] = "nine", [11] = "eleven"})
     using(sdlgamepad.create(fake), function(pads)
         local seen = {}
-        pads.events:observe(1, gamepad.Connected, function(event)
-            seen[#seen + 1] = "connected " .. event.slot .. " " .. event.name
-        end, "connected")
-        pads.events:observe(1, gamepad.Disconnected, function(event)
-            seen[#seen + 1] = "disconnected " .. event.slot
-        end, "disconnected")
+        pads.events:observe(
+            1,
+            gamepad.Connected,
+            function(event)
+                seen[#seen + 1] = "connected " .. event.slot .. " " .. event.name
+            end,
+            "connected"
+        )
+        pads.events:observe(
+            1,
+            gamepad.Disconnected,
+            function(event)
+                seen[#seen + 1] = "disconnected " .. event.slot
+            end,
+            "disconnected"
+        )
         deliver(added(7))
         deliver(added(9))
         assert(pads:get(1).name == "seven" and pads:get(2).name == "nine")
@@ -129,15 +143,30 @@ function M.buttonAndAxisEventsBecomeTypedEventsAtTheSlotsAddress()
         deliver(added(7))
         deliver(added(9))
         local seen = {}
-        pads.events:observe(2, gamepad.ButtonDown, function(event)
-            seen[#seen + 1] = "down " .. event.slot .. " " .. event.button
-        end, "down")
-        pads.events:observe(2, gamepad.ButtonUp, function(event)
-            seen[#seen + 1] = "up " .. event.slot .. " " .. event.button
-        end, "up")
-        pads.events:observe(2, gamepad.AxisMoved, function(event)
-            seen[#seen + 1] = ("axis %d %s %.3f"):format(event.slot, event.axis, event.value)
-        end, "axis")
+        pads.events:observe(
+            2,
+            gamepad.ButtonDown,
+            function(event)
+                seen[#seen + 1] = "down " .. event.slot .. " " .. event.button
+            end,
+            "down"
+        )
+        pads.events:observe(
+            2,
+            gamepad.ButtonUp,
+            function(event)
+                seen[#seen + 1] = "up " .. event.slot .. " " .. event.button
+            end,
+            "up"
+        )
+        pads.events:observe(
+            2,
+            gamepad.AxisMoved,
+            function(event)
+                seen[#seen + 1] = ("axis %d %s %.3f"):format(event.slot, event.axis, event.value)
+            end,
+            "axis"
+        )
         fake.buttons["9:0"] = true
         deliver(sdl.gamepadbuttonevent(sdl.EVENT_GAMEPAD_BUTTON_DOWN, 9, 0))
         deliver(sdl.gamepadbuttonevent(sdl.EVENT_GAMEPAD_BUTTON_UP, 9, 25))
@@ -185,7 +214,8 @@ function M.theProviderRoutesOnlyTheGamepadEventsItReads()
     using(sdlgamepad.create(backend({})), function()
         assert(sdlruntime.dispatch(sdl.newevent(sdl.EVENT_GAMEPAD_AXIS_MOTION)))
         assert(sdlruntime.dispatch(sdl.newevent(sdl.EVENT_GAMEPAD_REMOVED)))
-        -- `SDL_EVENT_GAMEPAD_REMAPPED`, the next gamepad event, is left to another source.
+        -- `SDL_EVENT_GAMEPAD_REMAPPED`, the next gamepad event, is left to another
+        -- source.
         assert(not sdlruntime.dispatch(sdl.newevent(sdl.EVENT_GAMEPAD_REMOVED + 1)))
     end)
 end
@@ -195,7 +225,7 @@ function M.aSecondOpenWhileOneIsOpenRaises()
     local provider = sdlgamepad.create(backend({}))
     using(provider, function()
         local ok, problem = pcall(provider.open)
-        assert(not ok and tostring(problem):find("already open", 1, true), tostring(problem))
+        assert(not ok and tostring(problem):has("already open"), tostring(problem))
     end)
     provider.open():close()
 end

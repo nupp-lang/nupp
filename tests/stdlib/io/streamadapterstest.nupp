@@ -199,7 +199,7 @@ function M.shortReadsRaiseBeforeConsuming(): nil
         reader:readuint16()
     end)
     assert2(not ok)
-    assert2(tostring(reason):find("needs 2 bytes, has 1", 1, true) ~= nil)
+    assert2(tostring(reason):has("needs 2 bytes, has 1"))
     assert2(reader:remaining() == 1)
 end
 
@@ -255,7 +255,7 @@ function M.defaultAdaptersValidateBeforeConsumingAndMoveEverything(): nil
             local scratch = require("bytes").Buffer.create()
             reader:readinto(scratch, bad as integer, 2)
         end)
-        assert2(not ok and tostring(problem):find("offset", 1, true) ~= nil, tostring(problem))
+        assert2(not ok and tostring(problem):has("offset"), tostring(problem))
     end
     local ok = pcall(function(): nil
         local scratch = require("bytes").Buffer.create()
@@ -339,13 +339,13 @@ function M.rejectsInvalidRangesAndQueueAdapters(): nil
         local reader = open(queue)
         reader:close()
     end)
-    assert2(not ok and tostring(reason):find("io.Reader.of needs", 1, true) ~= nil)
+    assert2(not ok and tostring(reason):has("io.Reader.of needs"))
 
     local scalar = io2.Reader.of("x"):scalar()
     ok, reason = pcall(function(): nil
         scalar:readbytes(math.huge as integer)
     end)
-    assert2(not ok and tostring(reason):find("must be a non-negative integer", 1, true) ~= nil)
+    assert2(not ok and tostring(reason):has("must be a non-negative integer"))
 end
 
 function M.scalarReadersRejectSourcesThatOverread(): nil
@@ -354,7 +354,7 @@ function M.scalarReadersRejectSourcesThatOverread(): nil
     local ok, reason = pcall(function(): nil
         reader:readuint8()
     end)
-    assert2(not ok and tostring(reason):find("more bytes than requested", 1, true) ~= nil)
+    assert2(not ok and tostring(reason):has("more bytes than requested"))
 end
 
 function M.scalarWritersPropagateDestinationFailures(): nil
@@ -362,7 +362,7 @@ function M.scalarWritersPropagateDestinationFailures(): nil
     local ok, reason = pcall(function(): nil
         writer:writeuint16(1)
     end)
-    assert2(not ok and tostring(reason):find("destination failed: cancelled", 1, true) ~= nil)
+    assert2(not ok and tostring(reason):has("destination failed: cancelled"))
 end
 
 function M.lineReadersBoundPullsAndOwnTheirSources(): nil
@@ -385,7 +385,7 @@ function M.lineReadersRejectInvalidLimitsAndSourcesThatOverread(): nil
     ok, reason = pcall(function(): nil
         lines:read()
     end)
-    assert2(not ok and tostring(reason):find("more bytes than requested", 1, true) ~= nil)
+    assert2(not ok and tostring(reason):has("more bytes than requested"))
 end
 
 function M.scalarAdaptersFinishTakenEndpointsExactlyOnce(): nil
@@ -520,7 +520,7 @@ function M.throwingLeaseReadsAbandonTheirReservation(): nil
     local ok, reason = pcall(function(): nil
         reader:readinto(destination:reserve(10))
     end)
-    assert2(not ok and tostring(reason):find("lease read failed", 1, true) ~= nil)
+    assert2(not ok and tostring(reason):has("lease read failed"))
     assert2(destination:tostring() == "head")
     destination:put("!")
     assert2(destination:tostring() == "head!")

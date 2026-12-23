@@ -11,6 +11,10 @@ local apiidentity = require("nupp.compiler.apiidentity")
 local annotations = {}
 local pathtext = require("nupp.io.path.pathtext")
 
+local regex = require("regex")
+local IDENTIFIERPATTERN = regex.compile([[^[A-Za-z_][A-Za-z0-9_]*$]])
+local SEGMENTPATTERN = regex.compile([[[^.]+]])
+
 local function sameSource(left, right)
     if type(left) == "string" and type(right) == "string" then
         local windows = package.config:sub(1, 1) == "\\"
@@ -104,7 +108,7 @@ local Registry = {}
 Registry.__index = Registry
 
 local function identifier(name)
-    return type(name) == "string" and name:match("^[%a_][%w_]*$") ~= nil
+    return type(name) == "string" and IDENTIFIERPATTERN:test(name)
 end
 
 function Registry:define(spec)
@@ -466,7 +470,7 @@ function annotations.new(withBuiltins: boolean?): annotations.Registry
     if withBuiltins ~= false then
         for _, spec in ipairs(BUILTINS) do
             local definition = assert(registry:define(spec))
-            definition.guidePath = not spec.docsPath:match("^docs/api%.md") and spec.docsPath or nil
+            definition.guidePath = not spec.docsPath:startswith("docs/api.md") and spec.docsPath or nil
             definition.docsPath = "docs/api.md#annotation-" .. definition.name
         end
     end
@@ -673,7 +677,7 @@ function annotations.deprecationMarkdown(deprecated: annotations.Deprecation?): 
         text = text .. " " .. deprecated.reason
     end
     if deprecated.replacement and deprecated.replacement ~= "" then
-        text = text .. " Use `" .. deprecated.replacement:gsub("`", "\\`") .. "` instead."
+        text = text .. " Use `" .. deprecated.replacement:replace("`", "\\`") .. "` instead."
     end
 
     return text
@@ -696,7 +700,8 @@ function annotations.bindBuiltinDeclarations(
 
     local function resolve(path)
         local segments: {string} = {}
-        for segment in path:gmatch("[^.]+") do
+        for segmentmatch in SEGMENTPATTERN:each(path) do
+            local segment = segmentmatch.text
             segments[#segments + 1] = segment
         end
         for count = #segments, 1, -1 do

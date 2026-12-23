@@ -110,7 +110,7 @@ local function wrapping(): integer
             local item = open(closed, id)
             return wrapped(item)
         end)
-        assert(not ran and tostring(problem):find("cannot resume dead coroutine", 1, true))
+        assert(not ran and tostring(problem):has("cannot resume dead coroutine"))
     end
 
     return #closed * 100 + closed[#closed]

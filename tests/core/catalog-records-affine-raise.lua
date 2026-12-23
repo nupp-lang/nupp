@@ -42,7 +42,7 @@ local score = closed * 1000 + order
 if ok1 and e1 == 1 and not ok2 and not ok3 then
     score = score + 10000
 end
-if string.find(tostring(e2), "too big") ~= nil and string.find(tostring(e3), "out of range") ~= nil then
+if tostring(e2):has("too big") and tostring(e3):has("out of range") then
     score = score + 20000
 end
 local function leaving()
@@ -72,7 +72,7 @@ end
 
 local before = closed
 local ok5, e5 = pcall(resuming)
-if not ok5 and string.find(tostring(e5), "inside") ~= nil and closed == before + 1 then
+if not ok5 and tostring(e5):has("inside") and closed == before + 1 then
     score = score + 80000
 end
 return score

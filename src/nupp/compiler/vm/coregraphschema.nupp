@@ -3,6 +3,10 @@ module nupp.compiler.vm.coregraphschema
 local graphsignatures = require("nupp.compiler.vm.graphsignatures")
 local opcodes = require("nupp.compiler.vm.opcodes")
 
+local regex = require("regex")
+local FIELDPATTERN = regex.compile([[([A-Za-z0-9]+):([A-Za-z0-9]+)]])
+local PARTPATTERN = regex.compile([[[^:]+]])
+
 -- Program-size bounds: the one source the contracts, codec, verifier, budget,
 -- executable and the generated native policies read. Each stays finite and
 -- checked, since a raw image is a trust boundary. Per program: owners (module
@@ -386,7 +390,8 @@ export function wire(): any
 
     local function descriptor(name: string, stride: integer, declaration: string): any
         local fields, offset = {}, 0
-        for field, kind in declaration:gmatch("(%w+):(%w+)") do
+        for fieldmatch in FIELDPATTERN:each(declaration) do
+            local field, kind = fieldmatch:get(1) as string, fieldmatch:get(2) as string
             fields[#fields + 1] = {name = field, kind = kind, offset = offset}
             offset += kind == "u64" and 8 or 4
         end
@@ -428,9 +433,10 @@ export function wire(): any
         for _, field in ipairs(section.fields) do
             fields[field.name] = field
         end
-        for declaration in rule[3]:gmatch("%S+") do
+        for _, declaration in ipairs(rule[3]:fields()) do
             local parts = {}
-            for part in declaration:gmatch("[^:]+") do
+            for partmatch in PARTPATTERN:each(declaration) do
+                local part = partmatch.text
                 parts[#parts + 1] = part
             end
             local field = assert(fields[parts[1]], "unknown wire shape field")

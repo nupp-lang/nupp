@@ -2,6 +2,9 @@
 module nupp.runtime.fileglob
 
 const filesystem = require("nupp.runtime.filesystem")
+
+local regex = require("regex")
+local COMPONENTPATTERN = regex.compile([[[^/]+]])
 const MAX_WALK_DEPTH = 512
 
 local function classend(pattern: string, at: integer): integer?
@@ -16,7 +19,7 @@ local function classend(pattern: string, at: integer): integer?
         at = at + 1
     end
 
-    return (pattern:find("]", at, true))
+    return (pattern:index("]", at))
 end
 
 local function accepts(pattern: string, at: integer, stop: integer, candidate: integer): boolean
@@ -79,14 +82,13 @@ local function matches(pattern: string, name: string): boolean
 end
 
 local function wildcard(component: string): boolean
-    return component:find("*", 1, true) ~= nil
-        or component:find("?", 1, true) ~= nil
-        or component:find("[", 1, true) ~= nil
+    return component:has("*") or component:has("?") or component:has("[")
 end
 
 local function components(pattern: string): ({string}?, string?)
     local parts: {string} = {}
-    for component in pattern:gmatch("[^/]+") do
+    for componentmatch in COMPONENTPATTERN:each(pattern) do
+        local component = componentmatch.text
         local at: integer = 1
         while at <= #component do
             if component:sub(at, at) == "[" then

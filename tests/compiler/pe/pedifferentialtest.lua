@@ -32,6 +32,9 @@ local coreform = require("nupp.compiler.pe.coreform")
 local interpret = require("nupp.compiler.pe.interpret")
 local evaluate = require("nupp.compiler.pe.evaluate")
 local numeric = require("nupp.compiler.pe.numeric")
+
+local regex = require("regex")
+local CLASSPATTERN = regex.compile([[[ ]at [0-9]+:[0-9]+]])
 local M = {}
 
 local HERE = paths.tests .. "/compiler/pe/"
@@ -148,7 +151,7 @@ local function runReference(cases)
     pipe:close()
     os.remove(path)
     local lines = {}
-    for line in output:gmatch("[^\n]*") do
+    for _, line in ipairs(output:split("\n")) do
         if line ~= "" then
             lines[#lines + 1] = line
         end
@@ -195,7 +198,7 @@ local ANSWERS = {build = true, jit = true, specialized = true, reference = true,
 local function failure(route, message)
     local class = route
     if not ANSWERS[route] then
-        class = route .. ": " .. message:gsub(" at %d+:%d+", "")
+        class = route .. ": " .. CLASSPATTERN:replace(message, "")
     end
 
     return {route = route, message = message, class = class}
@@ -402,7 +405,7 @@ end
 
 local function longString(text)
     local level = ""
-    while text:find("]" .. level .. "]", 1, true) do
+    while text:has("]" .. level .. "]") do
         level = level .. "="
     end
 
@@ -426,7 +429,7 @@ local function record(seed, case, failed)
     for i = 1, #case.inputs do
         -- Reference Lua's answer where it ran and is a value, else interpretation's.
         local answer = answers and answers[i]
-        if not answer or answer:find("^error:") then
+        if not answer or answer:startswith("error:") then
             answer = wants and shown(wants[i]) or "nil:nil"
         end
         expected[i] = answer
@@ -446,7 +449,7 @@ local function record(seed, case, failed)
     local text = table.concat(
         {
             "-- Shrunk from generated program " .. seed .. ", which failed the " .. failed.route .. " route:",
-            "-- " .. failed.message:gsub("\n", " "),
+            "-- " .. failed.message:replace("\n", " "),
             "return {",
             "    seed = " .. seed .. ",",
             "    entry = " .. string.format("%q", case.entry) .. ",",
@@ -537,7 +540,7 @@ function M.recordedRegressionCasesAgree()
     local count = 0
     if fs.exists(GENERATED) then
         for _, path in ipairs(fs.listFiles(GENERATED)) do
-            if path:match("%.lua$") then
+            if path:endswith(".lua") then
                 local case = dofile(path)
                 local failed = check(case)
                 test(failed == nil, path .. ": " .. (type(failed) == "table" and failed.message or tostring(failed)))

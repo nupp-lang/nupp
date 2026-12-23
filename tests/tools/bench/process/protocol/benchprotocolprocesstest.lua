@@ -1,4 +1,9 @@
 local fixture = require("helpers.benchprocess")
+
+local regex = require("regex")
+local RESULTSATPATTERN = regex.compile([=[Benchmark[[:space:]]+Mode[[:space:]]+Cnt[[:space:]]+Score[[:space:]]+Units]=])
+local PROTOCOLPATTERN = regex.compile([=[protocol[[:space:]]+p50[[:space:]]+7[[:space:]]+[0-9.]+[[:space:]]+ns/op]=])
+local CASELISTINGISSEPARATEFROMAPPLICATIONOUTPUTANDRUNNERNISFIXEDPATTERN = regex.compile([[Ms$]])
 local testAssert = fixture.testAssert
 local json = fixture.json
 local HERE = fixture.HERE
@@ -35,11 +40,11 @@ function M.caseListingIsSeparateFromApplicationOutputAndRunnerNIsFixed()
     local record = json.decode(read(recordOut))
     testAssert.eq(record.cases[1].n, 3, "the runner's iteration count bypasses calibration")
     local human = read(stdout)
-    local progressAt = human:find("# Benchmark: protocol", 1, true)
-    local resultsAt = human:find("Benchmark%s+Mode%s+Cnt%s+Score%s+Units")
+    local progressAt = human:index("# Benchmark: protocol")
+    local resultsAt = RESULTSATPATTERN:find(human)?.start
     assert(progressAt ~= nil, "the case is announced before it runs")
     assert(resultsAt ~= nil and progressAt < resultsAt, "progress precedes the result table")
-    assert(human:find("protocol%s+p50%s+7%s+[%d.]+%s+ns/op") ~= nil, "the result is per operation")
+    assert(PROTOCOLPATTERN:test(human), "the result is per operation")
 
     -- Real library output, read back through the actual CLI baseline path.
     local baseline = working .. "/baseline.json"
@@ -50,7 +55,7 @@ function M.caseListingIsSeparateFromApplicationOutputAndRunnerNIsFixed()
             for _, measurement in ipairs(prior.cases) do
                 local renamed = {}
                 for key, value in pairs(measurement) do
-                    if type(key) == "string" and key:match("Ms$") then
+                    if type(key) == "string" and key:endswith("Ms") then
                         if type(value) == "number" then
                             value = value / 1000
                         elseif type(value) == "table" then
@@ -60,7 +65,9 @@ function M.caseListingIsSeparateFromApplicationOutputAndRunnerNIsFixed()
                             end
                             value = seconds
                         end
-                        renamed[key:gsub("Ms$", "Sec")] = value
+                        renamed[
+                            CASELISTINGISSEPARATEFROMAPPLICATIONOUTPUTANDRUNNERNISFIXEDPATTERN:replace(key, "Sec")
+                        ] = value
                     else
                         renamed[key] = value
                     end

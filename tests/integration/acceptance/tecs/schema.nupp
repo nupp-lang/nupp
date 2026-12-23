@@ -5,13 +5,16 @@ Ported from tecs `src/tecs/internal/ffi/schema.tl`. See `PORT.md` beside this
 file for what the translation cost.
 ]=]
 
+local regex = require("regex")
+local ISVALIDCIDENTPATTERN = regex.compile([[^[A-Za-z_][A-Za-z0-9_]*$]])
+
 local schema = {}
 
 --- Field definition tuple: {name, type}
 type schema.FieldDef = {string, string}
 
 local function isValidCIdent(name: string): boolean
-    return name:match("^[A-Za-z_][A-Za-z0-9_]*$") ~= nil
+    return ISVALIDCIDENTPATTERN:test(name)
 end
 
 --- Validate field definitions for FFI schema.

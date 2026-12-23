@@ -15,6 +15,9 @@ local HERE = require("helpers.paths").absoluteTests
 local NUPP = HERE .. "/../bin/nupp"
 
 local temporary = require("helpers.tempproject")
+
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([=[([A-Za-z0-9_]+)=([^[:space:]]*)]=])
 local tempDir = temporary.directory
 
 local function tempProject()
@@ -37,7 +40,8 @@ local function run(dir, arguments, env)
         -- written to stderr below Lua's output functions.
         local incli = require("helpers.incli")
         local variables = {}
-        for name, value in (env or ""):gmatch("([%w_]+)=(%S*)") do
+        for namematch in NAMEPATTERN:each(env or "") do
+            local name, value = namematch:get(1), namematch:get(2)
             variables[name] = value
         end
         local _, out, err = incli.run(incli.words(arguments), {cwd = dir, env = variables, descriptors = true})

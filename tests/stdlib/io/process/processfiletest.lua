@@ -390,7 +390,7 @@ function M.fileErrorsAndClosedStateArePreserved()
     }) do
         local ok, reason = pcall(action)
         testAssert.eq(ok, false)
-        testAssert.eq(tostring(reason):find("closed file", 1, true) ~= nil, true)
+        testAssert.eq(tostring(reason):has("closed file"), true)
     end
 end
 

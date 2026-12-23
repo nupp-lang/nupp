@@ -135,7 +135,7 @@ do
         refused = tostring(why)
     end
 end
-if string.find(refused, "cannot resume a scheduled coroutine", 1, true) ~= nil then
+if refused:has("cannot resume a scheduled coroutine") then
     score = score + 16
 end
 

@@ -230,7 +230,7 @@ function M.moduleSourceCheckFailuresReleaseTheirPendingEntry()
     end
     local ok, problem = pcall(compilerEnv.checkModuleSource, env, path, source, {moduleName = "sample"})
     checker.check = original
-    assert(not ok and tostring(problem):find("check failed deliberately", 1, true))
+    assert(not ok and tostring(problem):has("check failed deliberately"))
     assert(env.loadedPaths[path] == nil and env.loaded.sample == nil, "a thrown check leaves no pending module")
     local _, diagnostics = compilerEnv.checkModuleSource(env, path, source, {moduleName = "sample"})
     testAssert.eq(#diagnostics, 0)

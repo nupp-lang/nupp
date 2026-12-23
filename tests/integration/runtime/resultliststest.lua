@@ -81,11 +81,16 @@ function M.selectGivesEveryValueFromItsIndexOn()
     local counted = {select(index, "a", "b", "c")}
     test.eq(#counted, 1)
     test.eq(counted[1], 3)
-    local ok, problem = pcall(function(...)
-        return {select(-4, ...)}
-    end, "a", "b", "c")
+    local ok, problem = pcall(
+        function(...)
+            return {select(-4, ...)}
+        end,
+        "a",
+        "b",
+        "c"
+    )
     test.eq(ok, false)
-    assert(tostring(problem):find("bad argument #1 to 'select'", 1, true), tostring(problem))
+    assert(tostring(problem):has("bad argument #1 to 'select'"), tostring(problem))
 end
 
 -- select over pcall's results: the checker types each of pcall's answers,
@@ -159,9 +164,12 @@ end
 
 function M.aGenericForTakesEveryResultOfPcall()
     local seen = {}
-    for key, value in select(2, pcall(function()
-        return pairs({10})
-    end)) do
+    for key, value in select(
+        2,
+        pcall(function()
+            return pairs({10})
+        end)
+    ) do
         seen[#seen + 1] = key .. "=" .. value
     end
     test.eq(#seen, 1)

@@ -11,7 +11,7 @@ local M = {}
 local function refuses(f, text)
     local ok, message = pcall(f)
     assert(not ok, "accepted forged diagnostic metadata")
-    assert(tostring(message):find(text, 1, true), tostring(message))
+    assert(tostring(message):has(text), tostring(message))
 end
 
 local function processForwarding(moduleName, recordName, swapped)

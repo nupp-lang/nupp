@@ -29,7 +29,7 @@ local record EmailConversion is scalar.Conversion<Email, string>
     end
 
     function restore(self, value: string): Email
-        assert2(value:find("@", 1, true), "invalid email")
+        assert2(value:index("@"), "invalid email")
         return Email(text = value)
     end
 end

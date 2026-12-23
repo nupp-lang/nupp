@@ -3,6 +3,65 @@ local highlight = require("nupp.tools.doc.highlight")
 local urls = require("nupp.tools.doc.urls")
 
 local HERE = require("helpers.paths").absoluteTests
+
+local regex = require("regex")
+local SUBPATTERN = regex.compile([[(?s)^(.*)/[^/]+$]])
+local CODEPATTERN = regex.compile([=[rc=([0-9]+)[[:space:]]*$]=])
+local OUTPUTPATTERN = regex.compile([=[rc=[0-9]+[[:space:]]*$]=])
+local OVERVIEWPATTERN = regex.compile([[(?s)#### Members\n\n(::: api-overview.*?\n:::)]])
+local TYPEMEMBEROVERVIEWSSHAREMODULECOLUMNSANDGROUPKINDSPATTERN = regex.compile([=[<hr[[:space:]]*/?>]=])
+local STATICPATTERN = regex.compile([[(?s)\*\*static methods\*\*\n\n(.*?)\n\n\*\*instance methods\*\*]])
+local INSTANCEPATTERN = regex.compile([[(?s)\*\*instance methods\*\*\n\n(.*?)\n\n\*\*types\*\*]])
+local CODEPATTERN2 = regex.compile([[(?s)```nupp\n(.*?)\n```]])
+local IDPATTERN = regex.compile([[id="([^"]+)"]])
+local IDPATTERN2 = regex.compile([[[ ]id="([^"]+)"]])
+local OVERVIEWPATTERN2 = regex.compile([[(?s)## Overview\n\n(::: api-overview.*?\n:::)]])
+local TERMPATTERN = regex.compile([[(?s)<dt>(.*?)</dt>]])
+local CONVERTPATTERN = regex.compile([[(?s)id="model.convert"(.*?)</section>]])
+local TEXTPATTERN = regex.compile([[<[^>]+>]])
+local OVERLOADPATTERN = regex.compile([[([^A-Za-z0-9])]])
+local SHAPEPATTERN = regex.compile([[(?s)id="model.shape"(.*?)</section>]])
+local CODEPATTERN3 = regex.compile([[(?s)<pre>(.*?)</pre>]])
+local COMPUTEDPATTERN = regex.compile([[(?s)id="model.computed"(.*?)</section>]])
+local SHADOWEDPATTERN = regex.compile([[(?s)id="model.shadowed"(.*?)</section>]])
+local FIELDPATTERN = regex.compile([[(?s)id="model.Box.value"(.*?):::]])
+local GENERICPATTERN = regex.compile([[(?s)id="model.Box.generic"(.*?):::]])
+local LABELPATTERN = regex.compile([[(?s)id="model.Box.label"(.*?):::]])
+local COUNTPATTERN = regex.compile([[(?s)href="../../modules/models/index.html#models.Widget"]])
+local HTMLPATTERN = regex.compile([[(?s)<dl class="nuppdoc-api-details">(.*?)</dl>]])
+local FREEPATTERN = regex.compile([[(?s)<a id="example.free"></a>(.*?)\n## ]])
+local EXAMPLEFREEPATTERN = regex.compile([[(?s)<a id="example.free"></a>(.*)]])
+local MAKEPATTERN = regex.compile([[(?s)<section class="nuppdoc-api-item" id="facade\.make">(.*?)</section>]])
+local NAMEPATTERN = regex.compile([[(?s)src/(.+)\.nupp]])
+local TYPESSHAPEPATTERN = regex.compile([[(?s)types.shape\(\{]])
+local RETURNTYPESPATTERN = regex.compile([[(?s)return types.shape]])
+local SIDEBARPATTERN = regex.compile([[(?s)<aside class="nuppdoc-sidebar".*?</aside>]])
+local NESTEDPATTERN = regex.compile([[(?s)<summary>Guides</summary>.*]])
+local OUTLINEPATTERN = regex.compile([[(?s)<aside class="nuppdoc-outline"(.*?)</aside>]])
+local COMPACTPATTERN = regex.compile([=[[[:space:]]*([(),:;{}])[[:space:]]*]=])
+local DECLARATIONSPATTERN = regex.compile([[\.nuppdoc-content\{([^}]*)\}]])
+local SCROLLMARGINPATTERN = regex.compile([[scroll-margin-top:calc\(var\(--nuppdoc-header-height\) ?\+ ?1\.4rem\)]])
+local NUPPPATTERN = regex.compile([[\n#### NUPP[0-9]+\n]])
+local CODEPATTERN4 = regex.compile([[### (NUPP[0-9]+)]])
+local TARGETPATTERN = regex.compile([[\]\((#nupp[0-9]+)\)]])
+local FUNCTIONSPATTERN = regex.compile([[(?s)\n## Functions\n(.*?)\n## Globals\n]])
+local GLOBALSSECTIONPATTERN = regex.compile([[(?s)\n## Globals\n(.*?)\n## ]])
+local OVERVIEWPATTERN3 = regex.compile([[(?s)\*\*functions\*\*(.*?)\*\*modules\*\*]])
+local INTERFACEPATTERN = regex.compile([=[^interface[[:space:]]+[A-Za-z0-9._]+$]=])
+local DOFILEPATTERN = regex.compile([[(?s)<section class="nuppdoc-api-item" id="dofile">(.*?)</section>]])
+local IPAIRSPATTERN = regex.compile([[(?s)<section class="nuppdoc-api-item" id="ipairs">(.*?)</section>]])
+local FORMATPATTERN = regex.compile([[(?s)<section class="nuppdoc-api-item" id="string\.format">(.*?)</section>]])
+local BINDINGPATTERN = regex.compile([[([^.]+)$]])
+local APIPATTERN = regex.compile([[(?s)>API reference</a></summary>(.*)]])
+local ANCHORPATTERN = regex.compile([[href="[^"]*#([^"]+)"]])
+local TABLENODEPATTERN = regex.compile([[(?s)<li data-module="table">(.*?)</li>]])
+local OUTLINEPATTERN2 = regex.compile([[(?s)<aside class="nuppdoc-outline".*?</aside>]])
+local ANCHORPATTERN2 = regex.compile([[href="\.\./\.\./\.\./reference/lua/index\.html#([^"]+)"]])
+local PRINTLUAPATTERN = regex.compile([[`print` _[^_]+_ _Lua_]])
+local IMPLEMENTATIONPATTERN = regex.compile([=[implementation\.[A-Za-z0-9]]=])
+local SECTIONPATTERN = regex.compile([[(?s)\n## Versions\n(.*?)\n## ]])
+local FORMATPATTERN2 = regex.compile([[\n\| ([^|]*?) \| ([0-9]+) \| [^\n]*]])
+local SPACESPATTERN = regex.compile([=[[[:space:]]+]=])
 local NUPP = os.getenv("NUPP_TEST_BIN") or HERE .. "/../bin/nupp"
 
 local function readFile(path)
@@ -17,7 +76,7 @@ local function tempProject(files)
     os.remove(dir)
     assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
     for name, text in pairs(files) do
-        local sub = name:match("^(.*)/[^/]+$")
+        local sub = SUBPATTERN:find(name)?.:get(1)
         if sub then
             assert(os.execute("mkdir -p '" .. dir .. "/" .. sub .. "'") == 0)
         end
@@ -50,8 +109,8 @@ local function nupp(dir, line, status, env)
             prefix = prefix .. name .. "='" .. value .. "' "
         end
         output = capture(("cd '%s' && %s'%s' %s; echo rc=$?"):format(dir, prefix, NUPP, line))
-        code = tonumber(output:match("rc=(%d+)%s*$"))
-        output = output:gsub("rc=%d+%s*$", "")
+        code = tonumber(CODEPATTERN:find(output)?.:get(1))
+        output = OUTPUTPATTERN:replace(output, "")
     else
         code, _, _, output = incli.run(argv, {cwd = dir, env = env})
     end
@@ -169,11 +228,11 @@ local function hidden(): nil end
     })
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "markdown", output = "api.md"}) == 0)
     local api = readFile(dir .. "/api.md")
-    assert(api:find('<a id="table.Array"></a>', 1, true), api)
-    assert(api:find('<a id="table.Array.bytes"></a>', 1, true), api)
-    assert(api:find("Public array factories.", 1, true), api)
-    assert(not api:find('id="engine.internal', 1, true), api)
-    assert(not api:find('id="table.Array.hidden', 1, true), api)
+    assert(api:has("<a id=\"table.Array\"></a>"), api)
+    assert(api:has("<a id=\"table.Array.bytes\"></a>"), api)
+    assert(api:has("Public array factories."), api)
+    assert(not api:has("id=\"engine.internal"), api)
+    assert(not api:has("id=\"table.Array.hidden"), api)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -198,9 +257,9 @@ function M.apiOverviewUsesBalancedColumns()
         entries[index] = "[`item" .. index .. "`](#item" .. index .. ")"
     end
     local source = markdown.overview({{title = "Types", entries = entries}})
-    assert(source:find("**types**", 1, true), source)
+    assert(source:has("**types**"), source)
     local rendered = html.markdownHtml(source, nil, 0)
-    assert(rendered:find('class="nuppdoc-overview nuppdoc-overview-3"', 1, true), rendered)
+    assert(rendered:has("class=\"nuppdoc-overview nuppdoc-overview-3\""), rendered)
     for index = 25, 9, -1 do
         entries[index] = nil
     end
@@ -209,7 +268,7 @@ function M.apiOverviewUsesBalancedColumns()
             markdown.overview({
                 {title = "Types", entries = entries}
             })
-        ):find('class="nuppdoc-overview nuppdoc-overview-1"', 1, true)
+        ):has("class=\"nuppdoc-overview nuppdoc-overview-1\"")
     )
     entries[9] = "[`item9`](#item9)"
     assert(
@@ -217,7 +276,7 @@ function M.apiOverviewUsesBalancedColumns()
             markdown.overview({
                 {title = "Types", entries = entries}
             })
-        ):find('class="nuppdoc-overview nuppdoc-overview-2"', 1, true)
+        ):has("class=\"nuppdoc-overview nuppdoc-overview-2\"")
     )
 end
 
@@ -245,43 +304,38 @@ end
     )
     assert(module, errors and errors[1] and errors[1].msg)
     local markdown = doc.markdown({module})
-    local overview = assert(markdown:match("#### Members\n\n(::: api%-overview.-\n:::)"), markdown)
+    local overview = assert(OVERVIEWPATTERN:find(markdown)?.:get(1), markdown)
     local last = 0
     for _, title in ipairs({"Constructors", "Static methods", "Instance methods", "Metamethods", "Types", "Fields"}) do
-        local position = assert(overview:find("**" .. title:lower() .. "**", 1, true), title)
+        local position = assert(overview:index("**" .. title:lower() .. "**"), title)
         assert(position > last, "member groups out of order")
         last = position
     end
     assert(
-        overview:find(
-            "- [`alphaMethod`](#catalog.Catalog.alphaMethod)\n- [`alphaMethod`](#catalog.Catalog.alphaMethod-overload-2)",
-            1,
-            true
+        overview:has(
+            "- [`alphaMethod`](#catalog.Catalog.alphaMethod)\n- [`alphaMethod`](#catalog.Catalog.alphaMethod-overload-2)"
         ),
         overview
     )
-    assert(
-        overview:find("[`alphaMethod`]", 1, true) < overview:find("[`zetaMethod`]", 1, true),
-        "methods must be alphabetized"
-    )
-    assert(overview:find("[`alpha`]", 1, true) < overview:find("[`zeta`]", 1, true), "fields must be alphabetized")
-    assert(
-        overview:find("[`alphaStatic`]", 1, true) < overview:find("[`zetaStatic`]", 1, true),
-        "static methods must be alphabetized"
-    )
-    assert(overview:find("- [`Entry`](#catalog.Catalog.Entry)\n", 1, true), overview)
-    assert(overview:find("- [`Mode`](#catalog.Catalog.Mode)\n", 1, true), overview)
-    assert(overview:find("[`__call`](#catalog.Catalog.__call)", 1, true), overview)
-    assert(not overview:find("<abbr", 1, true), "type member overview still includes kind badges")
-    assert(not markdown:find("| Name | Kind | Description |", 1, true), "member overview still uses a table")
+    assert(overview:index("[`alphaMethod`]") < overview:index("[`zetaMethod`]"), "methods must be alphabetized")
+    assert(overview:index("[`alpha`]") < overview:index("[`zeta`]"), "fields must be alphabetized")
+    assert(overview:index("[`alphaStatic`]") < overview:index("[`zetaStatic`]"), "static methods must be alphabetized")
+    assert(overview:has("- [`Entry`](#catalog.Catalog.Entry)\n"), overview)
+    assert(overview:has("- [`Mode`](#catalog.Catalog.Mode)\n"), overview)
+    assert(overview:has("[`__call`](#catalog.Catalog.__call)"), overview)
+    assert(not overview:has("<abbr"), "type member overview still includes kind badges")
+    assert(not markdown:has("| Name | Kind | Description |"), "member overview still uses a table")
     local rendered = require("nupp.tools.doc.html").markdownHtml(markdown)
-    assert(not rendered:find("<hr%s*/?>"), "type overviews must not add horizontal rules")
     assert(
-        rendered:find('class="nuppdoc-overview nuppdoc-overview-2"', 1, true),
+        not TYPEMEMBEROVERVIEWSSHAREMODULECOLUMNSANDGROUPKINDSPATTERN:test(rendered),
+        "type overviews must not add horizontal rules"
+    )
+    assert(
+        rendered:has("class=\"nuppdoc-overview nuppdoc-overview-2\""),
         "eleven members must use the shared two-column layout"
     )
-    assert(rendered:find('href="#catalog.Catalog.alphaMethod-overload-2"', 1, true), rendered)
-    assert(rendered:find('<a href="#catalog.Catalog.__call"><code>__call</code></a>', 1, true), rendered)
+    assert(rendered:has("href=\"#catalog.Catalog.alphaMethod-overload-2\""), rendered)
+    assert(rendered:has("<a href=\"#catalog.Catalog.__call\"><code>__call</code></a>"), rendered)
 end
 
 function M.typeOverviewsDistinguishReceiverFormsFromStatics()
@@ -347,18 +401,18 @@ end
     end
     assert(api.isInstanceMethod(items.Native.members[1]))
     local markdown = require("nupp.tools.doc.markdown").items({items.Widget})
-    local overview = assert(markdown:match("#### Members\n\n(::: api%-overview.-\n:::)"), markdown)
-    local static = assert(overview:match("%*%*static methods%*%*\n\n(.-)\n\n%*%*instance methods%*%*"), overview)
-    local instance = assert(overview:match("%*%*instance methods%*%*\n\n(.-)\n\n%*%*types%*%*"), overview)
+    local overview = assert(OVERVIEWPATTERN:find(markdown)?.:get(1), markdown)
+    local static = assert(STATICPATTERN:find(overview)?.:get(1), overview)
+    local instance = assert(INSTANCEPATTERN:find(overview)?.:get(1), overview)
     for name, receiver in pairs(expected) do
-        assert((receiver and instance or static):find("[`" .. name .. "`]", 1, true), name .. "\n" .. overview)
-        assert(not (receiver and static or instance):find("[`" .. name .. "`]", 1, true), name .. "\n" .. overview)
+        assert((receiver and instance or static):has("[`" .. name .. "`]"), name .. "\n" .. overview)
+        assert(not (receiver and static or instance):has("[`" .. name .. "`]"), name .. "\n" .. overview)
     end
-    assert(markdown:find("**instance methods**\n\n- [`read`](#widgets.Widget.Nested.read)", 1, true), markdown)
-    assert(markdown:find("**static methods**\n\n- [`create`](#widgets.Widget.Nested.create)", 1, true), markdown)
+    assert(markdown:has("**instance methods**\n\n- [`read`](#widgets.Widget.Nested.read)"), markdown)
+    assert(markdown:has("**static methods**\n\n- [`create`](#widgets.Widget.Nested.create)"), markdown)
     local external = require("nupp.tools.doc.markdown").items({items.External})
-    assert(external:find("**instance methods**\n\n- [`read`](#widgets.External.read)", 1, true), external)
-    assert(external:find("**static methods**\n\n- [`create`](#widgets.External.create)", 1, true), external)
+    assert(external:has("**instance methods**\n\n- [`read`](#widgets.External.read)"), external)
+    assert(external:has("**static methods**\n\n- [`create`](#widgets.External.create)"), external)
 end
 
 function M.extractsStructuredDocsFromTheParserCST()
@@ -435,12 +489,13 @@ end
     enabled: boolean
 }]], field)
     local markdown = doc.markdown({module})
-    assert(markdown:find(signature, 1, true), markdown)
-    assert(markdown:find("The peer name.", 1, true), markdown)
-    assert(markdown:find("Configuration for the container.", 1, true), markdown)
-    for code in markdown:gmatch("```nupp\n(.-)\n```") do
-        assert(not code:find("---", 1, true), code)
-        assert(not code:find("implementation note", 1, true), code)
+    assert(markdown:has(signature), markdown)
+    assert(markdown:has("The peer name."), markdown)
+    assert(markdown:has("Configuration for the container."), markdown)
+    for codematch in CODEPATTERN2:each(markdown) do
+        local code = codematch:get(1)
+        assert(not code:has("---"), code)
+        assert(not code:has("implementation note"), code)
     end
 end
 
@@ -495,21 +550,22 @@ export record Empty end
     assert(api.displaySignature(empty) == "record Empty")
     local markdown = doc.markdown({module})
     for _, header in ipairs({signature, nested, interface, "record Empty"}) do
-        assert(markdown:find("```nupp\n" .. header .. "\n```", 1, true), markdown)
+        assert(markdown:has("```nupp\n" .. header .. "\n```"), markdown)
     end
-    for code in markdown:gmatch("```nupp\n(.-)\n```") do
-        if code:match("^record ") or code:match("^interface ") or code:match("^sealed interface ") then
-            assert(not code:find("\n", 1, true), code)
+    for codematch2 in CODEPATTERN2:each(markdown) do
+        local code = codematch2:get(1)
+        if code:startswith("record ") or code:startswith("interface ") or code:startswith("sealed interface ") then
+            assert(not code:has("\n"), code)
         end
     end
-    assert(markdown:find("The stored value.", 1, true), markdown)
-    assert(markdown:find('<a id="records.Box.value"></a>', 1, true), markdown)
-    assert(markdown:find('<a id="records.Box.clear"></a>', 1, true), markdown)
-    assert(markdown:find('<a id="records.Box.View.read"></a>', 1, true), markdown)
-    assert(markdown:find("**instance methods**", 1, true), markdown)
-    assert(not markdown:find("_hidden", 1, true), markdown)
-    assert(not markdown:find("implementation detail", 1, true), markdown)
-    local _, definitions = markdown:gsub("\nvalue: T\n", "")
+    assert(markdown:has("The stored value."), markdown)
+    assert(markdown:has("<a id=\"records.Box.value\"></a>"), markdown)
+    assert(markdown:has("<a id=\"records.Box.clear\"></a>"), markdown)
+    assert(markdown:has("<a id=\"records.Box.View.read\"></a>"), markdown)
+    assert(markdown:has("**instance methods**"), markdown)
+    assert(not markdown:has("_hidden"), markdown)
+    assert(not markdown:has("implementation detail"), markdown)
+    local definitions = markdown:count("\nvalue: T\n")
     assert(definitions == 1, markdown)
 end
 
@@ -630,8 +686,8 @@ return api
     for _, item in ipairs(module.items) do
         names[item.name] = true
         assert(item.kind == "function" and item.path == "operations." .. item.name)
-        assert(item.signature:find("local " .. item.name .. ": function<R...>", 1, true), item.signature)
-        assert(item.signature:find("& function<R...>", 1, true), "an overload was lost")
+        assert(item.signature:has("local " .. item.name .. ": function<R...>"), item.signature)
+        assert(item.signature:has("& function<R...>"), "an overload was lost")
         assert(#item.params == 2 and item.params[2].mode == "scoped")
         assert(item.params[1].text == "the invocation count" and item.returns[1].type == "R...")
         assert(item.doc.text == "Applies the callback.")
@@ -660,13 +716,14 @@ end
     renderMarkdownItem(out, item)
     local text = table.concat(out)
     local ids = {}
-    for id in text:gmatch('id="([^"]+)"') do
+    for idmatch in IDPATTERN:each(text) do
+        local id = idmatch:get(1)
         assert(not ids[id], "duplicate rendered anchor " .. id)
         ids[id] = true
     end
     assert(ids["codec.Codec.encode"] and ids["codec.Codec.encode-overload-2"])
-    assert(text:find('href="#codec.Codec.encode-overload-2"', 1, true), "the overload summary lost its target")
-    assert(text:find("Encodes a string.", 1, true) and text:find("Encodes a number.", 1, true))
+    assert(text:has("href=\"#codec.Codec.encode-overload-2\""), "the overload summary lost its target")
+    assert(text:has("Encodes a string.") and text:has("Encodes a number."))
     assert(item.members[2].path == "codec.Codec.encode", "rendering mutated the semantic member path")
 end
 
@@ -746,7 +803,8 @@ end
     )
     local rendered = require("nupp.tools.doc.html").markdownHtml(doc.markdown({module}), {}, 0)
     local seen = {}
-    for id in rendered:gmatch(' id="([^"]+)"') do
+    for idmatch2 in IDPATTERN2:each(rendered) do
+        local id = idmatch2:get(1)
         assert(not seen[id], "duplicate anchor " .. id)
         seen[id] = true
     end
@@ -913,13 +971,13 @@ local popen: function(cmd: string, mode: string?): File
     for _, item in ipairs(owned.items) do
         items[item.name] = item
     end
-    assert(items.open.kind == "function" and items.open.signature:find("string | Path", 1, true))
-    assert(items.popen.kind == "function" and items.popen.signature:find("Process.Options", 1, true))
+    assert(items.open.kind == "function" and items.open.signature:has("string | Path"))
+    assert(items.popen.kind == "function" and items.popen.signature:has("Process.Options"))
     assert(#items.popen.params == 3 and items.popen.params[3].name == "options")
     assert(items.popen.params[3].text == "the child options")
     assert(items.popen.returns[1].type == "(Process?) | (File?)")
     assert(items.popen.returns[2].type == "(Error?) | (string?)")
-    assert(items.erased.kind == "variable" and not items.erased.signature:find("function", 1, true))
+    assert(items.erased.kind == "variable" and not items.erased.signature:has("function"))
     assert(items.annotated.kind == "function" and items.annotated.params[1].name == "value")
     assert(#items.anonymous.params == 2, "unnamed parameters retain their separate positions")
 end
@@ -968,25 +1026,26 @@ export const popen = implementation as(
     assert(shell.title == "Shell command" and shell.lua)
     assert(#shell.params == 2 and shell.params[1].name == "cmd")
     assert(shell.returns[1].type == "File?" and shell.returns[2].type == "string?")
-    assert(not vector.signature:find("---", 1, true), vector.signature)
+    assert(not vector.signature:has("---"), vector.signature)
     local markdown = doc.markdown({module})
-    local first = assert(markdown:find("#### Argument vector", 1, true))
-    local second = assert(markdown:find("#### Shell command _Lua_", first, true))
+    local first = assert(markdown:index("#### Argument vector"))
+    local second = assert(markdown:index("#### Shell command _Lua_", first))
     local vectorText, shellText = markdown:sub(first, second - 1), markdown:sub(second)
-    assert(vectorText:find("##### Arguments", 1, true) and vectorText:find("##### Returns", 1, true))
-    assert(vectorText:find("the owned child", 1, true) and vectorText:find("local child", 1, true))
-    assert(not vectorText:find("the owned pipe", 1, true) and not vectorText:find("_Lua_", 1, true))
-    assert(shellText:find("the owned pipe", 1, true) and not shellText:find("the owned child", 1, true))
-    assert(not markdown:find("(Process?) | (File?)", 1, true), "result correlation was lost")
-    local _, entries = markdown:gsub("::: api%-item io%.popen\n", "")
+    assert(vectorText:has("##### Arguments") and vectorText:has("##### Returns"))
+    assert(vectorText:has("the owned child") and vectorText:has("local child"))
+    assert(not vectorText:has("the owned pipe") and not vectorText:has("_Lua_"))
+    assert(shellText:has("the owned pipe") and not shellText:has("the owned child"))
+    assert(not markdown:has("(Process?) | (File?)"), "result correlation was lost")
+    local entries = markdown:count("::: api-item io.popen\n")
     assert(entries == 1, "forms became separate API entries")
     local html = require("nupp.tools.doc.html").markdownHtml(markdown)
-    assert(html:find('id="io.popen.form-1"', 1, true), html)
-    assert(html:find('id="io.popen.form-2"', 1, true), html)
-    local _, luaBadges = html:gsub('class="nuppdoc%-kind%-badge nuppdoc%-kind%-Lua"', "")
-    assert(luaBadges == 1 and not html:find("<em>Lua</em>", 1, true), html)
+    assert(html:has("id=\"io.popen.form-1\""), html)
+    assert(html:has("id=\"io.popen.form-2\""), html)
+    local luaBadges = html:count("class=\"nuppdoc-kind-badge nuppdoc-kind-Lua\"")
+    assert(luaBadges == 1 and not html:has("<em>Lua</em>"), html)
     local ids = {}
-    for id in html:gmatch('id="([^"]+)"') do
+    for idmatch3 in IDPATTERN:each(html) do
+        local id = idmatch3:get(1)
         assert(not ids[id], "duplicate form anchor " .. id)
         ids[id] = true
     end
@@ -1029,10 +1088,10 @@ end
     local member = items.Decoder.members[1]
     assert(#member.forms == 2 and member.forms[2].returns[1].type == "nil")
     local markdown = doc.markdown({module})
-    assert(markdown:find("#### `decode(source)`", 1, true), markdown)
-    assert(markdown:find("##### Type parameters", 1, true), markdown)
-    local lastForm = assert(markdown:find('id="codec.Decoder.decode.form-2"', 1, true))
-    assert(not markdown:sub(lastForm):find("###### Returns", 1, true), "nil-only form acquired a Returns section")
+    assert(markdown:has("#### `decode(source)`"), markdown)
+    assert(markdown:has("##### Type parameters"), markdown)
+    local lastForm = assert(markdown:index("id=\"codec.Decoder.decode.form-2\""))
+    assert(not markdown:sub(lastForm):has("###### Returns"), "nil-only form acquired a Returns section")
     local model = require("testjson").decode(doc.json({module}))
     local record
     for _, item in ipairs(model.modules[1].items) do
@@ -1085,10 +1144,7 @@ function M.aFencedExampleKeepsAnAnnotationRatherThanReadingItAsATag()
     local module = assert(doc.extract(source, "src/render.nupp", "render"))
     local render = module.items[1]
     assert(render and render.name == "render", "declaration missing")
-    assert(
-        render.doc.text:find("@derive(types.debug)", 1, true),
-        "the annotation stays in the example: " .. render.doc.text
-    )
+    assert(render.doc.text:has("@derive(types.debug)"), "the annotation stays in the example: " .. render.doc.text)
     assert(render.doc.tags.derive == nil, "and never became a tag")
     assert(
         render.returns[1] and render.returns[1].text == "the rendering",
@@ -1105,7 +1161,7 @@ function M.tildeDocFencesSuspendTagParsingUntilTheirMatchingCloser()
         "~~~~",
         "@raises string declared",
     })
-    assert(parsed.text:find("@raises string shown, not declared", 1, true), parsed.text)
+    assert(parsed.text:has("@raises string shown, not declared"), parsed.text)
     assert(#parsed.raises == 1 and parsed.raises[1].type == "string")
     assert(parsed.raises[1].text == "declared")
 end
@@ -1197,7 +1253,7 @@ end
     assert(
         items.choose.returns[1].type == "(number) | (string)" and items.choose.returns[1].text == "the selected value"
     )
-    assert(items.choose.signature:find("&", 1, true), "overload signature was flattened")
+    assert(items.choose.signature:has("&"), "overload signature was flattened")
     assert(items.build.comptimeKind == "function" and #items.build.params == 2)
     assert(items.mixed.kind == "function" and items.mixed.comptimeKind == nil)
     assert(items.value.kind == "variable", "a non-callable intersection became a function")
@@ -1260,23 +1316,20 @@ function M.documentsComptimeCallablesAndTypeHandlesAsCompilerOnly()
     local markdownRenderer = require("nupp.tools.doc.markdown")
     local htmlRenderer = require("nupp.tools.doc.html")
     local rendered = htmlRenderer.markdownHtml(markdownRenderer.items({items.Compiler}))
-    assert(rendered:find("nuppdoc-kind-comptime-function", 1, true), rendered)
-    assert(rendered:find("nuppdoc-kind-comptime-type", 1, true), rendered)
+    assert(rendered:has("nuppdoc-kind-comptime-function"), rendered)
+    assert(rendered:has("nuppdoc-kind-comptime-type"), rendered)
 
     local markdown = doc.markdown({module})
-    local overview = assert(markdown:match("## Overview\n\n(::: api%-overview.-\n:::)"), markdown)
-    assert(overview:find("**functions**", 1, true) < overview:find("**comptime**", 1, true), overview)
-    assert(overview:find("[`newType`](#meta.newType)", 1, true), overview)
-    local memberOverview = assert(markdown:match("#### Members\n\n(::: api%-overview.-\n:::)"), markdown)
-    assert(
-        memberOverview:find("**static methods**", 1, true) < memberOverview:find("**comptime**", 1, true),
-        memberOverview
-    )
-    assert(memberOverview:find("[`build`](#meta.Compiler.build)", 1, true), memberOverview)
-    assert(markdown:find("### `newType` _comptime function_", 1, true), markdown)
-    assert(markdown:find("@comptime function(T: type): type", 1, true), markdown)
-    assert(markdown:find("#### `build` _comptime function_", 1, true), markdown)
-    assert(markdown:find("#### `value` _comptime type_", 1, true), markdown)
+    local overview = assert(OVERVIEWPATTERN2:find(markdown)?.:get(1), markdown)
+    assert(overview:index("**functions**") < overview:index("**comptime**"), overview)
+    assert(overview:has("[`newType`](#meta.newType)"), overview)
+    local memberOverview = assert(OVERVIEWPATTERN:find(markdown)?.:get(1), markdown)
+    assert(memberOverview:index("**static methods**") < memberOverview:index("**comptime**"), memberOverview)
+    assert(memberOverview:has("[`build`](#meta.Compiler.build)"), memberOverview)
+    assert(markdown:has("### `newType` _comptime function_"), markdown)
+    assert(markdown:has("@comptime function(T: type): type"), markdown)
+    assert(markdown:has("#### `build` _comptime function_"), markdown)
+    assert(markdown:has("#### `value` _comptime type_"), markdown)
 
     local text = doc.json({module})
     -- One model, one document: keys go out sorted rather than in the order this
@@ -1337,17 +1390,17 @@ function M.documentsFunctionTypedRecordFieldsAsMethods()
     local rendered = {}
     renderMarkdownItem(rendered, counter)
     local html = table.concat(rendered)
-    assert(html:find('>Arguments<a', 1, true) and html:find('<dl class="nuppdoc-api-details">', 1, true), html)
-    assert(html:find('>Returns<a', 1, true), html)
-    assert(html:find("How much to add.", 1, true) and html:find("The counter itself.", 1, true), html)
+    assert(html:has(">Arguments<a") and html:has("<dl class=\"nuppdoc-api-details\">"), html)
+    assert(html:has(">Returns<a"), html)
+    assert(html:has("How much to add.") and html:has("The counter itself."), html)
     local markdown = doc.markdown({module})
-    assert(markdown:find("#### Members", 1, true), "member overview missing")
-    assert(markdown:find("**instance methods**\n\n- [`step`](#num.Counter.step)", 1, true), markdown)
-    assert(markdown:find("**fields**\n\n- [`count`](#num.Counter.count)", 1, true), markdown)
-    assert(markdown:find("#### `step` _method_", 1, true), "method sub-heading missing")
-    assert(markdown:find("##### Arguments", 1, true), "method arguments missing")
-    assert(markdown:find('<a id="num.Counter.count"></a>', 1, true), "field anchor missing")
-    assert(markdown:find("#### `count` _field_", 1, true), "field sub-heading missing")
+    assert(markdown:has("#### Members"), "member overview missing")
+    assert(markdown:has("**instance methods**\n\n- [`step`](#num.Counter.step)"), markdown)
+    assert(markdown:has("**fields**\n\n- [`count`](#num.Counter.count)"), markdown)
+    assert(markdown:has("#### `step` _method_"), "method sub-heading missing")
+    assert(markdown:has("##### Arguments"), "method arguments missing")
+    assert(markdown:has("<a id=\"num.Counter.count\"></a>"), "field anchor missing")
+    assert(markdown:has("#### `count` _field_"), "field sub-heading missing")
 end
 
 function M.rendersFunctionArgumentsAndReturnsAsDescriptionLists()
@@ -1366,15 +1419,15 @@ export function identity(value: string): string return value end
     local rendered = {}
     renderMarkdownItem(rendered, module.items[1])
     local html = table.concat(rendered)
-    assert(html:find('>Arguments<a', 1, true) and html:find('<dl class="nuppdoc-api-details">', 1, true), html)
-    assert(html:find('>Returns<a', 1, true), html)
-    assert(html:find('<dt><code>value</code> - <code class="nuppdoc-token-type">string</code></dt>', 1, true), html)
-    assert(html:find('<dt><code class="nuppdoc-token-type">string</code></dt>', 1, true), html)
-    assert(html:find("The supplied <code>value</code>.", 1, true), html)
-    assert(html:find("The value again.", 1, true), html)
+    assert(html:has(">Arguments<a") and html:has("<dl class=\"nuppdoc-api-details\">"), html)
+    assert(html:has(">Returns<a"), html)
+    assert(html:has("<dt><code>value</code> - <code class=\"nuppdoc-token-type\">string</code></dt>"), html)
+    assert(html:has("<dt><code class=\"nuppdoc-token-type\">string</code></dt>"), html)
+    assert(html:has("The supplied <code>value</code>."), html)
+    assert(html:has("The value again."), html)
     local markdown = doc.markdown({module})
-    assert(markdown:find("`value` - `string`\n:   The supplied `value`.", 1, true), markdown)
-    assert(markdown:find("`string`\n:   The value again.", 1, true), markdown)
+    assert(markdown:has("`value` - `string`\n:   The supplied `value`."), markdown)
+    assert(markdown:has("`string`\n:   The value again."), markdown)
 end
 
 function M.argumentAndReturnTypesLinkOnlyDocumentedTypeReferences()
@@ -1406,45 +1459,50 @@ export function shadowed<Submitted>(...: unpackof Submitted(T)): nil end
         )
     )
     local markdown = doc.markdown({module})
-    assert(markdown:find("[`Box`](#model.Box)", 1, true), markdown)
-    assert(markdown:find("[`Widget`](#model.Widget)", 1, true), markdown)
-    assert(markdown:find("[`Box.Nested.Leaf`](#model.Box.Nested.Leaf)", 1, true), markdown)
+    assert(markdown:has("[`Box`](#model.Box)"), markdown)
+    assert(markdown:has("[`Widget`](#model.Widget)"), markdown)
+    assert(markdown:has("[`Box.Nested.Leaf`](#model.Box.Nested.Leaf)"), markdown)
     local html = require("nupp.tools.doc.html").markdownHtml(markdown)
-    for term in html:gmatch("<dt>(.-)</dt>") do
-        assert(not term:find("<span", 1, true), "argument and return types must not use syntax highlighting: " .. term)
-        assert(term:find('class="nuppdoc-token-type"', 1, true), term)
+    for termmatch in TERMPATTERN:each(html) do
+        local term = termmatch:get(1)
+        assert(not term:has("<span"), "argument and return types must not use syntax highlighting: " .. term)
+        assert(term:has("class=\"nuppdoc-token-type\""), term)
     end
-    local convert = assert(html:match('id="model.convert"(.-)</section>'), html)
-    local args = assert(convert:match("<dt>(.-)</dt>"), convert)
-    local _, links = convert:gsub('href="#model%.Widget"', "")
+    local convert = assert(CONVERTPATTERN:find(html)?.:get(1), html)
+    local args = assert(TERMPATTERN:find(convert)?.:get(1), convert)
+    local links = convert:count("href=\"#model.Widget\"")
     assert(links == 3, convert)
-    local text = args:gsub("<[^>]+>", ""):gsub("&lt;", "<"):gsub("&gt;", ">")
+    local text = TEXTPATTERN:replace(args, ""):replace("&lt;", "<"):replace("&gt;", ">")
     assert(text == "value - Widget | Box<Widget> | nil", text)
     for _, anchor in ipairs({"model.Box.choose", "model.Box.choose-overload-2"}) do
-        local overload = assert(html:match('id="' .. anchor:gsub("(%W)", "%%%1") .. '"(.-)</section>'), html)
-        local _, overloadLinks = overload:gsub('href="#model%.Widget"', "")
+        local overload = assert(
+            html:match('id="' .. OVERLOADPATTERN:replace(anchor, "%${1}") .. '"(.-)</section>'),
+            html
+        )
+        local overloadLinks = overload:count("href=\"#model.Widget\"")
         assert(overloadLinks == 2, overload)
     end
-    assert(args:find('href="#model.Box"', 1, true), args)
-    local shape = assert(html:match('id="model.shape"(.-)</section>'), html)
-    local shapeArgs = assert(shape:match("<dt>(.-)</dt>"), shape)
-    local shapeText = shapeArgs:gsub("<[^>]+>", ""):gsub("&#39;", "'")
+    assert(args:has("href=\"#model.Box\""), args)
+    local shape = assert(SHAPEPATTERN:find(html)?.:get(1), html)
+    local shapeArgs = assert(TERMPATTERN:find(shape)?.:get(1), shape)
+    local shapeText = TEXTPATTERN:replace(shapeArgs, ""):replace("&#39;", "'")
     assert(shapeText == "value - {Widget: number, item: Widget, label: 'Widget'}", shapeText)
-    local _, count = shape:gsub('href="#model%.Widget"', "")
+    local count = shape:count("href=\"#model.Widget\"")
     assert(count == 1, "field names and quoted literals must not link: " .. shape)
     for _, name in ipairs({"generic", "callback", "Box.keep"}) do
-        local body = assert(html:match('id="model.' .. name:gsub("%.", "%%.") .. '"(.-)</section>'), html)
-        assert(not body:find('href="#model.T"', 1, true), body)
-        assert(not body:find('href="#model.Widget"', 1, true), body)
+        local body = assert(html:match('id="model.' .. name:replace(".", "%.") .. '"(.-)</section>'), html)
+        assert(not body:has("href=\"#model.T\""), body)
+        assert(not body:has("href=\"#model.Widget\""), body)
     end
-    for code in convert:gmatch("<pre>(.-)</pre>") do
-        assert(not code:find("<a ", 1, true), code)
+    for codematch3 in CODEPATTERN3:each(convert) do
+        local code = codematch3:get(1)
+        assert(not code:has("<a "), code)
     end
-    local computed = assert(html:match('id="model.computed"(.-)</section>'), html)
-    local _, computedLinks = computed:gsub('href="#model%.Submitted"', "")
+    local computed = assert(COMPUTEDPATTERN:find(html)?.:get(1), html)
+    local computedLinks = computed:count("href=\"#model.Submitted\"")
     assert(computedLinks == 2, "computed argument and result packs must link their type function: " .. computed)
-    local shadowed = assert(html:match('id="model.shadowed"(.-)</section>'), html)
-    assert(not shadowed:find('href="#model.Submitted"', 1, true), "a generic binder linked to a global declaration")
+    local shadowed = assert(SHADOWEDPATTERN:find(html)?.:get(1), html)
+    assert(not shadowed:has("href=\"#model.Submitted\""), "a generic binder linked to a global declaration")
 end
 
 function M.fieldTypesLinkToDocumentedTypes()
@@ -1463,12 +1521,12 @@ end
         )
     )
     local markdown = doc.markdown({module})
-    local field = assert(markdown:match('id="model.Box.value"(.-):::'))
-    assert(field:find("`value:` [`Widget`](#model.Widget) `| {`[`Widget`](#model.Widget)`}`", 1, true), field)
-    local generic = assert(markdown:match('id="model.Box.generic"(.-):::'))
-    local label = assert(markdown:match('id="model.Box.label"(.-):::'))
-    assert(generic:find("```nupp\ngeneric: T\n```", 1, true), generic)
-    assert(label:find("```nupp\nlabel: string\n```", 1, true), label)
+    local field = assert(FIELDPATTERN:find(markdown)?.:get(1))
+    assert(field:has("`value:` [`Widget`](#model.Widget) `| {`[`Widget`](#model.Widget)`}`"), field)
+    local generic = assert(GENERICPATTERN:find(markdown)?.:get(1))
+    local label = assert(LABELPATTERN:find(markdown)?.:get(1))
+    assert(generic:has("```nupp\ngeneric: T\n```"), generic)
+    assert(label:has("```nupp\nlabel: string\n```"), label)
 end
 
 function M.argumentTypesResolveImportedAliasesAndPageDepth()
@@ -1487,9 +1545,9 @@ export function first(value: other.Widget): Imported end
     local page = readFile(dir .. "/site/modules/use/index.html")
     local markdown = readFile(dir .. "/site/modules/use/llms.txt")
     os.execute("rm -rf '" .. dir .. "'")
-    assert(markdown:find("[`other.Widget`](../../modules/models/index.html#models.Widget)", 1, true), markdown)
-    assert(markdown:find("[`Imported`](../../modules/models/index.html#models.Widget)", 1, true), markdown)
-    local _, count = page:gsub('href="../../modules/models/index.html#models.Widget"', "")
+    assert(markdown:has("[`other.Widget`](../../modules/models/index.html#models.Widget)"), markdown)
+    assert(markdown:has("[`Imported`](../../modules/models/index.html#models.Widget)"), markdown)
+    local _, count = COUNTPATTERN:replace(page, "")
     assert(count >= 2, page)
 end
 
@@ -1504,10 +1562,7 @@ function M.argumentTypesLinkToTheMostSpecificNamespacePage()
     local markdown = require(
         "nupp.tools.doc.markdown"
     ).render({consumer}, nil, {parent, nested, consumer}, nil, "../../")
-    assert(
-        markdown:find("[`types.derive.Info`](../../modules/types/derive/index.html#types.derive.Info)", 1, true),
-        markdown
-    )
+    assert(markdown:has("[`types.derive.Info`](../../modules/types/derive/index.html#types.derive.Info)"), markdown)
 end
 
 function M.rendersQuotedTypesWithoutDoubleEscaping()
@@ -1522,12 +1577,12 @@ export function choose(option: 'collect' | 'rock & roll'): 'collect' end
     )
     local rendered = {}
     renderMarkdownItem(rendered, module.items[1])
-    local html = assert(table.concat(rendered):match('<dl class="nuppdoc%-api%-details">(.-)</dl>'))
-    local text = html:gsub("&#39;", "'")
-    assert(text:find("'collect'", 1, true), html)
-    assert(text:find("'rock &amp; roll'", 1, true), html)
-    assert(not html:find("&amp;#39;", 1, true), html)
-    assert(not html:find("&amp;amp;", 1, true), html)
+    local html = assert(HTMLPATTERN:find(table.concat(rendered))?.:get(1))
+    local text = html:replace("&#39;", "'")
+    assert(text:has("'collect'"), html)
+    assert(text:has("'rock &amp; roll'"), html)
+    assert(not html:has("&amp;#39;"), html)
+    assert(not html:has("&amp;amp;"), html)
 end
 
 function M.documentsReceiversAndOmitsNilOnlyReturns()
@@ -1564,17 +1619,16 @@ export function callback(): function(): nil end
     assert(members.readonly.params[1].type == "const example.Box<T>")
     assert(items.free.params[1].type == "any")
     local api = require("nupp.tools.doc.api")
-    assert(not api.displaySignature(items.free):find(": nil", 1, true))
-    assert(api.displaySignature(items.callback):find("function(): nil", 1, true))
-    assert(not api.memberSpelling(members.clear):find(": nil", 1, true))
-    assert(api.memberSpelling(members.pair):find(": (nil, string)", 1, true))
+    assert(not api.displaySignature(items.free):has(": nil"))
+    assert(api.displaySignature(items.callback):has("function(): nil"))
+    assert(not api.memberSpelling(members.clear):has(": nil"))
+    assert(api.memberSpelling(members.pair):has(": (nil, string)"))
     local markdown = doc.markdown({module})
-    assert(markdown:find('`self` - [`example.Box`](#example.Box)`<T>`', 1, true), markdown)
-    local free = markdown:match("<a id=\"example.free\"></a>(.-)\n## ")
-        or assert(markdown:match("<a id=\"example.free\"></a>(.*)"))
-    assert(not free:find("Returns", 1, true), free)
+    assert(markdown:has("`self` - [`example.Box`](#example.Box)`<T>`"), markdown)
+    local free = FREEPATTERN:find(markdown)?.:get(1) or assert(EXAMPLEFREEPATTERN:find(markdown)?.:get(1))
+    assert(not free:has("Returns"), free)
     local rendered = require("nupp.tools.doc.html").markdownHtml(require("nupp.tools.doc.markdown").items({items.free}))
-    assert(not rendered:find(">Returns<a", 1, true))
+    assert(not rendered:has(">Returns<a"))
 end
 
 local NESTED_DECLARATIONS = table.concat(
@@ -1630,17 +1684,14 @@ function M.documentsNestedTypesAsTheirOwnSubHeadingWithMembers()
     assert(apply and apply.isFunction, "nested type's own function-typed field must document as a method")
     assert(apply.returns[1] and apply.returns[1].text == "The result.", apply.returns[1] and apply.returns[1].text)
     local markdown = doc.markdown({module})
-    assert(markdown:find("#### `Settings` _record_", 1, true), "nested type heading missing")
-    assert(markdown:find("##### Members", 1, true), "nested type's own overview missing")
+    assert(markdown:has("#### `Settings` _record_"), "nested type heading missing")
+    assert(markdown:has("##### Members"), "nested type's own overview missing")
     assert(
-        markdown:find("**instance methods**\n\n- [`apply`](#config.Config.Settings.apply)", 1, true),
+        markdown:has("**instance methods**\n\n- [`apply`](#config.Config.Settings.apply)"),
         "nested type's own method list missing"
     )
-    assert(markdown:find("##### `enabled` _field_", 1, true), "nested type's own field sub-heading missing")
-    assert(
-        markdown:find('<a id="config.Config.Settings.enabled"></a>', 1, true),
-        "nested type's own field anchor missing"
-    )
+    assert(markdown:has("##### `enabled` _field_"), "nested type's own field sub-heading missing")
+    assert(markdown:has("<a id=\"config.Config.Settings.enabled\"></a>"), "nested type's own field anchor missing")
     local rendered = require("nupp.tools.doc.html").markdownHtml(markdown)
     for _, member in ipairs({
         {name = "Mode", level = 4},
@@ -1650,16 +1701,16 @@ function M.documentsNestedTypesAsTheirOwnSubHeadingWithMembers()
         {name = "Settings.apply", level = 5},
     }) do
         local path = "config.Config." .. member.name
-        assert(markdown:find("::: api-item " .. path .. "\n", 1, true), "member section missing")
+        assert(markdown:has("::: api-item " .. path .. "\n"), "member section missing")
         assert(
-            rendered:find('<section class="nuppdoc-api-item" id="' .. path .. '"><h' .. member.level .. '>', 1, true),
+            rendered:has('<section class="nuppdoc-api-item" id="' .. path .. '"><h' .. member.level .. '>'),
             "member must use the shared section renderer and retain its heading level"
         )
-        local _, anchors = rendered:gsub('id="' .. path:gsub("%.", "%%.") .. '"', "")
+        local _, anchors = rendered:gsub('id="' .. path:replace(".", "%.") .. '"', "")
         assert(anchors == 1, "member anchor must occur exactly once")
-        assert(rendered:find('href="#' .. path .. '"', 1, true), "member link missing")
+        assert(rendered:has('href="#' .. path .. '"'), "member link missing")
     end
-    assert(rendered:find('id="config.Config.Settings.apply.arguments"', 1, true), "method argument scope missing")
+    assert(rendered:has("id=\"config.Config.Settings.apply.arguments\""), "method argument scope missing")
 end
 
 local ANNOTATED_DECLARATIONS = table.concat(
@@ -1712,18 +1763,18 @@ function M.documentsAnnotationsAndParameterModes()
         close.returns[1] and close.returns[1].text
     )
     assert(
-        close.annotations and close.annotations[1]:find("@deprecated", 1, true) == 1,
+        close.annotations and close.annotations[1]:index("@deprecated") == 1,
         close.annotations and close.annotations[1]
     )
     assert(not isReleased.annotations, "an unannotated member carries no annotations")
     assert(close.params[1].mode == "takes", tostring(close.params[1].mode))
 
     local markdown = doc.markdown({module})
-    assert(markdown:find("`@deprecated", 1, true), "the annotation is not rendered")
-    assert(markdown:find("`takes self` - [", 1, true), "the parameter mode is not rendered")
+    assert(markdown:has("`@deprecated"), "the annotation is not rendered")
+    assert(markdown:has("`takes self` - ["), "the parameter mode is not rendered")
     local rendered = {}
     renderMarkdownItem(rendered, handle)
-    assert(table.concat(rendered):find('class="nuppdoc-annotation" data-annotation="deprecated">@deprecated', 1, true))
+    assert(table.concat(rendered):has("class=\"nuppdoc-annotation\" data-annotation=\"deprecated\">@deprecated"))
 end
 
 function M.documentsBorrowedResultsWithoutRepeatingTheirSources()
@@ -1744,8 +1795,8 @@ function M.documentsBorrowedResultsWithoutRepeatingTheirSources()
     assert(view.returns[1].type == "Span<uint8>", view.returns[1].type)
 
     local markdown = doc.markdown({module})
-    assert(markdown:find("function(borrows source: uint8[?]): Span<uint8>", 1, true), markdown)
-    assert(not markdown:find("Span<uint8> borrows (source)", 1, true), markdown)
+    assert(markdown:has("function(borrows source: uint8[?]): Span<uint8>"), markdown)
+    assert(not markdown:has("Span<uint8> borrows (source)"), markdown)
 end
 
 function M.documentsDeprecatedMigrationMetadata()
@@ -1764,8 +1815,8 @@ function M.documentsDeprecatedMigrationMetadata()
         item.annotations and item.annotations[1]
     )
     local markdown = doc.markdown({module})
-    assert(markdown:find("`@deprecated(reason=", 1, true), "deprecated metadata is not rendered")
-    assert(markdown:find("replacement=", 1, true), "deprecated replacement is not rendered")
+    assert(markdown:has("`@deprecated(reason="), "deprecated metadata is not rendered")
+    assert(markdown:has("replacement="), "deprecated replacement is not rendered")
 end
 
 function M.documentsInheritedContractsMetamethodsAndInlineMethods()
@@ -1788,7 +1839,7 @@ function M.documentsInheritedContractsMetamethodsAndInlineMethods()
     local module = assert(doc.extract(source, "src/task.nupp", "task", {includePrivate = true}))
     local task = module.items[1]
     assert(task.signature == "record Task<T is Value> is Named, Runnable where true", task.signature)
-    assert(not task.signature:find("---", 1, true), task.signature)
+    assert(not task.signature:has("---"), task.signature)
     assert(task.members[1].name == "__call" and task.members[1].isMetamethod)
     assert(task.members[2].name == "describe" and task.members[2].isFunction)
     assert(task.members[2].params[1].name == "prefix")
@@ -1828,18 +1879,15 @@ end
     assert(items.Task.members[1].supertypes[1] == "Named")
     local markdown = doc.markdown({module})
     assert(
-        markdown:find("**implements**\n\n- [`Named`](#contracts.Named)\n- [`Reader<T>`](#contracts.Reader)", 1, true),
+        markdown:has("**implements**\n\n- [`Named`](#contracts.Named)\n- [`Reader<T>`](#contracts.Reader)"),
         markdown
     )
-    assert(
-        markdown:find("##### Members\n\n::: api-overview\n**implements**\n\n- [`Named`](#contracts.Named)", 1, true),
-        markdown
-    )
-    assert(markdown:find("**implements**\n\n- [`Reader<T>`](#contracts.Reader)", 1, true), markdown)
-    assert(markdown:find("**implements**\n\n- `External<string>`", 1, true), markdown)
-    assert(not markdown:find("](External", 1, true), "an undocumented contract must not become a broken link")
+    assert(markdown:has("##### Members\n\n::: api-overview\n**implements**\n\n- [`Named`](#contracts.Named)"), markdown)
+    assert(markdown:has("**implements**\n\n- [`Reader<T>`](#contracts.Reader)"), markdown)
+    assert(markdown:has("**implements**\n\n- `External<string>`"), markdown)
+    assert(not markdown:has("](External"), "an undocumented contract must not become a broken link")
     local plain = require("nupp.tools.doc.markdown").items({items.Plain})
-    assert(not plain:find("**implements**", 1, true), plain)
+    assert(not plain:has("**implements**"), plain)
     local model = require("testjson").decode(doc.json({module}))
     for _, item in ipairs(model.modules[1].items) do
         if item.name == "Task" then
@@ -1896,19 +1944,17 @@ end
     local api = readFile(dir .. "/site/modules/api/llms.txt")
     local direct = readFile(dir .. "/site/modules/direct/llms.txt")
     local generic = "**implements**\n\n- [`contracts.Reader<T>`](../../modules/contracts/index.html#contracts.Reader)"
-    assert(api:find(generic, 1, true), api)
-    assert(direct:find(generic, 1, true), direct)
+    assert(api:has(generic), api)
+    assert(direct:has(generic), direct)
     local concrete = "**implements**\n\n- [`contracts.Reader<string>`](../../modules/contracts/index.html#contracts.Reader)"
-    local _, count = api:gsub("%*%*implements%*%*", "")
+    local count = api:count("**implements**")
     assert(count == 3, "root, nested record and nested alias must retain their contracts")
-    assert(api:find(concrete, 1, true), api)
-    assert(not api:find("SourceReader", 1, true) and not api:find("hidden.", 1, true), api)
+    assert(api:has(concrete), api)
+    assert(not api:has("SourceReader") and not api:has("hidden."), api)
     local html = readFile(dir .. "/site/modules/api/index.html")
     assert(
-        html:find(
-            '<a href="../../modules/contracts/index.html#contracts.Reader"><code>contracts.Reader&lt;T&gt;</code></a>',
-            1,
-            true
+        html:has(
+            "<a href=\"../../modules/contracts/index.html#contracts.Reader\"><code>contracts.Reader&lt;T&gt;</code></a>"
         ),
         html
     )
@@ -2069,8 +2115,8 @@ function M.explicitSelfReceiversUseMethodSyntaxInSignatures()
     local destroy = assert(module.items[2], "function missing")
     assert(destroy.signature == "function job.destroy<T>(takes self: T): nil", destroy.signature)
     local markdown = doc.markdown({module})
-    assert(markdown:find("function(exclusive self: job.Worker, value: any)", 1, true), markdown)
-    assert(not markdown:find("function job.Worker.send", 1, true), markdown)
+    assert(markdown:has("function(exclusive self: job.Worker, value: any)"), markdown)
+    assert(not markdown:has("function job.Worker.send"), markdown)
 end
 
 function M.omitsImplementationBodiesFromStructureSignatures()
@@ -2114,9 +2160,9 @@ function M.omitsImplementationBodiesFromStructureSignatures()
         end
     end
     for _, spelling in ipairs(spellings) do
-        assert(not spelling:find("prefix", 1, true), spelling)
-        assert(not spelling:find("return", 1, true), spelling)
-        assert(not spelling:find("self.name =", 1, true), spelling)
+        assert(not spelling:has("prefix"), spelling)
+        assert(not spelling:has("return"), spelling)
+        assert(not spelling:has("self.name ="), spelling)
     end
 end
 
@@ -2185,20 +2231,20 @@ function M.hidesPrivateCleanupNamesFromSignatures()
     end
     assert(byName["io.__destroyReader"] == nil, "the private terminal was documented")
     local opened = assert(byName["io.newReader"], "the opening function was not documented")
-    assert(opened.signature:find("affine(Reader, _)", 1, true), opened.signature)
-    assert(not opened.signature:find("__destroyReader", 1, true), opened.signature)
+    assert(opened.signature:has("affine(Reader, _)"), opened.signature)
+    assert(not opened.signature:has("__destroyReader"), opened.signature)
     assert(opened.returns[1].type == "affine(Reader, _)", opened.returns[1].type)
     local adopted = assert(byName["io.adopt"], "the adopting function was not documented")
-    assert(adopted.signature:find("affine(Reader, closeReader)", 1, true), adopted.signature)
+    assert(adopted.signature:has("affine(Reader, closeReader)"), adopted.signature)
     local literal = assert(byName["io.literal"], "the literal function was not documented")
-    assert(literal.signature:find('"affine(Reader, __destroyReader)"', 1, true), literal.signature)
+    assert(literal.signature:has("\"affine(Reader, __destroyReader)\""), literal.signature)
     local longLiteral = assert(byName["io.longLiteral"], "the long literal function was not documented")
-    assert(longLiteral.signature:find("[[affine(Reader, __destroyReader)]]", 1, true), longLiteral.signature)
+    assert(longLiteral.signature:has("[[affine(Reader, __destroyReader)]]"), longLiteral.signature)
     local bytes = assert(byName["SharedBytes"], "the record was not documented")
     assert(bytes.signature == "record bytes.SharedBytes", bytes.signature)
     local newReader = assert(bytes.members[1], "the record's member was not documented")
-    assert(newReader.type:find("affine(Reader, _)", 1, true), newReader.type)
-    assert(not newReader.type:find("__destroyReader", 1, true), newReader.type)
+    assert(newReader.type:has("affine(Reader, _)"), newReader.type)
+    assert(not newReader.type:has("__destroyReader"), newReader.type)
 end
 
 function M.namespaceTagSynthesizesModulesFromAShapesFields()
@@ -2364,15 +2410,15 @@ end
     end
     local maker = assert(items["facade.make"], "the const member is absent")
     assert(maker.kind == "function", maker.kind)
-    assert(maker.signature:find("make<T>", 1, true), maker.signature)
+    assert(maker.signature:has("make<T>"), maker.signature)
     assert(maker.params[1].name == "value" and #maker.returns == 2, "generic input and result pack were lost")
-    assert(maker.doc.text:find("Keeps its generic value", 1, true), "the original declaration prose was lost")
+    assert(maker.doc.text:has("Keeps its generic value"), "the original declaration prose was lost")
     assert(not items["facade.api.make"] and not items["facade._secret"], "private or local table names leaked")
     assert(not items["facade.hidden.leak"] and not items["facade.mutable"], "an unrelated assignment was projected")
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "site", output = "site"}) == 0)
     local facade = readFile(dir .. "/site/modules/facade/index.html")
-    local make = assert(facade:match('<section class="nuppdoc%-api%-item" id="facade%.make">(.-)</section>'))
-    assert(make:find("Read-only binding", 1, true), "the public const alias lost its restriction")
+    local make = assert(MAKEPATTERN:find(facade)?.:get(1))
+    assert(make:has("Read-only binding"), "the public const alias lost its restriction")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -2393,9 +2439,9 @@ function M.standardTypesPageCombinesBuildersAndRuntimeExports()
         "types.derive.implement",
         "types.reflect.runtime"
     }) do
-        assert(api:find('<a id="' .. name .. '"></a>', 1, true), name .. " is absent from the generated reference")
+        assert(api:has('<a id="' .. name .. '"></a>'), name .. " is absent from the generated reference")
     end
-    assert(not api:find('id="types.__', 1, true), "private compiler members leaked into the reference")
+    assert(not api:has("id=\"types.__"), "private compiler members leaked into the reference")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -2466,7 +2512,7 @@ function M.standardJsonApiHasCompleteDocumentation()
             assert(item.doc.text ~= "", prefix .. " has no documentation")
         end
         if valueMember and callable[item.name] then
-            assert(item.doc.text:find("```nupp", 1, true), prefix .. " has no source example")
+            assert(item.doc.text:has("```nupp"), prefix .. " has no source example")
         end
         for _, param in ipairs(item.params or {}) do
             assert(param.text ~= "", prefix .. " parameter " .. param.name .. " has no documentation")
@@ -2490,7 +2536,7 @@ function M.standardJsonApiHasCompleteDocumentation()
     for _, member in ipairs(writer.members or {}) do
         local prefix = "serde.json.Writer." .. member.name
         assert(member.text ~= "", prefix .. " has no documentation")
-        assert(member.text:find("```nupp", 1, true), prefix .. " has no source example")
+        assert(member.text:has("```nupp"), prefix .. " has no source example")
         for _, param in ipairs(member.params or {}) do
             assert(param.text ~= "", prefix .. " parameter " .. param.name .. " has no documentation")
         end
@@ -2503,7 +2549,7 @@ function M.standardTaskApiHasModuleExamples()
     local module, errors = doc.extract(source, path, "nupp.tasks")
     assert(module, errors and errors[1] and errors[1].msg)
 
-    local examples = select(2, module.text:gsub("```nupp", ""))
+    local examples = module.text:count("```nupp")
     assert(examples >= 2, "nupp.tasks needs structured-work and deadline examples")
 end
 
@@ -2531,7 +2577,7 @@ function M.standardIOApiHasCompleteDocumentation()
     }
     for relative, expected in pairs(modules) do
         local source = assert(readFile(HERE .. "/../" .. relative), "no module at " .. relative)
-        local name = relative:match("src/(.+)%.nupp"):gsub("/", "."):gsub("%.init$", "")
+        local name = ((NAMEPATTERN:find(relative)?.:get(1)):replace("/", ".")):cutsuffix(".init")
         local module, errors = doc.extract(source, relative, name)
         assert(module, errors and errors[1] and errors[1].msg)
         local overview = module
@@ -2586,7 +2632,7 @@ function M.standardIOApiHasCompleteDocumentation()
             end
         end
         assert(factory, entry[3] .. " did not document of")
-        assert(factory.text:find(entry[4], 1, true), entry[3] .. ".of has no example")
+        assert(factory.text:has(entry[4]), entry[3] .. ".of has no example")
     end
 end
 
@@ -2625,7 +2671,7 @@ function M.standardReflectApiKeepsItsGraphAndMaterializerTogether()
         FieldCodec = true,
         fieldcodec = true,
     }
-    local _, moduleExamples = reflect.doc.text:gsub("```nupp", "")
+    local moduleExamples = reflect.doc.text:count("```nupp")
     assert(moduleExamples >= 2, "types.reflect needs root and graph examples")
     for _, member in ipairs(reflect.members) do
         if expected[member.name] then
@@ -2633,7 +2679,7 @@ function M.standardReflectApiKeepsItsGraphAndMaterializerTogether()
             expected[member.name] = nil
         end
         if examples[member.name] then
-            assert(member.text:find("```nupp", 1, true), "types.reflect." .. member.name .. " has no source example")
+            assert(member.text:has("```nupp"), "types.reflect." .. member.name .. " has no source example")
             examples[member.name] = nil
         end
         if member.name == "fieldcodec" then
@@ -2661,10 +2707,7 @@ function M.hostBoundariesDeclareThemselvesInternal()
     for _, relative in ipairs(boundaries) do
         local source = readFile(HERE .. "/../" .. relative)
         assert(source, "no boundary at " .. relative)
-        assert(
-            source:find("@!internal", 1, true),
-            relative .. " would be documented as part of the namespace it sits in"
-        )
+        assert(source:has("@!internal"), relative .. " would be documented as part of the namespace it sits in")
     end
 end
 
@@ -2696,7 +2739,7 @@ function M.standardLibraryBackingRecordsStayInternal()
     end
 
     for _, item in ipairs(module.items) do
-        assert(not item.name:match("Library$"), "nupp." .. item.name .. " leaked its backing record")
+        assert(not item.name:endswith("Library"), "nupp." .. item.name .. " leaked its backing record")
     end
 
     local closeable
@@ -2708,7 +2751,7 @@ function M.standardLibraryBackingRecordsStayInternal()
     assert(closeable, "the prelude did not document Closeable")
     assert(closeable.module == "own", "Closeable is not owned by the own module")
     assert(
-        closeable.signature:find("interface own.Closeable is own.Affine<self.close>", 1, true),
+        closeable.signature:has("interface own.Closeable is own.Affine<self.close>"),
         "Closeable lost its qualified declaration"
     )
 
@@ -2719,7 +2762,7 @@ function M.standardLibraryBackingRecordsStayInternal()
     )
     local topLevelLibraries, nestedLibraries = 0, 0
     for _, item in ipairs(private.items) do
-        if item.name:match("Library$") then
+        if item.name:endswith("Library") then
             topLevelLibraries = topLevelLibraries + 1
         end
         for _, member in ipairs(item.members) do
@@ -2795,9 +2838,9 @@ export = implementation
             "only the existing public declarations project onto the host table"
         )
         assert(listed.write.path == "console.write")
-        assert(listed.write.signature:find("console.write", 1, true), listed.write.signature)
+        assert(listed.write.signature:has("console.write"), listed.write.signature)
         assert(listed.write.params[1].type == "console.Message", listed.write.params[1].type)
-        assert(not listed.Message.signature:find("implementation.", 1, true), listed.Message.signature)
+        assert(not listed.Message.signature:has("implementation."), listed.Message.signature)
     end
 end
 
@@ -2856,7 +2899,7 @@ function M.hostExtensionPagesKeepTheirContractsAndClockLinks()
     local model = require("testjson").decode(readFile(dir .. "/api.json"))
     local modules = {}
     for _, module in ipairs(model.modules) do
-        assert(not module.name:find("nupp.runtime.standard", 1, true), "the implementation remains private")
+        assert(not module.name:has("nupp.runtime.standard"), "the implementation remains private")
         modules[module.name] = module
     end
     local publicIO, publicOS = assert(modules.io, "io has no public page"), assert(modules.os, "os has no public page")
@@ -2885,9 +2928,9 @@ function M.hostExtensionPagesKeepTheirContractsAndClockLinks()
     }) do
         assert(terminalItems[name], "the terminal member is missing: " .. name)
         assert(
-            terminalItems[name].signature:find("function io.cli.", 1, true)
-            and not terminalItems[name].signature:find("terminalTypes.", 1, true)
-            and not terminalItems[name].signature:find("tables.", 1, true),
+            terminalItems[name].signature:has("function io.cli.")
+            and not terminalItems[name].signature:has("terminalTypes.")
+            and not terminalItems[name].signature:has("tables."),
             terminalItems[name].signature
         )
     end
@@ -2941,9 +2984,9 @@ function M.hostExtensionPagesKeepTheirContractsAndClockLinks()
     end
     assert(doc.build(dir, config, settings, {format = "site", output = "site"}) == 0)
     local guide = readFile(dir .. "/site/guide/index.html")
-    assert(guide:find("modules/os/index.html#os.monotonic", 1, true), "the clock links to its public declaration")
+    assert(guide:has("modules/os/index.html#os.monotonic"), "the clock links to its public declaration")
     local osPage = readFile(dir .. "/site/modules/os/index.html")
-    assert(osPage:find('id="os.monotonic"', 1, true), "the public clock anchor is missing")
+    assert(osPage:has("id=\"os.monotonic\""), "the public clock anchor is missing")
     os.execute("rm -rf " .. string.format("%q", dir))
 end
 
@@ -3229,9 +3272,9 @@ function M.hidesPrivateModulesUnlessExplicitlyIncluded()
     local config = {include = {"src"}}
     assert(doc.build(dir, config, {sources = {"src"}}, {format = "markdown", output = "public.md"}) == 0)
     local public = readFile(dir .. "/public.md")
-    assert(public:find("# `visible`", 1, true), public)
+    assert(public:has("# `visible`"), public)
     for _, name in ipairs(private) do
-        assert(not public:find("# `" .. name .. "`", 1, true), name .. "\n" .. public)
+        assert(not public:has("# `" .. name .. "`"), name .. "\n" .. public)
     end
 
     assert(
@@ -3242,7 +3285,7 @@ function M.hidesPrivateModulesUnlessExplicitlyIncluded()
     )
     local complete = readFile(dir .. "/complete.md")
     for _, name in ipairs(private) do
-        assert(complete:find("# `" .. name .. "`", 1, true), name .. "\n" .. complete)
+        assert(complete:has("# `" .. name .. "`"), name .. "\n" .. complete)
     end
     os.execute("rm -rf '" .. dir .. "'")
 end
@@ -3250,16 +3293,13 @@ end
 function M.markdownMatchesTheNuppdocShape()
     local module = assert(doc.extract(SOURCE, "src/math.nupp", "math"))
     local markdown = doc.markdown({module}, "Example API")
-    assert(markdown:find("# `math`", 1, true))
-    assert(markdown:find("```nupp\nfunction(", 1, true))
+    assert(markdown:has("# `math`"))
+    assert(markdown:has("```nupp\nfunction("))
     -- the declaration is the first thing under the member heading
-    assert(
-        markdown:find("```nupp\nfunction(left: number, right: number): number\n```\n\nArithmetic helpers.", 1, true),
-        markdown
-    )
-    assert(markdown:find("#### Arguments", 1, true))
-    assert(markdown:find("#### Type parameters", 1, true))
-    assert(markdown:find('<a id="math.Point"></a>', 1, true))
+    assert(markdown:has("```nupp\nfunction(left: number, right: number): number\n```\n\nArithmetic helpers."), markdown)
+    assert(markdown:has("#### Arguments"))
+    assert(markdown:has("#### Type parameters"))
+    assert(markdown:has("<a id=\"math.Point\"></a>"))
 end
 
 function M.highlightsLjppWithTheNativeLexer()
@@ -3283,17 +3323,17 @@ function M.highlightsLjppWithTheNativeLexer()
             "\n"
         )
     )
-    assert(html:find("nuppdoc-token-comment", 1, true))
-    assert(html:find("nuppdoc-token-keyword", 1, true))
-    assert(html:find("nuppdoc-token-function", 1, true))
-    assert(html:find("nuppdoc-token-type", 1, true))
-    assert(html:find("nuppdoc-token-number", 1, true))
-    assert(html:find("nuppdoc-token-operator", 1, true))
-    assert(html:find("keyword-record", 1, true), html)
-    assert(html:find('nuppdoc-token-meta">readonly<', 1, true), html)
-    assert(html:find('nuppdoc-token-meta">writeonly<', 1, true), html)
-    assert(html:find("keyword-local", 1, true), html)
-    assert(not html:find("<a ", 1, true), html)
+    assert(html:has("nuppdoc-token-comment"))
+    assert(html:has("nuppdoc-token-keyword"))
+    assert(html:has("nuppdoc-token-function"))
+    assert(html:has("nuppdoc-token-type"))
+    assert(html:has("nuppdoc-token-number"))
+    assert(html:has("nuppdoc-token-operator"))
+    assert(html:has("keyword-record"), html)
+    assert(html:has("nuppdoc-token-meta\">readonly<"), html)
+    assert(html:has("nuppdoc-token-meta\">writeonly<"), html)
+    assert(html:has("keyword-local"), html)
+    assert(not html:has("<a "), html)
 end
 
 function M.highlightsCurrentNuppSyntaxWithTheParser()
@@ -3315,14 +3355,14 @@ function M.highlightsCurrentNuppSyntaxWithTheParser()
             "\n"
         )
     )
-    assert(html:find("nuppdoc-token-meta", 1, true), html)
-    assert(html:find(">internal</span>", 1, true), html)
-    assert(html:find("keyword-constructor", 1, true), html)
-    assert(html:find("keyword-satisfies", 1, true), html)
-    assert(html:find("keyword-yields", 1, true), html)
-    assert(html:find("keyword-resumes", 1, true), html)
-    assert(not html:find("keyword-new", 1, true), html)
-    assert(html:find("nuppdoc-token-type", 1, true), html)
+    assert(html:has("nuppdoc-token-meta"), html)
+    assert(html:has(">internal</span>"), html)
+    assert(html:has("keyword-constructor"), html)
+    assert(html:has("keyword-satisfies"), html)
+    assert(html:has("keyword-yields"), html)
+    assert(html:has("keyword-resumes"), html)
+    assert(not html:has("keyword-new"), html)
+    assert(html:has("nuppdoc-token-type"), html)
 end
 
 function M.generatedApiPointersResolveWithoutInventingASourceFile()
@@ -3347,47 +3387,45 @@ function M.highlightsAssociatedTypeAndDirectiveKeywordsWithTheParser()
             "\n"
         )
     )
-    assert(html:find("keyword-associated", 1, true), html)
-    assert(html:find("keyword-type", 1, true), html)
+    assert(html:has("keyword-associated"), html)
+    assert(html:has("keyword-type"), html)
     -- `comptime`/`@nosuspend` get the directive colour, not the ordinary keyword one.
-    assert(html:find('class="token directive nuppdoc-token-meta">comptime<', 1, true), html)
+    assert(html:has("class=\"token directive nuppdoc-token-meta\">comptime<"), html)
     assert(
-        html:find(
-            'class="token directive nuppdoc-token-meta">@</span><span class="token directive nuppdoc-token-meta">nosuspend<',
-            1,
-            true
+        html:has(
+            "class=\"token directive nuppdoc-token-meta\">@</span><span class=\"token directive nuppdoc-token-meta\">nosuspend<"
         ),
         html
     )
-    assert(not html:find("keyword-comptime", 1, true), html)
-    assert(not html:find("keyword-nosuspend", 1, true), html)
+    assert(not html:has("keyword-comptime"), html)
+    assert(not html:has("keyword-nosuspend"), html)
 end
 
 function M.codeExamplesStayHighlightedWithoutAutomaticLinks()
     local markdown = table.concat({"```nupp", "local item: Widget = createWidget()", "```", "", "[](Widget)",}, "\n")
     local html = require("nupp.tools.doc.html").markdownHtml(markdown, {Widget = "#widget", createWidget = "#create"})
-    local code = assert(html:match("<pre>(.-)</pre>"), html)
-    assert(code:find("nuppdoc-token-", 1, true), code)
-    assert(not code:find("<a ", 1, true), code)
-    assert(html:find('href="#widget"', 1, true), "explicit symbol link is missing")
+    local code = assert(CODEPATTERN3:find(html)?.:get(1), html)
+    assert(code:has("nuppdoc-token-"), code)
+    assert(not code:has("<a "), code)
+    assert(html:has("href=\"#widget\""), "explicit symbol link is missing")
 
     local details = require(
         "nupp.tools.doc.html"
     ).markdownHtml("#### Arguments\n\n`item` - `Widget`\n:   a widget\n", {Widget = "#widget"}, 0, "example")
-    local term = assert(details:match("<dt>(.-)</dt>"), details)
-    assert(term:find("nuppdoc-token-", 1, true), term)
-    assert(not term:find("<a ", 1, true), term)
+    local term = assert(TERMPATTERN:find(details)?.:get(1), details)
+    assert(term:has("nuppdoc-token-"), term)
+    assert(not term:has("<a "), term)
 end
 
 -- Lua goes through the compiler's own lexer, which reads it exactly; nothing in
 -- it links, since a Lua name is not a Nupp declaration.
 function M.luaFencesAreHighlightedByTheNuppLexer()
     local html = highlight.codeHtml("local count = 1 -- note\nreturn count .. 'x'", "lua")
-    assert(html:find('nuppdoc-token-keyword">local<', 1, true), html)
-    assert(html:find('nuppdoc-token-comment">-- note<', 1, true), html)
-    assert(html:find('nuppdoc-token-number">1<', 1, true), html)
-    assert(html:find('nuppdoc-token-string">&#39;x&#39;<', 1, true), html)
-    assert(not html:find("<a ", 1, true), html)
+    assert(html:has("nuppdoc-token-keyword\">local<"), html)
+    assert(html:has("nuppdoc-token-comment\">-- note<"), html)
+    assert(html:has("nuppdoc-token-number\">1<"), html)
+    assert(html:has("nuppdoc-token-string\">&#39;x&#39;<"), html)
+    assert(not html:has("<a "), html)
 end
 
 -- The other languages a document fences are small tables of delimiters and
@@ -3395,23 +3433,23 @@ end
 -- would need a grammar. Anything else is escaped text.
 function M.tableDrivenFencesColourTheirTokens()
     local shell = highlight.codeHtml('# build it\nif [ -n "$ROOT" ]; then ./bin/nupp build; fi', "bash")
-    assert(shell:find('nuppdoc-token-comment"># build it<', 1, true), shell)
-    assert(shell:find('keyword-if nuppdoc-token-keyword">if<', 1, true), shell)
-    assert(shell:find('nuppdoc-token-string">&quot;$ROOT&quot;<', 1, true), shell)
-    assert(shell:find('nuppdoc-token-function">./bin/nupp<', 1, true), shell)
+    assert(shell:has("nuppdoc-token-comment\"># build it<"), shell)
+    assert(shell:has("keyword-if nuppdoc-token-keyword\">if<"), shell)
+    assert(shell:has("nuppdoc-token-string\">&quot;$ROOT&quot;<"), shell)
+    assert(shell:has("nuppdoc-token-function\">./bin/nupp<"), shell)
     local json = highlight.codeHtml('{"name": "x", "ok": true, "n": 3}', "json")
-    assert(json:find('nuppdoc-token-property">&quot;name&quot;<', 1, true), json)
-    assert(json:find('nuppdoc-token-string">&quot;x&quot;<', 1, true), json)
-    assert(json:find('nuppdoc-token-boolean">true<', 1, true), json)
-    assert(json:find('nuppdoc-token-number">3<', 1, true), json)
+    assert(json:has("nuppdoc-token-property\">&quot;name&quot;<"), json)
+    assert(json:has("nuppdoc-token-string\">&quot;x&quot;<"), json)
+    assert(json:has("nuppdoc-token-boolean\">true<"), json)
+    assert(json:has("nuppdoc-token-number\">3<"), json)
     local c = highlight.codeHtml("#include <stdio.h>\nint main(void) { return 0; } /* done */", "c")
-    assert(c:find('nuppdoc-token-meta">#include &lt;stdio.h&gt;<', 1, true), c)
-    assert(c:find('nuppdoc-token-type">int<', 1, true), c)
-    assert(c:find('keyword-return nuppdoc-token-keyword">return<', 1, true), c)
-    assert(c:find('nuppdoc-token-comment">/* done */<', 1, true), c)
+    assert(c:has("nuppdoc-token-meta\">#include &lt;stdio.h&gt;<"), c)
+    assert(c:has("nuppdoc-token-type\">int<"), c)
+    assert(c:has("keyword-return nuppdoc-token-keyword\">return<"), c)
+    assert(c:has("nuppdoc-token-comment\">/* done */<"), c)
     local diff = highlight.codeHtml("@@ -1 +1 @@\n-old\n+new", "diff")
-    assert(diff:find('nuppdoc-token-meta">@@ -1 +1 @@<', 1, true), diff)
-    assert(diff:find('nuppdoc-token-string">+new<', 1, true), diff)
+    assert(diff:has("nuppdoc-token-meta\">@@ -1 +1 @@<"), diff)
+    assert(diff:has("nuppdoc-token-string\">+new<"), diff)
     local plain = highlight.codeHtml("<b>bold</b>", "llvm")
     assert(plain == "&lt;b&gt;bold&lt;/b&gt;", plain)
 end
@@ -3450,9 +3488,9 @@ function M.documentsTheProjectSourcesRatherThanTheWholeTree()
     local output = nupp(dir, "doc --kind markdown -o api.md")
     assert(output == "", output)
     local api = readFile(dir .. "/api.md")
-    assert(api:find("# `math`", 1, true), api)
-    assert(not api:find("copied", 1, true), "documented a hidden directory")
-    assert(not api:find("extra", 1, true), "documented outside the include list")
+    assert(api:has("# `math`"), api)
+    assert(not api:has("copied"), "documented a hidden directory")
+    assert(not api:has("extra"), "documented outside the include list")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -3490,15 +3528,15 @@ export type Task<G> = Handle(G)
     assert(members.label.type == '"types.Reader"', members.label.type)
 
     for _, unknown in ipairs({
-        source:gsub("types.shape%({", "types.shape(descriptors or {", 1),
-        source:gsub('require%("types"%)', 'require("other")', 1),
-        source:gsub("local function Handle%(F: type%)", "local function Handle(F: type, types: table)", 1),
-        source:gsub("return types.shape", "F = types.integer\n    return types.shape", 1),
-        source:gsub("return types.shape", "local F = types.integer\n    return types.shape", 1),
-        source:gsub("return types.shape", "types.shape = other\n    return types.shape", 1),
-        source:gsub("return types.shape", 'types["functiontype"] = other\n    return types.shape', 1),
-        source:gsub("@comptime\n", "types.shape = other\n@comptime\n", 1),
-        (source:gsub("@comptime\n", "", 1)),
+        TYPESSHAPEPATTERN:replace(source, "types.shape(descriptors or {", 1),
+        source:replace("require(\"types\")", "require(\"other\")", 1),
+        source:replace("local function Handle(F: type)", "local function Handle(F: type, types: table)", 1),
+        RETURNTYPESPATTERN:replace(source, "F = types.integer\n    return types.shape", 1),
+        RETURNTYPESPATTERN:replace(source, "local F = types.integer\n    return types.shape", 1),
+        RETURNTYPESPATTERN:replace(source, "types.shape = other\n    return types.shape", 1),
+        RETURNTYPESPATTERN:replace(source, "types[\"functiontype\"] = other\n    return types.shape", 1),
+        source:replace("@comptime\n", "types.shape = other\n@comptime\n", 1),
+        (source:replace("@comptime\n", "", 1)),
     }) do
         local opaque = assert(doc.extract(unknown, "src/contract.nupp", "contract"))
         assert(#opaque.items[1].members == 0, "unknown or shadowed builders stay opaque")
@@ -3542,15 +3580,15 @@ function M.coroutineWorkerDocsRetainScopesAndTaskResultPacks()
         task[member.name] = member
     end
     assert(task.await and task.isdone and task.status and task.cancel, "task methods come from the actual type builder")
-    assert(task.inspect and task.inspect.type:find("TaskSnapshot", 1, true), "inspect returns the bound snapshot type")
-    assert(task.await.type:find("unpackof types.results(F)", 1, true), task.await.type)
-    assert(task.status.type:find('"cancelled"', 1, true), task.status.type)
+    assert(task.inspect and task.inspect.type:has("TaskSnapshot"), "inspect returns the bound snapshot type")
+    assert(task.await.type:has("unpackof types.results(F)"), task.await.type)
+    assert(task.status.type:has("\"cancelled\""), task.status.type)
     assert(items.Worker, "the sendable worker body type belongs to coroutine")
     assert(items.Nullary and items.Parameters, "spawn signature types belong to coroutine")
-    assert(not scope.spawn.type:find("nupp.", 1, true), "spawn types must use their public names")
+    assert(not scope.spawn.type:has("nupp."), "spawn types must use their public names")
     assert(items.Submitted and items.Submitted.comptimeKind == "function", "the signature helper belongs to coroutine")
-    assert(scope.work.type:find("Submitted(F)", 1, true), scope.work.type)
-    assert(not scope.work.type:find("nupp.", 1, true), "public work signatures must use their exported type names")
+    assert(scope.work.type:has("Submitted(F)"), scope.work.type)
+    assert(not scope.work.type:has("nupp."), "public work signatures must use their exported type names")
     assert(not modules["coroutine.workers"], "the retired worker module is absent")
     assert(not modules["nupp.tasks"] and not modules["nupp.workers.contracts"], "implementation modules stay private")
     os.execute("rm -rf '" .. dir .. "'")
@@ -3597,23 +3635,21 @@ function M.aRotatedCallSurfaceIsPrintedInCallOrder()
     end
     local spawn = assert(members["nupp.tasks.Scope.spawn"], "Scope:spawn is documented")
     assert(
-        spawn.type:find(
-            "(borrows self: nupp.tasks.Scope, ...: unpackof nupp.workers.contracts.Parameters(F), takes body: F)",
-            1,
-            true
+        spawn.type:has(
+            "(borrows self: nupp.tasks.Scope, ...: unpackof nupp.workers.contracts.Parameters(F), takes body: F)"
         ),
         "the body comes after its arguments: " .. spawn.type
     )
     assert(
-        spawn.type:find("(borrows self: nupp.tasks.Scope, name: string, takes body: F)", 1, true),
+        spawn.type:has("(borrows self: nupp.tasks.Scope, name: string, takes body: F)"),
         "and after the name in the named overload: " .. spawn.type
     )
     assert(spawn.params[#spawn.params].name == "body", "the parameter table follows the same order")
     local work = assert(members["nupp.tasks.Scope.work"], "Scope:work is documented")
-    assert(work.type:find("Submitted(F), F)", 1, true), "work takes its callable last: " .. work.type)
+    assert(work.type:has("Submitted(F), F)"), "work takes its callable last: " .. work.type)
     local cancel = assert(members["nupp.tasks.Scope.cancel"], "Scope:cancel is documented")
     assert(
-        cancel.type:find("(borrows self: nupp.tasks.Scope, reason: string?)", 1, true),
+        cancel.type:has("(borrows self: nupp.tasks.Scope, reason: string?)"),
         "an ordinary member keeps its order: " .. cancel.type
     )
 end
@@ -3624,18 +3660,18 @@ function M.theKindIsAnOptionAndEveryArgumentIsAPath()
     local dir = tempProject({["nupp.lua"] = "return { include = {\"src\"} }\n", ["src/math.nupp"] = SOURCE})
     local output = nupp(dir, "doc --kind json -o api.json src")
     assert(output == "", output)
-    assert(readFile(dir .. "/api.json"):find('"modules"', 1, true), "--kind json writes the JSON model")
+    assert(readFile(dir .. "/api.json"):has("\"modules\""), "--kind json writes the JSON model")
 
     local function status(arguments)
         return nupp(dir, "doc " .. arguments, true)
     end
 
     local positional = status("json -o other.json")
-    assert(positional:find("rc=1", 1, true), "json is a source path now, and there is none: " .. positional)
-    assert(positional:find("no source file or directory named json", 1, true), "and says so: " .. positional)
+    assert(positional:has("rc=1"), "json is a source path now, and there is none: " .. positional)
+    assert(positional:has("no source file or directory named json"), "and says so: " .. positional)
     assert(not io.open(dir .. "/other.json", "rb"), "and no document was written")
     local alias = status("--kind md -o api.md")
-    assert(alias:find("rc=2", 1, true), "md is not a kind: " .. alias)
+    assert(alias:has("rc=2"), "md is not a kind: " .. alias)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -3646,9 +3682,9 @@ function M.aManifestThatDoesNotLoadStopsTheRun()
     for _, manifest in ipairs({"return { include = { \"src\" }, build = 5\n", "return 5\n", "error('boom')\n",}) do
         local dir = tempProject({["nupp.lua"] = manifest, ["src/math.nupp"] = SOURCE})
         local output = nupp(dir, "doc --kind markdown -o api.md", true)
-        assert(output:find("rc=1", 1, true), manifest .. output)
-        assert(output:find("nupp.lua", 1, true), output)
-        assert(not output:find("nupp: nupp:", 1, true), output)
+        assert(output:has("rc=1"), manifest .. output)
+        assert(output:has("nupp.lua"), output)
+        assert(not output:has("nupp: nupp:"), output)
         assert(not io.open(dir .. "/api.md", "rb"), "a broken manifest still wrote documentation")
         os.execute("rm -rf '" .. dir .. "'")
     end
@@ -3668,13 +3704,13 @@ function M.includePrivateCoversUnexportedDeclarationsAndInternalModules()
     })
     local public = nupp(dir, "doc --kind markdown -o public.md src")
     local publicText = readFile(dir .. "/public.md")
-    assert(publicText:find("visible", 1, true), public .. publicText)
-    assert(not publicText:find("unexported", 1, true), publicText)
-    assert(not publicText:find("internal.secret", 1, true), publicText)
+    assert(publicText:has("visible"), public .. publicText)
+    assert(not publicText:has("unexported"), publicText)
+    assert(not publicText:has("internal.secret"), publicText)
     local complete = nupp(dir, "doc --kind markdown --include-private -o complete.md src")
     local completeText = readFile(dir .. "/complete.md")
-    assert(completeText:find("unexported", 1, true), complete .. completeText)
-    assert(completeText:find("internal.secret", 1, true), completeText)
+    assert(completeText:has("unexported"), complete .. completeText)
+    assert(completeText:has("internal.secret"), completeText)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -3697,8 +3733,8 @@ function M.hoistsQualifiedTypesOutOfHiddenDeclarationModules()
     local config = {include = {"src"}}
     assert(doc.build(dir, config, {sources = {"src"}}, {format = "site", output = "site"}) == 0)
     local public = readFile(dir .. "/site/modules/nupp/index.html")
-    assert(public:find('<section class="nuppdoc-api-item" id="nupp.JSON">', 1, true), public)
-    assert(not public:find("nuppdoc-code-link", 1, true), "qualified return type was automatically linked")
+    assert(public:has("<section class=\"nuppdoc-api-item\" id=\"nupp.JSON\">"), public)
+    assert(not public:has("nuppdoc-code-link"), "qualified return type was automatically linked")
     assert(
         not io.open(dir .. "/site/modules/nupp/compiler/prelude/index.html", "rb"),
         "the hidden declaration module was documented"
@@ -3734,14 +3770,14 @@ function M.aNamingConventionIsNotAConstructor()
     local markdown = readFile(dir .. "/site/modules/engine.md")
     os.execute("rm -rf '" .. dir .. "'")
 
-    assert(not page:find("Constructors", 1, true), page)
-    assert(not markdown:find("Constructors", 1, true), markdown)
-    assert(not page:find("nuppdoc-kind-constructor", 1, true), page)
-    local functionsAt = assert(page:find('<h2 id="functions">Functions', 1, true))
-    assert(page:find('id="engine.newEngine"><h3>', functionsAt, true), page)
-    assert(page:find('id="engine.makeEngine"><h3>', functionsAt, true), page)
-    assert(markdown:find("### `newEngine` _function_", 1, true), markdown)
-    assert(markdown:find("### `makeEngine` _function_", 1, true), markdown)
+    assert(not page:has("Constructors"), page)
+    assert(not markdown:has("Constructors"), markdown)
+    assert(not page:has("nuppdoc-kind-constructor"), page)
+    local functionsAt = assert(page:index("<h2 id=\"functions\">Functions"))
+    assert(page:index("id=\"engine.newEngine\"><h3>", functionsAt), page)
+    assert(page:index("id=\"engine.makeEngine\"><h3>", functionsAt), page)
+    assert(markdown:has("### `newEngine` _function_"), markdown)
+    assert(markdown:has("### `makeEngine` _function_"), markdown)
 end
 
 function M.markdownLinksNestedModulesAndReferences()
@@ -3771,16 +3807,16 @@ function M.markdownLinksNestedModulesAndReferences()
     assert(doc.build(dir, config, {sources = {"src"}}, {format = "markdown", output = "api.md"}) == 0)
     local api = readFile(dir .. "/api.md")
     -- one document holds every module, so every reference in it resolves
-    assert(api:find('<a id="engine"></a>', 1, true), api)
-    assert(api:find("**submodules**", 1, true), api)
-    assert(not api:find("<abbr", 1, true), "module overview still includes kind badges")
+    assert(api:has("<a id=\"engine\"></a>"), api)
+    assert(api:has("**submodules**"), api)
+    assert(not api:has("<abbr"), "module overview still includes kind badges")
     assert(
-        assert(api:find("**functions**", 1, true)) < assert(api:find("**submodules**", 1, true)),
+        assert(api:index("**functions**")) < assert(api:index("**submodules**")),
         "functions must precede submodules in the module overview"
     )
-    assert(api:find("[`audio`](#engine.audio)", 1, true), api)
-    assert(api:find("[`engine.audio`](#engine.audio), and a run holds one", 1, true), api)
-    assert(api:find("[`engine.Engine`](#engine.Engine)", 1, true), api)
+    assert(api:has("[`audio`](#engine.audio)"), api)
+    assert(api:has("[`engine.audio`](#engine.audio), and a run holds one"), api)
+    assert(api:has("[`engine.Engine`](#engine.Engine)"), api)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -3818,17 +3854,17 @@ function M.namespaceBackedDeclarationsBelongOnlyToTheirSubmodule()
     })
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "markdown", output = "api.md"}) == 0)
     local api = readFile(dir .. "/api.md")
-    local nestedAt = assert(api:find('<a id="nupp.widgets"></a>', 1, true), api)
+    local nestedAt = assert(api:index("<a id=\"nupp.widgets\"></a>"), api)
     local parent = api:sub(1, nestedAt - 1)
     local nested = api:sub(nestedAt)
-    assert(parent:find("**submodules**", 1, true), parent)
-    assert(parent:find("[`widgets`](#nupp.widgets)", 1, true), parent)
-    assert(not parent:find("### `widgets` _record_", 1, true), parent)
-    assert(not parent:find("record nupp.widgets", 1, true), parent)
-    assert(nested:find("Constructs widgets%."), nested)
-    assert(nested:find("### `Mode` _type_", 1, true), nested)
-    assert(nested:find("### `Widget` _record_", 1, true), nested)
-    assert(nested:find("### `create` _function_", 1, true), nested)
+    assert(parent:has("**submodules**"), parent)
+    assert(parent:has("[`widgets`](#nupp.widgets)"), parent)
+    assert(not parent:has("### `widgets` _record_"), parent)
+    assert(not parent:has("record nupp.widgets"), parent)
+    assert(nested:has("Constructs widgets."), nested)
+    assert(nested:has("### `Mode` _type_"), nested)
+    assert(nested:has("### `Widget` _record_"), nested)
+    assert(nested:has("### `create` _function_"), nested)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -3874,14 +3910,14 @@ function M.aNamespaceAndTheModuleImplementingItShareOnePage()
     local config, settings = {include = {"src"}}, {sources = {"src"}}
     assert(doc.build(dir, config, settings, {format = "site", output = "site"}) == 0)
     local page = readFile(dir .. "/site/modules/types/derive/index.html")
-    assert(page:find("Generates checked members on a declaration%."), page)
-    assert(page:find('id="types.derive.implement"', 1, true), page)
-    local _, anchors = page:gsub('id="types%.derive%.Debug"', "")
+    assert(page:has("Generates checked members on a declaration."), page)
+    assert(page:has("id=\"types.derive.implement\""), page)
+    local anchors = page:count("id=\"types.derive.Debug\"")
     assert(anchors == 1, page)
-    assert(page:find("Renders the declaration fields%."), page)
+    assert(page:has("Renders the declaration fields."), page)
     assert(doc.build(dir, config, settings, {format = "markdown", output = "api.md"}) == 0)
     local api = readFile(dir .. "/api.md")
-    local _, sections = api:gsub('<a id="types%.derive"></a>', "")
+    local sections = api:count("<a id=\"types.derive\"></a>")
     assert(sections == 1, api)
     os.execute("rm -rf '" .. dir .. "'")
 end
@@ -3906,13 +3942,13 @@ function M.docsBuildTargetWritesSiteAndMarkdown()
     local output = nupp(dir, "build")
     assert(output == "", output)
     local html = readFile(dir .. "/site/modules/math/index.html")
-    assert(html:find("nuppdoc%-shell"), "Nuppdoc layout class missing")
-    assert(html:find('<span class="nuppdoc-mark">++</span>', 1, true), "default header mark missing")
-    assert(html:find('id="math.add"', 1, true), "API anchor missing")
-    assert(html:find('<a href="../guide.html">guide</a>', 1, true), "Markdown link missing")
-    assert(html:find("nuppdoc-token-keyword", 1, true), "NUPP syntax highlighting missing")
-    assert(readFile(dir .. "/site/api.md"):find("# `math`", 1, true))
-    assert(readFile(dir .. "/site/assets/style.css"):find("%-%-nuppdoc%-dark%-accent"), "Nuppdoc theme tokens missing")
+    assert(html:has("nuppdoc-shell"), "Nuppdoc layout class missing")
+    assert(html:has("<span class=\"nuppdoc-mark\">++</span>"), "default header mark missing")
+    assert(html:has("id=\"math.add\""), "API anchor missing")
+    assert(html:has("<a href=\"../guide.html\">guide</a>"), "Markdown link missing")
+    assert(html:has("nuppdoc-token-keyword"), "NUPP syntax highlighting missing")
+    assert(readFile(dir .. "/site/api.md"):has("# `math`"))
+    assert(readFile(dir .. "/site/assets/style.css"):has("--nuppdoc-dark-accent"), "Nuppdoc theme tokens missing")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -4012,9 +4048,9 @@ export type Writable<T> = affine(Span<T>)
             writable = item
         end
     end
-    assert(writable and writable.signature:find("affine(Span<T>)", 1, true), writable and writable.signature)
+    assert(writable and writable.signature:has("affine(Span<T>)"), writable and writable.signature)
     local rendered = doc.markdown({module})
-    assert(rendered:find("See [`Span`](#bytes.span.Span) for the wrapped type's operations.", 1, true), rendered)
+    assert(rendered:has("See [`Span`](#bytes.span.Span) for the wrapped type's operations."), rendered)
 end
 
 function M.directRequireMemberAliasesKeepFunctionContracts()
@@ -4171,7 +4207,7 @@ function M.aModuleAliasNamesATargetTheSiteAlreadyDocuments()
     local byName = aliasModel({
         [
             "src/game/phasevalues.nupp"
-        ] = ALIASED_PHASES:gsub("module game%.internal%.phases", "module game.phasevalues", 1),
+        ] = ALIASED_PHASES:replace("module game.internal.phases", "module game.phasevalues", 1),
         [
             "src/game/init.nupp"
         ] = table.concat(
@@ -4238,26 +4274,26 @@ function M.aPageDirectoryPublishesEveryDocumentAndGeneratesItsIndex()
     assert(doc.build(dir, config, settings, {format = "site", output = "site"}) == 0)
 
     local index = readFile(dir .. "/site/adrs/index.html")
-    assert(index:find("Why things are the way they are.", 1, true), "the index lost the prose it was written with")
+    assert(index:has("Why things are the way they are."), "the index lost the prose it was written with")
     assert(
-        index:find('<a href="../adrs/0001-process/index.html">Proposal process</a>', 1, true),
+        index:has("<a href=\"../adrs/0001-process/index.html\">Proposal process</a>"),
         "the generated index did not list and link a document"
     )
-    assert(index:find(">Widgets</a>", 1, true), "a document nothing named was left out of the index")
-    assert(index:find(">Draft<", 1, true), "the index lost a status")
+    assert(index:has(">Widgets</a>"), "a document nothing named was left out of the index")
+    assert(index:has(">Draft<"), "the index lost a status")
     assert(
-        not index:find("0002-widgets/index.html\">Widgets</a></li>", 1, true),
+        not index:has("0002-widgets/index.html\">Widgets</a></li>"),
         "a collection document was listed in the sidebar beside its index"
     )
 
     local first = readFile(dir .. "/site/adrs/0001-process/index.html")
-    assert(first:find(">ADR 1: Proposal process<", 1, true), "the number and title were not generated into the heading")
-    assert(first:find("Status:", 1, true) and first:find("Active", 1, true), "the frontmatter status was not rendered")
+    assert(first:has(">ADR 1: Proposal process<"), "the number and title were not generated into the heading")
+    assert(first:has("Status:") and first:has("Active"), "the frontmatter status was not rendered")
     assert(
-        first:find('href="../../adrs/0002-widgets/index.html"', 1, true),
+        first:has("href=\"../../adrs/0002-widgets/index.html\""),
         "a link between two documents was not rewritten to its route"
     )
-    assert(not first:find("title: Proposal process", 1, true), "the frontmatter block was rendered as prose")
+    assert(not first:has("title: Proposal process"), "the frontmatter block was rendered as prose")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -4296,31 +4332,28 @@ function M.aPageTreePublishesEveryFileAtTheRouteItSitsAt()
     assert(doc.build(dir, config, settings, {format = "site", output = "site"}) == 0)
 
     local home = readFile(dir .. "/site/index.html")
-    assert(home:find("The front page.", 1, true), "index.md is the route the tree is named from")
+    assert(home:has("The front page."), "index.md is the route the tree is named from")
     local build = readFile(dir .. "/site/guides/build/index.html")
-    assert(build:find("Project builds", 1, true), "a page publishes at the path it sits at")
-    assert(
-        build:find('href="../../tour/index.html"', 1, true),
-        "a relative link between two swept pages resolves to a route"
-    )
+    assert(build:has("Project builds"), "a page publishes at the path it sits at")
+    assert(build:has("href=\"../../tour/index.html\""), "a relative link between two swept pages resolves to a route")
     assert(not io.open(dir .. "/site/style/index.html", "rb"), "an excluded file was published anyway")
     local moved = readFile(dir .. "/site/guides/building/index.html")
-    assert(moved:find("guides/build/index.html", 1, true), "a frontmatter redirect left no stub: " .. moved)
+    assert(moved:has("guides/build/index.html"), "a frontmatter redirect left no stub: " .. moved)
 
     -- Navigation is `order`, and a page that names none follows the ones that do.
     -- The sidebar titles a page by its frontmatter where it has one, and by its
     -- heading where it does not.
-    local sidebar = build:match('<aside class="nuppdoc%-sidebar".-</aside>')
+    local sidebar = SIDEBARPATTERN:find(build)?.text
     assert(sidebar, "the page has a sidebar")
-    assert(sidebar:find(">Build system<", 1, true), "frontmatter titles the navigation entry: " .. sidebar)
-    assert(not sidebar:find(">Project builds<", 1, true), "the heading titled it anyway: " .. sidebar)
+    assert(sidebar:has(">Build system<"), "frontmatter titles the navigation entry: " .. sidebar)
+    assert(not sidebar:has(">Project builds<"), "the heading titled it anyway: " .. sidebar)
     assert(
-        sidebar:find(">Build system<", 1, true) < sidebar:find(">Last of all<", 1, true),
+        sidebar:index(">Build system<") < sidebar:index(">Last of all<"),
         "an unordered page came before an ordered one"
     )
     local tour = readFile(dir .. "/site/tour/index.html")
     assert(
-        tour:find("Next", 1, true) and tour:find("Build system", 1, true),
+        tour:has("Next") and tour:has("Build system"),
         "the page order follows `order` rather than the directory listing"
     )
     os.execute("rm -rf '" .. dir .. "'")
@@ -4373,36 +4406,27 @@ function M.aPageTreeSectionsDirectoriesRatherThanPages()
     assert(doc.build(dir, config, settings, {format = "site", output = "site"}) == 0)
 
     local page = readFile(dir .. "/site/getting-started/tour/index.html")
-    local sidebar = assert(page:match('<aside class="nuppdoc%-sidebar".-</aside>'), "the page has a sidebar")
+    local sidebar = assert(SIDEBARPATTERN:find(page)?.text, "the page has a sidebar")
+    assert(sidebar:has("<summary>Getting started</summary>"), "a directory did not name a section: " .. sidebar)
+    assert(not sidebar:has("<summary>Tour</summary>"), "a page opened a section of its own: " .. sidebar)
+    assert(not sidebar:has("<summary>Installation</summary>"), "a page opened a section of its own: " .. sidebar)
     assert(
-        sidebar:find("<summary>Getting started</summary>", 1, true),
-        "a directory did not name a section: " .. sidebar
-    )
-    assert(not sidebar:find("<summary>Tour</summary>", 1, true), "a page opened a section of its own: " .. sidebar)
-    assert(
-        not sidebar:find("<summary>Installation</summary>", 1, true),
-        "a page opened a section of its own: " .. sidebar
-    )
-    assert(
-        sidebar:find(">Installation</a>", 1, true) and sidebar:find(">Tour</a>", 1, true),
+        sidebar:has(">Installation</a>") and sidebar:has(">Tour</a>"),
         "the directory's pages are links in its section: " .. sidebar
     )
 
     -- A directory holding other pages still names a section, and its own index is
     -- what that name links to rather than an entry repeated inside it.
-    local nested = assert(sidebar:match("<summary>Guides</summary>.*"), sidebar)
+    local nested = assert(NESTEDPATTERN:find(sidebar)?.text, sidebar)
     assert(
-        nested:find('<summary class="nuppdoc-sidebar-section-link">', 1, true),
+        nested:has("<summary class=\"nuppdoc-sidebar-section-link\">"),
         "a directory below a directory lost its section: " .. sidebar
     )
     assert(
-        nested:find(">Integrations</a>", 1, true) < nested:find(">LOVE</a>", 1, true),
+        nested:index(">Integrations</a>") < nested:index(">LOVE</a>"),
         "the section is not named by its own page: " .. sidebar
     )
-    assert(
-        select(2, nested:gsub(">Integrations</a>", "")) == 1,
-        "the section index was repeated as an entry inside it: " .. sidebar
-    )
+    assert(nested:count(">Integrations</a>") == 1, "the section index was repeated as an entry inside it: " .. sidebar)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -4664,65 +4688,62 @@ function M.siteMatchesTheNuppdocPageModel()
     assert(output == "", output)
 
     local home = readFile(dir .. "/site/index.html")
-    assert(home:find("nuppdoc%-home%-hero"), home)
-    assert(home:find("Build with Nupp", 1, true), home)
+    assert(home:has("nuppdoc-home-hero"), home)
+    assert(home:has("Build with Nupp"), home)
+    assert(home:index("Typed LuaJIT programs") < home:index("A brief welcome."), "hero content must follow the tagline")
     assert(
-        home:find("Typed LuaJIT programs", 1, true) < home:find("A brief welcome.", 1, true),
-        "hero content must follow the tagline"
-    )
-    assert(
-        home:find("A brief welcome.", 1, true) < home:find('class="nuppdoc-hero-image"', 1, true),
+        home:index("A brief welcome.") < home:index("class=\"nuppdoc-hero-image\""),
         "hero content must remain beside the image"
     )
     assert(
-        home:find('class="nuppdoc-hero-image"', 1, true) < home:find("Welcome to the project", 1, true),
+        home:index("class=\"nuppdoc-hero-image\"") < home:index("Welcome to the project"),
         "home Markdown must follow the hero"
     )
-    assert(home:find("nuppdoc%-feature%-showcase"), home)
-    assert(home:find("language%-nupp"), home)
+    assert(home:has("nuppdoc-feature-showcase"), home)
+    assert(home:has("language-nupp"), home)
     -- The showcase sits where the marker was, so it follows the introduction above
     -- it and precedes whatever the page wrote below. It supplies no heading of its
     -- own: a home page titles its own sections.
-    assert(not home:find("Nupp Features", 1, true), "the showcase must not emit a heading of its own")
+    assert(not home:has("Nupp Features"), "the showcase must not emit a heading of its own")
     assert(
-        home:find("Welcome to the project", 1, true) < home:find("nuppdoc%-feature%-showcase"),
+        home:index("Welcome to the project") < home:index("nuppdoc-feature-showcase"),
         "features must follow the marked home introduction"
     )
     assert(
-        home:find("nuppdoc%-feature%-showcase") < home:find("More details", 1, true),
+        home:index("nuppdoc-feature-showcase") < home:index("More details"),
         "features must precede the rest of the page"
     )
-    assert(home:find('class="nuppdoc-logo" src="images/project.svg"', 1, true), home)
-    assert(home:find('src="images/project.svg"', 1, true), home)
-    assert(readFile(dir .. "/site/images/project.svg"):find("Example", 1, true))
-    assert(home:find('href="https://github.com/example/project"', 1, true), home)
-    assert(home:find('href="llms.txt"', 1, true), home)
-    assert(home:find('class="nuppdoc-search-button"', 1, true), home)
-    assert(home:find('data-nuppdoc-search-index="assets/search-index.js"', 1, true), home)
-    assert(home:find('<a href="modules/config/index.html">API</a>', 1, true), home)
-    assert(not home:find('<h2 id="modules">Modules</h2>', 1, true), home)
-    assert(not home:find('class="nuppdoc-module-grid"', 1, true), home)
+    assert(home:has("class=\"nuppdoc-logo\" src=\"images/project.svg\""), home)
+    assert(home:has("src=\"images/project.svg\""), home)
+    assert(readFile(dir .. "/site/images/project.svg"):has("Example"))
+    assert(home:has("href=\"https://github.com/example/project\""), home)
+    assert(home:has("href=\"llms.txt\""), home)
+    assert(home:has("class=\"nuppdoc-search-button\""), home)
+    assert(home:has("data-nuppdoc-search-index=\"assets/search-index.js\""), home)
+    assert(home:has("<a href=\"modules/config/index.html\">API</a>"), home)
+    assert(not home:has("<h2 id=\"modules\">Modules</h2>"), home)
+    assert(not home:has("class=\"nuppdoc-module-grid\""), home)
 
     local guide = readFile(dir .. "/site/guide/index.html")
-    assert(guide:find('class="nuppdoc-logo" src="../images/project.svg"', 1, true), guide)
-    assert(guide:find('<span class="nuppdoc-brand-name">Example</span>', 1, true), guide)
-    assert(guide:find('class="nuppdoc%-breadcrumbs"'), guide)
-    assert(guide:find('class="nuppdoc-breadcrumb-home"', 1, true), guide)
-    assert(guide:find('aria-current="page">Guide', 1, true), guide)
-    assert(guide:find('data-panel-toggle="sidebar"', 1, true), guide)
-    assert(guide:find('data-panel-toggle="outline"', 1, true), guide)
-    assert(guide:find('data-mobile-nav-toggle', 1, true), guide)
-    local searchAt = assert(guide:find('data-nuppdoc-search', 1, true))
-    local outlineAt = assert(guide:find('data-mobile-outline-toggle', 1, true))
+    assert(guide:has("class=\"nuppdoc-logo\" src=\"../images/project.svg\""), guide)
+    assert(guide:has("<span class=\"nuppdoc-brand-name\">Example</span>"), guide)
+    assert(guide:has("class=\"nuppdoc-breadcrumbs\""), guide)
+    assert(guide:has("class=\"nuppdoc-breadcrumb-home\""), guide)
+    assert(guide:has("aria-current=\"page\">Guide"), guide)
+    assert(guide:has("data-panel-toggle=\"sidebar\""), guide)
+    assert(guide:has("data-panel-toggle=\"outline\""), guide)
+    assert(guide:has("data-mobile-nav-toggle"), guide)
+    local searchAt = assert(guide:index("data-nuppdoc-search"))
+    local outlineAt = assert(guide:index("data-mobile-outline-toggle"))
     assert(searchAt < outlineAt, guide)
-    assert(guide:find('M8 6.5h12M8 12h12M8 17.5h12', outlineAt, true), guide)
-    assert(guide:find('aria-controls="nuppdoc-sidebar"', 1, true), guide)
+    assert(guide:index("M8 6.5h12M8 12h12M8 17.5h12", outlineAt), guide)
+    assert(guide:has("aria-controls=\"nuppdoc-sidebar\""), guide)
     -- a route naming nothing below it is a link rather than a section that opens
     -- onto itself, and the sidebar opens the section holding the page being read
     -- and leaves the rest shut, so its sections are what a reader sees first
-    assert(guide:find('<li><a aria-current="page" href="../guide/index.html">Guide</a>', 1, true), guide)
-    assert(guide:find('<details><summary>Reference</summary>', 1, true), guide)
-    assert(guide:find('<details><summary>API reference</summary>', 1, true), guide)
+    assert(guide:has("<li><a aria-current=\"page\" href=\"../guide/index.html\">Guide</a>"), guide)
+    assert(guide:has("<details><summary>Reference</summary>"), guide)
+    assert(guide:has("<details><summary>API reference</summary>"), guide)
     -- API library branches start collapsed, including the current branch.
     assert(
         guide:match(
@@ -4736,57 +4757,53 @@ function M.siteMatchesTheNuppdocPageModel()
         ),
         "a nested module branch away from the page must stay shut"
     )
-    assert(guide:find('class="nuppdoc-page-nav"', 1, true), guide)
-    assert(guide:find("Previous", 1, true), guide)
-    assert(guide:find("Next", 1, true), guide)
-    assert(guide:find("nuppdoc-token-keyword", 1, true), "the Lua fence was not highlighted")
-    assert(guide:find('class="nuppdoc-code-group" role="radiogroup"', 1, true), "code tabs missing")
-    assert(guide:find('class="nuppdoc-admonition nuppdoc-admonition-note"', 1, true), "admonition missing")
-    assert(guide:find('<p class="nuppdoc-admonition-title">Before you begin</p>', 1, true), guide)
-    assert(guide:find("Use <strong>Markdown</strong> inside this callout.", 1, true), guide)
-    assert(guide:find('class="nuppdoc-code-tab"', 1, true), "code-tab labels missing")
-    assert(guide:find('class="nuppdoc-code-block has-line-numbers"', 1, true), guide)
+    assert(guide:has("class=\"nuppdoc-page-nav\""), guide)
+    assert(guide:has("Previous"), guide)
+    assert(guide:has("Next"), guide)
+    assert(guide:has("nuppdoc-token-keyword"), "the Lua fence was not highlighted")
+    assert(guide:has("class=\"nuppdoc-code-group\" role=\"radiogroup\""), "code tabs missing")
+    assert(guide:has("class=\"nuppdoc-admonition nuppdoc-admonition-note\""), "admonition missing")
+    assert(guide:has("<p class=\"nuppdoc-admonition-title\">Before you begin</p>"), guide)
+    assert(guide:has("Use <strong>Markdown</strong> inside this callout."), guide)
+    assert(guide:has("class=\"nuppdoc-code-tab\""), "code-tab labels missing")
+    assert(guide:has("class=\"nuppdoc-code-block has-line-numbers\""), guide)
     assert(
-        guide:find(
-            '<span class="nuppdoc-line-numbers" aria-hidden="true">' .. "<span>1</span><span>2</span></span>",
-            1,
-            true
-        ),
+        guide:has('<span class="nuppdoc-line-numbers" aria-hidden="true">' .. "<span>1</span><span>2</span></span>"),
         guide
     )
     -- an excerpt numbers from where it was cut, and still takes a caption
-    assert(guide:find("<span>41</span></span>", 1, true), guide)
-    assert(guide:find("<figcaption>Excerpt</figcaption>", 1, true), guide)
+    assert(guide:has("<span>41</span></span>"), guide)
+    assert(guide:has("<figcaption>Excerpt</figcaption>"), guide)
     -- a fence without the option is left alone
-    assert(guide:find('<div class="nuppdoc-code-block" data-lang="glsl">', 1, true), guide)
-    assert(guide:find(">Nupp</label>", 1, true), guide)
-    assert(guide:find(">Generated Lua</label>", 1, true), guide)
+    assert(guide:has("<div class=\"nuppdoc-code-block\" data-lang=\"glsl\">"), guide)
+    assert(guide:has(">Nupp</label>"), guide)
+    assert(guide:has(">Generated Lua</label>"), guide)
     -- every Nupp fence, including the tab inside the code group, is text
-    assert(guide:find('<div class="nuppdoc-code-block" data-lang="nupp"><pre>', 1, true), guide)
-    assert(not guide:find("<iframe", 1, true), guide)
-    assert(guide:find("keyword-local", 1, true), guide)
-    assert(guide:find(">Point</span>", 1, true), "custom-page example lost its type highlighting")
-    assert(not guide:find("nuppdoc-code-link", 1, true), "custom-page example was automatically linked")
+    assert(guide:has("<div class=\"nuppdoc-code-block\" data-lang=\"nupp\"><pre>"), guide)
+    assert(not guide:has("<iframe"), guide)
+    assert(guide:has("keyword-local"), guide)
+    assert(guide:has(">Point</span>"), "custom-page example lost its type highlighting")
+    assert(not guide:has("nuppdoc-code-link"), "custom-page example was automatically linked")
     assert(
-        guide:find('href="../reference/details/index.html"', 1, true),
+        guide:has("href=\"../reference/details/index.html\""),
         "configured Markdown page link was not rewritten to its public route"
     )
-    assert(guide:find('href="llms.txt"', 1, true), guide)
-    assert(readFile(dir .. "/site/guide/llms.txt"):find("# Guide", 1, true))
+    assert(guide:has("href=\"llms.txt\""), guide)
+    assert(readFile(dir .. "/site/guide/llms.txt"):has("# Guide"))
 
     -- `<<< @path` fetches another file's bytes at build time rather than a page
     -- carrying a copy that can drift from it
     local details = readFile(dir .. "/site/reference/details/index.html")
-    assert(details:find('<div class="nuppdoc-code-block" data-lang="abnf">', 1, true), details)
-    assert(details:find('nuppdoc-token-property">rule</span>', 1, true), details)
-    assert(details:find('nuppdoc-token-string">&quot;literal&quot;</span>', 1, true), details)
-    assert(not details:find("<<<", 1, true), "embed directive was left in the rendered page")
+    assert(details:has("<div class=\"nuppdoc-code-block\" data-lang=\"abnf\">"), details)
+    assert(details:has("nuppdoc-token-property\">rule</span>"), details)
+    assert(details:has("nuppdoc-token-string\">&quot;literal&quot;</span>"), details)
+    assert(not details:has("<<<"), "embed directive was left in the rendered page")
 
     local module = readFile(dir .. "/site/modules/math/index.html")
-    assert(module:find("nuppdoc-overview", 1, true), module)
+    assert(module:has("nuppdoc-overview"), module)
     -- A module page opens its API reference and the path to the current module.
-    assert(module:find('<details open><summary>API reference</summary>', 1, true), module)
-    assert(module:find('<li><a href="../../guide/index.html">Guide</a></li>', 1, true), module)
+    assert(module:has("<details open><summary>API reference</summary>"), module)
+    assert(module:has("<li><a href=\"../../guide/index.html\">Guide</a></li>"), module)
     assert(
         module:match(
             '<details><summary class="nuppdoc%-module%-branch%-link">' .. '<a href="[^"]*" aria%-label="engine">'
@@ -4802,133 +4819,117 @@ function M.siteMatchesTheNuppdocPageModel()
     -- Tealdoc-style category headings group the detailed declarations, and each
     -- declaration is one heading level beneath its group. The fragment still names the
     -- whole entry, so a link lands on the declaration heading.
-    local typesAt = assert(module:find('<section class="nuppdoc-api-group"><h2 id="types">Types', 1, true))
-    local functionsAt = assert(module:find('<section class="nuppdoc-api-group"><h2 id="functions">Functions', 1, true))
-    local pointAt = assert(module:find('<section class="nuppdoc-api-item" id="math.Point"><h3>', typesAt, true))
-    local addAt = assert(module:find('<section class="nuppdoc-api-item" id="math.add"><h3>', functionsAt, true))
+    local typesAt = assert(module:index("<section class=\"nuppdoc-api-group\"><h2 id=\"types\">Types"))
+    local functionsAt = assert(module:index("<section class=\"nuppdoc-api-group\"><h2 id=\"functions\">Functions"))
+    local pointAt = assert(module:index("<section class=\"nuppdoc-api-item\" id=\"math.Point\"><h3>", typesAt))
+    local addAt = assert(module:index("<section class=\"nuppdoc-api-item\" id=\"math.add\"><h3>", functionsAt))
     assert(functionsAt < addAt and addAt < typesAt and typesAt < pointAt, module)
-    assert(module:find("<strong>functions</strong>", 1, true) < module:find("<strong>types</strong>", 1, true), module)
-    assert(not module:find('<section class="nuppdoc-api-item" id="math.add"><h2>', 1, true), module)
+    assert(module:index("<strong>functions</strong>") < module:index("<strong>types</strong>"), module)
+    assert(not module:has("<section class=\"nuppdoc-api-item\" id=\"math.add\"><h2>"), module)
     assert(
-        module:find('<a href="#math.Point.x"><code>x</code></a>', 1, true),
+        module:has("<a href=\"#math.Point.x\"><code>x</code></a>"),
         "the member overview must link each member to its own section"
     )
     -- A declaration that documents members is a section of the outline in its own
     -- right, closed until the reader is inside it, so a record's fields and methods
     -- are reachable from the contents rather than only by scrolling.
     assert(
-        module:find(
+        module:has(
             '<li class="nuppdoc-outline-section"><details open><summary>'
             .. '<a href="#types" title="Types">Types</a></summary><ol>'
             .. '<li class="nuppdoc-outline-section"><details><summary>'
             .. '<a href="#math.Point" title="Point">Point</a></summary><ol>'
-            .. '<li><a href="#math.Point.x" title="x">x</a></li>',
-            1,
-            true
+            .. '<li><a href="#math.Point.x" title="x">x</a></li>'
         ),
         module
     )
     local config = readFile(dir .. "/site/modules/config/index.html")
     assert(
-        config:find(
+        config:has(
             '<a href="#config.Config.Settings.apply" title="apply">apply</a></li>'
             .. '<li class="nuppdoc-outline-function">'
-            .. '<a href="#config.Config.Settings.reset" title="reset">reset</a>',
-            1,
-            true
+            .. '<a href="#config.Config.Settings.reset" title="reset">reset</a>'
         ),
         config
     )
     assert(
-        module:find(
+        module:has(
             '<li class="nuppdoc-outline-section"><details open><summary>'
             .. '<a href="#functions" title="Functions">Functions</a></summary><ol>'
             .. '<li class="nuppdoc-outline-function">'
-            .. '<a href="#math.add" title="add">add</a>',
-            1,
-            true
+            .. '<a href="#math.add" title="add">add</a>'
         ),
         module
     )
-    assert(module:find('id="nuppdoc-outline" aria-label="On this page"', 1, true), module)
-    local outline = assert(module:match('<aside class="nuppdoc%-outline"(.-)</aside>'))
-    assert(outline:find('href="#functions"', 1, true) < outline:find('href="#types"', 1, true), outline)
+    assert(module:has("id=\"nuppdoc-outline\" aria-label=\"On this page\""), module)
+    local outline = assert(OUTLINEPATTERN:find(module)?.:get(1))
+    assert(outline:index("href=\"#functions\"") < outline:index("href=\"#types\""), outline)
     local moduleMarkdown = readFile(dir .. "/site/modules/math.md")
-    local markdownFunctionsAt = assert(moduleMarkdown:find("\n## Functions\n", 1, true))
-    local markdownTypesAt = assert(moduleMarkdown:find("\n## Types\n", markdownFunctionsAt, true))
-    assert(moduleMarkdown:find("\n### `add`", markdownFunctionsAt, true) < markdownTypesAt, moduleMarkdown)
-    assert(moduleMarkdown:find("\n### `Point`", markdownTypesAt, true), moduleMarkdown)
-    assert(not moduleMarkdown:find("\n## Records\n", 1, true), moduleMarkdown)
-    assert(not moduleMarkdown:find("\n## Variables\n", 1, true), moduleMarkdown)
-    assert(module:find("Functions", 1, true), module)
-    assert(module:find("Types", 1, true), module)
-    assert(module:find("nuppdoc%-kind%-badge"), module)
-    assert(module:find("Previous", 1, true), module)
+    local markdownFunctionsAt = assert(moduleMarkdown:index("\n## Functions\n"))
+    local markdownTypesAt = assert(moduleMarkdown:index("\n## Types\n", markdownFunctionsAt))
+    assert(moduleMarkdown:index("\n### `add`", markdownFunctionsAt) < markdownTypesAt, moduleMarkdown)
+    assert(moduleMarkdown:index("\n### `Point`", markdownTypesAt), moduleMarkdown)
+    assert(not moduleMarkdown:has("\n## Records\n"), moduleMarkdown)
+    assert(not moduleMarkdown:has("\n## Variables\n"), moduleMarkdown)
+    assert(module:has("Functions"), module)
+    assert(module:has("Types"), module)
+    assert(module:has("nuppdoc-kind-badge"), module)
+    assert(module:has("Previous"), module)
 
     -- a configured page whose path is a module's route is that module's
     -- overview: prose above the generated API rather than a second page beside it
-    assert(module:find("<h1 id=\"math\"><code>math</code>", 1, true), module)
-    assert(module:find("Hand-written prose above the generated API.", 1, true), module)
-    assert(module:find('<h2 id="where-to-start">Where to start', 1, true), module)
+    assert(module:has("<h1 id=\"math\"><code>math</code>"), module)
+    assert(module:has("Hand-written prose above the generated API."), module)
+    assert(module:has("<h2 id=\"where-to-start\">Where to start"), module)
     -- it is ordinary page markdown, so both kinds of link still resolve
-    assert(
-        module:find('<a href="../../modules/math/index.html#math.add">' .. "<code>math.add</code></a>", 1, true),
-        module
-    )
-    assert(module:find('<a href="../../guide/index.html">guide</a>', 1, true), module)
+    assert(module:has('<a href="../../modules/math/index.html#math.add">' .. "<code>math.add</code></a>"), module)
+    assert(module:has("<a href=\"../../guide/index.html\">guide</a>"), module)
     -- a link that names the file it points at is titled by the page it reaches,
     -- so prose never sends the reader to a filename
-    assert(module:find('<a href="../../guide/index.html">Guide</a>', 1, true), module)
+    assert(module:has("<a href=\"../../guide/index.html\">Guide</a>"), module)
     -- the prose comes before the generated contents, and its headings are in the
     -- outline above them
-    assert(
-        module:find("Where to start", 1, true) < module:find("nuppdoc-overview", 1, true),
-        "the overview must open the page"
-    )
-    assert(module:find('<a href="#where-to-start" title="Where to start">', 1, true), module)
+    assert(module:index("Where to start") < module:index("nuppdoc-overview"), "the overview must open the page")
+    assert(module:has("<a href=\"#where-to-start\" title=\"Where to start\">"), module)
     -- and there is one page at that route, not two
     assert(not io.open(dir .. "/site/modules/math/index.html/index.html"))
     local homePage = readFile(dir .. "/site/index.html")
-    assert(not homePage:find(">Arithmetic</a>", 1, true), "the overview was also listed as a standalone page")
-    assert(readFile(dir .. "/site/modules/math/llms.txt"):find("Hand-written prose above the generated API.", 1, true))
+    assert(not homePage:has(">Arithmetic</a>"), "the overview was also listed as a standalone page")
+    assert(readFile(dir .. "/site/modules/math/llms.txt"):has("Hand-written prose above the generated API."))
     local nestedModule = readFile(dir .. "/site/modules/engine/render/index.html")
-    assert(nestedModule:find('class="nuppdoc-module-branch"', 1, true), nestedModule)
-    assert(nestedModule:find('<code>render</code>', 1, true), nestedModule)
+    assert(nestedModule:has("class=\"nuppdoc-module-branch\""), nestedModule)
+    assert(nestedModule:has("<code>render</code>"), nestedModule)
     assert(
-        nestedModule:find(
+        nestedModule:has(
             '<details open><summary class="nuppdoc-module-branch-link">'
             .. '<a href="../../../modules/engine/index.html" aria-label="engine">'
-            .. "<code>engine</code></a></summary>",
-            1,
-            true
+            .. "<code>engine</code></a></summary>"
         ),
         nestedModule
     )
-    assert(not nestedModule:find("nuppdoc-module-overview", 1, true), "the module tree still renders an overview entry")
+    assert(not nestedModule:has("nuppdoc-module-overview"), "the module tree still renders an overview entry")
     local branchModule = readFile(dir .. "/site/modules/engine/index.html")
     assert(
-        branchModule:find(
+        branchModule:has(
             '<details open><summary class="nuppdoc-module-branch-link">'
-            .. '<a aria-current="page" href="../../modules/engine/index.html"',
-            1,
-            true
+            .. '<a aria-current="page" href="../../modules/engine/index.html"'
         ),
         branchModule
     )
 
     -- The Markdown overview links directly to each child module.
-    assert(branchModule:find('href="../../modules/engine/audio/index.html"', 1, true), branchModule)
-    assert(branchModule:find('href="../../modules/engine/render/index.html"', 1, true), branchModule)
-    assert(branchModule:find('href="../../modules/engine/gpu/index.html"', 1, true), branchModule)
-    assert(branchModule:find('<a href="#overview" title="Overview">', 1, true), branchModule)
+    assert(branchModule:has("href=\"../../modules/engine/audio/index.html\""), branchModule)
+    assert(branchModule:has("href=\"../../modules/engine/render/index.html\""), branchModule)
+    assert(branchModule:has("href=\"../../modules/engine/gpu/index.html\""), branchModule)
+    assert(branchModule:has("<a href=\"#overview\" title=\"Overview\">"), branchModule)
 
     local namespace = readFile(dir .. "/site/modules/engine/gpu/index.html")
-    assert(namespace:find('<h1 id="engine.gpu"><code>engine.gpu</code>', 1, true), namespace)
-    assert(namespace:find("Nothing is required by this name itself", 1, true), namespace)
-    assert(namespace:find('href="../../../modules/engine/gpu/vulkan/index.html"', 1, true), namespace)
+    assert(namespace:has("<h1 id=\"engine.gpu\"><code>engine.gpu</code>"), namespace)
+    assert(namespace:has("Nothing is required by this name itself"), namespace)
+    assert(namespace:has("href=\"../../../modules/engine/gpu/vulkan/index.html\""), namespace)
     -- it holds no declarations, and nothing ever suggested it would
-    assert(not namespace:find("No public declarations", 1, true), namespace)
-    assert(not namespace:find("Module contents", 1, true), namespace)
+    assert(not namespace:has("No public declarations"), namespace)
+    assert(not namespace:has("Module contents"), namespace)
     -- and no page gets a redirect stub from a former URL
     local stub = io.open(dir .. "/site/modules/engine/gpu.html")
     if stub then
@@ -4937,108 +4938,102 @@ function M.siteMatchesTheNuppdocPageModel()
     assert(not stub, "a namespace was given a legacy redirect")
 
     -- a function that hands back an instance is a function, whatever it is named
-    assert(not branchModule:find("<h3>Constructors</h3>", 1, true), branchModule)
-    assert(branchModule:find("<strong>functions</strong>", 1, true), branchModule)
-    assert(branchModule:find('<a href="#engine.newEngine"><code>newEngine</code></a>', 1, true), branchModule)
-    assert(branchModule:find('<a href="#engine.boot"><code>boot</code></a>', 1, true), branchModule)
+    assert(not branchModule:has("<h3>Constructors</h3>"), branchModule)
+    assert(branchModule:has("<strong>functions</strong>"), branchModule)
+    assert(branchModule:has("<a href=\"#engine.newEngine\"><code>newEngine</code></a>"), branchModule)
+    assert(branchModule:has("<a href=\"#engine.boot\"><code>boot</code></a>"), branchModule)
 
     -- a markdown link whose target names a module, a declaration, or a member is
     -- resolved to whatever documents it, so a reference is written as the name
-    assert(branchModule:find('<a href="../../modules/engine/audio/index.html">audio</a>', 1, true), branchModule)
+    assert(branchModule:has("<a href=\"../../modules/engine/audio/index.html\">audio</a>"), branchModule)
     assert(
-        branchModule:find(
-            '<a href="../../modules/engine/index.html#engine.Engine">' .. "<code>engine.Engine</code></a>",
-            1,
-            true
+        branchModule:has(
+            '<a href="../../modules/engine/index.html#engine.Engine">' .. "<code>engine.Engine</code></a>"
         ),
         branchModule
     )
     assert(
-        branchModule:find(
+        branchModule:has(
             '<a href="../../modules/engine/index.html#engine.Engine.running">'
-            .. "<code>engine.Engine.running</code></a>",
-            1,
-            true
+            .. "<code>engine.Engine.running</code></a>"
         ),
         branchModule
     )
     -- a name nothing documents still renders, rather than becoming an empty link
-    assert(branchModule:find("never <code>nothing.at.all</code>", 1, true), branchModule)
-    assert(guide:find('<a href="../modules/math/index.html#math.add">' .. "<code>math.add</code></a>", 1, true), guide)
-    assert(guide:find('<a href="../modules/engine/index.html">the engine</a>', 1, true), guide)
+    assert(branchModule:has("never <code>nothing.at.all</code>"), branchModule)
+    assert(guide:has('<a href="../modules/math/index.html#math.add">' .. "<code>math.add</code></a>"), guide)
+    assert(guide:has("<a href=\"../modules/engine/index.html\">the engine</a>"), guide)
     -- a reference inside a code span is a page showing the syntax, not using it
-    assert(guide:find("<code>[](math.add)</code>", 1, true), guide)
+    assert(guide:has("<code>[](math.add)</code>"), guide)
 
     -- a fence longer than the ones it holds keeps them, so a page can show a fenced
     -- block and an embed directive without either being acted on
-    assert(guide:find("```nupp\nlocal x = 1\n```\n&lt;&lt;&lt; @docs/snippet.abnf", 1, true), guide)
-    assert(not guide:find("literal&quot; / other", 1, true), "an embed directive inside a fence was expanded")
+    assert(guide:has("```nupp\nlocal x = 1\n```\n&lt;&lt;&lt; @docs/snippet.abnf"), guide)
+    assert(not guide:has("literal&quot; / other"), "an embed directive inside a fence was expanded")
     -- and everything after the fence is still on the page
-    assert(guide:find('id="after-the-fence"', 1, true), "the four-backtick fence swallowed the rest of the page")
+    assert(guide:has("id=\"after-the-fence\""), "the four-backtick fence swallowed the rest of the page")
 
-    assert(readFile(dir .. "/site/modules/math/llms.txt"):find("# `math`", 1, true))
+    assert(readFile(dir .. "/site/modules/math/llms.txt"):has("# `math`"))
     local engineMarkdown = readFile(dir .. "/site/modules/engine/llms.txt")
-    assert(engineMarkdown:find("**submodules**", 1, true), engineMarkdown)
-    assert(engineMarkdown:find("[`gpu`](../../modules/engine/gpu/index.html)", 1, true), engineMarkdown)
-    assert(readFile(dir .. "/site/modules/engine/gpu/llms.txt"):find("# `engine.gpu`", 1, true))
+    assert(engineMarkdown:has("**submodules**"), engineMarkdown)
+    assert(engineMarkdown:has("[`gpu`](../../modules/engine/gpu/index.html)"), engineMarkdown)
+    assert(readFile(dir .. "/site/modules/engine/gpu/llms.txt"):has("# `engine.gpu`"))
     -- The downloadable Markdown retains the same navigable references as the site.
-    assert(
-        engineMarkdown:find("[`engine.Engine`](../../modules/engine/index.html#engine.Engine)", 1, true),
-        engineMarkdown
-    )
-    assert(engineMarkdown:find("[audio](../../modules/engine/audio/index.html)", 1, true), engineMarkdown)
-    assert(readFile(dir .. "/site/llms.txt"):find("Complete documentation", 1, true))
-    assert(readFile(dir .. "/site/llms-full.txt"):find("Guide", 1, true))
+    assert(engineMarkdown:has("[`engine.Engine`](../../modules/engine/index.html#engine.Engine)"), engineMarkdown)
+    assert(engineMarkdown:has("[audio](../../modules/engine/audio/index.html)"), engineMarkdown)
+    assert(readFile(dir .. "/site/llms.txt"):has("Complete documentation"))
+    assert(readFile(dir .. "/site/llms-full.txt"):has("Guide"))
     local search = readFile(dir .. "/site/assets/search-index.js")
-    assert(search:find("Guide › Checked workflows", 1, true), search)
-    assert(search:find("Human%-readable setup instructions"), search)
-    assert(search:find("API › add", 1, true), search)
-    assert(search:find("API › Point.x", 1, true), search)
+    assert(search:has("Guide › Checked workflows"), search)
+    assert(search:has("Human-readable setup instructions"), search)
+    assert(search:has("API › add"), search)
+    assert(search:has("API › Point.x"), search)
     local script = readFile(dir .. "/site/assets/site.js")
-    assert(script:find("Search pages, headings, functions, and types.", 1, true), script)
-    assert(script:find('event.key.toLowerCase() === "k"', 1, true), script)
-    assert(script:find('sidebar?.querySelector(\'a[aria-current="page"]\')', 1, true), script)
-    assert(script:find("sidebar.scrollTop +=", 1, true), script)
-    assert(script:find('outlinePanel?.querySelectorAll("details")', 1, true), script)
-    assert(script:find('const mobileNavHistoryKey = "nuppMobileNavOpen"', 1, true), script)
-    assert(script:find("history.pushState(", 1, true), script)
-    assert(script:find("addEventListener(\"popstate\"", 1, true), script)
+    assert(script:has("Search pages, headings, functions, and types."), script)
+    assert(script:has("event.key.toLowerCase() === \"k\""), script)
+    assert(script:has("sidebar?.querySelector('a[aria-current=\"page\"]')"), script)
+    assert(script:has("sidebar.scrollTop +="), script)
+    assert(script:has("outlinePanel?.querySelectorAll(\"details\")"), script)
+    assert(script:has("const mobileNavHistoryKey = \"nuppMobileNavOpen\""), script)
+    assert(script:has("history.pushState("), script)
+    assert(script:has("addEventListener(\"popstate\""), script)
     local css = readFile(dir .. "/site/assets/style.css")
     -- theme.css is a plain, hand-editable stylesheet now (see
     -- nupp.tools.doc.assets), so these check for the rules themselves rather
     -- than for one exact whitespace style: `compact` collapses the incidental
     -- spacing a formatter adds around punctuation, leaving selectors, properties,
     -- and values comparable to the minified strings below either way.
-    local compact = css:gsub("%s*([{}:;,()])%s*", "%1"):gsub("%s+", " ")
-    assert(compact:find("is%-mobile%-nav%-open"), css)
-    assert(compact:find("%-%-nuppdoc%-hero%-glow%-color"), css)
-    assert(compact:find("color%-mix%(in srgb,var%(%-%-nuppdoc%-hero%-glow%-color%)"), css)
-    assert(compact:find("nuppdoc%-code%-tab%-input:checked"), css)
-    assert(compact:find("nuppdoc%-admonition%-warning"), css)
-    assert(compact:find("@media print", 1, true), css)
-    assert(compact:find("%-%-example%-project%-accent:#315f58"), css)
-    assert(compact:find("clip%-path:circle%(50%% at 50%% 50%%%)"), css)
-    assert(compact:find("filter:drop%-shadow"), css)
-    assert(compact:find("nuppdoc%-mobile%-outline%-toggle"), css)
-    assert(compact:find("is%-mobile%-outline%-open"), css)
-    assert(compact:find("html%{font%-size:16px%}"), "the root defines the prose size")
+    local compact = SPACESPATTERN:replace(COMPACTPATTERN:replace(css, "${1}"), " ")
+    assert(compact:has("is-mobile-nav-open"), css)
+    assert(compact:has("--nuppdoc-hero-glow-color"), css)
+    assert(compact:has("color-mix(in srgb,var(--nuppdoc-hero-glow-color)"), css)
+    assert(compact:has("nuppdoc-code-tab-input:checked"), css)
+    assert(compact:has("nuppdoc-admonition-warning"), css)
+    assert(compact:has("@media print"), css)
+    assert(compact:has("--example-project-accent:#315f58"), css)
+    assert(compact:has("clip-path:circle(50% at 50% 50%)"), css)
+    assert(compact:has("filter:drop-shadow"), css)
+    assert(compact:has("nuppdoc-mobile-outline-toggle"), css)
+    assert(compact:has("is-mobile-outline-open"), css)
+    assert(compact:has("html{font-size:16px}"), "the root defines the prose size")
     local contentRules, explicitSize = 0, false
-    for declarations in compact:gmatch("%.nuppdoc%-content%{([^}]*)%}") do
+    for declarationsmatch in DECLARATIONSPATTERN:each(compact) do
+        local declarations = declarationsmatch:get(1)
         contentRules = contentRules + 1
-        if declarations:find("font-size:", 1, true) then
-            assert(declarations:find("font-size:1rem", 1, true), "prose uses the root font size")
+        if declarations:has("font-size:") then
+            assert(declarations:has("font-size:1rem"), "prose uses the root font size")
             explicitSize = true
         end
     end
     assert(contentRules > 0 and explicitSize, "the content size was checked")
     -- one mechanism clears the sticky header; two would stack into twice the gap
-    assert(compact:find("scroll%-margin%-top:calc%(var%(%-%-nuppdoc%-header%-height%) ?%+ ?1%.4rem%)"), css)
-    assert(not compact:find("scroll-padding-top", 1, true), css)
+    assert(SCROLLMARGINPATTERN:test(compact), css)
+    assert(not compact:has("scroll-padding-top"), css)
     -- The spaces around that `+` are load-bearing: `calc(a+b)` is not valid CSS.
     -- `compact` closes up the one before the operator and leaves the one after it,
     -- so it cannot say whether the declaration a browser receives is well formed,
     -- and the source is what answers that.
-    assert(css:find("calc(var(--nuppdoc-header-height) + 1.4rem)", 1, true), css)
+    assert(css:has("calc(var(--nuppdoc-header-height) + 1.4rem)"), css)
 
     -- The site is pre-release, so a module page leaves no stub at a former URL.
     local legacy = io.open(dir .. "/site/modules/math.html", "rb")
@@ -5058,12 +5053,12 @@ function M.headingKindsRenderAsBadgesAndStayOutOfTheOutline()
     local html = require("nupp.tools.doc.html")
 
     local rendered = html.markdownHtml("### `string.format` _function_", {})
-    assert(rendered:find('<span class="nuppdoc-kind-badge nuppdoc-kind-function">function</span>', 1, true), rendered)
-    assert(not rendered:find("<em>", 1, true), "the kind rendered as emphasis inside the heading")
+    assert(rendered:has("<span class=\"nuppdoc-kind-badge nuppdoc-kind-function\">function</span>"), rendered)
+    assert(not rendered:has("<em>"), "the kind rendered as emphasis inside the heading")
     -- The slug still carries the kind: a generated page anchors its declarations by the
     -- name alone already, and the two would collide.
-    assert(rendered:find('id="stringformat-function"', 1, true), rendered)
-    assert(rendered:find('aria-label="Link to string.format"', 1, true), rendered)
+    assert(rendered:has("id=\"stringformat-function\""), rendered)
+    assert(rendered:has("aria-label=\"Link to string.format\""), rendered)
 
     local outline = html.markdownOutline("### `string.format` _function_")
     assert(#outline == 1, "one heading")
@@ -5072,15 +5067,15 @@ function M.headingKindsRenderAsBadgesAndStayOutOfTheOutline()
 
     -- A comptime kind is two words, and a badge is what a member heading gets too.
     local comptime = html.markdownHtml("#### `sizeof` _comptime function_", {})
-    assert(comptime:find("nuppdoc-kind-comptime-function", 1, true), comptime)
-    assert(comptime:find(">comptime</span>", 1, true), comptime)
+    assert(comptime:has("nuppdoc-kind-comptime-function"), comptime)
+    assert(comptime:has(">comptime</span>"), comptime)
 
     -- Nothing else loses its emphasis. A heading has to name a declaration in code
     -- before its trailing emphasis reads as a kind at all.
     local prose = html.markdownHtml("## Why _this_ matters", {})
-    assert(prose:find("<em>this</em>", 1, true), prose)
+    assert(prose:has("<em>this</em>"), prose)
     local trailing = html.markdownHtml("## Reading the output _carefully_", {})
-    assert(trailing:find("<em>carefully</em>", 1, true), trailing)
+    assert(trailing:has("<em>carefully</em>"), trailing)
     assert(html.markdownOutline("## Why _this_ matters")[1].name == "Why this matters")
 end
 
@@ -5097,29 +5092,29 @@ function M.markdownIsRenderedAsCommonMark()
     }
     for _, case in ipairs(cases) do
         local out = html.markdownHtml(case[1], {})
-        assert(out:find(case[2], 1, true), ("%s\n  want: %s\n  got:  %s"):format(case[1], case[2], out))
+        assert(out:has(case[2]), ("%s\n  want: %s\n  got:  %s"):format(case[1], case[2], out))
     end
     -- Every block wraps the same way whether or not the source ended in a blank
     -- line; a table cell full of summaries depends on it.
-    assert(html.markdownHtml("one\n\ntwo", {}):find("<p>two</p>", 1, true))
+    assert(html.markdownHtml("one\n\ntwo", {}):has("<p>two</p>"))
     -- A Windows checkout presents Markdown with CRLF endings. Fences and the
     -- following block must survive the same parser path as an LF-only page.
     local windows = html.markdownHtml("## Try Nupp\r\n\r\n```lua\r\nprint(1)\r\n```\r\n\r\nafter", {})
-    assert(windows:find('data-lang="lua"', 1, true), windows)
-    assert(windows:find("<p>after</p>", 1, true), windows)
+    assert(windows:has("data-lang=\"lua\""), windows)
+    assert(windows:has("<p>after</p>"), windows)
     -- A summary is a sentence, so the one paragraph around it goes.
     assert(html.inlineHtml("a **bold** one") == "a <strong>bold</strong> one")
 
     local entities = html.markdownHtml("&#x20AC; &copy;", {})
-    assert(entities:find("€ ©", 1, true), entities)
+    assert(entities:has("€ ©"), entities)
 
     local asciiReference = html.markdownHtml("[label][TAG]\n\n[tag]: /ascii", {})
-    assert(asciiReference:find('href="/ascii"', 1, true), asciiReference)
+    assert(asciiReference:has("href=\"/ascii\""), asciiReference)
     local exactUnicode = html.markdownHtml("[label][CAFÉ]\n\n[CAFÉ]: /exact", {})
-    assert(exactUnicode:find('href="/exact"', 1, true), exactUnicode)
+    assert(exactUnicode:has("href=\"/exact\""), exactUnicode)
     -- CommonMark folds case in reference labels, Unicode letters included.
     local foldedUnicode = html.markdownHtml("[label][CAFÉ]\n\n[café]: /folded", {})
-    assert(foldedUnicode:find('href="/folded"', 1, true), foldedUnicode)
+    assert(foldedUnicode:has("href=\"/folded\""), foldedUnicode)
 end
 
 -- Fenced regions are lifted out before the renderer sees them, which is what keeps
@@ -5127,10 +5122,10 @@ end
 function M.fencedBlocksKeepTheirOptions()
     local html = require("nupp.tools.doc.html")
     local labeled = html.markdownHtml("```lua [example.lua] :line-numbers=12\nprint(1)\n```", {})
-    assert(labeled:find("nuppdoc-labeled-code", 1, true), labeled)
-    assert(labeled:find("<figcaption>example.lua</figcaption>", 1, true), labeled)
-    assert(labeled:find("has-line-numbers", 1, true), labeled)
-    assert(labeled:find("<span>12</span>", 1, true), labeled)
+    assert(labeled:has("nuppdoc-labeled-code"), labeled)
+    assert(labeled:has("<figcaption>example.lua</figcaption>"), labeled)
+    assert(labeled:has("has-line-numbers"), labeled)
+    assert(labeled:has("<span>12</span>"), labeled)
 
     local group = html.markdownHtml(
         table.concat(
@@ -5157,30 +5152,30 @@ function M.fencedBlocksKeepTheirOptions()
         ),
         {}
     )
-    assert(group:find("nuppdoc-code-group", 1, true), group)
-    assert(group:find(">one</label>", 1, true), group)
-    assert(group:find(">two</label>", 1, true), group)
+    assert(group:has("nuppdoc-code-group"), group)
+    assert(group:has(">one</label>"), group)
+    assert(group:has(">two</label>"), group)
     -- a fence without a caption still tabs, under its language
-    assert(group:find(">text</label>", 1, true), group)
-    assert(group:find("uncaptioned", 1, true), group)
-    local _, panels = group:gsub("nuppdoc%-code%-panel", "")
+    assert(group:has(">text</label>"), group)
+    assert(group:has("uncaptioned"), group)
+    local panels = group:count("nuppdoc-code-panel")
     assert(panels == 3, "every fence in the group renders: " .. group)
     -- and the prose on the far side of the block is still prose
-    assert(group:find("<p>after</p>", 1, true), group)
+    assert(group:has("<p>after</p>"), group)
 
     local tilde = html.markdownHtml("~~~lua [tilde.lua] :line-numbers=7\nprint(7)\n~~~", {})
-    assert(tilde:find("<figcaption>tilde.lua</figcaption>", 1, true), tilde)
-    assert(tilde:find("<span>7</span>", 1, true), tilde)
+    assert(tilde:has("<figcaption>tilde.lua</figcaption>"), tilde)
+    assert(tilde:has("<span>7</span>"), tilde)
 
     local nearMiss = html.markdownHtml("```lua :line-numbers-extra\nprint(1)\n```", {})
-    assert(not nearMiss:find("has-line-numbers", 1, true), nearMiss)
+    assert(not nearMiss:has("has-line-numbers"), nearMiss)
     local missingStart = html.markdownHtml("```lua :line-numbers=\nprint(1)\n```", {})
-    assert(not missingStart:find("has-line-numbers", 1, true), missingStart)
+    assert(not missingStart:has("has-line-numbers"), missingStart)
     local invalidStart = html.markdownHtml("```lua :line-numbers=first\nprint(1)\n```", {})
-    assert(not invalidStart:find("has-line-numbers", 1, true), invalidStart)
+    assert(not invalidStart:has("has-line-numbers"), invalidStart)
     local laterOption = html.markdownHtml("```lua [] [good.lua] :line-numbers-extra :line-numbers=9\nprint(1)\n```", {})
-    assert(laterOption:find("<figcaption>good.lua</figcaption>", 1, true), laterOption)
-    assert(laterOption:find("<span>9</span>", 1, true), laterOption)
+    assert(laterOption:has("<figcaption>good.lua</figcaption>"), laterOption)
+    assert(laterOption:has("<span>9</span>"), laterOption)
 end
 
 -- The tab inputs live in their own row, so the panel is no longer its input's
@@ -5189,16 +5184,14 @@ end
 function M.themePairsCodeGroupPanelsWithTheirTabs()
     local doc = require("nupp.tools.doc")
     assert(
-        doc.theme:find(
+        doc.theme:has(
             ".nuppdoc-code-group:has(.nuppdoc-code-tabs>input:nth-of-type(1):checked)"
-            .. " .nuppdoc-code-panel:nth-of-type(1)",
-            1,
-            true
+            .. " .nuppdoc-code-panel:nth-of-type(1)"
         ),
         "panels are not re-paired"
     )
     assert(
-        not doc.theme:find(".nuppdoc-code-tab-input:checked+.nuppdoc-code-tab+.nuppdoc-code-panel", 1, true),
+        not doc.theme:has(".nuppdoc-code-tab-input:checked+.nuppdoc-code-tab+.nuppdoc-code-panel"),
         "the stale adjacent-sibling pairing is still in the theme"
     )
 end
@@ -5244,22 +5237,22 @@ end
 function M.aDeepDiveAdmonitionRendersCollapsed()
     local html = require("nupp.tools.doc.html")
     local out = html.markdownHtml("::: deepdive\nBecause **of this**.\n:::", {})
-    assert(out:find('<details class="nuppdoc-admonition nuppdoc-admonition-deepdive">', 1, true), out)
-    assert(out:find('<summary class="nuppdoc-admonition-title">Dive deeper</summary>', 1, true), out)
-    assert(not out:find("<details open", 1, true), "a deep dive must arrive collapsed")
-    assert(out:find("<strong>of this</strong>", 1, true), out)
+    assert(out:has("<details class=\"nuppdoc-admonition nuppdoc-admonition-deepdive\">"), out)
+    assert(out:has("<summary class=\"nuppdoc-admonition-title\">Dive deeper</summary>"), out)
+    assert(not out:has("<details open"), "a deep dive must arrive collapsed")
+    assert(out:has("<strong>of this</strong>"), out)
 
     -- The other kinds keep their always-open aside.
     local note = html.markdownHtml("::: note\nSeen.\n:::", {})
-    assert(note:find("<aside class=", 1, true), note)
-    assert(not note:find("<details", 1, true), note)
+    assert(note:has("<aside class="), note)
+    assert(not note:has("<details"), note)
 
     local seeAlso = html.markdownHtml("::: seealso\nElsewhere.\n:::", {})
-    assert(seeAlso:find('<aside class="nuppdoc-admonition nuppdoc-admonition-seealso"', 1, true), seeAlso)
-    assert(seeAlso:find(">See also</p>", 1, true), seeAlso)
+    assert(seeAlso:has("<aside class=\"nuppdoc-admonition nuppdoc-admonition-seealso\""), seeAlso)
+    assert(seeAlso:has(">See also</p>"), seeAlso)
 
     local titled = html.markdownHtml("::: deepdive Why the floor is a file name\nBecause.\n:::", {})
-    assert(titled:find(">Why the floor is a file name</summary>", 1, true), titled)
+    assert(titled:has(">Why the floor is a file name</summary>"), titled)
 end
 
 function M.admonitionsKeepTheirMarkdown()
@@ -5280,15 +5273,15 @@ function M.admonitionsKeepTheirMarkdown()
         ),
         {}
     )
-    assert(out:find('class="nuppdoc-admonition nuppdoc-admonition-warning"', 1, true), out)
-    assert(out:find('aria-label="Check this &lt;title&gt;"', 1, true), out)
-    assert(out:find("<strong>strong text</strong>", 1, true), out)
-    assert(out:find('<a href="https://example.com">a link</a>', 1, true), out)
-    assert(out:find("<li>first</li>", 1, true), out)
-    assert(out:find("<p>after</p>", 1, true), out)
+    assert(out:has("class=\"nuppdoc-admonition nuppdoc-admonition-warning\""), out)
+    assert(out:has("aria-label=\"Check this &lt;title&gt;\""), out)
+    assert(out:has("<strong>strong text</strong>"), out)
+    assert(out:has("<a href=\"https://example.com\">a link</a>"), out)
+    assert(out:has("<li>first</li>"), out)
+    assert(out:has("<p>after</p>"), out)
 
     local default = html.markdownHtml("::: tip\nUseful.\n:::", {})
-    assert(default:find(">Tip</p>", 1, true), default)
+    assert(default:has(">Tip</p>"), default)
 
     local nested = html.markdownHtml(
         table.concat(
@@ -5297,10 +5290,10 @@ function M.admonitionsKeepTheirMarkdown()
         ),
         {}
     )
-    assert(nested:find("nuppdoc-admonition-note", 1, true), nested)
-    assert(nested:find("nuppdoc-admonition-tip", 1, true), nested)
-    assert(nested:find("nuppdoc-code-block", 1, true), nested)
-    assert(nested:find(":::<", 1, true), nested)
+    assert(nested:has("nuppdoc-admonition-note"), nested)
+    assert(nested:has("nuppdoc-admonition-tip"), nested)
+    assert(nested:has("nuppdoc-code-block"), nested)
+    assert(nested:has(":::<"), nested)
 end
 
 -- The id is Nupp's slug rather than the renderer's, and each heading keeps the
@@ -5331,18 +5324,18 @@ Body text ends the pending anchor.
     assert(#outline == #expected)
     for index, id in ipairs(expected) do
         assert(outline[index].path == id, outline[index].path)
-        assert(rendered:find('id="' .. id .. '"', 1, true), rendered)
+        assert(rendered:has('id="' .. id .. '"'), rendered)
     end
-    assert(rendered:find('id="old-name"', 1, true), "historical anchors stay available")
+    assert(rendered:has("id=\"old-name\""), "historical anchors stay available")
 end
 
 function M.headingsKeepTheirAnchors()
     local html = require("nupp.tools.doc.html")
     local out = html.markdownHtml("# One `two`\n\nbody", {})
-    assert(out:find('id="one-two"', 1, true), out)
-    assert(out:find('class="nuppdoc-header-anchor"', 1, true), out)
-    assert(out:find("<h2 ", 1, true), out) -- shifted by one by default
-    assert(html.markdownHtml("# One", {}, 0):find("<h1 ", 1, true))
+    assert(out:has("id=\"one-two\""), out)
+    assert(out:has("class=\"nuppdoc-header-anchor\""), out)
+    assert(out:has("<h2 "), out) -- shifted by one by default
+    assert(html.markdownHtml("# One", {}, 0):has("<h1 "))
 end
 
 -- The diagnostic index is generated from the compiler's own table, so it holds a
@@ -5361,12 +5354,12 @@ function M.diagnosticIndexCoversEveryDocumentedCode()
     local codes = explain.documented()
     assert(#codes > 0)
     local sections = 0
-    for _ in page.markdown:gmatch("\n#### NUPP%d+\n") do
+    for eachmatch in NUPPPATTERN:each(page.markdown) do
         sections = sections + 1
     end
     assert(sections == #codes, sections .. " sections for " .. #codes .. " codes")
     for _, code in ipairs(codes) do
-        assert(page.markdown:find("#### " .. code .. "\n", 1, true), "no section for " .. code)
+        assert(page.markdown:has("#### " .. code .. "\n"), "no section for " .. code)
     end
 end
 
@@ -5377,13 +5370,13 @@ function M.diagnosticSectionsShowBothProgramsAsText()
     local diagnostics = require("nupp.tools.doc.diagnostics")
     local page = assert(diagnostics.page({path = "diagnostics"}, {["docs/reference/lints.md"] = true}))
 
-    local at = assert(page.markdown:find("#### NUPP2107\n", 1, true))
-    local body = page.markdown:sub(at, (page.markdown:find("\n#### ", at + 5, true)))
-    local reported = assert(body:find("```nupp [Reported]", 1, true))
-    local accepted = assert(body:find("```nupp [Accepted]", 1, true))
+    local at = assert(page.markdown:index("#### NUPP2107\n"))
+    local body = page.markdown:sub(at, (page.markdown:index("\n#### ", at + 5)))
+    local reported = assert(body:index("```nupp [Reported]"))
+    local accepted = assert(body:index("```nupp [Accepted]"))
     assert(reported < accepted)
-    assert(body:find("`exhaustiveness` lint", 1, true), body)
-    assert(body:find("](docs/reference/lints.md#exhaustiveness)", 1, true), body)
+    assert(body:has("`exhaustiveness` lint"), body)
+    assert(body:has("](docs/reference/lints.md#exhaustiveness)"), body)
 end
 
 -- Every link the page writes has somewhere to land: a related code that has no
@@ -5393,13 +5386,15 @@ function M.diagnosticIndexOnlyLinksWhatExists()
     local diagnostics = require("nupp.tools.doc.diagnostics")
     local page = assert(diagnostics.page({path = "diagnostics"}))
 
-    assert(not page.markdown:find("](docs/", 1, true), "linked an unpublished page")
+    assert(not page.markdown:has("](docs/"), "linked an unpublished page")
     local anchors = {}
-    for code in page.markdown:gmatch("### (NUPP%d+)") do
+    for codematch4 in CODEPATTERN4:each(page.markdown) do
+        local code = codematch4:get(1)
         anchors["#" .. code:lower()] = true
     end
     local seen = 0
-    for target in page.markdown:gmatch("%]%((#nupp%d+)%)") do
+    for targetmatch in TARGETPATTERN:each(page.markdown) do
+        local target = targetmatch:get(1)
         assert(anchors[target], "link to missing section " .. target)
         seen = seen + 1
     end
@@ -5442,24 +5437,24 @@ function M.annotationsUseTheRegistryAndTheCommonDeclarationModel()
     assert(not items["@syntax"].members[1].annotationMember.optional)
     local page = assert(stdlib.page({}))
     assert(#page.navigation.annotations == #declarations)
-    assert(page.markdown:find('<a id="annotation-aot"></a>', 1, true))
-    assert(page.markdown:find("## Annotations", 1, true))
-    assert(page.markdown:find("### `@aot` _annotation_", 1, true))
-    assert(page.markdown:find("#### Values", 1, true))
-    assert(not page.markdown:find("@aot ...", 1, true), "annotation schemas were printed as record members")
+    assert(page.markdown:has("<a id=\"annotation-aot\"></a>"))
+    assert(page.markdown:has("## Annotations"))
+    assert(page.markdown:has("### `@aot` _annotation_"))
+    assert(page.markdown:has("#### Values"))
+    assert(not page.markdown:has("@aot ..."), "annotation schemas were printed as record members")
     assert(
-        page.markdown:find("required whole-function ahead-of-time compilation contract", 1, true),
+        page.markdown:has("required whole-function ahead-of-time compilation contract"),
         "the AOT contract prose was lost"
     )
     local model = json.decode(doc.json({}, declarations))
     assert(#model.annotations == #declarations)
     assert(model.annotations[1].annotation.fileDirective)
-    assert(doc.markdown({}, nil, nil, nil, declarations):find("## `@aot` _annotation_", 1, true))
+    assert(doc.markdown({}, nil, nil, nil, declarations):has("## `@aot` _annotation_"))
     local rendered = require("nupp.tools.doc.html").markdownHtml(page.markdown, {})
-    assert(rendered:find('nuppdoc-kind-annotation">Annotation</span>', 1, true), rendered)
-    local _, matchingIds = rendered:gsub('id="annotation%-annotation"', "")
+    assert(rendered:has("nuppdoc-kind-annotation\">Annotation</span>"), rendered)
+    local matchingIds = rendered:count("id=\"annotation-annotation\"")
     assert(matchingIds == 1, "the canonical annotation anchor collides with its heading")
-    assert(rendered:find('id="annotation-aot"', 1, true), "a distinct explicit declaration anchor was removed")
+    assert(rendered:has("id=\"annotation-aot\""), "a distinct explicit declaration anchor was removed")
 end
 
 function M.userAnnotationDefinitionsHaveTheSameDeclarationKind()
@@ -5496,7 +5491,7 @@ function M.userAnnotationDefinitionsHaveTheSameDeclarationKind()
     assert(definition.annotation.targets[1] == "function")
     assert(definition.annotation.singleValue == "attempts")
     assert(run and run.kind == "function", "an application became a definition")
-    assert(doc.markdown({module}):find("`retry` _annotation_", 1, true))
+    assert(doc.markdown({module}):has("`retry` _annotation_"))
 end
 
 function M.exportedTablesUseCanonicalPublicNamesInEveryOutput()
@@ -5510,14 +5505,14 @@ function M.exportedTablesUseCanonicalPublicNamesInEveryOutput()
             if item.name == example.member then
                 found = item
             end
-            assert(not item.name:find(example.hidden, 1, true), item.name)
+            assert(not item.name:has(example.hidden), item.name)
         end
         assert(found, example.name .. "." .. example.member)
         assert(found.path == example.name .. "." .. example.member, found.path)
         local markdown = doc.markdown({module})
-        assert(markdown:find('<a id="' .. found.path .. '"></a>', 1, true))
-        assert(found.signature:find("function " .. found.path, 1, true), found.signature)
-        assert(not markdown:find("cliModule.", 1, true), "a private export alias leaked")
+        assert(markdown:has('<a id="' .. found.path .. '"></a>'))
+        assert(found.signature:has("function " .. found.path), found.signature)
+        assert(not markdown:has("cliModule."), "a private export alias leaked")
     end
 end
 
@@ -5528,7 +5523,7 @@ function M.annotationReferencePointersUseGeneratedItemsAndProse()
         local pointer = "docs/api.md#" .. item.path
         local sections = reference.pointerSections(pointer)
         assert(#sections == 1 and sections[1].section.title == item.name, pointer)
-        assert(sections[1].section.body:find(item.doc.text, 1, true), pointer)
+        assert(sections[1].section.body:has(item.doc.text), pointer)
     end
     assert(
         #reference.pointerSections("docs/reference/annotations.md#aot", HERE .. "/..") == 0,
@@ -5544,7 +5539,7 @@ function M.generatedDeriveExampleUsesThePublicProvider()
     local example
     for _, item in ipairs(annotationapi.items()) do
         if item.name == "@derive" then
-            example = item.doc.text:match("```nupp\n(.-)\n```")
+            example = CODEPATTERN2:find(item.doc.text)?.:get(1)
         end
     end
     assert(example, "the generated derive reference has no runnable example")
@@ -5573,17 +5568,17 @@ function M.stdlibIndexHoldsTheLibrariesTheCompilerDeclares()
     assert(page.title == "API reference")
     local sections = {"Functions", "Globals", "Annotations"}
     for _, section in ipairs(sections) do
-        assert(page.markdown:find("\n## " .. section .. "\n", 1, true), "no section for " .. section)
+        assert(page.markdown:has("\n## " .. section .. "\n"), "no section for " .. section)
     end
-    assert(page.markdown:find("**modules**", 1, true), "no modules overview")
-    assert(not page.markdown:find("<abbr", 1, true), "main API overview still includes kind badges")
+    assert(page.markdown:has("**modules**"), "no modules overview")
+    assert(not page.markdown:has("<abbr"), "main API overview still includes kind badges")
     assert(
-        assert(page.markdown:find("**functions**", 1, true)) < assert(page.markdown:find("**modules**", 1, true)),
+        assert(page.markdown:index("**functions**")) < assert(page.markdown:index("**modules**")),
         "functions must precede modules in the main API overview"
     )
     -- Library declarations live on their module page; this page retains index links.
-    assert(page.markdown:find("[`string`](../modules/string/index.html)", 1, true))
-    assert(not page.markdown:find("### `string.format`", 1, true), "library documentation duplicated in its index")
+    assert(page.markdown:has("[`string`](../modules/string/index.html)"))
+    assert(not page.markdown:has("### `string.format`"), "library documentation duplicated in its index")
     local libraries = {}
     for _, module in ipairs(page.modules) do
         libraries[module.name] = module
@@ -5596,22 +5591,21 @@ function M.stdlibIndexHoldsTheLibrariesTheCompilerDeclares()
         end
     end
     assert(format and format.kind == "function" and format.params[1].name == "fmt")
-    assert(format.signature:find("@nosuspend function<Format is string>", 1, true))
+    assert(format.signature:has("@nosuspend function<Format is string>"))
     assert(format.doc.text ~= "" and format.returns[1].type == "string")
     local rendered = doc.markdown({libraries.string})
     assert(
-        rendered:find(require("nupp.tools.doc.api").displaySignature(format), 1, true)
-        and rendered:find(format.doc.text, 1, true),
+        rendered:has(require("nupp.tools.doc.api").displaySignature(format)) and rendered:has(format.doc.text),
         "the module page lost the builtin signature or documentation"
     )
-    assert(page.markdown:find("### `print`", 1, true), "no ambient global")
-    local functions = assert(page.markdown:match("\n## Functions\n(.-)\n## Globals\n"))
-    local globalsSection = assert(page.markdown:match("\n## Globals\n(.-)\n## "))
-    assert(functions:find('### `print`', 1, true) and not functions:find('### `_G`', 1, true))
-    assert(functions:find('### `assert`', 1, true), "a callable global is missing from functions")
-    assert(globalsSection:find('### `_G`', 1, true) and globalsSection:find('### `_VERSION`', 1, true))
-    assert(not globalsSection:find('### `print`', 1, true))
-    assert(not globalsSection:find('### `assert`', 1, true))
+    assert(page.markdown:has("### `print`"), "no ambient global")
+    local functions = assert(FUNCTIONSPATTERN:find(page.markdown)?.:get(1))
+    local globalsSection = assert(GLOBALSSECTIONPATTERN:find(page.markdown)?.:get(1))
+    assert(functions:has("### `print`") and not functions:has("### `_G`"))
+    assert(functions:has("### `assert`"), "a callable global is missing from functions")
+    assert(globalsSection:has("### `_G`") and globalsSection:has("### `_VERSION`"))
+    assert(not globalsSection:has("### `print`"))
+    assert(not globalsSection:has("### `assert`"))
     local globals = {}
     for _, item in ipairs(page.globalItems) do
         globals[item.name] = item
@@ -5620,19 +5614,19 @@ function M.stdlibIndexHoldsTheLibrariesTheCompilerDeclares()
     assert(api.displaySignature(globals.dofile) == "function(path: string?): any")
     assert(not globals.dofile.readOnly, "a mutable global was marked read-only")
     assert(globals.ipairs.readOnly, "the const global lost its read-only status")
-    assert(api.displaySignature(globals.ipairs):find("@nosuspend function", 1, true))
-    assert(page.markdown:find("**Read-only binding.**", 1, true), "the Markdown reference lost the const restriction")
-    assert(not page.markdown:find("### `io.File`", 1, true), "file type leaked into the root index")
+    assert(api.displaySignature(globals.ipairs):has("@nosuspend function"))
+    assert(page.markdown:has("**Read-only binding.**"), "the Markdown reference lost the const restriction")
+    assert(not page.markdown:has("### `io.File`"), "file type leaked into the root index")
     -- A global's anchor is the name a program writes, never the file declaring it.
-    assert(page.markdown:find('<a id="print"></a>', 1, true), "print anchored as a member")
-    assert(not page.markdown:find('<a id="globals.', 1, true), "anchored a global to its file")
+    assert(page.markdown:has("<a id=\"print\"></a>"), "print anchored as a member")
+    assert(not page.markdown:has("<a id=\"globals."), "anchored a global to its file")
     -- What the prelude declares for the compiler rather than a program stays off the
     -- page: `nupp` has module pages of its own, and the aliases behind
     -- `string.format`'s parameter pack are private vocabulary.
-    assert(not page.markdown:find("### `__Nupp", 1, true), "documented private vocabulary")
-    assert(not page.markdown:find('<a id="__Nupp', 1, true), "anchored private vocabulary")
-    assert(not page.markdown:find("\n## `nupp`", 1, true), "documented the nupp namespace")
-    assert(not page.markdown:find("### `nupp.", 1, true), "documented a nupp declaration")
+    assert(not page.markdown:has("### `__Nupp"), "documented private vocabulary")
+    assert(not page.markdown:has("<a id=\"__Nupp"), "anchored private vocabulary")
+    assert(not page.markdown:has("\n## `nupp`"), "documented the nupp namespace")
+    assert(not page.markdown:has("### `nupp."), "documented a nupp declaration")
 end
 
 function M.callableTypesExposeCallsWithoutTheReceiver()
@@ -5649,8 +5643,8 @@ function M.callableTypesExposeCallsWithoutTheReceiver()
         ) == "function(): number & function(upper: number): number"
     )
     local page = assert(require("nupp.tools.doc.stdlib").page({path = "api"}))
-    local overview = assert(page.markdown:match("%*%*functions%*%*(.-)%*%*modules%*%*"))
-    assert(overview:find("[`assert`]", 1, true) < overview:find("[`collectgarbage`]", 1, true), overview)
+    local overview = assert(OVERVIEWPATTERN3:find(page.markdown)?.:get(1))
+    assert(overview:index("[`assert`]") < overview:index("[`collectgarbage`]"), overview)
     for _, item in ipairs(page.globalItems) do
         if item.name == "assert" then
             assert(item.kind == "function", item.kind)
@@ -5677,9 +5671,9 @@ export = setmetatable(api, {
     )
     assert(module, errors and errors[1] and errors[1].msg)
     local markdown = doc.markdown({module})
-    assert(markdown:find("### `counter` _function_", 1, true), markdown)
-    assert(markdown:find("function(value: number): number", 1, true), markdown)
-    assert(not markdown:find("self: any", 1, true), markdown)
+    assert(markdown:has("### `counter` _function_"), markdown)
+    assert(markdown:has("function(value: number): number"), markdown)
+    assert(not markdown:has("self: any"), markdown)
 
     module.name = "parent.counter"
     module.items[1].path = "parent.counter"
@@ -5724,7 +5718,7 @@ end
         assert(item.path ~= "io.FileMethods", "the implementation descriptor must remain hidden")
     end
     assert(declarations == 1 and file, "File must remain one merged declaration")
-    assert(file.signature:match("^interface%s+[%w_.]+$"), file.signature)
+    assert(INTERFACEPATTERN:test(file.signature), file.signature)
     assert(not file.supertypes or #file.supertypes == 0)
     assert(other and other.supertypes[1] == "Named", "unrelated public interfaces must remain intact")
     assert(#file.members == 9, "all Lua methods and both byte views must remain")
@@ -5743,10 +5737,10 @@ end
     assert(members.writer and not members.writer.lua)
     assert(badges == 7, "only the seven Lua methods get Lua badges")
     local markdown = doc.markdown({module})
-    local _, anchors = markdown:gsub('<a id="io%.File"></a>', "")
+    local anchors = markdown:count("<a id=\"io.File\"></a>")
     assert(anchors == 1, markdown)
-    assert(not markdown:find("FileMethods", 1, true), markdown)
-    assert(not markdown:find("is io.File", 1, true), markdown)
+    assert(not markdown:has("FileMethods"), markdown)
+    assert(not markdown:has("is io.File"), markdown)
     local source = readFile(HERE .. "/../src/nupp/runtime/standardio.nupp")
     local actual = assert(doc.extract(source, "src/nupp/runtime/standardio.nupp", "io"))
     local descriptor
@@ -5778,9 +5772,9 @@ function M.callableNestedModulesKeepTheirFunctionAndModuleEntries()
     end
     assert(random, "callable module is missing")
     local rendered = doc.markdown({random})
-    assert(rendered:find("### `random` _function_", 1, true), rendered)
-    assert(rendered:find("function(m: integer, n: integer): integer", 1, true), rendered)
-    assert(page.markdown:find("[`math.random`](../modules/math/random/index.html)", 1, true), page.markdown)
+    assert(rendered:has("### `random` _function_"), rendered)
+    assert(rendered:has("function(m: integer, n: integer): integer"), rendered)
+    assert(page.markdown:has("[`math.random`](../modules/math/random/index.html)"), page.markdown)
 end
 
 function M.publicFunctionSignaturesDoNotExposeImplementationBindings()
@@ -5821,15 +5815,15 @@ function M.tableBuiltinsUseFunctionCategoriesAndLuaBadges()
     for _, name in ipairs({"insert", "move"}) do
         local item = assert(items[name], "missing table." .. name)
         assert(item.lua and item.kind == "function", "table." .. name .. " lost its Lua function badge")
-        assert(item.signature:find("&", 1, true), "the overloads were lost")
+        assert(item.signature:has("&"), "the overloads were lost")
     end
     assert(#items.insert.params == 3 and items.insert.params[2].name == "pos")
     assert(#items.move.params == 5 and items.move.params[5].name == "destination")
     assert(items.move.returns[1].type == "{V}" and items.move.returns[1].text == "the destination table")
     local summary = doc.markdown({library})
-    assert(summary:find("**functions**", 1, true), summary)
-    assert(summary:find("**types**", 1, true), summary)
-    assert(not summary:find("**values**", 1, true), "table acquired a bogus Values category")
+    assert(summary:has("**functions**"), summary)
+    assert(summary:has("**types**"), summary)
+    assert(not summary:has("**values**"), "table acquired a bogus Values category")
     local model = require("testjson").decode(doc.json({library}))
     local found = {}
     for _, item in ipairs(model.modules[1].items) do
@@ -5845,9 +5839,9 @@ function M.tableBuiltinsUseFunctionCategoriesAndLuaBadges()
         }) == 0
     )
     local rendered = readFile(dir .. "/site/modules/table/index.html")
-    assert(rendered:find('id="table.insert"', 1, true) and rendered:find('id="table.move"', 1, true))
-    assert(rendered:find('id="table.Set"', 1, true))
-    assert(not rendered:find(">Values</h3>", 1, true), "the rendered table page has a bogus Values category")
+    assert(rendered:has("id=\"table.insert\"") and rendered:has("id=\"table.move\""))
+    assert(rendered:has("id=\"table.Set\""))
+    assert(not rendered:has(">Values</h3>"), "the rendered table page has a bogus Values category")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -5855,7 +5849,7 @@ end
 function M.stdlibTypesBelongToTheirNamespaces()
     local stdlib = require("nupp.tools.doc.stdlib")
     local page = assert(stdlib.page({path = "api"}))
-    assert(not page.markdown:find("\n## Reflection\n", 1, true), "retired reflection section")
+    assert(not page.markdown:has("\n## Reflection\n"), "retired reflection section")
     local libraries = {}
     for _, module in ipairs(page.modules) do
         libraries[module.name] = module
@@ -5867,12 +5861,12 @@ function M.stdlibTypesBelongToTheirNamespaces()
     }) do
         local rendered = require("nupp.tools.doc").markdown({assert(libraries[contract[1]])})
         for index = 2, #contract do
-            assert(rendered:find('<a id="' .. contract[index] .. '"></a>', 1, true), "missing " .. contract[index])
+            assert(rendered:has('<a id="' .. contract[index] .. '"></a>'), "missing " .. contract[index])
         end
     end
     if libraries.assert then
         local rendered = require("nupp.tools.doc").markdown({libraries.assert})
-        assert(not rendered:find('id="assert.Assertion"', 1, true), "assertion type is internal")
+        assert(not rendered:has("id=\"assert.Assertion\""), "assertion type is internal")
     end
     for _, name in ipairs({"Layout", "LayoutField", "LuaFile", "Assertion", "DateFields"}) do
         assert(not page.symbols[name], "retired global type " .. name)
@@ -5919,43 +5913,41 @@ function M.stdlibIndexIsWrittenWhereTheManifestAsked()
         }) == 0
     )
     local page = readFile(dir .. "/site/reference/luajit/index.html")
-    assert(page:find("API reference", 1, true), page:sub(1, 400))
-    assert(page:find("modules/string/index.html", 1, true), "the API index lost a builtin module")
-    local dofile = assert(page:match('<section class="nuppdoc%-api%-item" id="dofile">(.-)</section>'))
-    assert(not dofile:find("keyword%-local"), "dofile is not a local binding")
-    assert(not dofile:find("Read%-only binding"), "dofile is not declared const")
-    assert(dofile:find('>Arguments<a', 1, true) and dofile:find('<dl class="nuppdoc-api-details">', 1, true), dofile)
-    assert(dofile:find('>Returns<a', 1, true), dofile)
-    assert(dofile:find("the file to run", 1, true) and dofile:find("whatever the chunk returns", 1, true), dofile)
-    assert(page:find('id="dofile-function-lua"', 1, true), "the previous heading anchor was lost")
-    assert(page:find('href="#dofile"', 1, true), "the outline must use the explicit public anchor")
-    assert(page:find('id="g-variable"', 1, true), "the _G heading anchor was lost")
-    assert(page:find('id="version-variable"', 1, true), "the _VERSION heading anchor was lost")
-    local ipairs = assert(page:match('<section class="nuppdoc%-api%-item" id="ipairs">(.-)</section>'))
-    assert(ipairs:find("Read-only binding", 1, true), "ipairs lost its const restriction")
+    assert(page:has("API reference"), page:sub(1, 400))
+    assert(page:has("modules/string/index.html"), "the API index lost a builtin module")
+    local dofile = assert(DOFILEPATTERN:find(page)?.:get(1))
+    assert(not dofile:has("keyword-local"), "dofile is not a local binding")
+    assert(not dofile:has("Read-only binding"), "dofile is not declared const")
+    assert(dofile:has(">Arguments<a") and dofile:has("<dl class=\"nuppdoc-api-details\">"), dofile)
+    assert(dofile:has(">Returns<a"), dofile)
+    assert(dofile:has("the file to run") and dofile:has("whatever the chunk returns"), dofile)
+    assert(page:has("id=\"dofile-function-lua\""), "the previous heading anchor was lost")
+    assert(page:has("href=\"#dofile\""), "the outline must use the explicit public anchor")
+    assert(page:has("id=\"g-variable\""), "the _G heading anchor was lost")
+    assert(page:has("id=\"version-variable\""), "the _VERSION heading anchor was lost")
+    local ipairs = assert(IPAIRSPATTERN:find(page)?.:get(1))
+    assert(ipairs:has("Read-only binding"), "ipairs lost its const restriction")
     local markdown = readFile(dir .. "/site/reference/luajit/llms.txt")
-    assert(markdown:find("### `dofile`", 1, true), "the Markdown reference lost dofile")
+    assert(markdown:has("### `dofile`"), "the Markdown reference lost dofile")
     local stringPage = readFile(dir .. "/site/modules/string/index.html")
-    local format = assert(stringPage:match('<section class="nuppdoc%-api%-item" id="string%.format">(.-)</section>'))
-    assert(not format:find("keyword%-local"), "string.format is not a local binding")
-    assert(not format:find("Read%-only binding"), "string.format is not declared read-only")
+    local format = assert(FORMATPATTERN:find(stringPage)?.:get(1))
+    assert(not format:has("keyword-local"), "string.format is not a local binding")
+    assert(not format:has("Read-only binding"), "string.format is not declared read-only")
     local packagePage = readFile(dir .. "/site/modules/package/index.html")
-    assert(not packagePage:find('id="package.loadlib"', 1, true), "host loader leaked into the reference")
-    local sidebar = assert(page:match('<aside class="nuppdoc%-sidebar".-</aside>'), "the page has a sidebar")
+    assert(not packagePage:has("id=\"package.loadlib\""), "host loader leaked into the reference")
+    local sidebar = assert(SIDEBARPATTERN:find(page)?.text, "the page has a sidebar")
     assert(
-        sidebar:find(
-            '<details open><summary><a aria-current="page" href="../../reference/luajit/index.html">API reference</a></summary>',
-            1,
-            true
+        sidebar:has(
+            "<details open><summary><a aria-current=\"page\" href=\"../../reference/luajit/index.html\">API reference</a></summary>"
         ),
         sidebar
     )
-    assert(not sidebar:find(">LuaJIT</a>", 1, true), sidebar)
-    assert(not sidebar:find(">LuaJIT standard library</a>", 1, true), sidebar)
+    assert(not sidebar:has(">LuaJIT</a>"), sidebar)
+    assert(not sidebar:has(">LuaJIT standard library</a>"), sidebar)
     local modulePage = readFile(dir .. "/site/modules/math/index.html")
-    assert(not modulePage:find("nuppdoc-code-link", 1, true), "a module signature was automatically linked")
+    assert(not modulePage:has("nuppdoc-code-link"), "a module signature was automatically linked")
     assert(
-        modulePage:find('href="../../modules/own/index.html#own.Closeable"', 1, true),
+        modulePage:has("href=\"../../modules/own/index.html#own.Closeable\""),
         "the implements overview did not link own.Closeable"
     )
 
@@ -6076,7 +6068,7 @@ function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary()
 
     local function anchors(entries)
         for _, entry in ipairs(entries) do
-            assert(page.markdown:find('<a id="' .. entry.path .. '"></a>', 1, true), "missing anchor " .. entry.path)
+            assert(page.markdown:has('<a id="' .. entry.path .. '"></a>'), "missing anchor " .. entry.path)
             anchors(entry.items or {})
         end
     end
@@ -6084,13 +6076,13 @@ function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary()
     anchors(catalog.globals)
     anchors(catalog.types)
     for _, library in ipairs(catalog.libraries) do
-        assert(page.markdown:find("[`" .. library.name .. "`](", 1, true), "missing module link " .. library.name)
+        assert(page.markdown:has("[`" .. library.name .. "`]("), "missing module link " .. library.name)
     end
 end
 
 function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch()
     local function library(name, members)
-        local binding = name:match("([^.]+)$")
+        local binding = BINDINGPATTERN:find(name)?.:get(1)
         local lines = {"module " .. name, "--[[Public operations.]]", "local " .. binding .. " = {}"}
         for _, member in ipairs(members) do
             lines[#lines + 1] = "--- Performs the operation."
@@ -6127,22 +6119,18 @@ function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch()
         ) == 0
     )
     local nested = readFile(dir .. "/site/modules/io/example/index.html")
-    local sidebar = assert(nested:match('<aside class="nuppdoc%-sidebar".-</aside>'))
+    local sidebar = assert(SIDEBARPATTERN:find(nested)?.text)
     assert(
-        sidebar:find(
-            '<details open><summary><a href="../../../reference/lua/index.html">API reference</a></summary>',
-            1,
-            true
-        )
+        sidebar:has("<details open><summary><a href=\"../../../reference/lua/index.html\">API reference</a></summary>")
     )
-    local api = assert(sidebar:match('>API reference</a></summary>(.*)'))
-    assert(api:find('data-module="io"><details open>', 1, true), "the current module's parent must be open")
-    assert(api:find('data-module="example"><details>', 1, true), "an unrelated module branch starts open")
+    local api = assert(APIPATTERN:find(sidebar)?.:get(1))
+    assert(api:has("data-module=\"io\"><details open>"), "the current module's parent must be open")
+    assert(api:has("data-module=\"example\"><details>"), "an unrelated module branch starts open")
     local rootPage = readFile(dir .. "/site/modules/io/index.html")
-    assert(rootPage:find('data-module="io"><details open>', 1, true), "the current module must show its children")
+    assert(rootPage:has("data-module=\"io\"><details open>"), "the current module must show its children")
     local deepPage = readFile(dir .. "/site/modules/example/tools/widget/index.html")
     for _, name in ipairs({"example", "example.tools"}) do
-        assert(deepPage:find('data-module="' .. name .. '"><details open>', 1, true), "closed ancestor " .. name)
+        assert(deepPage:has('data-module="' .. name .. '"><details open>'), "closed ancestor " .. name)
     end
     for _, name in ipairs({
         "io.cli",
@@ -6161,48 +6149,50 @@ function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch()
         local _, count = api:gsub('data%-module="' .. name .. '"', '')
         assert(count == 1, name .. " has " .. count .. " roots")
     end
-    assert(not api:find('data-module="jit', 1, true), "retired host module in the sidebar")
-    assert(not api:find('data-module="bit"', 1, true), "retired bit module in the sidebar")
-    assert(api:find('>functions</a>', 1, true), "global functions need their own group")
-    assert(api:find('>globals</a>', 1, true), "global variables need their own group")
+    assert(not api:has("data-module=\"jit"), "retired host module in the sidebar")
+    assert(not api:has("data-module=\"bit\""), "retired bit module in the sidebar")
+    assert(api:has(">functions</a>"), "global functions need their own group")
+    assert(api:has(">globals</a>"), "global variables need their own group")
     assert(
-        api:find('href="../../../reference/lua/index.html#types">Intrinsic types</a>', 1, true),
+        api:has("href=\"../../../reference/lua/index.html#types\">Intrinsic types</a>"),
         "the intrinsic type category needs its own group"
     )
-    assert(not api:find('>Layout reflection</a>', 1, true), "retired root reflection category")
-    assert(api:find('<code>types</code>', 1, true), "the public types root disappeared")
+    assert(not api:has(">Layout reflection</a>"), "retired root reflection category")
+    assert(api:has("<code>types</code>"), "the public types root disappeared")
     for _, anchor in ipairs({"io.write", "io.style", "io.open", "_G", "print", "Set"}) do
-        assert(not api:find("#" .. anchor .. '\"', 1, true), "a declaration became a left navigation leaf: " .. anchor)
+        assert(not api:has("#" .. anchor .. '\"'), "a declaration became a left navigation leaf: " .. anchor)
     end
-    assert(api:find('href="../../../modules/assert/index.html"', 1, true), "callable global lost its module page")
-    assert(api:find('href="../../../modules/io/cli/index.html"', 1, true), "the CLI module lost its page")
-    assert(not api:find('data-module="arg"', 1, true), "the retired argument library has a page")
-    assert(api:find('data-module="io.example"', 1, true), "a submodule disappeared")
-    assert(api:find('href="../../../modules/io/example/index.html"', 1, true), "a submodule lost its page link")
+    assert(api:has("href=\"../../../modules/assert/index.html\""), "callable global lost its module page")
+    assert(api:has("href=\"../../../modules/io/cli/index.html\""), "the CLI module lost its page")
+    assert(not api:has("data-module=\"arg\""), "the retired argument library has a page")
+    assert(api:has("data-module=\"io.example\""), "a submodule disappeared")
+    assert(api:has("href=\"../../../modules/io/example/index.html\""), "a submodule lost its page link")
     for _, name in ipairs({"example", "example.tools", "example.tools.widget"}) do
-        assert(api:find('data-module="' .. name .. '"', 1, true), "a qualified namespace disappeared: " .. name)
+        assert(api:has('data-module="' .. name .. '"'), "a qualified namespace disappeared: " .. name)
     end
     local sectionAnchors = {functions = true, globals = true, types = true, annotations = true}
-    for anchor in api:gmatch('href="[^\"]*#([^\"]+)"') do
+    for anchormatch in ANCHORPATTERN:each(api) do
+        local anchor = anchormatch:get(1)
         assert(sectionAnchors[anchor], "a declaration became a left navigation leaf: " .. anchor)
     end
-    assert(api:find('href="../../../reference/lua/index.html#globals"', 1, true), "global content link missing")
-    assert(api:find('href="../../../reference/lua/index.html#functions"', 1, true), "function content link missing")
-    local tableNode = assert(api:match('<li data%-module="table">(.-)</li>'), "a leaf module is not a plain link")
-    assert(tableNode:find('href="../../../modules/table/index.html"', 1, true), "a leaf module lost its page")
-    assert(not tableNode:find("<details", 1, true), "a leaf module has an empty expander")
-    local outline = assert(nested:match('<aside class="nuppdoc%-outline".-</aside>'))
-    assert(outline:find('#io.example.join', 1, true), "a declaration disappeared from the page outline")
-    assert(nested:find('id="io.example.join"', 1, true), "a declaration disappeared from the body")
-    assert(not api:find(">LuaJIT</a>", 1, true), "obsolete LuaJIT navigation entry")
+    assert(api:has("href=\"../../../reference/lua/index.html#globals\""), "global content link missing")
+    assert(api:has("href=\"../../../reference/lua/index.html#functions\""), "function content link missing")
+    local tableNode = assert(TABLENODEPATTERN:find(api)?.:get(1), "a leaf module is not a plain link")
+    assert(tableNode:has("href=\"../../../modules/table/index.html\""), "a leaf module lost its page")
+    assert(not tableNode:has("<details"), "a leaf module has an empty expander")
+    local outline = assert(OUTLINEPATTERN2:find(nested)?.text)
+    assert(outline:has("#io.example.join"), "a declaration disappeared from the page outline")
+    assert(nested:has("id=\"io.example.join\""), "a declaration disappeared from the body")
+    assert(not api:has(">LuaJIT</a>"), "obsolete LuaJIT navigation entry")
     local aggregate = readFile(dir .. "/site/reference/lua/index.html")
-    assert(aggregate:find('id="Set"', 1, true), "the Set type is missing from the API reference")
-    for anchor in api:gmatch('href="%.%./%.%./%.%./reference/lua/index%.html#([^"]+)"') do
-        assert(aggregate:find('id="' .. anchor .. '"', 1, true), "navigation target does not exist: " .. anchor)
+    assert(aggregate:has("id=\"Set\""), "the Set type is missing from the API reference")
+    for anchormatch2 in ANCHORPATTERN2:each(api) do
+        local anchor = anchormatch2:get(1)
+        assert(aggregate:has('id="' .. anchor .. '"'), "navigation target does not exist: " .. anchor)
     end
     local guide = readFile(dir .. "/site/guide/index.html")
-    local guideSidebar = assert(guide:match('<aside class="nuppdoc%-sidebar".-</aside>'))
-    assert(not guideSidebar:find('<details open', 1, true), "unrelated API or page branch starts open")
+    local guideSidebar = assert(SIDEBARPATTERN:find(guide)?.text)
+    assert(not guideSidebar:has("<details open"), "unrelated API or page branch starts open")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -6297,59 +6287,59 @@ return zone
     assert(ok and result == 0, tostring(result))
     assert(extractions == 1, "the index must reuse the module extraction")
     local ioPage = readFile(dir .. "/site/modules/io/index.html")
-    assert(ioPage:find('id="io.open"', 1, true), "builtin io.open is absent from the owned page")
-    assert(ioPage:find('id="io.style"', 1, true), "owned io.style disappeared")
-    local _, writes = ioPage:gsub('id="io%.write"', '')
+    assert(ioPage:has("id=\"io.open\""), "builtin io.open is absent from the owned page")
+    assert(ioPage:has("id=\"io.style\""), "owned io.style disappeared")
+    local writes = ioPage:count("id=\"io.write\"")
     assert(writes == 1, "a collided declaration has more than one anchor")
     local ioText = readFile(dir .. "/site/modules/io/llms.txt")
-    assert(ioText:find("function(): string", 1, true), "builtin signature replaced the owned contract")
-    assert(ioText:find("Writes through the owned contract.", 1, true), "builtin prose replaced owned prose")
-    assert(ioText:find("### `open`", 1, true) and ioText:find('<a id="io.style"></a>', 1, true))
+    assert(ioText:has("function(): string"), "builtin signature replaced the owned contract")
+    assert(ioText:has("Writes through the owned contract."), "builtin prose replaced owned prose")
+    assert(ioText:has("### `open`") and ioText:has("<a id=\"io.style\"></a>"))
     local debug = readFile(dir .. "/site/modules/debug/index.html")
-    assert(debug:find('id="debug.getinfo"', 1, true) and debug:find('modules/debug/bench/index.html', 1, true))
+    assert(debug:has("id=\"debug.getinfo\"") and debug:has("modules/debug/bench/index.html"))
     local stringPage = readFile(dir .. "/site/modules/string/index.html")
-    assert(stringPage:find('id="string.format"', 1, true))
-    assert(not stringPage:find('Nothing is required by this name', 1, true), "builtin kept a namespace placeholder")
+    assert(stringPage:has("id=\"string.format\""))
+    assert(not stringPage:has("Nothing is required by this name"), "builtin kept a namespace placeholder")
     for _, name in ipairs({"assert", "warn"}) do
         local text = readFile(dir .. "/site/modules/" .. name .. "/llms.txt")
-        assert(text:find('<a id="' .. name .. '"></a>', 1, true), "missing global declaration on " .. name)
+        assert(text:has('<a id="' .. name .. '"></a>'), "missing global declaration on " .. name)
         local _, anchors = text:gsub('<a id="' .. name .. '"></a>', '')
         assert(anchors == 1, "global and module headings duplicate their anchor")
         local rendered = readFile(dir .. "/site/modules/" .. name .. "/index.html")
         local _, renderedAnchors = rendered:gsub('id="' .. name .. '"', '')
         assert(renderedAnchors == 1, "rendered global and module anchors collide")
-        assert(text:find("function", 1, true), "global signature missing from " .. name)
+        assert(text:has("function"), "global signature missing from " .. name)
     end
     local assertText = readFile(dir .. "/site/modules/assert/llms.txt")
-    assert(assertText:find("### `assert` _function_", 1, true), "callable module is not a function")
-    assert(assertText:find("function<A...>(A...): A...", 1, true), "the call signature includes its receiver")
+    assert(assertText:has("### `assert` _function_"), "callable module is not a function")
+    assert(assertText:has("function<A...>(A...): A..."), "the call signature includes its receiver")
     assert(
-        assertText:find("[`assert`](#assert)", 1, true) < assertText:find("[`equal`](#assert.equal)", 1, true),
+        assertText:index("[`assert`](#assert)") < assertText:index("[`equal`](#assert.equal)"),
         "functions are not sorted"
     )
     local ffi = readFile(dir .. "/site/modules/ffi/index.html")
-    assert(ffi:find('id="ffi.new"', 1, true), "returned record was not projected into the library")
-    assert(not ffi:find('id="ffi.ffi"', 1, true), "private returned wrapper became public")
+    assert(ffi:has("id=\"ffi.new\""), "returned record was not projected into the library")
+    assert(not ffi:has("id=\"ffi.ffi\""), "private returned wrapper became public")
     local zone = readFile(dir .. "/site/modules/debug/zone/index.html")
     for _, anchor in ipairs({"debug.zone.__call", "debug.zone.Zone", "debug.zone.Zone.extra", "debug.zone.Zone.get"}) do
-        assert(zone:find('id="' .. anchor .. '"', 1, true), "lost a returned callable/type member: " .. anchor)
+        assert(zone:has('id="' .. anchor .. '"'), "lost a returned callable/type member: " .. anchor)
     end
     local zoneText = readFile(dir .. "/site/modules/debug/zone/llms.txt")
-    assert(zoneText:find("### `zone` _function_", 1, true), "module call was not promoted")
-    assert(zoneText:find("function(name: string?): string?", 1, true), "module call retained its receiver")
-    assert(not zoneText:find("### `__call` _function_", 1, true), "metamethod leaked into module functions")
+    assert(zoneText:has("### `zone` _function_"), "module call was not promoted")
+    assert(zoneText:has("function(name: string?): string?"), "module call retained its receiver")
+    assert(not zoneText:has("### `__call` _function_"), "metamethod leaked into module functions")
     local debugText = readFile(dir .. "/site/modules/debug/llms.txt")
-    assert(debugText:find("[`zone`](#debug.zone.__call)", 1, true), "parent module is missing the callable")
+    assert(debugText:has("[`zone`](#debug.zone.__call)"), "parent module is missing the callable")
     local index = readFile(dir .. "/site/reference/lua/llms.txt")
-    assert(not index:find('<a id="ffi.ffi.new"></a>', 1, true), "obsolete wrapper anchor retained")
+    assert(not index:has("<a id=\"ffi.ffi.new\"></a>"), "obsolete wrapper anchor retained")
     for _, name in ipairs({"io", "debug.bench", "string.extension", "assert", "io.cli", "ffi"}) do
-        assert(index:find("[`" .. name .. "`](", 1, true), "index misses module " .. name)
+        assert(index:has("[`" .. name .. "`]("), "index misses module " .. name)
     end
-    assert(not index:find("```nupp\nlocal open:", 1, true), "index duplicates library signatures")
-    assert(not index:find("### `arg`", 1, true), "index duplicates the owned global declaration")
-    assert(index:find("### `_G`", 1, true) and index:find("### `_VERSION`", 1, true))
+    assert(not index:has("```nupp\nlocal open:"), "index duplicates library signatures")
+    assert(not index:has("### `arg`"), "index duplicates the owned global declaration")
+    assert(index:has("### `_G`") and index:has("### `_VERSION`"))
     local api = readFile(dir .. "/site/api.md")
-    assert(api:find('<a id="io.open"></a>', 1, true) and api:find('<a id="io.style"></a>', 1, true))
+    assert(api:has("<a id=\"io.open\"></a>") and api:has("<a id=\"io.style\"></a>"))
     assert(doc.build(dir, {include = {"src"}}, settings, {format = "json", output = "modules.json"}) == 0)
     local decoded = assert(require("testjson").decode(readFile(dir .. "/modules.json")))
     local modules = {}
@@ -6365,8 +6355,8 @@ return zone
     assert(names["io.open"].lua == true and not names["io.style"].lua, "Lua identity is based on the exact public path")
 
     local function luaHeading(text, id)
-        local section = text:match('id="' .. id:gsub("%.", "%%.") .. '"[^>]*><h%d>(.-)</h%d>')
-        return section and section:find('>Lua</span>', 1, true) ~= nil
+        local section = text:match('id="' .. id:replace(".", "%.") .. '"[^>]*><h%d>(.-)</h%d>')
+        return section and section:has(">Lua</span>")
     end
 
     assert(luaHeading(ioPage, "io.write"), "owned Lua function lacks its badge")
@@ -6374,8 +6364,8 @@ return zone
     assert(not luaHeading(ioPage, "io.style"), "Nupp-only addition was labeled Lua")
     assert(not luaHeading(ffi, "ffi.new"), "LuaJIT-only extension was labeled standard Lua")
     local globalPage = readFile(dir .. "/site/reference/lua/index.html")
-    assert(globalPage:find('nuppdoc-kind-Lua">Lua</span>', 1, true), "global Lua function lacks its badge")
-    assert(index:find("`print` _[^_]+_ _Lua_"), "Markdown lost Lua provenance")
+    assert(globalPage:has("nuppdoc-kind-Lua\">Lua</span>"), "global Lua function lacks its badge")
+    assert(PRINTLUAPATTERN:test(index), "Markdown lost Lua provenance")
     local fileRead
     for _, item in ipairs(modules.io.items) do
         if item.path == "io.File" then
@@ -6442,21 +6432,21 @@ function M.aMovedPageLeavesAStubWhereItUsedToAnswer()
     nupp(dir, "build")
 
     local stub = readFile(dir .. "/site/tooling/guide/index.html")
-    assert(stub:find('url=../../guide/index.html"', 1, true), stub)
-    assert(stub:find('rel="canonical" href="../../guide/index.html"', 1, true), stub)
-    assert(stub:find(">Documentation moved</a>", 1, true), stub)
+    assert(stub:has("url=../../guide/index.html\""), stub)
+    assert(stub:has("rel=\"canonical\" href=\"../../guide/index.html\""), stub)
+    assert(stub:has(">Documentation moved</a>"), stub)
 
     -- a former route is cleaned the way `path` is, so this spelling lands too
     local rooted = readFile(dir .. "/site/manual/guide/index.html")
-    assert(rooted:find('url=../../guide/index.html"', 1, true), rooted)
+    assert(rooted:has("url=../../guide/index.html\""), rooted)
 
     -- an overview's former route follows it onto the module's own page
     local module = readFile(dir .. "/site/library/math/index.html")
-    assert(module:find('url=../../modules/math/index.html"', 1, true), module)
+    assert(module:has("url=../../modules/math/index.html\""), module)
 
     -- and the pages themselves still answer where they say they do
-    assert(readFile(dir .. "/site/guide/index.html"):find("Setup instructions", 1, true))
-    assert(readFile(dir .. "/site/modules/math/index.html"):find("Prose above the generated API", 1, true))
+    assert(readFile(dir .. "/site/guide/index.html"):has("Setup instructions"))
+    assert(readFile(dir .. "/site/modules/math/index.html"):has("Prose above the generated API"))
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -6484,11 +6474,11 @@ end
     })
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "markdown", output = "api.md"}) == 0)
     local text = readFile(dir .. "/api.md")
-    assert(text:find("A public message.", 1, true), text)
-    assert(text:find("The message text.", 1, true), "a public alias must document its fields")
-    assert(not text:find("private token", 1, true), "a projected alias must preserve member privacy")
-    assert(not text:find("# `package.internal.model`", 1, true), "the declaration file remains private")
-    assert(not text:find("implementation.Message", 1, true), "the public declaration must not expose the import alias")
+    assert(text:has("A public message."), text)
+    assert(text:has("The message text."), "a public alias must document its fields")
+    assert(not text:has("private token"), "a projected alias must preserve member privacy")
+    assert(not text:has("# `package.internal.model`"), "the declaration file remains private")
+    assert(not text:has("implementation.Message"), "the public declaration must not expose the import alias")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -6547,21 +6537,21 @@ return declared
     -- bare: the binding takes the alias's name, while the type argument keeps the
     -- record's own
     assert(
-        text:find("const PreviousTransform2D: components.FFIComponent<PreviousTransform2D>", 1, true),
+        text:has("const PreviousTransform2D: components.FFIComponent<PreviousTransform2D>"),
         "a bare origin declaration kept a name the alias does not publish"
     )
     assert(
-        not text:find("PreviousTransform2DComponent", 1, true),
+        not text:has("PreviousTransform2DComponent"),
         "the page names a declaration the aliasing module does not export"
     )
     -- qualified: the declaration and every mention of it lose the implementation
     -- qualifier together
-    assert(text:find("record Buffer", 1, true), "a qualified origin declaration was not renamed")
+    assert(text:has("record Buffer"), "a qualified origin declaration was not renamed")
     assert(
-        text:find("function(borrows self: Buffer, count: integer): Buffer", 1, true),
+        text:has("function(borrows self: Buffer, count: integer): Buffer"),
         "a qualified mention of the projected declaration kept the implementation name"
     )
-    assert(not text:find("record declared.Range", 1, true), "the projected declaration exposes the implementation name")
+    assert(not text:has("record declared.Range"), "the projected declaration exposes the implementation name")
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -6600,14 +6590,14 @@ end
     end
     assert(file, "the plain interface was omitted")
     for _, member in ipairs(file.members) do
-        assert(not member.type:find("source1", 1, true), member.type)
-        assert(not member.returns[1].type:find("source1", 1, true), member.returns[1].type)
+        assert(not member.type:has("source1"), member.type)
+        assert(not member.returns[1].type:has("source1"), member.returns[1].type)
     end
     local markdown = doc.markdown({api})
-    assert(not markdown:find("source1", 1, true), markdown)
+    assert(not markdown:has("source1"), markdown)
     local html = require("nupp.tools.doc.html").markdownHtml(markdown)
     for _, name in ipairs({"Reader", "Writer"}) do
-        assert(html:find('href="#api.' .. name .. '"', 1, true), "the public type is not linked: " .. name)
+        assert(html:has('href="#api.' .. name .. '"'), "the public type is not linked: " .. name)
     end
 end
 
@@ -6673,7 +6663,7 @@ end
     local model = assert(require("testjson").decode(readFile(dir .. "/api.json")))
     local items = {}
     for _, module in ipairs(model.modules) do
-        assert(not module.name:find("internal", 1, true), "private source became a public module")
+        assert(not module.name:has("internal"), "private source became a public module")
         for _, item in ipairs(module.items) do
             items[item.path] = item
         end
@@ -6688,8 +6678,8 @@ end
     assert(fields.generic.type == "function<Reader>(value: Reader): Reader", fields.generic.type)
     assert(fields.plucked.type == "Stream<string>", fields.plucked.type)
     assert(fields.hidden.type == "Hidden", "an unexported type was invented")
-    assert(fields.nested.type:find("function<Reader>(value: Reader): Reader", 1, true), fields.nested.type)
-    assert(fields.nested.type:find("source: Stream<string>", 1, true), fields.nested.type)
+    assert(fields.nested.type:has("function<Reader>(value: Reader): Reader"), fields.nested.type)
+    assert(fields.nested.type:has("source: Stream<string>"), fields.nested.type)
     assert(fields.label.type == '"package.internal.messages.Reader"', "a string literal was rewritten")
     assert(stream.signature == "record Stream<T>", stream.signature)
     assert(stream.members[1].type == "T", "the generic binder was rewritten")
@@ -6770,13 +6760,13 @@ end
     assert(direct.kind == "function" and direct.signature == "function direct(): contract.Resource", direct.signature)
     local retain = assert(items["api.retain"])
     assert(retain.kind == "function", retain.kind)
-    assert(retain.signature:find("@nosuspend function<T>", 1, true), retain.signature)
+    assert(retain.signature:has("@nosuspend function<T>"), retain.signature)
     assert(retain.params[1].mode == "borrows", "the provider's borrow mode was lost")
     assert(retain.params[1].type == "Resource", retain.params[1].type)
     assert(retain.params[2].type == "function(Resource): T", retain.params[2].type)
     assert(retain.returns[1].type == "T", retain.returns[1].type)
     assert(retain.typeargs[1].name == "T", "the provider's generic binder was lost")
-    assert(retain.doc.text:find("borrowed resource", 1, true), retain.doc.text)
+    assert(retain.doc.text:has("borrowed resource"), retain.doc.text)
     local create = assert(items["api.create"])
     assert(create.kind == "function" and #create.typeargs == 2, create.signature)
     assert(create.params[1].type == "function(A...): R...", create.params[1].type)
@@ -6810,18 +6800,9 @@ function M.gpuPublicPageExpandsItsExplicitAliases()
     local dir = tempProject(files)
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "markdown", output = "api.md"}) == 0)
     local text = readFile(dir .. "/api.md")
-    assert(
-        text:find("Opens a compute device through the selected provider", 1, true),
-        "open must have a callable declaration"
-    )
-    assert(
-        text:find("Number of logical elements in this buffer or view", 1, true),
-        "generic Buffer must document its members"
-    )
-    assert(
-        text:find("Allocates a typed resident device buffer", 1, true),
-        "Context must document application operations"
-    )
+    assert(text:has("Opens a compute device through the selected provider"), "open must have a callable declaration")
+    assert(text:has("Number of logical elements in this buffer or view"), "generic Buffer must document its members")
+    assert(text:has("Allocates a typed resident device buffer"), "Context must document application operations")
     for _, hidden in ipairs({
         "compileGenerated",
         "bindKernel",
@@ -6830,9 +6811,9 @@ function M.gpuPublicPageExpandsItsExplicitAliases()
         "ArtifactSet",
         "# `nupp.gpu.internal`"
     }) do
-        assert(not text:find(hidden, 1, true), "public GPU documentation exposes " .. hidden)
+        assert(not text:has(hidden), "public GPU documentation exposes " .. hidden)
     end
-    assert(not text:find("implementation%.%w"), "public GPU signatures expose an implementation alias")
+    assert(not IMPLEMENTATIONPATTERN:test(text), "public GPU signatures expose an implementation alias")
     -- Private implementations must not create a second application-facing Binding.
     for _, relative in ipairs({
         "src/nupp/gpu/contracts.nupp",
@@ -6840,7 +6821,7 @@ function M.gpuPublicPageExpandsItsExplicitAliases()
         "src/nupp/runtime/browser/webgpu/internal.nupp",
     }) do
         local destination = dir .. "/" .. relative
-        assert(os.execute("mkdir -p '" .. destination:match("^(.*)/[^/]+$") .. "'") == 0)
+        assert(os.execute("mkdir -p '" .. SUBPATTERN:find(destination)?.:get(1) .. "'") == 0)
         local file = assert(io.open(destination, "wb"))
         file:write(readFile(HERE .. "/../" .. relative))
         file:close()
@@ -6894,7 +6875,7 @@ function M.bytesAndIoPagesKeepStorageAndScalarContracts()
         "ScalarStream",
         "Reader.lines"
     }) do
-        assert(text:find(public, 1, true), "I/O documentation lost " .. public)
+        assert(text:has(public), "I/O documentation lost " .. public)
     end
     for _, hidden in ipairs({
         "_pending",
@@ -6909,7 +6890,7 @@ function M.bytesAndIoPagesKeepStorageAndScalarContracts()
         "source1.Writer",
         "scalars.ScalarReader"
     }) do
-        assert(not text:find(hidden, 1, true), "I/O documentation exposes " .. hidden)
+        assert(not text:has(hidden), "I/O documentation exposes " .. hidden)
     end
     os.execute("rm -rf '" .. dir .. "'")
 end
@@ -6929,16 +6910,16 @@ function M.coroutinePageDocumentsComputedPacksAndWorkerExamples()
     local html = readFile(dir .. "/site/modules/coroutine/index.html")
     local markdown = readFile(dir .. "/site/modules/coroutine/llms.txt")
     for _, helper in ipairs({"Submitted", "MessageArguments", "ChannelLimits"}) do
-        assert(html:find('id="coroutine.' .. helper .. '"', 1, true), "missing public helper: " .. helper)
-        assert(html:find('#coroutine.' .. helper .. '"', 1, true), "unlinked helper: " .. helper)
+        assert(html:has('id="coroutine.' .. helper .. '"'), "missing public helper: " .. helper)
+        assert(html:has('#coroutine.' .. helper .. '"'), "unlinked helper: " .. helper)
     end
     for _, hidden in ipairs({"contracts.MessageArguments", "contracts.ChannelLimits", "contracts.Submitted"}) do
-        assert(not markdown:find(hidden, 1, true), "private helper name leaked: " .. hidden)
+        assert(not markdown:has(hidden), "private helper name leaked: " .. hidden)
     end
     for method, examples in pairs({work = {"double", "hashes"}, worker = {"request", "events"}}) do
         local section = assert(markdown:match('::: api%-item coroutine%.Scope%.' .. method .. '\n(.-)\n:::'))
         for _, example in ipairs(examples) do
-            assert(section:find("module example." .. example, 1, true), "missing " .. method .. " example: " .. example)
+            assert(section:has("module example." .. example), "missing " .. method .. " example: " .. example)
         end
     end
     os.execute("rm -rf '" .. dir .. "'")
@@ -7049,8 +7030,8 @@ export type Process = implementation.Process
     testAssert.eq(members.Result.members[1].type, "Process.Exit")
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "markdown", output = "api.md"}) == 0)
     local markdown = readFile(dir .. "/api.md")
-    assert(not markdown:find("shared.Options", 1, true), markdown)
-    assert(not markdown:find("shared.Exit", 1, true), markdown)
+    assert(not markdown:has("shared.Options"), markdown)
+    assert(not markdown:has("shared.Exit"), markdown)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -7074,11 +7055,14 @@ function M.everyPublishedModuleSaysWhatItIs()
 
     local empty = {}
     assert(
-        not require("testjson").encode(model.modules):find("](nupp.", 1, true),
+        not require("testjson").encode(model.modules):has("](nupp."),
         "public documentation must link to public module names"
     )
     for _, module in ipairs(model.modules) do
-        assert(module.name ~= "nupp" and not module.name:match("^nupp%."), "implementation modules must stay internal")
+        assert(
+            module.name ~= "nupp" and not module.name:startswith("nupp."),
+            "implementation modules must stay internal"
+        )
         if not module.namespace and module.text == "" and #module.items == 0 then
             empty[#empty + 1] = module.name .. " (" .. tostring(module.path) .. ")"
         end
@@ -7111,10 +7095,11 @@ local VERSION_SOURCES = {
 function M.theVersionsRegistryMatchesTheConstants()
     local root = HERE .. "/.."
     -- A Windows checkout carries CRLF line endings; the table is read as text.
-    local page = readFile(root .. "/docs/reference/distribution.md"):gsub("\r\n", "\n")
-    local section = assert(page:match("\n## Versions\n(.-)\n## "), "distribution.md has a Versions section")
+    local page = readFile(root .. "/docs/reference/distribution.md"):replace("\r\n", "\n")
+    local section = assert(SECTIONPATTERN:find(page)?.:get(1), "distribution.md has a Versions section")
     local listed = {}
-    for format, version in section:gmatch("\n| ([^|]-) | (%d+) | [^\n]*") do
+    for formatmatch in FORMATPATTERN2:each(section) do
+        local format, version = formatmatch:get(1), formatmatch:get(2)
         listed[format] = tonumber(version)
     end
     for format, source in pairs(VERSION_SOURCES) do
@@ -7152,8 +7137,8 @@ function M.omitsVoidReturnsAndKeepsNullableAndMultipleResults()
             html = html:sub(assert(html:find('id="' .. case.member .. '"', 1, true)))
             markdown = markdown:sub(assert(markdown:find('::: api-item ' .. case.member .. '\n', 1, true)))
         end
-        assert((html:find(">Returns<a", 1, true) ~= nil) == case.returns, html)
-        assert((markdown:find(" Returns\n", 1, true) ~= nil) == case.returns, markdown)
+        assert((html:has(">Returns<a")) == case.returns, html)
+        assert((markdown:has(" Returns\n")) == case.returns, markdown)
     end
 end
 
@@ -7203,20 +7188,20 @@ end
     end
     assert(#ctor.params == 5, #ctor.params)
     assert(params.name and not params.name.optional)
-    assert(params.count.optional and params.count.text:find("Defaults to `3`", 1, true))
-    assert(params.note.optional and params.note.text:find("Defaults to `nil`", 1, true))
+    assert(params.count.optional and params.count.text:has("Defaults to `3`"))
+    assert(params.note.optional and params.note.text:has("Defaults to `nil`"))
     assert(params.value.type == "T", params.value.type)
     assert(params.callback.type == "function(T: string, value: T): T", params.callback.type)
     assert(not params.read and not params.reset and not params.create and not params.Child and not params.__tostring)
     local markdown = doc.markdown({module})
     assert(#options.members == original, "rendering changed the extracted model")
-    assert(markdown:find('**constructors**\n\n- [`constructor`](#example.Options.constructor)', 1, true), markdown)
+    assert(markdown:has("**constructors**\n\n- [`constructor`](#example.Options.constructor)"), markdown)
     local example = constructors.example(ctor, module)
-    assert(example:find('require("example").Options(', 1, true), example)
-    assert(example:find('name = name', 1, true) and example:find('value = value', 1, true), example)
-    assert(not example:find('count =', 1, true) and not example:find('note =', 1, true), example)
-    assert(markdown:find('require("example").Options.Child(', 1, true), markdown)
-    assert(not markdown:find('example.HasValue.constructor', 1, true), "interfaces have no constructor")
+    assert(example:has("require(\"example\").Options("), example)
+    assert(example:has("name = name") and example:has("value = value"), example)
+    assert(not example:has("count =") and not example:has("note ="), example)
+    assert(markdown:has("require(\"example\").Options.Child("), markdown)
+    assert(not markdown:has("example.HasValue.constructor"), "interfaces have no constructor")
 end
 
 function M.documentsCustomConstructorArgumentsAndExamplesAfterTheContract()
@@ -7257,21 +7242,21 @@ end
     assert(#ctor.params == 1 and ctor.params[1].name == "path")
     assert(ctor.params[1].text == "the file name")
     assert(ctor.returns[1].type == "affine(File, File.destroy)", ctor.returns[1].type)
-    assert(not ctor.type:find("self", 1, true), ctor.type)
+    assert(not ctor.type:has("self"), ctor.type)
     local markdown = doc.markdown({module})
-    local start = assert(markdown:find('::: api-item example.File.constructor\n', 1, true))
-    local ending = assert(markdown:find('\n:::', start, true))
+    local start = assert(markdown:index("::: api-item example.File.constructor\n"))
+    local ending = assert(markdown:index("\n:::", start))
     local section = markdown:sub(start, ending)
-    local args = assert(section:find("Arguments", 1, true))
-    local returns = assert(section:find("Returns", 1, true))
-    local raises = assert(section:find("Raises", 1, true))
-    local examples = assert(section:find("Examples", 1, true))
+    local args = assert(section:index("Arguments"))
+    local returns = assert(section:index("Returns"))
+    local raises = assert(section:index("Raises"))
+    local examples = assert(section:index("Examples"))
     assert(args < returns and returns < raises and raises < examples, section)
-    assert(section:find('require("example").File("log.txt")', 1, true), section)
-    assert(not section:find('Using values', 1, true), "replaced an authored example")
-    assert(not section:find('`self`', 1, true), section)
-    assert(markdown:find('function(value: T): example.Box<T>', 1, true), markdown)
-    assert(markdown:find('require("example").Box(\n    value\n)', 1, true), markdown)
+    assert(section:has("require(\"example\").File(\"log.txt\")"), section)
+    assert(not section:has("Using values"), "replaced an authored example")
+    assert(not section:has("`self`"), section)
+    assert(markdown:has("function(value: T): example.Box<T>"), markdown)
+    assert(markdown:has("require(\"example\").Box(\n    value\n)"), markdown)
 end
 
 function M.doesNotInventConstructorsForSealedOrUnknownRecords()
@@ -7295,7 +7280,7 @@ end
         )
     )
     local markdown = doc.markdown({module})
-    assert(not markdown:find('.constructor', 1, true), markdown)
+    assert(not markdown:has(".constructor"), markdown)
 end
 
 function M.constructorExampleHeadingsInsideFencesAreNotSections()
@@ -7306,9 +7291,9 @@ function M.constructorExampleHeadingsInsideFencesAreNotSections()
     local prose, authored = constructors.examples(
         'Builds a file.\n\n## Examples\n\n```nupp\nFile()\n```\n\n## Notes\n\nDetails.'
     )
-    assert(prose:find('## Notes', 1, true), prose)
-    assert(not authored:find('## Notes', 1, true), authored)
-    assert(authored:find('File()', 1, true), authored)
+    assert(prose:has("## Notes"), prose)
+    assert(not authored:has("## Notes"), authored)
+    assert(authored:has("File()"), authored)
 end
 
 function M.generatedConstructorsUsePublicAliasPaths()
@@ -7332,9 +7317,9 @@ end
     })
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "markdown", output = "api.md"}) == 0)
     local text = readFile(dir .. "/api.md")
-    assert(text:find('require("package").Options(', 1, true), text)
-    assert(text:find('name = name', 1, true), text)
-    assert(not text:find('internal.model', 1, true), text)
+    assert(text:has("require(\"package\").Options("), text)
+    assert(text:has("name = name"), text)
+    assert(not text:has("internal.model"), text)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -7376,12 +7361,12 @@ export function inspect(kind: string, size: integer, modified: number, readonly:
     local arguments = "function(\n    kind: string,\n    size: integer,\n    modified: number,\n    readonly: boolean\n)"
     local parser = require("nupp.compiler.syntax.parser")
     for _, signature in ipairs(signatures) do
-        assert(signature:find(arguments, 1, true), signature)
-        assert(markdown:find(signature, 1, true), markdown)
+        assert(signature:has(arguments), signature)
+        assert(markdown:has(signature), markdown)
         local parsed = parser.parse("type Signature = " .. signature, "signature.nupp")
         assert(#parsed.errors == 0, signature)
     end
-    assert(signatures[4]:find(": (string, boolean)", 1, true), signatures[4])
+    assert(signatures[4]:has(": (string, boolean)"), signatures[4])
     local short = api.memberSpelling({
         isFunction = true,
         type = "function(value: string): string",
@@ -7452,8 +7437,8 @@ end
         assert(not members[member.name], "an inherited member was duplicated")
         members[member.name] = member
         assert(member.path == "http.Client." .. member.name, member.path)
-        assert(not member.type:find("source1", 1, true), member.type)
-        assert(not member.type:find("internal", 1, true), member.type)
+        assert(not member.type:has("source1"), member.type)
+        assert(not member.type:has("internal"), member.type)
     end
     assert(members.create.type == "function create(options: Options?): Client", members.create.type)
     assert(members.send.type == "function(self: Client, options: Options): string", members.send.type)

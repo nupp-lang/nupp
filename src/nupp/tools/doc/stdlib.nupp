@@ -14,6 +14,13 @@ local stringsMod = require("nupp.tools.doc.strings")
 local urlsMod = require("nupp.tools.doc.urls")
 local annotationapi = require("nupp.tools.doc.annotationapi")
 
+local regex = require("regex")
+local WITHOUTREDECLAREDBINDINGSPATTERN = regex.compile([[: ([A-Za-z0-9_]+)$]])
+local CONSTPATTERN = regex.compile([=[^const[[:space:]]]=])
+local TYPENAMEPATTERN = regex.compile([=[:[[:space:]]*([A-Za-z0-9._]+)[[:space:]]*$]=])
+local MERGEPATTERN = regex.compile([[([^.]+)$]])
+local PARENTNAMEPATTERN = regex.compile([[(?s)^(.*)\.[^.]+$]])
+
 --- A declaration and its nested members, linked to the generated index.
 export record Entry
     name: string
@@ -293,7 +300,9 @@ local function withoutRedeclaredBindings(items: {extractMod.Item}): {extractMod.
     end
 
     return only(items, function(item: extractMod.Item): boolean
-        return not (item.kind == "variable" and types[item.signature:match(": ([%w_]+)$") or ""])
+        return not (
+            item.kind == "variable" and types[WITHOUTREDECLAREDBINDINGSPATTERN:find(item.signature)?.:get(1) or ""]
+        )
     end)
 end
 
@@ -475,7 +484,7 @@ export function page(settings: Settings?): Page?
     for _, source in ipairs(SOURCES) do
         local text = bundledMod.source(source.file)
         if text then
-            local path = source.file:gsub("^/", "")
+            local path = source.file:cutprefix("/")
             local module, _, libraries = extractMod.extract(text, path, source.required or "globals", {
                 shapesAsModules = source.required == nil,
                 returnedAsModule = source.required ~= nil,
@@ -509,7 +518,7 @@ export function page(settings: Settings?): Page?
                     local declaredGlobals = only(module.items, isGlobal)
                     anchorByName(declaredGlobals)
                     for _, item in ipairs(declaredGlobals) do
-                        if item.kind == "function" and item.signature:match("^const%s") then
+                        if item.kind == "function" and CONSTPATTERN:test(item.signature) then
                             item.readOnly = true
                         end
                         globals[#globals + 1] = item
@@ -554,7 +563,7 @@ export function page(settings: Settings?): Page?
         library.items[#library.items + 1] = item
     end
     for _, item in ipairs(globals) do
-        local typeName = item.signature:match(":%s*([%w_.]+)%s*$")
+        local typeName = TYPENAMEPATTERN:find(item.signature)?.:get(1)
         local call = typeName and callableTypes[typeName] or nil
         local signature = call and extractMod.callSignature(call.type) or nil
         if item.kind == "variable" and call and signature then
@@ -755,7 +764,7 @@ export function merge(modules: {extractMod.Module}, document: Page?): nil
                 for key, value in pairs(item) do
                     copy[key] = value
                 end
-                copy.name = target.name:match("([^.]+)$") or target.name
+                copy.name = MERGEPATTERN:find(target.name)?.:get(1) or target.name
                 mergeItems(target.items, {copy})
             end
         end
@@ -763,7 +772,7 @@ export function merge(modules: {extractMod.Module}, document: Page?): nil
     -- A projected `__call` is the call to the module itself. Keep its old
     -- anchor on that page and expose the call on its parent as well.
     for _, module in ipairs(modules) do
-        local parentName = module.name:match("^(.*)%.[^.]+$")
+        local parentName = PARENTNAMEPATTERN:find(module.name)?.:get(1)
         local parent = parentName and byName[parentName] or nil
         if parent then
             for _, item in ipairs(module.items) do

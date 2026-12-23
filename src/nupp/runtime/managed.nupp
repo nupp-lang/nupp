@@ -204,7 +204,7 @@ export function install(__nupp: any, runtime: any): nil
         runtime.__nuppManagedPolicyCount = function(policy)
             local count = 0;
             for cell in pairs(__nuppManagedCells) do
-                if cell._policy == policy and (cell._state == "live" or cell._state:match("borrowed")) then
+                if cell._policy == policy and (cell._state == "live" or cell._state:has("borrowed")) then
                     count = count + 1
                 end
             end;

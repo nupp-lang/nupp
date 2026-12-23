@@ -46,7 +46,7 @@ do
     local ok, message = pcall(function(): any
         return require("ffi")
     end)
-    check(not ok and type(message) == "string" and string.find(message as string, "ffi", 1, true) ~= nil)
+    check(not ok and type(message) == "string" and (message as string):has("ffi"))
 end
 
 export const result = score

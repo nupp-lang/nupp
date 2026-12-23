@@ -103,7 +103,7 @@ local function compare(recorded: string): (integer, integer)
     corecdecl.reset()
     local requests: integer, mismatches: integer = 0, 0
     for line in file:lines() do
-        local tab = line:find("\t", 1, true)
+        local tab = line:index("\t")
         if tab then
             requests = requests + 1
             local request = line:sub(1, tab - 1)

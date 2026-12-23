@@ -12,6 +12,10 @@ module nupp.core.builtinclosure
 
 local builtins = require("nupp.compiler.project.builtins")
 
+local regex = require("regex")
+local PREFIXPATTERN = regex.compile([[[/\\]+$]])
+local ESCAPEDPATTERN = regex.compile([=[[$%(-+\-.?\[\]\^]]=])
+
 --- The diagnostic code of a build that reaches a builtin it is built without.
 export const CODE = "NUPP0006"
 
@@ -62,7 +66,7 @@ local function readFile(path: string): string
 end
 
 local function relative(root: string, path: string): string
-    local prefix = root:gsub("[/\\]+$", "") .. "/"
+    local prefix = PREFIXPATTERN:replace(root, "") .. "/"
     if path:sub(1, #prefix) == prefix then
         return path:sub(#prefix + 1)
     end
@@ -71,7 +75,7 @@ local function relative(root: string, path: string): string
 end
 
 local function escaped(text: string): string
-    return (text:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0"))
+    return (ESCAPEDPATTERN:replace(text, "%${0}"))
 end
 
 -- Where `source` reaches module `name`: a quoted `name` (a require, static
@@ -96,9 +100,9 @@ local function lineAt(source: string, offset: integer): (integer, string)
         end
         line, start = line + 1, position + 1
     end
-    local finish = source:find("\n", start, true) or #source + 1
+    local finish = source:index("\n", start) or #source + 1
 
-    return line, (source:sub(start, finish - 1):gsub("^%s+", ""):gsub("%s+$", ""))
+    return line, (source:sub(start, finish - 1):trimstart():trimend())
 end
 
 -- The shortest chain of modules from `entry` to the first module of

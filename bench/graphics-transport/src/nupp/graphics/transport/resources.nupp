@@ -7,6 +7,9 @@ local json = require("nupp.codec.json.provider")
 
 local E = require("nupp.graphics.transport.wgpuflags")
 
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([[[A-Za-z0-9_]+]])
+
 export type Registry = {
     device: any,
     queue: any,
@@ -29,7 +32,7 @@ export function named(group: string, input: any): integer
     if value(input) == nil then
         return 0
     end
-    local codes: {[string]: integer} = assert((E as any)[group:gsub(" ", "_")], "unknown GPU enum " .. group)
+    local codes: {[string]: integer} = assert((E as any)[group:replace(" ", "_")], "unknown GPU enum " .. group)
     local code = codes[input]
     assert(code ~= nil, "unsupported GPU " .. group .. " " .. tostring(input))
 
@@ -38,7 +41,8 @@ end
 
 local function flags(group: string, bits: string): integer
     local result: integer = 0
-    for name in bits:gmatch("[%w_]+") do
+    for namematch in NAMEPATTERN:each(bits) do
+        local name = namematch.text
         result = (result | named(group, name)) as integer
     end
 

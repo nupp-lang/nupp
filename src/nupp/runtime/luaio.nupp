@@ -21,6 +21,9 @@ const luaargs = require("nupp.runtime.luaargs")
 const streams = require("nupp.runtime.luastreams")
 const luaprocess = require("nupp.runtime.luaprocess")
 
+local regex = require("regex")
+local OPENPATTERN = regex.compile([[^[arw]\+?b*$]])
+
 local stringarg = luaargs.stringarg
 local argerror = luaargs.argerror
 local newhandle = streams.newhandle
@@ -55,7 +58,7 @@ local ACCESS: {
 
 -- Opens `filename` in Lua `mode`: the handle, or Lua's failure results.
 local function openfile(filename: string, mode: string): (any, string?, integer?)
-    local normalized = (string.gsub(mode, "b", ""))
+    local normalized = (mode:replace("b", ""))
     local descriptor, code, checkpointed = streams.openFile(filename, normalized, ACCESS[normalized] as integer)
     if descriptor == nil then
         return failure(assert(code), filename)
@@ -78,7 +81,7 @@ end
 local function open(filename: any, mode: any): (any, string?, integer?)
     local name = stringarg(filename, nil, 1, "io.open", 2)
     local how = stringarg(mode, "r", 2, "io.open", 2)
-    if string.match(how, "^[rwa]%+?b*$") == nil then
+    if not OPENPATTERN:test(how) then
         argerror(2, "io.open", "invalid mode", 2)
     end
 

@@ -6,6 +6,9 @@ local cst = require("nupp.compiler.syntax.cst")
 local T = require("nupp.compiler.types")
 local indexed = require("nupp.compiler.types.indexedviews")
 
+local regex = require("regex")
+local ENCODEPATTERN = regex.compile([=[[\n\r]]=])
+
 local MAX_NODES = 256
 local KINDS = {
     funcbody = true,
@@ -187,7 +190,7 @@ export function infer(body: any): any
         local item = {kind = node.kind}
         nodes[id] = item
         if cst.isToken(node) then
-            if node.text:find("[\r\n]") then
+            if ENCODEPATTERN:test(node.text) then
                 valid = false
             end
             item.isToken, item.text = true, node.text

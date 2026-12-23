@@ -5,7 +5,10 @@ local ffi = require("ffi")
 local util = require("jit.util")
 local vmdef = require("jit.vmdef")
 
-local here = assert(debug.getinfo(1, "S").source:match("^@(.*[/\\])"))
+local regex = require("regex")
+local HEREPATTERN = regex.compile([[(?s)^@(.*[/\\])]])
+
+local here = assert(HEREPATTERN:find(debug.getinfo(1, "S").source)?.:get(1))
 local out = here .. "build/"
 package.path = out .. "runtime/?.lua;" .. out .. "runtime/?/init.lua;" .. package.path
 
@@ -42,7 +45,7 @@ end
 
 local function opcodeName(ot)
     local opcode = bit.rshift(ot, 8)
-    return vmdef.irnames:sub(opcode * 6 + 1, opcode * 6 + 6):match("^%s*(.-)%s*$")
+    return vmdef.irnames:sub(opcode * 6 + 1, opcode * 6 + 6):trim()
 end
 
 local function counts(trace)
@@ -53,7 +56,7 @@ local function counts(trace)
         local name = opcodeName(ot)
         if name == "LT" or name == "LE" or name == "GT" or name == "GE" then
             result.compare = result.compare + 1
-        elseif name:match("^CALL") then
+        elseif name:startswith("CALL") then
             result.call = result.call + 1
         elseif name == "XLOAD" then
             result.xload = result.xload + 1

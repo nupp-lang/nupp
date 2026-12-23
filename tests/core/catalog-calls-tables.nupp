@@ -1,5 +1,8 @@
 module nupp.core.catalogcallstables
 
+local regex = require("regex")
+local CALLCHAINPATTERN = regex.compile([[:[0-9]+: '__call' chain too long$]])
+
 -- Callable tables through every call form: a table with __call is called
 -- through it with the table first, directly, with a spread, under pcall and
 -- under xpcall, and so is a chain of them, up to Lua 5.5's fifteen. What
@@ -88,12 +91,7 @@ local ok9, problem9 = pcall(tooLong)
 local ok9b, problem9b = pcall(function(): integer
     return tooLong() as integer
 end)
-check(
-    not ok9
-    and problem9 == "'__call' chain too long"
-    and not ok9b
-    and string.find(tostring(problem9b), ":%d+: '__call' chain too long$") ~= nil
-)
+check(not ok9 and problem9 == "'__call' chain too long" and not ok9b and CALLCHAINPATTERN:test(tostring(problem9b)))
 
 -- 10, 11: what cannot be called answers false and Lua's message, without a
 -- position, under pcall; xpcall's handler gets that message.

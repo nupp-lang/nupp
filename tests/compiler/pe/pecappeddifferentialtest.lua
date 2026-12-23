@@ -14,6 +14,10 @@
 local test = require("assert")
 local paths = require("helpers.paths")
 local scratchdir = require("helpers.scratchdir")
+
+local regex = require("regex")
+local IDPATTERN = regex.compile([[[^A-Za-z0-9]+]])
+local KINDPATTERN = regex.compile([[^([A-Za-z]+):]])
 local M = {}
 
 local HERE = paths.tests .. "/compiler/pe/"
@@ -63,7 +67,7 @@ local function graphStageCases(out)
         local count = #cases.programsOf(set, listed)
         for p = 1, count do
             out[#out + 1] = {
-                id = ("graphstage:%s:%d"):format(set.label:gsub("[^%w]+", "-"), p),
+                id = ("graphstage:%s:%d"):format(IDPATTERN:replace(set.label, "-"), p),
                 kind = "graphstage",
                 run = function()
                     local s, generated = setup()
@@ -167,13 +171,13 @@ end
 local function fakes(ids)
     local out = {}
     for _, id in ipairs(ids) do
-        local kind = id:match("^(%a+):")
+        local kind = KINDPATTERN:find(id)?.:get(1)
         out[#out + 1] = {
             id = id,
             kind = kind,
             run = function()
                 now = now + 1
-                if id:find("bad", 1, true) then
+                if id:has("bad") then
                     return "differs"
                 end
             end
@@ -226,18 +230,18 @@ function M.aSkipNeedsAReasonAndFailsOnceItsCasePasses()
     test.eq(report.skippedFailing[1], "chunk:bad: differs")
     report = differential.run(all, {skips = {["chunk:good"] = "flaky once"}})
     test.eq(#report.failures, 2, table.concat(report.failures, "\n"))
-    test(table.concat(report.failures, "\n"):find("chunk:good: passes, so its skip has outlived its reason", 1, true))
+    test(table.concat(report.failures, "\n"):has("chunk:good: passes, so its skip has outlived its reason"))
     report = differential.run(all, {skips = {["chunk:bad"] = " ", ["chunk:gone"] = "old"}})
     test.eq(#report.failures, 2, table.concat(report.failures, "\n"))
-    test(table.concat(report.failures, "\n"):find("chunk:bad: a skip needs a written reason", 1, true))
-    test(table.concat(report.failures, "\n"):find("chunk:gone: the skip names no case", 1, true))
+    test(table.concat(report.failures, "\n"):has("chunk:bad: a skip needs a written reason"))
+    test(table.concat(report.failures, "\n"):has("chunk:gone: the skip names no case"))
     -- A skip of a kind this run did not build is left to the run that builds it.
     report = differential.run(all, {skips = {["graphstage:promoted:1"] = "loses a carry"}})
     test.eq(#report.failures, 1, table.concat(report.failures, "\n"))
     test.eq(report.failures[1], "chunk:bad: differs")
     report = differential.run(fakes({"chunk:bad"}), {})
     test.eq(report.failures[1], "chunk:bad: differs")
-    test(differential.render(report, {}):find("### Failures", 1, true))
+    test(differential.render(report, {}):has("### Failures"))
 end
 
 return M

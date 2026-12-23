@@ -20,6 +20,12 @@ local comptime = require(
 ) as {evaluateDeriveProviderDirect: function(any, any, any, any, string?): (any, any)}
 local standardSurface = require("nupp.compiler.standardsurface")
 local state = require("nupp.compiler.check.state")
+
+local regex = require("regex")
+local PARTPATTERN = regex.compile([[[^.]+]])
+local BASEPATTERN = regex.compile([[(?s)^(.*)\.[^.]+$]])
+local FIELDINDEXPATTERN = regex.compile([[^field:([0-9]+)$]])
+local SIMPLEPATTERN = regex.compile([[[^.]+$]])
 local hostOs: any = rawget(_G, "os")
 local getenv = hostOs and hostOs.getenv or function(): nil
     return nil
@@ -177,11 +183,12 @@ function derive.install(c: state.Checker): derive.Ops
     local function resolveProvider(arg)
         local spelling = expressionPath(arg and arg.expr)
         local path = apiidentity.sourceExpression(c, arg and arg.expr) or spelling
-        if not path or not path:find(".", 1, true) then
+        if not path or not path:has(".") then
             return nil
         end
         local parts = {}
-        for part in path:gmatch("[^.]+") do
+        for partmatch in PARTPATTERN:each(path) do
+            local part = partmatch.text
             parts[#parts + 1] = part
         end
         local member = table.remove(parts)
@@ -280,7 +287,7 @@ function derive.install(c: state.Checker): derive.Ops
                     end
                     stat.deriveInterfaceRuntimeNames = stat.deriveInterfaceRuntimeNames or {}
                     if contract then
-                        local base = spelling and spelling:match("^(.*)%.[^.]+$") or nil
+                        local base = spelling and BASEPATTERN:find(spelling)?.:get(1) or nil
                         stat.deriveInterfaceRuntimeNames[contract] = base and (base .. "." .. contract.name)
                             or contract.name
                     end
@@ -767,7 +774,7 @@ function derive.install(c: state.Checker): derive.Ops
             end
             local reference = envelope.payload and envelope.payload.reference
             local at = reference == "owner" and item.stat or nil
-            local fieldIndex = reference and tonumber(reference:match("^field:(%d+)$")) or nil
+            local fieldIndex = reference and tonumber(FIELDINDEXPATTERN:find(reference)?.:get(1)) or nil
             if fieldIndex then
                 at = nodes[(n.fieldOrder or {})[fieldIndex]]
             end
@@ -907,7 +914,7 @@ function derive.install(c: state.Checker): derive.Ops
                         return T.unknown, false
                     end
                     local origin = subject.origin or subject
-                    local simple = (origin.name or ""):match("[^.]+$") or origin.name
+                    local simple = SIMPLEPATTERN:find(origin.name or "")?.text or origin.name
                     local runtimePath
                     if origin.moduleName and origin.moduleName ~= c.result.moduleName then
                         if c.env and c.env.resolveModule then

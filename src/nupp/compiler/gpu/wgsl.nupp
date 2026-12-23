@@ -7,6 +7,9 @@ local limits = require("nupp.gpu.limits")
 local profile = require("nupp.compiler.gpu.profile")
 local storage = require("nupp.runtime.storage")
 
+local regex = require("regex")
+local EMITPATTERN = regex.compile([[^[A-Za-z_][A-Za-z0-9_]*$]])
+
 local TYPES: {
     [string]: string
 } = {
@@ -39,7 +42,7 @@ end
 --- WGSL and the positional view over its explicit bind group.
 export function emit(g: any, entrypoint: string): (string, any)
     assert(g.native and g.native.abi == "gpu", "WGSL emission requires a compute graph")
-    assert(entrypoint:match("^[A-Za-z_][A-Za-z0-9_]*$"), "invalid WGSL entry point")
+    assert(EMITPATTERN:test(entrypoint), "invalid WGSL entry point")
     graph.verify(g)
 
     local source: {string} = {}

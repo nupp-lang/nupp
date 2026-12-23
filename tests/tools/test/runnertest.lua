@@ -2,15 +2,24 @@
 -- test can observe exactly what a person sees, without recursing into this
 -- repository's own suite.
 local test = require("assert")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([[(?s)^@(.+)/tests/]])
+local STAGEDPATTERN = regex.compile([[[^/\\]+$]])
+local FIXTUREKEYPATTERN = regex.compile([[([^/\\]+)$]])
+local BUNDLEDRUNNERCARRIESSTRUCTUREDCASESFIXTURESANDEXACTRERUNSPATTERN = regex.compile([=[^[/\\]]=])
+local BUNDLEDRUNNERCARRIESSTRUCTUREDCASESFIXTURESANDEXACTRERUNSPATTERN2 = regex.compile([=[^[A-Za-z]:[/\\]]=])
+local DIGITSPATTERN = regex.compile([[[0-9]+]])
+local FIXTUREKEYPATTERN2 = regex.compile([=[[^A-Za-z0-9\-._]]=])
 local M = {}
 
-local ROOT = debug.getinfo(1, "S").source:match("^@(.+)/tests/")
+local ROOT = ROOTPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)
 if not ROOT then
     local p = assert(io.popen("pwd"))
     ROOT = p:read("*l")
     p:close()
 end
-ROOT = ROOT:gsub("\\", "/")
+ROOT = ROOT:replace("\\", "/")
 -- Started as processes: the subject is the runner and its workers.
 local NUPP = require("helpers.nuppcommand").unless(os.getenv("NUPP_TEST_BIN"))
 
@@ -43,7 +52,7 @@ local function coreRunner()
     -- directory's group.
     local scratch = os.tmpname()
     os.remove(scratch)
-    local staged = script .. "." .. scratch:match("[^/\\]+$")
+    local staged = script .. "." .. STAGEDPATTERN:find(scratch)?.text
     write(staged, ("#!/bin/sh\nexec %s test --internal-runner \"$@\"\n"):format(NUPP))
     assert(os.execute(("chmod +x %q && mv -f %q %q"):format(staged, staged, script)) == 0, "cannot stage " .. script)
 
@@ -62,8 +71,8 @@ end
 -- base-passes: the shell setup is in tests/run.lua and moves with the test files.
 function M.windowsShellRemainsAvailableWhenASuiteReplacesPopen()
     local source = read(ROOT .. "/tests/run.lua")
-    local first = assert(source:find("-- The suites predate Windows support", 1, true))
-    local last = assert(source:find("local caseDefinitions", first, true))
+    local first = assert(source:index("-- The suites predate Windows support"))
+    local last = assert(source:index("local caseDefinitions", first))
     local setup = assert(
         loadstring(
             "local _G, package, os, io, require = ...\n" .. source:sub(
@@ -132,7 +141,7 @@ function M.windowsShellRemainsAvailableWhenASuiteReplacesPopen()
     test.eq(received[2], "r")
     test.eq(io.open(temporary .. ".sh", "rb"), nil)
     test.eq(execute("printf 'piece report'"), 0)
-    test(executed:find("C:/Program Files/Git/bin/bash.exe", 1, true))
+    test(executed:has("C:/Program Files/Git/bin/bash.exe"))
 end
 
 -- The suite's records as data. Decoded here rather than through the runner's
@@ -159,7 +168,7 @@ local function runRedirected(dir, args, stderr)
     local output = read(outputPath)
     os.remove(outputPath)
 
-    return (output:gsub("\r\n", "\n"))
+    return (output:replace("\r\n", "\n"))
 end
 
 local function run(dir, args)
@@ -328,7 +337,7 @@ function M.bundledRunnerCarriesStructuredCasesFixturesAndExactReruns()
     assert(os.execute("mkdir -p " .. string.format("%q", dir .. "/src")) == 0)
     write(dir .. "/nupp.lua", 'return {include = {"src"}, build = {entries = {"main"}}}\n')
     write(dir .. "/src/main.nupp", "return true\n")
-    local fixtureKey = "runner-" .. (dir:match("([^/\\]+)$") or "fixture"):gsub("[^A-Za-z0-9._-]", "-")
+    local fixtureKey = "runner-" .. FIXTUREKEYPATTERN2:replace(FIXTUREKEYPATTERN:find(dir)?.:get(1) or "fixture", "-")
     write(
         dir .. "/tests/featuretest.lua",
         (
@@ -440,7 +449,9 @@ return {first = consume, second = consume}
     test.eq(reused, 2, "the other fixture consumers reported reuse")
     test.eq(read(dir .. "/fixture-productions"), "made\n", "the fixture was produced once across cases and workers")
     local fixturePath = report.tests[1].fixtures[1].path
-    if not fixturePath:match("^[/\\]") and not fixturePath:match("^%a:[/\\]") then
+    if not BUNDLEDRUNNERCARRIESSTRUCTUREDCASESFIXTURESANDEXACTRERUNSPATTERN:test(fixturePath)
+        and not BUNDLEDRUNNERCARRIESSTRUCTUREDCASESFIXTURESANDEXACTRERUNSPATTERN2:test(fixturePath)
+    then
         fixturePath = dir .. "/" .. fixturePath
     end
     local timingsBefore = decode(read(dir .. "/build/.nupp-test-times.json"))
@@ -745,7 +756,7 @@ function M.fixtureWaitsFollowTheProducerNotTheClock()
 
     -- A process that has exited: its id names nobody by the time a lock does.
     assert(os.execute(("sh -c 'echo $$' > %q"):format(dir .. "/dead.pid")) == 0)
-    local dead = tonumber(read(dir .. "/dead.pid"):match("%d+"))
+    local dead = tonumber(DIGITSPATTERN:find((read(dir .. "/dead.pid")))?.text)
     write(
         dir .. "/tests/holderfixtest.lua",
         (
@@ -787,7 +798,7 @@ return {
             ):format(dir .. "/release", dir .. "/live.pid")
         ) == 0
     )
-    local live = tonumber(read(dir .. "/live.pid"):match("%d+"))
+    local live = tonumber(DIGITSPATTERN:find((read(dir .. "/live.pid")))?.text)
     write(fixtureSlot("live-holder") .. ".lock", ("%d %d\n"):format(os.time() - 16 * 60, live))
 
     local output, invocation = capturedRun(
@@ -1374,7 +1385,7 @@ function M.unknownRunnerOptionIsRejectedBeforeDiscovery()
         output,
         "unknown test option: %-%-exact=simdobligationtest/nativeMatrixEvidenceMigratesIntoCompactObligations"
     )
-    test.eq(output:find("suites across", 1, true), nil, "an unknown option does not start the suite")
+    test.eq(output:index("suites across"), nil, "an unknown option does not start the suite")
 end
 
 -- base-passes: test strength copies the new lane rules in tests/run.lua over the base.
@@ -1389,7 +1400,7 @@ function M.processStateSuitesUseTheFreshProcessLane()
 
     local shell, shellRun = runRepositoryRunner("fixedwidthtest --lane=shell --list-suites")
     test.eq(shellRun.status, 0, "shell lane listing failed" .. evidence(shellRun))
-    test.eq(shell:find("fixedwidthtest", 1, true), nil, "fixed-width runtime checks do not reuse a shell process")
+    test.eq(shell:index("fixedwidthtest"), nil, "fixed-width runtime checks do not reuse a shell process")
 end
 
 function M.caseSlicesDetermineShellWorkerCount()
@@ -1465,10 +1476,10 @@ end
 function M.runnerColorsOnlyWhenAskedDownAPipe()
     local dir = twoSuites()
     local colored = run(dir, "onecasetest --jobs=1 --timings=0 --color=always")
-    test(colored:find("\27[", 1, true), "--color=always paints runner output: " .. colored)
+    test(colored:has("\0027["), "--color=always paints runner output: " .. colored)
 
     local plain = run(dir, "onecasetest --jobs=1 --timings=0 --no-color")
-    test.eq(plain:find("\27[", 1, true), nil, "--no-color keeps redirected runner output plain: " .. plain)
+    test.eq(plain:index("\0027["), nil, "--no-color keeps redirected runner output plain: " .. plain)
     os.execute("rm -rf " .. string.format("%q", dir))
 end
 
@@ -1545,8 +1556,8 @@ return M
     -- Keep its copied runner in one process so the Windows test does not nest a
     -- second MSYS/native subprocess boundary inside the matrix's serial run.
     local plain = run(dir, "--jobs=1")
-    test.eq(plain:find("ordinary output", 1, true), nil, "passing stdout stays hidden")
-    test.eq(plain:find("diagnostic output", 1, true), nil, "passing stderr stays hidden")
+    test.eq(plain:index("ordinary output"), nil, "passing stdout stays hidden")
+    test.eq(plain:index("diagnostic output"), nil, "passing stderr stays hidden")
     test.matches(plain, "Output from failuretest / writesBeforeFailing")
     test.matches(plain, "failing stdout")
     test.matches(plain, "failing stderr")
@@ -1629,13 +1640,13 @@ end}
         test.matches(diagnostics, "aearlytest / fails")
         test.matches(diagnostics, "the intended live failure")
         test.matches(diagnostics, "captured failure output")
-        test.eq(diagnostics:find("the earlier suite's failure stayed hidden", 1, true), nil, diagnostics)
+        test.eq(diagnostics:index("the earlier suite's failure stayed hidden"), nil, diagnostics)
         if selection.json then
             local report = decode(output)
             test.eq(report.total, 2)
             test.eq(report.failed, 1, diagnostics)
             test.eq(report.passed, 1, diagnostics)
-            if selection.args:find("jobs=2", 1, true) then
+            if selection.args:has("jobs=2") then
                 test.eq(#report.shards, 2)
             end
         else
@@ -1712,8 +1723,8 @@ return M
     )
 
     local output = run(dir, "--jobs=1")
-    test.eq(output:find("passing captured stdout", 1, true), nil, "repeated passing stdout stays captured")
-    test.eq(output:find("passing captured stderr", 1, true), nil, "repeated passing stderr stays captured")
+    test.eq(output:index("passing captured stdout"), nil, "repeated passing stdout stays captured")
+    test.eq(output:index("passing captured stderr"), nil, "repeated passing stderr stays captured")
     test.matches(output, "slowest suites")
     test.matches(output, "slowest tests")
     test.matches(output, "slowtest%s+%d+%.?%d*m?s")
@@ -1753,7 +1764,7 @@ return M
 
     -- Asked for none, and the report is gone; the run still measured it.
     local quiet = run(dir, "--jobs=1 --timings=0")
-    test.eq(quiet:find("slowest suites", 1, true), nil, "--timings=0 asks for no report")
+    test.eq(quiet:index("slowest suites"), nil, "--timings=0 asks for no report")
     os.execute("rm -rf " .. string.format("%q", dir))
 end
 
@@ -1989,7 +2000,7 @@ end
 
 -- One word to the shell, whatever it holds: nothing in it is expanded.
 local function shellWord(text)
-    return "'" .. text:gsub("'", "'\\''") .. "'"
+    return "'" .. text:replace("'", "'\\''") .. "'"
 end
 
 -- A copied runner in a temporary directory, with one suite in it and a second
@@ -2035,7 +2046,7 @@ local function lingeringPid(dir)
     if not file then
         return nil
     end
-    local pid = tonumber(file:read("*a"):match("%d+"))
+    local pid = tonumber(DIGITSPATTERN:find((file:read("*a")))?.text)
     file:close()
 
     return pid
@@ -2126,7 +2137,7 @@ end}
         end
         os.execute("sleep 0.1")
     end
-    local runner = tonumber(read(dir .. "/runner.pid"):match("%d+"))
+    local runner = tonumber(DIGITSPATTERN:find((read(dir .. "/runner.pid")))?.text)
     local pid
     for _ = 1, 1200 do
         pid = lingeringPid(dir)
@@ -2177,7 +2188,7 @@ end}
                 ):format(dir, shellWord(command))
             ) == 0
         )
-        local started = tonumber(read(dir .. "/command.pid"):match("%d+"))
+        local started = tonumber(DIGITSPATTERN:find((read(dir .. "/command.pid")))?.text)
         local pid
         for _ = 1, 1200 do
             pid = lingeringPid(dir)
@@ -2248,7 +2259,7 @@ end
     end
 
     local output = run(dir, "--jobs=1 --timings=0")
-    test.eq(output:find("lifecycletest /", 1, true), nil, "the suite whose hooks pass has no failure: " .. output)
+    test.eq(output:index("lifecycletest /"), nil, "the suite whose hooks pass has no failure: " .. output)
 
     local function trace(name)
         return read(dir .. "/" .. name .. ".trace")
@@ -2328,7 +2339,7 @@ function M.scopeGlobsAndGroupExclusionsHoldTheirMembers()
         'return {pe = {"pe*test", "!petwotest"}, stray = {"pe*test", "!unittest"}}, '
         .. '{scopes = {unittest = "unit", peonetest = "unit", petwotest = "unit"}}\n'
     )
-    test.eq(run(dir, "--scope=all --group=pe --list-suites"):match("^%s*(.-)%s*$"), "peonetest")
+    test.eq(run(dir, "--scope=all --group=pe --list-suites"):trim(), "peonetest")
     test.matches(run(dir, "--group=stray --list-suites"), "excludes unittest, which it does not hold")
     os.execute(("rm -rf %q"):format(dir))
 end

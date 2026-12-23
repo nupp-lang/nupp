@@ -9,6 +9,9 @@ local selector = require("nupp.compiler.s0.select")
 local arm = require("nupp.compiler.s0.arm64")
 local link = require("nupp.compiler.s0.link")
 
+local regex = require("regex")
+local VSPLATPATTERN = regex.compile([[(?s)vsplat.i64x2 0]])
+
 local function compile(text: string, spill: boolean): selector.Code
     local f = reader.read(text)[1]
     local target = selector.target()
@@ -352,7 +355,7 @@ block2(v9: v128):
     -- No register for a vector, a vector no vector operation made, and a
     -- splat with no form are refused.
     assert(not pcall(compile, vectors, true))
-    assert(not pcall(compile, (vectors:gsub("vsplat.i64x2 0", "vsplat.i64x2 1")), false))
+    assert(not pcall(compile, (VSPLATPATTERN:replace(vectors, "vsplat.i64x2 1")), false))
     local smuggled = reader.read(vectors)[1]
     local target = selector.target()
     local allocation = allocate.run(smuggled, target)

@@ -179,9 +179,7 @@ end
         .. "true\ttrue\tfalse\ttrue\nfalse\ttrue\ttrue\t"
     local tail = "\ntrue\ttrue\n"
     assert(
-        output:sub(1, #head) == head
-        and output:sub(-#tail) == tail
-        and output:find("cancelled: its deadline passed", 1, true) ~= nil,
+        output:sub(1, #head) == head and output:sub(-#tail) == tail and output:has("cancelled: its deadline passed"),
         "running, queued, and deadline cancellation share one task identity: " .. output
     )
     os.execute("rm -rf '" .. dir .. "'")

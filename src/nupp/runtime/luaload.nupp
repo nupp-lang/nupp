@@ -21,6 +21,14 @@ const files = require("nupp.runtime.files")
 const corecallvalues = require("nupp.runtime.corecallvalues")
 const scalarSimd = require("nupp.runtime.provider.coresimd")
 
+local regex = require("regex")
+local DIGITPATTERN = regex.compile([[^[0-9]$]])
+local LEVELPATTERN = regex.compile([[^\[(=*)\[]])
+local BODYPATTERN = regex.compile([=[(?s)^[[:space:]]*return[[:space:]]+(.*?)[[:space:]]*;?[[:space:]]*$]=])
+local LITERALPATTERN = regex.compile([=[^-?\.?[0-9]]=])
+local LINEPATTERN = regex.compile([[^[^\n]*]])
+local TEMPLATEPATTERN = regex.compile([[[^;]+]])
+
 -- The environment (Lua's _ENV) `load` was given for the chunk now starting.
 local pending: table? = nil
 
@@ -135,7 +143,7 @@ local function shortstring(body: string): string?
                 end
                 out[#out + 1] = utf8bytes(code)
                 at = at + 4 + #hex
-            elseif e:match("^%d$") then
+            elseif DIGITPATTERN:test(e) then
                 local digits = body:match("^%d%d?%d?", at + 1) as string
                 local code = tonumber(digits) as integer
                 if code > BYTE_LIMIT then
@@ -157,7 +165,7 @@ end
 
 -- The value of long string literal `body`, brackets included, or nil.
 local function longstring(body: string): string?
-    local level = body:match("^%[(=*)%[")
+    local level = LEVELPATTERN:find(body)?.:get(1)
     if level == nil then
         return nil
     end
@@ -167,7 +175,7 @@ local function longstring(body: string): string?
         return nil
     end
     local text = body:sub(open + 1, #body - #close)
-    if text:find(close, 1, true) ~= nil then
+    if text:has(close) then
         return nil
     end
     -- A newline straight after the opening bracket is not part of it.
@@ -182,7 +190,7 @@ end
 -- string, true, false or nil): what Lua's loaders answer for one without
 -- the compiler. Answers whether it is one, and the value.
 local function literal(text: string): (boolean, any)
-    local body = text:match("^%s*return%s+(.-)%s*;?%s*$")
+    local body = BODYPATTERN:find(text)?.:get(1)
     if body == nil then
         return false, nil
     elseif body == "true" then
@@ -199,7 +207,7 @@ local function literal(text: string): (boolean, any)
     elseif first == "[" then
         local value = longstring(body)
         return value ~= nil, value
-    elseif body:match("^%-?%.?%d") then
+    elseif LITERALPATTERN:test(body) then
         local value = tonumber(body)
         return value ~= nil, value
     end
@@ -213,7 +221,7 @@ local function chunkid(name: string): string
     if first == "=" or first == "@" then
         return name:sub(2)
     end
-    local line = name:match("^[^\n]*") as string
+    local line = LINEPATTERN:find(name)?.text as string
     if #line < #name or #line > SHOWN then
         return "[string \"" .. line:sub(1, SHOWN) .. "...\"]"
     end
@@ -489,9 +497,9 @@ local function loaded(chunk: any, name: string?, mode: string?, env: table?, pat
     local chunkname = name or (type(chunk) == "string" and text or READER_NAME)
     local allowed = mode or DEFAULT_MODE
     local binary = text:byte(1) == BINARY
-    if binary and not allowed:find("b", 1, true) then
+    if binary and not allowed:has("b") then
         return nil, "attempt to load a binary chunk (mode is '" .. allowed .. "')"
-    elseif not binary and not allowed:find("t", 1, true) then
+    elseif not binary and not allowed:has("t") then
         return nil, "attempt to load a text chunk (mode is '" .. allowed .. "')"
     end
     if not binary then
@@ -614,8 +622,9 @@ const SIMD = "simd"
 -- The first file `package.path`'s templates name for module `name` that
 -- opens, as Lua's package.searchpath finds it, or nil.
 local function searchpath(name: string, templates: string): string?
-    local file = name:gsub("%.", "/")
-    for template in templates:gmatch("[^;]+") do
+    local file = name:replace(".", "/")
+    for templatematch in TEMPLATEPATTERN:each(templates) do
+        local template = templatematch.text
         local candidate = template:gsub("%?", file)
         local handle = io.open(candidate, "rb")
         if handle ~= nil then
@@ -638,7 +647,7 @@ const NUPP_SUFFIX = ".nupp"
 -- VM's loader looks; nil where neither holds it. The third result marks
 -- a candidate for the current project, separate from the compiler's checkout.
 local function sourcefile(name: string): (string?, string?, boolean)
-    local file = name:gsub("%.", "/")
+    local file = name:replace(".", "/")
     local root = checkout()
     for _, template in ipairs(SOURCE_TEMPLATES) do
         local relative = template:gsub("%?", file)
@@ -746,8 +755,8 @@ local function requirevalue(name: string): (any, any)
     end
     if name == SIMD
         and type(value) == "string"
-        and (value as string):find("module '" .. SIMD .. "' not found", 1, true) ~= nil
-        and (value as string):find(NOT_IN_IMAGE, 1, true) ~= nil
+        and (value as string):has("module '" .. SIMD .. "' not found")
+        and (value as string):has(NOT_IN_IMAGE)
     then
         -- A program whose image does not carry the SIMD library still
         -- answers its scalar capability guard: there are no vectors here.
@@ -756,7 +765,7 @@ local function requirevalue(name: string): (any, any)
     end
     local ambient: any = libraryvalues.functions.package
     local filename = type(value) == "string"
-        and (value as string):find(NOT_IN_IMAGE, 1, true) ~= nil
+        and (value as string):has(NOT_IN_IMAGE)
         and searchpath(name, tostring(ambient.path))
         or nil
     if filename ~= nil then
@@ -766,7 +775,7 @@ local function requirevalue(name: string): (any, any)
         end
         error("error loading module '" .. name .. "' from file '" .. filename .. "':\n\t" .. tostring(problem), 2)
     end
-    if type(value) == "string" and (value as string):find(NOT_IN_IMAGE, 1, true) ~= nil then
+    if type(value) == "string" and (value as string):has(NOT_IN_IMAGE) then
         local found, source = sourcemodule(name)
         if source ~= nil then
             return found, source

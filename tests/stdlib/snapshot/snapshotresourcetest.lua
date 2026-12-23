@@ -59,7 +59,7 @@ function M.restoreFailureDiscardsStagedResourcesInReverse()
     snapshot.track(second, "game.counter")
     local encoded = snapshot.save({first, second}, options)
     local success, problem = pcall(snapshot.load, encoded, options)
-    assert(not success and tostring(problem):find("restore failed", 1, true))
+    assert(not success and tostring(problem):has("restore failed"))
     assert(table.concat(discarded, ",") == "second,first")
 end
 
@@ -89,7 +89,7 @@ function M.rejectedCandidateDiscardsItsResource()
         error("candidate rejected")
     end
     local success, problem = pcall(snapshot.load, bytes, options)
-    assert(not success and tostring(problem):find("candidate rejected", 1, true))
+    assert(not success and tostring(problem):has("candidate rejected"))
     assert(released)
 end
 

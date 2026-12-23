@@ -2,6 +2,9 @@ local parser = require("nupp.compiler.syntax.parser")
 local check = require("helpers.fragment")
 local envMod = require("nupp.compiler.project.env")
 local HERE = require("helpers.paths").tests
+
+local regex = require("regex")
+local CONSTTOKENPATTERN = regex.compile([[(?s)const token: contract.Token]])
 local environment = envMod.new(HERE .. "/..")
 local M = {}
 
@@ -42,7 +45,7 @@ const implementation: Expected = value
 return implementation
 ]]
     )
-    assert(rejected:find("NUPP2001", 1, true), rejected)
+    assert(rejected:has("NUPP2001"), rejected)
 end
 
 function M.genericProviderCtypesRetainTheirBinderIdentity()
@@ -63,7 +66,7 @@ const implementation: Expected = cast
 return implementation
 ]]
     )
-    assert(rejected:find("NUPP2001", 1, true), rejected)
+    assert(rejected:has("NUPP2001"), rejected)
 end
 
 function M.httpResponseBodiesRetainOwnedIoSignatures()
@@ -286,7 +289,7 @@ return marked.text
         assert(restored.headerStore.stats.hits >= 2, "serialized module interfaces were read")
         restored.changeDocument(
             fs.join(dir, "main.nupp"),
-            files["main.nupp"]:gsub("const token: contract.Token", "const token: string")
+            CONSTTOKENPATTERN:replace(files["main.nupp"], "const token: string")
         )
         local rejected = restored.checkFile(fs.join(dir, "main.nupp"))
         local found = false
@@ -343,7 +346,7 @@ return m
 ]]
             ):format(signature)
         )
-        assert(rejected:find("NUPP2118", 1, true), rejected)
+        assert(rejected:has("NUPP2118"), rejected)
     end
     local rejected = errors(
         [[
@@ -361,7 +364,7 @@ end
 return m
 ]]
     )
-    assert(rejected:find("NUPP2118", 1, true), rejected)
+    assert(rejected:has("NUPP2118"), rejected)
 end
 
 function M.applicationImportsCannotReachBuiltinImplementationContracts()
@@ -383,7 +386,7 @@ function M.applicationImportsCannotReachBuiltinImplementationContracts()
         "io.internal.process.contracts",
     }) do
         local found = errors(("module application\nlocal contract = require(%q)\nreturn contract"):format(name))
-        assert(found:find("NUPP2144", 1, true), name .. ": " .. found)
+        assert(found:has("NUPP2144"), name .. ": " .. found)
     end
 end
 

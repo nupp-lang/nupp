@@ -17,6 +17,13 @@ local json = require("serde.json")
 local fs = require("nupp.compiler.fs")
 local cliModule = require("io.cli")
 
+local regex = require("regex")
+local ABSOLUTEPATHPATTERN = regex.compile([[^/]])
+local ABSOLUTEPATHPATTERN2 = regex.compile([=[^[A-Za-z]:[/\\]]=])
+local SHAREPATTERN = regex.compile([=[^//[^/]]=])
+local IDENTIFIERATPATTERN = regex.compile([=[[A-Za-z0-9_]]=])
+local RUNRENAMEPATTERN = regex.compile([[^[A-Za-z_][A-Za-z0-9_]*$]])
+
 local type CodeActionContext = {
     diagnostics: {any},
     only: {string}?
@@ -69,7 +76,7 @@ end
 local normalizePath = fs.normalize
 
 local function absolutePath(path)
-    return path:match("^/") or path:match("^[A-Za-z]:[/\\]")
+    return ABSOLUTEPATHPATTERN:find(path)?.text or ABSOLUTEPATHPATTERN2:find(path)?.text
 end
 
 local function resolvePath(root, path)
@@ -96,7 +103,7 @@ local pathToUri, utf8Char = text.pathToUri, text.utf8Char
 local function uriToPath(uri)
     local path = text.uriToPath(uri)
     -- A UNC share keeps the double slash normalizing would fold into one.
-    local share = path:match("^//[^/]") and "/" or ""
+    local share = SHAREPATTERN:test(path) and "/" or ""
 
     return share .. normalizePath(path)
 end
@@ -104,7 +111,7 @@ end
 local function lineStart(source, wanted)
     local line, offset = 1, 1
     while line < wanted do
-        local newline = source:find("\n", offset, true)
+        local newline = source:index("\n", offset)
         if not newline then
             return nil
         end
@@ -120,7 +127,7 @@ local function toLspPosition(source, line, column)
     if not start then
         return nil, "line is past the end of the file"
     end
-    local finish = source:find("\n", start, true) or (#source + 1)
+    local finish = source:index("\n", start) or (#source + 1)
     local target = start + column - 1
     if target < start or target > finish then
         return nil, "column is past the end of the line"
@@ -762,7 +769,7 @@ local function runSymbols(client, opts)
             result = {}
         end
         for _, symbol in ipairs(result) do
-            if not pattern or symbol.name:lower():find(pattern, 1, true) then
+            if not pattern or symbol.name:lower():has(pattern) then
                 local value = documentSymbolValue(client, path, symbol)
                 local key = value.name .. ":" .. value.location.range.start.offset
                 if not seen[key] then
@@ -878,10 +885,10 @@ local function identifierAt(source, line, column)
         return nil
     end
     local left, right = offset, offset
-    while left > 1 and source:sub(left - 1, left - 1):match("[A-Za-z0-9_]") do
+    while left > 1 and IDENTIFIERATPATTERN:test(source:sub(left - 1, left - 1)) do
         left = left - 1
     end
-    while right <= #source and source:sub(right, right):match("[A-Za-z0-9_]") do
+    while right <= #source and IDENTIFIERATPATTERN:test(source:sub(right, right)) do
         right = right + 1
     end
     local name = source:sub(left, right - 1)
@@ -897,7 +904,7 @@ local function runRename(client, opts)
     -- Decidable from the argument alone, so a usage error rather than a refusal from
     -- the server.
     local keywords = require("nupp.compiler.syntax.lexer").KEYWORDS
-    if not newName:match("^[A-Za-z_][A-Za-z0-9_]*$") or keywords[newName] then
+    if not RUNRENAMEPATTERN:test(newName) or keywords[newName] then
         return nil, usage(("NEW_NAME must be an identifier that is not a keyword, not %q"):format(newName))
     end
     local targetOpts = {positional = {opts.positional[1], opts.positional[2], opts.positional[3]}, root = opts.root}

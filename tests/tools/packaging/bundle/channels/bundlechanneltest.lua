@@ -7,6 +7,11 @@ local test = require("helpers.bundlefixture").test
 local EXECUTABLE = require("helpers.bundlefixture").EXECUTABLE
 local BUILT = require("helpers.bundlefixture").BUILT
 
+local regex = require("regex")
+local GENERATIONPATTERN = regex.compile([[app\.core/([A-Fa-f0-9]+)]])
+local SEENPATTERN = regex.compile([[^channels-ok\nchannel-stress-ok\t([0-9]+)\t([A-Za-z]+)\t([A-Za-z]+)\n$]])
+local CHANNELSCHANNELPATTERN = regex.compile([[^channels-ok\nchannel-stress-ok\t4\t[A-Za-z]+\t[A-Za-z]+\n$]])
+
 local M = {}
 
 -- The worker channel contract under collection at every allocation and
@@ -380,7 +385,7 @@ local function stressRuns(dir)
     -- words that ask for a collection mode, as tests/core/guests/run.lua
     -- writes them, and its workers inherit them (native/corebridge/main.c).
     local launcher = assert(io.open(dir .. "/build/app", "rb"))
-    local generation = assert(launcher:read("*a"):match("app%.core/(%x+)"))
+    local generation = assert(GENERATIONPATTERN:find((launcher:read("*a")))?.:get(1))
     launcher:close()
     local bundle = "build/app.core/" .. generation
     for _, stress in ipairs(STRESS_RUNS) do
@@ -399,8 +404,8 @@ local function stressRuns(dir)
         -- Collection at every allocation takes a table nothing holds at
         -- once, in the workers as here. Interleaved collection may or may
         -- not reach it, by thread timing, so mode 2 checks only the count.
-        local seen, mainCollects, workerCollects =
-            printed:match("^channels%-ok\nchannel%-stress%-ok\t(%d+)\t(%a+)\t(%a+)\n$")
+        local seenmatch = SEENPATTERN:find(printed)
+        local seen, mainCollects, workerCollects = seenmatch?.:get(1), seenmatch?.:get(2), seenmatch?.:get(3)
         local collectsOk = stress.mode ~= 1 or (mainCollects == "true" and workerCollects == "true")
         assert(
             stressedOk and seen == tostring(stress.seeds) and collectsOk,
@@ -629,10 +634,7 @@ end
     assert(ranOk and output == "channels-ok\n", "channel waits cooperate and cancel: " .. output)
     output, ranOk = run(dir, EXECUTABLE .. " 1 4")
     -- A minor collection may land inside collects(), so its values are free.
-    assert(
-        ranOk and output:match("^channels%-ok\nchannel%-stress%-ok\t4\t%a+\t%a+\n$"),
-        "the stress cases hold unstressed: " .. output
-    )
+    assert(ranOk and CHANNELSCHANNELPATTERN:test(output), "the stress cases hold unstressed: " .. output)
     stressRuns(dir)
     os.execute("rm -rf '" .. dir .. "'")
 end

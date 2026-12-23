@@ -5,6 +5,9 @@ local program = require("program")
 local envMod = require("nupp.compiler.project.env")
 
 local HERE = require("helpers.paths").tests
+
+local regex = require("regex")
+local NUPPPATTERN = regex.compile([[^NUPP2004[NPU024 ]*$]])
 local env = envMod.new(HERE .. "/..")
 
 local function checked(source)
@@ -149,7 +152,7 @@ function M.aDiscriminantCaseNarrowsTheValueItBelongsTo()
             "\n"
         )
     )
-    assert(codes:match("^NUPP2004[ NUPP2004]*$"), "only missing fields: " .. codes)
+    assert(NUPPPATTERN:test(codes), "only missing fields: " .. codes)
 end
 
 function M.typeBindingsAndDestructuringRun()
@@ -537,7 +540,7 @@ function M.anOpenUnionKeepsAskingForItsElseArm()
     )
     local codes, diagnostics = diagnosticCodes(source)
     testAssert.eq(codes, "NUPP2140", "covering every written member is not exhaustive")
-    assert(diagnostics[1].msg:find("open", 1, true), diagnostics[1].msg)
+    assert(diagnostics[1].msg:has("open"), diagnostics[1].msg)
 
     -- and the `else` that answers it is never the unnecessary one
     local covered = diagnosticCodes(

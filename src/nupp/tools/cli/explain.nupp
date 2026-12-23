@@ -15,6 +15,9 @@ local cliModule = require("io.cli")
 
 local report = require("nupp.tools.cli.report")
 
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[([^\n]*)\n]])
+
 local REPORT_SCHEMA = {
     description = "One code's explanation, or with --list every code that has one.",
     oneOf = {
@@ -118,7 +121,8 @@ local function run(options: any): integer
         out[#out + 1] = ""
         out[#out + 1] = heading
         out[#out + 1] = ""
-        for line in (source:gsub("\n$", "") .. "\n"):gmatch("([^\n]*)\n") do
+        for linematch in LINEPATTERN:each(source:cutsuffix("\n") .. "\n") do
+            local line = linematch:get(1) as string
             out[#out + 1] = line == "" and "" or ("    " .. line)
         end
     end

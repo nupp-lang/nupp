@@ -113,7 +113,7 @@ function M.refusesWhatItCannotHonor(): nil
     local unsupported = raised(function(): any
         return texts("<?xml version='1.0' encoding='Shift_JIS'?><d/>")
     end)
-    test(unsupported.rule == "unsupported-encoding" and unsupported.message:find("Shift_JIS", 1, true))
+    test(unsupported.rule == "unsupported-encoding" and unsupported.message:has("Shift_JIS"))
     local contradicted = raised(function(): any
         return texts("\xff\xfe" .. utf16("<?xml version='1.0' encoding='ISO-8859-1'?><d/>", false))
     end)
@@ -141,7 +141,7 @@ function M.withoutTheOptionOtherEncodingsAreRefused(): nil
         local r = xml.reader("\xff\xfe" .. utf16("<d/>", false))
         return r:next()
     end)
-    test(err.rule == "undeclared-encoding" and err.message:find("encoding = true", 1, true))
+    test(err.rule == "undeclared-encoding" and err.message:has("encoding = true"))
 end
 
 function M.theTypedCodecTranscodes(): nil

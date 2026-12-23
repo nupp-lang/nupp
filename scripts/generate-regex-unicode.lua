@@ -36,7 +36,7 @@ end
 -- The fields of a data line with its comment removed, or nil for a line that
 -- holds none.
 local function fields(line)
-    local hash = line:find("#", 1, true)
+    local hash = line:index("#")
     if hash then
         line = line:sub(1, hash - 1)
     end
@@ -46,7 +46,7 @@ local function fields(line)
     local out = {}
     local at = 1
     while true do
-        local semicolon = line:find(";", at, true)
+        local semicolon = line:index(";", at)
         if not semicolon then
             out[#out + 1] = trim(line:sub(at))
             break
@@ -59,7 +59,7 @@ local function fields(line)
 end
 
 local function bounds(field)
-    local dots = field:find("..", 1, true)
+    local dots = field:index("..")
     local first, last
     if dots then
         first = tonumber(field:sub(1, dots - 1), 16)
@@ -79,19 +79,19 @@ local function each(path, visit)
     local base = path
     local slash = 0
     while true do
-        local found = base:find("/", slash + 1, true)
+        local found = base:index("/", slash + 1)
         if not found then
             break
         end
         slash = found
     end
     base = base:sub(slash + 1, #base - 4)
-    local versioned = header:find(base .. "-" .. VERSION .. ".txt", 1, true)
+    local versioned = header:index(base .. "-" .. VERSION .. ".txt")
     -- The emoji data names its version on a later line instead.
-    if not versioned and header:find(base .. ".txt", 1, true) then
+    if not versioned and header:has(base .. ".txt") then
         for _ = 1, 8 do
             local line = file:read("l") or ""
-            versioned = versioned or line:find("Version: " .. VERSION, 1, true)
+            versioned = versioned or line:index("Version: " .. VERSION)
         end
     end
     assert(versioned, "wrong Unicode version in " .. path)
@@ -257,7 +257,7 @@ each("ScriptExtensions.txt", function(parts)
     local list = parts[2]
     local at = 1
     while at <= #list do
-        local space = list:find(" ", at, true) or (#list + 1)
+        local space = list:index(" ", at) or (#list + 1)
         local short = list:sub(at, space - 1)
         if short ~= "" then
             local long = assert(longScript[short], short)

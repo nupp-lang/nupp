@@ -19,6 +19,9 @@ local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
 
+local regex = require("regex")
+local LITERALVALUEPATTERN = regex.compile([[[LUlu]+$]])
+
 local isA = relations.isA
 local packIsA = relations.packIsA
 local rawType = T.unwrapOwnership
@@ -1797,7 +1800,7 @@ export function install(c: state.Checker): state.StatHandlers
                 local inner = literalValue(node.operand)
                 return inner and -inner or nil
             elseif node.kind == "number" and node.token then
-                return tonumber((node.token.text:gsub("[uUlL]+$", "")))
+                return tonumber((LITERALVALUEPATTERN:replace(node.token.text, "")))
             end
 
             return nil

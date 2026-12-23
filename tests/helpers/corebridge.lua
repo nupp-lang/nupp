@@ -2,6 +2,9 @@
 local paths = require("helpers.paths")
 local process = require("nupp.compiler.process")
 local targetlayout = require("nupp.compiler.targetlayout")
+
+local regex = require("regex")
+local PATHPATTERN = regex.compile([[([^\n\r]+)\r?\n?$]])
 local windows = package.config:sub(1, 1) == "\\"
 local built
 
@@ -29,7 +32,7 @@ return function()
     end
     local status, output = process.captureIsolated(command, {cwd = paths.root, env = environment})
     assert(status == 0, "bridge build failed: " .. output)
-    local path = assert(output:match("([^\r\n]+)\r?\n?$"), "bridge build returned no path")
+    local path = assert(PATHPATTERN:find(output)?.:get(1), "bridge build returned no path")
     built = windows and path or path .. "/nupp-core"
 
     return built

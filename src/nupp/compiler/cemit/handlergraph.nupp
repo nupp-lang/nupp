@@ -12,6 +12,9 @@ on any other, rather than emitting something it cannot vouch for.
 ]]
 module nupp.compiler.cemit.handlergraph
 
+local regex = require("regex")
+local CALLEENAMEPATTERN = regex.compile([[([A-Za-z0-9_]+)$]])
+
 local CTYPE: {
     [string]: string
 } = {
@@ -108,7 +111,9 @@ local function calleeName(names: any, declaration: any): string
         return named
     end
 
-    return (declaration.moduleName:match("([%w_]+)$") or declaration.moduleName) .. "_" .. declaration.name
+    return (
+        CALLEENAMEPATTERN:find(declaration.moduleName)?.:get(1) or declaration.moduleName
+    ) .. "_" .. declaration.name
 end
 
 local function operation(g: any, block: any, at: integer, names: any): string

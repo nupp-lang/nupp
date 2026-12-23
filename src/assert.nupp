@@ -12,6 +12,10 @@ assert(value == "ready" and gap == nil and count == 2)
 ]]
 module assert
 
+local regex = require("regex")
+local CHILDPATHPATTERN = regex.compile([[^[A-Za-z_][A-Za-z0-9_]*$]])
+local CASESPATTERN = regex.compile([=[[[:cntrl:]]]=])
+
 --- Callable assertions and test-suite operations.
 --- @internal
 export type Assertion = assert.Assertion
@@ -104,7 +108,7 @@ end
 local function difference(expected: any, actual: any, message: string?, where: string?): string
     local wanted, got = show(expected), show(actual)
     local location = where and ("at " .. where .. ": ") or ""
-    if not wanted:find("\n", 1, true) and not got:find("\n", 1, true) and #location + #wanted + #got <= 80 then
+    if not wanted:has("\n") and not got:has("\n") and #location + #wanted + #got <= 80 then
         local detail = location .. "want " .. wanted .. ", got " .. got
         if where == nil then
             detail = "expected " .. wanted .. ", got " .. got
@@ -336,7 +340,7 @@ local function structuralKeys(value: {[any]: any}): ({any}?, string?)
 end
 
 local function childPath(path: string, key: any): string
-    if type(key) == "string" and key:find("^[%a_][%w_]*$") then
+    if type(key) == "string" and CHILDPATHPATTERN:test(key) then
         return path .. "." .. key
     end
 
@@ -454,7 +458,7 @@ end
 --- @raises string when value is not a string or does not contain substring
 --- @export
 local function contains(value: any, substring: string, message: string?): string
-    if type(value) == "string" and value:find(substring, 1, true) then
+    if type(value) == "string" and value:has(substring) then
         return value
     end
     fail("expected " .. show(value) .. " to contain " .. show(substring) .. (message and (": " .. message) or ""), 2)
@@ -464,7 +468,7 @@ end
 --- @raises string when value is not a string or contains substring
 --- @export
 local function notContains(value: any, substring: string, message: string?): string
-    if type(value) == "string" and not value:find(substring, 1, true) then
+    if type(value) == "string" and not value:has(substring) then
         return value
     end
     fail(
@@ -561,7 +565,7 @@ function suite.cases(rows: {any}, name: function(any, integer): string, run: fun
         local caseName = name(item, index)
         if type(caseName) ~= "string" or caseName == "" then
             fail("parameterized case names must be non-empty strings", 2)
-        elseif caseName:find("[%c]") then
+        elseif CASESPATTERN:test(caseName) then
             fail("parameterized case names must not contain control characters", 2)
         elseif lifecycleNames[caseName] then
             fail("parameterized case name " .. show(caseName) .. " is reserved for a lifecycle hook", 2)
@@ -583,7 +587,7 @@ function suite.cases(rows: {any}, name: function(any, integer): string, run: fun
             if definition ~= nil then
                 definitions[
                     expandedCase
-                ] = {file = (definition.source or ""):gsub("^@", ""), line = definition.linedefined,}
+                ] = {file = (definition.source or ""):cutprefix("@"), line = definition.linedefined,}
             end
         end
     end

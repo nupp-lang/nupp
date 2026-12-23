@@ -24,10 +24,16 @@ local handlers = require("nupp.compiler.pe.handlers")
 local graphstage = require("nupp.compiler.pe.graphstage")
 local background = require("nupp.compiler.pe.background")
 
+local regex = require("regex")
+local STATUSPATTERN = regex.compile([=[status=([0-9]+)[[:space:]]*$]=])
+local STATUSPATTERN2 = regex.compile([=[status=[0-9]+[[:space:]]*$]=])
+local BRIDGEPATTERN = regex.compile([[([^\n\r]+)\r?\n?$]])
+local PUNCTPATTERN = regex.compile([=[[[:punct:]]]=])
+
 local paths = {root = assert(os.getenv("PWD"), "run from the repository root")}
 
 local function quote(value)
-    return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+    return "'" .. tostring(value):replace("'", "'\\''") .. "'"
 end
 
 local function write(path, bytes)
@@ -51,9 +57,9 @@ local function shellRun(command)
     local pipe = assert(io.popen(command .. " 2>&1; echo status=$?"))
     local text = pipe:read("a")
     pipe:close()
-    local status = tonumber(text:match("status=(%d+)%s*$"))
+    local status = tonumber(STATUSPATTERN:find(text)?.:get(1))
 
-    return status, (text:gsub("status=%d+%s*$", ""))
+    return status, (STATUSPATTERN2:replace(text, ""))
 end
 
 local function bridge()
@@ -64,7 +70,7 @@ local function bridge()
     local status, output = shellRun("sh " .. quote(paths.root .. "/scripts/core-bridge"))
     assert(status == 0, "bridge build failed: " .. output)
 
-    return assert(output:match("([^\r\n]+)\r?\n?$")) .. "/nupp-core"
+    return assert(BRIDGEPATTERN:find(output)?.:get(1)) .. "/nupp-core"
 end
 
 local SCRATCH = 1048576
@@ -127,7 +133,7 @@ local function derived()
     end
     local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
     local build = service.buildUnits(fixtures, roots, handlerRoots)
-    local path = paths.root .. "/src/" .. handlers.STEP_MODULE:gsub("%.", "/") .. ".nupp"
+    local path = paths.root .. "/src/" .. handlers.STEP_MODULE:replace(".", "/") .. ".nupp"
     local step = coreform.desugar(build.session.tree(handlers.STEP_MODULE).root, path)
     local made = {}
 
@@ -139,7 +145,7 @@ local function derived()
             local module = build.session.module(declaration.moduleName)
             local owner = module.exports[declaration.name] or module.functions[declaration.name]
             local ok, g = pcall(units.graph, owner, service.options(build.catalog, owner), nativegraph)
-            if not ok and not tostring(g):find("^unit " .. key:gsub("%p", "%%%0") .. " is not built: ") then
+            if not ok and not tostring(g):find("^unit " .. PUNCTPATTERN:replace(key, "%${0}") .. " is not built: ") then
                 error(g, 0)
             end
             made[key] = ok and g or false
@@ -285,7 +291,7 @@ write(stageDir .. "/program.bundle", bundle)
 write(stageDir .. "/kit.bin", background.encode(kit))
 local status, output = shellRun("sh " .. quote(paths.root .. "/scripts/native-libraries") .. " libffi")
 assert(status == 0, "libffi did not build: " .. output)
-local prefix = assert(output:match("([^\r\n]+)\r?\n?$"))
+local prefix = assert(BRIDGEPATTERN:find(output)?.:get(1))
 assert(fs.mkdir(stageDir .. "/lib") or true)
 assert(fs.copyFile(prefix .. "/lib/libnuppffi", stageDir .. "/lib/libnuppffi"), "cannot stage libffi")
 print(bridge())

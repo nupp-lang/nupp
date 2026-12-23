@@ -51,13 +51,13 @@ local expectedBackend = os.getenv("NUPP_EXPECT_GPU_BACKEND")
 local expectedAdapter = os.getenv("NUPP_EXPECT_GPU_ADAPTER")
 if expectedBackend then
     assert(
-        driver:find(expectedBackend .. ":", 1, true) == 1,
+        driver:index(expectedBackend .. ":") == 1,
         ("GPU backend mismatch: got %s, want %s"):format(driver, expectedBackend)
     )
 end
 if expectedAdapter then
     assert(
-        driver:find(expectedAdapter, 1, true),
+        driver:has(expectedAdapter),
         ("GPU adapter mismatch: got %s, want a name containing %s"):format(driver, expectedAdapter)
     )
 end

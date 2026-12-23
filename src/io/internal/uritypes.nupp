@@ -3,6 +3,9 @@ module io.internal.uritypes
 
 local contracts = require("io.internal.contracts")
 
+local regex = require("regex")
+local WITHSCHEMEPATTERN = regex.compile([[^[A-Za-z][A-Za-z0-9+\-.]*$]])
+
 const _FACTORY_REQUIRES = "@requires-dynamically io.internal.uri"
 const _PARSER_REQUIRES = "@requires-dynamically nupp.io.uri.whatwg"
 local factory: any = nil
@@ -167,7 +170,7 @@ export record URI
     function withscheme(self, value: string): URI
         -- Checked before splicing: text beyond a scheme would otherwise be
         -- reparsed as an authority, so `http://evil/` would become the host.
-        if not value:match("^[A-Za-z][A-Za-z0-9+.-]*$") then
+        if not WITHSCHEMEPATTERN:test(value) then
             error("nupp: a URI scheme is a letter and then letters, digits, +, - or ., not " .. ("%q"):format(value), 2)
         end
         local result, reason = newuri(value .. self._text:sub(#self._scheme + 1))
@@ -335,7 +338,7 @@ export record URI
             return self
         end
 
-        return self:withpath(self._path:gsub("/$", "") .. "/" .. value:gsub("^/", ""))
+        return self:withpath(self._path:cutsuffix("/") .. "/" .. value:cutprefix("/"))
     end
 
     --- Resolves a reference against this URI, as a browser resolves a link.

@@ -32,6 +32,9 @@ alone: a rebuild emits the bytes a cold build does
 const fs = require("nupp.compiler.fs")
 const process = require("nupp.compiler.process")
 
+local regex = require("regex")
+local NAMEDPATTERN = regex.compile([[([^\n\r]+)\r?\n?$]])
+
 -- The scratch a unit-built guest maps: its collector's call chain spills there.
 const SCRATCH = 1048576
 -- The guest case of the compiler itself (nupp.core.guestbuild).
@@ -49,7 +52,7 @@ const MARKDOWN_DIRECTORY = "build/core-guests/lib"
 -- what `scripts/toolchain cmark` answered.
 local function stageMarkdown(root: string, status: integer, built: string): nil
     assert(status == 0, "the Markdown library did not build: " .. built)
-    local named = assert(built:match("([^\r\n]+)\r?\n?$"), "scripts/toolchain cmark named no library")
+    local named = assert(NAMEDPATTERN:find(built)?.:get(1), "scripts/toolchain cmark named no library")
     local prefix = fs.fromShell(named)
     local filename = require("nupp.compiler.project.libraries").filename("nupp_markdown")
     local directory = fs.join(root, MARKDOWN_DIRECTORY)
@@ -87,7 +90,7 @@ end
 -- from, from what `scripts/native-libraries libffi` answered.
 local function stageFfi(output: string, status: integer, built: string): nil
     assert(status == 0, "libffi did not build: " .. built)
-    local named = assert(built:match("([^\r\n]+)\r?\n?$"), "scripts/native-libraries libffi named no library")
+    local named = assert(NAMEDPATTERN:find(built)?.:get(1), "scripts/native-libraries libffi named no library")
     local prefix = fs.fromShell(named)
     local library = fs.exists(fs.join(prefix, FFI_WINDOWS_LIBRARY)) and FFI_WINDOWS_LIBRARY or FFI_LIBRARY
     stage(output, library, fs.join(prefix, library))
@@ -132,7 +135,7 @@ export function main(argv: {string}): integer
         guestbuild.singleProgram()
         guestbuild.reportProgress()
         if entry ~= nil then
-            local fixture = (entry as string):gsub("%.nupp$", "")
+            local fixture = (entry as string):cutsuffix(".nupp")
             local base = fs.basename(fixture)
             caseName, name = guestbuild.declareProgram(fixture), base .. ".bundle"
         end

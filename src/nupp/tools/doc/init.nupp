@@ -42,6 +42,35 @@ local stdlibMod = require("nupp.tools.doc.stdlib")
 local json = require("serde.json")
 local sortedJson = require("nupp.tools.internal.sortedjson").encode
 
+local regex = require("regex")
+local LOADMODULESPATTERN = regex.compile([[^([A-Za-z0-9._]+)]])
+local INITNUPPPATTERN = regex.compile([[[/\\]init\.nupp$]])
+local FIRSTPATTERN = regex.compile([[(?s)^([A-Za-z0-9_]+)\.(.*)$]])
+local REFERENCEPATTERN = regex.compile([[([^.]+)$]])
+local CONTRACTFIELDPATTERN = regex.compile([[^[A-Za-z0-9._]+$]])
+local CALLABLEPATTERN = regex.compile([=[^[[:space:]]*[A-Za-z0-9 (),.=@_]*function[[:space:](<]]=])
+local REQUIREDPATTERN = regex.compile(
+    [=[=[[:space:]]*require[[:space:]]*\([[:space:]]*["']([^"']+)["'][[:space:]]*\)\.([A-Za-z0-9._]+)[[:space:]]*$]=]
+)
+local PATHPATTERN = regex.compile([=[=[[:space:]]*([A-Za-z0-9._]+)[[:space:]]*$]=])
+local ALIASPATTERN = regex.compile([=[=[[:space:]]*([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)[[:space:]]*$]=])
+local PLUCKEDPATTERN = regex.compile([=[=[[:space:]]*([A-Za-z0-9_]+)[[:space:]]*$]=])
+local CONSTPATTERN = regex.compile([=[^const[[:space:]]+[A-Za-z0-9_]+[[:space:]]*:]=])
+local LOCALPATTERN = regex.compile([=[^local[[:space:]]+[A-Za-z0-9_]+[[:space:]]*:]=])
+local BINDINGPATTERN = regex.compile(
+    [=[:[[:space:]]*([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\.\[[[:space:]]*["']([A-Za-z0-9_]+)["'][[:space:]]*\][[:space:]]*$]=]
+)
+local BINDINGPATTERN2 = regex.compile([=[:[[:space:]]*([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)[[:space:]]*$]=])
+local CANONICALPATTERN = regex.compile([[([A-Za-z0-9_]+)$]])
+local BINDINGPATTERN3 = regex.compile([[^[A-Za-z_][A-Za-z0-9_]*$]])
+local LINEPATTERN = regex.compile([[(?s)(.*?)\n]])
+local MARKERPATTERN = regex.compile([=[^[[:space:]]*(```+)]=])
+local MARKERPATTERN2 = regex.compile([=[^[[:space:]]*(~~~+)]=])
+local PATHPATTERN2 = regex.compile([=[^<<<[[:space:]]+@([^[:space:]]+)[[:space:]]*$]=])
+local EMBEDFILESPATTERN = regex.compile([[\.([A-Za-z0-9_]+)$]])
+local RENDERSITEPATTERN = regex.compile([=[^#[[:space:]]]=])
+local SEGMENTPATTERN = regex.compile([[([^/]*)/]])
+
 local trim, htmlEscape = stringsMod.trim, stringsMod.htmlEscape
 local escapeJs = stringsMod.escapeJs
 local normalize, join, dirname = filesMod.normalize, filesMod.join, filesMod.dirname
@@ -366,7 +395,7 @@ local function sourceFiles(root, config, settings, requested)
     local sources = requested and #requested > 0 and requested or settings.sources or config.include or {"."}
     for _, source in ipairs(sources) do
         local path = join(root, source)
-        local candidates = path:match("%.nupp$") and {path} or listFiles(path)
+        local candidates = path:endswith(".nupp") and {path} or listFiles(path)
         for _, candidate in ipairs(candidates) do
             candidate = normalize(candidate)
             if not seen[candidate] then
@@ -458,9 +487,8 @@ local function loadModules(root, config, settings, requested)
                     byPath[item.path] = item
                 elseif held.kind == "type"
                     and held.aliasSource
-                    and held.aliasSource:match("^([%w_%.]+)") == held.path
-                    and item.kind ~= "type"
-                then
+                    and LOADMODULESPATTERN:find(held.aliasSource)?.:get(1) == held.path
+                    and item.kind ~= "type" then
                     -- A facade can alias the ambient declaration at its own public
                     -- path. Keep that declaration's structure, not the self-alias.
                     if held.doc.text ~= "" then
@@ -533,7 +561,7 @@ local function loadModules(root, config, settings, requested)
     -- namespace re-export has a page of its own to point at, and once to drop them.
     local internalTrees: {string} = {}
     for _, module in ipairs(modules) do
-        if module.documentationInternal and module.path and module.path:match("[/\\]init%.nupp$") then
+        if module.documentationInternal and module.path and INITNUPPPATTERN:test(module.path) then
             internalTrees[#internalTrees + 1] = module.name
         end
     end
@@ -608,7 +636,8 @@ local function loadModules(root, config, settings, requested)
         if path:sub(1, #context.name + 1) == context.name .. "." and byPath[path] then
             return byPath[path]
         end
-        local first, rest = path:match("^([%w_]+)%.(.*)$")
+        local firstmatch = FIRSTPATTERN:find(path)
+        local first, rest = firstmatch?.:get(1), firstmatch?.:get(2)
         first = first or path
         local imported = context.imports and context.imports[first]
         if imported then
@@ -616,7 +645,7 @@ local function loadModules(root, config, settings, requested)
             local selected = member and (member .. (rest and "." .. rest or "")) or rest or ""
             return byPath[imported .. "." .. selected]
         end
-        if (first == context.moduleLocal or first == context.name:match("([^.]+)$")) and rest then
+        if (first == context.moduleLocal or first == REFERENCEPATTERN:find(context.name)?.:get(1)) and rest then
             return byPath[context.name .. "." .. rest]
         end
 
@@ -634,18 +663,18 @@ local function loadModules(root, config, settings, requested)
         local typed = field
         local signature = field.type
         local seen = {}
-        while not typed.isFunction and signature:match("^[%w_%.]+$") do
+        while not typed.isFunction and CONTRACTFIELDPATTERN:test(signature) do
             local alias = reference(signature, context)
             if not alias or seen[alias] or not alias.aliasSource then
                 break
             end
             seen[alias] = true
             context, typed, signature = declaringModule[alias], alias, alias.aliasSource
-            if signature:find("function", 1, true) then
+            if signature:has("function") then
                 break
             end
         end
-        local callable = typed.isFunction or signature:match("^%s*[@%w_()., =]*function[%s<%(]") ~= nil
+        local callable = typed.isFunction or CALLABLEPATTERN:test(signature)
         local item = {
             name = field.name,
             path = field.path,
@@ -680,21 +709,23 @@ local function loadModules(root, config, settings, requested)
 
     local function aliasTarget(item: any, module: any): any
         local aliasText = item.aliasSource and "= " .. item.aliasSource or item.signature
-        local required, selected = aliasText:match("=%s*require%s*%(%s*['\"]([^'\"]+)['\"]%s*%)%.([%w_%.]+)%s*$")
+        local requiredmatch = REQUIREDPATTERN:find(aliasText)
+        local required, selected = requiredmatch?.:get(1), requiredmatch?.:get(2)
         if required and selected then
             return byPath[required .. "." .. selected]
         end
-        local path = aliasText:match("=%s*([%w_%.]+)%s*$") or aliasText:match("=%s*([%w_%.]+)%b<>%s*$")
+        local path = PATHPATTERN:find(aliasText)?.:get(1) or aliasText:match("=%s*([%w_%.]+)%b<>%s*$")
         local direct = path and reference(path, module)
         if direct then
             return direct
         end
-        local alias, member = aliasText:match("=%s*([%w_]+)%.([%w_]+)%s*$")
+        local aliasmatch = ALIASPATTERN:find(aliasText)
+        local alias, member = aliasmatch?.:get(1), aliasmatch?.:get(2)
         if not alias then
             alias, member = aliasText:match("=%s*([%w_]+)%.([%w_]+)%b<>%s*$")
         end
         if not alias then
-            local plucked = aliasText:match("=%s*([%w_]+)%s*$") or aliasText:match("=%s*([%w_]+)%b<>%s*$")
+            local plucked = PLUCKEDPATTERN:find(aliasText)?.:get(1) or aliasText:match("=%s*([%w_]+)%b<>%s*$")
             alias = plucked and module.importedMembers and module.importedMembers[plucked] and plucked or nil
             member = alias and module.importedMembers[alias] or nil
         end
@@ -705,17 +736,17 @@ local function loadModules(root, config, settings, requested)
         end
         -- Only a value declaration with an explicit type supplies this contract;
         -- a function's qualified return type is not a value alias annotation.
-        if not item.aliasSource
-            or not (item.signature:match("^const%s+[%w_]+%s*:") or item.signature:match("^local%s+[%w_]+%s*:"))
-        then
+        if not item.aliasSource or not (CONSTPATTERN:test(item.signature) or LOCALPATTERN:test(item.signature)) then
             return nil
         end
         -- A real indexed-type annotation names the declaration that validates a
         -- selected provider function. Follow only that known contract member;
         -- arbitrary runtime alias chains remain unresolved.
-        local binding, nominal, field = item.signature:match(":%s*([%w_]+)%.([%w_]+)%.%[%s*['\"]([%w_]+)['\"]%s*%]%s*$")
+        local bindingmatch = BINDINGPATTERN:find(item.signature)
+        local binding, nominal, field = bindingmatch?.:get(1), bindingmatch?.:get(2), bindingmatch?.:get(3)
         if not binding then
-            binding, nominal = item.signature:match(":%s*([%w_]+)%.([%w_]+)%s*$")
+            local bindingmatch2 = BINDINGPATTERN2:find(item.signature)
+            binding, nominal = bindingmatch2?.:get(1), bindingmatch2?.:get(2)
         end
         local contract = binding and module.imports and byName[module.imports[binding]]
         local owner = contract and byPath[contract.name .. "." .. nominal]
@@ -733,11 +764,7 @@ local function loadModules(root, config, settings, requested)
                 return contractField(owner, candidate, true)
             end
         end
-        if not field
-            and owner
-            and owner.aliasSource
-            and owner.aliasSource:match("^%s*[@%w_()., =]*function[%s<%(]")
-        then
+        if not field and owner and owner.aliasSource and CALLABLEPATTERN:test(owner.aliasSource) then
             if not contractFields[owner] then
                 contractFields[
                     owner
@@ -833,7 +860,7 @@ local function loadModules(root, config, settings, requested)
     local function publicName(source: any, module: any): string?
         source = original(source, {})
         local names = publicNames[source]
-        local canonical = source.name:match("([%w_]+)$")
+        local canonical = CANONICALPATTERN:find(source.name)?.:get(1)
         for _, item in ipairs(names or {}) do
             if declaringModule[item].name == module.name and item.name == canonical then
                 return item.name
@@ -1016,7 +1043,11 @@ local function loadModules(root, config, settings, requested)
         end
         -- Rename the declaration before resolving its references so a public name
         -- cannot be mistaken for an unrelated declaration in the origin module.
-        local signature, declarationOffset = renamed(expanded.signature, candidate.name:match("([%w_]+)$"), item.name)
+        local signature, declarationOffset = renamed(
+            expanded.signature,
+            CANONICALPATTERN:find(candidate.name)?.:get(1),
+            item.name
+        )
         expanded.signature = displayReferences(signature, context, module, binders, declarationOffset)
         local documented, seen = item, {}
         while documented and not seen[documented] do
@@ -1084,7 +1115,7 @@ local function loadModules(root, config, settings, requested)
                 local tokens = lexerMod.lex(value.signature)
                 for _, token in ipairs(tokens) do
                     if token.text == "is" and depth == 0 then
-                        value.signature = value.signature:sub(1, token.offset - 1):gsub("%s+$", "")
+                        value.signature = value.signature:sub(1, token.offset - 1):trimend()
                         break
                     elseif token.text == "<" or token.text == "(" or token.text == "{" or token.text == "[" then
                         depth = depth + 1
@@ -1132,7 +1163,11 @@ local function loadModules(root, config, settings, requested)
                     if #(target.members or {}) > 0 or #(target.supertypes or {}) > 0 then
                         field.isAlias, field.isType = nil, true
                         field.type = target.kind
-                        field.signature = renamed(target.signature, target.name:match("([%w_]+)$"), field.name)
+                        field.signature = renamed(
+                            target.signature,
+                            CANONICALPATTERN:find(target.name)?.:get(1),
+                            field.name
+                        )
                         field.members = copy(target.members)
                         field.typeargs = copy(target.typeargs)
                         field.supertypes = copy(target.supertypes)
@@ -1220,7 +1255,9 @@ local function loadModules(root, config, settings, requested)
     for _, module in ipairs(modules) do
         local kept = {}
         for _, item in ipairs(module.items) do
-            local binding = item.kind == "variable" and item.aliasSource and item.aliasSource:match("^[%a_][%w_]*$")
+            local binding = item.kind == "variable"
+                and item.aliasSource
+                and BINDINGPATTERN3:find(item.aliasSource)?.text
                 or nil
             local imported = binding and module.imports and module.imports[binding] or nil
             local origin = imported and byName[imported] or nil
@@ -1328,8 +1365,9 @@ local stripFrontMatter = frontmatterMod.strip
 
 local function embedFiles(root, markdown)
     local out, fence = {}, nil
-    for line in (markdown .. "\n"):gmatch("(.-)\n") do
-        local marker = line:match("^%s*(```+)") or line:match("^%s*(~~~+)")
+    for linematch in LINEPATTERN:each(markdown .. "\n") do
+        local line = linematch:get(1) as string
+        local marker = MARKERPATTERN:find(line)?.:get(1) or MARKERPATTERN2:find(line)?.:get(1)
         if marker then
             if not fence then
                 fence = marker
@@ -1337,14 +1375,14 @@ local function embedFiles(root, markdown)
                 fence = nil
             end
         end
-        local path = not fence and line:match("^<<<%s+@(%S+)%s*$")
+        local path = not fence and PATHPATTERN2:find(line)?.:get(1)
         if path then
             local contents, err = readFile(join(root, path))
             if not contents then
                 return nil, err
             end
-            out[#out + 1] = "```" .. (path:match("%.([%w_]+)$") or "text")
-            out[#out + 1] = (contents:gsub("\n$", ""))
+            out[#out + 1] = "```" .. (EMBEDFILESPATTERN:find(path)?.:get(1) or "text")
+            out[#out + 1] = (contents:cutsuffix("\n"))
             out[#out + 1] = "```"
         else
             out[#out + 1] = line
@@ -1844,7 +1882,7 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
         configured[candidate.path] = candidate
     end
     for _, module in ipairs(modules) do
-        local route = moduleFile(module.name):gsub("/index%.html$", "")
+        local route = moduleFile(module.name):cutsuffix("/index.html")
         if moduleRoutes[route] then
             return nil, "two modules document to the same page: " .. route
         end
@@ -1859,7 +1897,7 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
         end
     end
     for _, module in ipairs(modules) do
-        local route = moduleFile(module.name):gsub("/index%.html$", "")
+        local route = moduleFile(module.name):cutsuffix("/index.html")
         local overview = configured[route]
         ordered[#ordered + 1] = {
             path = route,
@@ -1956,7 +1994,7 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
             -- that does not is a file written for somewhere else, most often a module
             -- overview reused at a second route, and it would otherwise render with no
             -- top-level heading at all.
-            if candidate.path ~= "" and markdown ~= "" and not markdown:match("^#%s") then
+            if candidate.path ~= "" and markdown ~= "" and not RENDERSITEPATTERN:test(markdown) then
                 body[#body + 1] = "<h1>" .. htmlEscape(candidate.title) .. "</h1>"
             end
             local renderedMarkdown = rewriteConfiguredPageLinks(markdown, linkCandidate, linkPages, file)
@@ -2122,10 +2160,11 @@ end
 -- committed or unpacked from elsewhere, so it is input rather than state: a prefix
 -- test alone passes `site/../victim`, because normalizing keeps `..`.
 local function insideOutput(output: string, path: string): boolean
-    if path:sub(1, #output + 1) ~= output .. "/" or path:find("%z") then
+    if path:sub(1, #output + 1) ~= output .. "/" or path:has("\0") then
         return false
     end
-    for segment in (path:sub(#output + 2) .. "/"):gmatch("([^/]*)/") do
+    for segmentmatch in SEGMENTPATTERN:each(path:sub(#output + 2) .. "/") do
+        local segment = segmentmatch:get(1) as string
         if segment == "" or segment == "." or segment == ".." then
             return false
         end

@@ -12,6 +12,12 @@ local x64 = require("nupp.compiler.s0.x64")
 local code = require("nupp.compiler.s0.x64code")
 local entry = require("nupp.compiler.s0.x64entry")
 
+local regex = require("regex")
+local RELATIVEPATTERN = regex.compile([[^/+]])
+local SLOTPATTERN = regex.compile([[^core_os_([0-9]+)$]])
+local CELLSPATTERN = regex.compile([[^routine\x00cells\x00([0-9]+)$]])
+local LIBRARYPATTERN = regex.compile([[(?s)^foreign\x00[0-9]+\x00[0-9]+\x00[0-9]+\x00([^\x00]*)\x00(.+)$]])
+
 local RAX, RCX, RDX, RSP, RSI, RDI, R8, R9 = 0, 1, 2, 4, 6, 7, 8, 9
 local R10, R11, R12, R13, R14, R15 = 10, 11, 12, 13, 14, 15
 local JUMP, JE, JNE = "\xe9", "\x0f\x84", "\x0f\x85"
@@ -67,7 +73,7 @@ local function foreignSymbol(systemV, symbol, cacheAt, library)
     local b = code.new()
     local first, second = systemV and RDI or RCX, systemV and RSI or RDX
     local home = systemV and 0 or 32
-    local relative = library:sub(1, 1) == "@" and library:sub(2):gsub("^/+", "") or nil
+    local relative = library:sub(1, 1) == "@" and RELATIVEPATTERN:replace(library:sub(2), "") or nil
     local pathBytes = relative and ARTIFACT_PATH_BYTES or 0
     local stack = home + pathBytes + WORD
     local cached, missing, symbolName, libraryName, directoryName = 1, 2, 3, 4, 5
@@ -467,9 +473,10 @@ local function bundle(selected, program, target, compiledEntry)
     table.sort(imports)
     local cache = 0
     for _, name in ipairs(imports) do
-        local slot = tonumber(name:match("^core_os_(%d+)$"))
-        local cells = tonumber(name:match("^routine\0cells\0(%d+)$"))
-        local library, symbol = name:match("^foreign\0%d+\0%d+\0%d+\0([^\0]*)\0(.+)$")
+        local slot = tonumber(SLOTPATTERN:find(name)?.:get(1))
+        local cells = tonumber(CELLSPATTERN:find(name)?.:get(1))
+        local librarymatch = LIBRARYPATTERN:find(name)
+        local library, symbol = librarymatch?.:get(1), librarymatch?.:get(2)
         local thunk
         if slot then
             assert(slot < tableSlot)

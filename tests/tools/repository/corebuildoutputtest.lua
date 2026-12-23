@@ -1,6 +1,12 @@
 local paths = require("helpers.paths")
 local json = require("serde.json")
 local test = require("assert")
+
+local regex = require("regex")
+local TYPEFUNCTIONSPATTERN = regex.compile([[(?s)type-functions.buf]])
+local COMPILERPATTERN = regex.compile([[(?s)1.123 compiler]])
+local COMPILERPATTERN2 = regex.compile([[(?s)0.000 compiler]])
+local BUILTDISTPATTERN = regex.compile([[(?s)built dist in 1.0s: 2 compiled, 3 reused\n]])
 local validator = dofile(paths.absoluteTests .. "/core/guests/selfbuildoutput.lua")
 local accepts = validator.compilerselfbuild
 local M = {}
@@ -31,7 +37,7 @@ end
 
 function M.acceptsTheCompleteReportWithExpectedProgressAndMarks()
     assert(accepts(output()))
-    assert(accepts(output():gsub("\n", "\r\n")))
+    assert(accepts(output():replace("\n", "\r\n")))
     local reused = report()
     reused.timing.compiledModules = 0
     reused.timing.slowest = {}
@@ -99,7 +105,7 @@ function M.acceptsValidWarningsAndNotesWithoutChangingTheReport()
     local encoded = json.encodevalue(value)
     local printed = output(value)
     assert(accepts(printed))
-    assert(printed:find(encoded, 1, true), "the complete diagnostic report remains visible")
+    assert(printed:has(encoded), "the complete diagnostic report remains visible")
 end
 
 function M.rejectsMalformedDiagnosticRecords()
@@ -161,10 +167,10 @@ function M.preservesAndCountsOnlyTheKnownTypeFunctionCacheRejections()
         )
     )
     for _, unknown in ipairs({
-        native:gsub("type%-functions.buf", "checks.buf"),
-        native:gsub("runtime error: plain data must contain one non%-executable root", "permission denied"),
-        native:gsub("one non%-executable root", "one non-executable root and unexpected suffix"),
-        (native:gsub("/checkout/build/self%-build%-core/cache/", "")),
+        TYPEFUNCTIONSPATTERN:replace(native, "checks.buf"),
+        native:replace("runtime error: plain data must contain one non-executable root", "permission denied"),
+        native:replace("one non-executable root", "one non-executable root and unexpected suffix"),
+        (native:replace("/checkout/build/self-build-core/cache/", "")),
     }) do
         test.eq(
             accepts(
@@ -185,17 +191,17 @@ function M.rejectsUnexpectedOutputInsteadOfDroppingIt()
     for _, line in ipairs({"nupp: cache warning", "error: bad compiler input", "  unknown progress text", ""}) do
         test.eq(accepts(output():gsub("built dist", line .. "\nbuilt dist", 1)), false)
     end
-    test.eq(accepts(output():gsub('"ok":true', '"ok":invalid')), false)
-    test.eq(accepts(output():gsub("1.123 compiler", "1.123 arbitrary\n1.123 compiler")), false)
+    test.eq(accepts(output():replace("\"ok\":true", "\"ok\":invalid")), false)
+    test.eq(accepts(COMPILERPATTERN:replace(output(), "1.123 arbitrary\n1.123 compiler")), false)
 end
 
 function M.rejectsMissingRepeatedOrUnsuccessfulBoundaries()
     local valid = output()
-    test.eq(accepts(valid:gsub("start core build", "start a different build")), false)
-    test.eq(accepts(valid:gsub("status 0", "status 1")), false)
-    test.eq(accepts(valid:gsub("1.123 compiler", "0.000 compiler")), true)
-    test.eq(accepts(valid:gsub("0.000 compiler", "2.000 compiler", 1)), false)
-    test.eq(accepts(valid:gsub("built dist in 1.0s: 2 compiled, 3 reused\n", "")), false)
+    test.eq(accepts(valid:replace("start core build", "start a different build")), false)
+    test.eq(accepts(valid:replace("status 0", "status 1")), false)
+    test.eq(accepts(COMPILERPATTERN:replace(valid, "0.000 compiler")), true)
+    test.eq(accepts(COMPILERPATTERN2:replace(valid, "2.000 compiler", 1)), false)
+    test.eq(accepts(BUILTDISTPATTERN:replace(valid, "")), false)
     test.eq(accepts(valid:gsub("1.123 compiler", json.encodevalue(report()) .. "\n1.123 compiler")), false)
 end
 

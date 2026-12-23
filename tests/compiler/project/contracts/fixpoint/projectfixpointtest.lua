@@ -50,6 +50,12 @@ end
 -- runtime output beside it. `mode` decides that output: "same" writes the same
 -- bytes every stage and "differ" writes the stage's count.
 local corefixpoint = require("nupp.tools.vm.fixpoint")
+
+local regex = require("regex")
+local COMPILERBUNDLEPATTERN = regex.compile(
+    [[^/[^\n]*/compiler\.bundle\n/dev/null\n/dev/null\n__core-compiler\n/[^\n]*/out\n$]]
+)
+local NUPPCOREPATTERN = regex.compile([[^/[^\n]*/nupp-core\n/[^\n]*/compiler\.bundle\n$]])
 local BUNDLE = "NUPPCORE" .. string.rep("\0", 64) .. "a compiler"
 
 local function coreFixture(mode)
@@ -158,7 +164,7 @@ function M.coreFixpointStopsWhenStageTwoRebuildsStageOne()
     testAssert.eq(#found.stages, 2, "stage three is not run")
     assert(third == nil, "nothing built stage three")
     testAssert.eq(found.image, dir .. "/out/stage2/compiler.bundle", "stage two's compiler is kept")
-    assert(lines[#lines]:find("stage 2 rebuilt stage 1", 1, true), "the output says why: " .. tostring(lines[#lines]))
+    assert(lines[#lines]:has("stage 2 rebuilt stage 1"), "the output says why: " .. tostring(lines[#lines]))
 end
 
 -- The negative control: the compilers agree byte for byte, and only what the
@@ -182,7 +188,7 @@ function M.coreFixpointRefusesARuntimeThatIsNotTheCore()
     local found = corefixpoint.runCore(dir, dir .. "/out", quiet, recipe)
     remove(dir)
     assert(not found.ok, "a runtime that is not the C bridge is refused")
-    assert(tostring(found.reason):find("would not run on the core", 1, true), tostring(found.reason))
+    assert(tostring(found.reason):has("would not run on the core"), tostring(found.reason))
 end
 
 -- The compiler's own recipe builds every stage with scripts/core-self-build,
@@ -196,7 +202,7 @@ function M.compilerRecipeBuildsWithTheSelfBuildSwitch()
     testAssert.eq(recipe.ready(), nil, "the switch is set")
     local command = recipe.command("/core", "/compiler.bundle", "/stage")
     testAssert.eq(command[1], "sh", "a stage runs through the script")
-    assert(command[2]:match("/scripts/core%-self%-build$"), tostring(command[2]))
+    assert(command[2]:endswith("/scripts/core-self-build"), tostring(command[2]))
     testAssert.eq(
         table.concat(command, " ", 3),
         "core /core /compiler.bundle /stage",
@@ -268,13 +274,13 @@ printf '%s\n' "$NUPP_CORE_BRIDGE_DIR"
     local builtRuntime = read(dir .. "/out/runtime")
     remove(dir)
     testAssert.eq(status, 0, "the stand-in core ran")
-    assert(builtRuntime and builtRuntime:match("^#!/bin/sh"), "the linked runtime travels with the compiler")
+    assert(builtRuntime and builtRuntime:startswith("#!/bin/sh"), "the linked runtime travels with the compiler")
     assert(
-        tostring(arguments):match("^/[^\n]*/compiler%.bundle\n/dev/null\n/dev/null\n__core%-compiler\n/[^\n]*/out\n$"),
+        COMPILERBUNDLEPATTERN:test(tostring(arguments)),
         "the compiler emits itself into the stage's directory: " .. tostring(arguments)
     )
     assert(
-        tostring(pair):match("^/[^\n]*/nupp%-core\n/[^\n]*/compiler%.bundle\n$"),
+        NUPPCOREPATTERN:test(tostring(pair)),
         "children run on the same pair, named from the root: " .. tostring(pair)
     )
 end

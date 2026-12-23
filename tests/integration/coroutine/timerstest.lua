@@ -82,7 +82,7 @@ function M.invalidDurationsAndDeadlinesAreRefused()
             local ok, problem = pcall(operation.call, bad)
             testAssert.eq(ok, false, operation.name .. " accepted " .. tostring(bad))
             assert(
-                tostring(problem):find("finite non-negative", 1, true) ~= nil,
+                tostring(problem):has("finite non-negative"),
                 operation.name .. " did not explain its refusal: " .. tostring(problem)
             )
         end

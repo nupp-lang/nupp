@@ -17,6 +17,9 @@ module nupp.compiler.project.projectconfig
 
 local fs = require("nupp.compiler.fs")
 
+local regex = require("regex")
+local ABSOLUTEPATTERN = regex.compile([[^[A-Za-z]:]])
+
 local normalize, join = fs.normalize, fs.join
 local readFile, exists = fs.readFile, fs.exists
 
@@ -110,7 +113,7 @@ local currentDirectory = nil
 
 local function absolute(path)
     path = normalize(path or "")
-    if path:sub(1, 1) == "/" or path:match("^%a:") then
+    if path:sub(1, 1) == "/" or ABSOLUTEPATTERN:test(path) then
         return path
     end
     if not currentDirectory then

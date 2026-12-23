@@ -1831,7 +1831,7 @@ local record Broken is Set<string>
 end
 ]]
     )
-    assert(iteration:find("NUPP2118:2", 1, true), iteration)
+    assert(iteration:has("NUPP2118:2"), iteration)
     local diagnostics = diagsOf(
         [[
 local function wrong(set: Set<string>): boolean
@@ -1840,7 +1840,7 @@ end
 return wrong
 ]]
     )
-    assert(diagnostics:find("NUPP2006:2", 1, true), diagnostics)
+    assert(diagnostics:has("NUPP2006:2"), diagnostics)
 end
 
 function M.setOperatorsRequireMatchingElementTypes()
@@ -1852,7 +1852,7 @@ end
 return wrong
 ]]
     )
-    assert(diagnostics:find("NUPP2003:2", 1, true), diagnostics)
+    assert(diagnostics:has("NUPP2003:2"), diagnostics)
 
     diagnostics = diagsOf(
         [[
@@ -1862,7 +1862,7 @@ end
 return wrong
 ]]
     )
-    assert(diagnostics:find("NUPP2003:2", 1, true), diagnostics)
+    assert(diagnostics:has("NUPP2003:2"), diagnostics)
 end
 
 -- A generic record's own parameters are in scope inside its body only, so a method
@@ -1875,7 +1875,7 @@ function M.anOuterMethodIsToldToBindTheRecordsParameters()
     testAssert.eq(#diags, 2, "both mentions of T are unknown")
     for _, d in ipairs(diags) do
         testAssert.eq(d.code, "NUPP2101")
-        assert(d.help and d.help:find("function Box.get<T>(self: Box<T>, ...)", 1, true), tostring(d.help))
+        assert(d.help and d.help:has("function Box.get<T>(self: Box<T>, ...)"), tostring(d.help))
     end
     -- the spelling it names, which is a method once the body declares the member
     testAssert.eq(
@@ -1901,7 +1901,7 @@ function M.anOuterMethodIsToldToBindTheRecordsParameters()
     -- a static one binds them on the function
     local static = box .. "function Box.make(value: T): T\n   return value\nend\nreturn Box"
     local made = check.check(parser.parse(static, "test.nupp"), "test.nupp", env)
-    assert(made[1] and made[1].help:find("function Box.make<T>(...)", 1, true), tostring(made[1] and made[1].help))
+    assert(made[1] and made[1].help:has("function Box.make<T>(...)"), tostring(made[1] and made[1].help))
 end
 
 -- `function Box:m()` on a generic record receives one of Box's values, which is the

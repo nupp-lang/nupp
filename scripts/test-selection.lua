@@ -1,12 +1,19 @@
 -- Repository policy only. The CI classifier remains the source of surfaces.
+local regex = require("regex")
+local TESTSTESTPATTERN = regex.compile([[(?s)^tests/.*/([A-Za-z0-9_]+test)\.lua$]])
+local TESTSTESTPATTERN2 = regex.compile([[^tests/([A-Za-z0-9_]+test)\.lua$]])
+local TESTSTESTPATTERN3 = regex.compile([[(?s)^tests/.*/([A-Za-z0-9_]+test)\.nupp$]])
+local TESTSTESTPATTERN4 = regex.compile([[^tests/([A-Za-z0-9_]+test)\.nupp$]])
+local PATHPATTERN = regex.compile([[([^\x00]+)]])
+
 local classifier = dofile(".github/scripts/classify-changes.lua")
 local M = {}
 
 local function suiteName(path)
-    return path:match("^tests/.*/([%w_]+test)%.lua$")
-        or path:match("^tests/([%w_]+test)%.lua$")
-        or path:match("^tests/.*/([%w_]+test)%.nupp$")
-        or path:match("^tests/([%w_]+test)%.nupp$")
+    return TESTSTESTPATTERN:find(path)?.:get(1)
+        or TESTSTESTPATTERN2:find(path)?.:get(1)
+        or TESTSTESTPATTERN3:find(path)?.:get(1)
+        or TESTSTESTPATTERN4:find(path)?.:get(1)
 end
 
 -- The suite files of the checkout, by path, with their text.
@@ -65,12 +72,12 @@ function M.suitesReached(paths, suites)
         local path = table.remove(pending)
         order[#order + 1] = suiteName(path)
         -- Required as `integration.reload.hotreloadtest`, loaded by its path.
-        local relative = path:gsub("^tests/", ""):gsub("%.lua$", ""):gsub("%.nupp$", "")
-        local module = relative:gsub("/", ".")
+        local relative = ((path:cutprefix("tests/")):cutsuffix(".lua")):cutsuffix(".nupp")
+        local module = relative:replace("/", ".")
         for other, text in pairs(suites) do
             -- Lua admits single quotes and long strings too. Match the name
             -- itself in either form. An extra match only schedules more tests.
-            if not reached[other] and (text:find(module, 1, true) or text:find(relative, 1, true)) then
+            if not reached[other] and (text:has(module) or text:has(relative)) then
                 reached[other] = true
                 pending[#pending + 1] = other
             end
@@ -108,7 +115,7 @@ function M.select(paths, suites)
     end
     local prose = true
     for _, path in ipairs(paths) do
-        prose = prose and (path:match("%.md$") ~= nil or path:match("%.css$") ~= nil)
+        prose = prose and (path:endswith(".md") or path:endswith(".css"))
     end
     if prose and not surfaces.unclassified and not surfaces.everything then
         return {groups = {}, inspect = true}
@@ -160,10 +167,11 @@ function M.select(paths, suites)
     return {groups = groups, suites = suites}
 end
 
-if arg and arg[0] and arg[0]:match("test%-selection%.lua$") then
+if arg and arg[0] and arg[0]:endswith("test-selection.lua") then
     local file = assert(io.open(assert(arg[1]), "rb"))
     local paths = {}
-    for path in file:read("*a"):gmatch("([^%z]+)") do
+    for pathmatch in PATHPATTERN:each((file:read("*a"))) do
+        local path = pathmatch:get(1)
         paths[#paths + 1] = path
     end
     file:close()

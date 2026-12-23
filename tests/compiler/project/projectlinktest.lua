@@ -6,6 +6,11 @@ local fmt = require("nupp.tools.fmt")
 local program = require("program")
 
 local HERE = require("helpers.paths").tests
+
+local regex = require("regex")
+local DIRPATTERN = regex.compile([[(?s)^cd '([^']+)' && '[^']+/bin/nupp' (.*?) > '?([^ ']+)'? 2> '([^']+)'$]])
+local PARENTPATTERN = regex.compile([=[(?s)^(.*)[/\\]]=])
+local NUPPPATTERN = regex.compile([[[ab]\.nupp$]])
 local cwdPipe = assert(io.popen("pwd"))
 local currentDir = assert(cwdPipe:read("*l"))
 cwdPipe:close()
@@ -14,7 +19,8 @@ local ROOT = HERE:sub(1, 1) == "/" and (HERE .. "/..") or (currentDir .. "/" .. 
 -- `cd 'DIR' && 'ROOT/bin/nupp' ARGS > 'OUT' 2> 'ERR'`, run in this process:
 -- the command's streams go to the files it named, and the answer is its status.
 local function nuppExecute(command)
-    local dir, argv, out, err = command:match("^cd '([^']+)' && '[^']+/bin/nupp' (.-) > '?([^' ]+)'? 2> '([^']+)'$")
+    local dirmatch = DIRPATTERN:find(command)
+    local dir, argv, out, err = dirmatch?.:get(1), dirmatch?.:get(2), dirmatch?.:get(3), dirmatch?.:get(4)
     assert(dir, "not a nupp command line: " .. command)
     local incli = require("helpers.incli")
     local status, stdout, stderr = incli.run(incli.words(argv), {cwd = dir, descriptors = true})
@@ -38,7 +44,7 @@ local function readFile(path)
 end
 
 local function writeFile(path, text)
-    local parent = assert(path:match("^(.*)[/\\]"))
+    local parent = assert(PARENTPATTERN:find(path)?.:get(1))
     assert(os.execute("mkdir -p '" .. parent .. "'") == 0)
     local file = assert(io.open(path, "wb"))
     file:write(text)
@@ -220,8 +226,8 @@ function M.ambiguousGlobalsCarryBothDeclarationLocations()
             local diags = checkFile(projectEnv(dir), dir .. "/src/use.nupp")
             testAssert.eq(diags[1] and diags[1].code, "NUPP2102")
             testAssert.eq(#(diags[1].related or {}), 2, "both conflicting declarations are related")
-            assert(diags[1].related[1].filename:match("[ab]%.nupp$"), "related location names its file")
-            assert(diags[1].help:find("module tables", 1, true), "diagnostic gives a repair direction")
+            assert(NUPPPATTERN:test(diags[1].related[1].filename), "related location names its file")
+            assert(diags[1].help:has("module tables"), "diagnostic gives a repair direction")
         end
     )
 end
@@ -235,10 +241,7 @@ function M.rejectsADeclarationWithNoVisibility()
         function(dir)
             local diags = checkFile(projectEnv(dir), dir .. "/src/model.nupp")
             testAssert.eq(diags[1] and diags[1].code, "NUPP2119", "a declaration naming no visibility is refused")
-            assert(
-                diags[1].msg:find("model.Loose", 1, true),
-                "the message names the table it would attach to: " .. diags[1].msg
-            )
+            assert(diags[1].msg:has("model.Loose"), "the message names the table it would attach to: " .. diags[1].msg)
         end
     )
 end
@@ -402,7 +405,7 @@ function M.refusesAModuleUsedWithoutRequiringIt()
                 "a build refuses it rather than deferring the failure to run time"
             )
             assert(
-                diags[1].msg:find('require("mathutil")', 1, true),
+                diags[1].msg:has("require(\"mathutil\")"),
                 "the message names the require to write: " .. diags[1].msg
             )
         end
@@ -502,7 +505,7 @@ end
                 end,
             })
             testAssert.eq(#errors, 0, "project annotation format diagnostics")
-            assert(formatted:find('@documentation("A user")', 1, true), formatted)
+            assert(formatted:has("@documentation(\"A user\")"), formatted)
         end
     )
 end
@@ -530,7 +533,7 @@ record Item end
         function(dir)
             local diags = checkFile(projectEnv(dir), dir .. "/src/use.nupp")
             testAssert.eq(diags[1] and diags[1].code, "NUPP2111", "ambiguous annotation name diagnostic")
-            assert(diags[1].msg:find("ambiguous project annotation", 1, true), diags[1].msg)
+            assert(diags[1].msg:has("ambiguous project annotation"), diags[1].msg)
         end
     )
 end
@@ -905,7 +908,7 @@ local invalid: schema.Field = nil as any
             local diags = check.check(parsed, path, projectEnv(dir))
             testAssert.eq(#diags, 1, diags[1] and diags[1].msg or "missing runtime-use diagnostic")
             testAssert.eq(diags[1].code, "NUPP2421")
-            assert(diags[1].msg:find("schema.Field", 1, true), diags[1].msg)
+            assert(diags[1].msg:has("schema.Field"), diags[1].msg)
         end
     )
 end
@@ -1170,12 +1173,9 @@ end
             )
             -- The path names the field rather than the argument, since a signature can
             -- bury what cannot cross several levels down.
-            assert(
-                diags[1].msg:find("argument 1.hook is a function", 1, true),
-                "the nested field is named: " .. diags[1].msg
-            )
-            assert(diags[2].msg:find("argument 1 is a thread", 1, true), "the thread is named: " .. diags[2].msg)
-            assert(diags[3].msg:find("result 1 is a function", 1, true), "the result is named: " .. diags[3].msg)
+            assert(diags[1].msg:has("argument 1.hook is a function"), "the nested field is named: " .. diags[1].msg)
+            assert(diags[2].msg:has("argument 1 is a thread"), "the thread is named: " .. diags[2].msg)
+            assert(diags[3].msg:has("result 1 is a function"), "the result is named: " .. diags[3].msg)
         end
     )
 end
@@ -1481,7 +1481,7 @@ return shape
             local parsed = parser.parse(readFile(path), path)
             check.check(parsed, path, projectEnv(dir))
             local image = program.image(parsed, "shape", path)
-            assert(not image:find("Named", 1, true), "an interface with no defaults emits nothing: " .. image)
+            assert(not image:has("Named"), "an interface with no defaults emits nothing: " .. image)
         end
     )
 end

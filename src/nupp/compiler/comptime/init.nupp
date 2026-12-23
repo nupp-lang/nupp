@@ -25,6 +25,11 @@ local hash = require("nupp.compiler.hash")
 local numbertext = require("nupp.compiler.numbertext")
 const {MAX_RESULT_BYTES, boundedString, fail} = require("nupp.compiler.comptime.execute")
 local execute = require("nupp.compiler.comptime.execute")
+
+local regex = require("regex")
+local PARTPATTERN = regex.compile([[[^.]+]])
+local QUOTEPATTERN = regex.compile([[^[A-Za-z_][A-Za-z0-9_]*$]])
+local WIDTHPATTERN = regex.compile([[%[^%]*?([0-9]+)]])
 local hostOs: any = rawget(_G, "os")
 local getenv = hostOs and hostOs.getenv or function(): nil
     return nil
@@ -156,7 +161,8 @@ local function closedHelperSource(node: any, filename: string?): (string, string
                 local text = cst.textOf(token)
                 source[#source + 1] = text:sub(1, #text - #token.text) .. path
                 local initial = true
-                for part in path:gmatch("[^.]+") do
+                for partmatch in PARTPATTERN:each(path) do
+                    local part = partmatch.text
                     if not initial then
                         canonical[#canonical + 1] = ".:1:."
                     end
@@ -370,7 +376,7 @@ local function quote(value, node, seen, state)
         if not skip then
             local keyText
             local keyKind = type(key)
-            if keyKind == "string" and key:find("^[%a_][%w_]*$") then
+            if keyKind == "string" and QUOTEPATTERN:test(key) then
                 keyText = key
             elseif keyKind == "string" or keyKind == "number" or keyKind == "boolean" then
                 keyText = "[" .. quote(key, node, seen, state) .. "]"
@@ -535,7 +541,8 @@ local function buildEnvironment(state)
         find = string.find,
         format = function(format, ...)
             if type(format) == "string" then
-                for width in format:gmatch("%%[^%%]-([0-9]+)") do
+                for widthmatch in WIDTHPATTERN:each(format) do
+                    local width = widthmatch:get(1) as string
                     if tonumber(width) and tonumber(width) > MAX_RESULT_BYTES then
                         error("string.format width exceeds the comptime value limit", 0)
                     end

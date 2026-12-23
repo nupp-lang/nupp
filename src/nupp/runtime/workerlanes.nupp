@@ -28,6 +28,10 @@ local admittedCode = require("nupp.runtime.coderecipe")
 const span = require("bytes.span")
 const storage = require("nupp.runtime.storage")
 
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[[^\n]+]])
+local TRIMMEDPATTERN = regex.compile([=[(?s)^[[:space:]]*(.*?)$]=])
+
 -- Messages cross as counted bytes, so they carry any byte, NUL included: a
 -- string goes as a span over its own bytes, and what comes back is copied
 -- into storage the size the bridge says it is.
@@ -222,8 +226,9 @@ local function rendered(problem: any): string
     end
     lines[#lines + 1] = "stack traceback:\n\t[nupp-worker]"
     local trace = debug.traceback("", 2) as string
-    for line in trace:gmatch("[^\n]+") do
-        local trimmed = line:match("^%s*(.-)$") as string
+    for linematch in LINEPATTERN:each(trace) do
+        local line = linematch.text
+        local trimmed = TRIMMEDPATTERN:find(line)?.:get(1) as string
         if trimmed ~= "" and trimmed ~= "stack traceback:" then
             lines[#lines + 1] = "\t" .. trimmed
         end

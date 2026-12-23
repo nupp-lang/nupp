@@ -30,7 +30,7 @@ end
 function M.settingADerivedNameIsRefusedRatherThanIgnored()
     local manifest = assert(template.manifest("return {}", "template.lua"))
     local _, err = template.values(manifest, "x", "d", {name = "other"})
-    assert(err:find("derived from the project name", 1, true), err)
+    assert(err:has("derived from the project name"), err)
 end
 
 function M.aRequiredVariableWithNoValueSaysWhatItIsFor()
@@ -43,8 +43,8 @@ function M.aRequiredVariableWithNoValueSaysWhatItIsFor()
         )
     )
     local _, err = template.values(manifest, "x", "d")
-    assert(err:find("who wrote it", 1, true), err)
-    assert(err:find("--set author=", 1, true), err)
+    assert(err:has("who wrote it"), err)
+    assert(err:has("--set author="), err)
 end
 
 return M

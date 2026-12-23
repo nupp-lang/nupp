@@ -28,6 +28,13 @@ local builtinExtensions = require("nupp.compiler.builtinextensions")
 local standardSurface = require("nupp.compiler.standardsurface")
 local narrowing = require("nupp.compiler.types.narrowing")
 
+local regex = require("regex")
+local PARENTPATTERN = regex.compile([[(?s)^(.*)\.([^.]+)$]])
+local NAMESPACEPATTERN = regex.compile([[^(types\.derive)\.([A-Za-z0-9_]+)$]])
+local NAMESPACEPATTERN2 = regex.compile([[^(types\.reflect)\.([A-Za-z0-9_]+)$]])
+local NAMESPACEPATTERN3 = regex.compile([[^(types)\.([A-Za-z0-9_]+)$]])
+local ROOTNAMEPATTERN = regex.compile([[^[^.]+]])
+
 local isA = relations.isA
 local rawType = T.unwrapOwnership
 local subtract = narrowing.subtract
@@ -219,7 +226,8 @@ export function install(c: state.Checker): state.ExprHandlers
                 end
                 return resolved
             end
-            local parent, last = candidate:match("^(.*)%.([^.]+)$")
+            local parentmatch = PARENTPATTERN:find(candidate)
+            local parent, last = parentmatch?.:get(1), parentmatch?.:get(2)
             if not parent then
                 break
             end
@@ -402,13 +410,16 @@ export function install(c: state.Checker): state.ExprHandlers
         end
         local namespace, intrinsicMember = nil, nil
         if identity then
-            namespace, intrinsicMember = identity:match("^(types%.derive)%.([%w_]+)$")
+            local namespacematch = NAMESPACEPATTERN:find(identity)
+            namespace, intrinsicMember = namespacematch?.:get(1), namespacematch?.:get(2)
         end
         if not namespace and identity then
-            namespace, intrinsicMember = identity:match("^(types%.reflect)%.([%w_]+)$")
+            local namespacematch2 = NAMESPACEPATTERN2:find(identity)
+            namespace, intrinsicMember = namespacematch2?.:get(1), namespacematch2?.:get(2)
         end
         if not namespace and identity then
-            namespace, intrinsicMember = identity:match("^(types)%.([%w_]+)$")
+            local namespacematch3 = NAMESPACEPATTERN3:find(identity)
+            namespace, intrinsicMember = namespacematch3?.:get(1), namespacematch3?.:get(2)
         end
         if not namespace and identity == "own.manage" then
             namespace, intrinsicMember = "own", "manage"
@@ -577,7 +588,7 @@ export function install(c: state.Checker): state.ExprHandlers
             -- case instead of protecting it.
             local declared = key and c.lookupEntry(key)
             if key and declared then
-                local rootName = key:match("^[^.]+")
+                local rootName = ROOTNAMEPATTERN:find(key)?.text
                 local globalRoot = rootName and c.env and c.env.globals and c.env.globals[rootName]
                 local localRoot = rootName and c.lookupEntry(rootName)
                 local declaredRoot = declared.definition and declared.definition.qualifiedRootDefinition

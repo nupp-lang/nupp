@@ -122,6 +122,10 @@ local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local indexedViews = require("nupp.compiler.types.indexedviews")
 local capabilities = require("nupp.compiler.capabilities")
 
+local regex = require("regex")
+local INTEGERPATTERN = regex.compile([[^[0-9]+$]])
+local TEXTPATTERN = regex.compile([[[LUlu]+$]])
+
 local isA = relations.isA
 local subtract = narrowing.subtract
 
@@ -367,9 +371,9 @@ export function install(c: state.Checker): state.ExprHandlers
             end
         end
         if node.kind == "number" and node.token then
-            local text = node.token.text:gsub("_", ""):gsub("[uUlL]+$", "")
+            local text = TEXTPATTERN:replace(node.token.text:replace("_", ""), "")
             local wide = node.inferredType and (node.inferredType.tag == "int64" or node.inferredType.tag == "uint64")
-            if wide and text:match("^%d+$") then
+            if wide and INTEGERPATTERN:test(text) then
                 local word: integer = 0
                 for index = 1, #text do
                     word = word * 10 + (text:byte(index) as integer) - 48

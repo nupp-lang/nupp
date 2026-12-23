@@ -10,6 +10,9 @@ module nupp.tools.cli.build
 
 local cliModule = require("io.cli")
 
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([[[^[:space:],]+]])
+
 local REPORT_SCHEMA = {
     type = "object",
     description = "What a build reported and what it produced.",
@@ -269,7 +272,8 @@ local function run(options: any): integer
     local without: {string}? = nil
     if values.without ~= nil then
         local names: {string} = {}
-        for name in (values.without as string):gmatch("[^,%s]+") do
+        for namematch in NAMEPATTERN:each(values.without as string) do
+            local name = namematch.text
             names[#names + 1] = name
         end
         without = names

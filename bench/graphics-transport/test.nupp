@@ -5,7 +5,7 @@ local packet = require("nupp.graphics.transport.packet")
 
 local function refuses(source: string, expected: string): nil
     local ok, reason = pcall(packet.decode, source)
-    assert(not ok and tostring(reason):find(expected, 1, true), tostring(reason))
+    assert(not ok and tostring(reason):has(expected), tostring(reason))
 end
 
 for _, name in ipairs({"tecs-shapes", "vertex-triangle"}) do

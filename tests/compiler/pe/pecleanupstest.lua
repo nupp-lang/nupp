@@ -23,6 +23,12 @@ local semantic = require("nupp.compiler.vm.coregraphverify")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local taggedvalues = require("nupp.compiler.vm.taggedvalues")
 local route = require("nupp.compiler.pe.route")
+
+local regex = require("regex")
+local CANNOTCOMPILEPATTERN = regex.compile(
+    [[^cannot compile function `testing`: unsupported function that acquires cleanups: owning temporary in a condition at [^ ]+:[0-9]+:[0-9]+$]]
+)
+local NAMEPATTERN = regex.compile([[([A-Za-z]+)$]])
 local M = {}
 
 local NAME = "pecleanups"
@@ -757,7 +763,7 @@ end
 
 -- The graphs of `body`, functions appended to the fixture's opening, by name.
 local function compiled(body)
-    local head = SOURCE:sub(1, (SOURCE:find("\n-- A file that holds the file it is given.", 1, true)))
+    local head = SOURCE:sub(1, (SOURCE:index("\n-- A file that holds the file it is given.")))
 
     return byName(program.compile(recordfactory.describe({checked(head .. body)}, NAME), route.profile()))
 end
@@ -933,13 +939,7 @@ function M.temporariesInAConditionAreRefused()
         .. "        return 1\n    end\n    return 0\nend\n"
     local ok, problem = pcall(compiled, body)
     test(not ok, "built")
-    assert(
-        tostring(problem)
-            :find(
-                "^cannot compile function `testing`: unsupported function that acquires cleanups: owning temporary in a condition at [^ ]+:%d+:%d+$"
-            ),
-        tostring(problem)
-    )
+    assert(CANNOTCOMPILEPATTERN:test(tostring(problem)), tostring(problem))
 end
 
 function M.callsThatMakeOwnersAreMade()
@@ -1049,7 +1049,7 @@ export const result = spent
     -- closure's first argument is the owner it runs.
     local keys = {}
     for _, set in ipairs(sets) do
-        local name = set.key:match("(%a+)$")
+        local name = NAMEPATTERN:find(set.key)?.:get(1)
         test.eq(set.op .. " of " .. name, "Closure of " .. name)
         test.eq(set.args[1], ids[name])
         keys[name] = set.key

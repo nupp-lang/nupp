@@ -16,6 +16,9 @@
 local fused = require("nupp.codec.json.aot")
 local lunajson = require("nupp.runtime.provider.lunajson")
 
+local regex = require("regex")
+local REPORTEDPATTERN = regex.compile([[at byte ([0-9]+)]])
+
 local M = {}
 
 local NULL = setmetatable({}, {
@@ -478,7 +481,7 @@ function M.theFusedDecoderRejectsEveryDocumentLunajsonRejects()
         )
         -- An out-of-range number and a repeated member name are named alike,
         -- at the byte where each begins.
-        if tostring(theirError):find("out of range", 1, true) or tostring(theirError):find("duplicate", 1, true) then
+        if tostring(theirError):has("out of range") or tostring(theirError):has("duplicate") then
             assert(
                 myError == theirError,
                 string.format("%s: fused says %s but lunajson says %s", show(text), myError, theirError)
@@ -500,7 +503,7 @@ function M.theFusedDecoderRejectsEveryDocumentLunajsonRejects()
     local accepted, problem = pcall(fused.decode, tooDeep, NULL)
     assert(not accepted, "1,025 nested containers were accepted")
     assert(
-        tostring(problem):match("at byte 1025"),
+        tostring(problem):has("at byte 1025"),
         "the nesting error did not identify its opening byte: " .. tostring(problem)
     )
 end
@@ -564,7 +567,7 @@ function M.theFusedScanReportsTheSameFirstErrorAsTheScalarReference()
                 message ~= nil,
                 string.format("%s decoded, but the reference raises %d at %d", show(text), code, position)
             )
-            local reported = tonumber(message:match("at byte (%d+)"))
+            local reported = tonumber(REPORTEDPATTERN:find(message)?.:get(1))
             assert(reported ~= nil, string.format("%s reported %q, which names no byte", show(text), message))
             assert(
                 reported == position,
@@ -668,7 +671,7 @@ function M.scanPreservesSparseUnicodeTransitionsAndFirstErrors()
                 local code, position = referenceScan(text)
                 assert(code == INVALID_UTF8, "reference missed malformed UTF-8")
                 local _, message = decodedBy(fused, text)
-                local reported = message and tonumber(message:match("at byte (%d+)"))
+                local reported = message and tonumber(REPORTEDPATTERN:find(message)?.:get(1))
                 assert(
                     reported == position,
                     "malformed UTF-8 at " .. pad .. ": " .. tostring(reported) .. " vs " .. position
@@ -681,7 +684,7 @@ function M.scanPreservesSparseUnicodeTransitionsAndFirstErrors()
         assert(code == INVALID_CONTROL)
         local _, message = decodedBy(fused, text)
         assert(
-            message and tonumber(message:match("at byte (%d+)")) == position,
+            message and tonumber(REPORTEDPATTERN:find(message)?.:get(1)) == position,
             "later Unicode displaced earlier control error"
         )
     end
@@ -700,7 +703,7 @@ function M.everyByteClassPreservesValuesAndFirstErrorsAcrossTransitions()
                     local theirs, other = decodedBy(lunajson, text)
                     assert((message == nil) == (other == nil), "byte-class acceptance at " .. pad .. ":" .. byte)
                     if code ~= OK then
-                        local reported = message and tonumber(message:match("at byte (%d+)"))
+                        local reported = message and tonumber(REPORTEDPATTERN:find(message)?.:get(1))
                         assert(
                             reported == position,
                             "byte-class error at " .. pad .. ":" .. byte .. ": " .. tostring(

@@ -18,6 +18,9 @@ local consteval = require("nupp.compiler.types.consteval")
 local narrowing = require("nupp.compiler.types.narrowing")
 local equalities = require("nupp.compiler.types.equalities")
 
+local regex = require("regex")
+local METHODPATTERN = regex.compile([[^self\.([A-Za-z_][A-Za-z0-9_]*)$]])
+
 local generics = {}
 
 --- A type, as nupp.compiler.types builds them.
@@ -2250,7 +2253,7 @@ instantiateNominal = function(n: T.Nominal, map: Bindings): T.Nominal
     if inst.intrinsicAffine and constArgs[1] then
         local term = constArgs[1]
         local named = term.tag == "constLiteral" and term.value or nil
-        local method = type(named) == "string" and named:match("^self%.([%a_][%w_]*)$") or nil
+        local method = type(named) == "string" and METHODPATTERN:find(named)?.:get(1) or nil
         inst.inherentCleanup = method and T.methodCleanup(method) or T.constFunctionCleanup(term)
     end
     inst.managedCell = n.managedCell

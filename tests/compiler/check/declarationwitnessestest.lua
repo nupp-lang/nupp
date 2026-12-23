@@ -29,7 +29,7 @@ function suite.interfaceWitnessesPreserveNominalCapabilities()
     assert(diagnostics(source) == "")
 
     local function rejected(expression, label)
-        assert(diagnostics(source .. "\n" .. expression):find("NUPP2001", 1, true), label)
+        assert(diagnostics(source .. "\n" .. expression):has("NUPP2001"), label)
     end
 
     rejected("local wrong: Type<Managed> = Native", "concrete witness mismatch")
@@ -49,7 +49,7 @@ function suite.annotationSourcesNormalizeEquivalentPaths()
     assert(define("./src/example.nupp"))
     local other, reason = define("other/example.nupp")
     assert(other == nil)
-    assert(reason:find("already defined", 1, true), reason)
+    assert(reason:has("already defined"), reason)
     registry:removeSource("src/./example.nupp")
     assert(registry:get("ecsname") == nil)
 end

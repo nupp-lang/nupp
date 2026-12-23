@@ -9,7 +9,10 @@ local units = require("nupp.compiler.pe.units")
 local clif = require("nupp.compiler.clif.graph")
 local T = require("nupp.compiler.types")
 local fs = require("nupp.compiler.fs")
-local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([=[(?s)^@(.*)[/\\]]=])
+local ROOT = fs.absolute(assert(ROOTPATTERN:find(debug.getinfo(1, "S").source)?.:get(1)) .. "/..")
 local TARGET = "aarch64-apple-darwin"
 local unitoptions = require("helpers.unitoptions")
 local M = {}
@@ -64,7 +67,7 @@ local function refuses(call, fragment)
     local ok, message = pcall(call)
     assert(not ok, "unsupported physical graph accepted")
     if fragment then
-        assert(tostring(message):find(fragment, 1, true), tostring(message))
+        assert(tostring(message):has(fragment), tostring(message))
     end
 end
 
@@ -636,11 +639,11 @@ end
         end
     end
     assert(found)
-    local outOfRange = source:gsub("-2147483648", "-2147483649")
+    local outOfRange = source:replace("-2147483648", "-2147483649")
     refuses(function()
         compile(outOfRange)
     end)
-    local explicitWide = source:gsub("-2147483648", "-2147483648LL")
+    local explicitWide = source:replace("-2147483648", "-2147483648LL")
     refuses(function()
         compile(explicitWide)
     end)

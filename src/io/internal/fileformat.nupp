@@ -4,6 +4,16 @@ module io.internal.fileformat
 
 local arguments = require("io.internal.argumenterror")
 
+local regex = require("regex")
+local SPACEPATTERN = regex.compile([=[[[:space:]]]=])
+local NUMBERPATTERN = regex.compile([=[[A-Za-z0-9()_]]=])
+local DIGITPATTERN = regex.compile([=[[0-9]]=])
+local PREFIXPATTERN = regex.compile([[[EPep][+\-]?$]])
+local NUMBERPATTERN2 = regex.compile([=[^[+\-]?0[Xx]]=])
+local PREFIXPATTERN2 = regex.compile([[^[+\-]?0]])
+local SIGNEDPATTERN = regex.compile([[^[+\-]?]])
+local LENGTHPATTERN = regex.compile([[^nan\([A-Za-z0-9_]*\)]])
+
 local function opened(child: any): nil
     if child.state.reaped then
         error("attempt to use a closed file", 3)
@@ -27,7 +37,7 @@ local function textreader(child: any, input: any): any
         if count > 1 then
             history = {}
         end
-        local marker = string.find(raw, "\026", 1, true)
+        local marker = raw:index("\0026")
         if marker ~= nil then
             input:unread(string.sub(raw, marker + 1))
             raw = string.sub(raw, 1, marker - 1)
@@ -46,7 +56,7 @@ local function textreader(child: any, input: any): any
             end
         end
         history[#history + 1] = raw
-        local translated = string.gsub(raw, "\r\n", "\n")
+        local translated = raw:replace("\r\n", "\n")
 
         return translated
     end
@@ -59,7 +69,7 @@ local function textreader(child: any, input: any): any
         local pieces: {string} = {}
         for index = #history, 1, -1 do
             local raw = history[index]
-            local logical = string.gsub(raw, "\r\n", "\n")
+            local logical = raw:replace("\r\n", "\n")
             if #logical <= remaining then
                 pieces[#pieces + 1] = raw
                 remaining = remaining - #logical
@@ -160,7 +170,7 @@ local function line(input: any, keepnewline: boolean): (string?, string?)
             end
             return table.concat(chunks)
         end
-        local newline = string.find(chunk, "\n", 1, true)
+        local newline = chunk:index("\n")
         if newline ~= nil then
             input:unread(string.sub(chunk, newline + 1))
             chunks[#chunks + 1] = string.sub(chunk, 1, keepnewline and newline or newline - 1)
@@ -176,7 +186,7 @@ local function number(input: any): (number?, string?)
     if current == nil then
         return nil, reason
     end
-    while current ~= "" and string.match(current, "%s") ~= nil do
+    while current ~= "" and SPACEPATTERN:test(current) do
         current, reason = input:read(1)
         if current == nil then
             return nil, reason
@@ -193,7 +203,7 @@ local function number(input: any): (number?, string?)
     end
     local special = string.lower(current or "")
     if special == "n" or special == "i" then
-        while current ~= nil and current ~= "" and string.match(current, "[%w_()]") ~= nil do
+        while current ~= nil and current ~= "" and NUMBERPATTERN:test(current) do
             take()
         end
     else
@@ -220,7 +230,7 @@ local function number(input: any): (number?, string?)
             if current == "+" or current == "-" then
                 take()
             end
-            while current ~= nil and current ~= "" and string.match(current, "%d") ~= nil do
+            while current ~= nil and current ~= "" and DIGITPATTERN:test(current) do
                 take()
             end
         end
@@ -234,19 +244,19 @@ local function number(input: any): (number?, string?)
     local value = tonumber(prefix)
     -- A malformed exponent is left unread, just as the host's numeric scanner does.
     if value == nil and special ~= "n" and special ~= "i" then
-        prefix = string.gsub(prefix, "[eEpP][+-]?$", "")
+        prefix = PREFIXPATTERN:replace(prefix, "")
         value = tonumber(prefix)
-        if value == nil and string.match(prefix, "^[+-]?0[xX]") ~= nil then
-            prefix = string.match(prefix, "^[+-]?0") or ""
+        if value == nil and NUMBERPATTERN2:test(prefix) then
+            prefix = PREFIXPATTERN2:find(prefix)?.text or ""
             value = tonumber(prefix)
         end
     end
     if special == "n" or special == "i" then
-        local signed = string.match(text, "^[+-]?") or ""
+        local signed = SIGNEDPATTERN:find(text)?.text or ""
         local word = string.lower(string.sub(text, #signed + 1))
         local length = 0
         if string.sub(word, 1, 3) == "nan" then
-            length = #(string.match(word, "^nan%([%w_]*%)") or "nan")
+            length = #(LENGTHPATTERN:find(word)?.text or "nan")
             value = 0 / 0
         elseif string.sub(word, 1, 3) == "inf" then
             length = string.sub(word, 1, 8) == "infinity" and 8 or 3
@@ -358,7 +368,7 @@ export function write(child: any, ...: any): ...any
         end
         local bytes = tostring(value)
         if child.state.filetext then
-            bytes = string.gsub(bytes, "\n", "\r\n")
+            bytes = bytes:replace("\n", "\r\n")
         end
         local pending: string = (output.filepending or "") .. bytes
         output.filepending = pending
@@ -367,10 +377,10 @@ export function write(child: any, ...: any): ...any
         if mode == "no" then
             count = #pending
         elseif mode == "line" then
-            local at = string.find(pending, "\n", 1, true)
+            local at = pending:index("\n")
             while at ~= nil do
                 count = at as integer
-                at = string.find(pending, "\n", at + 1, true)
+                at = pending:index("\n", at + 1)
             end
         end
         if count == 0 and #pending >= (output.filesize or 8192) then

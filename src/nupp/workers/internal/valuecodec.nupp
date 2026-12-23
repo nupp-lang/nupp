@@ -1,6 +1,11 @@
 @!internal
 module nupp.workers.internal.valuecodec
 
+local regex = require("regex")
+local MODULENAMEPATTERN = regex.compile([[(?s)^(.*?)\x00(.+)$]])
+local MEMBERPATTERN = regex.compile([[[^.]+]])
+local RESOLVERECORDPATTERN = regex.compile([[^[A-Za-z_][A-Za-z0-9_]*$]])
+
 -- Copied values crossing isolated execution states.
 --
 -- Arguments, captures, results and channel messages preserve values, not Lua heap
@@ -169,22 +174,25 @@ end
 --- Resolves the record declaration table an address names in this Lua state.
 --- @raises string where the address is malformed or names no exported record here
 local function resolveRecord(address: string): any
-    local moduleName, memberPath = address:match("^(.-)%z(.+)$")
+    local moduleNamematch = MODULENAMEPATTERN:find(address)
+    local moduleName, memberPath = moduleNamematch?.:get(1), moduleNamematch?.:get(2)
     if moduleName == nil or moduleName == "" or memberPath == nil then
         error("nupp: a worker value names an invalid record", 0)
     end
     for _, path in ipairs({moduleName, memberPath}) do
-        if path:sub(1, 1) == "." or path:sub(-1) == "." or path:find("..", 1, true) then
+        if path:sub(1, 1) == "." or path:sub(-1) == "." or path:has("..") then
             error("nupp: a worker value names an invalid record", 0)
         end
-        for member in path:gmatch("[^.]+") do
-            if not member:match("^[%a_][%w_]*$") then
+        for membermatch in MEMBERPATTERN:each(path) do
+            local member = membermatch.text
+            if not RESOLVERECORDPATTERN:test(member) then
                 error("nupp: a worker value names an invalid record", 0)
             end
         end
     end
     local value: any = require(moduleName as string)
-    for member in (memberPath as string):gmatch("[^.]+") do
+    for membermatch2 in MEMBERPATTERN:each(memberPath as string) do
+        local member = membermatch2.text
         if type(value) ~= "table" then
             error("nupp: a worker value names an invalid record", 0)
         end

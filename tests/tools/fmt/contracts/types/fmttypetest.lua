@@ -1,4 +1,7 @@
 local fixture = require("helpers.formatfixture")
+
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[(?s)(.*?)\n]])
 local testAssert = fixture.testAssert
 local fmt = fixture.fmt
 local formatter = fixture.formatter
@@ -16,7 +19,7 @@ function M.supertypesStayOnTheDeclarationLine()
         "\n"
     ) .. "\n"
     local out = formatter:format(src, "supertypes.nupp")
-    if out:find("record m.B is m.A", 1, true) == nil then
+    if not out:has("record m.B is m.A") then
         error("the supertype stays on the header line, got:\n" .. out, 0)
     end
     testAssert.eq(formatter:format(out, "supertypes.nupp"), out, "and the layout is stable")
@@ -28,7 +31,7 @@ function M.severalSupertypesStillFitOnOneLine()
         "\n"
     ) .. "\n"
     local out = formatter:format(src, "supertypes.nupp")
-    if out:find("record m.C is m.A, m.B", 1, true) == nil then
+    if not out:has("record m.C is m.A, m.B") then
         error("a short list of contracts is still a header, got:\n" .. out, 0)
     end
 end
@@ -44,7 +47,8 @@ function M.intersectionsBreakBetweenTheirOverloads()
         .. " A...): ((true, R...) | (false, any))\n"
     local out = formatter:format(src, "overloads.d.nupp")
     local lines = {}
-    for line in out:gmatch("(.-)\n") do
+    for linematch in LINEPATTERN:each(out) do
+        local line = linematch:get(1)
         lines[#lines + 1] = line
     end
     testAssert.eq(#lines, 2, "an overload apiece, got:\n" .. out)
@@ -99,7 +103,7 @@ function M.typeParametersStayOnTheSignatureLine()
     local src = "local xpcall: function<E, A..., R...>(scoped f: function(A...): R...,"
         .. " scoped handler: function(any): E, A...): ((true, R...) | (false, E))\n"
     local out = formatter:format(src, "header.d.nupp")
-    if out:find("local xpcall: function<E, A..., R...>(\n", 1, true) == nil then
+    if not out:has("local xpcall: function<E, A..., R...>(\n") then
         error("the type parameters left the header line, got:\n" .. out, 0)
     end
     testAssert.eq(formatter:format(out, "header.d.nupp"), out, "and the layout is stable")
@@ -132,12 +136,13 @@ function M.longUnionsBreakBetweenTheirMembers()
     local src = "local kind: function(v: any): \"nil\" | \"boolean\" | \"number\" | \"string\""
         .. " | \"table\" | \"function\" | \"thread\" | \"userdata\" | \"cdata\"\n"
     local out = formatter:format(src, "union.d.nupp")
-    for line in out:gmatch("(.-)\n") do
+    for linematch2 in LINEPATTERN:each(out) do
+        local line = linematch2:get(1)
         if #line > 120 then
             error("a member per line keeps every one inside the width, got:\n" .. out, 0)
         end
     end
-    if out:find("\n    | \"boolean\"\n", 1, true) == nil then
+    if not out:has("\n    | \"boolean\"\n") then
         error("the union did not break between its members, got:\n" .. out, 0)
     end
     testAssert.eq(formatter:format(out, "union.d.nupp"), out, "and the layout is stable")

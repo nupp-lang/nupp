@@ -5,7 +5,10 @@ local span = require("bytes.span")
 local generated = require("gemm")
 local gpu = require("io.gpu")
 
-local here = assert(debug.getinfo(1, "S").source:match("^@(.*[/\\])"))
+local regex = require("regex")
+local HEREPATTERN = regex.compile([[(?s)^@(.*[/\\])]])
+
+local here = assert(HEREPATTERN:find(debug.getinfo(1, "S").source)?.:get(1))
 local now = dofile(here .. "clock.lua")
 local size = tonumber(os.getenv("TILED_GEMM_SIZE") or 512)
 assert(size % 16 == 0, "the phase spike takes a multiple-of-sixteen square")

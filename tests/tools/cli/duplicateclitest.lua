@@ -2,6 +2,10 @@ local json = require("testjson")
 local fs = require("nupp.compiler.fs")
 local text = require("nupp.tools.lsp.text")
 local incli = require("helpers.incli")
+
+local regex = require("regex")
+local GROUPSPATTERN = regex.compile([=["groups"[[:space:]]*:[[:space:]]*\[[[:space:]]*\]]=])
+local DIAGNOSTICSPATTERN = regex.compile([=["diagnostics"[[:space:]]*:[[:space:]]*\[[[:space:]]*\]]=])
 local M = {}
 
 local BODY = "local total = value + 1\nlocal twice = total * 2\nreturn twice\n"
@@ -62,8 +66,8 @@ function M.schemaAndEmptyResultsAreMachineReadable()
     local output = capture(dir, "duplicates --json --min-tokens=1000")
     local report = json.decode(output)
     assert(report.ok and #report.groups == 0)
-    assert(output:match('"groups"%s*:%s*%[%s*%]'))
-    assert(output:match('"diagnostics"%s*:%s*%[%s*%]'))
+    assert(GROUPSPATTERN:test(output))
+    assert(DIAGNOSTICSPATTERN:test(output))
 end
 
 function M.invalidOptionsAndIncompleteAuditsFail()
@@ -120,7 +124,7 @@ function M.lspUsesUnsavedBuffersAndAddsUTF16Locations()
     local dispatch = session(dir)
     local uri = text.pathToUri(dir .. "/src/second.nupp")
     -- The non-ASCII comment tests that locations come from the current buffer.
-    local changed = '-- heading\n' .. source("second"):gsub("local total", "--[[😀]] local total", 1)
+    local changed = '-- heading\n' .. source("second"):replace("local total", "--[[😀]] local total", 1)
     dispatch(nil, "textDocument/didOpen", {
         textDocument = {uri = uri, languageId = "nupp", version = 1, text = changed}
     })

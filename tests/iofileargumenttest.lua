@@ -30,11 +30,8 @@ function M.processOptionErrorsKeepAvailableCallFormAndExactDetail()
         local result = child.seek(child, 'bogus');
         return result
     end)
-    assert(colon:find("bad argument #1 to 'seek' (invalid option 'bogus')", 1, true), colon)
-    assert(
-        dot:find("bad argument #" .. (capable and '2' or '1') .. " to 'seek' (invalid option 'bogus')", 1, true),
-        dot
-    )
+    assert(colon:has("bad argument #1 to 'seek' (invalid option 'bogus')"), colon)
+    assert(dot:has("bad argument #" .. (capable and '2' or '1') .. " to 'seek' (invalid option 'bogus')"), dot)
     colon = failure(function()
         local result = child:setvbuf('bogus');
         return result
@@ -43,11 +40,8 @@ function M.processOptionErrorsKeepAvailableCallFormAndExactDetail()
         local result = child.setvbuf(child, 'bogus');
         return result
     end)
-    assert(colon:find("bad argument #1 to 'setvbuf' (invalid option 'bogus')", 1, true), colon)
-    assert(
-        dot:find("bad argument #" .. (capable and '2' or '1') .. " to 'setvbuf' (invalid option 'bogus')", 1, true),
-        dot
-    )
+    assert(colon:has("bad argument #1 to 'setvbuf' (invalid option 'bogus')"), colon)
+    assert(dot:has("bad argument #" .. (capable and '2' or '1') .. " to 'setvbuf' (invalid option 'bogus')"), dot)
 end
 
 function M.processFileValidationPreservesValidResultsAndOffsetSlots()
@@ -60,7 +54,7 @@ function M.processFileValidationPreservesValidResultsAndOffsetSlots()
         local result = child.seek(child, 'cur', false);
         return result
     end)
-    assert(bad:find("bad argument #" .. (capable and '3' or '2') .. " to 'seek' (number expected)", 1, true), bad)
+    assert(bad:has("bad argument #" .. (capable and '3' or '2') .. " to 'seek' (number expected)"), bad)
 end
 
 function M.protectedAndTailCallerNamesRemainTruthfulToHostCapability()
@@ -69,19 +63,19 @@ function M.protectedAndTailCallerNamesRemainTruthfulToHostCapability()
     local ok, message = pcall(child.seek, child, 'bogus')
     assert(not ok)
     local expected = capable and "bad argument #2 to '?'" or "bad argument #1 to 'seek'"
-    assert(message:find(expected, 1, true), message)
+    assert(message:has(expected), message)
     message = failure(function()
         return child:seek('bogus')
     end)
-    assert(message:find(expected, 1, true), message)
+    assert(message:has(expected), message)
     ok, message = pcall(child.setvbuf, child, 'bogus', 128)
     assert(not ok)
     expected = capable and "bad argument #2 to '?'" or "bad argument #1 to 'setvbuf'"
-    assert(message:find(expected, 1, true), message)
+    assert(message:has(expected), message)
     message = failure(function()
         return child:setvbuf('bogus', 128)
     end)
-    assert(message:find(expected, 1, true), message)
+    assert(message:has(expected), message)
 end
 
 function M.optionErrorsNameTheExactPublicCallerLine()
@@ -102,7 +96,7 @@ function M.optionErrorsNameTheExactPublicCallerLine()
         local message = failure(action)
         if type(line) == 'number' and line > 0 then
             local expected = 'iofileargumenttest.lua:' .. tostring(line + 1) .. ': '
-            assert(message:find(expected, 1, true), message)
+            assert(message:has(expected), message)
         end
     end
 end

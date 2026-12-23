@@ -15,7 +15,7 @@ const compilerRoot = assert(os.getenv("NUPP_COMPILER_ROOT"))
 const path = compilerRoot .. "/tests/core/catalog-load-file.lua"
 
 local function cites(message: any, text: string): boolean
-    return string.find(tostring(message), text, 1, true) ~= nil
+    return tostring(message):has(text)
 end
 
 -- Start with a source chunk that has no prepared binary.

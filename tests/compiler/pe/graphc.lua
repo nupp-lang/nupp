@@ -1,6 +1,9 @@
 -- Render a handler graph for the test oracle and the Clang comparison.
 -- The graph's exact types determine the C values and the test harness
 -- supplies the handler ABI and runtime operations from nuppcore.h.
+local regex = require("regex")
+local CALLEEPATTERN = regex.compile([[([A-Za-z0-9_]+)$]])
+
 local TYPES = {
     voidptr = "void *",
     uint64 = "uint64_t",
@@ -55,7 +58,7 @@ end
 
 local function callee(declaration)
     local module = declaration.moduleName
-    return (module:match("([%w_]+)$") or module) .. "_" .. declaration.name
+    return (CALLEEPATTERN:find(module)?.:get(1) or module) .. "_" .. declaration.name
 end
 
 local function cast(kind, expression)

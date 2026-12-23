@@ -29,7 +29,7 @@ local function refuses(action, text)
     local ok, message = pcall(action)
     assert(not ok, "unissued owner permission accepted")
     if text then
-        assert(tostring(message):find(text, 1, true), tostring(message))
+        assert(tostring(message):has(text), tostring(message))
     end
 end
 

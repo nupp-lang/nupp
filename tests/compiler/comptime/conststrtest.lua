@@ -104,7 +104,7 @@ function M.cFunctionPointersDecodeAsCallbackTypes()
     local handler = t.byname.handler
     assert(handler, "the callback field is present")
     local rendered = require("nupp.compiler.types").tostring(handler)
-    assert(rendered:find("function", 1, true), "a pointer to a function reads as one: " .. rendered)
+    assert(rendered:has("function"), "a pointer to a function reads as one: " .. rendered)
 end
 
 function M.theCNamespaceIsTypedFromDeclarations()

@@ -12,6 +12,9 @@ module nupp.tools.cli.fixpoint
 local usageError = require("nupp.tools.cli.error").forCommand("fixpoint")
 local cliModule = require("io.cli")
 
+local regex = require("regex")
+local BUILTBRIDGEPATTERN = regex.compile([[([^\n\r]+)\r?\n?$]])
+
 local REPORT_SCHEMA = {
     type = "object",
     properties = {
@@ -83,7 +86,7 @@ local function coreFixpoint(
     if status ~= 0 then
         return fail("the core bridge did not build: " .. tostring(built))
     end
-    local builtBridge = tostring(built):match("([^\r\n]+)\r?\n?$") or bridge
+    local builtBridge = BUILTBRIDGEPATTERN:find(tostring(built))?.:get(1) or bridge
     local runtime = fs.join(builtBridge, "nupp-core")
     if fs.exists(runtime .. ".exe") then
         runtime = runtime .. ".exe"
@@ -104,7 +107,7 @@ local function coreFixpoint(
         local pairRuntime = fixpoint.stageRuntime(found.directory as string, runtime)
         local packaged, why = require(
             "nupp.tools.vm.packaging"
-        ).coreSeed(root, pairRuntime, found.image as string, (tostring(head):gsub("%s+$", "")), values.packageSeed)
+        ).coreSeed(root, pairRuntime, found.image as string, (tostring(head):trimend()), values.packageSeed)
         if packaged == nil then
             return fail("the core seed did not package: " .. tostring(why))
         end

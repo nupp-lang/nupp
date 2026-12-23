@@ -6,6 +6,9 @@ const filecalls = require("nupp.runtime.filecalls")
 const errors = require("nupp.runtime.filesystemerror")
 const descriptors = require("nupp.runtime.filesystemfd")
 
+local regex = require("regex")
+local PARENTPATTERN = regex.compile([[(?s)^(.*[^/])/+[^/]+/*$]])
+
 export type Info = {
     kind: string,
     size: integer,
@@ -125,7 +128,7 @@ export function mkdir(path: string): (boolean, string?)
     end
     local result = calls.mkdir(path, DIRECTORY_MODE)
     if result == MISSING then
-        local parent = path:match("^(.*[^/])/+[^/]+/*$")
+        local parent = PARENTPATTERN:find(path)?.:get(1)
         if parent ~= nil then
             local made, reason = mkdir(parent)
             if not made then
@@ -157,7 +160,7 @@ export function list(path: string): ({Entry}?, string?)
     local entries: {Entry} = {}
     local offset = 1
     while offset <= #bytes do
-        local stop = assert(bytes:find("\0", offset, true), "filesystem entry lacks its terminator")
+        local stop = assert(bytes:index("\0", offset), "filesystem entry lacks its terminator")
         local name = bytes:sub(offset, stop - 1)
         local entry, failure = info(join(path, name), false)
         if entry == nil then

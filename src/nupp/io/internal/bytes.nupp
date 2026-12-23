@@ -1939,7 +1939,7 @@ local record LineReader is Lines
             return nil, "the line reader is closed"
         end
         while true do
-            const found = self._held:find("\n", self._at + 1, true)
+            const found = self._held:index("\n", self._at + 1)
             if found ~= nil then
                 local line = self._held:sub(self._at + 1, found - 1)
                 if line:sub(-1) == "\r" then

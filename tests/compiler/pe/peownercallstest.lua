@@ -7,6 +7,9 @@ local test = require("assert")
 local corechunk = require("nupp.compiler.vm.corechunk")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
+
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[(?s)(.*?)\n]])
 local M = {}
 
 local NAME = "peownercalls.nupp"
@@ -207,7 +210,8 @@ local function closeOnce(cases)
     local bytes, problem = corechunk.compileProgram(table.concat(parts), NAME, "@" .. NAME, "main")
     assert(bytes, problem)
     local answers = {}
-    for answer in (load(bytes, "@" .. NAME, "b") .. "\n"):gmatch("(.-)\n") do
+    for answermatch in LINEPATTERN:each(load(bytes, "@" .. NAME, "b") .. "\n") do
+        local answer = answermatch:get(1)
         answers[#answers + 1] = answer
     end
     local differing = {}
@@ -278,8 +282,8 @@ function M.anOwnerAWrappedCoroutineCannotTakeClosesOnce()
     local inside = "local w: any = nil local function body(takes h: affine(H, close)): integer"
         .. " local v: function(takes h: affine(H, close)): integer = w @ return eat(h) end"
         .. " const made = coroutine.wrap(body) w = made say(made(open(1)))"
-    local running = inside:gsub("@", "say((pcall(v, open(2))))")
-    local normal = inside:gsub(
+    local running = inside:replace("@", "say((pcall(v, open(2))))")
+    local normal = inside:replace(
         "@",
         "const inner = coroutine.wrap(function(): integer say((pcall(v, open(2)))) return 0 end) inner()"
     )
@@ -889,7 +893,7 @@ function M.anOwnerIsNotHandedOnUntyped()
                 found = problem.msg or problem.message
             end
         end
-        assert(found and found:find(case[2], 1, true), case[1] .. ": " .. tostring(found))
+        assert(found and found:has(case[2]), case[1] .. ": " .. tostring(found))
     end
 end
 

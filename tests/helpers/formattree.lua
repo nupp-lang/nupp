@@ -19,10 +19,13 @@
 local envMod = require("nupp.compiler.project.env")
 
 local HERE = require("helpers.paths").absoluteTests
+
+local regex = require("regex")
+local ROOTPATTERN = regex.compile([[(?s)^(.*)/[^/]+$]])
 -- The parent named outright rather than `HERE .. "/.."`, which lists nothing: the
 -- source listing takes the include roots as spelled, and a path with a `..` in the
 -- middle of it does not match what is under them.
-local ROOT = assert(HERE:match("^(.*)/[^/]+$"), "tests directory has no parent")
+local ROOT = assert(ROOTPATTERN:find(HERE)?.:get(1), "tests directory has no parent")
 local NUPP = ROOT .. "/bin/nupp"
 local PARTS = 4
 

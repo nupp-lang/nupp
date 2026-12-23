@@ -32,7 +32,7 @@ recursive = {
 }
 for _ = 1, 2 do
     local ok, problem = pcall(bridge.decoder, recursive)
-    assert(not ok and tostring(problem):find("recursive", 1, true))
+    assert(not ok and tostring(problem):has("recursive"))
 end
 assert(attempts == 1)
 bridge.clear()
@@ -72,7 +72,7 @@ local clearing = {
 }
 for _ = 1, 2 do
     local ok, problem = pcall(bridge.decoder, clearing)
-    assert(not ok and tostring(problem):find("initializing", 1, true))
+    assert(not ok and tostring(problem):has("initializing"))
 end
 assert(attemptsToClear == 1)
 bridge.clear()

@@ -44,7 +44,7 @@ function M.widthBreaksALineOverTheGivenWidth()
     assert(defaultOk and atDefault == "", "the signature already fits 120 columns: " .. atDefault)
 
     local narrow, narrowOk = run(dir, "fmt --width 60 --check")
-    assert(not narrowOk and narrow:find("wide.nupp", 1, true), "the same signature does not fit 60: " .. narrow)
+    assert(not narrowOk and narrow:has("wide.nupp"), "the same signature does not fit 60: " .. narrow)
 
     local out, ok = run(dir, "fmt --width 60 -w")
     assert(ok, "formatting at width 60 succeeds: " .. out)
@@ -55,7 +55,7 @@ function M.widthBreaksALineOverTheGivenWidth()
 
     local nowDefault, nowDefaultOk = run(dir, "fmt --check")
     assert(
-        not nowDefaultOk and nowDefault:find("wide.nupp", 1, true),
+        not nowDefaultOk and nowDefault:has("wide.nupp"),
         "but the width-60 form is not the width-120 form: " .. nowDefault
     )
     os.execute("rm -rf '" .. dir .. "'")
@@ -65,10 +65,10 @@ function M.widthRejectsATooSmallOrNonNumericValue()
     local dir = tempProject({["nupp.lua"] = 'return { include = { "src" } }\n', ["src/x.nupp"] = FORMATTED,})
     local out, ok = run(dir, "fmt --width 5 --check")
     assert(not ok, "a width under 20 is refused")
-    assert(out:find("at least 20", 1, true), "and says why: " .. out)
+    assert(out:has("at least 20"), "and says why: " .. out)
     out, ok = run(dir, "fmt --width columns --check")
     assert(not ok, "a non-numeric width is refused")
-    assert(out:find("whole number", 1, true), "and says why: " .. out)
+    assert(out:has("whole number"), "and says why: " .. out)
     os.execute("rm -rf '" .. dir .. "'")
 end
 
@@ -83,7 +83,7 @@ function M.refusesToFormatWhatItCannotParse()
     })
     local out, ok = run(dir, "fmt -w")
     assert(not ok, "a project with a file that does not parse fails")
-    assert(out:find("broken.nupp", 1, true), "and says which file: " .. out)
+    assert(out:has("broken.nupp"), "and says which file: " .. out)
     assert(readFile(dir .. "/src/broken.nupp") == broken, "the broken file is left exactly as it is")
     assert(readFile(dir .. "/src/messy.nupp") == FORMATTED, "and the rest of the project is still formatted")
     os.execute("rm -rf '" .. dir .. "'")

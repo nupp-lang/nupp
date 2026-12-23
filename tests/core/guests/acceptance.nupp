@@ -44,6 +44,33 @@
 -- part's store.
 local json = require("serde.json")
 
+local regex = require("regex")
+local STATUSPATTERN = regex.compile([=[__exit__:([0-9]+)[[:space:]]*$]=])
+local EXITPATTERN = regex.compile([=[__exit__:[0-9]+[[:space:]]*$]=])
+local PARTPATTERN = regex.compile([[^([0-9]+)/([0-9]+)$]])
+local LINEPATTERN = regex.compile([[[^\n]+]])
+local FIXTUREPATTERN = regex.compile([[fixture = "([^"]+)"]])
+local NAMEPATTERN = regex.compile([=[^case ([^[:space:]]+) ([A-Za-z]+) ([0-9]+)$]=])
+local TWINPATTERN = regex.compile([[\.nupp$]])
+local NAMEPATTERN2 = regex.compile([=[(?s)^unit ([^[:space:]]+) ?(.*)$]=])
+local LINEPATTERN2 = regex.compile([[^[^\n]*]])
+local LINEPATTERN3 = regex.compile([=[[[:punct:]]]=])
+local LINEPATTERN4 = regex.compile([[0x[A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9][A-Fa-f0-9]+]])
+local NAMEPATTERN3 = regex.compile([[^RESULT ([A-Za-z0-9]+) ([A-Za-z]+)$]])
+local COSTLYPATTERN = regex.compile([[^COST ([A-Za-z0-9]+) ([0-9]+)$]])
+local LABELPATTERN = regex.compile([[(?s)^FAIL (.*)$]])
+local SHARDSTOPPEDPATTERN = regex.compile([[^shard [0-9]+ stopped]])
+local AUDITNAMEPATTERN = regex.compile([[(?s)^audit-([A-Za-z0-9]+)-([A-Za-z]+)-(.*)$]])
+local DETAILPATTERN = regex.compile([[^[[:space:]\-]+]])
+local NAMEPATTERN4 = regex.compile([=[^RESULT ([^[:space:]]+) ([A-Za-z]+)$]=])
+local UNITNAMEPATTERN = regex.compile([=[(?s)^([^[:space:]]+) ([A-Za-z]+) (.*)$]=])
+local KEYPATTERN = regex.compile([[(NUPP_[A-Z_]+_LIBRARY)=([^\n\r]+)]])
+local LASTPATTERN = regex.compile([[([^\n]+)\n*$]])
+local HEXPATTERN = regex.compile([[^([A-Fa-f0-9]+)]])
+local KINDPATTERN = regex.compile([[^([A-Za-z]+):([^:]+)]])
+local KINDPATTERN2 = regex.compile([[^([A-Za-z]+):([^:]+):?([A-Za-z]*)$]])
+local SYSTEMPATTERN = regex.compile([[(?s)^([^:]*):(.*)$]])
+
 const INVENTORY_SCHEMA = 1
 const COSTS_SCHEMA = 1
 const DEFAULT_TIMEOUT = 1800
@@ -109,7 +136,7 @@ local function fail(message: string): nil
 end
 
 local function quote(value: string): string
-    return "'" .. (value:gsub("'", "'\\''")) .. "'"
+    return "'" .. (value:replace("'", "'\\''")) .. "'"
 end
 
 -- What `command` prints, with its standard error, and its exit status.
@@ -117,9 +144,9 @@ local function capture(command: string): (integer, string)
     local pipe = assert(popen(command .. " 2>&1; echo __exit__:$?"))
     local output = tostring(pipe:read("a"))
     pipe:close()
-    local status = math.tointeger(tonumber(output:match("__exit__:(%d+)%s*$"))) or 255
+    local status = math.tointeger(tonumber(STATUSPATTERN:find(output)?.:get(1))) or 255
 
-    return status, (output:gsub("__exit__:%d+%s*$", ""))
+    return status, (EXITPATTERN:replace(output, ""))
 end
 
 local function read(path: string): string?
@@ -146,7 +173,7 @@ local function root(): string
     end
     local _, here = capture("pwd")
 
-    return (here:gsub("%s+$", ""))
+    return (here:trimend())
 end
 
 const ROOT = root()
@@ -238,7 +265,8 @@ do
             end
         elseif given == "--part" then
             local text = value(given)
-            local part, parts = text:match("^(%d+)/(%d+)$")
+            local partmatch = PARTPATTERN:find(text)
+            local part, parts = partmatch?.:get(1), partmatch?.:get(2)
             if part == nil then
                 fail("--part needs I/N, not " .. text)
             end
@@ -279,9 +307,10 @@ if options.target ~= nil then
     end
     -- An emulated Windows shell's uname answers x86_64 on an ARM64 machine.
     local _, named = capture("sh " .. quote(ROOT .. "/scripts/host-machine"))
-    local system, machine = (named:gsub("%s+$", "")):match("^([^:]*):(.*)$")
+    local systemmatch = SYSTEMPATTERN:find((named:trimend()))
+    local system, machine = systemmatch?.:get(1), systemmatch?.:get(2)
     system, machine = system or "", machine or ""
-    if system:match("^MINGW") or system:match("^MSYS") then
+    if system:startswith("MINGW") or system:startswith("MSYS") then
         system = "Windows"
     end
     if system ~= host[1] or machine ~= host[2] then
@@ -308,7 +337,8 @@ local function listed(directory: string, command: string, pattern: string): {str
         fail("could not list " .. directory .. ":\n" .. output)
     end
     local lines: {string} = {}
-    for line in output:gmatch("[^\n]+") do
+    for linematch in LINEPATTERN:each(output) do
+        local line = linematch.text
         if line:match(pattern) then
             lines[#lines + 1] = line
         end
@@ -322,11 +352,11 @@ local function guestFixtures(): {[string]: string}
     local text = assert(read(ROOT .. "/src/nupp/core/guestbuild.nupp"), "guestbuild.nupp is missing")
     local fixtures: {[string]: string} = {}
     for name, body in text:gmatch("\n    (%w+) = (%b{})") do
-        local fixture = body:match('fixture = "([^"]+)"')
+        local fixture = FIXTUREPATTERN:find(body)?.:get(1)
         if fixture ~= nil then
-            if body:find("rooted = true", 1, true) then
+            if body:has("rooted = true") then
                 fixtures[name] = fixture .. ".nupp"
-            elseif body:find("generated = true", 1, true) then
+            elseif body:has("generated = true") then
                 fixtures[name] = "tests/core/guests/run.lua"
             else
                 fixtures[name] = "tests/core/" .. fixture .. ".nupp"
@@ -342,13 +372,14 @@ local function selections(): ({Selection}, {[string]: Selection})
     local byName: {[string]: Selection} = {}
     local fixtures = guestFixtures()
     for _, line in ipairs(listed(GUESTS, "--list", "^case ")) do
-        local name, how, limit = line:match("^case (%S+) (%a+) (%d+)$")
+        local namematch = NAMEPATTERN:find(line)
+        local name, how, limit = namematch?.:get(1), namematch?.:get(2), namematch?.:get(3)
         if name ~= nil then
             local sources: {string} = {}
             local fixture = fixtures[name]
             if fixture ~= nil then
                 sources[1] = fixture
-                local twin = fixture:gsub("%.nupp$", ".lua")
+                local twin = TWINPATTERN:replace(fixture, ".lua")
                 if twin ~= fixture and read(ROOT .. "/" .. twin) ~= nil then
                     sources[2] = twin
                 end
@@ -365,10 +396,11 @@ local function selections(): ({Selection}, {[string]: Selection})
         end
     end
     for _, line in ipairs(listed(UNITS, "list", "^unit ")) do
-        local name, paths = line:match("^unit (%S+) ?(.*)$")
+        local namematch2 = NAMEPATTERN2:find(line)
+        local name, paths = namematch2?.:get(1), namematch2?.:get(2)
         if name ~= nil then
             local sources: {string} = {}
-            for path in tostring(paths):gmatch("%S+") do
+            for _, path in ipairs(tostring(paths):fields()) do
                 sources[#sources + 1] = path
             end
             local selection: Selection = {
@@ -508,7 +540,7 @@ local function bounded(name: string, script: string, limit: integer): (integer, 
     local status = capture(("perl -e %s %d %s > %s 2>&1"):format(quote(WATCHDOG), limit, quote(path), quote(log)))
     local printed = read(log) or ""
 
-    return status, status == 124 and printed:find(TIMED_OUT, 1, true) ~= nil, printed
+    return status, status == 124 and printed:has(TIMED_OUT), printed
 end
 
 -- What one selection did in one mode.
@@ -542,10 +574,10 @@ end
 -- A failure as the inventory keeps it: its first line, without the paths
 -- or addresses of this checkout and run.
 local function normalized(text: string): string
-    local line = text:match("^[^\n]*") or ""
-    line = line:gsub(ROOT:gsub("%p", "%%%0"), "<root>")
-    line = line:gsub("0x%x%x%x%x%x%x+", "0x*")
-    line = line:gsub("%s+$", "")
+    local line = LINEPATTERN2:find(text)?.text or ""
+    line = line:gsub(LINEPATTERN3:replace(ROOT, "%${0}"), "<root>")
+    line = LINEPATTERN4:replace(line, "0x*")
+    line = line:trimend()
     if #line > 243 then
         line = line:sub(1, 240) .. "..."
     end
@@ -565,26 +597,29 @@ end
 
 -- Attributes one guest harness line to the row it is about.
 local function guestLine(line: string): nil
-    local name, mode = line:match("^RESULT (%w+) (%a+)$")
+    local namematch3 = NAMEPATTERN3:find(line)
+    local name, mode = namematch3?.:get(1), namematch3?.:get(2)
     if name ~= nil then
         rowFor(rowId("guest", tostring(name), tostring(mode))).finished = true
         return
     end
-    local costly, seconds = line:match("^COST (%w+) (%d+)$")
+    local costlymatch = COSTLYPATTERN:find(line)
+    local costly, seconds = costlymatch?.:get(1), costlymatch?.:get(2)
     if costly ~= nil then
         measured["guest:" .. tostring(costly)] = tonumber(seconds) as number
         return
     end
-    local label = line:match("^FAIL (.*)$")
+    local label = LABELPATTERN:find(line)?.:get(1)
     if label == nil then
         return
     end
     local text = tostring(label)
     -- A shard that stopped is said by its cases' missing results.
-    if text:match("^shard %d+ stopped") then
+    if SHARDSTOPPEDPATTERN:test(text) then
         return
     end
-    local auditName, auditMode, auditRest = text:match("^audit%-(%w+)%-(%a+)%-(.*)$")
+    local auditNamematch = AUDITNAMEPATTERN:find(text)
+    local auditName, auditMode, auditRest = auditNamematch?.:get(1), auditNamematch?.:get(2), auditNamematch?.:get(3)
     if auditName ~= nil and BY_NAME[auditName] ~= nil then
         addFailure(rowFor(rowId("guest", tostring(auditName), tostring(auditMode))), "audit " .. tostring(auditRest))
         return
@@ -592,7 +627,7 @@ local function guestLine(line: string): nil
     for _, candidate in ipairs(MODES) do
         local caseName, rest = text:match("^(%w+)%-" .. candidate .. "(.*)$")
         if caseName ~= nil and BY_NAME[caseName] ~= nil then
-            local detail = tostring(rest):gsub("^[%s%-]+", "")
+            local detail = DETAILPATTERN:replace(tostring(rest), "")
             addFailure(rowFor(rowId("guest", tostring(caseName), candidate)), detail)
             return
         end
@@ -601,17 +636,19 @@ local function guestLine(line: string): nil
 end
 
 local function unitLine(line: string): nil
-    local name, mode = line:match("^RESULT (%S+) (%a+)$")
+    local namematch4 = NAMEPATTERN4:find(line)
+    local name, mode = namematch4?.:get(1), namematch4?.:get(2)
     if name ~= nil then
         rowFor(rowId("unit", tostring(name), tostring(mode))).finished = true
         return
     end
-    local label = line:match("^FAIL (.*)$")
+    local label = LABELPATTERN:find(line)?.:get(1)
     if label == nil then
         return
     end
     local text = tostring(label)
-    local unitName, unitMode, rest = text:match("^(%S+) (%a+) (.*)$")
+    local unitNamematch = UNITNAMEPATTERN:find(text)
+    local unitName, unitMode, rest = unitNamematch?.:get(1), unitNamematch?.:get(2), unitNamematch?.:get(3)
     if unitName ~= nil and BY_NAME["unit:" .. unitName] ~= nil then
         addFailure(rowFor(rowId("unit", tostring(unitName), tostring(unitMode))), tostring(rest))
         return
@@ -633,7 +670,8 @@ local function standardLibraries(): string
         return ""
     end
     local named: {string} = {}
-    for key, value in output:gmatch("(NUPP_[%u_]+_LIBRARY)=([^\r\n]+)") do
+    for keymatch in KEYPATTERN:each(output) do
+        local key, value = keymatch:get(1) as string, keymatch:get(2) as string
         named[#named + 1] = key .. "=" .. quote(value) .. " "
     end
 
@@ -684,7 +722,8 @@ local function runGuests(guests: {Selection}): nil
     end
     print(("acceptance: %d guest cases, log in %s/guests.log"):format(#names, OUT))
     local _, timedOut, printed = bounded("guests", guestScript(names, options.shards), limit)
-    for line in printed:gmatch("[^\n]+") do
+    for linematch2 in LINEPATTERN:each(printed) do
+        local line = linematch2.text
         guestLine(line)
     end
     if timedOut then
@@ -705,7 +744,8 @@ local function runGuests(guests: {Selection}): nil
             end
             local alone = guestLimit(selection)
             local _, killed, again = bounded("guest-" .. selection.name, guestScript({selection.name}, 1), alone)
-            for line in again:gmatch("[^\n]+") do
+            for linematch3 in LINEPATTERN:each(again) do
+                local line = linematch3.text
                 guestLine(line)
             end
             for _, mode in ipairs(MODES) do
@@ -714,7 +754,7 @@ local function runGuests(guests: {Selection}): nil
                     if killed then
                         addFailure(row, ("process timed out after %ds"):format(alone))
                     else
-                        local last = again:match("([^\n]+)\n*$") or "no output"
+                        local last = LASTPATTERN:find(again)?.:get(1) or "no output"
                         addFailure(row, "process stopped: " .. tostring(last))
                     end
                 end
@@ -761,21 +801,22 @@ local function runUnits(units: {Selection}): nil
     capture(("xargs -P %d -n 1 sh < %s"):format(options.jobs, quote(queue)))
     for _, selection in ipairs(units) do
         local printed = read(OUT .. "/unit-" .. selection.name .. ".log") or ""
-        for line in printed:gmatch("[^\n]+") do
+        for linematch4 in LINEPATTERN:each(printed) do
+            local line = linematch4.text
             unitLine(line)
         end
         local seconds = tonumber(read(OUT .. "/unit-" .. selection.name .. ".seconds") or "")
         if seconds ~= nil then
             measured["unit:" .. selection.name] = seconds as number
         end
-        local killed = printed:find(TIMED_OUT, 1, true) ~= nil
+        local killed = printed:has(TIMED_OUT)
         for _, mode in ipairs(MODES) do
             local row = rowFor(rowId("unit", selection.name, mode))
             if not row.finished then
                 if killed then
                     addFailure(row, ("process timed out after %ds"):format(limit))
                 else
-                    local last = printed:match("([^\n]+)\n*$") or "no output"
+                    local last = LASTPATTERN:find(printed)?.:get(1) or "no output"
                     addFailure(row, "process stopped: " .. tostring(last))
                 end
             end
@@ -822,7 +863,7 @@ local function digest(paths: {string}): string?
         return nil
     end
 
-    return output:match("^(%x+)")
+    return HEXPATTERN:find(output)?.:get(1)
 end
 
 for _, selection in ipairs(chosen) do
@@ -836,7 +877,7 @@ for _, row in pairs(rows) do
     table.sort(row.failures)
     if row.finished then
         row.status = #row.failures == 0 and "pass" or "fail"
-    elseif row.id:match(":harness$") then
+    elseif row.id:endswith(":harness") then
         row.status = "fail"
     end
 end
@@ -949,7 +990,8 @@ if options.inventory then
     end
     -- A row whose selection is gone goes with it.
     for id, row in pairs(merged) do
-        local kind, name = id:match("^(%a+):([^:]+)")
+        local kindmatch = KINDPATTERN:find(id)
+        local kind, name = kindmatch?.:get(1), kindmatch?.:get(2)
         if name ~= "harness" and BY_NAME[kind == "unit" and "unit:" .. tostring(name) or tostring(name)] == nil then
             merged[id] = nil
         end
@@ -962,7 +1004,7 @@ if options.inventory then
     for id, row in pairs(rows) do
         local previous = merged[id]
         -- The harness rows a part finds join what the other parts found.
-        if previous ~= nil and id:match(":harness$") then
+        if previous ~= nil and id:endswith(":harness") then
             for _, failure in ipairs(previous.failures) do
                 addFailure(row, failure)
             end
@@ -1025,7 +1067,7 @@ for _, id in ipairs(sortedIds(rows)) do
             problems[#problems + 1] = ("%s %s: %s"):format(id, row.status, table.concat(row.failures, "; "))
         end
     elseif expected == nil then
-        if row.status ~= "pass" or not id:match(":harness$") then
+        if row.status ~= "pass" or not id:endswith(":harness") then
             problems[#problems + 1] = id .. " is not in the inventory (" .. row.status .. ")"
         end
     elseif row.status == "pass" and expected.status ~= "pass" then
@@ -1046,7 +1088,8 @@ end
 if options.ci and #options.names == 0 then
     for _, id in ipairs(sortedIds(baseline)) do
         local row = baseline[id] as Row
-        local kind, name, mode = id:match("^(%a+):([^:]+):?(%a*)$")
+        local kindmatch2 = KINDPATTERN2:find(id)
+        local kind, name, mode = kindmatch2?.:get(1), kindmatch2?.:get(2), kindmatch2?.:get(3)
         local selection = name ~= nil and BY_NAME[kind == "unit" and "unit:" .. tostring(name) or tostring(name)]
         local inPart = true
         if selection and PARTIAL then

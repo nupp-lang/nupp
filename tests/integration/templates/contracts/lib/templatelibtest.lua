@@ -2,6 +2,9 @@ local fixture = require("helpers.templatefixture")
 local fs = require("nupp.compiler.fs")
 local text = require("nupp.tools.lsp.text")
 local doc = require("nupp.tools.doc")
+
+local regex = require("regex")
+local EDITEDPATTERN = regex.compile([[(?s)return .*?\n]])
 local test = fixture.testAssert
 
 local M = {}
@@ -18,7 +21,7 @@ function M.theSourceDefinesTheLibraryInterface()
     local dir = fixture.tempDirectory()
     local plan = assert(template.plan(assert(template.resolve("lib")), dir, {name = "sample"}))
     for _, file in ipairs(plan.files) do
-        assert(not file.output:match("%.d%.nupp$"), file.output)
+        assert(not file.output:endswith(".d.nupp"), file.output)
     end
     assert(template.write(plan))
 
@@ -51,7 +54,7 @@ function M.theSourceDefinesTheLibraryInterface()
     end
 
     test.eq(signature(source), "function greet(name: string): string")
-    local edited = source:gsub("%): string", "): integer"):gsub('return .-\n', "return #name\n")
+    local edited = EDITEDPATTERN:replace(source:replace("): string", "): integer"), "return #name\n")
     graph.changeDocument(library, edited)
     test.eq(signature(edited), "function greet(name: string): integer")
     test.eq(graph.checkFile(consumer).diags[1].code, "NUPP2001")

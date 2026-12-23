@@ -321,7 +321,7 @@ end
 function M.formatRoundTrip()
     local source = "local value=do\nlocal n=2\nif n>1 then yield n else yield 0 end\nend\nreturn value\n"
     local formatted = fmt.format(source)
-    assert(formatted:find("    local n = 2", 1, true), formatted)
+    assert(formatted:has("    local n = 2"), formatted)
     assert(fmt.format(formatted) == formatted)
     assert(run(formatted) == 2)
 end

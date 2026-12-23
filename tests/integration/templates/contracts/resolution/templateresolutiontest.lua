@@ -19,8 +19,8 @@ end
 function M.anUnknownBareNameNamesTheBuiltInsRatherThanGuessing()
     local source, err = template.resolve("nosuchtemplate")
     testAssert.eq(source, nil, "an unknown name resolves to nothing")
-    assert(err:find("no built-in template is called", 1, true), err)
-    assert(err:find("app", 1, true), "the complaint lists what there is: " .. err)
+    assert(err:has("no built-in template is called"), err)
+    assert(err:has("app"), "the complaint lists what there is: " .. err)
 end
 
 function M.aLeadingDotOrSlashIsADirectory()
@@ -55,20 +55,20 @@ end
 function M.aRevisionGivenTwiceIsRefused()
     local source, err = template.resolve("owner/repo@v1", nil, "v2")
     testAssert.eq(source, nil, "two revisions resolve to nothing")
-    assert(err:find("given twice", 1, true), err)
+    assert(err:has("given twice"), err)
 end
 
 function M.fromRefusesATemplateArgumentAndARevision()
     local _, both = template.resolve("app", "/some/dir")
-    assert(both:find("one too many", 1, true), both)
+    assert(both:has("one too many"), both)
     local _, rev = template.resolve(nil, "/some/dir", "v1")
-    assert(rev:find("no meaning", 1, true), rev)
+    assert(rev:has("no meaning"), rev)
 end
 
 function M.aBuiltInHasNoRevisions()
     local source, err = template.resolve("app", nil, "v1")
     testAssert.eq(source, nil, "a pinned built-in resolves to nothing")
-    assert(err:find("no revisions", 1, true), err)
+    assert(err:has("no revisions"), err)
 end
 
 return M

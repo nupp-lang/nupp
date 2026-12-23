@@ -81,18 +81,18 @@ do
     local missing = raised(function(): nil
         local _ = db:firstas(shows, "select id from shows where id = 1")
     end)
-    check(tostring(missing):find("title", 1, true) ~= nil)
+    check(tostring(missing):has("title"))
     local mismatched = raised(function(): nil
         local _ = db:firstas(shows, "select title as id, title from shows where id = 1")
     end)
-    check(tostring(mismatched):find("id", 1, true) ~= nil)
+    check(tostring(mismatched):has("id"))
 
     -- A parameter no member is named for is refused, naming it.
     local unnamed = raised(function(): nil
         local insert = db:prepare("insert into shows (id, title) values (:id, :name)")
         insert:bindrecord(shows, Show(id = 3, title = "x"))
     end)
-    check(tostring(unnamed):find(":name", 1, true) ~= nil)
+    check(tostring(unnamed):has(":name"))
     check(provider.openhandles() == 1)
 end
 

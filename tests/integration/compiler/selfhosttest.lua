@@ -899,7 +899,7 @@ function M.missingNestedTypesDoNotFallThroughToModules()
         local diags = check.check(result, "test.nupp", localEnv)
         testAssert.eq(#diags, 1, case[2])
         testAssert.eq(diags[1].code, "NUPP2101", case[2])
-        assert(diags[1].msg:find("unknown nested type", 1, true), diags[1].msg)
+        assert(diags[1].msg:has("unknown nested type"), diags[1].msg)
     end
     testAssert.eq(table.concat(attempted, ", "), "", "a missing member does not change namespaces")
 end

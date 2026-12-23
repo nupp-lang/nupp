@@ -4,6 +4,9 @@ local fixture = require("nupp.graphics.transport.fixture")
 local packet = require("nupp.graphics.transport.packet")
 local replay = require("nupp.graphics.transport.replay")
 
+local regex = require("regex")
+local STALEPATTERN = regex.compile([[("SetVertexBuffer":\{"buffer":\{"PointerId":\[1,)1]])
+
 for _, name in ipairs({"tecs-shapes", "vertex-triangle"}) do
     local payload = fixture.read("fixtures/" .. name .. "/frame.packet")
     local decoded = packet.decode(payload)
@@ -15,10 +18,10 @@ for _, name in ipairs({"tecs-shapes", "vertex-triangle"}) do
         assert(pixels:sub(1, 4) == string.char(0, 0, 0, 255), "vertex frame border is not black")
         local b, g, r, a = pixels:byte(center, center + 3)
         assert(r == 255 and g > b and b > 0 and a == 255, "vertex frame center did not render")
-        local stale, changed = payload:gsub('("SetVertexBuffer":{"buffer":{"PointerId":%[1,)1', "%12", 1)
+        local stale, changed = STALEPATTERN:replace(payload, "${1}2", 1)
         assert(changed == 1, "vertex packet has no vertex-buffer reference")
         local ok, failure = pcall(replay.replay, packet.decode(stale))
-        assert(not ok and tostring(failure):find("stale GPU resource generation", 1, true), tostring(failure))
+        assert(not ok and tostring(failure):has("stale GPU resource generation"), tostring(failure))
     else
         local first = pixels:sub(1, 4)
         local changed = false

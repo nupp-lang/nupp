@@ -867,7 +867,7 @@ return answer
     test.eq(entry.term.kind, "return")
     test.eq(entry.term.value, sourceParameter)
 
-    local afterMove = source:gsub("return answer", "return answer + original.x")
+    local afterMove = source:replace("return answer", "return answer + original.x")
     local path = "=struct_move.nupp"
     local diagnostics = checker.check(
         parser.parse(afterMove, path),
@@ -886,7 +886,7 @@ end
 local function refuses(action, message)
     local ok, problem = pcall(action)
     test.eq(ok, false)
-    assert(tostring(problem):find(message, 1, true), tostring(problem))
+    assert(tostring(problem):has(message), tostring(problem))
 end
 
 local function identity(kind, value)

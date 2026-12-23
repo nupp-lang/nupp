@@ -4,7 +4,7 @@ module nupp.tools.cli.testrunner
 -- Worker commands are read by a POSIX shell on every supported test host. The
 -- Windows runner installs Git Bash before it starts a worker.
 local function shellQuote(text: string): string
-    return "'" .. text:gsub("'", "'\\''") .. "'"
+    return "'" .. text:replace("'", "'\\''") .. "'"
 end
 
 export function run(args: any): integer

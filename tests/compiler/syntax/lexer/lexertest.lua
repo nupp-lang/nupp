@@ -1,6 +1,9 @@
 local testAssert = require("assert")
 local lexer = require("nupp.compiler.syntax.lexer")
 
+local regex = require("regex")
+local LOCALNAMEPATTERN = regex.compile([[^local name = ([A-Za-z]+)]])
+
 local function kindsOf(src)
     local tokens = select(1, lexer.lex(src))
     local out = {}
@@ -84,7 +87,7 @@ function M.triviaArenaProvidersShareOneContract()
             end)
             testAssert.eq(ok, false, "record " .. index .. " must be refused")
             testAssert.eq(
-                tostring(err):match("outside 1%.%.80") ~= nil,
+                tostring(err):has("outside 1..80"),
                 true,
                 "record " .. index .. " names the range: " .. tostring(err)
             )
@@ -346,7 +349,7 @@ function M.stringContinuationsFollowLuaJIT()
         'local s = "a\\\rb"',
     }) do
         testAssert.eq(
-            kindsOf(src):match("^local name = (%a+)"),
+            LOCALNAMEPATTERN:find((kindsOf(src)))?.:get(1),
             "string",
             "one string token for " .. ("%q"):format(src)
         )

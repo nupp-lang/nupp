@@ -12,6 +12,9 @@ local narrow = require("nupp.compiler.check.narrow")
 local T = require("nupp.compiler.types")
 
 local HERE = require("helpers.paths").tests
+
+local regex = require("regex")
+local NUPPPATTERN = regex.compile([[^NUPP2001:[0-9]+$]])
 local env = envMod.new(HERE .. "/..")
 
 local function diagsOf(src, opts)
@@ -1129,11 +1132,7 @@ function M.aCalleeThatWalksARecursiveValueForgetsWhatItsPathsReach()
             "\n"
         ) .. "\nend\n"
         local found = diagsOf(source)
-        testAssert.eq(
-            found == "" or found:match("^NUPP2001:%d+$") ~= nil,
-            true,
-            "only the read can be refused: " .. found
-        )
+        testAssert.eq(found == "" or NUPPPATTERN:test(found), true, "only the read can be refused: " .. found)
 
         return found == ""
     end

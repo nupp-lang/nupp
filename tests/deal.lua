@@ -4,6 +4,10 @@
 -- Longest first into the emptiest bin, the usual makespan heuristic. Ties go
 -- to the lower bin, and items of equal cost go in name order, so every caller
 -- that deals the same items gets the same bins.
+local regex = require("regex")
+local NAMEPATTERN = regex.compile([=[^time ([^[:space:]]+) ([^[:space:]]+)$]=])
+local NAMEPATTERN2 = regex.compile([=[^name ([^[:space:]]+)$]=])
+
 local M = {}
 
 --- A copy of `items`, each `{name = string, cost = number}`, in the order the
@@ -64,12 +68,13 @@ end
 function M.shard(lines, shard, shards, unit)
     local known, names = {}, {}
     for _, line in ipairs(lines) do
-        line = line:gsub("\r$", "")
-        local name, ms = line:match("^time (%S+) (%S+)$")
+        line = line:cutsuffix("\r")
+        local namematch = NAMEPATTERN:find(line)
+        local name, ms = namematch?.:get(1), namematch?.:get(2)
         if name and (tonumber(ms) or 0) > 0 then
             known[name] = tonumber(ms)
         else
-            name = line:match("^name (%S+)$")
+            name = NAMEPATTERN2:find(line)?.:get(1)
             if name then
                 names[#names + 1] = name
             end
@@ -108,7 +113,7 @@ function M.shard(lines, shard, shards, unit)
     return mine, summary
 end
 
-if arg and arg[0] and arg[0]:match("deal%.lua$") then
+if arg and arg[0] and arg[0]:endswith("deal.lua") then
     local shard, shards = tonumber(arg[1]), tonumber(arg[2])
     if arg[1] == "all" then
         shard = "all"

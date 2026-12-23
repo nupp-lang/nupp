@@ -75,7 +75,7 @@ do
         for _, index in ipairs({0, 4, 1.5}) do
             local okay, why = pcall(write, output, index)
             assert(not okay and type(why) == "string", "set bounds must raise")
-            assert((why as string):find("write span index out of bounds", 1, true) ~= nil)
+            assert((why as string):has("write span index out of bounds"))
         end
     end
     lease:commit(2)
@@ -85,7 +85,7 @@ assert(buffer:tostring() == "headXC" and buffer:len() == 6, "commit publishes on
 for _, rhs in ipairs({false, true}) do
     local okay, why = pcall(failed, buffer, rhs)
     assert(not okay and type(why) == "string", "failed writes must unwind the lease")
-    assert((why as string):find(rhs and "span write RHS failed" or "write span index out of bounds", 1, true) ~= nil)
+    assert((why as string):has(rhs and "span write RHS failed" or "write span index out of bounds"))
     assert(buffer:tostring() == "headXC" and buffer:len() == 6, "failed writes do not publish reserved bytes")
     do
         local lease = buffer:reserve(1)

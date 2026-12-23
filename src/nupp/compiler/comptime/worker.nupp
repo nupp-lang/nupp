@@ -13,6 +13,9 @@ local process = require("nupp.compiler.process")
 
 local workerchannel = require("nupp.compiler.workerchannel")
 
+local regex = require("regex")
+local RESTOREBYTESPATTERN = regex.compile([[\\x([A-Fa-f0-9][A-Fa-f0-9])]])
+
 export type Failure = {
     @readonly code: string,
     @readonly message: string,
@@ -57,11 +60,12 @@ local function escapeBytes(text: string): string
 end
 
 local function restoreBytes(text: string): string
-    if not text:find("\\", 1, true) then
+    if not text:has("\\") then
         return text
     end
 
-    return (text:gsub("\\x(%x%x)", function(digits: string): string
+    return (RESTOREBYTESPATTERN:replace(text, function(digitsmatch: regex.Match): string
+        local digits = digitsmatch:get(1) as string
         return string.char(tonumber(digits, 16) as integer)
     end))
 end

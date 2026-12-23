@@ -3,7 +3,7 @@
 -- Runtime error messages as Lua words them, each caught by pcall: the text
 -- after the position, without the variable Lua names after it.
 local function says(ok, message, text)
-    return not ok and string.find(message, text, 1, true) ~= nil
+    return not ok and message:has(text)
 end
 
 local t = {}

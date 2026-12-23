@@ -1,4 +1,8 @@
 local fixture = require("helpers.benchprocess")
+
+local regex = require("regex")
+local RENAMEPATTERN = regex.compile([[[a-z]Ms$]])
+local KEYPATTERN = regex.compile([[Ms$]])
 local testAssert = fixture.testAssert
 local json = fixture.json
 local HERE = fixture.HERE
@@ -41,8 +45,8 @@ function M.aBaselineSchemaIsCheckedWhereItIsRead()
         end
         local renamed = {}
         for key, item in pairs(value) do
-            if type(key) == "string" and key:match("%lMs$") and key ~= "p50Ms" and key ~= "p999Ms" then
-                key = key:gsub("Ms$", "Sec")
+            if type(key) == "string" and RENAMEPATTERN:test(key) and key ~= "p50Ms" and key ~= "p999Ms" then
+                key = KEYPATTERN:replace(key, "Sec")
             end
             renamed[key] = rename(item)
         end
@@ -80,7 +84,7 @@ function M.aBaselineSchemaIsCheckedWhereItIsRead()
     testAssert.eq(comparison.kind, "observational", "a current baseline is compared")
     testAssert.eq(#comparison.verdicts, 1, "a current baseline's durations are compared")
     testAssert.eq(comparison.verdicts[1].withheld, nil, "and nothing about the baseline withholds them")
-    assert(read(stderr):find("nothing is comparable", 1, true) == nil, read(stderr))
+    assert(not read(stderr):has("nothing is comparable"), read(stderr))
 
     -- Twice as fast in the baseline, so this run is a regression the comparison finds.
     local faster = json.decode(json.encode(current))
@@ -102,7 +106,7 @@ function M.aBaselineSchemaIsCheckedWhereItIsRead()
     verdict = comparison.verdicts[1]
     testAssert.eq(verdict.withheld, "baseline-schema", "the schema withholds the interval")
     testAssert.eq(verdict.verdict, "inconclusive", "durations against a version four baseline are inconclusive")
-    assert(read(stderr):find("is schema 4", 1, true) ~= nil, read(stderr))
+    assert(read(stderr):has("is schema 4"), read(stderr))
     testAssert.eq(comparison.baseline.benchmarks[1].summary.medianms, nil, "runner documents stay wire-only")
 
     local older = rename(current)
@@ -118,18 +122,18 @@ function M.aBaselineSchemaIsCheckedWhereItIsRead()
     older.schema = 2
     write(older)
     assert(run(compared) ~= 0, "the runner still requires schema3 or later")
-    assert(read(stderr):find("has schema 2", 1, true) ~= nil)
+    assert(read(stderr):has("has schema 2"))
 
     current.schema = 6
     write(current)
     assert(run(compared) ~= 0, "a foreign schema is refused")
     local problem = read(stderr)
-    assert(problem:find("has schema 6; this bench reads schema 5", 1, true) ~= nil, problem)
+    assert(problem:has("has schema 6; this bench reads schema 5"), problem)
 
     write({benchmarks = {}})
     assert(run(compared) ~= 0, "a document without a schema is refused")
     problem = read(stderr)
-    assert(problem:find("has schema none", 1, true) ~= nil, problem)
+    assert(problem:has("has schema none"), problem)
     os.execute(("rm -rf %q"):format(working))
 end
 

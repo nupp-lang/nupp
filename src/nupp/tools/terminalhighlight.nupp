@@ -27,6 +27,10 @@ module nupp.tools.terminalhighlight
 
 local syntaxstyle = require("nupp.tools.syntaxstyle")
 
+local regex = require("regex")
+local OPENSPATTERN = regex.compile([["[^"]*"]])
+local BODYPATTERN = regex.compile([[(?s)^([^;]*)(;.*)$]])
+
 local terminalhighlight = {}
 
 --- Paints a run of text in a style.
@@ -125,7 +129,7 @@ function terminalhighlight.rows(source: string): {terminalhighlight.Row}
     local function append(text: string, style: string?): nil
         local start = 1
         while true do
-            local finish = text:find("\n", start, true)
+            local finish = text:index("\n", start)
             local piece = finish and text:sub(start, finish - 1) or text:sub(start)
             if piece ~= "" then
                 local row = rows[#rows]
@@ -205,7 +209,8 @@ local function hint(text: string, palette: terminalhighlight.Palette): string
     local out: {string} = {}
     local cursor = 1
     while true do
-        local opens, closes = text:find('"[^"]*"', cursor)
+        local opensmatch = OPENSPATTERN:find(text, cursor)
+        local opens, closes = opensmatch?.start, opensmatch?.stop
         if opens == nil then
             break
         end
@@ -232,7 +237,8 @@ end
 --- @raises never
 function terminalhighlight.bytecode(text: string, palette: terminalhighlight.Palette): string
     local paint = terminalhighlight.paint
-    local body, comment = text:match("^([^;]*)(;.*)$")
+    local bodymatch = BODYPATTERN:find(text)
+    local body, comment = bodymatch?.:get(1), bodymatch?.:get(2)
     if body == nil then
         return paint(palette, "muted", text)
     end

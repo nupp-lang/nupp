@@ -25,6 +25,13 @@ local fs = require("nupp.compiler.fs")
 local moduleTargets = require("nupp.compiler.standardsurface")
 local protocol = require("nupp.tools.build.parallelcheckprotocol")
 
+local regex = require("regex")
+local LINEPATTERN = regex.compile([[parallel worker checked [^\n]*]])
+local NAMEPATTERN = regex.compile([[\.d\.nupp$]])
+local PATHPATTERN = regex.compile([=[recursively checked ([^[:space:]]+)]=])
+local RECURSIVECHECKPATTERN = regex.compile([=[recursive check of ([^[:space:]]+)]=])
+local UNAVAILABLEDECLARATIONPATTERN = regex.compile([[unavailable declaration [^(]*\(([^\x00]+)\x00]])
+
 local join = fs.join
 
 local parallelcheck = {}
@@ -552,7 +559,7 @@ function parallelcheck.run(input: any): (any?, string?)
         -- LuaJIT delivers SIGINT as this error at the interrupted instruction.
         -- Protected worker scopes must not turn Ctrl-C into a successful serial
         -- retry after the user asked the whole command to stop.
-        if tasks.iscancelled(reason) or tostring(reason):match("interrupted!$") ~= nil then
+        if tasks.iscancelled(reason) or tostring(reason):endswith("interrupted!") then
             error(reason, 0)
         end
         report:parallelCounted({
@@ -661,7 +668,8 @@ function parallelcheck.run(input: any): (any?, string?)
                     index
                 ) .. " request=" .. tostring(request.requestId) .. " elapsedMs=" .. tostring(elapsed) .. "\n"
             )
-            for line in channel.said:gmatch("parallel worker checked [^\n]*") do
+            for linematch in LINEPATTERN:each(channel.said) do
+                local line = linematch.text
                 io.stderr:write(line, "\n")
             end
         end
@@ -716,8 +724,8 @@ function parallelcheck.run(input: any): (any?, string?)
     local scanBatchLimit = math.min(SCAN_BATCH_FILES, math.ceil(#ordered / jobCount))
     for _, filename in ipairs(onlyHeaders and {} or envMod.listSourceFiles(inc.env, true)) do
         local path = fs.normalize(filename)
-        if sources[path] == nil and path:match("%.d%.nupp$") then
-            local name = envMod.moduleNameInRoots(inc.env.roots, (path:gsub("%.d%.nupp$", ".nupp")))
+        if sources[path] == nil and path:endswith(".d.nupp") then
+            local name = envMod.moduleNameInRoots(inc.env.roots, (NAMEPATTERN:replace(path, ".nupp")))
             if name ~= nil and moduleTargets.supports(name, target.host) then
                 local _, bytes = os.stat(path, true)
                 if bytes ~= nil then
@@ -856,7 +864,7 @@ function parallelcheck.run(input: any): (any?, string?)
     -- is checked wherever a dependent needs it, as it is in a serial check.
     local projectPaths: {string} = {}
     for path in pairs(sources) do
-        if not path:match("%.lua$") then
+        if not path:endswith(".lua") then
             projectPaths[#projectPaths + 1] = path
         end
     end
@@ -1480,7 +1488,7 @@ function parallelcheck.run(input: any): (any?, string?)
     -- readers imported. The cold check is abandoned to the serial compiler.
     local function acceptRecords(worker: integer, component: integer, request: any): nil
         local answered, answer = pcall(requestWorker, worker, {kind = "records"})
-        if not answered and (tasks.iscancelled(answer) or tostring(answer):match("interrupted!$") ~= nil) then
+        if not answered and (tasks.iscancelled(answer) or tostring(answer):endswith("interrupted!")) then
             error(answer, 0)
         end
         if not answered then
@@ -1578,9 +1586,9 @@ function parallelcheck.run(input: any): (any?, string?)
             return false
         end
         local text = tostring(answer.problem)
-        local path = text:match("recursively checked (%S+)")
-            or text:match("recursive check of (%S+)")
-            or text:match("unavailable declaration [^(]*%(([^%z]+)%z")
+        local path = PATHPATTERN:find(text)?.:get(1)
+            or RECURSIVECHECKPATTERN:find(text)?.:get(1)
+            or UNAVAILABLEDECLARATIONPATTERN:find(text)?.:get(1)
         local needed = path and componentOfPath[fs.normalize(path)]
         if needed == nil or needed == component or (waits[component] or 0) >= maxWaits then
             if tracing() then
@@ -1643,7 +1651,7 @@ function parallelcheck.run(input: any): (any?, string?)
         local began = critical ~= nil and os.monotonic() or 0.0
         local request = requestFor(worker, component)
         local answered, answer = pcall(requestWorker, worker, request)
-        if not answered and (tasks.iscancelled(answer) or tostring(answer):match("interrupted!$") ~= nil) then
+        if not answered and (tasks.iscancelled(answer) or tostring(answer):endswith("interrupted!")) then
             error(answer, 0)
         end
         if not answered then
@@ -1858,7 +1866,7 @@ function parallelcheck.run(input: any): (any?, string?)
                 local path = coreRecords[name].path as string
                 local component = componentForPath[path]
                 local movable: {[integer]: boolean} = {}
-                if component ~= nil and #components[component] == 1 and not path:match("%.lua$") then
+                if component ~= nil and #components[component] == 1 and not path:endswith(".lua") then
                     for lane = 1, jobCount do
                         local reads = true
                         for _, dependency in ipairs(componentDependencies[component]) do

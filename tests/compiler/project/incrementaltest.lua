@@ -2,6 +2,10 @@ local testAssert = require("assert")
 local query = require("nupp.compiler.project.query")
 local incremental = require("nupp.compiler.project.incremental")
 
+local regex = require("regex")
+local DERIVETYPESPATTERN = regex.compile([[(?s)@derive\(types.debug\)]])
+local FUNCTIONANSWERPATTERN = regex.compile([[(?s)function M.answer]])
+
 local M = {}
 
 function M.scannedSyntaxIsReusableOnlyForTheSameSource()
@@ -11,7 +15,7 @@ function M.scannedSyntaxIsReusableOnlyForTheSameSource()
     local inc = incremental.new(".", {memoryOnly = true, cache = false})
     local path = "scanned.nupp"
     local source = "module scanned\nexport const answer = 42\n"
-    local edited = source:gsub("42", "43")
+    local edited = source:replace("42", "43")
     local parsed = parser.parse(source, path)
     local header = headers.of(path, "scanned", parsed)
 
@@ -192,13 +196,13 @@ function M.interfaceCutoffAcrossModules()
     testAssert.eq(coldChecks, 2, "main + dep checked cold")
 
     -- body edit: same interface
-    inc.changeDocument(depPath, (depV1:gsub("n %* 2", "n * 3")))
+    inc.changeDocument(depPath, (depV1:replace("n * 2", "n * 3")))
     local r2 = inc.checkFile(mainPath)
     testAssert.eq(#r2.diags, 0)
     testAssert.eq(inc.q.stats.checkModule, coldChecks + 1, "only dep rechecked after a body edit (interface cutoff)")
 
     -- interface edit: return type changes, dependent must recheck and fail
-    inc.changeDocument(depPath, (depV1:gsub("%): number", "): string"):gsub("n %* 2", "tostring(n)")))
+    inc.changeDocument(depPath, (depV1:replace("): number", "): string"):replace("n * 2", "tostring(n)")))
     local r3 = inc.checkFile(mainPath)
     testAssert.eq(inc.q.stats.checkModule, coldChecks + 3, "dep AND main rechecked after an interface edit")
     testAssert.eq(r3.diags[1] and r3.diags[1].code, "NUPP2001", "dependent sees the new interface")
@@ -217,7 +221,7 @@ function M.theSameTextAgainChecksNothing()
     inc.changeDocument("same.nupp", source)
     testAssert.eq(inc.checkFile("same.nupp"), first, "the same result")
     testAssert.eq(inc.q.stats.checkModule, checks, "and no check")
-    inc.changeDocument("same.nupp", (source:gsub("return 1", "return 2")))
+    inc.changeDocument("same.nupp", (source:replace("return 1", "return 2")))
     assert(inc.checkFile("same.nupp") ~= first, "an edit is checked again")
 end
 
@@ -272,8 +276,8 @@ function M.aFieldRenameTwoModulesDownRechecksTheReader()
     local inc, shapes, lib = pointProject()
     testAssert.eq(#inc.checkFile("main.nupp").diags, 0, "the reader checks")
 
-    inc.changeDocument("shapes.nupp", (shapes:gsub("    x: integer", "    z: integer")))
-    inc.changeDocument("lib.nupp", (lib:gsub("x = 1", "z = 1")))
+    inc.changeDocument("shapes.nupp", (shapes:replace("    x: integer", "    z: integer")))
+    inc.changeDocument("lib.nupp", (lib:replace("x = 1", "z = 1")))
     local stale = inc.checkFile("main.nupp")
     testAssert.eq(stale.diags[1] and stale.diags[1].code, "NUPP2004", "the reader sees the field is gone")
 end
@@ -318,7 +322,7 @@ function M.aRequireChainDeeperThanTheStackIsChecked()
     -- An interface edit at the bottom rechecks the whole chain above it.
     inc.changeDocument(
         dir .. "/m0.nupp",
-        (module(0, "0"):gsub("%(%): number", "(): string"):gsub("return 0", 'return "0"'))
+        (module(0, "0"):replace("(): number", "(): string"):replace("return 0", "return \"0\""))
     )
     ok, r = pcall(inc.checkFile, top)
     assert(ok, "the chain is rechecked rather than overflowing: " .. tostring(r))
@@ -396,11 +400,11 @@ function M.recursiveDerivedGraphRechecksAcrossThreeModules()
     local coldChecks = inc.q.stats.checkModule
     testAssert.eq(coldChecks, 3, "model, bridge, and consumer checked cold")
 
-    inc.changeDocument(modelPath, model:gsub("revision = 1", "revision = 2"))
+    inc.changeDocument(modelPath, model:replace("revision = 1", "revision = 2"))
     testAssert.eq(#inc.checkFile(mainPath).diags, 0, "recursive derive survives a dependency body edit")
     testAssert.eq(inc.q.stats.checkModule, coldChecks + 1, "unchanged derived interface cuts off the two consumers")
 
-    inc.changeDocument(modelPath, model:gsub("   children: {Node}", "   children: {Node}\n   tag: string?"))
+    inc.changeDocument(modelPath, model:replace("   children: {Node}", "   children: {Node}\n   tag: string?"))
     local changed = inc.checkFile(mainPath)
     testAssert.eq(
         inc.q.stats.checkModule,
@@ -441,7 +445,7 @@ function M.changingADeriveProviderReplansItsClaim()
     local inc = incremental.new(dir, {cache = false})
     testAssert.eq(#inc.checkFile(mainPath).diags, 0, "the first provider claim checks")
 
-    inc.changeDocument(modelPath, model:gsub("@derive%(types.debug%)", ""))
+    inc.changeDocument(modelPath, DERIVETYPESPATTERN:replace(model, ""))
     local changed = inc.checkFile(mainPath)
     testAssert.eq(
         changed.diags[1] and changed.diags[1].code,
@@ -500,7 +504,7 @@ function M.countedPointerLogicalSignaturesCrossModuleSummaries()
     local coldChecks = inc.q.stats.checkModule
     testAssert.eq(coldChecks, 2, "the declaration and consumer check cold")
 
-    inc.changeDocument(depPath, dependency:gsub("bodyOnly = 1", "bodyOnly = 2"))
+    inc.changeDocument(depPath, dependency:replace("bodyOnly = 1", "bodyOnly = 2"))
     testAssert.eq(#inc.checkFile(mainPath).diags, 0, "the logical signature survives a dependency body edit")
     testAssert.eq(
         inc.q.stats.checkModule,
@@ -555,14 +559,14 @@ function M.deriveRecipesMemoizeAndPublishBehaviorChanges()
     local coldChecks = inc.q.stats.checkModule
     local coldFingerprint = inc.checkFile(depPath).exports.deriveInterfaceFingerprint
 
-    inc.changeDocument(depPath, dep:gsub("return 1", "return 2"))
+    inc.changeDocument(depPath, dep:replace("return 1", "return 2"))
     testAssert.eq(#inc.checkFile(mainPath).diags, 0, "body edit stays clean")
     local warm = inc.deriveStats()
     testAssert.eq(warm.executions, 1, "a body-only edit reuses the canonical recipe query")
     assert(warm.cacheHits >= 1, "the warm recipe records a cache hit")
     testAssert.eq(inc.q.stats.checkModule, coldChecks + 1, "unchanged derive interface cuts off its consumer")
 
-    inc.changeDocument(depPath, dep:gsub("%{%[string%]%: string%}", "{[integer]: string}"))
+    inc.changeDocument(depPath, dep:replace("{[string]: string}", "{[integer]: string}"))
     testAssert.eq(#inc.checkFile(mainPath).diags, 0, "behavior edit stays well typed")
     testAssert.eq(inc.deriveStats().executions, 2, "a reached field-type edit computes a new plan")
     testAssert.eq(inc.q.stats.checkModule, coldChecks + 3, "changed derive behavior invalidates the requiring module")
@@ -638,7 +642,7 @@ function M.deriveDocumentationChangesInvalidateGeneratedBehavior()
     local coldChecks = inc.q.stats.checkModule
     local coldFingerprint = inc.checkFile(depPath).exports.deriveInterfaceFingerprint
 
-    inc.changeDocument(depPath, dep:gsub("First documentation", "Second documentation"))
+    inc.changeDocument(depPath, dep:replace("First documentation", "Second documentation"))
     testAssert.eq(#inc.checkFile(mainPath).diags, 0, "changed derive documentation stays clean")
     testAssert.eq(inc.deriveStats().executions, 2, "changed documentation materializes a new recipe")
     testAssert.eq(inc.q.stats.checkModule, coldChecks + 2, "changed documentation rechecks the dependent")
@@ -664,7 +668,7 @@ function M.interfaceMetadataEditsRecheckTheirDependents()
             ),
             main = "local dep = require('dep')\nreturn dep.Config()",
             edit = function(dep)
-                return (dep:gsub("= 1", "= 2"))
+                return (dep:replace("= 1", "= 2"))
             end,
         },
         {
@@ -684,7 +688,9 @@ function M.interfaceMetadataEditsRecheckTheirDependents()
                 "\n"
             ),
             edit = function(dep)
-                return (dep:gsub("%(number, string%)", "(string, number)"):gsub("return 1, 'one'", "return 'one', 1"))
+                return (
+                    dep:replace("(number, string)", "(string, number)"):replace("return 1, 'one'", "return 'one', 1")
+                )
             end,
             code = "NUPP2001",
         },
@@ -697,7 +703,10 @@ function M.interfaceMetadataEditsRecheckTheirDependents()
             main = "local dep = require('dep')\nreturn dep.answer()",
             edit = function(dep)
                 return (
-                    dep:gsub("function M.answer", '@deprecated(replacement = "dep.currentAnswer")\nfunction M.answer')
+                    FUNCTIONANSWERPATTERN:replace(
+                        dep,
+                        "@deprecated(replacement = \"dep.currentAnswer\")\nfunction M.answer"
+                    )
                 )
             end,
             code = "NUPP2513",
@@ -1021,7 +1030,7 @@ function M.reflectionDependsOnlyOnTheExportedTypeItReads()
     )
     local coldChecks = inc.q.stats.checkModule
 
-    inc.changeDocument(reflectedPath, reflected:gsub("return {}", "local bodyOnly = 1\nreturn {}"))
+    inc.changeDocument(reflectedPath, reflected:replace("return {}", "local bodyOnly = 1\nreturn {}"))
     testAssert.eq(#inc.checkFile(mainPath).diags, 0)
     testAssert.eq(
         inc.q.stats.checkModule,
@@ -1029,7 +1038,7 @@ function M.reflectionDependsOnlyOnTheExportedTypeItReads()
         "a body edit rechecks the declaration but not its reflecting module"
     )
 
-    inc.changeDocument(unrelatedPath, unrelated:gsub("value: number", "value: string"))
+    inc.changeDocument(unrelatedPath, unrelated:replace("value: number", "value: string"))
     testAssert.eq(#inc.checkFile(mainPath).diags, 0)
     testAssert.eq(
         inc.q.stats.checkModule,
@@ -1037,7 +1046,7 @@ function M.reflectionDependsOnlyOnTheExportedTypeItReads()
         "an unrelated exported field does not recheck the reflecting module"
     )
 
-    inc.changeDocument(reflectedPath, reflected:gsub("name: string", "name: string\n   count: integer"))
+    inc.changeDocument(reflectedPath, reflected:replace("name: string", "name: string\n   count: integer"))
     testAssert.eq(#inc.checkFile(mainPath).diags, 0)
     testAssert.eq(
         inc.q.stats.checkModule,

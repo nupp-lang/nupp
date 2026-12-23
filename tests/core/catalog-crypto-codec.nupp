@@ -1,13 +1,17 @@
 module nupp.core.catalogcryptocodec
 
 const crypto = require("nupp.runtime.core.cryptocodec")
+
+local regex = require("regex")
+local EXPECTEDPATTERN = regex.compile([[(?s)..]])
 cdef function malloc(size: uint64): voidptr
 cdef function free(takes block: voidptr)
 cdef function memcpy(exclusive target: voidptr, source: string, count: uint64): voidptr
 cdef function memcmp(borrows left: voidptr, right: string, count: uint64): int32
 
 local function expected(hex: string): string
-    return (hex:gsub("..", function(pair: string): string
+    return (EXPECTEDPATTERN:replace(hex, function(pairmatch: regex.Match): string
+        local pair = pairmatch.text
         return string.char(assert(tonumber(pair, 16)))
     end))
 end

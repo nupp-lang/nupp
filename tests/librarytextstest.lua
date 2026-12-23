@@ -3,6 +3,14 @@ local fs = require("nupp.compiler.fs")
 local coretexts = require("nupp.compiler.vm.coretexts")
 local generator = require("nupp.core.librarytextsgen")
 local ROOT = require("helpers.paths").root
+
+local regex = require("regex")
+local APPENDSOURCEPATTERN = regex.compile([[(?s)^(.*?)\n-- Matching an option]])
+local LINEPATTERN = regex.compile([[[^\n]+]])
+local NAMEPATTERN = regex.compile([[^export const ([A-Za-z0-9_]+): uint64 = ([0-9]+)ULL$]])
+local BRANCHPATTERN = regex.compile([[^    if id == ([0-9]+)ULL then$]])
+local BRANCHPATTERN2 = regex.compile([[^    elseif id == ([0-9]+)ULL then$]])
+local HEXPATTERN = regex.compile([[strings\.appendWord\(h, b, 0x([A-Fa-f0-9]+)ULL, ([0-9]+)ULL\)]])
 local PATH = ROOT .. "/src/nupp/runtime/core/librarytexts.nupp"
 local M = {}
 
@@ -25,20 +33,23 @@ function M.generatedExportsAndWordBytesMatchTheCanonicalTexts()
     local source = assert(fs.readFile(PATH))
     test.eq(source, generator.source(), "regenerate librarytexts from its canonical generator")
     local exports, branches, current = {}, {}, nil
-    local appendSource = source:match("^(.-)\n%-%- Matching an option") or source
-    for line in appendSource:gmatch("[^\n]+") do
-        local name, id = line:match("^export const ([%w_]+): uint64 = (%d+)ULL$")
+    local appendSource = APPENDSOURCEPATTERN:find(source)?.:get(1) or source
+    for linematch in LINEPATTERN:each(appendSource) do
+        local line = linematch.text
+        local namematch = NAMEPATTERN:find(line)
+        local name, id = namematch?.:get(1), namematch?.:get(2)
         if name then
             assert(not exports[name], "duplicate text export")
             exports[name] = tonumber(id)
         end
-        local branch = line:match("^    if id == (%d+)ULL then$") or line:match("^    elseif id == (%d+)ULL then$")
+        local branch = BRANCHPATTERN:find(line)?.:get(1) or BRANCHPATTERN2:find(line)?.:get(1)
         if branch then
             current = tonumber(branch)
             assert(not branches[current], "duplicate text branch")
             branches[current] = {}
         end
-        for hex, count in line:gmatch("strings%.appendWord%(h, b, 0x(%x+)ULL, (%d+)ULL%)") do
+        for hexmatch in HEXPATTERN:each(line) do
+            local hex, count = hexmatch:get(1), hexmatch:get(2)
             count = tonumber(count)
             assert(current and count >= 1 and count <= 8 and #hex <= count * 2)
             hex = string.rep("0", count * 2 - #hex) .. hex

@@ -31,7 +31,7 @@ local calls = require("nupp.runtime.storagecalls")
 
 local function refuses(borrows write: function(): nil): nil
     local okay, problem = pcall(write)
-    assert(not okay and tostring(problem):find("writable storage", 1, true) ~= nil)
+    assert(not okay and tostring(problem):has("writable storage"))
 end
 
 const immutable = "ab\0cd"

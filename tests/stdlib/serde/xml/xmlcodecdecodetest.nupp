@@ -125,7 +125,7 @@ function M.defaultsApplyAndRequiredMembersAreChecked(): nil
     local err = raised(function(): any
         return xml.codec(Point):decode("<Point><x>1</x></Point>")
     end)
-    test(err.rule == "missing-member" and err.message:find("y", 1, true))
+    test(err.rule == "missing-member" and err.message:has("y"))
 end
 
 local function refusal(doc: string): any
@@ -249,7 +249,7 @@ function M.nestedDeclarationsAreFoundOrNamed(): nil
         return xml.codec(Outer)
     end)
     if not ok then
-        test(tostring(why):find("declarations", 1, true) ~= nil, tostring(why))
+        test(tostring(why):has("declarations"), tostring(why))
     end
 end
 

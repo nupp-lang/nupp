@@ -2,6 +2,11 @@ module nupp.compiler.clif.graph
 
 local graph = require("nupp.compiler.vm.graph")
 local recipes = require("nupp.compiler.vm.machinerecipes")
+
+local regex = require("regex")
+local EMITPATTERN = regex.compile([[^[A-Za-z0-9._]+$]])
+local NUPPPATTERN = regex.compile([[^nupp_[A-Za-z0-9_]*_$]])
+local SYMBOLPATTERN = regex.compile([=[[A-Z]]=])
 local integerOps = {
     IAdd = "iadd",
     ISub = "isub",
@@ -56,7 +61,7 @@ export function emit(g: any, options: any): string
     local handler = native.abi == "handler"
     need(handler and g.nparams == 6 or native.abi == "leaf", "native handler or leaf required")
     local name: string = need(options and options.name, "function name required")
-    need(name:match("^[%w_%.]+$") ~= nil, "invalid function name")
+    need(EMITPATTERN:test(name), "invalid function name")
     local frameOffset: integer = options.frameRegsOff or 32
     need(frameOffset == 32, "unsupported frame window offset")
     local parameters = {}
@@ -79,8 +84,9 @@ export function emit(g: any, options: any): string
             options.helperModules and options.helperModules[declaration.moduleName],
             "helper module is not admitted"
         )
-        need(type(prefix) == "string" and prefix:match("^nupp_[%w_]*_$"), "invalid helper symbol prefix")
-        local symbol = prefix .. declaration.name:gsub("%u", function(letter: string): string
+        need(type(prefix) == "string" and NUPPPATTERN:find(prefix)?.text, "invalid helper symbol prefix")
+        local symbol = prefix .. SYMBOLPATTERN:replace(declaration.name, function(lettermatch: regex.Match): string
+            local letter = lettermatch.text
             return "_" .. letter:lower()
         end)
         local params = {}

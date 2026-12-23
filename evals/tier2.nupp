@@ -90,7 +90,7 @@ local function main(): integer
     if not harness.commandAvailable("claude") then
         error("the `claude` CLI is not on PATH", 0)
     end
-    commit = tier2.git(repo, {"rev-parse", "--short", commit}):match("^%s*(.-)%s*$")
+    commit = tier2.git(repo, {"rev-parse", "--short", commit}):trim()
     if commit == nil or commit == "" then
         error("cannot resolve the commit", 0)
     end
@@ -116,7 +116,7 @@ local function main(): integer
         local agent = harness.runAgent(at, tier2.prompt(names), transcript, model, harness.join(at, "bin"), nil, nil)
         local edited = tier2.touchedTests(at, spec)
         local afterPassed, after = tier2.runSuites(at, names)
-        local subject = tier2.git(repo, {"log", "-1", "--format=%s", commit}):match("^%s*(.-)%s*$") or ""
+        local subject = tier2.git(repo, {"log", "-1", "--format=%s", commit}):trim() or ""
         local record = {
             task = {
                 tier = 2,

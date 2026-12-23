@@ -6,6 +6,10 @@
 -- compiled as a module instance chunk (nupp.runtime.luaload.instance), whose
 -- requires call that `require`; under LuaJIT the compiled Lua a build left is
 -- loaded with one.
+local regex = require("regex")
+local PATTERNPATTERN = regex.compile([[[^;]+]])
+local CHECKOUTPATTERN = regex.compile([[(?s)^(.*)/tests/helpers/[^/]*$]])
+
 local M = {}
 
 -- The native core's module instances: not LuaJIT's setfenv, and the core's
@@ -17,12 +21,12 @@ if rawget(_G, "setfenv") == nil then
 end
 
 -- The checkout this helper lives in, whose src/ holds the modules' sources.
-local checkout = (debug.getinfo(1, "S").source:gsub("^@", ""):gsub("\\", "/"):match("^(.*)/tests/helpers/[^/]*$"))
+local checkout = (CHECKOUTPATTERN:find(((debug.getinfo(1, "S").source:cutprefix("@")):replace("\\", "/")))?.:get(1))
 
 -- The source of module `name` under the checkout's src/: Nupp, or a plain
 -- Lua module's.
 local function sourcefile(name)
-    local base = (checkout or ".") .. "/src/" .. name:gsub("%.", "/")
+    local base = (checkout or ".") .. "/src/" .. name:replace(".", "/")
     for _, path in ipairs({base .. ".nupp", base .. "/init.nupp", base .. ".lua", base .. "/init.lua"}) do
         local file = io.open(path, "rb")
         if file then
@@ -36,8 +40,9 @@ end
 local coreLoaders = {}
 
 local function filename(name)
-    local module = name:gsub("%.", "/")
-    for pattern in package.path:gmatch("[^;]+") do
+    local module = name:replace(".", "/")
+    for patternmatch in PATTERNPATTERN:each(package.path) do
+        local pattern = patternmatch.text
         local path = pattern:gsub("%?", module)
         local file = io.open(path, "rb")
         if file then

@@ -789,10 +789,10 @@ function M.readsBeforeWritesAndKindChangesAreRefused()
     local g = graph.newNative({"int64"}, "int64", "leaf")
     local b = builder.new(g, NATIVE)
     local ok, problem = pcall(builder.read, b, 9)
-    test(not ok and tostring(problem):find("before", 1, true), tostring(problem))
+    test(not ok and tostring(problem):has("before"), tostring(problem))
     builder.write(b, 1, K(1))
     ok, problem = pcall(builder.write, b, 1, K(true))
-    test(not ok and tostring(problem):find("changes kind", 1, true), tostring(problem))
+    test(not ok and tostring(problem):has("changes kind"), tostring(problem))
 end
 
 -- A deterministic generator of programs: `chunks` runs of statements over `width`
