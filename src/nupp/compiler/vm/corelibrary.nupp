@@ -682,8 +682,10 @@ local subjectrows: {Subject} = {
     {
         -- A binary chunk (`load`) installed into the running program,
         -- answering its entry's id, or nil when the bytes are not one; and
-        -- that entry started as a required module's chunk starts. A file of
-        -- their own: librarycalls' top level is full.
+        -- that entry started as a required module's chunk starts; and
+        -- whether a method read from a string is still the string library's
+        -- own function by that name (guestmeta.stringbound). A file of their
+        -- own: librarycalls' top level is full.
         name = "loading",
         range = false,
         output = "loadlibrary",
@@ -692,7 +694,8 @@ local subjectrows: {Subject} = {
             {name = "MODULE_START", id = 206, call = "hostcalls.start", min = 1, max = 1},
             {name = "WORKER_CANCELLATION", id = 236, call = "hostcalls.workercancellation", min = 1, max = 1},
             {name = "INSTRUCTION_BUDGET", id = 243, call = "hostcalls.instructionbudget", min = 2, max = 2},
-            {name = "HOT_REPLACE", id = 253, call = "hostcalls.hotreplace", min = 2, max = 2}
+            {name = "HOT_REPLACE", id = 253, call = "hostcalls.hotreplace", min = 2, max = 2},
+            {name = "STRING_BOUND", id = 216}
         }
     },
     {

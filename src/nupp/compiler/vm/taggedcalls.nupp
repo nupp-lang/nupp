@@ -1516,6 +1516,103 @@ local function methodCallee(ctx: any, node: any, site: any, receiver: integer?):
     return ctx.emit(node, "GetIdx", {owner, key}, "tagged")
 end
 
+-- Whether `t` is a string's type, past its const and literal wrappers.
+local function stringType(t: any): boolean
+    while t and (t.tag == "const" or t.tag == "literal") do
+        t = t.tag == "const" and t.inner or t.base
+    end
+
+    return t ~= nil and t.tag == "string"
+end
+
+-- The library call a method call on a string, `s:find(p)`, may make in
+-- place of calling the method it reads: one giving one result, taking the
+-- receiver and the arguments as they are, or nil. gsub, which may call
+-- back, and format, which may take a pack, are called as written.
+local function boundlibrary(node: any, arguments: integer): integer?
+    if not stringType(node.obj and node.obj.inferredType) or node.trailingCallableCall or node.name == nil then
+        return nil
+    end
+    local spec = stringSpec("string." .. node.name.text)
+    if spec == nil
+        or spec[1] == corelibrary.id("STRING_GSUB")
+        or spec[1] == corelibrary.id("STRING_FORMAT")
+        or arguments < spec[2]
+        or arguments > spec[3]
+        or arguments > corelibrary.ARGUMENTS
+    then
+        return nil
+    end
+
+    return spec[1]
+end
+
+-- A method call on a string whose method is the string library's own
+-- (`guestmeta.stringbound`) calls the library directly, in method form;
+-- any other method, after a program replaces `string.find` or the string
+-- metatable's __index, is called as written. This is the one site that
+-- emits the test, which the language seal removes with replacement.
+local function boundmethod(
+    ctx: any,
+    node: any,
+    id: integer,
+    callee: integer,
+    args: {integer},
+    contract: any,
+    keepResult: boolean,
+    count: integer?
+): any
+    local held = ctx.hold(callee)
+    local heldArgs = {}
+    for index, arg in ipairs(args) do
+        heldArgs[index] = ctx.hold(arg)
+    end
+    local result = ctx.hold(ctx.emit(node, "Nil", {}, "tagged"))
+    local name = ctx.emit(node, "K", {pool(ctx, "str", node.name.text)}, "tagged")
+    local bound = ctx.hold(
+        ctx.emit(node, "LibCall", {corelibrary.id("STRING_BOUND"), ctx.readHeld(held), name}, "tagged")
+    )
+
+    local function operands(c: any): {integer}
+        local values: {integer} = {}
+        for index, handle in ipairs(heldArgs) do
+            values[index] = c.readHeld(handle)
+        end
+
+        return values
+    end
+
+    ctx.when(node, ctx.readHeld(bound), function(c: any): nil
+        local values = operands(c)
+        table.insert(values, 1, corelibrary.immediate(id, true, canonicalforward(c, node)))
+        local answer = landed(c, node, c.emit(node, "LibCall", values, "tagged"))
+        if answer ~= nil then
+            c.write(result, answer)
+        end
+    end)
+    ctx.when(
+        node,
+        ctx.readHeld(bound),
+        function(c: any): nil
+            local answer = landed(c, node, c.invoke(node, c.readHeld(held), operands(c), contract, keepResult))
+            if keepResult and answer ~= nil then
+                c.write(result, answer)
+            end
+        end,
+        nil,
+        true
+    )
+    local value = ctx.readHeld(result)
+    ctx.release(bound)
+    ctx.release(result)
+    for _, handle in ipairs(heldArgs) do
+        ctx.release(handle)
+    end
+    ctx.release(held)
+
+    return count and {value} or value
+end
+
 -- A record method call, `c:m(...)`: the method is called with the receiver
 -- first. With `count`, it keeps that many results and answers them as a list.
 local function callMethod(
@@ -1614,6 +1711,13 @@ local function callMethod(
     -- A dynamic call's signature is made from its own arguments.
     if not site.dynamic and not spreads and not expands then
         padOmitted(ctx, node, args, contract.callSignature, 1)
+    end
+    local bound: integer? = nil
+    if not spreads and not expands and not open and (count == nil or count == 1) and not cleanupGraphs[ctx.g] then
+        bound = boundlibrary(node, #args)
+    end
+    if bound ~= nil then
+        return boundmethod(ctx, node, bound, value, args, contract, keepResult, count)
     end
     local pack = spreads and ctx.varargPack() or nil
     if expands then

@@ -44,7 +44,7 @@ const compiled = require("nupp.runtime.core.compiledcode")
 
 -- The Services fields the collector roots, from `running` through
 -- `boundedError`.
-const ROOTED_FIELDS: uint64 = 19ULL
+const ROOTED_FIELDS: uint64 = 20ULL
 
 cdef function nupp_worker_request_bytes(): int64
 cdef function nupp_worker_cancelled(): int64
@@ -147,6 +147,11 @@ export struct Services
     finalcall: uint64
     -- The builtin string metatable installed by the canonical library values.
     stringmeta: uint64
+    -- The string library's functions by name as its first metatable held
+    -- them, which nothing else writes: a method call on a string calls its
+    -- library function directly while the method it reads is still the one
+    -- here (`guestmeta.stringbound`), or 0.
+    stringmethods: uint64
     -- The failures that landed at frames that own affine values and are
     -- not raised again yet (`guestlanding`): a table from each frame's
     -- address to its failure, once one has landed. A cleanup's failure
@@ -459,6 +464,7 @@ local function initializeHeap(
         native.store64(services, native.fieldOffset<Services>("gcanswer"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("finalcall"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("stringmeta"), 0ULL)
+        native.store64(services, native.fieldOffset<Services>("stringmethods"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("pending"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("structtypes"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("results"), 0ULL)

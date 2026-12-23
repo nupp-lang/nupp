@@ -8,3 +8,4 @@ export const MODULE_START: uint64 = 206ULL
 export const WORKER_CANCELLATION: uint64 = 236ULL
 export const INSTRUCTION_BUDGET: uint64 = 243ULL
 export const HOT_REPLACE: uint64 = 253ULL
+export const STRING_BOUND: uint64 = 216ULL
