@@ -53,8 +53,12 @@ handed no kit does not tier up. It holds:
   instruction's address below its entry's number; `pc` and `info`, an
   entry's key and function info; `code`, `count` and `id`, a function
   info's bytecode, instruction count and id; and `depth`, how many calls
-  deep the code continues, 2 when absent; and `opcodes`, where given, the
-  opcodes that call a function, by number. The pages of a loop's code end
+  deep the code continues, 2 when absent; `opcodes`, where given, the
+  opcodes that call a function, by number; and `catalog`, `functions`,
+  `infos` and `infoBytes`, where given, the context's byte holding the
+  catalog, the catalog's bytes holding its function count and its function
+  infos, and how far apart those are, for a call the cache has lost and
+  whose instruction names its function. The pages of a loop's code end
   with the ids of the functions it continued into, then their count, a
   word each, for a reload to find the loops it breaks (tiering.invalidate).
 - `shortcuts`, where given, the library calls compiled code does not make:
@@ -413,7 +417,13 @@ const CALLEE_LIMIT = 256
 -- holds them (guestops.prepare): by instruction, `{address, code, count,
 -- calls}`, with the functions each of those entered, `depth` calls on.
 -- Nil where nothing was found or the kit names no cache.
-local function callees(kit: any, scope: integer, at: integer, count: integer, depth: integer): any
+--
+-- The cache has one place for many calls, and the compiler's own calls
+-- take places before it looks. A call the cache holds nothing for is read
+-- as entering the function its instruction names, where it names one and
+-- the kit says where the catalog of `context` keeps its functions: the
+-- code is guarded on the function entered either way.
+local function callees(kit: any, context: integer, scope: integer, at: integer, count: integer, depth: integer): any
     local cache = kit.calls
     if cache == nil or depth <= 0 then
         return nil
@@ -428,10 +438,19 @@ local function callees(kit: any, scope: integer, at: integer, count: integer, de
         local entry = entries + (
             (pc >> (cache.shift as integer)) & ((cache.slots as integer) - 1)
         ) * (cache.bytes as integer)
+        local info: integer = 0
         if load(entry + (cache.pc as integer)) == pc then
-            local info = load(entry + (cache.info as integer))
-            local code = info ~= 0 and load(info + (cache.code as integer)) or 0
-            local n = info ~= 0 and load(info + (cache.count as integer)) or 0
+            info = load(entry + (cache.info as integer))
+        elseif cache.catalog ~= nil and cache.opcodes ~= nil and cache.opcodes[load(pc) & 0xff] then
+            local named = (load(pc + 8) as integer) & 0xffffffff
+            local catalog = load(context + (cache.catalog as integer))
+            if named < load(catalog + (cache.functions as integer)) then
+                info = load(catalog + (cache.infos as integer)) + named * (cache.infoBytes as integer)
+            end
+        end
+        if info ~= 0 then
+            local code = load(info + (cache.code as integer))
+            local n = load(info + (cache.count as integer))
             if code ~= 0 and n > 0 and n <= CALLEE_LIMIT then
                 found = found or {}
                 found[
@@ -441,7 +460,7 @@ local function callees(kit: any, scope: integer, at: integer, count: integer, de
                     code = bytes(code, n * INSTRUCTION_BYTES),
                     count = n,
                     id = cache.id ~= nil and load(info + (cache.id as integer)) or nil,
-                    calls = callees(kit, scope, code, n, depth - 1)
+                    calls = callees(kit, context, scope, code, n, depth - 1)
                 }
             end
         end
@@ -466,7 +485,7 @@ local function snapshot(kit: any, record: integer): (any, string?)
     if kit.calls ~= nil then
         local context = load(record + (kit.record.context as integer))
         local scope = load(context + (kit.calls.scope as integer))
-        calls = {address = code, calls = callees(kit, scope, code, count, kit.calls.depth or 2)}
+        calls = {address = code, calls = callees(kit, context, scope, code, count, kit.calls.depth or 2)}
     end
     local text = bytes(code, count * INSTRUCTION_BYTES)
     -- The calls of the function the cache holds nothing for.

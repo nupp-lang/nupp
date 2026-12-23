@@ -226,6 +226,13 @@ local function derived()
             code = offset("nupp.runtime.core.frames", "FunctionInfo", "code"),
             count = offset("nupp.runtime.core.frames", "FunctionInfo", "instructionCount"),
             id = offset("nupp.runtime.core.frames", "FunctionInfo", "id"),
+            functionId = offset("nupp.runtime.core.frames", "Frame", "functionId"),
+            -- Where the catalog keeps each function's info, for a call the
+            -- cache has lost.
+            catalog = context.CATALOG.value,
+            functions = offset("nupp.runtime.core.guestcatalog", "Catalog", "count"),
+            infos = offset("nupp.runtime.core.guestcatalog", "Catalog", "infos"),
+            infoBytes = offset("nupp.runtime.core.frames", "FunctionInfo", "rootDescriptor") + 8,
             opcodes = {[opcode("CallK")] = true}
         }
     }
