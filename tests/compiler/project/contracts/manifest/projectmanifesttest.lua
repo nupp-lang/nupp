@@ -778,6 +778,83 @@ return {build = {kind = "component", entries = {"main"}, reload = true, aot = "r
     remove(compiled)
 end
 
+function M.guestLibrariesWaitForAnImport()
+    local count = 0
+    local root = fixture.tempProject({["scripts/toolchain.pins"] = "OPENSSL_VERSION=1\n"})
+    local config = {_guestLibraryRoot = root}
+    local options = {
+        getenv = function()
+            return nil
+        end,
+        capture = function(command)
+            testAssert.eq(command[2], root .. "/scripts/toolchain")
+            testAssert.eq(command[3], "openssl")
+            count = count + 1
+            return 1, ""
+        end
+    }
+    local bindings = libraries.resolve(root, config, options).bindings
+    assert(not bindings.unknown)
+    local before = libraries.fingerprint(bindings)
+    fixture.write(root .. "/scripts/toolchain.pins", "OPENSSL_VERSION=2\n")
+    assert(libraries.fingerprint(libraries.resolve(root, config, options).bindings) ~= before)
+    testAssert.eq(count, 0, "checking a guest without crypto must not build OpenSSL")
+    assert(bindings.nuppssl.error)
+    testAssert.eq(bindings.nuppssl.dependencies[1], "nuppcrypto")
+    assert(bindings.nuppcrypto.error and bindings.nuppcurl.error)
+    testAssert.eq(count, 1, "one lookup supplies the whole dependency group")
+    options.packaged = true
+    assert(rawget(libraries.resolve(root, config, options).bindings, "nuppcrypto"))
+    testAssert.eq(count, 2)
+    options.packaged = false
+    options.getenv = function(name)
+        if name == "NUPP_CRYPTO_LIBRARY" then
+            return "missing"
+        end
+    end
+    local selected = libraries.resolve(root, config, options).bindings
+    assert(selected.nuppcrypto.error:find("NUPP_CRYPTO_LIBRARY=", 1, true))
+    testAssert.eq(count, 2, "explicit crypto never provisions a fallback")
+    fixture.remove(root)
+end
+
+function M.guestSslFindsItsCryptoDependencyInThePinnedLayout()
+    local root = fs.absolute(fixture.tempProject({}))
+    local windows = package.config:sub(1, 1) == "\\"
+    local directory = windows and "bin" or "lib"
+
+    local function shared(base)
+        return windows and "lib" .. base .. "-3-x64.dll" or libraries.filename(base)
+    end
+
+    local function path(base)
+        return fs.join(fs.join(root, directory), shared(base))
+    end
+
+    fixture.write(path("ssl"), "ssl")
+    local options = {
+        getenv = function()
+            return nil
+        end,
+        capture = function()
+            return 0, root .. "\n"
+        end
+    }
+    local config = {_guestLibraryRoot = root}
+    local missing = libraries.resolve(root, config, options).bindings.nuppssl
+    assert(missing.error:find('requires "nuppcrypto"', 1, true), missing.error)
+    fixture.write(path("crypto"), "crypto")
+    local bindings = libraries.resolve(root, config, options).bindings
+    testAssert.eq(bindings.nuppssl.error, nil)
+    testAssert.eq(bindings.nuppcrypto.reference, path("crypto"))
+    testAssert.eq(bindings.nuppssl.reference, path("ssl"))
+    options.packaged = true
+    local packaged = libraries.resolve(root, config, options).bindings
+    testAssert.eq(packaged.nuppcrypto.reference, "@lib/" .. shared("crypto"))
+    testAssert.eq(packaged.nuppssl.reference, "@lib/" .. shared("ssl"))
+    fixture.remove(root)
+end
+
 function M.libraryFilenamesFollowTheSelectedTarget()
     testAssert.eq(libraries.filename("tecs-physics", "x86_64-pc-windows-gnu"), "tecs-physics.dll")
     testAssert.eq(libraries.filename("tecs-physics", "aarch64-apple-darwin"), "libtecs-physics.dylib")

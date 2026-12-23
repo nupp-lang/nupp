@@ -1286,50 +1286,9 @@ local packagedBindings: any = nil
 -- Whether this process builds one program (`singleProgram`).
 local single = false
 
--- Where the pinned OpenSSL's shared libraries are, provisioned once per
--- machine by scripts/toolchain, or nil when it cannot be: the crypto codec
--- binds it, and finds it here unless NUPP_CRYPTO_LIBRARY names one.
-local function opensslLibraries(root: string): string?
-    -- Asked without a shell, which on Windows is cmd.
-    local process: any = require("nupp.compiler.process")
-    local status, output = process.capture({"sh", root .. "/scripts/toolchain", "openssl"}, {cwd = root})
-    local ok = status == 0
-    local found = tostring(output or ""):match("([^\r\n]+)%s*$")
-    if not ok or found == nil then
-        return nil
-    end
-    local prefix = require("nupp.compiler.fs").fromShell(found as string)
-    -- Windows keeps its DLLs beside the programs.
-    if package.config:sub(1, 1) == "\\" then
-        return prefix .. "/bin"
-    end
-
-    return prefix .. "/lib"
-end
-
--- The name OpenSSL's library `base` is bound by in `directory`: Windows' DLLs
--- carry MinGW's prefix and the ABI version (libcrypto-3.dll), and every other
--- system's the plain name the loader resolves (libcrypto.dylib).
-local function opensslName(directory: string?, base: string): string
-    if directory == nil or package.config:sub(1, 1) ~= "\\" then
-        return base
-    end
-    local fs: any = require("nupp.compiler.fs")
-    for name in fs.children(directory) do
-        local found = (name as string):match("^(lib" .. base .. "%-%d+)%.dll$")
-        if found ~= nil then
-            return found
-        end
-    end
-
-    return base
-end
-
 export function checkedProject(root: string, libraryOnly: boolean?): any
     local directory = libraryOnly and root .. "/src" or root
     if sharedProjects[directory] == nil then
-        local openssl = os.getenv("NUPP_CRYPTO_LIBRARY") == nil and opensslLibraries(root) or nil
-        local opensslSearch: {string}? = openssl ~= nil and {openssl as string} or nil
         local incremental: any = require("nupp.compiler.project.incremental")
         require("nupp.compiler.project.projectconfig")
         require("nupp.compiler.hash")
@@ -1344,26 +1303,11 @@ export function checkedProject(root: string, libraryOnly: boolean?): any
         -- resolves only modules the index declares. The test runner's root is
         -- the repository's, so the runner checks as `main` there.
         local config: any = {
+            _guestLibraryRoot = root,
             include = {"src", "build/core-guest-programs/source", "tests/tools/test/runner"},
             build = {outDir = "build/core-guest-programs/out"},
             libraries = {
                 nuppmarkdown = {name = "nupp_markdown", env = "NUPP_MARKDOWN_LIBRARY", search = markdownSearch},
-                -- zlib is the standard binding, named by NUPP_ZLIB_LIBRARY or
-                -- provisioned on first use (nupp.compiler.project.libraries).
-                -- OpenSSL is named by its variable or found where the pinned
-                -- one is provisioned (`opensslLibraries`).
-                nuppcrypto = {
-                    name = opensslName(openssl, "crypto"),
-                    env = "NUPP_CRYPTO_LIBRARY",
-                    search = opensslSearch
-                },
-                nuppssl = {
-                    name = opensslName(openssl, "ssl"),
-                    env = "NUPP_SSL_LIBRARY",
-                    dependencies = {"nuppcrypto"},
-                    search = opensslSearch
-                },
-                nuppcurl = {name = "curl", env = "NUPP_CURL_LIBRARY", dependencies = {"nuppssl", "nuppcrypto"}},
             },
         }
         -- A packaged project's imports come from its own resolver and the

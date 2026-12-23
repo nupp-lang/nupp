@@ -220,6 +220,96 @@ local function completedDependencies(root: string, outDir: string): {[string]: a
     return state.dependencies
 end
 
+-- Where the pinned OpenSSL's shared libraries are, provisioned once per
+-- machine by scripts/toolchain, or nil when it cannot be: the crypto codec
+-- binds it, and finds it here unless NUPP_CRYPTO_LIBRARY names one.
+local function opensslLibraries(root: string, capture: any): string?
+    -- Asked without a shell, which on Windows is cmd.
+    local status, output = capture({"sh", root .. "/scripts/toolchain", "openssl"}, {cwd = root})
+    local ok = status == 0
+    local found = tostring(output or ""):match("([^\r\n]+)%s*$")
+    if not ok or found == nil then
+        return nil
+    end
+    local prefix = fs.fromShell(found as string)
+    -- Windows keeps its DLLs beside the programs.
+    if package.config:sub(1, 1) == "\\" then
+        return prefix .. "/bin"
+    end
+
+    return prefix .. "/lib"
+end
+
+-- The name OpenSSL's library `base` is bound by in `directory`: Windows' DLLs
+-- carry the ABI and sometimes the platform (libcrypto-3-x64.dll). Every other
+-- system's the plain name the loader resolves (libcrypto.dylib).
+local function opensslName(directory: string?, base: string): string
+    if directory == nil or package.config:sub(1, 1) ~= "\\" then
+        return base
+    end
+    for name in fs.children(directory) do
+        local found = (name as string):match("^(lib" .. base .. "%-%d+%-x64)%.dll$")
+            or (name as string):match("^(lib" .. base .. "%-%d+)%.dll$")
+        if found ~= nil then
+            return found
+        end
+    end
+
+    return base
+end
+
+local function guestLibraries(root: string, getenv: any, options: any): any
+    local openssl = getenv("NUPP_CRYPTO_LIBRARY") == nil
+        and opensslLibraries(root, options.capture or require("nupp.compiler.process").capture)
+        or nil
+    local opensslSearch: {string}? = openssl ~= nil and {openssl as string} or nil
+
+    return {
+        nuppcrypto = {name = opensslName(openssl, "crypto"), env = "NUPP_CRYPTO_LIBRARY", search = opensslSearch},
+        nuppssl = {
+            name = opensslName(openssl, "ssl"),
+            env = "NUPP_SSL_LIBRARY",
+            dependencies = {"nuppcrypto"},
+            search = opensslSearch
+        },
+        nuppcurl = {name = "curl", env = "NUPP_CURL_LIBRARY", dependencies = {"nuppssl", "nuppcrypto"}},
+    }
+end
+
+-- A package must enumerate its files. Explicit selections also belong in
+-- the eager plan, so the fingerprint includes their paths and any errors.
+local function deferGuest(root: string, getenv: any, options: any): string?
+    if options.packaged
+        or getenv("NUPP_CRYPTO_LIBRARY") ~= nil
+        or getenv("NUPP_SSL_LIBRARY") ~= nil
+        or getenv("NUPP_CURL_LIBRARY") ~= nil
+    then
+        return nil
+    end
+    local hash = require("nupp.compiler.hash")
+    local inputs = {root, tostring(options.target)}
+    for _, file in ipairs({"native-libraries", "toolchain.pins"}) do
+        inputs[#inputs + 1] = hash.digest(fs.readFile(fs.join(root, "scripts/" .. file)) or "")
+    end
+    for _, name in ipairs({
+        "NUPP_TOOLCHAIN_DIR",
+        "NUPP_NATIVE_TARGET",
+        "NUPP_CC",
+        "CC",
+        "CFLAGS",
+        "CPPFLAGS",
+        "LDFLAGS",
+        "SDKROOT",
+        "MACOSX_DEPLOYMENT_TARGET",
+        "WindowsSDKVersion",
+        "VCToolsVersion"
+    }) do
+        inputs[#inputs + 1] = getenv(name) or ""
+    end
+
+    return table.concat(inputs, "\0")
+end
+
 --- Resolves project library inputs without building or copying them.
 ---
 --- Missing files remain on their bindings until a target actually uses them.
@@ -239,6 +329,13 @@ export function resolve(root: string, config: any, options: any?): Plan
             else
                 deferred[name] = true
             end
+        end
+    end
+    local guestRoot = config._guestLibraryRoot
+    local guestKey = guestRoot and deferGuest(guestRoot, getenv, options)
+    if guestRoot and not guestKey then
+        for name, library in pairs(guestLibraries(guestRoot, getenv, options)) do
+            configured[name] = library
         end
     end
     for name, library in pairs(config.libraries or {}) do
@@ -432,8 +529,29 @@ export function resolve(root: string, config: any, options: any?): Plan
         inputs[#inputs + 1] = "packaged=" .. tostring(options.packaged == true)
         LAZY[bindings] = table.concat(inputs, "\0")
         PENDING[bindings] = {deferred = deferred, script = script as string}
+    else
+        deferred = {}
+    end
+    if guestKey then
+        LAZY[bindings] = (LAZY[bindings] or "") .. "\0guest\0" .. guestKey
+    end
+    if LAZY[bindings] ~= nil then
         setmetatable(bindings as any, {
             __index = function(table: any, name: string): Binding?
+                -- Resolve the dependency group together so the normal
+                -- search and dependency checks still see every companion.
+                if guestKey and (name == "nuppcrypto" or name == "nuppssl" or name == "nuppcurl") then
+                    local group = resolve(
+                        root,
+                        {_standardLibraries = false, libraries = guestLibraries(guestRoot, getenv, options)},
+                        options
+                    )
+                    for key, binding in pairs(group.bindings) do
+                        rawset(table, key, binding)
+                    end
+
+                    return group.bindings[name]
+                end
                 if not deferred[name] then
                     return nil
                 end
