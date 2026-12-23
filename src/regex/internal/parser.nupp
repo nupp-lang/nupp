@@ -1,0 +1,1076 @@
+@!internal
+
+--[[
+The regex parser: pattern text to the [](regex.internal.syntax) arena.
+
+The dialect is Rust's `regex` crate: literals and escapes, `.`, Perl classes,
+Unicode properties, bracket classes with nesting and set operators, anchors
+and word boundaries, numbered and named groups, greedy and lazy repetition and
+the inline flags `imsxuUR`. Backreferences, look-around and possessive or
+atomic forms are refused with an error naming the bytes of the pattern they
+occupy, as is any escape, flag, property or bound the parser does not know.
+
+Flags never reach the IR. Each atom is resolved while it is parsed: case
+folding closes its set over simple case-fold orbits, `.` and the Perl classes
+pick their Unicode or ASCII meaning, and `^` and `$` pick their line or text
+meaning. Limits on pattern size, nesting, repetition, compiled size and the
+number of distinct sets are checked as the arena grows, so an oversized
+pattern is refused before anything is compiled from it.
+]]
+module regex.internal.parser
+
+const sets = require("regex.internal.sets")
+const unicode = require("regex.internal.unicode")
+const text = require("regex.internal.text")
+const syntax = require("regex.internal.syntax")
+const {type Ranges} = require("regex.internal.sets")
+const {type Node, type Ast, type Error} = require("regex.internal.syntax")
+
+export record Limits
+    --- The longest pattern, in bytes.
+    patternbytes: integer = 1000000
+
+    --- The deepest nesting of groups, classes and repetitions.
+    nesting: integer = 250
+
+    --- The largest bound a counted repetition may write.
+    repetition: integer = 10000
+
+    --- The largest compiled size, in the parser's estimate of program states.
+    size: integer = 200000
+
+    --- The most distinct sets one pattern may hold.
+    sets: integer = 20000
+end
+
+export record Flags
+    ignorecase: boolean = false
+    multiline: boolean = false
+    dotall: boolean = false
+    extended: boolean = false
+    unicode: boolean = true
+    swapgreed: boolean = false
+    crlf: boolean = false
+end
+
+local record Parser
+    source: string
+    at: integer
+    flags: Flags
+    limits: Limits
+    nodes: {Node}
+    depthof: {integer}
+    sizeof: {integer}
+    sets: {Ranges}
+    setindex: {[string]: integer}
+    groups: integer
+    names: {[string]: integer}
+    groupnames: {string | false}
+end
+
+-- Raised through `error` and caught by `parse`.
+local record Failure
+    problem: Error
+end
+
+local function fail(p: Parser, message: string, start: integer, stop: integer): never
+    local last = math.max(start, math.min(stop, #p.source)) as integer
+    error(Failure(problem = syntax.Error(message = message, start = start, stop = last)), 0)
+end
+
+local function copyflags(flags: Flags): Flags
+    return Flags(
+        ignorecase = flags.ignorecase,
+        multiline = flags.multiline,
+        dotall = flags.dotall,
+        extended = flags.extended,
+        unicode = flags.unicode,
+        swapgreed = flags.swapgreed,
+        crlf = flags.crlf
+    )
+end
+
+local function restoreflags(target: Flags, saved: Flags): nil
+    target.ignorecase = saved.ignorecase
+    target.multiline = saved.multiline
+    target.dotall = saved.dotall
+    target.extended = saved.extended
+    target.unicode = saved.unicode
+    target.swapgreed = saved.swapgreed
+    target.crlf = saved.crlf
+end
+
+local function peek(p: Parser): integer?
+    return string.byte(p.source, p.at)
+end
+
+local function peekat(p: Parser, offset: integer): integer?
+    return string.byte(p.source, p.at + offset)
+end
+
+local function saturate(value: number, limit: integer): integer
+    if value > limit then
+        return limit + 1
+    end
+
+    return math.floor(value) as integer
+end
+
+local function addnode(p: Parser, node: Node, depth: integer, size: integer, start: integer): integer
+    if depth > p.limits.nesting then
+        fail(p, "pattern nests deeper than its limit", start, p.at - 1)
+    end
+    local index = #p.nodes + 1
+    p.nodes[index] = node
+    p.depthof[index] = depth
+    p.sizeof[index] = saturate(size, p.limits.size)
+
+    return index
+end
+
+local function addset(p: Parser, ranges: Ranges, start: integer): integer
+    local key = sets.key(ranges)
+    local index = p.setindex[key]
+    if index == nil then
+        if #p.sets >= p.limits.sets then
+            fail(p, "pattern holds more distinct sets than its limit", start, p.at - 1)
+        end
+        index = #p.sets + 1
+        p.sets[index] = ranges
+        p.setindex[key] = index
+    end
+
+    return addnode(p, syntax.Node(kind = syntax.SET, value = index), 1, 1 + #ranges // 2, start)
+end
+
+local function addlook(p: Parser, look: integer, start: integer): integer
+    return addnode(p, syntax.Node(kind = syntax.LOOK, value = look), 1, 1, start)
+end
+
+local function addempty(p: Parser, start: integer): integer
+    return addnode(p, syntax.Node(kind = syntax.EMPTY), 1, 0, start)
+end
+
+-- Folds a set when the pattern ignores case.
+local function folded(p: Parser, ranges: Ranges): Ranges
+    if not p.flags.ignorecase then
+        return ranges
+    end
+    if p.flags.unicode then
+        return unicode.fold(ranges)
+    end
+
+    return unicode.foldascii(ranges)
+end
+
+-- With Unicode off a set may only match ASCII: anything wider could match
+-- a byte that splits a scalar.
+local function checkascii(p: Parser, ranges: Ranges, start: integer): Ranges
+    if not p.flags.unicode and #ranges > 0 and ranges[#ranges] > 0x7f then
+        fail(p, "pattern can match invalid UTF-8 with Unicode turned off", start, p.at - 1)
+    end
+
+    return ranges
+end
+
+local function isspace(byte: integer): boolean
+    return byte == 32 or (byte >= 9 and byte <= 13)
+end
+
+-- Skips whitespace and comments in extended mode.
+local function skipspace(p: Parser): nil
+    if not p.flags.extended then
+        return
+    end
+    while true do
+        local byte = peek(p)
+        if byte == nil then
+            return
+        end
+        if isspace(byte) then
+            p.at += 1
+        elseif byte == 35 then
+            while true do
+                local skipped = peek(p)
+                if skipped == nil then
+                    return
+                end
+                p.at += 1
+                if skipped == 10 then
+                    break
+                end
+            end
+        else
+            return
+        end
+    end
+end
+
+local function hexvalue(byte: integer?): integer
+    if byte == nil then
+        return -1
+    end
+    if byte >= 48 and byte <= 57 then
+        return byte - 48
+    elseif byte >= 65 and byte <= 70 then
+        return byte - 55
+    elseif byte >= 97 and byte <= 102 then
+        return byte - 87
+    end
+
+    return -1
+end
+
+local function isdigit(byte: integer?): boolean
+    return byte ~= nil and byte >= 48 and byte <= 57
+end
+
+local function isalnum(byte: integer): boolean
+    return (byte >= 48 and byte <= 57) or (byte >= 65 and byte <= 90) or (byte >= 97 and byte <= 122)
+end
+
+-- `\x`, `\u` or `\U` with the marker already consumed. `digits` is how many
+-- hex digits the braceless form takes.
+local function hexescape(p: Parser, start: integer, digits: integer): integer
+    local value: integer = 0
+    if peek(p) == 123 then
+        p.at += 1
+        local count = 0
+        while peek(p) ~= 125 do
+            local digit = hexvalue(peek(p))
+            if digit < 0 then
+                if peek(p) == nil then
+                    fail(p, "unclosed hexadecimal escape", start, p.at - 1)
+                end
+                fail(p, "invalid hexadecimal digit", p.at, p.at)
+            end
+            value = value * 16 + digit
+            count += 1
+            if count > 8 then
+                fail(p, "hexadecimal escape has too many digits", start, p.at)
+            end
+            p.at += 1
+        end
+        p.at += 1
+        if count == 0 then
+            fail(p, "empty hexadecimal escape", start, p.at - 1)
+        end
+    else
+        for _ = 1, digits do
+            local digit = hexvalue(peek(p))
+            if digit < 0 then
+                if peek(p) == nil then
+                    fail(p, "incomplete hexadecimal escape", start, p.at - 1)
+                end
+                fail(p, "invalid hexadecimal digit", p.at, p.at)
+            end
+            value = value * 16 + digit
+            p.at += 1
+        end
+    end
+    if value > sets.MAXSCALAR or (value >= sets.SURROGATEFIRST and value <= sets.SURROGATELAST) then
+        fail(p, "escape is not a Unicode scalar value", start, p.at - 1)
+    end
+    if not p.flags.unicode and value > 0x7f then
+        fail(p, "pattern can match invalid UTF-8 with Unicode turned off", start, p.at - 1)
+    end
+
+    return value
+end
+
+local function perlset(p: Parser, letter: integer): Ranges
+    local lower = letter | 32
+    local ranges: Ranges
+    if p.flags.unicode then
+        if lower == 100 then
+            ranges = unicode.digit()
+        elseif lower == 115 then
+            ranges = unicode.space()
+        else
+            ranges = unicode.word()
+        end
+    elseif lower == 100 then
+        ranges = {48, 57}
+    elseif lower == 115 then
+        ranges = {9, 13, 32, 32}
+    else
+        ranges = {48, 57, 65, 90, 95, 95, 97, 122}
+    end
+    if letter ~= lower then
+        ranges = sets.complement(ranges)
+    end
+
+    return ranges
+end
+
+-- `\p` or `\P` with the letter already consumed.
+local function propertyset(p: Parser, start: integer, negated: boolean): Ranges
+    if not p.flags.unicode then
+        fail(p, "Unicode properties need Unicode turned on", start, p.at - 1)
+    end
+    local name: string
+    local byte = peek(p)
+    if byte == nil then
+        fail(p, "incomplete property escape", start, p.at - 1)
+    end
+    if byte == 123 then
+        local close = string.find(p.source, "}", p.at, true)
+        if close == nil then
+            fail(p, "unclosed property escape", start, #p.source)
+        end
+        name = string.sub(p.source, p.at + 1, close - 1)
+        p.at = close + 1
+    else
+        local scalar, length = text.decode(p.source, p.at)
+        if scalar < 0 then
+            fail(p, "pattern is not valid UTF-8", p.at, p.at)
+        end
+        name = string.sub(p.source, p.at, p.at + length - 1)
+        p.at += length
+    end
+    if string.sub(name, 1, 1) == "^" then
+        negated = not negated
+        name = string.sub(name, 2)
+    end
+    local found: Ranges? = nil
+    local equals = string.find(name, "=", 1, true)
+    local notequals = string.find(name, "!=", 1, true)
+    if notequals ~= nil then
+        negated = not negated
+        found = unicode.valued(string.sub(name, 1, notequals - 1), string.sub(name, notequals + 2))
+    elseif equals ~= nil then
+        found = unicode.valued(string.sub(name, 1, equals - 1), string.sub(name, equals + 1))
+    elseif string.find(name, ":", 1, true) ~= nil then
+        local colon = string.find(name, ":", 1, true) as integer
+        found = unicode.valued(string.sub(name, 1, colon - 1), string.sub(name, colon + 1))
+    else
+        found = unicode.named(name)
+    end
+    if found == nil then
+        fail(p, "unknown Unicode property " .. string.format("%q", name), start, p.at - 1)
+    end
+    if negated then
+        return sets.complement(found)
+    end
+
+    return found
+end
+
+-- Escape results: what an escape stands for.
+const ESCAPESCALAR: integer = 1
+const ESCAPESET: integer = 2
+const ESCAPELOOK: integer = 3
+
+-- Parses the escape at `p.at`, a backslash. Answers its kind, the scalar or
+-- assertion it stands for, and the set when it stands for one.
+local function escape(p: Parser, inclass: boolean): (integer, integer, Ranges?)
+    local start = p.at
+    p.at += 1
+    local byte = peek(p)
+    if byte == nil then
+        fail(p, "incomplete escape at the end of the pattern", start, start)
+    end
+    p.at += 1
+    if byte == 110 then
+        return ESCAPESCALAR, 10, nil
+    elseif byte == 116 then
+        return ESCAPESCALAR, 9, nil
+    elseif byte == 114 then
+        return ESCAPESCALAR, 13, nil
+    elseif byte == 102 then
+        return ESCAPESCALAR, 12, nil
+    elseif byte == 118 then
+        return ESCAPESCALAR, 11, nil
+    elseif byte == 97 then
+        return ESCAPESCALAR, 7, nil
+    elseif byte == 48 and not isdigit(peek(p)) then
+        return ESCAPESCALAR, 0, nil
+    elseif byte == 120 then
+        return ESCAPESCALAR, hexescape(p, start, 2), nil
+    elseif byte == 117 then
+        return ESCAPESCALAR, hexescape(p, start, 4), nil
+    elseif byte == 85 then
+        return ESCAPESCALAR, hexescape(p, start, 8), nil
+    elseif byte == 100 or byte == 68 or byte == 115 or byte == 83 or byte == 119 or byte == 87 then
+        return ESCAPESET, 0, perlset(p, byte)
+    elseif byte == 112 or byte == 80 then
+        return ESCAPESET, 0, propertyset(p, start, byte == 80)
+    elseif byte >= 49 and byte <= 57 or byte == 48 then
+        fail(p, "backreferences are not supported", start, p.at - 1)
+    elseif byte == 107 then
+        fail(p, "backreferences are not supported", start, p.at - 1)
+    end
+    if inclass then
+        if byte < 0x80 and not isalnum(byte) then
+            return ESCAPESCALAR, byte, nil
+        end
+        fail(p, "escape is not valid in a class", start, p.at - 1)
+    end
+    if byte == 98 then
+        if peek(p) == 123 then
+            local close = string.find(p.source, "}", p.at, true)
+            if close == nil then
+                fail(p, "unclosed word boundary", start, #p.source)
+            end
+            local name = string.sub(p.source, p.at + 1, close - 1)
+            p.at = close + 1
+            local ascii = not p.flags.unicode
+            if name == "start" then
+                return ESCAPELOOK, ascii and syntax.LOOKWORDSTARTASCII or syntax.LOOKWORDSTART, nil
+            elseif name == "end" then
+                return ESCAPELOOK, ascii and syntax.LOOKWORDENDASCII or syntax.LOOKWORDEND, nil
+            elseif name == "start-half" then
+                return ESCAPELOOK, ascii and syntax.LOOKWORDSTARTHALFASCII or syntax.LOOKWORDSTARTHALF, nil
+            elseif name == "end-half" then
+                return ESCAPELOOK, ascii and syntax.LOOKWORDENDHALFASCII or syntax.LOOKWORDENDHALF, nil
+            end
+            fail(p, "unknown word boundary " .. string.format("%q", name), start, p.at - 1)
+        end
+        return ESCAPELOOK, p.flags.unicode and syntax.LOOKWORD or syntax.LOOKWORDASCII, nil
+    elseif byte == 66 then
+        return ESCAPELOOK, p.flags.unicode and syntax.LOOKNOTWORD or syntax.LOOKNOTWORDASCII, nil
+    elseif byte == 65 then
+        return ESCAPELOOK, syntax.LOOKSTART, nil
+    elseif byte == 122 then
+        return ESCAPELOOK, syntax.LOOKEND, nil
+    elseif byte == 60 then
+        return ESCAPELOOK, p.flags.unicode and syntax.LOOKWORDSTART or syntax.LOOKWORDSTARTASCII, nil
+    elseif byte == 62 then
+        return ESCAPELOOK, p.flags.unicode and syntax.LOOKWORDEND or syntax.LOOKWORDENDASCII, nil
+    elseif byte < 0x80 and not isalnum(byte) then
+        return ESCAPESCALAR, byte, nil
+    end
+    if byte >= 0x80 then
+        local _, length = text.decode(p.source, p.at - 1)
+        p.at = p.at - 1 + math.max(length, 1)
+    end
+    fail(p, "unrecognized escape", start, p.at - 1)
+end
+
+-- The literal scalar at `p.at`.
+local function literal(p: Parser): integer
+    local scalar, length = text.decode(p.source, p.at)
+    if scalar < 0 then
+        fail(p, "pattern is not valid UTF-8", p.at, p.at)
+    end
+    p.at += length
+
+    return scalar
+end
+
+const POSIX: {
+    [string]: Ranges
+} = {
+    alnum = {48, 57, 65, 90, 97, 122},
+    alpha = {65, 90, 97, 122},
+    ascii = {0, 127},
+    blank = {9, 9, 32, 32},
+    cntrl = {0, 31, 127, 127},
+    digit = {48, 57},
+    graph = {33, 126},
+    lower = {97, 122},
+    print = {32, 126},
+    punct = {33, 47, 58, 64, 91, 96, 123, 126},
+    space = {9, 13, 32, 32},
+    upper = {65, 90},
+    word = {48, 57, 65, 90, 95, 95, 97, 122},
+    xdigit = {48, 57, 65, 70, 97, 102},
+}
+
+-- A POSIX class `[:name:]` at `p.at`, or nil, leaving `p.at` alone, when
+-- the bracket does not open one.
+local function posix(p: Parser): Ranges?
+    if peekat(p, 1) ~= 58 then
+        return nil
+    end
+    local close = string.find(p.source, ":]", p.at + 2, true)
+    if close == nil then
+        return nil
+    end
+    local name = string.sub(p.source, p.at + 2, close - 1)
+    local negated = false
+    if string.sub(name, 1, 1) == "^" then
+        negated = true
+        name = string.sub(name, 2)
+    end
+    local ranges = POSIX[name]
+    if ranges == nil then
+        return nil
+    end
+    p.at = close + 2
+    if negated then
+        return sets.complement(ranges)
+    end
+
+    return ranges
+end
+
+local parseclass: function(p: Parser, depth: integer): Ranges
+
+-- One class item: a scalar, or a set when the item is a class of its own.
+local function classitem(p: Parser, depth: integer): (integer, Ranges?)
+    local byte = peek(p) as integer
+    if byte == 91 then
+        if found = posix(p) then
+            return -1, found
+        end
+        return -1, parseclass(p, depth + 1)
+    elseif byte == 92 then
+        local kind, value, ranges = escape(p, true)
+        if kind == ESCAPESET then
+            return -1, ranges
+        end
+        return value, nil
+    end
+
+    return literal(p), nil
+end
+
+-- Whether the class operator `&&`, `--` or `~~` starts at `p.at`.
+local function classoperator(p: Parser): integer
+    local byte = peek(p)
+    if (byte == 38 or byte == 45 or byte == 126) and peekat(p, 1) == byte then
+        return byte as integer
+    end
+
+    return 0
+end
+
+-- The union of items up to `]` or a set operator.
+local function classunion(p: Parser, depth: integer, classstart: integer, leading: boolean): Ranges
+    local pieces: Ranges = {}
+    local first = leading
+    while true do
+        skipspace(p)
+        local byte = peek(p)
+        if byte == nil then
+            fail(p, "unclosed class", classstart, #p.source)
+        end
+        if byte == 93 and not first then
+            break
+        end
+        if not first and classoperator(p) ~= 0 then
+            break
+        end
+        local itemstart = p.at
+        local scalar: integer
+        local ranges: Ranges? = nil
+        if byte == 93 then
+            p.at += 1
+            scalar = 93
+        else
+            scalar, ranges = classitem(p, depth)
+        end
+        first = false
+        if ranges ~= nil then
+            if p.flags.ignorecase then
+                ranges = folded(p, ranges)
+            end
+            pieces = sets.union(pieces, ranges)
+        else
+            local last = scalar
+            skipspace(p)
+            if peek(p) == 45 and peekat(p, 1) ~= 93 and peekat(p, 1) ~= nil and peekat(p, 1) ~= 45 then
+                p.at += 1
+                skipspace(p)
+                local endbyte = peek(p)
+                if endbyte == 91 then
+                    fail(p, "a class range cannot end in a class", itemstart, p.at)
+                end
+                local endscalar, endranges = classitem(p, depth)
+                if endranges ~= nil then
+                    fail(p, "a class range must end in a single scalar", itemstart, p.at - 1)
+                end
+                if endscalar < scalar then
+                    fail(p, "class range is out of order", itemstart, p.at - 1)
+                end
+                last = endscalar
+            end
+            pieces = sets.union(pieces, folded(p, sets.range(scalar, last)))
+        end
+    end
+
+    return pieces
+end
+
+parseclass = function(p: Parser, depth: integer): Ranges
+    local start = p.at
+    if depth > p.limits.nesting then
+        fail(p, "pattern nests deeper than its limit", start, start)
+    end
+    p.at += 1
+    local negated = false
+    if peek(p) == 94 then
+        negated = true
+        p.at += 1
+    end
+    local result = classunion(p, depth, start, true)
+    while true do
+        local operator = classoperator(p)
+        if operator == 0 then
+            break
+        end
+        p.at += 2
+        local right = classunion(p, depth, start, false)
+        if operator == 38 then
+            result = sets.intersect(result, right)
+        elseif operator == 45 then
+            result = sets.subtract(result, right)
+        else
+            result = sets.symmetric(result, right)
+        end
+    end
+    -- classunion stops only at `]` or an operator, and the loop above
+    -- consumed every operator.
+    p.at += 1
+    if negated then
+        result = sets.complement(result)
+    end
+
+    return result
+end
+
+local function dotset(p: Parser): Ranges
+    local ranges: Ranges
+    if p.flags.dotall then
+        ranges = sets.full()
+    elseif p.flags.crlf then
+        ranges = sets.subtract(sets.full(), {10, 10, 13, 13})
+    else
+        ranges = sets.subtract(sets.full(), {10, 10})
+    end
+
+    return ranges
+end
+
+-- A counted repetition `{m}`, `{m,}`, `{m,n}` or `{,n}` at `p.at`.
+local function counted(p: Parser): (integer, integer)
+    local start = p.at
+    p.at += 1
+    skipspace(p)
+
+    local function number(): integer?
+        if not isdigit(peek(p)) then
+            return nil
+        end
+        local value: integer = 0
+        while isdigit(peek(p)) do
+            value = value * 10 + ((peek(p) as integer) - 48)
+            if value > p.limits.repetition then
+                fail(p, "repetition bound exceeds its limit", start, p.at)
+            end
+            p.at += 1
+        end
+        skipspace(p)
+
+        return value
+    end
+
+    local low = number()
+    local high: integer?
+    if peek(p) == 44 then
+        p.at += 1
+        skipspace(p)
+        high = number()
+        if high == nil then
+            high = syntax.UNBOUNDED
+        end
+        if low == nil then
+            if high == syntax.UNBOUNDED then
+                fail(p, "repetition needs a bound", start, p.at)
+            end
+            low = 0
+        end
+    else
+        if low == nil then
+            if peek(p) == nil then
+                fail(p, "unclosed counted repetition", start, p.at - 1)
+            end
+            fail(p, "repetition bound must be a decimal number", start, p.at)
+        end
+        high = low
+    end
+    if peek(p) ~= 125 then
+        if peek(p) == nil then
+            fail(p, "unclosed counted repetition", start, p.at - 1)
+        end
+        fail(p, "repetition bound must be a decimal number", start, p.at)
+    end
+    p.at += 1
+    local minimum = low as integer
+    local maximum = high as integer
+    if maximum ~= syntax.UNBOUNDED and maximum < minimum then
+        fail(p, "repetition bounds are out of order", start, p.at - 1)
+    end
+
+    return minimum, maximum
+end
+
+local function repeatsize(child: integer, minimum: integer, maximum: integer): number
+    local copies = maximum == syntax.UNBOUNDED and minimum + 1 or maximum
+    if copies < 1 then
+        copies = 1
+    end
+
+    return child * copies + copies
+end
+
+-- Applies any quantifiers after an item.
+local function quantified(p: Parser, item: integer, itemstart: integer): integer
+    while true do
+        skipspace(p)
+        local byte = peek(p)
+        local minimum: integer
+        local maximum: integer
+        if byte == 42 then
+            p.at += 1
+            minimum, maximum = 0, syntax.UNBOUNDED
+        elseif byte == 43 then
+            p.at += 1
+            minimum, maximum = 1, syntax.UNBOUNDED
+        elseif byte == 63 then
+            p.at += 1
+            minimum, maximum = 0, 1
+        elseif byte == 123 then
+            minimum, maximum = counted(p)
+        else
+            return item
+        end
+        local greedy = true
+        if peek(p) == 63 then
+            p.at += 1
+            greedy = false
+        elseif peek(p) == 43 then
+            fail(p, "possessive repetition is not supported", itemstart, p.at)
+        end
+        if p.flags.swapgreed then
+            greedy = not greedy
+        end
+        local size = repeatsize(p.sizeof[item], minimum, maximum)
+        if size > p.limits.size then
+            fail(p, "pattern exceeds its compiled size limit", itemstart, p.at - 1)
+        end
+        item = addnode(
+            p,
+            syntax.Node(kind = syntax.REPEAT, child = item, min = minimum, max = maximum, greedy = greedy),
+            p.depthof[item] + 1,
+            math.floor(size) as integer,
+            itemstart
+        )
+    end
+end
+
+local parsealternation: function(p: Parser, depth: integer, groupstart: integer): integer
+
+-- The flags of `(?flags)` or `(?flags:`, applied to `target`. Answers
+-- whether the group goes on (`:`) rather than ending (`)`).
+local function parseflags(p: Parser, target: Flags, groupstart: integer): boolean
+    local negate = false
+    local seen: {[integer]: boolean} = {}
+    local any = false
+    local dangling = false
+    while true do
+        local byte = peek(p)
+        if byte == nil then
+            fail(p, "unclosed group", groupstart, #p.source)
+        end
+        if byte == 58 or byte == 41 then
+            if dangling then
+                fail(p, "flag negation without a flag", groupstart, p.at)
+            end
+            if not any and byte == 41 then
+                fail(p, "empty flag group", groupstart, p.at)
+            end
+            p.at += 1
+            return byte == 58
+        end
+        if byte == 45 then
+            if negate then
+                fail(p, "repeated flag negation", p.at, p.at)
+            end
+            negate = true
+            dangling = true
+            p.at += 1
+            continue
+        end
+        if seen[byte] then
+            fail(p, "repeated flag", p.at, p.at)
+        end
+        seen[byte] = true
+        local value = not negate
+        if byte == 105 then
+            target.ignorecase = value
+        elseif byte == 109 then
+            target.multiline = value
+        elseif byte == 115 then
+            target.dotall = value
+        elseif byte == 120 then
+            target.extended = value
+        elseif byte == 117 then
+            target.unicode = value
+        elseif byte == 85 then
+            target.swapgreed = value
+        elseif byte == 82 then
+            target.crlf = value
+        else
+            local _, length = text.decode(p.source, p.at)
+            fail(p, "unknown flag", p.at, p.at + math.max(length, 1) - 1)
+        end
+        any = true
+        dangling = false
+        p.at += 1
+    end
+end
+
+local function isnamestart(byte: integer): boolean
+    return byte == 95 or (byte >= 65 and byte <= 90) or (byte >= 97 and byte <= 122) or byte >= 0x80
+end
+
+local function isnamebyte(byte: integer): boolean
+    return isnamestart(byte) or (byte >= 48 and byte <= 57) or byte == 46 or byte == 91 or byte == 93
+end
+
+-- A group name up to `>`, with `p.at` on its first byte.
+local function groupname(p: Parser, groupstart: integer): string
+    local first = p.at
+    while true do
+        local byte = peek(p)
+        if byte == nil then
+            fail(p, "unclosed group name", groupstart, #p.source)
+        elseif byte == 62 then
+            break
+        end
+        if not isnamebyte(byte) or (p.at == first and not isnamestart(byte)) then
+            fail(p, "invalid character in group name", p.at, p.at)
+        end
+        if byte >= 0x80 then
+            literal(p)
+        else
+            p.at += 1
+        end
+    end
+    local name = string.sub(p.source, first, p.at - 1)
+    if name == "" then
+        fail(p, "empty group name", groupstart, p.at)
+    end
+    p.at += 1
+    if p.names[name] ~= nil then
+        fail(p, "duplicate group name " .. string.format("%q", name), first, p.at - 2)
+    end
+
+    return name
+end
+
+-- A group at `p.at`, `(`. Answers its node, or nil for a flag group that
+-- set flags for the rest of the enclosing group.
+local function group(p: Parser, depth: integer): integer?
+    local start = p.at
+    p.at += 1
+    local capture = true
+    local name: string? = nil
+    local saved = copyflags(p.flags)
+    if peek(p) == 63 then
+        p.at += 1
+        local byte = peek(p)
+        if byte == 58 then
+            p.at += 1
+            capture = false
+        elseif byte == 61 or byte == 33 then
+            fail(p, "look-around is not supported", start, p.at)
+        elseif byte == 60 and (peekat(p, 1) == 61 or peekat(p, 1) == 33) then
+            fail(p, "look-around is not supported", start, p.at + 1)
+        elseif byte == 60 then
+            p.at += 1
+            name = groupname(p, start)
+        elseif byte == 80 and peekat(p, 1) == 60 then
+            p.at += 2
+            name = groupname(p, start)
+        elseif byte == 80 and (peekat(p, 1) == 61 or peekat(p, 1) == 62) then
+            fail(p, "backreferences are not supported", start, p.at + 1)
+        elseif byte == 62 then
+            fail(p, "atomic groups are not supported", start, p.at)
+        elseif byte == 35 then
+            fail(p, "comment groups are not supported", start, p.at)
+        else
+            if not parseflags(p, p.flags, start) then
+                return nil
+            end
+            capture = false
+        end
+    end
+    local index: integer = 0
+    if capture then
+        p.groups += 1
+        index = p.groups
+        p.groupnames[index] = name ?? false
+        if name ~= nil then
+            p.names[name] = index
+        end
+    end
+    local inner = parsealternation(p, depth + 1, start)
+    if peek(p) ~= 41 then
+        fail(p, "unclosed group", start, #p.source)
+    end
+    p.at += 1
+    restoreflags(p.flags, saved)
+    if not capture then
+        return inner
+    end
+
+    return addnode(
+        p,
+        syntax.Node(kind = syntax.CAPTURE, child = inner, index = index, name = name),
+        p.depthof[inner] + 1,
+        p.sizeof[inner] + 2,
+        start
+    )
+end
+
+-- One atom at `p.at`, or nil when the atom only set flags.
+local function atom(p: Parser, depth: integer): integer?
+    local start = p.at
+    local byte = peek(p) as integer
+    if byte == 40 then
+        return group(p, depth)
+    elseif byte == 91 then
+        local ranges = checkascii(p, parseclass(p, depth + 1), start)
+        return addset(p, ranges, start)
+    elseif byte == 46 then
+        p.at += 1
+        return addset(p, checkascii(p, dotset(p), start), start)
+    elseif byte == 94 then
+        p.at += 1
+        if not p.flags.multiline then
+            return addlook(p, syntax.LOOKSTART, start)
+        end
+        return addlook(p, p.flags.crlf and syntax.LOOKSTARTCRLF or syntax.LOOKSTARTLINE, start)
+    elseif byte == 36 then
+        p.at += 1
+        if not p.flags.multiline then
+            return addlook(p, syntax.LOOKEND, start)
+        end
+        return addlook(p, p.flags.crlf and syntax.LOOKENDCRLF or syntax.LOOKENDLINE, start)
+    elseif byte == 92 then
+        local kind, value, ranges = escape(p, false)
+        if kind == ESCAPELOOK then
+            return addlook(p, value, start)
+        elseif kind == ESCAPESET then
+            return addset(p, checkascii(p, folded(p, ranges as Ranges), start), start)
+        end
+        return addset(p, folded(p, sets.single(value)), start)
+    elseif byte == 42 or byte == 43 or byte == 63 or byte == 123 then
+        fail(p, "repetition operator has nothing to repeat", start, start)
+    end
+    local scalar = literal(p)
+
+    return addset(p, folded(p, sets.single(scalar)), start)
+end
+
+local function concatenation(p: Parser, depth: integer): integer
+    local start = p.at
+    local items: {integer} = {}
+    local maximumdepth: integer = 0
+    local size: integer = 0
+    while true do
+        skipspace(p)
+        local byte = peek(p)
+        if byte == nil or byte == 124 or byte == 41 then
+            break
+        end
+        local itemstart = p.at
+        if item = atom(p, depth) then
+            local repeated = quantified(p, item, itemstart)
+            items[#items + 1] = repeated
+            maximumdepth = math.max(maximumdepth, p.depthof[repeated]) as integer
+            size += p.sizeof[repeated]
+        else
+            -- A flag group stands for nothing, and nothing cannot repeat.
+            skipspace(p)
+            local next = peek(p)
+            if next == 42 or next == 43 or next == 63 or next == 123 then
+                fail(p, "repetition operator has nothing to repeat", p.at, p.at)
+            end
+        end
+    end
+    if #items == 0 then
+        return addempty(p, start)
+    elseif #items == 1 then
+        return items[1]
+    end
+
+    return addnode(p, syntax.Node(kind = syntax.CONCAT, children = items), maximumdepth + 1, size, start)
+end
+
+parsealternation = function(p: Parser, depth: integer, groupstart: integer): integer
+    if depth > p.limits.nesting then
+        fail(p, "pattern nests deeper than its limit", groupstart, p.at)
+    end
+    local start = p.at
+    local branches: {integer} = {concatenation(p, depth)}
+    while peek(p) == 124 do
+        p.at += 1
+        branches[#branches + 1] = concatenation(p, depth)
+    end
+    if #branches == 1 then
+        return branches[1]
+    end
+    local maximumdepth: integer = 0
+    local size: integer = 0
+    for _, branch in ipairs(branches) do
+        maximumdepth = math.max(maximumdepth, p.depthof[branch]) as integer
+        size += p.sizeof[branch] + 1
+    end
+    if size > p.limits.size then
+        fail(p, "pattern exceeds its compiled size limit", start, p.at - 1)
+    end
+
+    return addnode(p, syntax.Node(kind = syntax.ALTERNATE, children = branches), maximumdepth + 1, size, start)
+end
+
+local function run(p: Parser): Ast
+    local root = parsealternation(p, 1, 1)
+    if peek(p) == 41 then
+        fail(p, "unopened group", p.at, p.at)
+    end
+    if p.sizeof[root] > p.limits.size then
+        fail(p, "pattern exceeds its compiled size limit", 1, #p.source)
+    end
+
+    return syntax.Ast(
+        nodes = p.nodes,
+        root = root,
+        sets = p.sets,
+        groups = p.groups + 1,
+        names = p.names,
+        groupnames = p.groupnames
+    )
+end
+
+--- Parses a pattern, answering its IR or the error that stopped it.
+export function parse(source: string, flags: Flags, limits: Limits): (Ast?, Error?)
+    if #source > limits.patternbytes then
+        return nil, syntax.Error(message = "pattern exceeds its byte limit", start = 1, stop = #source)
+    end
+    local p = Parser(
+        source = source,
+        at = 1,
+        flags = copyflags(flags),
+        limits = limits,
+        nodes = {},
+        depthof = {},
+        sizeof = {},
+        sets = {},
+        setindex = {},
+        groups = 0,
+        names = {},
+        groupnames = {}
+    )
+    local ok, result = pcall(run, p)
+    if ok then
+        return result as Ast, nil
+    end
+    if result is Failure then
+        return nil, result.problem
+    end
+    error(result, 0)
+end

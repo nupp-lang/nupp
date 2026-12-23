@@ -482,7 +482,7 @@ scopes.serdedebugcontracttest = "integration"
 -- suite in one of these areas needs no entry here. A glob matching no suite is
 -- an error, as a group's is. A suite named above keeps its own scope, which is
 -- how `perfbudgettest` stays an integration suite.
-local scopeGlobs = {["pe*test"] = "component"}
+local scopeGlobs = {["pe*test"] = "component", ["regex*test"] = "unit"}
 
 -- Closed repository contracts cover generated modules and ordinary child CLI
 -- checks. Git supplies source membership, including untracked source files but
@@ -674,6 +674,7 @@ stdlib/math
 stdlib/nupp
 stdlib/os
 stdlib/package/nupp
+stdlib/regex
 stdlib/serde
 stdlib/serde/contract/bindings
 stdlib/serde/contract/capabilities
