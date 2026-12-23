@@ -138,7 +138,7 @@ graph TD
 - [ ] `metatables-replace` Replace metatables in Nupp source (**PHASE**)
   - [x] `metatables-operators` Define operators and calls in the declaration
     - A record or class method named `__add`, `__sub`, `__mul`, `__div`, `__mod`, `__unm`, `__idiv`, `__pow`, `__band`, `__bor`, `__bxor`, `__shl`, `__shr`, `__bnot`, `__concat`, `__len`, `__eq`, `__lt`, `__le`, `__call` or `__tostring` is checked against its operator and applies to every value of the type. A test applies each operator to a typed value and to the same value through `any`. Assigning to the record's table after its first value fails.
-  - [ ] `metatables-weak` Create weak tables with `table.weak`
+  - [x] `metatables-weak` Create weak tables with `table.weak`
     - `table.weak<K, V>(mode)` accepts `"k"`, `"v"` and `"kv"` and refuses any other mode. Tests show a weak key, a weak value and an ephemeron cycle collected, and a strong entry kept.
   - [ ] `metatables-internal` Route the standard library through one internal module
     - `nupp.internal.metatable` is the only module in `src/` that names `setmetatable` or `getmetatable`. Every other standard library, runtime and compiler use moves onto the internal module, marker records, records or explicit lookups. `./bin/nupp fixpoint` passes from the pinned seed.

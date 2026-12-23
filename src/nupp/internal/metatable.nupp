@@ -1,0 +1,42 @@
+--[[
+The standard library's one way to a metatable.
+
+Nupp programs have no metatables: a record's operators are its methods and a
+weak table is made weak by `table.weak`. The compiler the standard library is
+built with predates both, so until it carries them the library and runtime
+reach the primitive through this module, and through nothing else. Every
+`setmetatable` and `getmetatable` left in `src/` is one of these functions.
+]]
+module nupp.internal.metatable
+
+--- Attaches `mt` to `t`, or removes its metatable when `mt` is nil, and
+--- returns `t`.
+---
+--- @typearg T the table's type
+--- @param t the table to change
+--- @param mt the new metatable, or nil
+--- @return `t`
+export function set<T>(takes t: T, mt: metatable<T>?): T preserves t
+    return setmetatable(t, mt)
+end
+
+--- Returns the metatable of `v`, or nil when it has none.
+---
+--- @param v the value to inspect
+--- @return its metatable, or nil
+export function get(v: any): any
+    return getmetatable(v)
+end
+
+--- Returns an empty table whose keys (`"k"`), values (`"v"`) or both (`"kv"`)
+--- are weak.
+---
+--- @typearg K the key type
+--- @typearg V the value type
+--- @param mode the weak mode
+--- @return the new table
+export function weak<K, V>(mode: string): {[K]: V}
+    local created: {[K]: V} = {}
+
+    return setmetatable(created, {__mode = mode})
+end

@@ -511,6 +511,7 @@ local RESOURCES = {
     {source = "src/nupp/time.nupp", output = "nupp/compiler/nupp/time.nupp"},
     {source = "src/nupp/runtime/clocks.nupp", output = "nupp/compiler/nupp/runtime/clocks.nupp"},
     {source = "src/nupp/runtime/standardos.nupp", output = "nupp/compiler/nupp/runtime/standardos.nupp"},
+    {source = "src/nupp/internal/metatable.nupp", output = "nupp/compiler/nupp/internal/metatable.nupp"},
     {source = "src/nupp/runtime/standardtable.nupp", output = "nupp/compiler/nupp/runtime/standardtable.nupp"},
     {source = "src/nupp/runtime/keyset.nupp", output = "nupp/compiler/nupp/runtime/keyset.nupp"},
     {source = "src/nupp/runtime/standardmath.nupp", output = "nupp/compiler/nupp/runtime/standardmath.nupp"},
