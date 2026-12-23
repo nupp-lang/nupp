@@ -1,0 +1,560 @@
+--[[
+Havlak's loop recognition over a synthetic control flow graph. Ported from Are
+We Fast Yet's Havlak, derived from Robert Hundt's "Loop Recognition in
+C++/Java/Go/Scala" (see bench/awfy/notices/).
+
+Block names and depth-first numbers start at 1 where the suite's start at 0,
+as its Lua version does.
+]]
+module awfy.havlak
+
+local {type Runnable} = require("awfy.benchmark")
+local som = require("awfy.som")
+
+--- Marks a block the depth-first walk has not reached.
+local UNVISITED: integer = 2147483647
+
+--- Gives up on a graph whose loop finding degenerates.
+local MAXNONBACKPREDS: integer = 32 * 1024
+
+export record BasicBlock is som.CustomHash
+    inEdges: som.Vector<BasicBlock>
+
+    outEdges: som.Vector<BasicBlock>
+
+    name: integer
+
+    constructor(self, name: integer)
+        self.name = name
+        self.inEdges = som.Vector<BasicBlock>(2)
+        self.outEdges = som.Vector<BasicBlock>(2)
+    end
+
+    function getNumPred(self): integer
+        return self.inEdges:size()
+    end
+
+    function addOutEdge(self, to: BasicBlock): nil
+        self.outEdges:append(to)
+    end
+
+    function addInEdge(self, from: BasicBlock): nil
+        self.inEdges:append(from)
+    end
+
+    function customHash(self): integer
+        return self.name
+    end
+end
+
+export record ControlFlowGraph
+    basicBlockMap: som.Vector<BasicBlock>
+
+    startNode: BasicBlock?
+
+    edgeList: som.Vector<BasicBlockEdge>
+
+    constructor(self)
+        self.startNode = nil
+        self.basicBlockMap = som.Vector<BasicBlock>()
+        self.edgeList = som.Vector<BasicBlockEdge>()
+    end
+
+    function createNode(self, name: integer): BasicBlock
+        local node = self.basicBlockMap:at(name)
+        if node == nil then
+            node = BasicBlock(name)
+            self.basicBlockMap:atPut(name, node)
+        end
+        if self:getNumNodes() == 1 then
+            self.startNode = node
+        end
+
+        return node
+    end
+
+    function addEdge(self, edge: BasicBlockEdge): nil
+        self.edgeList:append(edge)
+    end
+
+    function getNumNodes(self): integer
+        return self.basicBlockMap:size()
+    end
+end
+
+export record BasicBlockEdge
+    from: BasicBlock
+
+    to: BasicBlock
+
+    constructor(self, cfg: ControlFlowGraph, fromName: integer, toName: integer)
+        self.from = cfg:createNode(fromName)
+        self.to = cfg:createNode(toName)
+        self.from:addOutEdge(self.to)
+        self.to:addInEdge(self.from)
+        cfg:addEdge(self)
+    end
+end
+
+export record SimpleLoop
+    basicBlocks: som.Set<BasicBlock>
+
+    children: som.Set<SimpleLoop>
+
+    parent: SimpleLoop?
+
+    header: BasicBlock?
+
+    isReducible: boolean
+
+    isRoot: boolean = false
+
+    nestingLevel: integer = 0
+
+    counter: integer = 0
+
+    depthLevel: integer = 0
+
+    constructor(self, bb: BasicBlock?, isReducible: boolean)
+        self.isReducible = isReducible
+        self.parent = nil
+        self.isRoot = false
+        self.nestingLevel = 0
+        self.depthLevel = 0
+        self.basicBlocks = som.Set<BasicBlock>()
+        self.children = som.Set<SimpleLoop>()
+        if bb ~= nil then
+            self.basicBlocks:add(bb)
+        end
+        self.header = bb
+    end
+
+    function addNode(self, bb: BasicBlock): nil
+        self.basicBlocks:add(bb)
+    end
+
+    function addChildLoop(self, loop: SimpleLoop): nil
+        self.children:add(loop)
+    end
+
+    function setParent(self, parent: SimpleLoop): nil
+        self.parent = parent
+        parent:addChildLoop(self)
+    end
+
+    function setNestingLevel(self, level: integer): nil
+        self.nestingLevel = level
+        if level == 0 then
+            self.isRoot = true
+        end
+    end
+end
+
+export record LoopStructureGraph
+    root: SimpleLoop
+
+    loops: som.Vector<SimpleLoop>
+
+    loopCounter: integer = 0
+
+    constructor(self)
+        self.loopCounter = 0
+        self.loops = som.Vector<SimpleLoop>()
+        self.root = SimpleLoop(nil, true)
+        self.root:setNestingLevel(0)
+        self.root.counter = self.loopCounter
+        self.loopCounter += 1
+        self.loops:append(self.root)
+    end
+
+    function createNewLoop(self, bb: BasicBlock, isReducible: boolean): SimpleLoop
+        local loop = SimpleLoop(bb, isReducible)
+        loop.counter = self.loopCounter
+        self.loopCounter += 1
+        self.loops:append(loop)
+
+        return loop
+    end
+
+    function calculateNestingLevel(self): nil
+        self.loops:forEach(function(liter: SimpleLoop): nil
+            if not liter.isRoot and liter.parent == nil then
+                liter:setParent(self.root)
+            end
+        end)
+        self:calculateNestingLevelRec(self.root, 0)
+    end
+
+    function calculateNestingLevelRec(self, loop: SimpleLoop, depth: integer): nil
+        loop.depthLevel = depth
+        loop.children:forEach(function(liter: SimpleLoop): nil
+            self:calculateNestingLevelRec(liter, depth + 1)
+            loop:setNestingLevel(math.max(loop.nestingLevel, 1 + liter.nestingLevel))
+        end)
+    end
+
+    function getNumLoops(self): integer
+        return self.loops:size()
+    end
+end
+
+export record UnionFindNode
+    parent: UnionFindNode?
+
+    bb: BasicBlock?
+
+    loop: SimpleLoop?
+
+    dfsNumber: integer = 0
+
+    function initNode(self, bb: BasicBlock, dfsNumber: integer): nil
+        self.parent = self
+        self.bb = bb
+        self.dfsNumber = dfsNumber
+        self.loop = nil
+    end
+
+    function findSet(self): UnionFindNode
+        local nodeList = som.Vector<UnionFindNode>()
+        local node: UnionFindNode = self
+        local parent = node.parent as UnionFindNode
+        while node ~= parent do
+            if parent ~= parent.parent then
+                nodeList:append(node)
+            end
+            node = parent
+            parent = node.parent as UnionFindNode
+        end
+        local root = self.parent as UnionFindNode
+        nodeList:forEach(|iter: UnionFindNode| -> iter:union(root))
+
+        return node
+    end
+
+    function union(self, basicBlock: UnionFindNode): nil
+        self.parent = basicBlock
+    end
+end
+
+--- What the loop finder concluded about a block.
+export type BasicBlockClass = "top" | "nonheader" | "reducible" | "self" | "irreducible" | "dead" | "last"
+
+export record HavlakLoopFinder
+    cfg: ControlFlowGraph
+
+    lsg: LoopStructureGraph
+
+    nonBackPreds: som.Vector<som.Set<integer>>
+
+    backPreds: som.Vector<som.Vector<integer>>
+
+    number: som.IdentityDictionary<BasicBlock, integer>
+
+    maxSize: integer = 0
+
+    header: {integer} = {}
+
+    type: {BasicBlockClass} = {}
+
+    last: {integer} = {}
+
+    nodes: {UnionFindNode} = {}
+
+    constructor(self, cfg: ControlFlowGraph, lsg: LoopStructureGraph)
+        self.cfg = cfg
+        self.lsg = lsg
+        self.nonBackPreds = som.Vector<som.Set<integer>>()
+        self.backPreds = som.Vector<som.Vector<integer>>()
+        self.number = som.IdentityDictionary<BasicBlock, integer>()
+        self.maxSize = 0
+        self.header = {}
+        self.type = {}
+        self.last = {}
+        self.nodes = {}
+    end
+
+    function nonBackPredsAt(self, w: integer): som.Set<integer>
+        return self.nonBackPreds:at(w) as som.Set<integer>
+    end
+
+    function backPredsAt(self, w: integer): som.Vector<integer>
+        return self.backPreds:at(w) as som.Vector<integer>
+    end
+
+    function isAncestor(self, w: integer, v: integer): boolean
+        return w <= v and v <= self.last[w]
+    end
+
+    function doDFS(self, currentNode: BasicBlock, current: integer): integer
+        self.nodes[current]:initNode(currentNode, current)
+        self.number:atPut(currentNode, current)
+        local lastId = current
+        local outerBlocks = currentNode.outEdges
+        for i = 1, outerBlocks:size() do
+            local target = outerBlocks:at(i) as BasicBlock
+            if self.number:at(target) == UNVISITED then
+                lastId = self:doDFS(target, lastId + 1)
+            end
+        end
+        self.last[current] = lastId
+
+        return lastId
+    end
+
+    function initAllNodes(self): nil
+        self.cfg.basicBlockMap:forEach(|bb: BasicBlock| -> self.number:atPut(bb, UNVISITED))
+        self:doDFS(self.cfg.startNode as BasicBlock, 1)
+    end
+
+    function identifyEdges(self, size: integer): nil
+        for w = 1, size do
+            self.header[w] = 1
+            self.type[w] = "nonheader"
+            local nodeW = self.nodes[w].bb
+            if nodeW == nil then
+                self.type[w] = "dead"
+            else
+                self:processEdges(nodeW, w)
+            end
+        end
+    end
+
+    function processEdges(self, nodeW: BasicBlock, w: integer): nil
+        if nodeW:getNumPred() > 0 then
+            nodeW.inEdges:forEach(function(nodeV: BasicBlock): nil
+                local v = self.number:at(nodeV) as integer
+                if v ~= UNVISITED then
+                    if self:isAncestor(w, v) then
+                        self:backPredsAt(w):append(v)
+                    else
+                        self:nonBackPredsAt(w):add(v)
+                    end
+                end
+            end)
+        end
+    end
+
+    function findLoops(self): nil
+        if self.cfg.startNode == nil then
+            return
+        end
+        local size = self.cfg:getNumNodes()
+        self.nonBackPreds:removeAll()
+        self.backPreds:removeAll()
+        self.number:removeAll()
+        if size > self.maxSize then
+            self.header = table.new(size, 0)
+            self.type = table.new(size, 0)
+            self.last = table.new(size, 0)
+            self.nodes = table.new(size, 0)
+            self.maxSize = size
+        end
+        for i = 1, size do
+            self.nonBackPreds:append(som.Set<integer>())
+            self.backPreds:append(som.Vector<integer>())
+            self.nodes[i] = UnionFindNode()
+        end
+        self:initAllNodes()
+        self:identifyEdges(size)
+        self.header[1] = 1
+
+        for w = size, 1, -1 do
+            local nodePool = som.Vector<UnionFindNode>()
+            local nodeW = self.nodes[w].bb
+            if nodeW ~= nil then
+                self:stepD(w, nodePool)
+                local workList = som.Vector<UnionFindNode>()
+                nodePool:forEach(|niter: UnionFindNode| -> workList:append(niter))
+                if nodePool:size() ~= 0 then
+                    self.type[w] = "reducible"
+                end
+                while not workList:isEmpty() do
+                    local x = workList:removeFirst() as UnionFindNode
+                    local nonBackSize = self:nonBackPredsAt(x.dfsNumber):size()
+                    if nonBackSize > MAXNONBACKPREDS then
+                        return
+                    end
+                    self:stepEProcessNonBackPreds(w, nodePool, workList, x)
+                end
+                if nodePool:size() > 0 or self.type[w] == "self" then
+                    local loop = self.lsg:createNewLoop(nodeW, self.type[w] ~= "irreducible")
+                    self:setLoopAttributes(w, nodePool, loop)
+                end
+            end
+        end
+    end
+
+    function stepEProcessNonBackPreds(
+        self,
+        w: integer,
+        nodePool: som.Vector<UnionFindNode>,
+        workList: som.Vector<UnionFindNode>,
+        x: UnionFindNode
+    ): nil
+        self:nonBackPredsAt(x.dfsNumber):forEach(function(iter: integer): nil
+            local y = self.nodes[iter]
+            local ydash = y:findSet()
+            if not self:isAncestor(w, ydash.dfsNumber) then
+                self.type[w] = "irreducible"
+                self:nonBackPredsAt(w):add(ydash.dfsNumber)
+            elseif ydash.dfsNumber ~= w and not nodePool:hasSome(|e: UnionFindNode| -> e == ydash) then
+                workList:append(ydash)
+                nodePool:append(ydash)
+            end
+        end)
+    end
+
+    function setLoopAttributes(self, w: integer, nodePool: som.Vector<UnionFindNode>, loop: SimpleLoop): nil
+        self.nodes[w].loop = loop
+        nodePool:forEach(function(node: UnionFindNode): nil
+            self.header[node.dfsNumber] = w
+            node:union(self.nodes[w])
+            local nodeLoop = node.loop
+            if nodeLoop ~= nil then
+                nodeLoop:setParent(loop)
+            else
+                loop:addNode(node.bb as BasicBlock)
+            end
+        end)
+    end
+
+    function stepD(self, w: integer, nodePool: som.Vector<UnionFindNode>): nil
+        self:backPredsAt(w):forEach(function(v: integer): nil
+            if v ~= w then
+                nodePool:append(self.nodes[v]:findSet())
+            else
+                self.type[w] = "self"
+            end
+        end)
+    end
+end
+
+export record LoopTesterApp
+    cfg: ControlFlowGraph
+
+    lsg: LoopStructureGraph
+
+    constructor(self)
+        self.cfg = ControlFlowGraph()
+        self.lsg = LoopStructureGraph()
+        self.cfg:createNode(1)
+    end
+
+    function buildDiamond(self, start: integer): integer
+        local bb0 = start
+        BasicBlockEdge(self.cfg, bb0, bb0 + 1)
+        BasicBlockEdge(self.cfg, bb0, bb0 + 2)
+        BasicBlockEdge(self.cfg, bb0 + 1, bb0 + 3)
+        BasicBlockEdge(self.cfg, bb0 + 2, bb0 + 3)
+
+        return bb0 + 3
+    end
+
+    function buildConnect(self, start: integer, finish: integer): nil
+        BasicBlockEdge(self.cfg, start, finish)
+    end
+
+    function buildStraight(self, start: integer, n: integer): integer
+        for i = 0, n - 1 do
+            self:buildConnect(start + i, start + i + 1)
+        end
+
+        return start + n
+    end
+
+    function buildBaseLoop(self, from: integer): integer
+        local header = self:buildStraight(from, 1)
+        local diamond1 = self:buildDiamond(header)
+        local d11 = self:buildStraight(diamond1, 1)
+        local diamond2 = self:buildDiamond(d11)
+        local footer = self:buildStraight(diamond2, 1)
+        self:buildConnect(diamond2, d11)
+        self:buildConnect(diamond1, header)
+        self:buildConnect(footer, from)
+
+        return self:buildStraight(footer, 1)
+    end
+
+    --- The number of loops found and of blocks in the graph.
+    function main(
+        self,
+        numDummyLoops: integer,
+        findLoopIterations: integer,
+        parLoops: integer,
+        pparLoops: integer,
+        ppparLoops: integer
+    ): (integer, integer)
+        self:constructSimpleCFG()
+        self:addDummyLoops(numDummyLoops)
+        self:constructCFG(parLoops, pparLoops, ppparLoops)
+        self:findLoops(self.lsg)
+        for _ = 1, findLoopIterations do
+            self:findLoops(LoopStructureGraph())
+        end
+        self.lsg:calculateNestingLevel()
+
+        return self.lsg:getNumLoops(), self.cfg:getNumNodes()
+    end
+
+    function constructCFG(self, parLoops: integer, pparLoops: integer, ppparLoops: integer): nil
+        local n: integer = 3
+        for _ = 1, parLoops do
+            self.cfg:createNode(n + 1)
+            self:buildConnect(3, n + 1)
+            n += 1
+            for _ = 1, pparLoops do
+                local top = n
+                n = self:buildStraight(n, 1)
+                for _ = 1, ppparLoops do
+                    n = self:buildBaseLoop(n)
+                end
+                local bottom = self:buildStraight(n, 1)
+                self:buildConnect(n, top)
+                n = bottom
+            end
+            self:buildConnect(n, 2)
+        end
+    end
+
+    function addDummyLoops(self, numDummyLoops: integer): nil
+        for _ = 1, numDummyLoops do
+            self:findLoops(self.lsg)
+        end
+    end
+
+    function findLoops(self, loopStructure: LoopStructureGraph): nil
+        local finder = HavlakLoopFinder(self.cfg, loopStructure)
+        finder:findLoops()
+    end
+
+    function constructSimpleCFG(self): nil
+        self.cfg:createNode(1)
+        self:buildBaseLoop(1)
+        self.cfg:createNode(2)
+        BasicBlockEdge(self.cfg, 1, 3)
+    end
+end
+
+--- The loops and blocks found for each size the suite checks.
+local EXPECTED: {
+    [integer]: {integer}
+} = {[15000] = {46602, 5213}, [1500] = {6102, 5213}, [150] = {2052, 5213}, [15] = {1647, 5213}, [1] = {1605, 5213},}
+
+export record Havlak is Runnable
+    function innerBenchmarkLoop(self, innerIterations: integer): boolean
+        local loops, nodes = LoopTesterApp():main(innerIterations, 50, 10, 10, 5)
+
+        return self:verifyResult(loops, nodes, innerIterations)
+    end
+
+    function verifyResult(self, loops: integer, nodes: integer, innerIterations: integer): boolean
+        local expected = EXPECTED[innerIterations]
+        if expected == nil then
+            print("No verification result for " .. innerIterations .. " found")
+            print("Result is: " .. loops .. ", " .. nodes)
+            return false
+        end
+
+        return loops == expected[1] and nodes == expected[2]
+    end
+end
