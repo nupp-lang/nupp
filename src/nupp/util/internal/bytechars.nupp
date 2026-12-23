@@ -1,0 +1,37 @@
+--[[
+Builds strings from raw byte values. Text is built from scalars with
+`string.fromcodes`; this is for the binary producers (encoders, hashes,
+image writers) that need bytes 0x80-0xFF as themselves.
+]]
+module nupp.util.internal.bytechars
+
+local CHARS: {string} = {}
+for value = 0, 255 do
+    CHARS[value + 1] = string.format("%c", value)
+end
+
+--- One byte per argument, each 0 through 255, as a string.
+---
+--- @raises string when a value is not an integer from 0 through 255
+export function char(...: integer): string
+    local count = select("#", ...)
+    if count == 1 then
+        local value = ...
+        local single = CHARS[value + 1]
+        if single == nil then
+            error("bytechars: value out of range", 2)
+        end
+        return single
+    end
+    local out: {string} = {}
+    for index = 1, count do
+        local value = select(index, ...)
+        local byte = CHARS[value + 1]
+        if byte == nil then
+            error("bytechars: value out of range", 2)
+        end
+        out[index] = byte
+    end
+
+    return table.concat(out)
+end

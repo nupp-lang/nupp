@@ -48,11 +48,6 @@ const parser = require("nupp.cli.internal.optparser")
 const {type DecodeError} = require("nupp.cli.internal.decode")
 const {type ApplicationOptions, type Application, type Invocation} = require("nupp.cli.internal.application")
 
-local regex = require("regex")
-local KEBABPATTERN = regex.compile([[([a-z])([A-Z])]])
-local FIRSTPARAGRAPHPATTERN = regex.compile([=[(?s)^(.*?)\n[[:space:]]*\n]=])
-local SPACEPATTERN = regex.compile([=[[[:space:]]]=])
-
 type cliModule.TokenKind = parser.TokenKind
 type cliModule.ValueArity = parser.ValueArity
 type cliModule.Pattern = parser.Pattern
@@ -327,8 +322,46 @@ local function valueSpec(T: type): any
 end
 
 @comptime
+local function isspace(byte: integer): boolean
+    return byte == 32 or (byte >= 9 and byte <= 13)
+end
+
+@comptime
+local function hasbyte(name: string, wanted: integer): boolean
+    for index = 1, #name do
+        if name:byte(index) == wanted then
+            return true
+        end
+    end
+
+    return false
+end
+
+@comptime
+local function hasspace(name: string): boolean
+    for index = 1, #name do
+        if isspace(name:byte(index)) then
+            return true
+        end
+    end
+
+    return false
+end
+
+@comptime
 local function kebab(name: string): string
-    return KEBABPATTERN:replace(name, "${1}-${2}"):replace("_", "-"):lower()
+    local out: {string} = {}
+    local previous: integer? = nil
+    for index = 1, #name do
+        local byte = name:byte(index)
+        if byte >= 65 and byte <= 90 and previous ~= nil and previous >= 97 and previous <= 122 then
+            out[#out + 1] = "-"
+        end
+        out[#out + 1] = byte == 95 and "-" or name:sub(index, index)
+        previous = byte
+    end
+
+    return table.concat(out):lower()
 end
 
 @comptime
@@ -336,12 +369,24 @@ local function firstParagraph(documentation: string?): string
     if documentation == nil then
         return ""
     end
-    return FIRSTPARAGRAPHPATTERN:find(documentation)?.:get(1) or documentation
+    for newline = 1, #documentation do
+        if documentation:byte(newline) == 10 then
+            local after = newline + 1
+            while after <= #documentation and isspace(documentation:byte(after)) do
+                if documentation:byte(after) == 10 then
+                    return documentation:sub(1, newline - 1)
+                end
+                after += 1
+            end
+        end
+    end
+
+    return documentation
 end
 
 @comptime
 local function optionName(name: string): boolean
-    return name ~= "" and name:sub(1, 1) ~= "-" and not name:has("=") and not SPACEPATTERN:test(name)
+    return name ~= "" and name:sub(1, 1) ~= "-" and not hasbyte(name, 61) and not hasspace(name)
 end
 
 @comptime

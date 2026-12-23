@@ -661,7 +661,7 @@ local string: {
     --- @param init the byte offset to start at, 1 by default; negative counts from
     --- the end
     --- @return an iterator yielding an offset and a scalar, and nothing past the end
-    codes: @nosuspend function(s: string, init: integer?): function(): ((integer, integer) | (nil)),
+    codes: @nosuspend function(s: string, init: number?): function(): ((integer, integer) | (nil)),
 
     --- Counts the non-overlapping occurrences of `x` in `s`, read left to right.
     ---
@@ -776,7 +776,7 @@ local string: {
     --- @param x the text to look for; "" is found at `init` itself
     --- @param init where to start, 1 by default; negative counts from the end
     --- @return the byte offset where `x` starts, or nil when it does not occur
-    index: @nosuspend function(s: string, x: string, init: integer?): integer?,
+    index: @nosuspend function(s: string, x: string, init: number?): integer?,
 
     --- Returns the length of `s` in bytes.
     ---
@@ -843,7 +843,7 @@ local string: {
     --- @param init the last start to consider, past the end by default; negative
     --- counts from the end
     --- @return the byte offset where `x` starts, or nil when it does not occur
-    rindex: @nosuspend function(s: string, x: string, init: integer?): integer?,
+    rindex: @nosuspend function(s: string, x: string, init: number?): integer?,
 
     --- Splits `s` around each occurrence of `sep`. Adjacent separators leave an
     --- empty piece between them, so "a,,b" has three pieces, and "" has one.
