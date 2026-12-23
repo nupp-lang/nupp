@@ -254,6 +254,7 @@ for name in (
     scopes[name] = "component"
 end
 scopes.xmlconformancetest = "integration"
+scopes.jsonfastpathtest = "component"
 scopes.tracebacktest = "component"
 scopes.resultliststest = "integration"
 scopes.handlerordertest = "integration"
