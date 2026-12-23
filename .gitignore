@@ -2,8 +2,9 @@
 /build/
 # A project's build cache, wherever the project sits.
 **/build/cache/
-# Benchmark build output.
+# Benchmark build output, and that of the Nupp projects inside them.
 /bench/*/build/
+/bench/*/*/build/
 # The retention pilot's summaries; `pilot.py --summarize` writes them from the samples.
 /bench/compiler-reuse/shared-state/runs/*/summary.json
 /bench/compiler-reuse/shared-state/runs/*/*.nupp
