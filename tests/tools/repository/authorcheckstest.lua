@@ -703,9 +703,37 @@ function M.aPrBodyCarriesItsSpecSectionOrPhaseChecklist()
 
         c = fixture({}, {["specs/todo/t/s.md"] = SPEC})
         c.body = "Spec.\n\n## Tasks\n\n- [ ] `b` Do b\n\n## Graph\n\n<!-- spec-phase:specs/todo/t/s.md phase:p -->"
-        test.eq(#text.body(c, context({{"--checklist", "- [ ] `b` Do b\n"}})).problems, 0)
-        found = text.body(c, context({{"--checklist", "- [x] `b` Do b\n"}}))
+        test.eq(#text.body(c, context({{"AVOOZL/body", c.body}})).problems, 0)
+        found = text.body(c, context({{"AVOOZL/body", (c.body:gsub("%[ %]", "[x]"))}}))
         test.eq(#found.problems, 1, joined(found))
+    end)
+end
+
+function M.onePrChecksEveryPhaseWithItsOwnHeading()
+    withScripts(function()
+        local spec = "specs/todo/t/s.md"
+        local done = "specs/done/t/s.md"
+        local c = fixture({[spec] = SPEC}, {[done] = SPEC})
+        local tasks = "### `p`\n\n- [x] `a` Do a\n\n### `q`\n\n- [x] `b` Do b"
+        local generated = "Spec.\n\n## Tasks\n\n" .. tasks .. "\n\n## Graph\n"
+
+        local function check(list, expected, ok)
+            c.body = "Summary.\n\n## Tasks\n\n"
+                .. list
+                .. "\n\n## Fixes\n\nRelated fix.\n\n"
+                .. "<!-- spec-phase:"
+                .. spec
+                .. " phase:p,q -->"
+            local ctx = context({{"'AVOOZL/body' nupp-lang/nupp main '" .. spec .. "' 'p,q'", expected, ok}})
+
+            return text.body(c, ctx).problems
+        end
+
+        test.eq(#check(tasks, generated), 0)
+        test.eq(#check(tasks:gsub("\n\n### `q`.*", ""), generated), 1)
+        test.eq(#check(tasks:gsub("%[x%] `b`", "[ ] `b`"), generated), 1)
+        test.eq(#check(tasks:gsub("`q`", "`p`"), generated), 1)
+        test.eq(#check(tasks, "unknown phase", false), 1)
     end)
 end
 

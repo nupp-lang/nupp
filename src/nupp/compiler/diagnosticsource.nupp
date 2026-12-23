@@ -1,0 +1,62 @@
+module nupp.compiler.diagnosticsource
+
+-- Text and JSON reports count bytes from one. LSP converts offsets to
+-- the editor's position encoding separately.
+local fs = require("nupp.compiler.fs")
+
+--- A source and where each of its lines starts, so that an offset is turned
+--- into a line by searching a list rather than by walking the text again for
+--- every range.
+export type Source = {
+    text: string,
+    lineStarts: {integer}
+}
+
+local function indexed(text: string): Source
+    local lineStarts: {integer} = {1}
+    local at = text:find("\n", 1, true)
+    while at do
+        lineStarts[#lineStarts + 1] = at + 1
+        at = text:find("\n", at + 1, true)
+    end
+
+    return {text = text, lineStarts = lineStarts}
+end
+
+--- The line and column an offset falls on. Positions are 1-based byte counts,
+--- matching what the text form prints. The line is the last one starting at or
+--- before the offset, found by bisection.
+export function positionAtByte(source: Source?, offset: number?): any
+    if not source or not offset or offset < 1 then
+        return {line = 0, column = 0, offset = offset or 0}
+    end
+    local starts = source.lineStarts
+    local low: integer, high: integer = 1, #starts
+    while low < high do
+        local middle = (low + high + 1) // 2
+        if starts[middle] <= offset then
+            low = middle
+        else
+            high = middle - 1
+        end
+    end
+
+    return {line = low, column = offset - starts[low] + 1, offset = offset}
+end
+
+--- Reads and indexes each file at most once, even when many diagnostics point
+--- into it.
+export function sourceReader(): function(string?): Source?
+    local sources: {[string]: any} = {}
+    return function(path: string?): Source?
+        if not path then
+            return nil
+        end
+        if sources[path] == nil then
+            local text = fs.readFile(path)
+            sources[path] = text and indexed(text) or false
+        end
+
+        return sources[path] or nil
+    end
+end

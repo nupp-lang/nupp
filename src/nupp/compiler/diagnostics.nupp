@@ -22,6 +22,7 @@ See `docs/reference/diagnostics.md` for the shape of what is being rendered, and
 module nupp.compiler.diagnostics
 
 const terminal = require("io.cli")
+const {type Source, positionAtByte, sourceReader} = require("nupp.compiler.diagnosticsource")
 
 local policy = require("nupp.compiler.diagnosticpolicy")
 
@@ -29,77 +30,61 @@ export const isFatal = policy.isFatal
 
 export const severityOf = policy.severityOf
 
-local function readFile(path)
-    local file = io.open(path, "rb")
-    if not file then
-        return nil
+-- Keep explicit locations for diagnostics that still carry them, including
+-- tools reporting a line in a file we could not read.
+local function location(source: Source?, diagnostic: any): integer, integer
+    if diagnostic.line then
+        return diagnostic.line, diagnostic.col or 0
     end
-    local source = file:read("*a")
-    file:close()
+    local at = positionAtByte(source, diagnostic.offset)
 
-    return source
+    return at.line, at.column
 end
 
-local function lineText(source, wanted)
-    if not source or not wanted or wanted < 1 then
+local function lineText(source: Source?, line: integer): string?
+    if not source or line < 1 then
         return nil
     end
-    local line, start = 1, 1
-    while line < wanted do
-        local newline = source:find("\n", start, true)
-        if not newline then
-            return nil
-        end
-        start, line = newline + 1, line + 1
+    local start = source.lineStarts[line]
+    if not start then
+        return nil
     end
-    local finish = source:find("\n", start, true) or (#source + 1)
+    local following = source.lineStarts[line + 1]
+    local finish = following and following - 2 or #source.text
 
-    return source:sub(start, finish - 1):gsub("\r$", "")
+    return (source.text:sub(start, finish):gsub("\r$", ""))
 end
 
 --- The quoted source line and the caret run under it, appended to the report. Nothing
 --- is appended when the source could not be read, since a rail with no line beside it
 --- says less than leaving it out.
-local function writeSourceMark(out, style, paint, source, diagnostic)
-    local shown = lineText(source, diagnostic.line)
+local function writeSourceMark(out, style, paint, source, line, column, width)
+    local shown = lineText(source, line)
     if not shown then
         return
     end
-    local number = tostring(diagnostic.line)
-    local col = math.max(1, diagnostic.col or 1)
+    local number = tostring(line)
+    local col = math.max(1, column)
     -- Tabs are copied through rather than counted as one column, so the carets land
     -- under the span however the line was indented.
     local prefix = shown:sub(1, col - 1):gsub("[^\t]", " ")
     local available = math.max(1, #shown - col + 1)
-    local length = math.max(1, math.min(diagnostic.length or 1, available))
+    local length = math.max(1, math.min(width or 1, available))
     local rail = style.gutter(" " .. number .. " |")
     local blank = style.gutter(" " .. (" "):rep(#number) .. " |")
     out[#out + 1] = rail .. " " .. shown .. "\n"
     out[#out + 1] = blank .. " " .. prefix .. paint("^" .. ("~"):rep(length - 1)) .. "\n"
 end
 
---- Writes diagnostics and returns whether an error was present.
-export function report(values: {any}): boolean
-    if #values == 0 then
-        return false
-    end
-    local style = terminal.style(io.stderr)
+--- Render one report without writing it or changing the diagnostics.
+export function render(values: {any}, style: terminal.Style): string, boolean
     local failed = false
-    local sources = {}
     local out: {string} = {}
-
-    local function sourceFor(path)
-        if not path then
-            return nil
-        end
-        if sources[path] == nil then
-            sources[path] = readFile(path) or false
-        end
-
-        return sources[path] or nil
-    end
+    local sourceFor = sourceReader()
 
     for _, diagnostic in ipairs(values) do
+        local source = sourceFor(diagnostic.filename)
+        local line, column = location(source, diagnostic)
         local severity = policy.severityOf(diagnostic)
         if severity == "error" then
             failed = true
@@ -117,23 +102,24 @@ export function report(values: {any}): boolean
         out[
             #out + 1
         ] = style.path(
-            ("%s:%d:%d:"):format(diagnostic.filename or "?", diagnostic.line or 0, diagnostic.col or 0)
+            ("%s:%d:%d:"):format(diagnostic.filename or "?", line, column)
         ) .. " " .. paint(
             severity
         ) .. ": " .. code .. (
             diagnostic.status and ("[" .. diagnostic.status .. "] ") or ""
         ) .. style.strong(diagnostic.msg or "error") .. "\n"
-        writeSourceMark(out, style, paint, sourceFor(diagnostic.filename), diagnostic)
+        writeSourceMark(out, style, paint, source, line, column, diagnostic.length)
         local notePaint = terminal.severity(style, "note")
         for _, related in ipairs(diagnostic.related or {}) do
+            local path = related.filename or diagnostic.filename
+            local other = sourceFor(path)
+            local row, col = location(other, related)
             out[
                 #out + 1
             ] = style.path(
-                (
-                    "%s:%d:%d:"
-                ):format(related.filename or diagnostic.filename or "?", related.line or 0, related.col or 0)
+                ("%s:%d:%d:"):format(path or "?", row, col)
             ) .. " " .. notePaint("note") .. ": " .. (related.message or "related location") .. "\n"
-            writeSourceMark(out, style, notePaint, sourceFor(related.filename or diagnostic.filename), related)
+            writeSourceMark(out, style, notePaint, other, row, col, related.length)
         end
         for _, note in ipairs(diagnostic.notes or {}) do
             out[#out + 1] = notePaint("note") .. ": " .. note .. "\n"
@@ -142,7 +128,17 @@ export function report(values: {any}): boolean
             out[#out + 1] = terminal.severity(style, "help")("help") .. ": " .. diagnostic.help .. "\n"
         end
     end
-    io.stderr:write(table.concat(out))
+
+    return table.concat(out), failed
+end
+
+--- Writes diagnostics and returns whether an error was present.
+export function report(values: {any}): boolean
+    if #values == 0 then
+        return false
+    end
+    local text, failed = render(values, terminal.style(io.stderr))
+    io.stderr:write(text)
 
     return failed
 end

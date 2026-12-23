@@ -228,6 +228,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
         COMPILER_ARTIFACT: ${{ steps.keys.outputs.artifact }}
         COMPILER_CACHE_KEY: ${{ steps.keys.outputs.corecli }}
+        NUPP_QUEUE_ANCESTOR: ${{ steps.keys.outputs.mode == 'ancestor' && steps.corecli.outputs.cache-matched-key != '' && '.nupp/core-cli' || '' }}
       run: |
         node .github/scripts/restore-pr-compiler.mjs "$COMPILER_ARTIFACT" \
           "$RUNNER_TEMP/nupp-compiler-handoff" "$COMPILER_CACHE_KEY-stage-0"
@@ -246,6 +247,7 @@ runs:
         fi
 
     - name: Unpack the compiler handoff
+      id: unpack-compiler
       if: env.NUPP_CI_COMPILER_HANDOFF == 'true' && steps.corecli.outputs.cache-hit != 'true'
       shell: bash
       env:
@@ -271,6 +273,7 @@ runs:
               mv .nupp/core-cli "$staged/previous"
             fi
             mv "$staged/core-cli" .nupp/core-cli
+            echo "restored=true" >> "$GITHUB_OUTPUT"
             echo "Restored the compiler from ${NUPP_CI_HANDOFF_NAME:-a build artifact}."
           elif [ -n "${NUPP_CI_HANDOFF_NAME:-}" ]; then
             echo "The required compiler archive is incomplete" >&2
@@ -326,6 +329,14 @@ runs:
       with:
         name: ${{ inputs.windows-arm64-current != '' && 'windows-arm64-current' || 'windows-arm64-stage-one' }}
         path: ${{ runner.temp }}/windows-arm64
+
+    # A toolchain hit can contain just the seed. Give compiler producers
+    # the same checked library installs that integration jobs already use.
+    - name: Restore the pinned C libraries for the Linux build
+      if: >-
+        runner.os == 'Linux' && inputs.save == 'true'
+        && steps.corecli.outputs.cache-hit != 'true' && steps.unpack-compiler.outputs.restored != 'true'
+      uses: ./.github/actions/restore-c-libraries
 
     - name: Restore the pinned C libraries for the Windows rebuild
       if: >-

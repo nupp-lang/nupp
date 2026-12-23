@@ -619,7 +619,7 @@ local function graphSection(body)
 end
 
 --- A spec PR's body has its specs' task graph section as `body --spec`
---- draws it; a phase PR's body has its phase's checklist.
+--- draws it. A phase PR carries the generated checklists for every named phase.
 function M.body(c, ctx)
     if not c.body then
         return {notRun = "no PR body; CI checks it"}
@@ -638,28 +638,30 @@ function M.body(c, ctx)
     if not scripts then
         return {notRun = why}
     end
-    local body = os.tmpname()
-    local handle = assert(io.open(body, "wb"))
-    handle:write(c.body)
-    handle:close()
     local problems = {}
     if spec then
-        local path = exists(c, spec) and spec or spec:gsub("^specs/todo/", "specs/done/")
+        -- The pinned body script understands both a single phase and a
+        -- comma-separated list. It also finds a spec moved to done. The
+        -- repository and base only affect the link above the checklists.
         local want, ok, stopped = ctx.run(
             "sh " .. change.quote(
-                scripts .. "/graph"
-            ) .. " --checklist " .. change.quote(phase) .. " " .. change.quote(path) .. " 2>&1"
+                scripts .. "/body"
+            ) .. " nupp-lang/nupp main " .. change.quote(spec) .. " " .. change.quote(phase) .. " 2>&1"
         )
         if stopped then
             ctx.skip("the phase checklist")
         elseif not ok then
-            problems[#problems + 1] = "graph --checklist " .. phase .. " " .. path .. ": " .. trimmed(want)
-        elseif trimmed(want) ~= trimmed(taskSection(c.body)) then
+            problems[#problems + 1] = "body " .. spec .. " " .. phase .. ": " .. trimmed(want)
+        elseif taskSection(want) == "" or trimmed(taskSection(want)) ~= trimmed(taskSection(c.body)) then
             problems[
                 #problems + 1
-            ] = "the body's ## Tasks is not phase " .. phase .. "'s checklist; write it again with body"
+            ] = "the body's ## Tasks differs from the checklist for " .. phase .. ". Regenerate it with body"
         end
     else
+        local body = os.tmpname()
+        local handle = assert(io.open(body, "wb"))
+        handle:write(c.body)
+        handle:close()
         local quoted = {}
         for i, path in ipairs(specs) do
             quoted[i] = change.quote(path)
@@ -676,8 +678,8 @@ function M.body(c, ctx)
         elseif graphSection(want) ~= graphSection(c.body) then
             problems[#problems + 1] = "the body's task graph section is stale; write it again with body --spec"
         end
+        os.remove(body)
     end
-    os.remove(body)
 
     return {problems = problems}
 end
