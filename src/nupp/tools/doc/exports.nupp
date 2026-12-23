@@ -1,0 +1,95 @@
+-- Public names on a returned table or a declared module's export table.
+module nupp.tools.doc.exports
+
+export type Bindings = {
+    names: {[string]: boolean},
+    aliases: {[string]: {string}},
+    fields: {[string]: any}
+}
+
+-- Read the two identifiers directly. Source text on the target includes
+-- the leading documentation and any whitespace around the dot.
+export function targetNames(target: any): (string?, string?)
+    if target.kind == "dotIndex" and target.obj.kind == "name" and target.name then
+        return target.obj.token.text, target.name.text
+    end
+
+    return nil, nil
+end
+
+-- Collect the table before reading implementations. A method or typed
+-- assignment can appear before its owner is attached to the module.
+export function collect(root: any, moduleLocal: string?): Bindings
+    local names, aliases, fields = {}, {}, {}
+
+    local function recordBinding(binding: any, member: string?): nil
+        if not binding or binding.kind ~= "name" or not binding.token then
+            return
+        end
+        local name = binding.token.text
+        names[name] = true
+        if member then
+            local held = aliases[name] or {}
+            for _, alias in ipairs(held) do
+                if alias == member then
+                    return
+                end
+            end
+            held[#held + 1] = member
+            aliases[name] = held
+        end
+    end
+
+    local function recordTable(value: any): nil
+        while value and (value.kind == "castExpr" or value.kind == "paren") do
+            value = value.expr
+        end
+        if not value or value.kind ~= "tableExpr" then
+            return
+        end
+        for _, field in ipairs(value.fields or {}) do
+            local member = field.kind == "fieldNamed" and field.name.text
+                or field.kind == "fieldBracket"
+                and field.key
+                and field.key.kind == "string"
+                and field.key.token.text:match("^[\"']([%a_][%w_]*)[\"']$")
+                or nil
+            recordBinding(field.value, member)
+        end
+    end
+
+    for _, block in ipairs(root.blocks or {}) do
+        for _, stat in ipairs(block.stats or {}) do
+            if stat.kind == "returnStmt" then
+                for _, expr in ipairs(stat.exprs or {}) do
+                    recordTable(expr)
+                end
+            elseif stat.kind == "exportStmt" and stat.value then
+                recordTable(stat.value)
+            elseif stat.kind == "localStmt" and moduleLocal then
+                for index, binding in ipairs(stat.names or {}) do
+                    local shape = stat.types and stat.types[index]
+                    if shape and shape.kind == "tshape" then
+                        for _, field in ipairs(shape.fields) do
+                            if field.name then
+                                fields[binding.text .. "." .. field.name.text] = field
+                            end
+                        end
+                    end
+                    if binding.text == moduleLocal then
+                        recordTable(stat.exprs and stat.exprs[index])
+                    end
+                end
+            elseif stat.kind == "assignStmt" and moduleLocal then
+                for index, target in ipairs(stat.targets or {}) do
+                    local owner, member = targetNames(target)
+                    if owner == moduleLocal then
+                        recordBinding(stat.exprs and stat.exprs[index], member)
+                    end
+                end
+            end
+        end
+    end
+
+    return {names = names, aliases = aliases, fields = fields}
+end

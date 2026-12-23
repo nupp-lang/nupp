@@ -271,6 +271,16 @@ types, and anything marked `@export`. Private by default:
   whatever it is, field, method, property or nested type, and anything tagged
   `@internal`.
 
+The reference lists methods defined outside an exported record or struct
+under the type. A public alias carries those methods to the page where
+callers find the type. A private field stays hidden when a separate
+function supplies its body.
+
+For a module that exports a table, mark a mutable assignment with
+`@export` to document it. On a nested table, the declared field type
+supplies the signature and [overloads](#callable-forms). A cast on the
+assigned value supplies them when the table has no field declaration.
+
 A hidden member leaves the rendered declaration too, not only the member
 table: the signature block a page shows for a record is the record's public
 surface, so a reader never sees a name the documentation refuses to describe.

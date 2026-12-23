@@ -6,8 +6,8 @@ category: Standard library
 
 Only public APIs belong in these tables. Use them to plan the
 [language migration](../../todo/language/nupp-language-contract.md#design).
-For example, `math.u32.rotateleft` stays, `bit.rol` goes away and the
-generator named after its algorithm becomes `math.Random`.
+Use `math.u32.rotateleft` for rotation and [`math.Random`](../../../docs/learn/runtime/math.md#random-sequences)
+for independent random sequences.
 
 ## Reading the tables
 
@@ -54,9 +54,9 @@ the migration is open, then use the generated reference for the living API.
 - Use `math.atan(y, x)` for `math.atan2(y, x)` and `x ^ y` for
   `math.pow(x, y)` after checking the numeric conversions and edge cases.
   Keep `math.random` and `math.randomseed` local to an instance.
-  Move the constructor and all generator methods to
-  [`math.Random`](../../todo/language/nupp-language-contract.md#random-sequences).
-  Checkpoints hide the state layout.
+  To import a saved four-word checkpoint, pass it to
+  [`math.Random:setstate`](../../../docs/learn/runtime/math.md#random-sequences)
+  once. Save the opaque string returned by `state()` for subsequent runs.
 - Replace `bit` calls with typed operators and `math.i32` or `math.u32`.
   Check signed results, rotations, shift counts and variadic folds.
   Migrate byte swaps and hex formatting explicitly with byte operations
@@ -67,30 +67,39 @@ the migration is open, then use the generated reference for the living API.
 
 ## Coverage
 
-At `74a608ea0` the reference model has 60 modules and 2,753 distinct item
-and member paths. Exclude one private namespace backing value and add
-366 public paths from source. The 3,118 resulting names include 1,881
-operations to retain or change, 88 to retire and 1,149
-types, fields and values. Count renamed operations once under the new name.
-The proposed compiler calls and types are additional.
+The inventory covers 3,118 names. Keep or change 1,881 operations and
+1,124 types, fields and values. Retire 88 operations and 25 other names.
+Count each overload set once and count renamed operations under the new
+name. The proposed compiler calls and types are additional.
 
-To reproduce the starting model at that revision, run the following from
-the repository root.
+Generate the public modules with the same source list as the site.
 
 ```sh
-./bin/nupp doc --target docs --kind json -o build/library.json src
+./bin/nupp doc --target docs --kind json -o build/library.json
+./bin/nupp test --case=doctest/everyPublishedModuleSaysWhatItIs
 ```
 
-Walk each module's `items` and recursively visit `members`. Deduplicate by
-`path`. Include globals and `Set` from the prelude, `jit.opt.start`,
-the assigned exports of `io.cli` and `simd`, the `simd.reducer` signatures,
-`debug.bench.FrameSession` methods and the methods on the re-exported
-geometry and generator types. Count callable aliases as operations.
-Follow [public visibility](../../../docs/learn/tooling/documentation.md)
-even when a private implementation ships with an application. Include
-public interfaces that host authors implement. Exclude private modules,
-provider implementations, storage layouts, compiler helpers and language
-annotations.
+The [inventory check](../../../tests/helpers/libraryinventory.lua) walks
+each module's items and members, then adds the globals and ambient types
+from the built-in index. Every retained path must appear in the right
+column, including callable aliases. Every published path needs a decision.
+A retired name can disappear as soon as its callers migrate.
+
+### Migration status
+
+The public reference still includes 18 operations marked for retirement.
+The loaders `dofile`, `load`, `loadfile` and `loadstring` and the global
+`unpack` have [callers to migrate](#callers-to-migrate). The other 13
+belong to the optional `ffi` module. Its `errno`, `metatype`, `offsetof`
+and `typeinfo` declarations are gone. The remaining noncallable names are
+`_G`, `_VERSION`, the three `ffi` values and six `package` fields.
+
+The initial comparison at `74a608ea0` needed a separate source audit
+for exported geometry methods, generator methods, frame measurement,
+the command-line parser and SIMD overloads. These entries now appear
+under their public owners. See
+[public visibility](../../../docs/learn/tooling/documentation.md#public-surface)
+for the rules that keep implementation details private.
 
 ## Proposed public additions
 
