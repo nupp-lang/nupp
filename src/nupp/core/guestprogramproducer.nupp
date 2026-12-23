@@ -168,6 +168,15 @@ local function bundleBytes(source: any, capacity: integer, owners: {integer}?): 
             for reason, count in pairs(reasons) do
                 io.stderr:write(("guest AOT fallback for %d functions: %s\n"):format(count, reason))
             end
+            -- What the graph stage failed on, once each.
+            local told: {[string]: boolean} = {}
+            for _, refusal in ipairs(refusals) do
+                local detail: string = refusal.detail or ""
+                if refusal.reason == "compiler-error" and not told[detail] then
+                    told[detail] = true
+                    io.stderr:write(("guest AOT compiler error for owner %d: %s\n"):format(refusal.owner, detail))
+                end
+            end
         end
         for _, refusal in ipairs(named) do
             io.stderr:write(

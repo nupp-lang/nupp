@@ -12,6 +12,8 @@ local context = require("nupp.runtime.core.context")
 -- Word offsets in native/corebridge/entrypacket.h.
 local PACKET_OUTPUT_WORDS_OFFSET: integer = 88
 local PACKET_WORKER_OFFSET: integer = 96
+-- The words the native entry map gives each catalog function.
+local AOT_MAP_WORDS: integer = 4
 
 local record EntryRoute
     owner: integer
@@ -707,19 +709,29 @@ export function build(
         emit(arm.b_cond(2, 0))
         local tableAddress = #words + 1
         emit(arm.adr(12, 0))
-        emit(arm.add_reg(64, 12, 12, 16, 3))
+        emit(arm.add_reg(64, 12, 12, 16, 4))
         emit(arm.ldr(4, 13, 12, 0))
         local missing = #words + 1
         emit(arm.cbz(64, 13, 0))
-        -- Only the admitted body at its first instruction may use this entry.
-        -- A loaded chunk or a reloaded function uses different bytecode.
+        -- Only the admitted body may use this entry. A loaded chunk or a
+        -- reloaded function uses different bytecode.
         emit(arm.ldr(4, 16, 12, 4))
         emit(arm.ldr(8, 17, 4, context.CATALOG))
         emit(arm.ldr(8, 17, 17, layouts.Catalog.offsets.data))
         emit(arm.add_reg(64, 16, 17, 16, 0))
-        emit(arm.cmp_reg(64, 0, 16))
+        -- Any instruction of the body enters its code, which is told how
+        -- far into the body that is and is given the body's first pc: it
+        -- goes on where it holds the instruction (`graphstage.compose`'s
+        -- `entries`) and leaves for the interpreter where it does not. A
+        -- body whose code knows its first instruction only has one in reach.
+        emit(arm.sub_reg(64, 17, 0, 16, 0))
+        emit(arm.ldr(4, 12, 12, 8))
+        emit(arm.cmp_reg(64, 17, 12))
         local otherCode = #words + 1
-        emit(arm.b_cond(1, 0))
+        emit(arm.b_cond(2, 0))
+        emit(arm.ldr(8, 12, 4, context.DISPATCH_TABLE))
+        emit(arm.str(8, 17, 12, guestlayout.AOT_RESUME_OFFSET))
+        emit(arm.mov_reg(64, 0, 16))
         if observeAot then
             -- The differential fixture requests a second output word.
             emit(arm.ldr(8, 12, 31, 168))
@@ -739,7 +751,7 @@ export function build(
         emit(arm.br(16))
         words[outside] = arm.b_cond(2, (interpretFrame - outside) * 4)
         words[missing] = arm.cbz(64, 13, (interpretFrame - missing) * 4)
-        words[otherCode] = arm.b_cond(1, (interpretFrame - otherCode) * 4)
+        words[otherCode] = arm.b_cond(2, (interpretFrame - otherCode) * 4)
         local keyHeader = #words + 1
         emit(guestaot.VERSION)
         emit(0)
@@ -747,8 +759,10 @@ export function build(
         for _ = 1, guestaot.KEY_WORDS do
             emit(0)
         end
+        -- Four words a function: its entry, where its bytecode is, and the
+        -- bytes of it the entry can be entered in.
         aotMap = #words + 1
-        for _ = 1, #executable.functions * 2 do
+        for _ = 1, #executable.functions * AOT_MAP_WORDS do
             emit(0)
         end
         words[tableAddress] = arm.adr(12, (aotMap - tableAddress) * 4)
@@ -776,8 +790,11 @@ export function build(
         end
         for _, entry in ipairs(compiledCache as {any}) do
             local owner = entry.owner as integer
-            local word = aotMap + owner * 2
+            local word = aotMap + owner * AOT_MAP_WORDS
             linked.words[word] = (linked.offsets[aotRoots[owner]] as integer) - (aotEntryBase - 1) * 4
+            linked.words[word + 2] = entry.resumable
+                and (executable.functions[owner + 1].instructionCount as integer) * 16
+                or 16
             aotBodies[#aotBodies + 1] = {owner = owner, word = word + 1}
         end
     end
