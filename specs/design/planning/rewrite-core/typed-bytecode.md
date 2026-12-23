@@ -95,6 +95,7 @@ alone. Representative families:
 | Arithmetic | `ADD.I64`, `ADD.F64`, `ADD.I32`, `MUL.F32`. Integer forms trap on overflow, and `WADD.*` and `SADD.*` wrap and saturate |
 | Compare and branch | `LT.I64.J`, `EQ.F64.J`, `EQ.REF.J` |
 | Conversions | `I64.F64`, `F64.I64.CHECKED`, `U32.I64` |
+| Vectors | `ADD.F32X4`, `FMA.F64X2`, `SPLAT.I32X4`, `SHUFFLE.I8X16`, `LOADV.F32X8`, `SELECT.MASK`, `REDUCE.ADD.F32X4`, the same families as scalars over each vector type, with masks for tails |
 | Field access | `LOADF.I32 a, b, offset`, `STOREF.REF.GC a, offset, c` |
 | Element access | `SPANGET.F32`, `SPANSET.I64`, each with `.BOUNDS` or a fact citation |
 | Calls | `CALL` to a known function, `CALLI` through an interface method table slot, `CALLF` through a function value, `CALLIMPORT`, `CALLC` with a C signature id |
