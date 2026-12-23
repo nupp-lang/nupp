@@ -47,6 +47,10 @@ local RESOURCES = {
         output = "nupp/compiler/nupp/codec/json/internal/writerprotocol.nupp"
     },
     {source = "src/nupp/codec/json/number.nupp", output = "nupp/compiler/nupp/codec/json/number.nupp"},
+    {
+        source = "src/nupp/codec/json/internal/recipe.nupp",
+        output = "nupp/compiler/nupp/codec/json/internal/recipe.nupp"
+    },
     {source = "src/io/internal/contracts.nupp", output = "nupp/compiler/io/internal/contracts.nupp"},
     {source = "src/nupp/compiler/targetbindings.nupp", output = "nupp/compiler/nupp/compiler/targetbindings.nupp"},
     {source = "src/nupp/runtime/bindings/files.nupp", output = "nupp/compiler/nupp/runtime/bindings/files.nupp"},

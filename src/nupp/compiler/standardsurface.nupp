@@ -14,6 +14,7 @@ local MODULES: {[string]: {
     ["bit"] = facility("runtime", "runtime.bitops"),
     ["nupp.codec.json.provider"] = facility("runtime", "native.json"),
     ["nupp.codec.json.internal.writerprotocol"] = {kind = "common"},
+    ["nupp.codec.json.internal.recipe"] = {kind = "common"},
     ["nupp"] = {kind = "common"},
     ["assert"] = {kind = "common"},
     ["nupp.runtime.system"] = facility("host", "runtime.system"),

@@ -126,6 +126,7 @@ export const implementations: {
     ["serde.json.internal.contracts"] = "/serde/json/internal/contracts.nupp",
     ["nupp.codec.json.number"] = "/nupp/codec/json/number.nupp",
     ["nupp.codec.json.internal.writerprotocol"] = "/nupp/codec/json/internal/writerprotocol.nupp",
+    ["nupp.codec.json.internal.recipe"] = "/nupp/codec/json/internal/recipe.nupp",
     ["io.internal.contracts"] = "/io/internal/contracts.nupp",
     ["nupp.io.path.pathtext"] = "/nupp/io/path/pathtext.nupp",
     ["nupp.runtime.provider.lunajson"] = "/nupp/runtime/provider/lunajson.nupp",

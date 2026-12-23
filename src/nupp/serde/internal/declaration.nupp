@@ -1037,6 +1037,37 @@ local function nativeCarrier(info: types.reflect.Info, index: integer, syntax: a
             end
         end
         return true
+    elseif kind == "union" then
+        local inner = syntax
+        local only: integer? = nil
+        local count = 0
+        local literal = true
+        local hasNil = false
+        for _, member in ipairs(node.members) do
+            local memberKind = info.types[member].kind
+            if memberKind == "nil" then
+                hasNil = true
+            else
+                only = member
+                count += 1
+                literal = literal and memberKind == "literal"
+            end
+        end
+        if hasNil ~= (syntax.kind == "optional") then
+            return false
+        end
+        if hasNil then
+            inner = syntax.element
+        end
+        if inner.kind == "literals" then
+            return literal and count > 0
+        end
+
+        return count == 1 and only ~= nil and nativeCarrier(info, only, inner)
+    elseif kind == "literal" then
+        return syntax.kind == "literals"
+    elseif kind == "int64" then
+        return syntax.kind == "integer" and syntax.width == 64 and syntax.strictInteger == true
     elseif kind == "record" then
         return syntax.access == "record" and syntax.typeObject == reflect.runtimetype(info, index)
     elseif kind == "string" or kind == "boolean" then
@@ -1143,18 +1174,26 @@ local function inertRecipe(syntax: any): boolean
     return true
 end
 
+--- Whether the adapter only forwards to another one, so a nullable plan passes
+--- through it to the adapter that reads or writes the null.
+export function transparent<T, M is core.Member>(adapter: core.Adapter<T, M>): boolean
+    local identity = getmetatable(adapter)
+    return identity == Root or identity == Checked or identity == Link or identity == Nullable
+end
+
 -- The private adapter identities prove that unwrapping preserves operations.
 -- Custom views and conversions have different identities and are declined.
 export function nativeRecipe<T, M is core.Member>(
     adapter: core.Adapter<T, M>,
     plan: plans.Plan<M>,
     resolver: lowering.Resolver<M>,
-    path: string
+    path: string,
+    present: boolean?
 ): lowering.Recipe<T>?
     local identity = getmetatable(adapter)
     if identity == Root or identity == Checked or identity == Link then
         local wrapper = adapter as unknown as {target: core.Adapter<unknown, M>}
-        local result = resolver:resolve(wrapper.target, plan, path)
+        local result = resolver:resolve(wrapper.target, plan, path, present)
         if result ~= nil and identity == Checked then
             local selected = (adapter as unknown as Checked).declarationAccess
             if selected ~= nil then
@@ -1197,10 +1236,42 @@ export function nativeRecipe<T, M is core.Member>(
             return nil
         end
         return lowering.Recipe<T>(syntax = {kind = "map", value = value.syntax})
+    elseif identity == Nullable then
+        -- `completeHint` keeps the compiled native decoder declining these, as
+        -- it did before they lowered; the portable schema decoder reads them.
+        local inner = resolver:resolve(
+            (adapter as unknown as Nullable).target as unknown as core.Adapter<unknown, M>,
+            plan,
+            path,
+            true
+        )
+        if inner == nil then
+            return nil
+        end
+        return lowering.Recipe<T>(syntax = {kind = "optional", element = inner.syntax, completeHint = false})
+    elseif identity == LiteralSet then
+        local set = adapter as unknown as LiteralSet
+        local inner = resolver:resolve(
+            set.target as unknown as core.Adapter<unknown, M>,
+            plan,
+            path,
+            plan.description.nullable
+        )
+        if inner == nil then
+            return nil
+        end
+        return lowering.Recipe<T>(
+            syntax = {kind = "literals", target = inner.syntax, values = set.values, completeHint = false}
+        )
     elseif identity == Scalar then
         local scalar = adapter as unknown as Scalar
         local description = scalar.description
         local kind = description.kind
+        if kind == "integer" and description.width == 64 and description.signed == true then
+            return lowering.Recipe<T>(
+                syntax = {kind = "integer", strictInteger = true, width = 64, signed = true, completeHint = false}
+            )
+        end
         if kind == "string" or kind == "bool" or kind == "float" and description.width == 64 then
             return lowering.Recipe<T>(
                 syntax = {kind = kind == "float" and "number" or kind == "bool" and "boolean" or kind}
@@ -1227,10 +1298,78 @@ export function nativeRecipe<T, M is core.Member>(
     return nil
 end
 
+-- The narrower widths' integer ranges, for an integer that is already exact.
+local signedRange: {[integer]: integer} = {[8] = 127, [16] = 32767, [32] = 2147483647}
+local unsignedRange: {[integer]: integer} = {[8] = 255, [16] = 65535, [32] = 4294967295}
+
+-- An integer's decimal digits when it is a Lua integer in its declared range, or
+-- nil when it takes the general path that checks and reports it.
+local function exactInteger(borrows value: unknown, description: Description): string?
+    -- Arithmetic gives a fresh number of the same subtype, which `math.type` may see.
+    local fresh = (value as number) + 0
+    if math.type(fresh) ~= "integer" then
+        return nil
+    end
+    local number = fresh as integer
+    local width = description.width as integer
+    if description.signed == true then
+        local high = signedRange[width]
+        if high ~= nil and (number > high or number < -high - 1) then
+            return nil
+        end
+    else
+        local high = unsignedRange[width]
+        if number < 0 or high ~= nil and number > high then
+            return nil
+        end
+    end
+
+    return tostring(number)
+end
+
 local record ScalarEncoding is lowering.Encoding<unknown>
     @readonly dynamic: boolean = false
     @readonly path: string
     @readonly description: Description
+
+    function decimal(self, borrows value: unknown): string
+        local exact = exactInteger(value, self.description)
+        if exact ~= nil then
+            return exact
+        end
+        local width = self.description.width as(8 | 16 | 32 | 64)
+        local signed = self.description.signed == true
+        local decimal: string
+        if width == 64 then
+            decimal = carrier.format(value, signed)
+        else
+            decimal = ("%.0f"):format((value as number) + 0)
+        end
+        numbers.integer(decimal, width, signed)
+
+        return decimal
+    end
+
+    function token(self, borrows value: unknown): string
+        local kind = self.description.kind
+        if kind == "string" then
+            return json.quote(value as string)
+        elseif kind == "bool" then
+            return value == true and "true" or "false"
+        elseif kind == "float" then
+            return json.number(numbers.floating((value as number) * 1, self.description.width as(32 | 64)))
+        elseif kind == "numbertoken" then
+            local number = (value as number) + 0
+            assert2(
+                number == number and number ~= math.huge and number ~= -math.huge and number % 1 == 0,
+                "expected a finite integer"
+            )
+            return ("%.17g"):format(number)
+        end
+
+        return self:decimal(value)
+    end
+
     function write(self, borrows value: unknown, exclusive sink: json.Writer, budget: lowering.Budget?): nil
         if budget ~= nil then
             budget:step(self.path)
@@ -1242,18 +1381,53 @@ local record ScalarEncoding is lowering.Encoding<unknown>
             sink:write(value == true)
         elseif kind == "float" then
             sink:write(numbers.floating((value as number) * 1, self.description.width as(32 | 64)))
-        elseif kind == "numbertoken" then
-            local number = (value as number) + 0
-            assert2(
-                number == number and number ~= math.huge and number ~= -math.huge and number % 1 == 0,
-                "expected a finite integer"
-            )
-            sink:write(json.numberToken(("%.17g"):format(number)))
         else
-            local decimal = ("%.0f"):format((value as number) + 0)
-            numbers.integer(decimal, self.description.width as(8 | 16 | 32 | 64), self.description.signed == true)
-            sink:write(json.numberToken(decimal))
+            sink:write(json.numberToken(self:token(value)))
         end
+    end
+
+    function emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
+        if budget ~= nil then
+            budget:step(self.path)
+        end
+        out:put(self:token(value))
+    end
+end
+
+local record NullableEncoding is lowering.Encoding<unknown>
+    @readonly dynamic: boolean
+    @readonly target: lowering.Encoding<unknown>
+
+    function write(self, borrows value: unknown, exclusive sink: json.Writer, budget: lowering.Budget?): nil
+        if value == nil then
+            sink:null()
+        else
+            self.target:write(value, sink, budget)
+        end
+    end
+
+    function emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
+        if value == nil then
+            out:put("null")
+        else
+            self.target:emit(value, out, budget)
+        end
+    end
+end
+
+local record LiteralEncoding is lowering.Encoding<unknown>
+    @readonly dynamic: boolean
+    @readonly target: lowering.Encoding<unknown>
+    @readonly values: {[unknown]: boolean}
+
+    function write(self, borrows value: unknown, exclusive sink: json.Writer, budget: lowering.Budget?): nil
+        assert2(self.values[value], "value is outside the declaration's literals")
+        self.target:write(value, sink, budget)
+    end
+
+    function emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
+        assert2(self.values[value], "value is outside the declaration's literals")
+        self.target:emit(value, out, budget)
     end
 end
 
@@ -1277,6 +1451,20 @@ local record SequenceEncoding is lowering.Encoding<unknown>
         end
         sink:endarray()
     end
+
+    function emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
+        assert2(budget):step(self.path)
+        local values = value as {unknown}
+        local count = self.tuple and #self.items or #values
+        out:put("[")
+        for index = 1, count do
+            if index > 1 then
+                out:put(",")
+            end
+            self.items[self.tuple and index or 1]:emit(values[index], out, budget)
+        end
+        out:put("]")
+    end
 end
 local record MapEncoding is lowering.Encoding<unknown>
     @readonly dynamic: boolean = true
@@ -1294,6 +1482,23 @@ local record MapEncoding is lowering.Encoding<unknown>
         end
         sink:endobject()
     end
+
+    function emit(self, borrows value: unknown, out: lowering.Out, budget: lowering.Budget?): nil
+        assert2(budget):step(self.path)
+        out:put("{")
+        local empty = true
+        for key, item in pairs(value as {[string]: unknown}) do
+            if type(key) ~= "string" then
+                error("JSON object keys must be strings", 0)
+            end
+            out:put(empty and "" or ",")
+            out:put(json.quote(key))
+            out:put(":")
+            empty = false
+            self.item:emit(item, out, budget)
+        end
+        out:put("}")
+    end
 end
 
 local function stringKey(adapter: core.Adapter<unknown, Member>): boolean
@@ -1309,12 +1514,13 @@ export function nativeEncoding<T, M is core.Member>(
     adapter: core.Adapter<T, M>,
     plan: plans.Plan<M>,
     resolver: lowering.EncodeResolver<M>,
-    path: string
+    path: string,
+    present: boolean?
 ): lowering.Encoding<T>?
     local identity = getmetatable(adapter)
     if identity == Root or identity == Checked or identity == Link then
         local wrapper = adapter as unknown as {target: core.Adapter<unknown, M>}
-        return resolver:resolve(wrapper.target, plan, path) as unknown as lowering.Encoding<T>?
+        return resolver:resolve(wrapper.target, plan, path, present) as unknown as lowering.Encoding<T>?
     elseif identity == Sequence then
         local sequence = adapter as unknown as Sequence
         local items: {lowering.Encoding<unknown>} = {}
@@ -1346,15 +1552,40 @@ export function nativeEncoding<T, M is core.Member>(
             return nil
         end
         return MapEncoding(item = item, path = path) as unknown as lowering.Encoding<T>
+    elseif identity == Nullable then
+        local inner = resolver:resolve(
+            (adapter as unknown as Nullable).target as unknown as core.Adapter<unknown, M>,
+            plan,
+            path,
+            true
+        )
+        if inner == nil then
+            return nil
+        end
+        return NullableEncoding(
+            target = inner as unknown as lowering.Encoding<unknown>,
+            dynamic = inner.dynamic
+        ) as unknown as lowering.Encoding<T>
+    elseif identity == LiteralSet then
+        local set = adapter as unknown as LiteralSet
+        local inner = resolver:resolve(
+            set.target as unknown as core.Adapter<unknown, M>,
+            plan,
+            path,
+            plan.description.nullable
+        )
+        if inner == nil then
+            return nil
+        end
+        return LiteralEncoding(
+            target = inner as unknown as lowering.Encoding<unknown>,
+            values = set.values,
+            dynamic = inner.dynamic
+        ) as unknown as lowering.Encoding<T>
     elseif identity == Scalar then
         local scalar = adapter as unknown as Scalar
         local kind = scalar.description.kind
-        if kind == "string"
-            or kind == "bool"
-            or kind == "float"
-            or kind == "numbertoken"
-            or kind == "integer" and scalar.description.width ~= 64
-        then
+        if kind == "string" or kind == "bool" or kind == "float" or kind == "numbertoken" or kind == "integer" then
             return ScalarEncoding(description = scalar.description, path = path) as unknown as lowering.Encoding<T>
         end
     end

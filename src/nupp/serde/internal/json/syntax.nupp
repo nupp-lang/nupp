@@ -2,6 +2,11 @@ module nupp.serde.internal.json.syntax
 
 local json = require("nupp.serde.internal.json.values")
 local errors = require("nupp.serde.internal.errors")
+local recipes = require("nupp.codec.json.internal.recipe")
+
+-- The string library's functions, called directly: a method call on a string
+-- costs several times what the function it reaches does.
+local sbyte, ssub, sfind = string.byte, string.sub, string.find
 
 export type Token = "null" | "boolean" | "number" | "string" | "object" | "array"
 local type Phase = "first" | "value" | "after"
@@ -77,20 +82,19 @@ export record Cursor
         if self.closed then
             self:fail("reader is closed")
         end
+        local input = self.input
         local position = self.position
-        while position <= #self.input do
-            local byte = self.input:byte(position)
-            if byte ~= 32 and byte ~= 9 and byte ~= 10 and byte ~= 13 then
-                break
-            end
+        local byte = sbyte(input, position)
+        while byte == 32 or byte == 9 or byte == 10 or byte == 13 do
             position += 1
+            byte = sbyte(input, position)
         end
         self.position = position
     end
 
     function peek(self): Token
         self:space()
-        local byte = self.input:byte(self.position)
+        local byte = sbyte(self.input, self.position)
         if byte == 110 then
             return "null"
         elseif byte == 116 or byte == 102 then
@@ -139,7 +143,7 @@ export record Cursor
     end
 
     function endScalar(self): nil
-        local byte = self.input:byte(self.position)
+        local byte = sbyte(self.input, self.position)
         if byte ~= nil
             and byte ~= 32
             and byte ~= 9
@@ -159,7 +163,7 @@ export record Cursor
         if #text > self.limits.tokenBytes then
             self:fail("literal token limit exceeded", "limit")
         end
-        if self.input:sub(self.position, self.position + #text - 1) ~= text then
+        if ssub(self.input, self.position, self.position + #text - 1) ~= text then
             self:fail("expected " .. text)
         end
         self.position += #text
@@ -172,7 +176,7 @@ export record Cursor
 
     function readBoolean(self): boolean
         self:space()
-        if self.input:sub(self.position, self.position) == "t" then
+        if ssub(self.input, self.position, self.position) == "t" then
             self:literal("true")
             return true
         end
@@ -184,17 +188,29 @@ export record Cursor
     function stringToken(self): string
         self:space()
         local start = self.position
-        if self.input:byte(start) ~= 34 then
+        if sbyte(self.input, start) ~= 34 then
             self:fail("expected string")
+        end
+        -- Most strings are plain ASCII with no escape: find the closing quote
+        -- with one search and take the bytes between, rather than stepping
+        -- through them and decoding the token.
+        local input = self.input
+        local stop = sfind(input, '"', start + 1, true)
+        if stop ~= nil and recipes.plain(input, start + 1, stop - 1) then
+            if stop - start + 1 > self.limits.tokenBytes then
+                self:fail("string token limit exceeded", "limit")
+            end
+            self.position = stop + 1
+            return ssub(input, start + 1, stop - 1)
         end
         local position = start + 1
         while position <= #self.input do
             if position - start + 1 > self.limits.tokenBytes then
                 self:fail("string token limit exceeded", "limit")
             end
-            local byte = self.input:byte(position)
+            local byte = sbyte(self.input, position)
             if byte == 34 then
-                local value, message = json.decode(self.input:sub(start, position))
+                local value, message = json.decode(ssub(self.input, start, position))
                 if type(value) ~= "string" then
                     self:fail(message or "invalid string")
                 end
@@ -220,44 +236,44 @@ export record Cursor
         local start = self.position
         local position = start
         local input = self.input
-        if input:byte(position) == 45 then
+        if sbyte(input, position) == 45 then
             position += 1
         end
-        local byte = input:byte(position)
+        local byte = sbyte(input, position)
         if byte == 48 then
             position += 1
         elseif byte ~= nil and byte >= 49 and byte <= 57 then
             repeat
                 position += 1
-                byte = input:byte(position)
+                byte = sbyte(input, position)
             until byte == nil or byte < 48 or byte > 57
         else
             self:fail("expected integer part")
         end
-        if input:byte(position) == 46 then
+        if sbyte(input, position) == 46 then
             position += 1
             local first = position
-            byte = input:byte(position)
+            byte = sbyte(input, position)
             while byte ~= nil and byte >= 48 and byte <= 57 do
                 position += 1
-                byte = input:byte(position)
+                byte = sbyte(input, position)
             end
             if position == first then
                 self:fail("expected fraction digits")
             end
         end
-        byte = input:byte(position)
+        byte = sbyte(input, position)
         if byte == 69 or byte == 101 then
             position += 1
-            byte = input:byte(position)
+            byte = sbyte(input, position)
             if byte == 43 or byte == 45 then
                 position += 1
             end
             local first = position
-            byte = input:byte(position)
+            byte = sbyte(input, position)
             while byte ~= nil and byte >= 48 and byte <= 57 do
                 position += 1
-                byte = input:byte(position)
+                byte = sbyte(input, position)
             end
             if position == first then
                 self:fail("expected exponent digits")
@@ -269,13 +285,13 @@ export record Cursor
         self.position = position
         self:endScalar()
 
-        return input:sub(start, position - 1)
+        return ssub(input, start, position - 1)
     end
 
     function start(self, kind: "object" | "array"): nil
         self:beginValue()
         local expected = kind == "object" and 123 or 91
-        if self.input:byte(self.position) ~= expected then
+        if sbyte(self.input, self.position) ~= expected then
             self:fail("expected " .. kind)
         end
         if #self.frames >= self.maxDepth then
@@ -294,20 +310,20 @@ export record Cursor
         assert(frame.phase ~= "value", "previous JSON value was not consumed")
         frame.currentName, frame.logicalName = nil, nil
         local close = kind == "object" and 125 or 93
-        if self.input:byte(self.position) == close then
+        if sbyte(self.input, self.position) == close then
             self.position += 1
             table.remove(self.frames)
             self:finishValue()
             return false
         end
         if frame.phase == "after" then
-            if self.input:byte(self.position) ~= 44 then
+            if sbyte(self.input, self.position) ~= 44 then
                 self:fail("expected comma or container end")
             end
             self.position += 1
             self:space()
             frame.phase = "value"
-            if self.input:byte(self.position) == close then
+            if sbyte(self.input, self.position) == close then
                 self:fail("trailing comma")
             end
         end
@@ -333,7 +349,7 @@ export record Cursor
         end
         frame.names[name] = true
         self:space()
-        if self.input:byte(self.position) ~= 58 then
+        if sbyte(self.input, self.position) ~= 58 then
             self:fail("expected colon")
         end
         self.position += 1

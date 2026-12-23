@@ -363,6 +363,10 @@ end
 --- @return whether every sequence is well formed
 export function isvalid(borrows value: string | Span<uint8>): boolean
     local source = value
+    -- ASCII is the common case: one pattern search settles it without a step per byte.
+    if type(source) == "string" and not string.find((source as string) .. "", "[\128-\255]") then
+        return true
+    end
 
     return scan(source, byteLength(source)) == byteLength(source)
 end
