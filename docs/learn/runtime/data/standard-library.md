@@ -57,6 +57,9 @@ intrinsic namespaces and the declared modules:
 - [](serde.json) and [](bytes) encode and decode
   representations. [](serde.valuebuilder) supports codec authors.
 - [](utf8) validates and walks UTF-8 text.
+- [](regex) matches regular expressions in the syntax of Rust's `regex`
+  crate, each search in time bounded by the pattern's size times the
+  subject's.
 - [](serde) binds application types to reusable serialization schemas.
 - `table.createset` builds a counted set. See
   [sets.md](../../language/types/sets.md) for membership, operators, and
