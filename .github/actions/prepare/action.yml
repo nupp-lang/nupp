@@ -228,6 +228,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
         COMPILER_ARTIFACT: ${{ steps.keys.outputs.artifact }}
         COMPILER_CACHE_KEY: ${{ steps.keys.outputs.corecli }}
+        NUPP_QUEUE_ANCESTOR: ${{ steps.keys.outputs.mode == 'ancestor' && steps.corecli.outputs.cache-matched-key != '' && '.nupp/core-cli' || '' }}
       run: |
         node .github/scripts/restore-pr-compiler.mjs "$COMPILER_ARTIFACT" \
           "$RUNNER_TEMP/nupp-compiler-handoff" "$COMPILER_CACHE_KEY-stage-0"
