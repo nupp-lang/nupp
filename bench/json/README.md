@@ -15,16 +15,16 @@ machine. They show the size of a change, not a precise rate.
 
 | Case                   | Before (ns/op) | After (ns/op) | Before (B/op) | After (B/op) |
 | ---------------------- | -------------: | ------------: | ------------: | -----------: |
-| json.encode.small      |         95,043 |         9,553 |        13,200 |        2,080 |
-| json.decode.small      |        114,733 |         8,318 |        40,700 |          496 |
-| json.encode.wide       |        338,100 |        56,584 |               |       14,264 |
-| json.decode.wide       |        843,021 |        48,255 |               |        2,144 |
-| json.encode.page100    |      4,714,628 |       877,757 |               |      199,678 |
-| json.decode.page100    |     11,181,396 |       699,710 |               |       51,235 |
-| json.encodevalue.plain |         49,729 |        16,227 |               |        2,253 |
-| json.decodevalue.plain |         61,849 |        15,410 |               |        2,896 |
+| json.encode.small      |         98,872 |         7,760 |        13,298 |        2,080 |
+| json.decode.small      |         94,906 |         6,999 |        37,776 |          496 |
+| json.encode.wide       |        538,497 |        48,231 |        97,583 |       14,264 |
+| json.decode.wide       |        621,935 |        49,396 |       271,394 |        2,144 |
+| json.encode.page100    |      3,909,682 |       782,543 |     1,005,246 |      199,692 |
+| json.decode.page100    |     15,172,875 |       636,014 |     4,324,379 |       51,235 |
+| json.encodevalue.plain |         36,777 |        19,288 |        14,733 |        2,253 |
+| json.decodevalue.plain |         34,277 |        15,054 |         7,008 |        2,896 |
 
-"Before" is core-dev at 81d44a4e9. "After" writes a typed value straight to
+"Before" is main at 16f7dc3e6. "After" writes a typed value straight to
 bytes with one protected call around the whole value, with member keys quoted
 once when the codec is built, and decodes from a recipe compiled once per
 binding. Both fall back to the checked writer and reader, which report the
