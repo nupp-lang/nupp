@@ -190,8 +190,18 @@ end
 -- edit to `globals.nupp` then left every module's stored diagnostics believed while a
 -- fresh file checked clean, until `checks.buf` was deleted by hand.
 function M.theModuleStampMovesWhenACarriedDeclarationChanges()
-    local list = function()
-        return {"/prelude/globals.nupp", "/prelude/namespaces.nupp"}
+    -- A package includes the prelude under its root. In a checkout the
+    -- compiler reads it separately from vm/prelude, outside src.
+    local function list(prefix)
+        assert(prefix == "" or prefix == "/prelude")
+        return {"/prelude/globals.nupp", "/prelude/namespaces.nupp", "/prelude/libraries.nupp"}
+    end
+
+    local function checkout(prefix)
+        if prefix == "" then
+            return {}
+        end
+        return list(prefix)
     end
 
     local function reader(sort)
@@ -205,6 +215,11 @@ function M.theModuleStampMovesWhenACarriedDeclarationChanges()
 
     local before, after = reader("function(a, b)"), reader("function(a: T, b: T)")
     local declared = fingerprint.declarationFingerprint(nil, list, before)
+    assert(declared == fingerprint.declarationFingerprint(nil, checkout, before), "package and checkout stamps differ")
+    assert(
+        declared ~= fingerprint.declarationFingerprint(nil, checkout, after),
+        "an edited prelude left the checkout stamp unchanged"
+    )
     assert(
         declared == fingerprint.declarationFingerprint(nil, list, before),
         "the same declarations have to stamp the same"
@@ -241,12 +256,13 @@ end
 -- on saying it after the library was fixed: `json.decodevalue` was "no field in
 -- unknown" in a project until `checks.buf` was deleted by hand.
 function M.theModuleStampMovesWhenACarriedLibrarySourceChanges()
-    -- Every carried file is listed from the root of the carried tree, in the
-    -- filesystem layout and in a stamped binary alike.
     local list = function(prefix)
+        if prefix == "/prelude" then
+            return {"/prelude/globals.nupp"}
+        end
         assert(prefix == "", "the carried tree was listed under " .. tostring(prefix))
+
         return {
-            "/prelude/globals.nupp",
             "/serde/json/init.nupp",
             "/nupp/serde/internal/binarycodec.lua",
             "/nupp/test/runner.lua",
