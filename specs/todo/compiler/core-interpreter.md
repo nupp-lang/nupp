@@ -92,6 +92,11 @@ two paths, NaN and the infinities (`NUPP2413`).
 | `src/nupp/core/interp/` | Frames, the interpreter entry, calls into and out of the interpreter, and comptime's entry |
 | `build/generated/nupp/core/` | The generator's output, never checked in |
 
+The lowering reads whichever edition a package declares, so the interpreter
+waits on no edition work, and `interp-conformance-run` runs the cases the
+[conformance suite](../testing/test-suite-reset.md#conformance-suite) has when
+it starts.
+
 The old route keeps running beside it. The compiler is built and run by
 today's core until phase 4 of the core rewrite, and `nupp run --core typed`
 and `nupp build --core typed` run a program on the new one. The option is
@@ -321,8 +326,6 @@ graph TD
   subgraph phase_interp_deletions["interp-deletions Delete the all-known evaluator"]
     interp_delete_interpret["interp-delete-interpret Delete pe/interpret.nupp and the comptime evaluator (R9)"]
   end
-  spec_editions_and_migration[["spec editions-and-migration"]]
-  spec_test_suite_reset[["spec test-suite-reset"]]
   spec_incremental_core[["spec incremental-core"]]
   interp_generator --> interp_binding_times
   interp_binding_times --> interp_format
@@ -350,8 +353,6 @@ graph TD
   interp_frozen_encoding --> interp_comptime_entry
   interp_comptime_entry --> interp_queries
   interp_queries --> interp_delete_interpret
-  spec_editions_and_migration --> interp_generator
-  spec_test_suite_reset --> interp_conformance_run
   spec_incremental_core --> interp_queries
 ```
 <!-- /task-graph -->
@@ -360,7 +361,6 @@ graph TD
 
 - [ ] `interp-declarations` Declare the opcodes and generate their tables (**PHASE**)
   - [ ] `interp-generator` Generate closed tables from declaration files (R3, R10)
-    - Depends on spec: `editions-and-migration`
     - `src/nupp/build/declarations/` writes the numbering, decoder, verifier table, `nupp bc` names, dispatch and inventory into `build/generated/`, the seed runs it on a fresh checkout, and `bin/nupp` regenerates when a family file is newer than its output.
     - Generating twice from the same declarations gives byte-identical output, and renumbering an opcode in `opcodes.list` is a generator error.
   - [ ] `interp-binding-times` Check binding times in the generator (R1)
@@ -393,7 +393,6 @@ graph TD
     - The diff adds `POPCNT.I32` and `POPCNT.I64` to `arith.nupp`, two lines to `opcodes.list` and their conformance cases, and touches no other file.
 - [ ] `interp-conformance` Pass the conformance suite on the new interpreter (**PHASE**)
   - [ ] `interp-conformance-run` Run every case on the new core (R6)
-    - Depends on spec: `test-suite-reset`
     - `./bin/nupp test --group=conformance --core typed` compiles each suite with the new lowering and runs it in-process on the new interpreter, and every case passes or is `pending` on a later member spec.
   - [ ] `interp-specialized` Rewrite monomorphic sites to specialized opcodes
     - A `CALLI` and an `ANYCAST` site that see one receiver type run their specialized opcode, and a miss rewrites them back, each in an in-process test.
