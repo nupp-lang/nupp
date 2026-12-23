@@ -466,12 +466,20 @@ build_with() {
     rm -rf "$output"
 }
 
-# Name the host's pinned seed by its digest, without fetching it on an edit.
-seed_pin() {
+# The builder emits library calls using its own operation table. A sibling
+# checkout can add a call while keeping the same seed. Its builder would
+# lower the whole compiler before discovering the missing runtime operation.
+# Partition builders only. Finished generations still require exact sources.
+builder_pin() {
     host_key=$(sh "$ROOT/scripts/stage0-runtime" --host | tr '[:lower:]-' '[:upper:]_')
     pinned=$(sed -n "s/^STAGE0_CORE_SHA256_${host_key}=//p" "$ROOT/scripts/toolchain.pins" 2>/dev/null)
     [ -n "$pinned" ] || return 1
-    printf '%s\n' "$pinned" | digest_stdin
+    operations="$ROOT/src/nupp/compiler/vm/corelibrary.nupp"
+    table=
+    if [ -f "$operations" ]; then
+        table=$(digest_stdin < "$operations") || return 1
+    fi
+    printf '%s\n%s\n' "$pinned" "$table" | digest_stdin
 }
 
 remember_builder() {
@@ -484,6 +492,9 @@ remember_builder() {
     [ -d "$STORE/${2##*/}" ] || return 0
     # Publishing prunes by last use. An active anchor can predate many edits.
     touch "$STORE/${2##*/}" 2>/dev/null || return 0
+    # Only newly built anchors can publish a mapping. On reuse the local
+    # fallback can be an older generation with a different operation table.
+    [ "${3:-}" != reuse ] || return 0
     mkdir -p "$STORE/builders" 2>/dev/null || return 0
     printf '%s\n' "${2##*/}" > "$STORE/builders/$1.$$" && mv -f "$STORE/builders/$1.$$" "$STORE/builders/$1" || return 0
 }
@@ -506,9 +517,9 @@ stored_builder() (
 )
 
 build_from_store() (
-    pin=$(seed_pin) || return 1
+    pin=$(builder_pin) || return 1
     anchor=$(stored_builder "$pin") || return 1
-    remember_builder "$pin" "$anchor"
+    remember_builder "$pin" "$anchor" reuse
     note "building changed compiler sources with the stored builder"
     anchored_build "$anchor" "$pin"
 )
@@ -612,7 +623,7 @@ seed_build() {
 # over multiple edits. A new seed pin bootstraps a new builder on its first edit,
 # and a lowering change a new one (anchored_build).
 rebuild() {
-    if ! anchor_pin=$(seed_pin); then
+    if ! anchor_pin=$(builder_pin); then
         if "$1/runtime" --catalog-runtime > /dev/null 2>&1; then
             anchored_build "$1" ""
             return
@@ -638,7 +649,7 @@ rebuild() {
         # lazily on the first edit so a warm start copies nothing extra.
         anchor_package=$(stored_builder "$anchor_pin" "$1") || anchor_package=$1
     fi
-    remember_builder "$anchor_pin" "$anchor_package"
+    remember_builder "$anchor_pin" "$anchor_package" reuse
     anchored_build "$anchor_package" "$anchor_pin" "$1" && return 0
     # A builder carries the list of sources it bundles into a compiler, so
     # one built before a bundled source was deleted cannot build these
@@ -686,7 +697,7 @@ bootstrap() {
     # entirely by these sources, and is the one installed. The first stays
     # the builder later edits rebuild with, as in anchored_build.
     stage=$(selected)
-    pin=$(seed_pin) || die "the host's core seed digest is unavailable"
+    pin=$(builder_pin) || die "the host's core seed digest is unavailable"
     remember_builder "$pin" "${repair_builder:-$stage}"
     [ "$repaired_contract" = no ] || return 0
     note "building the core compiler again with itself, so these sources lower all it carries"

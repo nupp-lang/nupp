@@ -674,6 +674,8 @@ local function buildASecondStage(pinned, handoff)
         "755"
     )
     plant("checkout/src/a.nupp", "one\n")
+    local catalog = "src/nupp/compiler/vm/corelibrary.nupp"
+    plant("checkout/" .. catalog, "original operation\n")
     assert(os.execute(("git -C '%s' init -q"):format(checkout)) == 0)
 
     local ok, problem = pcall(function()
@@ -780,6 +782,21 @@ local function buildASecondStage(pinned, handoff)
             assert(rebuilt, edited)
             local latest = assert(readFile(dir .. "/builders")):match("([^\n]+)\n$")
             assert(readFile(fromShell(assert(latest))) == readFile(builders[2]), "reuse the first stage after an edit")
+
+            -- Sibling branches can add library calls while keeping the same seed.
+            -- A new checkout must skip the incompatible builder, and publishing
+            -- the new one must leave the original branch's builder available.
+            assert(os.rename(other .. "/.nupp", dir .. "/old-contract"))
+            plant("other/" .. catalog, "additional operation\n")
+            local different, created = capture(command)
+            assert(created and not different:find("with the stored builder", 1, true), different)
+            assert(os.rename(other .. "/.nupp", dir .. "/new-contract"))
+            plant("other/" .. catalog, "original operation\n")
+            plant("other/src/a.nupp", "original operations, another edit\n")
+            local previous, restored = capture(command)
+            assert(restored and previous:find("with the stored builder", 1, true), previous)
+            local reusedBuilder = assert(readFile(dir .. "/builders")):match("([^\n]+)\n$")
+            assert(fromShell(assert(reusedBuilder)) == other .. "/.nupp/core-cli/" .. kept .. "/compiler.bundle")
 
             -- Even a valid builder for the same seed must match the
             -- generation's recorded producer before the checkout uses it.
