@@ -284,6 +284,9 @@ local function program(fixture, chunk, opcodes, target)
         },
         refused = r.tiering.REFUSED.value,
         again = r.tiering.AGAIN.value,
+        -- EXACT_INTEGER_CHAIN (nupp.compiler.vm.corelibrary): two integer
+        -- operators answered early, or nil to have their instructions run.
+        shortcuts = {opcode = opcode("LibCall"), ids = {[254] = true}, none = opcode("Nil")},
         anchor = {opcode = jmp, offset = dispatch[jmp + 1]},
         symbols = symbols,
         heights = heights,

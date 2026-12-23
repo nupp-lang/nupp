@@ -57,6 +57,12 @@ handed no kit does not tier up. It holds:
   opcodes that call a function, by number. The pages of a loop's code end
   with the ids of the functions it continued into, then their count, a
   word each, for a reload to find the loops it breaks (tiering.invalidate).
+- `shortcuts`, where given, the library calls compiled code does not make:
+  `opcode`, the library call's; `ids`, by library call id, those that only
+  answer early what the instructions after them compute, or nil to have
+  them compute it; and `none`, the opcode that sets a register nil. Each
+  is compiled as nil, since its instructions cost less compiled than the
+  call does;
 - `again`, where given, the answer that has a header ask again
   (tiering.AGAIN): a loop left with no loop while the call cache held
   nothing for a call of its function is answered so, twice at most, since
@@ -228,6 +234,64 @@ local function compileSpan(
     return compiled, nil
 end
 
+-- `code` with each library call `kit.shortcuts` names made the instruction
+-- that sets its result nil. Such a call is a shortcut the bytecode takes
+-- for the interpreter's sake: it answers what the instructions after it
+-- would compute, or nil to have them compute it. Compiled, those
+-- instructions cost less than the call.
+local function unchained(kit: any, code: string): string
+    local shortcuts = kit.shortcuts
+    if shortcuts == nil then
+        return code
+    end
+    local opcode, ids, none = shortcuts.opcode as integer, shortcuts.ids, shortcuts.none as integer
+    local parts: {string} = {}
+    local from = 1
+    for at = 1, #code, INSTRUCTION_BYTES do
+        local b0, b1, b2, b3 = string.byte(code, at + 4, at + 7)
+        if string.byte(code, at) == opcode and ids[b0 | b1 << 8 | b2 << 16 | b3 << 24] then
+            parts[#parts + 1] = string.sub(code, from, at - 1)
+            parts[#parts + 1] = string.char(none, string.byte(code, at + 1)) .. string.rep("\0", INSTRUCTION_BYTES - 2)
+            from = at + INSTRUCTION_BYTES
+        end
+    end
+    if from == 1 then
+        return code
+    end
+    parts[#parts + 1] = string.sub(code, from)
+
+    return table.concat(parts)
+end
+
+-- What `snapshot` found of a loop's calls, each function's code `unchained`.
+local function unchainedCalls(kit: any, calls: any?): any?
+    if calls == nil or kit.shortcuts == nil then
+        return calls
+    end
+
+    local function each(found: any?): any?
+        if found == nil then
+            return nil
+        end
+        local out: any = {}
+        for i, callee in pairs(found) do
+            out[
+                i
+            ] = {
+                address = callee.address,
+                code = unchained(kit, callee.code as string),
+                count = callee.count,
+                id = callee.id,
+                calls = each(callee.calls)
+            }
+        end
+
+        return out
+    end
+
+    return {address = calls.address, calls = each(calls.calls)}
+end
+
 --- Compiles a function from its entry instruction. Returns its native code,
 --- last instruction and pass times, or nil and the reason it was refused.
 --- `exitAt` optionally leaves to the interpreter at that instruction.
@@ -255,6 +319,7 @@ export function compile(kit: any, code: string, count: integer, header: integer,
     if header < 0 or header >= count or #code ~= count * INSTRUCTION_BYTES then
         return nil, "the header is outside the function"
     end
+    code, calls = unchained(kit, code), unchainedCalls(kit, calls)
     if kit.graphs[string.byte(code, header * INSTRUCTION_BYTES + 1)] == nil then
         return nil, "the header's opcode has no handler graph"
     end
@@ -554,7 +619,8 @@ local function submit(kit: any, record: integer, borrows output: coroutine.Sende
         return false, reason
     end
     local status = output:trysend(background.tierRequest(request.header, request.code, request.calls))
-    if status ~= "sent" then
+    local sent = status == "sent"
+    if not sent then
         return false, "the background compiler cannot take the request"
     end
 
