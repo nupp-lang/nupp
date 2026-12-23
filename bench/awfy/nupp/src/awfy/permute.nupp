@@ -1,0 +1,49 @@
+--[[
+Every permutation of seven elements. Ported from Are We Fast Yet's Permute
+(MIT, see bench/awfy/notices/).
+]]
+module awfy.permute
+
+local {type Benchmark} = require("awfy.benchmark")
+
+export record Permute is Benchmark<integer>
+    count: integer = 0
+
+    checksum: integer = 0
+
+    v: {integer} = {}
+
+    function benchmark(self): integer
+        self.count = 0
+        self.checksum = 0
+        self.v = {0, 1, 2, 3, 4, 5, 6}
+        self:permute(7)
+
+        return self.checksum
+    end
+
+    function permute(self, n: integer): nil
+        self.count += 1
+        if n ~= 1 then
+            self:permute(n - 1)
+            for i = n - 1, 1, -1 do
+                self:swap(n, i)
+                self:permute(n - 1)
+                self:swap(n, i)
+            end
+        else
+            self.checksum = ((self.checksum * 31) + self.v[1]) & 65535
+        end
+    end
+
+    function swap(self, i: integer, j: integer): nil
+        local v = self.v
+        local tmp = v[i]
+        v[i] = v[j]
+        v[j] = tmp
+    end
+
+    function verifyResult(self, result: integer): boolean
+        return result == 720 and self.count == 8660
+    end
+end

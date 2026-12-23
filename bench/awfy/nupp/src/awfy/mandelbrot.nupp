@@ -1,0 +1,90 @@
+--[[
+The Mandelbrot set, summed as the Benchmarks Game's bitmap. Ported from Are
+We Fast Yet's Mandelbrot (MIT, see bench/awfy/notices/).
+]]
+module awfy.mandelbrot
+
+local {type Runnable} = require("awfy.benchmark")
+
+--- The answer for each size the suite checks.
+local EXPECTED: {
+    [integer]: integer
+} = {
+    [1] = 128,
+    [30] = 13243,
+    [50] = 37233,
+    [80] = 84972,
+    [130] = 232154,
+    [220] = 639352,
+    [370] = 1785368,
+    [500] = 3233055,
+    [600] = 4605659,
+    [750] = 7201862,
+    [1000] = 12761391,
+    [1700] = 36933170,
+    [2800] = 99817673,
+}
+
+export record Mandelbrot is Runnable
+    function innerBenchmarkLoop(self, innerIterations: integer): boolean
+        return self:verifyResult(self:mandelbrot(innerIterations), innerIterations)
+    end
+
+    function verifyResult(self, result: integer, innerIterations: integer): boolean
+        local expected = EXPECTED[innerIterations]
+        if expected == nil then
+            print("No verification result for " .. innerIterations .. " found")
+            print("Result is: " .. result)
+            return false
+        end
+
+        return result == expected
+    end
+
+    function mandelbrot(self, size: integer): integer
+        local sum: integer = 0
+        local byteAcc: integer = 0
+        local bitNum: integer = 0
+        local y: integer = 0
+        while y < size do
+            local ci: number = (2.0 * y / size) - 1.0
+            local x: integer = 0
+            while x < size do
+                local zrzr: number = 0.0
+                local zi: number = 0.0
+                local zizi: number = 0.0
+                local cr: number = (2.0 * x / size) - 1.5
+                local z: integer = 0
+                local notDone = true
+                local escape: integer = 0
+                while notDone and z < 50 do
+                    local zr = zrzr - zizi + cr
+                    zi = 2.0 * zr * zi + ci
+                    zrzr = zr * zr
+                    zizi = zi * zi
+                    if zrzr + zizi > 4.0 then
+                        notDone = false
+                        escape = 1
+                    end
+                    z += 1
+                end
+                byteAcc = (byteAcc << 1) + escape
+                bitNum += 1
+                if bitNum == 8 then
+                    sum += byteAcc
+                    byteAcc = 0
+                    bitNum = 0
+                elseif x == size - 1 then
+                    byteAcc = byteAcc << (8 - bitNum)
+                    sum += byteAcc
+                    byteAcc = 0
+                    bitNum = 0
+                end
+                x += 1
+            end
+            y += 1
+        end
+
+        return sum
+    end
+end

@@ -1,0 +1,80 @@
+--[[
+Takeuchi's function over linked lists. Ported from Are We Fast Yet's List
+(MIT, see bench/awfy/notices/).
+]]
+module awfy.list
+
+local {type Benchmark} = require("awfy.benchmark")
+
+export record Element
+    val: integer
+
+    next: Element?
+
+    function length(self): integer
+        local next = self.next
+        if next == nil then
+            return 1
+        end
+
+        return 1 + next:length()
+    end
+
+    function sum(self): integer
+        local next = self.next
+        if next == nil then
+            return self.val
+        end
+
+        return self.val + next:sum()
+    end
+end
+
+export record List is Benchmark<integer>
+    takCount: integer = 0
+
+    function benchmark(self): integer
+        self.takCount = 0
+        local result = self:tak(self:makeList(15), self:makeList(10), self:makeList(6))
+        if result == nil then
+            return 0
+        end
+
+        return result:length() + result:sum()
+    end
+
+    function makeList(self, length: integer): Element?
+        if length == 0 then
+            return nil
+        end
+
+        return Element(val = length, next = self:makeList(length - 1))
+    end
+
+    function isShorterThan(self, x: Element?, y: Element?): boolean
+        local xTail = x
+        local yTail = y
+        while yTail ~= nil do
+            if xTail == nil then
+                return true
+            end
+            xTail = xTail.next
+            yTail = yTail.next
+        end
+
+        return false
+    end
+
+    function tak(self, x: Element?, y: Element?, z: Element?): Element?
+        self.takCount += 1
+        if self:isShorterThan(y, x) then
+            return self:tak(self:tak(x?.next, y, z), self:tak(y?.next, z, x), self:tak(z?.next, x, y))
+        end
+
+        return z
+    end
+
+    function verifyResult(self, result: integer): boolean
+        return result == 65 and self.takCount == 2809
+    end
+end
