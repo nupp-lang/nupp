@@ -86,16 +86,12 @@ two paths, NaN and the infinities (`NUPP2413`).
 
 | Directory | Holds |
 | --- | --- |
-| `src/nupp/core/bytecode/` | Instruction words, constant pools, frame layout tables, the image encoder, decoder and verifier |
-| `src/nupp/core/handlers/` | One file per opcode family: its declarations and handlers |
+| `src/nupp/runtime/typed/handlers/` | One file per opcode family: its declarations and handlers, and `opcodes.list` |
+| `src/nupp/runtime/typed/` | The loader, the verifier, the typed boundary and comptime's entry: runtime code, built into the runtime as `runtime/core` is |
+| `src/nupp/core/bytecode/` | The image encoder, the frame layout tables and the `nupp bc` listing |
 | `src/nupp/core/lower/` | The lowering from checked declarations to typed bytecode |
-| `src/nupp/core/interp/` | Frames, the interpreter entry, calls into and out of the interpreter, and comptime's entry |
-| `build/generated/nupp/core/` | The generator's output, never checked in |
-
-The lowering reads whichever edition a package declares, so the interpreter
-waits on no edition work, and `interp-conformance-run` runs the cases the
-[conformance suite](../testing/test-suite-reset.md#conformance-suite) has when
-it starts.
+| `src/nupp/build/declarations/` | The generator |
+| `build/generated/nupp/` | The generator's output, never checked in |
 
 The old route keeps running beside it. The compiler is built and run by
 today's core until phase 4 of the core rewrite, and `nupp run --core typed`
@@ -104,11 +100,15 @@ removed once the new core builds the compiler.
 
 ### Declarations and handlers
 
-A family file declares each instruction and holds its handler. Handlers are
-ordinary Nupp functions, so they need no syntax the pinned seed lacks:
+A family file declares each instruction and holds its handler. A handler has
+the handler ABI today's step function has, `(pc, regs, ints, floats, ctx,
+frame)`, and ends in `native.dispatch` to the next instruction, so it needs no
+syntax the pinned seed lacks:
 
 ```nupp
-local declare = require("nupp.core.declare")
+module nupp.runtime.typed.handlers.arith
+
+const declare = require("nupp.runtime.typed.declare")
 
 export const ADD = declare.family({
     name = "ADD",
@@ -117,24 +117,23 @@ export const ADD = declare.family({
     operands = {a = "raw", b = "raw", c = "raw"},
     allocates = false,
     suspends = false,
-    verify = declare.sameKind("a", "b", "c"),
 })
 
-export function add_i64(pc: Static<Pc>, frame: Frame): Pc
-    const sum, overflow = i64.addChecked(frame.raw(pc.b), frame.raw(pc.c))
+export function add_i64(pc: Static<voidptr>, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    local sum, overflow = native.addChecked(machine.int(ints, word.b(pc)), machine.int(ints, word.c(pc)))
     if overflow then
-        runtime.panicOverflow(pc)
+        return machine.panic(ctx, frame, pc, machine.OVERFLOW)
     end
-    frame.setRaw(pc.a, sum)
+    machine.setInt(ints, word.a(pc), sum)
 
-    return next(pc)
+    return native.dispatch(word.next(pc), regs, ints, floats, ctx, frame)
 end
 ```
 
-`Static<T>` is a transparent alias of `T`, so today's checker accepts it and
-the interpreter, which treats every value as dynamic, ignores it. The binding
-time check runs in the generator: it refuses a dynamic value flowing into a
-`Static<T>` position and holds each handler to the
+A family module is read by the generator and never built itself. `Static<T>`
+is a transparent alias of `T`, so today's checker accepts it, and the
+generator checks it: it refuses a dynamic value flowing into a `Static<T>`
+position and holds each handler to the
 [handler rules](../../design/planning/rewrite-core/handlers-and-staging.md#handler-rules).
 The stencil tier is the first output that reads binding times, and it uses the
 same check. A language-level `static` parameter is a later edition's syntax for
@@ -160,32 +159,50 @@ plus `control` for moves, constants, jumps and returns:
 
 ### The generator
 
-`src/nupp/build/declarations/` reads declaration files and writes closed
-tables and switches into `build/generated/`. For the handlers it writes the
-opcode numbering, the decoder, the verifier table, the `nupp bc` names, the
-interpreter dispatch, the specialized-opcode table and the completeness test's
-inventory. `nupp.lua` lists `build/generated` beside `src` under `include`, a
-key the pinned seed already reads, and `bin/nupp`, `scripts/core-cli` and CI
-run the generator before a build whenever a declaration file is newer than its
-output. The generator is ordinary Nupp under the stage-zero rules, so the seed
-runs it on a fresh checkout.
+`src/nupp/build/declarations/` parses the family files and writes closed
+tables into `build/generated/`: the opcode numbering for the runtime and for
+the compiler, the decoder, the verifier table, the `nupp bc` names, the
+completeness test's inventory, and the typed step function, one module holding
+every handler under its opcode's arm, in the shape of
+[`runtime/core/gueststep.nupp`](../../../src/nupp/runtime/core/gueststep.nupp).
+Each handler's body is copied into its arm, with the family's helpers beside
+it, so the C compiler and the owned backend see one module and inline across
+it.
+
+`nupp.lua` lists `build/generated` beside `src` under `include`, a key the
+pinned seed already reads, and the runtime's service closure resolves a module
+in either root. `scripts/core-self-build` runs the generator with the builder
+before it builds the compiler and the runtime, and `bin/nupp` regenerates when
+a family file is newer than its output. The generator is ordinary Nupp under
+the stage-zero rules, so the seed runs it on a fresh checkout.
 
 The [incremental core](incremental-core.md) declares its query kinds and syntax
 productions through the same generator. Whichever spec's task reaches it first
 builds it, and the other adds its declaration kind.
 
-`src/nupp/core/handlers/opcodes.list` fixes each opcode's number. A new opcode
-appends a line, and the generator refuses to renumber one within an image
-format version.
+`src/nupp/runtime/typed/handlers/opcodes.list` fixes each opcode's number,
+one opcode a line, the primary space first and then the extended space after
+`EXT`. A new opcode appends a line. The list's header names the image format
+version and a digest of the lines that version sealed, and the generator
+refuses a list whose sealed lines changed.
 
 ### Frames and dispatch
 
-A frame is one array of 64-bit slots whose kinds come from the frame layout
-table. The interpreter output compiles each handler with every operand decoded
-at run time and ends it in a tail call through the generated dispatch table,
-which is the shape today's derived handlers already have, so the existing
-native lowering builds it with either backend. Moving from today's 16-byte
-recipes to 32-bit words makes decoding a mask.
+A typed function runs in today's frame (`runtime/core/frames.nupp`), whose
+window plan already splits a frame by kind: `ref.*` and `box` slots are its
+value window, which the collector scans, `raw` integer and float slots are its
+integer and float windows, and `vec` slots its vector window. A slot operand
+indexes the window its opcode's kind names, so the lowering numbers slots per
+kind and the frame layout table is the window plan with its safepoint bitsets.
+
+Each opcode's handler is derived from the typed step function with its opcode
+byte known, by the same evaluation that derives today's handlers
+([`pe/handlers.nupp`](../../../src/nupp/compiler/pe/handlers.nupp)), and lowered
+by either the generated-C or the owned backend into a second 256-entry table.
+`native.dispatch` reads the table from the context, so entering a typed
+function installs the typed table and returning to today's code restores the
+other. An instruction's opcode is its word's low byte, which is the byte
+`native.dispatch` indexes by.
 
 A call into the interpreter from today's core, and a call out of it, cross at a
 typed boundary: arguments and results are converted once by their declared
@@ -361,7 +378,7 @@ graph TD
 
 - [ ] `interp-declarations` Declare the opcodes and generate their tables (**PHASE**)
   - [ ] `interp-generator` Generate closed tables from declaration files (R3, R10)
-    - `src/nupp/build/declarations/` writes the numbering, decoder, verifier table, `nupp bc` names, dispatch and inventory into `build/generated/`, the seed runs it on a fresh checkout, and `bin/nupp` regenerates when a family file is newer than its output.
+    - `src/nupp/build/declarations/` writes the numbering, decoder, verifier table, `nupp bc` names, typed step function and inventory into `build/generated/`, the seed runs it on a fresh checkout, and `bin/nupp` regenerates when a family file is newer than its output.
     - Generating twice from the same declarations gives byte-identical output, and renumbering an opcode in `opcodes.list` is a generator error.
   - [ ] `interp-binding-times` Check binding times in the generator (R1)
     - `Static<T>` is a transparent alias, and in-process tests show the generator refusing a dynamic value in a static position and each handler rule broken by a fixture handler.
