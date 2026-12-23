@@ -302,11 +302,11 @@ graph TD
 
 ## Tasks
 
-- [ ] `core-plan` Approve the contracts and triage the specs (**PHASE**)
-  - [ ] `core-contracts-approval` Approve the five rewrite contracts (**MANUAL**)
+- [x] `core-plan` Approve the contracts and triage the specs (**PHASE**)
+  - [x] `core-contracts-approval` Approve the five rewrite contracts (**MANUAL**)
     - Door: one-way: every later phase builds the bytecode, handlers, placement and queries these contracts fix.
     - The owner approves language-core, typed-bytecode, handlers-and-staging, placement-and-collector and incremental-compiler, and each open question they list has an answer recorded in the contract.
-  - [ ] `core-spec-triage` Apply the spec triage
+  - [x] `core-spec-triage` Apply the spec triage
     - Each spec in [Spec triage](#spec-triage) carries its action, and the graph lint passes on every spec under `specs/todo/`.
     - Every link to the old landing order points at [Landing order](#landing-order).
 - [ ] `core-baselines` Record the gates' baselines (**PHASE**)

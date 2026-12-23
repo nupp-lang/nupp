@@ -455,8 +455,8 @@ as on consoles and Wasm, evaluated code runs on the interpreter.
 
 ### Deferred decisions
 
-These are settled before the feature that needs them, with the defaults below
-unless that spec decides otherwise:
+The owner accepted these defaults. The spec that builds each feature keeps
+its default unless a measurement in that spec gives a reason to change it:
 
 | Decision | Default | Before |
 | --- | --- | --- |
@@ -464,7 +464,7 @@ unless that spec decides otherwise:
 | Data races | Only types marked sendable cross workers, a nominal marker even under structural typing | Workers |
 | Capabilities | Authority is handed in as values, with no ambient `io` or `os` | Porting the standard library |
 | Plugin ABI | Versioned typed bytecode, verified at load | Plugins |
-| SIMD types | Fixed widths such as `float32x4` and `float32x8`, a native-width type, and 128 bits as the portable floor | Vectorization |
+| SIMD types | Fixed widths such as `f32x4` and `f32x8`, a native-width type, and 128 bits as the portable floor | Vectorization |
 | GPU subset | Plain data only: no collected heap, closures or strings | WebGPU kernels |
 | Hot reload | Bodies change freely; a type change needs a migration | Hot reload |
 | Integer `/` | Defined only on floats; `//` and `%` are floor division and modulo on both | Editions phase 1 |
