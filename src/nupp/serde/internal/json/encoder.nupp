@@ -16,15 +16,24 @@ local errors = require("nupp.serde.internal.errors")
 local interface Entry<T>
     @readonly dynamic: boolean
     write: function(self, borrows value: T, exclusive sink: json.Writer, budget: lowering.Budget?): nil
+
+    --- Appends the member when it is present, and says whether the object is
+    --- still empty after it.
+    emit: function(self, borrows value: T, out: lowering.Out, budget: lowering.Budget?, empty: boolean): boolean
 end
 local record Project<T, V is own.Copyable> is Entry<T>
     @readonly dynamic: boolean
     @readonly key: json.EncodedString
+
+    -- The member's key bytes as the first member, `"name":`, and after another
+    -- member, `,"name":`, worked out once when the encoding was selected.
+    @readonly first: string
+    @readonly later: string
     @readonly path: string
     @readonly present: structures.Has<T>
     @readonly get: structures.Get<T, V>
     @readonly encoding: lowering.Encoding<V>
-    function emit(self, borrows value: T, exclusive sink: json.Writer, budget: lowering.Budget?): nil
+    function writeTo(self, borrows value: T, exclusive sink: json.Writer, budget: lowering.Budget?): nil
         if self.present(value) then
             sink:key(self.key)
             local get = self.get
@@ -37,10 +46,25 @@ local record Project<T, V is own.Copyable> is Entry<T>
     end
 
     function write(self, borrows value: T, exclusive sink: json.Writer, budget: lowering.Budget?): nil
-        local ok, problem = pcall(self.emit, self, value, sink, budget)
+        local ok, problem = pcall(self.writeTo, self, value, sink, budget)
         if not ok then
             error(errors.wrap(problem, self.path, nil), 0)
         end
+    end
+
+    function emit(self, borrows value: T, out: lowering.Out, budget: lowering.Budget?, empty: boolean): boolean
+        if not self.present(value) then
+            return empty
+        end
+        out:put(empty and self.first or self.later)
+        local get = self.get
+        if get.kind == "borrowed" then
+            self.encoding:emit(get.read(value), out, budget)
+        else
+            self.encoding:emit(get.read(value), out, budget)
+        end
+
+        return false
     end
 end
 local record Field<T, S is own.Closeable, M is core.Member> is structures.FieldConsumer<T, S, M, boolean>
@@ -69,11 +93,14 @@ local record Field<T, S is own.Closeable, M is core.Member> is structures.FieldC
         if encoding == nil then
             return false
         end
+        local key = json.quote(assert2(self.plan:wireName(member))) .. ":"
         self.fields[
             #self.fields + 1
         ] = Project<T, V>(
             dynamic = encoding.dynamic,
             key = assert2(self.plan:key(member)),
+            first = key,
+            later = "," .. key,
             path = path,
             present = has,
             get = get,
@@ -96,6 +123,18 @@ local record Structure<T> is lowering.Encoding<T>
             field:write(value, sink, budget)
         end
         sink:endobject()
+    end
+
+    function emit(self, borrows value: T, out: lowering.Out, budget: lowering.Budget?): nil
+        if budget ~= nil then
+            budget:step(self.path)
+        end
+        out:put("{")
+        local empty = true
+        for _, field in ipairs(self.fields) do
+            empty = field:emit(value, out, budget, empty)
+        end
+        out:put("}")
     end
 end
 local record SelectStructure<T, M is core.Member> is structures.Consumer<T, M, lowering.Encoding<T>?>
@@ -146,19 +185,42 @@ local record Primitive<T> is lowering.Encoding<T>
             sink:write(numbers.floating((value as unknown as number) * 1, 64))
         end
     end
+
+    function emit(self, borrows value: T, out: lowering.Out, budget: lowering.Budget?): nil
+        if budget ~= nil then
+            budget:step(self.path)
+        end
+        if self.kind == "string" then
+            out:put(json.quote(value as unknown as string))
+        elseif self.kind == "boolean" then
+            out:put(value == true and "true" or "false")
+        else
+            out:put(json.number(numbers.floating((value as unknown as number) * 1, 64)))
+        end
+    end
 end
 local record Resolver<M is core.Member> is lowering.EncodeResolver<M>
     @readonly active: {[unknown]: boolean} = {}
     depth: integer = 0
     values: integer = 0
-    function resolve<T>(self, adapter: core.Adapter<T, M>, plan: plans.Plan<M>, path: string): lowering.Encoding<T>?
-        if self.active[adapter] or plan.description.nullable or self.depth >= 64 or self.values >= 1000000 then
+    function resolve<T>(
+        self,
+        adapter: core.Adapter<T, M>,
+        plan: plans.Plan<M>,
+        path: string,
+        present: boolean?
+    ): lowering.Encoding<T>?
+        if self.active[adapter]
+            or plan.description.nullable and not present and not declarations.transparent(adapter)
+            or self.depth >= 64
+            or self.values >= 1000000
+        then
             return nil
         end
         self.active[adapter] = true
         self.depth += 1
         self.values += 1
-        local encoding = declarations.nativeEncoding(adapter, plan, self, path)
+        local encoding = declarations.nativeEncoding(adapter, plan, self, path, present)
         if encoding == nil then
             local scalar = scalars.nativeScalar(adapter)
             if scalar ~= nil then
