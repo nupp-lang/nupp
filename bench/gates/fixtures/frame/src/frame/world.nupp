@@ -1,0 +1,141 @@
+--[[
+The frame fixture's world: the game `bench/snapshot-baseline` captures.
+
+The world owns `entities` entity records, four numeric columns of as many
+values, module globals and `scripts` suspended scripts. Each frame moves a
+tenth of the entities, copies their positions into the columns and resumes
+every script, which writes its step count into a module global map. The Rust
+version under `rust/` builds the same world and makes the same update, and
+`checksum` is the number both must reach after the last frame.
+]]
+module frame.world
+
+--- One game object, as a game would hold it.
+export record Entity
+    id: integer
+
+    name: string
+
+    x: number
+
+    y: number
+
+    vx: number
+
+    vy: number
+
+    health: integer
+
+    tags: {string}
+end
+
+--- Everything a frame reads and writes.
+export record World
+    entities: {Entity}
+
+    xs: {number}
+
+    ys: {number}
+
+    speeds: {number}
+
+    masses: {number}
+
+    scripts: {thread}
+
+    tick: integer
+end
+
+-- Module globals the game carries beside its world.
+local spawned: integer = 0
+local scores: {[string]: integer} = {}
+
+local function entity(id: integer): Entity
+    spawned = spawned + 1
+
+    return Entity(
+        id = id,
+        name = "entity" .. tostring(id),
+        x = id * 0.5,
+        y = id * 0.25,
+        vx = 1.0,
+        vy = -1.0,
+        health = 100,
+        tags = {"actor", id % 2 == 0 and "even" or "odd"}
+    )
+end
+
+local function script(index: integer): thread
+    return coroutine.create(function(): nil
+        local steps: integer = 0
+        while true do
+            steps = steps + 1
+            scores["script" .. tostring(index % 16)] = steps
+            coroutine.yield()
+        end
+    end)
+end
+
+--- A world of `entities` entities and `scripts` scripts, each script started
+--- and suspended at its first yield.
+---
+--- @raises string when a script fails to start
+export function build(entities: integer, scripts: integer): World
+    scores = {}
+    spawned = 0
+    local world = World(entities = {}, xs = {}, ys = {}, speeds = {}, masses = {}, scripts = {}, tick = 0)
+    for id = 1, entities do
+        world.entities[id] = entity(id)
+        world.xs[id] = id * 1.0
+        world.ys[id] = id * 2.0
+        world.speeds[id] = 1.5
+        world.masses[id] = 3.0
+    end
+    for index = 1, scripts do
+        local thread = script(index)
+        world.scripts[index] = thread
+        assert(coroutine.resume(thread))
+    end
+
+    return world
+end
+
+--- Advances the world by one frame.
+---
+--- @raises string when a script fails
+export function frame(world: World): nil
+    world.tick = world.tick + 1
+    local count = #world.entities
+    local first = (world.tick * 1000) % count
+    for offset = 1, count // 10 do
+        local id = (first + offset) % count + 1
+        local moved = world.entities[id]
+        moved.x = moved.x + moved.vx
+        moved.y = moved.y + moved.vy
+        world.xs[id] = moved.x
+        world.ys[id] = moved.y
+    end
+    for _, thread in ipairs(world.scripts) do
+        assert(coroutine.resume(thread))
+    end
+end
+
+--- Every position is a multiple of a quarter, so four times it is an exact
+--- integer in both languages.
+local function quarters(value: number): integer
+    return math.tointeger(value * 4.0) as integer
+end
+
+--- The integer both versions reach: the tick, every position and column value
+--- in quarters, the entities spawned and every script's step count.
+export function checksum(world: World): integer
+    local total: integer = world.tick + spawned
+    for id, moved in ipairs(world.entities) do
+        total = total + quarters(moved.x) + quarters(moved.y) + quarters(world.xs[id]) + quarters(world.ys[id])
+    end
+    for _, steps in pairs(scores) do
+        total = total + steps
+    end
+
+    return total
+end

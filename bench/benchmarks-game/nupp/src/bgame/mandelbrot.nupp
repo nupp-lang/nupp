@@ -1,0 +1,54 @@
+--[[
+mandelbrot: plot the Mandelbrot set on an `n` by `n` grid as a portable bitmap.
+]]
+module bgame.mandelbrot
+
+local ITERATIONS: integer = 50
+local LIMIT_SQUARED: number = 4.0
+
+--- The program's output for an `n` by `n` bitmap.
+export function run(n: integer, input: string): string
+    local out: {string} = {string.format("P4\n%d %d\n", n, n)}
+    local row: {string} = {}
+    for y = 0, n - 1 do
+        local ci = 2.0 * y / n - 1.0
+        local bits: integer = 0
+        local filled: integer = 0
+        local bytes: integer = 0
+        for x = 0, n - 1 do
+            local cr = 2.0 * x / n - 1.5
+            local zr = 0.0
+            local zi = 0.0
+            local tr = 0.0
+            local ti = 0.0
+            local i = 0
+            while i < ITERATIONS and tr + ti <= LIMIT_SQUARED do
+                zi = 2.0 * zr * zi + ci
+                zr = tr - ti + cr
+                tr = zr * zr
+                ti = zi * zi
+                i = i + 1
+            end
+            bits = bits << 1
+            if tr + ti <= LIMIT_SQUARED then
+                bits = bits | 1
+            end
+            filled = filled + 1
+            if filled == 8 then
+                bytes = bytes + 1
+                row[bytes] = string.char(bits)
+                bits = 0
+                filled = 0
+            elseif x == n - 1 then
+                bits = bits << (8 - n % 8)
+                bytes = bytes + 1
+                row[bytes] = string.char(bits)
+                bits = 0
+                filled = 0
+            end
+        end
+        out[#out + 1] = table.concat(row, "", 1, bytes)
+    end
+
+    return table.concat(out)
+end

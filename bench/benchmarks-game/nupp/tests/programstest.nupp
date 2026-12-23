@@ -1,0 +1,63 @@
+-- Each program against the Benchmarks Game's reference output for its smallest
+-- input, called in process.
+local test = require("assert")
+local programs = require("bgame.programs")
+local suite = {}
+
+local EXPECTED = "../expected/"
+
+local function read(name: string): string
+    local file = io.open(EXPECTED .. name, "rb")
+    test(file ~= nil, "no reference output " .. name)
+    if file == nil then
+        return ""
+    end
+    local text = file:read("*a")
+    file:close()
+
+    return text
+end
+
+local function matches(name: string, n: integer, expected: string, input: string?): nil
+    local program = programs.find(name)
+    test(program ~= nil, "no program " .. name)
+    if program == nil then
+        return
+    end
+    local output = program(n, input or "")
+    test(output == read(expected), name .. " " .. tostring(n) .. " differs from " .. expected)
+end
+
+function suite.binaryTrees(): nil
+    matches("binary-trees", 10, "binary-trees-10.txt")
+end
+
+function suite.fannkuchRedux(): nil
+    matches("fannkuch-redux", 7, "fannkuch-redux-7.txt")
+end
+
+function suite.fasta(): nil
+    matches("fasta", 1000, "fasta-1000.txt")
+end
+
+function suite.kNucleotide(): nil
+    matches("k-nucleotide", 1000, "k-nucleotide-1000.txt", read("fasta-1000.txt"))
+end
+
+function suite.mandelbrot(): nil
+    matches("mandelbrot", 200, "mandelbrot-200.pbm")
+end
+
+function suite.nBody(): nil
+    matches("n-body", 1000, "n-body-1000.txt")
+end
+
+function suite.reverseComplement(): nil
+    matches("reverse-complement", 1000, "reverse-complement-1000.txt", read("fasta-1000.txt"))
+end
+
+function suite.spectralNorm(): nil
+    matches("spectral-norm", 100, "spectral-norm-100.txt")
+end
+
+return suite

@@ -1,0 +1,18 @@
+# Each program's smallest size, which the game's reference output in expected/
+# covers, and the size the native-throughput gate times. k-nucleotide and
+# reverse-complement take the fasta output of that size as their input.
+#
+# The timed sizes are below the game's own (binary-trees 21, fannkuch-redux 12,
+# fasta 25,000,000, mandelbrot 16,000, n-body 50,000,000, spectral-norm 5,500)
+# so an iteration of today's Nupp takes a few seconds rather than minutes. Raise
+# them as Nupp gets faster, and record the new digests (README.md).
+#
+# NAME              SMALLEST  TIMED
+binary-trees        10        15
+fannkuch-redux      7         9
+fasta               1000      500000
+k-nucleotide        1000      100000
+mandelbrot          200       1000
+n-body              1000      200000
+reverse-complement  1000      500000
+spectral-norm       100       400

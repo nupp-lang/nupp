@@ -1,0 +1,47 @@
+--[[
+The collector fallbacks a fixture hits on its hot paths.
+
+A compiler's fallback report lists each allocation it could not place off the
+collected heap, as `fallbacks[]` of `function`, `site` and `reason`, and the
+fixture's profile gives `samples` per function. A function is hot when it
+holds more than `HOT_SHARE` of the profile's samples, as the performance gates
+spec's Collector fallbacks section says.
+]]
+module gates.fallbacks
+
+--- The share of a profile's samples above which a function is hot.
+export const HOT_SHARE: number = 0.01
+
+--- One allocation the compiler left on the collected heap.
+export record Fallback
+    fixture: string
+
+    --- The function the allocation is in, named as the profile names it.
+    func: string
+
+    --- `FILE:LINE` of the allocation.
+    site: string
+
+    reason: string
+end
+
+--- The fallbacks in `report` that sit in a function `profile` places above
+--- `HOT_SHARE` of its samples.
+export function hot(fixture: string, report: any, profile: any): {Fallback}
+    local samples: {[string]: number} = {}
+    local total = 0.0
+    for name, count in pairs(profile.samples or {}) do
+        samples[name as string] = count as number
+        total = total + count as number
+    end
+
+    local found: {Fallback} = {}
+    for _, entry in ipairs(report.fallbacks or {}) do
+        local name: string = entry["function"]
+        if total > 0.0 and (samples[name] or 0.0) / total > HOT_SHARE then
+            found[#found + 1] = Fallback(fixture = fixture, func = name, site = entry.site, reason = entry.reason)
+        end
+    end
+
+    return found
+end

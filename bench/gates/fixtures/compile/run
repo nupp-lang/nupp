@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Measures the compile fixtures and writes the rebuild gate's result.
+
+    bench/gates/fixtures/compile/run RESULT
+
+Works in a detached worktree of HEAD beside the checkout, which it removes
+afterwards, so the checkout's own sources and caches are never edited. The
+checkout's installed core compiler builds every case, as `bench/compiler-reuse`
+does, with the same edits (`bench/compiler-reuse/edits.py`):
+
+- `cold-self-build`, `body-self-build` and `layout-self-build`:
+  `scripts/core-self-build` from an empty cache, then after each edit.
+- `first-diagnostic`: `nupp check --json` on the edited module after a body
+  edit that is a type error, on a warm cache.
+- `dev-binary`: `scripts/core-cli build`, the build `bin/nupp` runs, after a
+  private body edit.
+- `peak-rss`: the largest single process any of them ran, in GiB.
+"""
+
+import json
+import os
+import resource
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[3]
+sys.path.insert(0, str(ROOT / "bench/compiler-reuse"))
+
+import edits  # noqa: E402
+
+JOBS = "4"
+
+
+def git(*args):
+    return subprocess.check_output(["git", "-C", str(ROOT), *args], text=True).strip()
+
+
+def timed(args, cwd, env, log):
+    started = time.monotonic()
+    with log.open("w") as out:
+        completed = subprocess.run(args, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT)
+
+    return time.monotonic() - started, completed.returncode
+
+
+def run(args, cwd, env, log):
+    seconds, code = timed(args, cwd, env, log)
+    if code != 0:
+        sys.exit(f"compile fixture: {' '.join(args)} failed; see {log}")
+
+    return seconds
+
+
+def peak_gib():
+    peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    # Linux reports KiB and macOS bytes.
+    scale = 1 if sys.platform == "darwin" else 1024
+
+    return peak * scale / 2**30
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit("usage: bench/gates/fixtures/compile/run RESULT")
+    result = Path(sys.argv[1]).resolve()
+    current = (ROOT / ".nupp/core-cli/current").read_text().strip()
+    builder = ROOT / ".nupp/core-cli" / current
+    revision = git("rev-parse", "HEAD")
+
+    scratch = Path(tempfile.mkdtemp(prefix="nupp-gates-compile-"))
+    checkout = scratch / "checkout"
+    logs = result.parent / "compile-logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    git("worktree", "add", "--detach", str(checkout), revision)
+    try:
+        env = dict(
+            os.environ,
+            NUPP_CACHE_HOME=str(scratch / "cache"),
+            NUPP_CORE_CLI_STORE=str(scratch / "store"),
+            NUPP_CORE_BUILD_JOBS=JOBS,
+            NUPP_NATIVE_JOBS=JOBS,
+            NUPP_CHECK_JOBS=JOBS,
+        )
+        self_build = [
+            "sh",
+            "scripts/core-self-build",
+            "core",
+            str(builder / "runtime"),
+            str(builder / "compiler.bundle"),
+            str(scratch / "out"),
+        ]
+        target = checkout / edits.TARGET
+        original = target.read_text()
+        measures = []
+
+        def measure(name, seconds):
+            measures.append({"name": name, "value": seconds, "unit": "s"})
+            print(f"{name}: {seconds:.2f} s", file=sys.stderr)
+
+        measure("cold-self-build", run(self_build, checkout, env, logs / "cold.log"))
+        target.write_text(edits.body(original))
+        measure("body-self-build", run(self_build, checkout, env, logs / "body.log"))
+        target.write_text(edits.layout(original))
+        measure("layout-self-build", run(self_build, checkout, env, logs / "layout.log"))
+        target.write_text(original)
+
+        install = ["sh", "scripts/core-cli", "install", str(builder / "runtime"), str(builder / "compiler.bundle")]
+        run(install, checkout, env, logs / "install.log")
+        check = ["./bin/nupp", "check", "--json", edits.TARGET]
+        run(check, checkout, env, logs / "check-warm.log")
+        target.write_text(edits.type_error(original))
+        seconds, code = timed(check, checkout, env, logs / "check-error.log")
+        report = json.loads((logs / "check-error.log").read_text())
+        if code == 0 or not any(d.get("severity") == "error" for d in report.get("diagnostics", [])):
+            sys.exit("compile fixture: the type-error edit reported no error")
+        measure("first-diagnostic", seconds)
+
+        # The first `core-cli build` in a worktree builds its generation from
+        # nothing, so one unedited build warms it before the timed one.
+        target.write_text(original)
+        dev_build = ["sh", "scripts/core-cli", "build"]
+        run(dev_build, checkout, env, logs / "dev-binary-warm.log")
+        target.write_text(edits.body(original))
+        measure("dev-binary", run(dev_build, checkout, env, logs / "dev-binary.log"))
+        run(["./bin/nupp", "--version"], checkout, env, logs / "dev-binary-version.log")
+        target.write_text(original)
+
+        measures.append({"name": "peak-rss", "value": peak_gib(), "unit": "GiB"})
+        result.write_text(json.dumps({"revision": revision, "builder": current, "measures": measures}, indent=2) + "\n")
+    finally:
+        git("worktree", "remove", "--force", str(checkout))
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+main()

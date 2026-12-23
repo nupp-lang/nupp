@@ -1,0 +1,43 @@
+-- Every Nupp benchmark answers correctly at the smallest size the suite's
+-- own tests run. Havlak takes seconds even there, so the fixture's
+-- verification pass checks it instead of this suite.
+local test = require("assert")
+local {Bounce} = require("awfy.bounce")
+local {CD} = require("awfy.cd")
+local {DeltaBlue} = require("awfy.deltablue")
+local {Json} = require("awfy.json")
+local {List} = require("awfy.list")
+local {Mandelbrot} = require("awfy.mandelbrot")
+local {NBody} = require("awfy.nbody")
+local {Permute} = require("awfy.permute")
+local {Queens} = require("awfy.queens")
+local {Richards} = require("awfy.richards")
+local {Sieve} = require("awfy.sieve")
+local {Storage} = require("awfy.storage")
+local {Towers} = require("awfy.towers")
+local suite = {}
+
+function suite.microBenchmarksVerify(): nil
+    test(Bounce():innerBenchmarkLoop(1), "Bounce")
+    test(List():innerBenchmarkLoop(1), "List")
+    test(Mandelbrot():innerBenchmarkLoop(1), "Mandelbrot")
+    test(NBody():innerBenchmarkLoop(1), "NBody")
+    test(Permute():innerBenchmarkLoop(1), "Permute")
+    test(Queens():innerBenchmarkLoop(1), "Queens")
+    test(Sieve():innerBenchmarkLoop(1), "Sieve")
+    test(Storage():innerBenchmarkLoop(1), "Storage")
+    test(Towers():innerBenchmarkLoop(1), "Towers")
+end
+
+function suite.macroBenchmarksVerify(): nil
+    test(CD():innerBenchmarkLoop(10), "CD")
+    test(DeltaBlue():innerBenchmarkLoop(1), "DeltaBlue")
+    test(Json():innerBenchmarkLoop(1), "Json")
+    test(Richards():innerBenchmarkLoop(1), "Richards")
+end
+
+function suite.anUncheckedSizeFails(): nil
+    test(not Mandelbrot():innerBenchmarkLoop(2), "Mandelbrot has no answer for 2")
+end
+
+return suite

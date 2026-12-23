@@ -1,0 +1,70 @@
+--[[
+reverse-complement: write each sequence of a fasta file reversed, with every
+base replaced by its complement.
+]]
+module bgame.revcomp
+
+local LINE: integer = 60
+
+--- Every byte to itself, but for bases and IUPAC codes, which map to their
+--- upper-case complements.
+local function complements(): {[string]: string}
+    local from = "ACGTUMRWSYKVHDBN"
+    local to = "TGCAAKYWSRMBDHVN"
+    local map: {[string]: string} = {}
+    for byte = 0, 255 do
+        map[string.char(byte)] = string.char(byte)
+    end
+    for i = 1, #from do
+        map[from:sub(i, i)] = to:sub(i, i)
+        map[from:sub(i, i):lower()] = to:sub(i, i)
+    end
+
+    return map
+end
+
+local COMPLEMENT: {[string]: string} = complements()
+
+local function flush(out: {string}, header: string?, lines: {string}): nil
+    if header == nil then
+        return
+    end
+    out[#out + 1] = header
+    out[#out + 1] = "\n"
+    local sequence = table.concat(lines)
+    local reversed: {string} = {}
+    local length = #sequence
+    for i = 1, length do
+        local base = sequence:sub(length - i + 1, length - i + 1)
+        reversed[i] = COMPLEMENT[base] or base
+    end
+    local start = 1
+    while start <= length do
+        local stop = start + LINE - 1
+        if stop > length then
+            stop = length
+        end
+        out[#out + 1] = table.concat(reversed, "", start, stop)
+        out[#out + 1] = "\n"
+        start = stop + 1
+    end
+end
+
+--- The program's output for the fasta file `input`.
+export function run(n: integer, input: string): string
+    local out: {string} = {}
+    local header: string? = nil
+    local lines: {string} = {}
+    for line in input:gmatch("[^\n]+") do
+        if line:sub(1, 1) == ">" then
+            flush(out, header, lines)
+            header = line
+            lines = {}
+        else
+            lines[#lines + 1] = line
+        end
+    end
+    flush(out, header, lines)
+
+    return table.concat(out)
+end

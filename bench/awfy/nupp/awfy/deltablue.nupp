@@ -1,0 +1,738 @@
+--[[
+The DeltaBlue incremental constraint solver, after Freeman-Benson, Maloney and
+Borning. Ported from Are We Fast Yet's DeltaBlue, derived from Mario Wolczko's
+Smalltalk and Java versions (see bench/awfy/notices/).
+
+The suite's class tree becomes interfaces with default methods:
+`AbstractConstraint` above `UnaryConstraint` and `BinaryConstraint`, each of
+which the concrete constraints take.
+]]
+module awfy.deltablue
+
+local {type Runnable} = require("awfy.benchmark")
+local som = require("awfy.som")
+
+--- Which way a binary constraint propagates.
+export type Direction = "forward" | "backward"
+
+--- A strength's name, hashed by its rank.
+export record Sym is som.CustomHash
+    hash: integer
+
+    function customHash(self): integer
+        return self.hash
+    end
+end
+
+local ABSOLUTE_STRONGEST = Sym(hash = 0)
+local REQUIRED = Sym(hash = 1)
+local STRONG_PREFERRED = Sym(hash = 2)
+local PREFERRED = Sym(hash = 3)
+local STRONG_DEFAULT = Sym(hash = 4)
+local DEFAULT = Sym(hash = 5)
+local WEAK_DEFAULT = Sym(hash = 6)
+local ABSOLUTE_WEAKEST = Sym(hash = 7)
+
+local function createStrengthTable(): som.IdentityDictionary<Sym, integer>
+    local strengthTable = som.IdentityDictionary<Sym, integer>()
+    strengthTable:atPut(ABSOLUTE_STRONGEST, -10000)
+    strengthTable:atPut(REQUIRED, -800)
+    strengthTable:atPut(STRONG_PREFERRED, -600)
+    strengthTable:atPut(PREFERRED, -400)
+    strengthTable:atPut(STRONG_DEFAULT, -200)
+    strengthTable:atPut(DEFAULT, 0)
+    strengthTable:atPut(WEAK_DEFAULT, 500)
+    strengthTable:atPut(ABSOLUTE_WEAKEST, 10000)
+
+    return strengthTable
+end
+
+local strengthTable = createStrengthTable()
+
+--- How strongly a constraint holds; lower values are stronger.
+export record Strength
+    arithmeticValue: integer
+
+    symbolicValue: Sym
+
+    constructor(self, symbolicValue: Sym)
+        self.symbolicValue = symbolicValue
+        self.arithmeticValue = strengthTable:at(symbolicValue) as integer
+    end
+
+    function sameAs(self, s: Strength): boolean
+        return self.arithmeticValue == s.arithmeticValue
+    end
+
+    function stronger(self, s: Strength): boolean
+        return self.arithmeticValue < s.arithmeticValue
+    end
+
+    function weaker(self, s: Strength): boolean
+        return self.arithmeticValue > s.arithmeticValue
+    end
+
+    function strongest(self, s: Strength): Strength
+        return s:stronger(self) ? s : self
+    end
+
+    function weakest(self, s: Strength): Strength
+        return s:weaker(self) ? s : self
+    end
+end
+
+local function createStrengthConstants(): som.IdentityDictionary<Sym, Strength>
+    local strengthConstant = som.IdentityDictionary<Sym, Strength>()
+    strengthTable:getKeys():forEach(function(key: Sym): nil
+        strengthConstant:atPut(key, Strength(key))
+    end)
+
+    return strengthConstant
+end
+
+local strengthConstant = createStrengthConstants()
+
+local function strengthOf(strength: Sym): Strength
+    return strengthConstant:at(strength) as Strength
+end
+
+local absoluteWeakest = strengthOf(ABSOLUTE_WEAKEST)
+local required = strengthOf(REQUIRED)
+
+--- A value that constraints relate.
+export record Variable
+    value: integer = 0
+
+    constraints: som.Vector<AbstractConstraint>
+
+    determinedBy: AbstractConstraint?
+
+    mark: integer = 0
+
+    walkStrength: Strength
+
+    stay: boolean = true
+
+    constructor(self)
+        self.value = 0
+        self.constraints = som.Vector<AbstractConstraint>(2)
+        self.determinedBy = nil
+        self.walkStrength = absoluteWeakest
+        self.stay = true
+        self.mark = 0
+    end
+
+    function addConstraint(self, c: AbstractConstraint): nil
+        self.constraints:append(c)
+    end
+
+    function removeConstraint(self, c: AbstractConstraint): nil
+        self.constraints:remove(c)
+        if self.determinedBy == c then
+            self.determinedBy = nil
+        end
+    end
+end
+
+local function valueOf(aValue: integer): Variable
+    local v = Variable()
+    v.value = aValue
+
+    return v
+end
+
+--- What a constraint asks of the planner it is added to.
+export interface Solver
+    incrementalAdd: function(self, c: AbstractConstraint): nil
+
+    incrementalRemove: function(self, c: AbstractConstraint): nil
+
+    addPropagate: function(self, c: AbstractConstraint, mark: integer): boolean
+end
+
+--- A relation the planner keeps satisfied as variables change.
+export interface AbstractConstraint
+    strength: Strength
+
+    isSatisfied: function(self): boolean
+
+    addToGraph: function(self): nil
+
+    removeFromGraph: function(self): nil
+
+    chooseMethod: function(self, mark: integer): nil
+
+    execute: function(self): nil
+
+    inputsDo: function(self, fn: function(Variable): nil): nil
+
+    inputsHasOne: function(self, fn: function(Variable): boolean): boolean
+
+    markUnsatisfied: function(self): nil
+
+    getOutput: function(self): Variable
+
+    recalculate: function(self): nil
+
+    function isInput(self): boolean
+        return false
+    end
+
+    function addConstraint(self, planner: Solver): nil
+        self:addToGraph()
+        planner:incrementalAdd(self)
+    end
+
+    function destroyConstraint(self, planner: Solver): nil
+        if self:isSatisfied() then
+            planner:incrementalRemove(self)
+        end
+        self:removeFromGraph()
+    end
+
+    function inputsKnown(self, mark: integer): boolean
+        return not self:inputsHasOne(|v: Variable| -> not (v.mark == mark or v.stay or v.determinedBy == nil))
+    end
+
+    --- @raises string on a cycle or an unsatisfiable required constraint
+    function satisfy(self, mark: integer, planner: Solver): AbstractConstraint?
+        local overridden: AbstractConstraint? = nil
+        self:chooseMethod(mark)
+        if self:isSatisfied() then
+            self:inputsDo(function(input: Variable): nil
+                input.mark = mark
+            end)
+            local out = self:getOutput()
+            overridden = out.determinedBy
+            if overridden ~= nil then
+                overridden:markUnsatisfied()
+            end
+            out.determinedBy = self
+            if not planner:addPropagate(self, mark) then
+                error("Cycle encountered")
+            end
+            out.mark = mark
+        elseif self.strength:sameAs(required) then
+            error("Could not satisfy a required constraint")
+        end
+
+        return overridden
+    end
+end
+
+--- A constraint on one variable.
+export interface UnaryConstraint is AbstractConstraint
+    strength: Strength
+
+    output: Variable
+
+    satisfied: boolean
+
+    function isSatisfied(self): boolean
+        return self.satisfied
+    end
+
+    function addToGraph(self): nil
+        self.output:addConstraint(self)
+        self.satisfied = false
+    end
+
+    function removeFromGraph(self): nil
+        self.output:removeConstraint(self)
+        self.satisfied = false
+    end
+
+    function chooseMethod(self, mark: integer): nil
+        self.satisfied = self.output.mark ~= mark and self.strength:stronger(self.output.walkStrength)
+    end
+
+    function inputsDo(self, fn: function(Variable): nil): nil
+    end
+
+    function inputsHasOne(self, fn: function(Variable): boolean): boolean
+        return false
+    end
+
+    function markUnsatisfied(self): nil
+        self.satisfied = false
+    end
+
+    function getOutput(self): Variable
+        return self.output
+    end
+
+    function recalculate(self): nil
+        self.output.walkStrength = self.strength
+        self.output.stay = not self:isInput()
+        if self.output.stay then
+            self:execute()
+        end
+    end
+end
+
+--- A constraint between two variables, either of which it may determine.
+export interface BinaryConstraint is AbstractConstraint
+    strength: Strength
+
+    v1: Variable
+
+    v2: Variable
+
+    direction: Direction?
+
+    function isSatisfied(self): boolean
+        return self.direction ~= nil
+    end
+
+    function addToGraph(self): nil
+        self.v1:addConstraint(self)
+        self.v2:addConstraint(self)
+        self.direction = nil
+    end
+
+    function removeFromGraph(self): nil
+        self.v1:removeConstraint(self)
+        self.v2:removeConstraint(self)
+        self.direction = nil
+    end
+
+    function chooseMethod(self, mark: integer): nil
+        local v1 = self.v1
+        local v2 = self.v2
+        if v1.mark == mark then
+            if v2.mark ~= mark and self.strength:stronger(v2.walkStrength) then
+                self.direction = "forward"
+            else
+                self.direction = nil
+            end
+            return
+        end
+        if v2.mark == mark then
+            if v1.mark ~= mark and self.strength:stronger(v1.walkStrength) then
+                self.direction = "backward"
+            else
+                self.direction = nil
+            end
+            return
+        end
+        if v1.walkStrength:weaker(v2.walkStrength) then
+            if self.strength:stronger(v1.walkStrength) then
+                self.direction = "backward"
+            else
+                self.direction = nil
+            end
+        elseif self.strength:stronger(v2.walkStrength) then
+            self.direction = "forward"
+        else
+            self.direction = nil
+        end
+    end
+
+    function inputsDo(self, fn: function(Variable): nil): nil
+        if self.direction == "forward" then
+            fn(self.v1)
+        else
+            fn(self.v2)
+        end
+    end
+
+    function inputsHasOne(self, fn: function(Variable): boolean): boolean
+        if self.direction == "forward" then
+            return fn(self.v1)
+        end
+
+        return fn(self.v2)
+    end
+
+    function markUnsatisfied(self): nil
+        self.direction = nil
+    end
+
+    function getOutput(self): Variable
+        return self.direction == "forward" ? self.v2 : self.v1
+    end
+
+    function recalculate(self): nil
+        local input = self.v2
+        local out = self.v1
+        if self.direction == "forward" then
+            input = self.v1
+            out = self.v2
+        end
+        out.walkStrength = self.strength:weakest(input.walkStrength)
+        out.stay = input.stay
+        if out.stay then
+            self:execute()
+        end
+    end
+end
+
+--- Marks a variable as changed by the user.
+export record EditConstraint is UnaryConstraint
+    strength: Strength
+
+    output: Variable
+
+    satisfied: boolean = false
+
+    constructor(self, v: Variable, strength: Sym, planner: Solver)
+        self.strength = strengthOf(strength)
+        self.output = v
+        self.satisfied = false
+        self:addConstraint(planner)
+    end
+
+    @override
+    function isInput(self): boolean
+        return true
+    end
+
+    function execute(self): nil
+    end
+end
+
+--- Keeps a variable where it is.
+export record StayConstraint is UnaryConstraint
+    strength: Strength
+
+    output: Variable
+
+    satisfied: boolean = false
+
+    constructor(self, v: Variable, strength: Sym, planner: Solver)
+        self.strength = strengthOf(strength)
+        self.output = v
+        self.satisfied = false
+        self:addConstraint(planner)
+    end
+
+    function execute(self): nil
+    end
+end
+
+--- Holds two variables equal.
+export record EqualityConstraint is BinaryConstraint
+    strength: Strength
+
+    v1: Variable
+
+    v2: Variable
+
+    direction: Direction?
+
+    constructor(self, var1: Variable, var2: Variable, strength: Sym, planner: Solver)
+        self.strength = strengthOf(strength)
+        self.v1 = var1
+        self.v2 = var2
+        self.direction = nil
+        self:addConstraint(planner)
+    end
+
+    function execute(self): nil
+        if self.direction == "forward" then
+            self.v2.value = self.v1.value
+        else
+            self.v1.value = self.v2.value
+        end
+    end
+end
+
+--- Holds `dest = src * scale + offset`.
+export record ScaleConstraint is BinaryConstraint
+    strength: Strength
+
+    v1: Variable
+
+    v2: Variable
+
+    direction: Direction?
+
+    scale: Variable
+
+    offset: Variable
+
+    constructor(self, src: Variable, scale: Variable, offset: Variable, dest: Variable, strength: Sym, planner: Solver)
+        self.strength = strengthOf(strength)
+        self.v1 = src
+        self.v2 = dest
+        self.direction = nil
+        self.scale = scale
+        self.offset = offset
+        self:addConstraint(planner)
+    end
+
+    @override
+    function addToGraph(self): nil
+        self.v1:addConstraint(self)
+        self.v2:addConstraint(self)
+        self.scale:addConstraint(self)
+        self.offset:addConstraint(self)
+        self.direction = nil
+    end
+
+    @override
+    function removeFromGraph(self): nil
+        self.v1:removeConstraint(self)
+        self.v2:removeConstraint(self)
+        self.scale:removeConstraint(self)
+        self.offset:removeConstraint(self)
+        self.direction = nil
+    end
+
+    function execute(self): nil
+        if self.direction == "forward" then
+            self.v2.value = self.v1.value * self.scale.value + self.offset.value
+        else
+            self.v1.value = (self.v2.value - self.offset.value) // self.scale.value
+        end
+    end
+
+    @override
+    function inputsDo(self, fn: function(Variable): nil): nil
+        if self.direction == "forward" then
+            fn(self.v1)
+            fn(self.scale)
+            fn(self.offset)
+        else
+            fn(self.v2)
+            fn(self.scale)
+            fn(self.offset)
+        end
+    end
+
+    @override
+    function recalculate(self): nil
+        local input = self.v2
+        local out = self.v1
+        if self.direction == "forward" then
+            input = self.v1
+            out = self.v2
+        end
+        out.walkStrength = self.strength:weakest(input.walkStrength)
+        out.stay = input.stay and self.scale.stay and self.offset.stay
+        if out.stay then
+            self:execute()
+        end
+    end
+end
+
+--- The constraints to run, in order, to propagate an input.
+export record Plan
+    constraints: som.Vector<AbstractConstraint>
+
+    constructor(self)
+        self.constraints = som.Vector<AbstractConstraint>(15)
+    end
+
+    function append(self, c: AbstractConstraint): nil
+        self.constraints:append(c)
+    end
+
+    function execute(self): nil
+        self.constraints:forEach(|c: AbstractConstraint| -> c:execute())
+    end
+end
+
+export record Planner is Solver
+    currentMark: integer = 1
+
+    function incrementalAdd(self, c: AbstractConstraint): nil
+        local mark = self:newMark()
+        local overridden = c:satisfy(mark, self)
+        while overridden ~= nil do
+            overridden = overridden:satisfy(mark, self)
+        end
+    end
+
+    function incrementalRemove(self, c: AbstractConstraint): nil
+        local out = c:getOutput()
+        c:markUnsatisfied()
+        c:removeFromGraph()
+        local unsatisfied = self:removePropagateFrom(out)
+        unsatisfied:forEach(|u: AbstractConstraint| -> self:incrementalAdd(u))
+    end
+
+    function extractPlanFromConstraints(self, constraints: som.Vector<AbstractConstraint>): Plan
+        local sources = som.Vector<AbstractConstraint>()
+        constraints:forEach(function(c: AbstractConstraint): nil
+            if c:isInput() and c:isSatisfied() then
+                sources:append(c)
+            end
+        end)
+
+        return self:makePlan(sources)
+    end
+
+    function makePlan(self, sources: som.Vector<AbstractConstraint>): Plan
+        local mark = self:newMark()
+        local plan = Plan()
+        local todo = sources
+        while not todo:isEmpty() do
+            local c = todo:removeFirst() as AbstractConstraint
+            if c:getOutput().mark ~= mark and c:inputsKnown(mark) then
+                plan:append(c)
+                c:getOutput().mark = mark
+                self:addConstraintsConsumingTo(c:getOutput(), todo)
+            end
+        end
+
+        return plan
+    end
+
+    function propagateFrom(self, v: Variable): nil
+        local todo = som.Vector<AbstractConstraint>()
+        self:addConstraintsConsumingTo(v, todo)
+        while not todo:isEmpty() do
+            local c = todo:removeFirst() as AbstractConstraint
+            c:execute()
+            self:addConstraintsConsumingTo(c:getOutput(), todo)
+        end
+    end
+
+    function addConstraintsConsumingTo(self, v: Variable, coll: som.Vector<AbstractConstraint>): nil
+        local determiningC = v.determinedBy
+        v.constraints:forEach(function(c: AbstractConstraint): nil
+            if c ~= determiningC and c:isSatisfied() then
+                coll:append(c)
+            end
+        end)
+    end
+
+    function addPropagate(self, c: AbstractConstraint, mark: integer): boolean
+        local todo = som.Vector.with(c)
+        while not todo:isEmpty() do
+            local d = todo:removeFirst() as AbstractConstraint
+            if d:getOutput().mark == mark then
+                self:incrementalRemove(c)
+                return false
+            end
+            d:recalculate()
+            self:addConstraintsConsumingTo(d:getOutput(), todo)
+        end
+
+        return true
+    end
+
+    function change(self, var: Variable, newValue: integer): nil
+        local editC = EditConstraint(var, PREFERRED, self)
+        local editV: som.Vector<AbstractConstraint> = som.Vector.with(editC)
+        local plan = self:extractPlanFromConstraints(editV)
+        for _ = 1, 10 do
+            var.value = newValue
+            plan:execute()
+        end
+        editC:destroyConstraint(self)
+    end
+
+    function constraintsConsuming(self, v: Variable, fn: function(AbstractConstraint): nil): nil
+        local determiningC = v.determinedBy
+        v.constraints:forEach(function(c: AbstractConstraint): nil
+            if c ~= determiningC and c:isSatisfied() then
+                fn(c)
+            end
+        end)
+    end
+
+    function newMark(self): integer
+        self.currentMark += 1
+
+        return self.currentMark
+    end
+
+    function removePropagateFrom(self, out: Variable): som.Vector<AbstractConstraint>
+        local unsatisfied = som.Vector<AbstractConstraint>()
+        out.determinedBy = nil
+        out.walkStrength = absoluteWeakest
+        out.stay = true
+        local todo = som.Vector.with(out)
+        while not todo:isEmpty() do
+            local v = todo:removeFirst() as Variable
+            v.constraints:forEach(function(c: AbstractConstraint): nil
+                if not c:isSatisfied() then
+                    unsatisfied:append(c)
+                end
+            end)
+            self:constraintsConsuming(v, function(c: AbstractConstraint): nil
+                c:recalculate()
+                todo:append(c:getOutput())
+            end)
+        end
+        unsatisfied:sort(|c1: AbstractConstraint, c2: AbstractConstraint| -> c1.strength:stronger(c2.strength))
+
+        return unsatisfied
+    end
+end
+
+--- @raises string when the chain does not propagate
+local function chainTest(n: integer): nil
+    local planner = Planner()
+    local vars: {Variable} = table.new(n + 1, 0)
+    for i = 1, n + 1 do
+        vars[i] = Variable()
+    end
+    for i = 1, n do
+        EqualityConstraint(vars[i], vars[i + 1], REQUIRED, planner)
+    end
+    StayConstraint(vars[n + 1], STRONG_DEFAULT, planner)
+    local editC = EditConstraint(vars[1], PREFERRED, planner)
+    local editV: som.Vector<AbstractConstraint> = som.Vector.with(editC)
+    local plan = planner:extractPlanFromConstraints(editV)
+    for i = 0, 99 do
+        vars[1].value = i
+        plan:execute()
+        if vars[n + 1].value ~= i then
+            error("Chain test failed!")
+        end
+    end
+    editC:destroyConstraint(planner)
+end
+
+--- @raises string when a projection does not hold
+local function projectionTest(n: integer): nil
+    local planner = Planner()
+    local dests = som.Vector<Variable>()
+    local scale = valueOf(10)
+    local offset = valueOf(1000)
+    local src: Variable? = nil
+    local dst: Variable? = nil
+    for i = 1, n do
+        local s = valueOf(i)
+        local d = valueOf(i)
+        src = s
+        dst = d
+        dests:append(d)
+        StayConstraint(s, DEFAULT, planner)
+        ScaleConstraint(s, scale, offset, d, REQUIRED, planner)
+    end
+    local lastSrc = src as Variable
+    local lastDst = dst as Variable
+    planner:change(lastSrc, 17)
+    if lastDst.value ~= 1170 then
+        error("Projection test 1 failed!")
+    end
+    planner:change(lastDst, 1050)
+    if lastSrc.value ~= 5 then
+        error("Projection test 2 failed!")
+    end
+    planner:change(scale, 5)
+    for i = 1, n - 1 do
+        if (dests:at(i) as Variable).value ~= i * 5 + 1000 then
+            error("Projection test 3 failed!")
+        end
+    end
+    planner:change(offset, 2000)
+    for i = 1, n - 1 do
+        if (dests:at(i) as Variable).value ~= i * 5 + 2000 then
+            error("Projection test 4 failed!")
+        end
+    end
+end
+
+export record DeltaBlue is Runnable
+    function innerBenchmarkLoop(self, innerIterations: integer): boolean
+        chainTest(innerIterations)
+        projectionTest(innerIterations)
+
+        return true
+    end
+end

@@ -1,0 +1,140 @@
+--[[
+The server fixture's HTTP/1.1 service on libuv, through `io.net`.
+
+    server [--port PORT]
+
+Listens on 127.0.0.1 only, on PORT or an ephemeral port, prints
+`listening PORT` and serves until it is stopped. `POST /update` takes
+`{"key": STRING, "delta": INTEGER}`, adds the delta to the key's count in an
+in-memory map and answers `{"key":KEY,"value":COUNT,"size":KEYS}`. The Rust
+side answers every request with the same bytes; `bench/gates/fixtures/server/run`
+checks that before it measures either.
+]]
+local json = require("serde.json")
+local net = io.net
+local tasks = coroutine
+
+--- The most bytes one read asks for.
+local READ_BYTES: integer = 16384
+
+--- How many connections are served at once. One task accepts and serves each,
+--- so this is the 64 keep-alive connections the load generator holds: one
+--- parked task per open connection, as a task spawned per connection would
+--- be. The scheduler's cost grows with the tasks it holds parked, so a pool
+--- larger than the load would charge the server for connections nobody opens.
+local ACCEPTORS: integer = 64
+
+local counts: {[string]: integer} = {}
+local size: integer = 0
+
+local function response(status: string, body: string): string
+    return "HTTP/1.1 "
+        .. status
+        .. "\r\ncontent-type: application/json\r\ncontent-length: "
+        .. #body
+        .. "\r\n\r\n"
+        .. body
+end
+
+local NOT_FOUND = response("404 Not Found", [[{"error":"not found"}]])
+local BAD_REQUEST = response("400 Bad Request", [[{"error":"bad request"}]])
+
+--- The answer to one request.
+local function answer(method: string, target: string, body: string): string
+    if method ~= "POST" or target ~= "/update" then
+        return NOT_FOUND
+    end
+    local request = json.decodevalue(body)
+    if type(request) ~= "table" then
+        return BAD_REQUEST
+    end
+    local key = request.key
+    local delta = request.delta
+    if type(key) ~= "string" or math.type(delta) ~= "integer" then
+        return BAD_REQUEST
+    end
+    local name = key as string
+    local previous = counts[name]
+    if previous == nil then
+        size = size + 1
+    end
+    local value = (previous or 0) + delta as integer
+    counts[name] = value
+
+    return response("200 OK", '{"key":' .. json.encodevalue(name) .. ',"value":' .. value .. ',"size":' .. size .. "}")
+end
+
+--- Answers requests on one connection until the peer closes it or asks to.
+local function serve(exclusive stream: net.Stream): nil
+    stream:setnodelay(true)
+    local buffer = ""
+    while true do
+        local headEnd = buffer:find("\r\n\r\n", 1, true)
+        while headEnd == nil do
+            local bytes = stream:read(READ_BYTES)
+            if bytes == nil or bytes == "" then
+                return
+            end
+            buffer = buffer .. bytes
+            headEnd = buffer:find("\r\n\r\n", 1, true)
+        end
+        local head = buffer:sub(1, headEnd as integer + 1)
+        local method, target = head:match("^(%u+) (%S+) HTTP/1%.1\r\n")
+        local lower = head:lower()
+        local length = math.tointeger(tonumber(lower:match("\r\ncontent%-length:%s*(%d+)\r\n") or "0")) or 0
+        local bodyStart = headEnd as integer + 4
+        while #buffer < bodyStart + length - 1 do
+            local bytes = stream:read(READ_BYTES)
+            if bytes == nil or bytes == "" then
+                return
+            end
+            buffer = buffer .. bytes
+        end
+        local body = buffer:sub(bodyStart, bodyStart + length - 1)
+        buffer = buffer:sub(bodyStart + length)
+        local reply = method == nil and BAD_REQUEST or answer(method as string, target as string, body)
+        if not stream:write(reply) then
+            return
+        end
+        if lower:find("\r\nconnection:%s*close\r\n") ~= nil then
+            stream:flush()
+            return
+        end
+    end
+end
+
+--- Accepts connections one after another and serves each, for as long as
+--- the listener is open.
+local function acceptor(listener: alias(net.Listener)): nil
+    listener:with(function(borrows open: net.Listener): nil
+        while true do
+            local stream = open:accept()
+            if stream == nil then
+                return
+            end
+            serve(stream)
+            stream:close()
+        end
+    end)
+end
+
+local args = io.cli.args
+local port: integer = 0
+if args[1] == "--port" then
+    port = math.tointeger(tonumber(args[2] or "")) or error("--port takes a port number")
+end
+
+local listener = own.manage(assert(net.listen({host = "127.0.0.1", port = port, backlog = 1024})))
+local bound = assert(
+    listener:alias():with(function(borrows open: net.Listener): integer
+        return open:port()
+    end)
+)
+io.stdout:write("listening ", bound, "\n")
+io.stdout:flush()
+do
+    local scope = tasks.scope()
+    for _ = 1, ACCEPTORS do
+        scope:spawn(listener:alias(), acceptor)
+    end
+end
