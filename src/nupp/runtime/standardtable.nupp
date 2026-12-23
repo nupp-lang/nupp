@@ -29,7 +29,6 @@ module nupp.runtime.standardtable
 
 local pool = require("nupp.util.internal.pool")
 local arrays = require("nupp.array")
-local metatable = require("nupp.internal.metatable")
 
 --- Mutable typed elements in packed or columnar storage.
 ---
@@ -54,35 +53,6 @@ export function keyset<K, V>(source: {@readonly [K]: V}): Set<K>
     local keyviews = require("nupp.runtime.keyset")
 
     return keyviews.view(source)
-end
-
---- The modes `weak` accepts, each naming what the collector may clear.
-local type WeakMode = "k" | "v" | "kv"
-
---- Returns an empty table whose keys (`"k"`), values (`"v"`) or both (`"kv"`)
---- are weak.
----
---- The collector clears an entry once nothing else holds its weak key or weak
---- value. The mode is fixed when the table is made.
----
---- ```nupp
---- local labels = table.weak<{any}, string>("k")
---- local key = {}
---- labels[key] = "kept while key is"
---- ```
----
---- @typearg K the key type
---- @typearg V the value type
---- @param mode which side of each entry is weak
---- @return the new table
---- @raises string when `mode` is not `"k"`, `"v"` or `"kv"`
-export function weak<K, V>(mode: WeakMode): {[K]: V}
-    local named: any = mode
-    if named ~= "k" and named ~= "v" and named ~= "kv" then
-        error("bad argument #1 to 'weak' (\"k\", \"v\" or \"kv\" expected, got " .. tostring(named) .. ")", 2)
-    end
-
-    return metatable.weak(mode) as {[K]: V}
 end
 
 local function index(value: any, position: integer): integer
@@ -171,7 +141,6 @@ export function install(host: table): table
         rawset(host, "move", move)
     end
     rawset(host, "newhashset", newhashset)
-    rawset(host, "weak", weak)
 
     return host
 end

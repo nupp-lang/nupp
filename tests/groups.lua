@@ -162,7 +162,7 @@ asserttest base64test bitsettest bufferapitest compressiondifferentialtest compr
 digestprovidertest digesttest sustest taskfailuretest taskstest
 workerstartuptest workersupporttest boundedcachetest portablefiletest
 processfiletest processprovidertest processtest scalaradapterstest jsonfuseddifferentialtest
-jsonpolicytest valuebuildertest standardtabletest typefactoriestest weaktest
+jsonpolicytest valuebuildertest standardtabletest typefactoriestest weakmetatabletest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "unit"
