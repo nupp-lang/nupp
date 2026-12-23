@@ -738,12 +738,10 @@ function M.aProgramRunsWithEveryFunctionCompiled()
         return a | (b << 8) | (c << 16) | (d << 24)
     end
 
-    local resumed, first = 0, {}
+    local first = {}
     for i, entry in ipairs(entries) do
-        resumed = resumed + #entry.resumes
-        first[i] = {owner = entry.owner, code = entry.code, resumes = {}}
+        first[i] = {owner = entry.owner, code = entry.code}
     end
-    test(resumed > 0, "calls have instructions to return to")
     local once, again = entered(first), entered(entries)
     test(once > 0, "functions are entered at their first instructions")
     test(again > once, ("returns enter compiled code: %d entries, %d without"):format(again, once))

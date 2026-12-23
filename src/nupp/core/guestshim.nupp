@@ -176,10 +176,6 @@ export function build(
             assert(body.owner == owner and aotRoots[owner] == nil, "native entry owner differs from the catalog")
             aotRoots[owner] = #roots + 1
             roots[#roots + 1] = compiledRoot(entry.code)
-            for _, resume in ipairs(entry.resumes or {}) do
-                resume.root = #roots + 1
-                roots[#roots + 1] = compiledRoot(resume.code)
-            end
         end
     end
     local count = 0
@@ -717,32 +713,25 @@ export function build(
         emit(arm.ldr(4, 13, 12, 0))
         local missing = #words + 1
         emit(arm.cbz(64, 13, 0))
-        -- Only the admitted body at its first instruction may use this entry.
-        -- A loaded chunk or a reloaded function uses different bytecode.
+        -- Only the admitted body may use this entry. A loaded chunk or a
+        -- reloaded function uses different bytecode.
         emit(arm.ldr(4, 16, 12, 4))
         emit(arm.ldr(8, 17, 4, context.CATALOG))
         emit(arm.ldr(8, 17, 17, layouts.Catalog.offsets.data))
         emit(arm.add_reg(64, 16, 17, 16, 0))
-        emit(arm.cmp_reg(64, 0, 16))
-        local atFirst = #words + 1
-        emit(arm.b_cond(0, 0))
-        -- Another instruction of the body: the one a call of its returned
-        -- to has code of its own, found by how far into the body it is.
-        emit(arm.ldr(4, 17, 12, 8))
-        local noResumes = #words + 1
-        emit(arm.cbz(64, 17, 0))
-        emit(arm.add_reg(64, 12, 12, 17, 0))
-        emit(arm.sub_reg(64, 16, 0, 16, 0))
-        emit(arm.ldr(4, 17, 12, 0))
-        emit(arm.cmp_reg(64, 16, 17))
+        -- Any instruction of the body enters its code, which is told how
+        -- far into the body that is and is given the body's first pc: it
+        -- goes on where it holds the instruction (`graphstage.compose`'s
+        -- `entries`) and leaves for the interpreter where it does not. A
+        -- body whose code knows its first instruction only has one in reach.
+        emit(arm.sub_reg(64, 17, 0, 16, 0))
+        emit(arm.ldr(4, 12, 12, 8))
+        emit(arm.cmp_reg(64, 17, 12))
         local otherCode = #words + 1
         emit(arm.b_cond(2, 0))
-        emit(arm.ubfm(64, 16, 16, 2, 63))
-        emit(arm.add_reg(64, 12, 12, 16, 0))
-        emit(arm.ldr(4, 13, 12, 4))
-        local notResumed = #words + 1
-        emit(arm.cbz(64, 13, 0))
-        words[atFirst] = arm.b_cond(0, (#words + 1 - atFirst) * 4)
+        emit(arm.ldr(8, 12, 4, context.DISPATCH_TABLE))
+        emit(arm.str(8, 17, 12, guestlayout.AOT_RESUME_OFFSET))
+        emit(arm.mov_reg(64, 0, 16))
         if observeAot then
             -- The differential fixture requests a second output word.
             emit(arm.ldr(8, 12, 31, 168))
@@ -763,8 +752,6 @@ export function build(
         words[outside] = arm.b_cond(2, (interpretFrame - outside) * 4)
         words[missing] = arm.cbz(64, 13, (interpretFrame - missing) * 4)
         words[otherCode] = arm.b_cond(2, (interpretFrame - otherCode) * 4)
-        words[noResumes] = arm.cbz(64, 17, (interpretFrame - noResumes) * 4)
-        words[notResumed] = arm.cbz(64, 13, (interpretFrame - notResumed) * 4)
         local keyHeader = #words + 1
         emit(guestaot.VERSION)
         emit(0)
@@ -772,25 +759,11 @@ export function build(
         for _ = 1, guestaot.KEY_WORDS do
             emit(0)
         end
-        -- Four words a function: its entry, where its bytecode is, and
-        -- where its table of resumed instructions is from these words.
+        -- Four words a function: its entry, where its bytecode is, and the
+        -- bytes of it the entry can be entered in.
         aotMap = #words + 1
         for _ = 1, #executable.functions * AOT_MAP_WORDS do
             emit(0)
-        end
-        -- A table is the bytes of the body, then a word an instruction: its
-        -- code as the entry's is given, or zero.
-        for _, entry in ipairs(compiledCache as {any}) do
-            if #(entry.resumes or {}) > 0 then
-                local owner = entry.owner as integer
-                local count = executable.functions[owner + 1].instructionCount as integer
-                entry.resumeTable = #words + 1
-                words[aotMap + owner * AOT_MAP_WORDS + 2] = (#words + 1 - aotMap - owner * AOT_MAP_WORDS) * 4
-                emit(count * 16)
-                for _ = 1, count do
-                    emit(0)
-                end
-            end
         end
         words[tableAddress] = arm.adr(12, (aotMap - tableAddress) * 4)
         for _, at in ipairs(aotKeys) do
@@ -819,11 +792,9 @@ export function build(
             local owner = entry.owner as integer
             local word = aotMap + owner * AOT_MAP_WORDS
             linked.words[word] = (linked.offsets[aotRoots[owner]] as integer) - (aotEntryBase - 1) * 4
-            for _, resume in ipairs(entry.resumes or {}) do
-                linked.words[
-                    (entry.resumeTable as integer) + 1 + (resume.at as integer)
-                ] = (linked.offsets[resume.root as integer] as integer) - (aotEntryBase - 1) * 4
-            end
+            linked.words[word + 2] = entry.resumable
+                and (executable.functions[owner + 1].instructionCount as integer) * 16
+                or 16
             aotBodies[#aotBodies + 1] = {owner = owner, word = word + 1}
         end
     end

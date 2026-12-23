@@ -158,30 +158,16 @@ export function compile(source: any, requested: {integer}): ({any}, {Refusal})
         [integer]: boolean
     } = {[callK.id as integer] = true, [bytecode.describe("CallV").id as integer] = true}
 
-    -- The code a function is entered again by, for each instruction a call
-    -- of its returns to: the frame a return restores is dispatched by its
-    -- pc (`guestshim`), which finds these. An instruction with no handler
-    -- graph, or whose code calls what the runtime lacks, stays bytecode.
-    local function resumes(body: any, entered: any, machine: any): {any}
-        local found: {any} = {}
+    -- The instructions a body is entered at besides its first: those its
+    -- calls return to, by the frame a return restores (`guestshim`).
+    local function resumed(body: any): {integer}
+        local found: {integer} = {}
         local code: string = body.code
-        local last: integer = (body.instructionCount as integer) - 1
-        for i = 1, last do
-            local before = string.byte(code, (i - 1) * graphstage.INSTRUCTION_BYTES + 1) as integer
-            local opcode = string.byte(code, i * graphstage.INSTRUCTION_BYTES + 1) as integer
-            if returnsTo[before] and runtime.graphs[opcode] ~= nil then
-                entered.entry = i
-                local built, compiled = pcall(graphstage.compile, runtime.graphs, code, 0, last, entered, machine)
-                local linked = built
-                for _, call in ipairs(built and compiled.code.calls or {}) do
-                    linked = linked and source.selected[call.name] ~= nil
-                end
-                if linked then
-                    found[#found + 1] = {at = i, code = compiled.code}
-                end
+        for i = 1, (body.instructionCount as integer) - 1 do
+            if returnsTo[string.byte(code, (i - 1) * graphstage.INSTRUCTION_BYTES + 1) as integer] then
+                found[#found + 1] = i
             end
         end
-        entered.entry = nil
 
         return found
     end
@@ -203,6 +189,11 @@ export function compile(source: any, requested: {integer}): ({any}, {Refusal})
             refuse(body, "unsupported-entry-opcode", tostring(opcode))
         else
             options.address = owner
+            options.entries = {
+                table = runtime.context.DISPATCH_TABLE.value,
+                at = guestlayout.AOT_RESUME_OFFSET,
+                instructions = resumed(body)
+            }
             -- Code the graph stage cannot make of a body leaves it bytecode,
             -- and says why.
             local built, compiled = pcall(
@@ -226,14 +217,7 @@ export function compile(source: any, requested: {integer}): ({any}, {Refusal})
                 end
             end
             if linked then
-                result[
-                    #result + 1
-                ] = {
-                    owner = owner,
-                    code = compiled.code,
-                    phases = compiled.phases,
-                    resumes = resumes(body, options, target)
-                }
+                result[#result + 1] = {owner = owner, code = compiled.code, phases = compiled.phases, resumable = true}
             end
         end
     end

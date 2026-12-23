@@ -613,6 +613,11 @@ end
 --- derived handler graph of each opcode that has one; an instruction
 --- without one, or outside the run, is an exit: a dispatch to its pc.
 --- `options.exitAt` forces that same exit at a selected instruction.
+--- `options.entries`, `{table, at, instructions}`, has the code entered at
+--- each of `instructions` besides: the first argument is then the pc of
+--- `options.entry` whichever it is entered at, and the word at byte `at` of
+--- the dispatch table, which the context holds at byte `table`, is how many
+--- bytes past that pc it is entered. Any other instruction is an exit.
 --- `options.requireLoop` returns nil if the graph has no cycle before optimization.
 --- `options.promote = false` leaves the value window in memory,
 --- `options.reread` has `promote` read the window again after a call that
@@ -865,6 +870,43 @@ export function compose(
 
     if exitAt == origin then
         entry.term = interpreterExit({1, 2, 3, 4, 5, 6})
+    elseif opts.entries ~= nil then
+        -- How far into the code the entry is: a word of the dispatch table.
+        local function word(base: integer, at: integer): integer
+            local id = graph.nativeValue(g, "uint64")
+            append(entry, "NativeLoad", id, {
+                base,
+                constant(g, entry, at, "int64"),
+                {source = "live", kind = "uint64", width = 8, signed = false, write = false}
+            })
+
+            return id
+        end
+
+        local held = graph.nativeValue(g, "voidptr")
+        append(entry, "NativePointer", held, {word(5, opts.entries.table as integer)})
+        local far = word(held, opts.entries.at as integer)
+        carried[far] = true
+        -- An instruction the code is not entered at is the interpreter's.
+        local out = graph.block(g)
+        local sum = graph.nativeValue(g, "uint64")
+        append(out, "IAdd", sum, {address(out, 1), far})
+        local pc = graph.nativeValue(g, "voidptr")
+        append(out, "NativePointer", pc, {sum})
+        out.term = interpreterExit({pc, 2, 3, 4, 5, 6})
+        local other = out.id
+        local instructions: {integer} = opts.entries.instructions
+        for at = #instructions, 1, -1 do
+            local i = instructions[at]
+            if i ~= origin and compiled(root, i) then
+                local b = graph.block(g)
+                local matched = test(b, far, constant(g, b, (i - origin) * INSTRUCTION_BYTES, "uint64"), other)
+                matched.term = {kind = "jump", edges = {{target = entryOf(root, i), args = {}}}, pos = 0}
+                other = b.id
+            end
+        end
+        local matched = test(entry, far, constant(g, entry, 0, "uint64"), other)
+        matched.term = {kind = "jump", edges = {{target = entryOf(root, origin), args = {}}}, pos = 0}
     else
         entry.term = {kind = "jump", edges = {{target = entryOf(root, origin), args = {}}}, pos = 0}
     end
