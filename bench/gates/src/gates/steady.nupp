@@ -1,0 +1,237 @@
+--[[
+Where one process's benchmark iterations settled.
+
+Barrett et al., "Virtual Machine Warmup Blows Hot and Cold" (OOPSLA 2017),
+found that a fixed warm-up count is wrong for a large share of real runs:
+some processes never settle and some get slower. So each process's series of
+in-process iteration times is cut at its changepoints, and the segments
+decide its class:
+
+- `flat`: no changepoint, so every iteration is steady.
+- `warmup`: the final segment is the fastest one.
+- `slowdown`: the final segment is slower than an earlier one.
+- `no-steady-state`: the final segment is too short to call steady.
+
+Changepoints come from PELT (Killick, Fearnhead and Eckley, JASA 2012) under
+a normal cost on mean and variance, with the penalty Barrett et al. used:
+fifteen times the log of the series length. Neighbouring segments whose
+means are within a small relative distance of each other are merged first,
+so noise that PELT splits off does not read as a change.
+]]
+module gates.steady
+
+--- The penalty per changepoint is this times the log of the series length.
+local PENALTY_FACTOR = 15.0
+
+--- The shortest segment PELT may cut. Two points are needed for a variance.
+local MIN_SEGMENT: integer = 2
+
+--- A final segment shorter than this share of the series is not steady. Barrett
+--- et al. used the last 500 of 2,000 iterations.
+local STEADY_FRACTION = 0.25
+
+--- Neighbouring segments whose means differ by less than this share of the
+--- smaller mean are one level.
+local EQUIVALENT_FRACTION = 0.01
+
+--- The variance floor, as a share of the series mean squared, so a constant
+--- segment has a finite cost.
+local VARIANCE_FLOOR_FRACTION = 1.0e-12
+
+--- A run of iterations at one level.
+export record Segment
+    --- The first and last iteration in the segment, counting from one.
+    first: integer
+
+    last: integer
+
+    --- The mean iteration time in the segment.
+    mean: number
+end
+
+--- What one process's series settled to.
+export record Classification
+    --- `flat`, `warmup`, `slowdown` or `no-steady-state`.
+    kind: string
+
+    --- The levels the series moved through, in order, after merging.
+    segments: {Segment}
+
+    --- The process's steady time: the mean of its final segment, or the
+    --- median of its last tenth when it has no steady state.
+    steady: number
+end
+
+local function median(values: {number}): number
+    local copy: {number} = {}
+    for index = 1, #values do
+        copy[index] = values[index]
+    end
+    table.sort(copy)
+    local count = #copy
+    local middle = count // 2
+    if count % 2 == 1 then
+        return copy[middle + 1]
+    end
+
+    return (copy[middle] + copy[middle + 1]) / 2.0
+end
+
+--- Prefix sums of values and squares: index `k + 1` holds the first `k`.
+local function prefixes(series: {number}): ({number}, {number})
+    local sums: {number} = {0.0}
+    local squares: {number} = {0.0}
+    for index = 1, #series do
+        local value = series[index]
+        sums[index + 1] = sums[index] + value
+        squares[index + 1] = squares[index] + value * value
+    end
+
+    return sums, squares
+end
+
+--- The cost of iterations `from + 1` through `to` as one segment.
+local function cost(sums: {number}, squares: {number}, from: integer, to: integer, floor: number): number
+    local count = to - from
+    local mean = (sums[to + 1] - sums[from + 1]) / count
+    local variance = (squares[to + 1] - squares[from + 1]) / count - mean * mean
+    if variance < floor then
+        variance = floor
+    end
+
+    return count * math.log(variance)
+end
+
+--- PELT's changepoints: the last iteration of each segment but the final one.
+local function changepoints(series: {number}, sums: {number}, squares: {number}): {integer}
+    local count = #series
+    local level = sums[count + 1] / count
+    local floor = VARIANCE_FLOOR_FRACTION * level * level
+    if floor <= 0.0 then
+        floor = VARIANCE_FLOOR_FRACTION
+    end
+
+    local penalty = PENALTY_FACTOR * math.log(count)
+    local best: {number} = {-penalty}
+    local previous: {integer} = {0}
+    local candidates: {integer} = {0}
+    for stop = 1, count do
+        local value = math.huge
+        local from: integer = 0
+        for _, start in ipairs(candidates) do
+            if stop - start >= MIN_SEGMENT then
+                local total = best[start + 1] + cost(sums, squares, start, stop, floor) + penalty
+                if total < value then
+                    value = total
+                    from = start
+                end
+            end
+        end
+        best[stop + 1] = value
+        previous[stop + 1] = from
+
+        -- A start that cannot beat the best end here cannot beat it later.
+        local kept: {integer} = {}
+        for _, start in ipairs(candidates) do
+            if stop - start < MIN_SEGMENT or best[start + 1] + cost(sums, squares, start, stop, floor) <= value then
+                kept[#kept + 1] = start
+            end
+        end
+        if value < math.huge then
+            kept[#kept + 1] = stop
+        end
+        candidates = kept
+    end
+
+    local reversed: {integer} = {}
+    local stop = previous[count + 1]
+    while stop > 0 do
+        reversed[#reversed + 1] = stop
+        stop = previous[stop + 1]
+    end
+    local points: {integer} = {}
+    for index = #reversed, 1, -1 do
+        points[#points + 1] = reversed[index]
+    end
+
+    return points
+end
+
+local function equivalent(a: number, b: number): boolean
+    local smaller = math.min(a, b)
+
+    return math.abs(a - b) <= EQUIVALENT_FRACTION * smaller
+end
+
+--- The segments between changepoints, with equivalent neighbours merged.
+local function segments(series: {number}, sums: {number}, points: {integer}): {Segment}
+    local merged: {Segment} = {}
+    local start: integer = 0
+    local bounds: {integer} = {}
+    for _, point in ipairs(points) do
+        bounds[#bounds + 1] = point
+    end
+    bounds[#bounds + 1] = #series
+    for _, stop in ipairs(bounds) do
+        local mean = (sums[stop + 1] - sums[start + 1]) / (stop - start)
+        local last = merged[#merged]
+        if last ~= nil and equivalent(last.mean, mean) then
+            local first = last.first
+            last.mean = (sums[stop + 1] - sums[first]) / (stop - first + 1)
+            last.last = stop
+        else
+            merged[#merged + 1] = Segment(first = start + 1, last = stop, mean = mean)
+        end
+        start = stop
+    end
+
+    return merged
+end
+
+--- Classifies one process's iteration times, in the order they ran.
+---
+--- @param series at least four iteration times from one process
+--- @return its class, its levels and its steady time
+--- @raises string for fewer than four iterations
+export function classify(series: {number}): Classification
+    local count = #series
+    if count < 2 * MIN_SEGMENT then
+        error("gates.steady.classify needs at least " .. tostring(2 * MIN_SEGMENT) .. " iterations", 2)
+    end
+
+    local sums, squares = prefixes(series)
+    local levels = segments(series, sums, changepoints(series, sums, squares))
+    local final = levels[#levels]
+    if #levels == 1 then
+        return Classification(kind = "flat", segments = levels, steady = final.mean)
+    end
+
+    if final.last - final.first + 1 < STEADY_FRACTION * count then
+        local tail: {number} = {}
+        local from = count - math.max(count // 10, 1) + 1
+        for index = from, count do
+            tail[#tail + 1] = series[index]
+        end
+
+        return Classification(kind = "no-steady-state", segments = levels, steady = median(tail))
+    end
+
+    for index = 1, #levels - 1 do
+        local earlier = levels[index].mean
+        if earlier < final.mean and not equivalent(earlier, final.mean) then
+            return Classification(kind = "slowdown", segments = levels, steady = final.mean)
+        end
+    end
+
+    return Classification(kind = "warmup", segments = levels, steady = final.mean)
+end
+
+--- A benchmark's time: the mean of its processes' steady times.
+export function steadyTime(processes: {Classification}): number
+    local total = 0.0
+    for _, process in ipairs(processes) do
+        total = total + process.steady
+    end
+
+    return total / #processes
+end

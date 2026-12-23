@@ -249,7 +249,7 @@ graph TD
 - [ ] `gates-harness` Build the gate harness (**PHASE**)
   - [x] `gates-toolchains` Pin the comparison toolchains
     - `bench/gates/toolchain.pins` pins HotSpot, GraalVM, Rust and the load generator with a SHA-256 per host for the M5 Pro, x86-64 Linux and arm64 Linux, and `bench/gates/toolchain java`, `graalvm`, `rust` and `loadgen` print each prefix after verifying its digest.
-  - [ ] `gates-statistics` Implement the throughput and latency statistics
+  - [x] `gates-statistics` Implement the throughput and latency statistics
     - An in-process Nupp test classifies synthetic series that are flat, warm up, slow down and never settle, and each gets the classification Barrett et al. would give it.
     - An in-process test checks the bootstrapped geometric-mean interval against a closed-form case, and that merging HdrHistograms and correcting for coordinated omission give the expected percentiles on a recorded series.
   - [ ] `gates-report` Report each gate as passed, failed or unavailable
