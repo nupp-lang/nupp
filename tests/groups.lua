@@ -255,9 +255,11 @@ for name in (
 end
 scopes.xmlconformancetest = "integration"
 scopes.tracebacktest = "component"
--- The test suite reset's inventory, read from the tree in process.
+-- The test suite reset's inventory: the triage record, the budgets and the
+-- process-start lint, each read from the tree in process.
 scopes.suitetriagetest = "component"
 scopes.suitebudgetstest = "component"
+scopes.testprocesslinttest = "component"
 scopes.resultliststest = "integration"
 scopes.handlerordertest = "integration"
 scopes.luaparitytest = "integration"
@@ -899,4 +901,42 @@ requires("core", "serde.yaml's libyaml codec, which writes through the core's C 
 yamlbindingtest
 ]])
 
-return groups, {scopes = scopes, scopeGlobs = scopeGlobs, packages = packages, runtimes = runtimes}
+-- The suites that may start a process, each naming the boundary it tests, as the
+-- test suite reset's Process starts section says
+-- (specs/todo/testing/test-suite-reset.md#process-starts). `testprocesslinttest`
+-- reports every other suite that starts one, and fails when more do than
+-- `ceiling`, which the reset's port phase brings to zero.
+local processes = {
+    boundaries = {
+        absoluteentrytest = "argument parsing",
+        clitest = "argument parsing",
+        fmtclitest = "argument parsing",
+        fmtoptionclitest = "argument parsing",
+        publicclitest = "argument parsing",
+        benchrunnertest = "exit codes",
+        bootstraptest = "exit codes",
+        fmtcacheclitest = "exit codes",
+        processtest = "exit codes",
+        projecttestcommandtest = "exit codes",
+        runnertest = "exit codes",
+        serdecontracttest = "exit codes",
+        worktreetest = "exit codes",
+        buildprogressclitest = "stdout and stderr",
+        clidoctest = "stdout and stderr",
+        duplicateclitest = "stdout and stderr",
+        jsonschematest = "stdout and stderr",
+        lspclitest = "stdout and stderr",
+        lsptest = "stdout and stderr",
+        workerreporttest = "stdout and stderr",
+        processnativetest = "signals",
+    },
+    ceiling = 171,
+}
+
+return groups, {
+    scopes = scopes,
+    scopeGlobs = scopeGlobs,
+    packages = packages,
+    runtimes = runtimes,
+    processes = processes,
+}

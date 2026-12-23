@@ -115,6 +115,7 @@ M.DECLARED = {
         seconds = 10,
         reason = "new on 23 December 2026, before a hosted-runner time: compiling `tests/triage.nupp` and reading the suites"
     },
+    testprocesslinttest = {
         seconds = 20,
         reason = "new on 23 December 2026, before a hosted-runner time: compiling `tests/triage.nupp` and reading the suites"
     },
