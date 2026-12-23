@@ -54,6 +54,10 @@ local groups = {
         "referencetest",
     },
 
+    -- The rewrite contracts' conformance suite, which the core interpreter's
+    -- lowering runs on the new interpreter (specs/todo/testing/test-suite-reset.md#conformance-suite).
+    conformance = {"conformance*test"},
+
     ["fmt"] = {"fmt*test"},
     ["tree-format"] = {"fmttreetest", "fmttree2test", "fmttree3test", "fmttree4test"},
 
@@ -487,7 +491,7 @@ scopes.serdedebugcontracttest = "integration"
 -- suite in one of these areas needs no entry here. A glob matching no suite is
 -- an error, as a group's is. A suite named above keeps its own scope, which is
 -- how `perfbudgettest` stays an integration suite.
-local scopeGlobs = {["pe*test"] = "component"}
+local scopeGlobs = {["pe*test"] = "component", ["conformance*test"] = "component"}
 
 -- Closed repository contracts cover generated modules and ordinary child CLI
 -- checks. Git supplies source membership, including untracked source files but
@@ -596,6 +600,15 @@ local profiles = {
         "bench"
     }),
     evaluations = contract({"evals"}),
+    -- The conformance suite reads the rewrite contracts, the rewrite plan's
+    -- member specs and the tree whose files the pending cases look for.
+    conformance = contract({
+        "tests/conformance",
+        "tests/helpers/conformance.nupp",
+        "specs/design/planning/rewrite-core",
+        "specs/todo/planning/rewrite-core.md",
+        "bench"
+    }),
 }
 local packages = {}
 
@@ -726,6 +739,12 @@ tools/docs
 enable("runner", [[
 tools/test
 ]])
+enable(
+    "conformance",
+    [[
+conformance
+]]
+)
 enable(
     "benchmark",
     [[

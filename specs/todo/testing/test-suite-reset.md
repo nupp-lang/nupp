@@ -95,28 +95,38 @@ phase lands.
 ### Conformance suite
 
 `tests/conformance/` holds one directory per contract under
-[the rewrite contracts](../planning/rewrite-core.md#contracts), and one
-suite per contract section. Each case names the section it covers:
+[the rewrite contracts](../planning/rewrite-core.md#contracts), each with
+one suite for that contract and at least one case for each of its
+sections. A suite per section would compile about ninety suites, at a
+second or two each on the hosted runner, which the 60 s budget cannot
+hold. Each case names the section it covers:
 
 ```nupp
 local conformance = require("tests.helpers.conformance")
 
-conformance.case("language-core#integer-overflow", "addition past the type's range traps", function()
-    conformance.raises(function()
-        local x: int32 = 2147483647
-        return x + 1
-    end)
-end)
+conformance.case("language-core#arithmetic-and-conversion", "integer overflow traps", function(): nil
+    conformance.traps("local x: i32 = 2147483647\nlocal y: i32 = x + 1\nreturn y\n")
+end, {pending = "core-interpreter"})
+
+return conformance.suite()
 ```
 
 - Cases run in-process in the shared lane. The whole suite's budget is
   60 s on the hosted Linux arm64 runner.
+- A case compiles and runs its programs with the compiler the running core
+  carries, under the rules a project check applies. A refusal is checked
+  against an accepted program one change away, so a program refused for
+  another reason does not count.
 - `conformancecoveragetest` checks that every section heading of every
   contract has at least one case and that every case's anchor exists.
+  Headings that record reasoning rather than a rule, `Rejected
+  alternatives`, `Sources` and `Changes to existing records`, take none.
 - A case the current core cannot pass yet carries the member spec that
-  makes it pass, as `pending = "core-interpreter"`. The pending list only
-  shrinks, and a pending case that passes is reported so its mark is
-  removed.
+  makes it pass, as `pending = "core-interpreter"`. It runs and is
+  reported as skipped with that member spec while it fails. The pending
+  list only shrinks: a pending case that passes fails until its mark is
+  removed, and `conformancecoveragetest` prints the pending count by
+  member spec.
 
 ### Time budgets
 

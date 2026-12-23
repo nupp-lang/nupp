@@ -122,6 +122,7 @@ compressionnativeprovidertest | keep        | -                     | independen
 compressionprovidertest       | port        | -                     | the standard library: compression names use canonical keys only; decoder eof can fill more than one output span
 compressiontest               | keep        | -                     | root namespace retains factory references; builtin formats round trip binary input
 comptimetest                  | port        | -                     | comptime and derive: interns structurally distinct types apart; flattens optional into the union it names; drop the process starts a direct call can replace
+conformancecoveragetest       | keep        | -                     | holds the conformance suite to every section of the rewrite contracts and every pending case to a member spec
 conststrtest                  | port        | -                     | comptime and derive: a constant type string is read; field types come from the declaration
 contractprojecttest           | port        | -                     | the tools: absolute and relative checks keep diagnostic ranges; captured execution restores print after success and failure; drop the process starts a direct call can replace
 corebuildoutputtest           | port        | -                     | the tools: accepts the complete report with expected progress and marks; accepts the actual build reporter without running a build
