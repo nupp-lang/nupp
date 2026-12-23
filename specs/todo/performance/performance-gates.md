@@ -56,9 +56,11 @@ bars are the plan's; this spec only measures against them.
 
 ### Toolchains
 
-The reference toolchains are pinned in `scripts/toolchain.pins` with a
-digest per host, as LuaJIT already is, and `scripts/toolchain` prints each
-one's prefix:
+The reference toolchains are pinned in `bench/gates/toolchain.pins` with a
+digest per host, and `bench/gates/toolchain` prints each one's prefix. They
+live apart from `scripts/toolchain.pins` because CI keys its caches on that
+file and builds nothing with these. The pinned hosts are the M5 Pro, x86-64
+Linux and arm64 Linux:
 
 | Toolchain | Reference role | Pin |
 | --- | --- | --- |
@@ -66,7 +68,7 @@ one's prefix:
 | HotSpot | Managed runtime | The newest JDK LTS release (JDK 25 at the time of writing), run with C2 and default flags apart from a fixed heap size |
 | GraalVM | Managed runtime | GraalVM Community for the same JDK, its JIT on the JVM |
 | Rust | Native | The newest stable `rustc`, built with `-O` (`--release`) and no target-specific flags |
-| Load generator | Harness | An open-loop HTTP generator that records HdrHistogram output with coordinated-omission correction |
+| Load generator | Harness | wrk2, an open-loop HTTP generator that records HdrHistogram output with coordinated-omission correction, built from source against the repository's pinned LuaJIT, OpenSSL and zlib |
 
 ### Are We Fast Yet
 
@@ -245,8 +247,8 @@ graph TD
 ## Tasks
 
 - [ ] `gates-harness` Build the gate harness (**PHASE**)
-  - [ ] `gates-toolchains` Pin the comparison toolchains
-    - `scripts/toolchain.pins` pins HotSpot, GraalVM, Rust and the load generator with a SHA-256 per host for the M5 Pro and x86-64 Linux, and `scripts/toolchain java`, `graalvm`, `rust` and `loadgen` print each prefix after verifying its digest.
+  - [x] `gates-toolchains` Pin the comparison toolchains
+    - `bench/gates/toolchain.pins` pins HotSpot, GraalVM, Rust and the load generator with a SHA-256 per host for the M5 Pro, x86-64 Linux and arm64 Linux, and `bench/gates/toolchain java`, `graalvm`, `rust` and `loadgen` print each prefix after verifying its digest.
   - [ ] `gates-statistics` Implement the throughput and latency statistics
     - An in-process Nupp test classifies synthetic series that are flat, warm up, slow down and never settle, and each gets the classification Barrett et al. would give it.
     - An in-process test checks the bootstrapped geometric-mean interval against a closed-form case, and that merging HdrHistograms and correcting for coordinated omission give the expected percentiles on a recorded series.
