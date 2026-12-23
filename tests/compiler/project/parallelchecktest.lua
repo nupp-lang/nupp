@@ -763,6 +763,52 @@ end
     assert(linked.dependencies[2][1] == 1)
 end
 
+function M.retainedWorkersSeeUnqueuedHeadersBeforeChecking()
+    local moduleobject = require("nupp.tools.build.moduleobject")
+    local temporary = require("helpers.tempproject")
+    local incremental = require("nupp.compiler.project.incremental")
+    local digest = fingerprint.contentDigest(true)
+    local source = "module edited\nexport const value = 42\n"
+    local root = temporary.create({
+        ["src/edited.nupp"] = source,
+        ["src/other.nupp"] = "module other\nexport const old = 1\n",
+    })
+    local ok, err = pcall(function()
+        local function session(readOnly)
+            return incremental.new(root, {
+                cache = true,
+                cacheReadOnly = readOnly,
+                nativeCompilerServices = false,
+                config = {include = {"src"}, build = {outDir = "build"}},
+            })
+        end
+
+        local coordinator = session(false)
+        local edited = assert(coordinator.modulePath("edited"))
+        local other = assert(coordinator.modulePath("other"))
+        local object = {path = edited, sourceHash = digest(source), header = coordinator.projectHeader(edited)}
+        local sources = {[edited] = {}}
+        local stale = {path = edited, sourceHash = digest("stale"), header = object.header}
+        local rejected = moduleobject.prepareHeaders(coordinator, {stale}, sources, true)
+        testAssert.eq(rejected, nil)
+        testAssert.eq(session(true).cachedHeader(other), nil, "a failed scan publishes nothing")
+        local sent = assert(moduleobject.prepareHeaders(coordinator, {object}, sources, true))
+        testAssert.eq(#sent, 1, "only the queued module crosses the worker channel")
+        testAssert.eq(sources[edited].hash, digest(source))
+
+        local worker = session(true)
+        testAssert.eq(worker.modulePath("other"), other)
+        testAssert.eq(worker.q.stats.parse or 0, 0, "resolving a saved interface needs no fresh parses")
+        temporary.write(other, "module other\nexport const changed = 2\n")
+        local later = session(true)
+        testAssert.eq(later.cachedHeader(other), nil, "an edit invalidates the saved header")
+        testAssert.eq(later.modulePath("other"), other)
+        testAssert.eq(later.q.stats.parse, 1, "only the edited file needs parsing")
+    end)
+    os.remove(root, true)
+    assert(ok, err)
+end
+
 function M.retainedModulesCarryDependenciesBetweenQueuedModules()
     local keptcatalog = require("nupp.core.keptcatalog")
     local moduleobject = require("nupp.tools.build.moduleobject")

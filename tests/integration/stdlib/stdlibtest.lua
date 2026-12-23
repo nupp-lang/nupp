@@ -1421,12 +1421,11 @@ function M.mathAndBit()
     assertClean("local n: number = math.floor(1.7)")
     testAssert.eq((diagsOf("local i: integer = math.floor(1.7)")), "NUPP2001:1")
     assertClean("local n: number = math.max(1, 2, 3)")
-    assertClean("local i: integer = bit.band(0xFF, 0x0F)")
-    assertClean("local a, b, c = bit.band(1), bit.bor(1), bit.bxor(1)")
-    testAssert.eq((diagsOf("bit.band()")), "NUPP2006:1")
-    testAssert.eq((diagsOf("bit.bor()")), "NUPP2006:1")
-    testAssert.eq((diagsOf("bit.bxor()")), "NUPP2006:1")
     testAssert.eq((diagsOf("math.floor('x')")), "NUPP2006:1")
+
+    assertClean("local i: integer = 0xFF & 0x0F")
+    assertClean("local a: int32 = math.i32.andbits(-1, 0x0F)")
+    testAssert.eq((diagsOf("math.i32.andbits(1)")), "NUPP2006:1")
 end
 
 function M.mathRandomOverloadsRequireIntegerBounds()
@@ -1942,6 +1941,19 @@ if child ~= nil then useProcess(child) child:close() end
     )
 end
 
+function M.randomGeneratorHasOnePublicName()
+    testAssert.eq((diagsOf("math.Xoshiro128(42)")), "NUPP2004:1")
+    assertClean(
+        [[
+local new = math.Random
+local generator: math.Random = new(42)
+local checkpoint: string = generator:state()
+generator:setstate(checkpoint)
+generator:setstate({1, 2, 3, 4})
+]]
+    )
+end
+
 -- A consumer outside this checkout gets each standard surface, and the private
 -- helpers it reaches, from the sources the compiler bundles.
 function M.standardSurfacesAreBundledOutsideThisCheckout()
@@ -1956,7 +1968,7 @@ function M.standardSurfacesAreBundledOutsideThisCheckout()
             "\n"
         ),
         random = table.concat(
-            {"local random = math", "local generator = random.Xoshiro128(12345)", "assert(generator:next() >= 0)",},
+            {"local random = math", "local generator = random.Random(12345)", "assert(generator:next() >= 0)",},
             "\n"
         ),
         hash = table.concat(
@@ -2482,6 +2494,7 @@ local UTF8_SHAPES = {
     {"\xed\x9f\xbf", true, "the scalar just below the surrogates"},
     {"\xee\x80\x80", true, "the scalar just above the surrogates"},
     {"\xf4\x8f\xbf\xbf", true, "the highest scalar"},
+    {"abcd\xe2\x82\xacB", true, "an ASCII block before a scalar"},
     {"say \"\xe2\x82\xac\"\n", true, "escapes beside a scalar", '"say \\"\xe2\x82\xac\\"\\n"'},
     {"\x80", false, "a continuation byte alone"},
     {"\xbf", false, "the last continuation byte alone"},
@@ -2499,6 +2512,7 @@ local UTF8_SHAPES = {
     {"\xf5\x80\x80\x80", false, "a lead byte no scalar starts with"},
     {"\xf0\x9f\x8d", false, "a four-byte sequence the string ends inside"},
     {"\xff", false, "a byte UTF-8 never uses"},
+    {"abcd\xe2\x82\xacB\xff", false, "a malformed byte after an ASCII block and a scalar"},
 }
 
 function M.jsonEncodingRefusesEveryMalformedUtf8Shape()
@@ -2690,21 +2704,17 @@ function M.moduleRequireTyped()
     )
 end
 
-function M.moduleRequireDeclarationFile()
+function M.moduleRequiresCheckedCBinding()
     assertClean(
-        table.concat(
-            {
-                "local clib = require('fixtures.clib')",
-                "local n: number = clib.add(1, 2)",
-                "local s: string = clib.greet('hi')",
-            },
-            "\n"
-        )
+        [[
+local clib = require("fixtures.clib")
+local length = clib.length
+local direct: uint64 = clib.length("Nupp")
+local aliased: uint64 = length("Nupp")
+]]
     )
-    testAssert.eq(
-        (diagsOf(table.concat({"local clib = require('fixtures.clib')", "clib.add('x', 2)",}, "\n"))),
-        "NUPP2006:2"
-    )
+    testAssert.eq((diagsOf("local clib = require('fixtures.clib')\nclib.length(42)")), "NUPP2006:2")
+    testAssert.eq((diagsOf("local clib = require('fixtures.clib')\nclib.strlen('hi')")), "NUPP2004:2")
 end
 
 function M.anUnresolvedModuleIsUnknown()

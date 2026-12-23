@@ -410,6 +410,8 @@ function M.coreCompilerGenerationsAreSharedBySources()
             'out=$4; mkdir -p "$out"',
             ("count=$(cat '%s/builds' 2>/dev/null || echo 0); echo $((count + 1)) > '%s/builds'"):format(dir, dir),
             ('printf "%%s\\n" "$3" >> %q'):format(dir .. "/builders"),
+            -- The source tree is unchanged if its deletions are staged mid-build.
+            ('if [ -f "%s/stage" ]; then git -C "%s/b" add -u -- src/removed.nupp; fi'):format(dir, dir),
             -- The builder `lacks` holds bundles a source that is gone.
             ('if [ "$(cat "$3")" = "$(cat \'%s/lacks\' 2>/dev/null)" ]; then'):format(dir),
             '    echo "guest build: missing source src/gone.nupp" >&2; exit 1',
@@ -532,8 +534,18 @@ function M.coreCompilerGenerationsAreSharedBySources()
         plant("b/.nupp/core-cli/current", built)
         os.execute("sleep 1")
         plant("b/src/a.nupp", "two\n")
-        cli("b", "run version")
+        plant("b/src/removed.nupp", "gone\n")
+        assert(os.execute(("git -C '%s/b' add src/removed.nupp"):format(dir)) == 0)
+        assert(os.remove(dir .. "/b/src/removed.nupp"))
+        plant("stage", "yes")
+        local staged = cli("b", "run version")
+        assert(os.remove(dir .. "/stage"))
         assert(builds() == 2, "an edit no generation was built from builds one")
+        assert(
+            readFile(dir .. "/b/.nupp/core-cli/current") ~= built,
+            "staging a deletion discarded the build: " .. staged
+        )
+        assert(select(2, cli("b", "current")), "the built generation must still match after staging")
         os.execute("sleep 1")
         plant("b/src/a.nupp", "one\n")
         cli("b", "run version")

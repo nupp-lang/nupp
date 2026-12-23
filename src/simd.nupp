@@ -3152,7 +3152,7 @@ function lane.method(name: string, element: string, receiver: any, ...: any): ..
         for k = 1, count do
             own[k] = laneAt(arguments[k], i)
         end
-        lanes[i] = method(element, laneAt(receiver, i), unpack<any>(own, 1, count))
+        lanes[i] = method(element, laneAt(receiver, i), table.unpack<any>(own, 1, count))
     end
 
     return vectorOf(elementOf(receiver), n as integer, lanes)
@@ -3398,7 +3398,7 @@ local record LuaSpecies
             for k = 1, count do
                 own[k] = laneAt(arguments[k], i)
             end
-            lanes[i] = wrap(self.element, apply(unpack<any>(own, 1, count)))
+            lanes[i] = wrap(self.element, apply(table.unpack<any>(own, 1, count)))
         end
 
         return self:make(lanes)
@@ -3624,7 +3624,7 @@ local transpose: function<Rows...>(
         columns[j] = vectorOf(element, n as integer, lanes)
     end
 
-    return unpack<any>(columns, 1, n as integer)
+    return table.unpack<any>(columns, 1, n as integer)
 end
 
 const simd.transpose = transpose

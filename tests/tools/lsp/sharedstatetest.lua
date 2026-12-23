@@ -91,8 +91,6 @@ local function agrees(dir, client, name, line, character, label)
     local path = dir .. "/" .. name
     local document = textDocument(path)
     local diagnostics = client.request("textDocument/diagnostic", {textDocument = document}).result.items
-    local _, fresh = shared.oneShot(dir, path)
-    same(diagnostics, fresh, label .. ": diagnostics")
     if line then
         local at = {textDocument = document, position = {line = line, character = character}}
         same(
@@ -103,7 +101,10 @@ local function agrees(dir, client, name, line, character, label)
     end
     local artifact = {textDocument = document, kind = "bytecode"}
     local got = client.request("nupp/artifact", artifact).result
-    local wanted = shared.oneShot(dir, path, "nupp/artifact", artifact)
+    -- The fresh session publishes diagnostics when it opens the file, before it lowers
+    -- anything.
+    local wanted, fresh = shared.oneShot(dir, path, "nupp/artifact", artifact)
+    same(diagnostics, fresh, label .. ": diagnostics")
     test.eq(got.available, wanted.available, label .. ": whether there is bytecode")
     test.eq(got.text, wanted.text, label .. ": the bytecode")
 
@@ -266,22 +267,14 @@ function M.twoConflictingEditorOverlaysEachMatchAFreshRun()
     local rightRefs = right.send("textDocument/references", at)
     server.readUntilQueued(4, {left, right})
 
-    local _, leftWanted = shared.oneShot(dir, main, nil, nil, broken)
-    local _, rightWanted = shared.oneShot(dir, main, nil, nil, renamed)
+    local leftExpectedRefs, leftWanted = shared.oneShot(dir, main, "textDocument/references", at, broken)
+    local rightExpectedRefs, rightWanted = shared.oneShot(dir, main, "textDocument/references", at, renamed)
     assert(codes(leftWanted) ~= "", "the left buffer has an error")
     test.eq(codes(rightWanted), "", "the right one does not")
     same(left.diagnostics(uri).diagnostics, leftWanted, "the left editor sees its own errors")
     same(right.diagnostics(uri).diagnostics, rightWanted, "the right editor sees its own")
-    same(
-        left.answer(leftRefs).result,
-        shared.oneShot(dir, main, "textDocument/references", at, broken),
-        "left references are over its own text"
-    )
-    same(
-        right.answer(rightRefs).result,
-        shared.oneShot(dir, main, "textDocument/references", at, renamed),
-        "right references are over its own text"
-    )
+    same(left.answer(leftRefs).result, leftExpectedRefs, "left references are over its own text")
+    same(right.answer(rightRefs).result, rightExpectedRefs, "right references are over its own text")
     test.eq(codes(agrees(dir, agent, "main.nupp", 1, 19, "the disk")), "", "the agent sees the saved file")
 
     -- An edit in one buffer moves only that editor.

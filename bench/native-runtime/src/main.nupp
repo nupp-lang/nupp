@@ -12,35 +12,14 @@ const HTTP_THROUGHPUT_REQUESTS = 8
 const CHUNK_BYTES = 64 * 1024
 const LARGE_HTTP_BYTES = 4 * 1024 * 1024
 
--- The operating-system PID, not the process identity assigned by a shell or
--- C runtime. Under MSYS, `_getpid` returns an MSYS identity while Get-Process
--- requires the Win32 PID returned by GetCurrentProcessId.
-local function nativeProcessId(): integer
-    const ffi = require("ffi")
-    local declared: boolean
-    local read: boolean
-    local pid: any
-    if package.config:sub(1, 1) == "\\" then
-        -- DWORD is `unsigned long` in the Windows API. Keep __stdcall for the
-        -- 32-bit ABI; LuaJIT treats it as a no-op on Win64.
-        declared = pcall(ffi.cdef, "unsigned long __stdcall GetCurrentProcessId(void);")
-        read, pid = pcall(function(): integer
-            const kernel32 = ffi.load("kernel32")
+-- The Windows bridge maps getpid to GetCurrentProcessId, so the resource
+-- probe sees the same process that PowerShell started.
+cdef function getpid(): int32
 
-            return kernel32.GetCurrentProcessId() as integer
-        end)
-    else
-        declared = pcall(ffi.cdef, "int getpid(void);")
-        read, pid = pcall(function(): integer
-            return ffi.C.getpid() as integer
-        end)
-    end
-    if not declared or not read or type(pid) ~= "number" then
-        error("native runtime benchmark could not read its process ID")
-    end
-    local processId = pid as integer
+local function nativeProcessId(): integer
+    local processId = getpid()
     if processId < 1 then
-        error("native runtime benchmark requires a positive process ID")
+        error("native runtime benchmark received an invalid process ID")
     end
 
     return processId

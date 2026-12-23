@@ -382,7 +382,7 @@ export function encode(instruction: any): string
         else -> nil
     end
 
-    return string.char(unpack(bytes))
+    return string.char(table.unpack(bytes))
 end
 
 -- Bind byte recipes to the actual shared-profile handler reads, not just an

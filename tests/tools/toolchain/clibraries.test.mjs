@@ -64,6 +64,38 @@ esac
   return {directory, write, env, args, run, success};
 }
 
+test('the compiler reuses matching pinned libraries and rebuilds after a toolchain change', t => {
+  const f = fixture(t);
+  const installed = f.success(f.run());
+  const source = path.join(f.directory, '.nupp-c-library-cache');
+  const target = path.join(f.directory, '.nupp-cache', 'toolchain');
+  const action = fs.readFileSync(path.join(root, '.github/actions/restore-c-libraries/action.yml'), 'utf8').replaceAll('\r\n', '\n');
+  const script = action.match(/- name: Place the pinned C libraries\n +shell: bash\n +run: \|\n((?: +[^\n]+\n)+)/)[1];
+  function place() {
+    const result = spawnSync('bash', ['-e', '-o', 'pipefail'], {input: script, cwd: f.directory, encoding: 'utf8'});
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  }
+  assert.equal(place(), '');
+  fs.renameSync(f.env.NUPP_TOOLCHAIN_DIR, source);
+  f.write('.nupp-c-library-cache/c-libraries/zlib/busy.lock/owner', 'other job');
+  f.write('.nupp-c-library-cache/c-libraries/zlib/existing/owner', 'old');
+  f.write('.nupp-cache/toolchain/c-libraries/zlib/existing/owner', 'current');
+  assert.match(place(), /placed zlib\//);
+  assert.equal(place(), '');
+  assert.equal(fs.existsSync(path.join(target, 'c-libraries/zlib/busy.lock')), false);
+  assert.equal(fs.readFileSync(path.join(target, 'c-libraries/zlib/existing/owner'), 'utf8'), 'current');
+  const calls = () => fs.readFileSync(f.env.TEST_BUILD_CALLS, 'utf8');
+  const cold = calls();
+  const env = {NUPP_TOOLCHAIN_DIR: shellPath(target)};
+  const warm = f.success(f.run(env));
+  assert.equal(path.basename(warm), path.basename(installed));
+  assert.equal(calls(), cold);
+  f.write('tools/cc', '#!/bin/sh\necho test-compiler-2\n', 0o755);
+  assert.notEqual(f.success(f.run(env)), warm);
+  assert.notEqual(calls(), cold);
+});
+
 test('Linux ARM64 selects Clang for zstd without changing other libraries or explicit compilers', t => {
   const f = fixture(t);
   for (const name of ['lib/header', 'build/cmake/CMakeLists.txt', 'build/VS2010/libzstd-dll/libzstd-dll.rc', 'LICENSE']) {

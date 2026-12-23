@@ -28,3 +28,13 @@ test('Only current main can deploy and a failed lookup cannot authorize deployme
   assert.throws(() => execFileSync('sh', [script], {env: {...env, FAIL_LOOKUP: '1'}}));
   assert.equal(readFileSync(output, 'utf8'), '');
 });
+
+test('The main push can restore the queued Linux x64 compiler and save it for branches', () => {
+  const workflow = readFileSync(path.join(ROOT, '.github/workflows/pages.yml'), 'utf8').replaceAll('\r\n', '\n');
+  const build = workflow.split('\n  build:\n')[1].split('\n  deploy:\n')[0];
+  assert.match(build, /runs-on: ubuntu-24\.04\n/);
+  assert.match(build, /\n      actions: read\n/);
+  const prepare = build.split('uses: ./.github/actions/prepare\n')[1].split('\n      - name:')[0];
+  assert.ok(prepare.includes("NUPP_CI_COMPILER_HANDOFF: ${{ github.event_name == 'push' }}"));
+  assert.match(prepare, /save: "true"/);
+});

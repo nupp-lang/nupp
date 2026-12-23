@@ -296,7 +296,7 @@ return {
 }
 ]],
         ["src/main.nupp"] = [[
-local random = math.Xoshiro128
+local random = math.Random
 local time = require("coroutine")
 return random, time
 ]],

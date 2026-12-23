@@ -55,9 +55,33 @@ The four earlier hosted macOS catalog jobs hit their 330-minute limit.
 The follow-up splits the catalog and compiler workloads, emits progress
 per case, and prepares compiled kernels once for reuse across shards.
 The same 72-case shard passed locally in 40m11s cold and 20m23s when a
-fresh checkout restored the kernel cache. The [rollout spec](../../todo/planning/rewrite-nupp.md#tasks)
-owns the full hosted run. The measurements below track general CI costs
-and feedback times.
+fresh checkout restored the kernel cache.
+
+The [hosted candidate run](https://github.com/nupp-lang/nupp/actions/runs/50715757129) at [`f788fe6eeaafd8aa17398cb9cdcacb56807a700d`](https://github.com/nupp-lang/nupp/commit/f788fe6eeaafd8aa17398cb9cdcacb56807a700d) passed all eight guest shards
+and four compiler workload shards on macOS ARM64. The inventory in that
+revision's [acceptance program](https://github.com/nupp-lang/nupp/blob/f788fe6eeaafd8aa17398cb9cdcacb56807a700d/tests/core/guests/acceptance.nupp)
+covered 322 distinct cases in normal and spill modes. The job records and
+cost reports account for all 644 executions. Durations include setup and
+exclude the wait for a runner. Cache columns report restores from job logs.
+
+| Shard | Passed | Job time | Kernels | Selection |
+| --- | ---: | ---: | --- | --- |
+| [compiler 1/4](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156514496256) | 2 | 37m51s | hit | miss |
+| [compiler 2/4](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156514496344) | 2 | 41m24s | hit | miss |
+| [compiler 3/4](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156514496360) | 2 | 48m42s | hit | miss |
+| [compiler 4/4](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156514496378) | 2 | 38m23s | hit | miss |
+| [guests 1/8](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156514496125) | 70 | 100m45s | hit | miss |
+| [guests 2/8](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156514496153) | 78 | 124m53s | hit | miss |
+| [guests 3/8](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156514496150) | 80 | 181m52s | hit | miss |
+| [guests 4/8](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156514496172) | 82 | 78m01s | hit | miss |
+| [guests 5/8](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156514496163) | 82 | 93m48s | hit | miss |
+| [guests 6/8](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156514496232) | 82 | 84m25s | hit | miss |
+| [guests 7/8](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156514496152) | 80 | 68m03s | hit | miss |
+| [guests 8/8](https://github.com/nupp-lang/nupp/actions/runs/50715757129/job/156514496244) | 82 | 77m02s | hit | miss |
+
+The acceptance program keeps `compilerselfbuild` and `fixpointcompiler` for
+explicit selection. Their four normal and spill entries fall outside these
+12 configured shards. The separate bootstrap job verified fixpoint.
 
 ### Windows on ARM64
 

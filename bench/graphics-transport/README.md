@@ -118,3 +118,49 @@ truncated data, malformed commands, and unsupported versions.
 ```sh
 node --test packet.test.mjs
 ```
+
+## Measure native frame transport
+
+The frame harness runs the direct and packet paths against the same recorded
+setup and frame on the selected headless adapter. It completes the setup's
+warmup render before sampling. Direct execution starts with the captured
+command values. Packet execution encodes those values and referenced uploads
+into a frame-only packet before decoding and replaying it. The byte count
+includes the packet header, records, alignment and referenced uploads.
+
+Each sample records encoding, decoding, replay before submit, and the submit
+call in milliseconds on the monotonic clock. The CPU frame duration ends when
+the submit call returns. A separate interval runs from submit to queue
+completion, including command cleanup. Readback follows completion and checks
+that the two routes rendered the same pixels. The timing runner alternates the
+first candidate in each pair and waits for completion before the next run.
+Each candidate timing labels the interpreted Core guest and the libffi call
+mechanism.
+
+An untimed pass counts wgpu-native calls and queue submits between frame
+construction and command cleanup. Matched setup-only and one-frame guests
+give the managed allocation delta. These are Core heap allocation events and
+requested bytes collected from the same runtime before teardown. The native
+allocator remains a separate measure.
+
+The captured Rust-host control in `tecs-control.json` uses the source,
+embedding SDK and host command above with `--benchmark-samples 12`. The nested
+`tecsBenchmark` object preserves the uninstrumented host's JSON. Its sample columns are
+`update`, `extract`, `render_and_gpu_wait` and `completed_frame`, all in
+milliseconds. The render column includes the queue wait. The control has
+one protected embedding crossing for the render packet and one render
+submission per measured frame. The guest allocator field contains the
+LuaJIT fresh and resize calls from two separately instrumented render-packet
+samples. The Rust malloc
+counts come from the difference between one and two reported frames after
+the same warmup, grouped by the extract, render, and completion call stacks.
+
+From `bench/graphics-transport`, use the Core compiler and the pinned
+`NUPP_WGPU_LIBRARY`. The second command emits the captured control, both
+sets of counters and every individual timing row. Pass `1` as the second
+argument for a parity and instrumentation smoke run.
+
+```sh
+../../bin/nupp build --target framebenchmark
+node measure.mjs ./build/framebenchmark > graphics-frame-samples.json
+```

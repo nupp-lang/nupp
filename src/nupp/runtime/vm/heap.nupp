@@ -303,6 +303,10 @@ export struct ChunkHeader
     --- Slots handed out at least once, set when the chunk stops being its
     --- class's current one; while current, its class's cursor says.
     used: uint32
+
+    --- The mapping of one `uint32` reuse count per slot while snapshot
+    --- identity is on, or 0 (see `Identity`).
+    counts: uint64
 end
 
 --- One size class: its free list, threaded through the freed headers'
@@ -544,6 +548,25 @@ export struct AllocationMetrics
     sites: sites.Sites*?
 end
 
+--- Snapshot identity (snapshot plan section 4). Objects never move, so an
+--- address names one object for its whole life and only reuse can confuse
+--- it. A small object's identity is its slot address and that slot's reuse
+--- count, in a side array of its chunk; a large one's is its address and a
+--- serial it takes when mapped, because a later mapping may land at the same
+--- address. Identities are per heap, named by `heap`, its worker's identity.
+--- A count that would roll over bumps `epoch` instead, which changes every
+--- identity at once, so no identity repeats and a consumer takes a keyframe.
+export struct Identity
+    heap: uint64
+    epoch: uint64
+
+    --- The last serial a large object took, and each large object's serial
+    --- at its index in `Heap.large`.
+    largeSerial: uint64
+
+    largeSerials: Words*
+end
+
 --- The heap: the allocator's state, the collector's, and the roots it walks.
 --- It lives in the caller's arena, as everything it points to does but the
 --- chunks, the large objects and the vectors' own mappings.
@@ -691,11 +714,18 @@ export struct Heap
 
     -- Opt-in native allocation counters followed by one row per object kind.
     allocationMetrics: AllocationMetrics*?
+
+    --- Snapshot identity, while history or a start-up base needs it.
+    identity: Identity*?
 end
 
 -- ---- words over mappings ---------------------------------------------------
 
 const MAXIMUM: uint64 = 0xffffffffffffffffULL
+
+--- The largest reuse count a slot's `uint32` holds.
+const COUNT_LIMIT: uint64 = 0xffffffffULL
+
 const MAX_WORDS: uint64 = 0x1fffffffffffffffULL
 
 local function pageRound(bytes: uint64): uint64
@@ -1224,7 +1254,18 @@ export function destroy(h: Heap*): nil
         h.stringIndex.base = 0ULL
         h.integerIndex.base = 0ULL
         releaseLarge(h)
+        -- Counts a failed `enableIdentity` mapped are released here too.
         local i: uint64 = 0
+        while i < h.chunks.count do
+            local chunk = native.pointer(wordAt(h.chunks, i)) as ChunkHeader*
+            unmapAt(chunk.counts, (chunk.slotCount as uint64) * 4ULL)
+            i = i + 1
+        end
+        i = 0
+        local identity = h.identity
+        if identity ~= nil then
+            wordsRelease(identity.largeSerials)
+        end
         while i < h.regions.count do
             unmapAt(wordAt(h.regions, i), wordAt(h.regions, i + 1))
             i = i + 2
@@ -1293,6 +1334,59 @@ local function carveChunk(h: Heap*): uint64
     end
 end
 
+--- Maps a chunk's reuse counts, all zero: no capture has named its slots.
+--- A chunk that kept counts from a failed `enableIdentity` keeps them.
+local function mapCounts(chunk: ChunkHeader*): nil
+    @unsafe do
+        if chunk.counts == 0ULL then
+            chunk.counts = mapOrFail((chunk.slotCount as uint64) * 4ULL)
+        end
+    end
+end
+
+--- The address of the reuse count of the slot at `address`.
+local function countAt(address: uint64): uint64
+    @unsafe do
+        local base = address & ~CHUNK_MASK
+        local chunk = native.pointer(base) as ChunkHeader*
+        local slot = (address - base - CHUNK_HEADER_BYTES) // (chunk.slotSize as uint64)
+
+        return chunk.counts + slot * 4ULL
+    end
+end
+
+--- One slot's reuse count in its chunk's side array.
+local struct ReuseCount
+    value: uint32
+end
+
+local function loadCount(at: uint64): uint64
+    @unsafe do
+        return (native.pointer(at) as ReuseCount*).value as uint64
+    end
+end
+
+local function storeCount(at: uint64, count: uint64): nil
+    @unsafe do
+        (native.pointer(at) as ReuseCount*).value = count
+    end
+end
+
+--- Counts one more use of a reused slot. A count at its limit restarts at 0
+--- and bumps the epoch, so the slot's next identity is new.
+local function bumpCount(identity: Identity*, address: uint64): nil
+    @unsafe do
+        local at = countAt(address)
+        local count = loadCount(at)
+        if count == COUNT_LIMIT then
+            identity.epoch = identity.epoch + 1ULL
+            storeCount(at, 0ULL)
+            return
+        end
+        storeCount(at, count + 1ULL)
+    end
+end
+
 --- Makes a fresh chunk its class's current one, retiring the previous.
 local function newChunk(h: Heap*, class: uint64): nil
     @unsafe do
@@ -1309,6 +1403,11 @@ local function newChunk(h: Heap*, class: uint64): nil
         chunk.slotCount = (CHUNK_BYTES - CHUNK_HEADER_BYTES) // slot
         chunk.index = h.chunks.count
         chunk.used = 0
+        chunk.counts = 0ULL
+        local identity = h.identity
+        if identity ~= nil then
+            mapCounts(chunk)
+        end
         c.chunk = base
         c.cursor = base + CHUNK_HEADER_BYTES
         c.limit = base + CHUNK_HEADER_BYTES + (chunk.slotCount as uint64) * slot
@@ -1328,6 +1427,70 @@ export function chunkUsed(h: Heap*, base: uint64): uint64
             return (c.cursor - base - CHUNK_HEADER_BYTES) // c.slotBytes
         end
         return chunk.used as uint64
+    end
+end
+
+-- ---- snapshot identity -----------------------------------------------------------
+
+--- Turns snapshot identity on for the heap whose stable identity is `owner`:
+--- every chunk gets its reuse counts and every large object a serial. Off,
+--- the allocator pays nothing for it.
+export function enableIdentity(h: Heap*, borrows a: arena.Arena*, owner: uint64): nil
+    @unsafe do
+        local existing = h.identity
+        if existing ~= nil then
+            return
+        end
+        local raw = arena.alloc(a, native.sizeOf<Identity>(), native.alignmentOf<Identity>())
+        if raw == nil then
+            error("heap: the arena is full")
+        end
+        local serials = zeroWords(a)
+        local i: uint64 = 0
+        while i < h.chunks.count do
+            mapCounts(native.pointer(wordAt(h.chunks, i)) as ChunkHeader*)
+            i = i + 1
+        end
+        i = 0
+        while i < h.large.count do
+            wordsPush(serials, i + 1ULL)
+            i = i + 1
+        end
+        local identity = raw as Identity*
+        identity.heap = owner
+        identity.epoch = 0ULL
+        identity.largeSerial = h.large.count
+        identity.largeSerials = serials
+        h.identity = identity
+    end
+end
+
+--- With its address, the heap's `identity.heap` and `identity.epoch`, the
+--- part of a live object's snapshot identity that tells reuse apart: its
+--- slot's reuse count, or a large object's serial.
+export function identityOf(h: Heap*, o: Header*): uint64
+    @unsafe do
+        local identity = h.identity
+        if identity == nil then
+            error("heap: snapshot identity is off")
+        end
+        local address = native.address(o as voidptr)
+        if (o.sizeClass as uint64) == CLASS_LARGE then
+            return wordAt(identity.largeSerials, native.load64(native.pointer(address - LARGE_PREFIX), 0))
+        end
+
+        return loadCount(countAt(address))
+    end
+end
+
+--- Sets a small object's reuse count, so a fixture can bring one to its limit.
+export function setIdentityCount(h: Heap*, o: Header*, count: uint64): nil
+    @unsafe do
+        local identity = h.identity
+        if identity == nil or (o.sizeClass as uint64) == CLASS_LARGE or count > COUNT_LIMIT then
+            error("heap: no reuse count to set")
+        end
+        storeCount(countAt(native.address(o as voidptr)), count)
     end
 end
 
@@ -1369,6 +1532,11 @@ local function allocLarge(h: Heap*, size: uint64): uint64
         native.store64(native.pointer(base), 0, h.large.count)
         native.store64(native.pointer(base), 8, bytes)
         local header = base + LARGE_PREFIX
+        local identity = h.identity
+        if identity ~= nil then
+            identity.largeSerial = identity.largeSerial + 1ULL
+            wordsPush(identity.largeSerials, identity.largeSerial)
+        end
         wordsPush(h.large, header)
         setAdd(h.largeSet, header)
         h.stats.large = h.stats.large + 1
@@ -1384,6 +1552,10 @@ local function takeSlot(h: Heap*, class: uint64): uint64
         local free = c.free
         if free ~= 0 then
             c.free = (native.pointer(free) as Header*).auxPtr
+            local identity = h.identity
+            if identity ~= nil then
+                bumpCount(identity, free)
+            end
             return free
         end
         if c.cursor >= c.limit then
@@ -1596,11 +1768,19 @@ export function compactLarge(h: Heap*): nil
             if header ~= 0 then
                 setWordAt(h.large, kept, header)
                 native.store64(native.pointer(header - LARGE_PREFIX), 0, kept)
+                local identity = h.identity
+                if identity ~= nil then
+                    setWordAt(identity.largeSerials, kept, wordAt(identity.largeSerials, i))
+                end
                 kept = kept + 1
             end
             i = i + 1
         end
         h.large.count = kept
+        local identity = h.identity
+        if identity ~= nil then
+            identity.largeSerials.count = kept
+        end
     end
 end
 

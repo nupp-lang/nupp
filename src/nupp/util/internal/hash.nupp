@@ -5,7 +5,7 @@ module nupp.util.internal.hash
 local valueType: function(borrows value: any): string = type as any
 
 const {type Span} = require("bytes.span")
-const bit = require("bit")
+const WORD_MASK = 0xffffffff
 
 local function hashString(borrows bytes: string | Span<uint8>): string
     local hi = 0xcbf29ce4
@@ -20,18 +20,15 @@ local function hashString(borrows bytes: string | Span<uint8>): string
     for index = 1, length do
         local byte = valueType(bytes) == "string" and (bytes as string):byte(index)
             or ((bytes as Span<uint8>)[index] as integer)
-        lo = lo ~ byte
-        local low = lo < 0 and lo + 4294967296 or lo
-        local high = hi < 0 and hi + 4294967296 or hi
+        -- The prime is 2^40 + 435. Carry the high half of the low
+        -- product into the upper word before masking both to 32 bits.
+        local low = lo ~ byte
         local product = low * 435
-        local carry = math.floor(product / 4294967296)
-        lo = bit.tobit(product)
-        hi = bit.tobit(high * 435 + low * 256 + carry)
+        lo = product & WORD_MASK
+        hi = (hi * 435 + low * 256 + (product >> 32)) & WORD_MASK
     end
-    local high = hi < 0 and hi + 4294967296 or hi
-    local low = lo < 0 and lo + 4294967296 or lo
 
-    return string.format("%08x%08x", high, low)
+    return string.format("%08x%08x", hi, lo)
 end
 
 --- Hashes bytes with FNV-1a over 64 bits.

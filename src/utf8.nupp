@@ -87,7 +87,7 @@ const {type Span} = require("bytes.span")
 -- for LuaJIT to hoist that out pays it once, and a short value pays it per byte.
 -- Short values are most of what a program validates -- a key, a name, a field --
 -- so this is worth a third of the time on one and nothing at all on a megabyte.
-local stringByte = string.byte
+local stringByte: function(borrows source: string, first: integer, last: integer?): ...integer = string.byte as any
 
 local REPLACEMENT: integer = 65533
 
@@ -171,17 +171,22 @@ end
 -- lead byte alone cannot settle is the second byte: the four named here are the
 -- ones where it is what rules out an overlong form, a surrogate half, or a value
 -- past the maximum.
-local function scan(borrows source: string | Span<uint8>, limit: integer): integer
-    local at: integer = 1
+local function scanBytes<T>(
+    borrows source: T,
+    limit: integer,
+    read: function(borrows source: T, at: integer): integer,
+    start: integer
+): integer
+    local at = start
     while at <= limit do
-        local lead = byteAt(source, at) as integer
+        local lead = read(source, at)
         if lead < 128 then
             at = at + 1
         elseif lead < 224 then
             if lead < 194 or at + 1 > limit then
                 return at - 1
             end
-            local second = byteAt(source, at + 1) as integer
+            local second = read(source, at + 1)
             if second < 128 or second > 191 then
                 return at - 1
             end
@@ -190,8 +195,8 @@ local function scan(borrows source: string | Span<uint8>, limit: integer): integ
             if at + 2 > limit then
                 return at - 1
             end
-            local second = byteAt(source, at + 1) as integer
-            local third = byteAt(source, at + 2) as integer
+            local second = read(source, at + 1)
+            local third = read(source, at + 2)
             if second < 128 or second > 191 or third < 128 or third > 191 then
                 return at - 1
             end
@@ -203,9 +208,9 @@ local function scan(borrows source: string | Span<uint8>, limit: integer): integ
             if at + 3 > limit then
                 return at - 1
             end
-            local second = byteAt(source, at + 1) as integer
-            local third = byteAt(source, at + 2) as integer
-            local fourth = byteAt(source, at + 3) as integer
+            local second = read(source, at + 1)
+            local third = read(source, at + 2)
+            local fourth = read(source, at + 3)
             if second < 128 or second > 191 or third < 128 or third > 191 or fourth < 128 or fourth > 191 then
                 return at - 1
             end
@@ -219,6 +224,33 @@ local function scan(borrows source: string | Span<uint8>, limit: integer): integ
     end
 
     return limit
+end
+
+local function scanStringByte(borrows source: string, at: integer): integer
+    return stringByte(source, at) as integer
+end
+
+local function scanSpanByte(borrows source: Span<uint8>, at: integer): integer
+    return source[at] as integer
+end
+
+local function scan(borrows source: string | Span<uint8>, limit: integer): integer
+    if valueType(source) == "string" then
+        local text = source as string
+        local at: integer = 1
+        -- A byte read returns all four results at once. Validate a mixed
+        -- window with the same scalar scanner used for span inputs.
+        while at + 3 <= limit do
+            local first, second, third, fourth = stringByte(text, at, at + 3)
+            if ((first as integer) | (second as integer) | (third as integer) | (fourth as integer)) >= 128 then
+                break
+            end
+            at = at + 4
+        end
+        return scanBytes(text, limit, scanStringByte, at)
+    end
+
+    return scanBytes(source as Span<uint8>, limit, scanSpanByte, 1)
 end
 
 --- Counts the codepoints in the value.
@@ -367,8 +399,9 @@ export function isvalid(borrows value: string | Span<uint8>): boolean
     if type(source) == "string" and not string.find((source as string) .. "", "[\128-\255]") then
         return true
     end
+    local length = byteLength(source)
 
-    return scan(source, byteLength(source)) == byteLength(source)
+    return scan(source, length) == length
 end
 
 --- Measures the longest well-formed prefix no longer than `maxbytes`.

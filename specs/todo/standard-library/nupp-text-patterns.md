@@ -14,9 +14,9 @@ the one matcher, how its compiled code is made and the resource limits.
 1. **One facility.** Strings and compiled Pattern objects share one language,
    one parser and one matcher written in Nupp, which interprets the Pattern
    AST. No regex engine or separate matcher generator is added.
-2. **Lua compatible, extended by default.** Lua's pattern features keep their
-   behavior; counts, alternatives, groups and named captures are added within
-   Rust regex's feature ceiling. An exact Lua mode is available.
+2. **Nupp grammar.** Keep familiar classes and captures. Add counts,
+   alternatives, groups and named captures within Rust regex's feature
+   ceiling. Strings and Pattern objects use the same grammar.
 3. **Same results everywhere.** A string and an equivalent Pattern give the same
    matches, captures, errors and positions, statically and dynamically, whether
    the matcher runs specialized or unspecialized.
@@ -36,15 +36,14 @@ the one matcher, how its compiled code is made and the resource limits.
 ## Design
 
 This is a proposal for the native core. String functions and compiled
-patterns use one matcher, with Lua-compatible matching and the resource
-limits described below.
+patterns use one matcher with the resource limits described below. Follow
+the [Nupp language contract](../language/nupp-language-contract.md#requirements).
 
-```lua
+```nupp
 local date = string.pattern(
     "%{year=%d%{4}}%-%{month=%d%{2}}%-%{day=%d%{2}}"
 )
-local words = string.pattern("%a+", extended=true, unicode=true)
-local legacy = string.pattern(source, extended=false)
+local words = string.pattern("%a+", unicode=true)
 
 for value in text:gmatch("%{cat|dog}") do
     print(value)
@@ -59,12 +58,12 @@ Nupp syntax, not an options table.
 ### Current state
 
 The [core matcher](https://github.com/nupp-lang/nupp/blob/b0b437c80307f3096088327b9a77b3abe4f27331/src/nupp/runtime/core/corepattern.nupp)
-implements Lua-compatible byte matching in Nupp, with the existing
+implements byte matching in Nupp, with the existing
 capture and backtracking limits. The compiler has literal capture
 checking and the catalog covers ordinary matching and gsub callbacks.
 The shared Pattern parser, public immutable AST and Pattern matcher
 remain proposed. `corepattern.nupp` stays as a behavior control in
-tests for Lua-syntax fixtures. `patterns-adoption` inventories any
+tests for retained Nupp cases. `patterns-adoption` inventories any
 remaining legacy main callers.
 
 The [partial-evaluation compiler](../../done/compiler/partial-evaluation-compiler.md#design)
@@ -77,23 +76,22 @@ compiler of its own.
 
 1. Pattern is the shared text-matching facility. One matcher, written in
    Nupp, interprets the Pattern AST and alone defines matching behavior:
-   Lua classes, captures, frontier, balanced matching, backreferences, the
+   character classes, captures, frontier, balanced matching, backreferences, the
    extension blocks and the resource limits. There is no separate grammar
    API, matcher generator, pattern-bytecode interpreter or native matching
    engine.
-2. Plain strings and Pattern objects default to `extended=true`. The change to
+2. Plain strings and Pattern objects share one syntax. The change to
    escaped opening braces is deliberate and covered by migration tests.
-3. Unicode is explicit and defaults off. Byte mode keeps Lua's classes, byte
+3. Unicode is explicit and defaults off. Byte mode keeps byte classes, byte
    offsets and dot behavior. Unicode mode has its own specified class and case
    rules; it does not import regex defaults wholesale.
 4. New matching capabilities stay within Rust regex's feature ceiling, used as
-   a reference only, with no regex dependency. Existing Lua features remain,
+   a reference only, with no regex dependency. Keep existing operations,
    including backreferences, balanced delimiters and frontier assertions. No
    general lookaround, recursive rules, match-time actions or new
    backreference mechanisms are added.
 5. Regular patterns get bounded matching algorithms in the matcher.
-   Nonregular Lua features form a separately identified execution class, not
-   a promise that every Lua pattern has the regular bound.
+   Balanced matching and backreferences use a separate work budget.
 6. Compiled patterns come from the first Futamura projection. The
    partial-evaluation compiler evaluates the matcher with the Pattern AST
    and settings known and the subject, start offset and captures unknown,
@@ -129,7 +127,7 @@ compiler of its own.
 
 ### Pattern language
 
-Keep Lua's classes, sets, captures, frontier and balanced matching, byte
+Keep character classes, sets, captures, frontier and balanced matching, byte
 positions, greediness and shortest repetition. Add these extension blocks:
 
 ```text
@@ -160,7 +158,7 @@ Parse a block by its complete structure, never by substring guesses:
   separate alternatives, which may hold ordinary patterns and nested blocks.
 - Recognize nesting, captures, escapes, sets and multi-byte tokens before
   splitting pipes or finding the closing brace. Sets and the delimiters of
-  Lua's balanced item are not extension syntax.
+  a balanced item are not extension syntax.
 - A bare closing brace closes the current block. Inside a block, escaped
   closing brace and pipe are literal, and an escaped equals sign is not a
   named-capture separator. Outside a block, braces, pipe and equals keep their
@@ -168,7 +166,7 @@ Parse a block by its complete structure, never by substring guesses:
 - Greedy and shortest quantifiers keep their meanings and can quantify a block.
   Escape a literal hyphen after a block as `%-`.
   Counts use greedy priority and can also quantify a completed text capture.
-  Ordinary Lua postfix operators after an ordinary capture are literal.
+  After an ordinary capture, `*`, `+`, `-` and `?` are literals.
   Position captures, anchors, frontier assertions, balanced items and
   backreferences cannot take counts. A count without a repeatable preceding
   atom is a syntax error. Empty repetitions may satisfy the minimum count.
@@ -178,9 +176,8 @@ Parse a block by its complete structure, never by substring guesses:
   earlier choice. Captures are numbered in
   source order, whichever alternative participates.
 
-In exact Lua mode, `%{` still matches a literal `{`. Use `[{]` when the same
-pattern must match a literal opening brace in either mode. The repository's
-existing escaped openings in JSON, CSS and checker fixtures use this form.
+Use `[{]` for a literal opening brace. Migrate literal uses of `%{` in
+JSON, CSS and checker fixtures before enabling extension blocks.
 Entire decimal blocks are counts even when their bounds are invalid. A block
 such as `%{2,x}` is an expression. Any further block prefix or escape needs a
 language decision and fixtures.
@@ -190,15 +187,16 @@ language decision and fixtures.
 - `string.find`, `match`, `gmatch` and `gsub`, and their method forms, accept a
   string or a Pattern with identical behavior. The argument's representation
   never selects a different language or result convention.
-- `string.pattern(source, extended=true, unicode=false)` parses or reuses a
+- `string.pattern(source, unicode=false)` parses or reuses a
   Pattern, which carries its settings. A dynamic string gets the same defaults
   as a literal.
-- `extended=false` builds an exact Lua-syntax Pattern. `find`'s plain-text mode
-  stays; a Pattern combined with plain-text mode is an error.
+- `find` can search for literal text. Passing a Pattern in that mode is
+  an error.
 - Positional captures keep their order and values. Named captures also have
   stable numbers, and a rich match accessor exposes names without shifting
-  positional captures. Replacement strings and callbacks keep Lua's behavior
-  before any named replacement notation is added.
+  positional captures. In a replacement string `%0` inserts the match,
+  `%1` through `%9` select captures and `%%` inserts a percent sign.
+  Callbacks receive captures in order, or the whole match without captures.
 - A repeated capture reports its last participating occurrence. Captures on
   abandoned paths are restored; not participating is distinct from an empty
   span.
@@ -210,8 +208,8 @@ language decision and fixtures.
   as its key, including `false` for an absent first capture. The rich accessor
   returns `nil` for an undeclared capture and `false` for a declared capture
   that did not participate.
-- Anchors, start offsets, negative offsets, byte positions and empty-match
-  progress keep each function's Lua contract.
+- Use one-based byte positions and count negative offsets from the end.
+  Test anchors and progress after empty matches at both ends of the input.
 - Compile-time errors carry source locations; dynamic errors use the matching
   runtime error. Static and dynamic acceptance agree.
 
@@ -231,8 +229,8 @@ Balanced(open, close)          Backreference(captureId)
 
 Every node has a half-open byte range `[startByte, endByte)` with 1-based
 offsets. Capture metadata records numbering, names, position or text captures,
-and optional or repeated participation. The version-1 root records the syntax
-and Unicode settings, capability class (`regular` or `legacy`) and whether
+and optional or repeated participation. The version-1 root records the
+Unicode setting, capability class (`regular` or `legacy`) and whether
 matching may consume zero bytes. Nodes, lists and capture metadata are deeply
 read-only. Public AST construction, mutation, regex translation and
 serialization are later APIs.
@@ -302,7 +300,7 @@ Pattern limits compose with task, request and application admission; they do
 not replace them.
 
 - **Capability and policy.** Classify each expression from its AST. Backreference
-  and balanced matching select the legacy Lua class. Both classes have finite
+  and balanced matching select the legacy class. Both classes have finite
   work and memory budgets. A trusted caller can require the regular class
   (proposed `regularOnly=true`). The application or task owns the policy;
   pattern text cannot raise it, and plain-string calls get the same limits as
@@ -357,16 +355,15 @@ The order is the task list's. The optional-capture policy closes in
 `patterns-syntax`. Each item is one task or group in [Tasks](#tasks), with
 acceptance under each task.
 
-- **`patterns-syntax` Freeze syntax and compatibility.** Grammar and
-  precedence; Lua matching, capture and replacement fixtures; the list of
-  extension-opening conflicts with the legacy form as the migration path;
-  result and absence rules; the AST contract; the resource policy format;
+- **`patterns-syntax` Freeze Nupp syntax.** Cover grammar and precedence,
+  matching, capture and replacement fixtures, literal brace migrations,
+  result and absence rules, the AST contract, the resource policy format
   and an audit of Nupp's own pattern strings, fixing accidental extension
   openings by parsing, never by deleting escapes.
 - **`patterns-parser-ast` Shared parser and AST.** One Nupp parser for
-  extended and exact Lua modes, with canonical immutable nodes, source maps,
+  both byte and UTF-8 matching, with immutable nodes, source maps,
   capture metadata, capability class and conservative analysis facts. It
-  replaces the capture scanner in `lua.d.nupp`.
+  replaces the capture scanner in the string declarations.
 - **`patterns-matcher` The matcher.** One Nupp matcher over the AST. The
   regular subset runs a priority-preserving tagged automaton over the AST's
   states, or another algorithm with a stated bound, preserving
@@ -401,7 +398,7 @@ acceptance under each task.
 ```mermaid
 graph TD
   subgraph phase_patterns_core["patterns-core Freeze the syntax and build the parser, matcher and string APIs"]
-    patterns_syntax["patterns-syntax Freeze pattern syntax, results and compatibility"]
+    patterns_syntax["patterns-syntax Freeze pattern syntax, results and migrations"]
     patterns_parser_ast["patterns-parser-ast Build the shared pattern parser and immutable AST"]
     patterns_regular_automaton["patterns-regular-automaton Match the regular class in the matcher with a stated work bound"]
     patterns_legacy_class["patterns-legacy-class Match balanced and backreference items in the matcher"]
@@ -453,9 +450,9 @@ graph TD
 ## Tasks
 
 - [ ] `patterns-core` Freeze the syntax and build the parser, matcher and string APIs (**PHASE**)
-  - [ ] `patterns-syntax` Freeze pattern syntax, results and compatibility
+  - [ ] `patterns-syntax` Freeze pattern syntax, results and migrations
     - Door: one-way: plain-string `%{` changes meaning for every existing caller of `string.find`, `match`, `gmatch` and `gsub`, and the frozen pattern language is what user code is written in.
-    - Every language and result decision has a fixture.
+    - Every language and result decision has a fixture. Test literal brace migration and reject an `extended` option.
     - Unknown syntax is read the same way by the checker, the static compiler and the runtime parser.
     - The optional-capture policy is decided and tested for strings and Patterns.
   - [ ] `patterns-parser-ast` Build the shared pattern parser and immutable AST
@@ -464,16 +461,16 @@ graph TD
     - Pattern.ast is deeply immutable and unchanged by matching and specialization.
   - [ ] `patterns-matcher` Write the Pattern matcher in Nupp
     - [ ] `patterns-regular-automaton` Match the regular class in the matcher with a stated work bound
-      - The matcher interprets the Pattern AST, and its results agree with `corepattern.nupp` on Lua-syntax fixtures in the regular class.
+      - The matcher interprets the Pattern AST, and its results agree with `corepattern.nupp` on retained regular fixtures.
       - Deterministic work counters show the stated bound on hostile ambiguous inputs.
     - [ ] `patterns-legacy-class` Match balanced and backreference items in the matcher
-      - Results agree with `corepattern.nupp` on Lua-syntax fixtures that use balanced matching or backreferences, and each run stays within the legacy class's budgets.
+      - Results agree with `corepattern.nupp` on retained fixtures for balanced matching or backreferences, and each run stays within the legacy class's budgets.
     - [ ] `patterns-work-account` Charge the shared work account and use fallible scratch
       - Every matcher path charges the shared work account and uses fallible scratch.
   - [ ] `patterns-string-and-unicode` Wire string APIs, then implement UTF-8 mode
     - [ ] `patterns-string-api` Route the string functions through Pattern and the matcher
       - Door: one-way: adds `string.pattern`, the `Pattern` type, the Pattern overloads of the string functions, the `regularOnly` option and the `PatternLimits` contract, which user code calls and passes.
-      - find, match, gmatch and gsub agree across static and dynamic strings and Patterns on the unspecialized matcher, including exact Lua mode and nested callbacks.
+      - find, match, gmatch and gsub agree across static and dynamic strings and Patterns on the unspecialized matcher, including literal braces and nested callbacks.
       - A dynamic pattern is parsed once per cache key, and the cache's retained entries stay under its bound on a stream of distinct patterns.
       - `regularOnly=true` refuses a legacy-class pattern with a recoverable error, and a `PatternLimits` value with an omitted or non-finite limit is refused.
     - [ ] `patterns-unicode` Add explicit UTF-8 pattern mode

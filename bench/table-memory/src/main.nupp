@@ -1,5 +1,5 @@
 -- Run with the checkout's native compiler. Each case reports three steady
--- samples in seconds and a checksum, with construction outside the timer.
+-- samples in milliseconds, with setup outside the timer.
 local type Entries = {any}
 
 const args = io.cli.args
@@ -8,6 +8,13 @@ local rounds: integer = assert(math.tointeger(tonumber(args[2])), "pass a repeti
 local caseName = assert(args[3], "pass a case")
 local references = args[4] == "references"
 local value = references and {score = 1} or 1
+local variant = args[5]
+
+local function fillLoop(entries: Entries, item: any, first: integer, last: integer): nil
+    for index = first, last do
+        entries[index] = item
+    end
+end
 
 local function dense(): Entries
     local entries: Entries = {}
@@ -91,13 +98,164 @@ local function workload(): function(): any
     end
 end
 
-local run = workload()
+-- Count only existing array payload copied by a replacement backing. Each
+-- insertion extends the dense prefix by one, so an observed capacity change
+-- copies the old prefix in eight-byte tagged slots. Keep the capacity reads
+-- in this separate, untimed run.
+local function constructionCopies(reserve: boolean): nil
+    local entries: Entries = {}
+    if reserve then
+        table.reserve(entries, size)
+    end
+    local previous = table.capacity(entries)
+    local growths, copied = 0, 0
+    for index = 1, size do
+        entries[index] = value
+        local sequence, hash = table.capacity(entries)
+        assert(hash == 0 and #entries == index)
+        if sequence ~= previous then
+            assert(sequence > previous)
+            growths = growths + 1
+            copied = copied + (index - 1) * 8
+            previous = sequence
+        end
+    end
+    print("construction-copies", variant, size, growths, copied)
+end
+
+local function memoryWorkload(builtin: boolean): (function(): any, (function(): nil)?, function(): nil)
+    local fill = builtin and table.fill or fillLoop
+    if caseName == "fill" or caseName == "clear-refill" then
+        local entries = dense()
+        local capacity = table.capacity(entries)
+
+        local function clearLoop(target: Entries): nil
+            fillLoop(target, nil, 1, size)
+        end
+
+        local clear = builtin and table.clear or clearLoop
+
+        local function run(): any
+            for _ = 1, rounds do
+                if caseName == "clear-refill" then
+                    clear(entries)
+                    fillLoop(entries, value, 1, size)
+                else
+                    fill(entries, value, 1, size)
+                end
+            end
+
+            return entries[size]
+        end
+
+        local function verify(): nil
+            local sequence, hash = table.capacity(entries)
+            assert(sequence == capacity and hash == 0 and #entries == size)
+            for index = 1, size do
+                assert(entries[index] == value)
+            end
+        end
+
+        return run, nil, verify
+    elseif caseName == "range-clear" then
+        assert(size >= 4)
+        local entries: {Entries} = {}
+        for index = 1, rounds do
+            entries[index] = dense()
+        end
+        local capacity = table.capacity(entries[1])
+
+        local function prepare(): nil
+            for _, target in ipairs(entries) do
+                fillLoop(target, value, 2, size - 1)
+            end
+        end
+
+        local function run(): any
+            for _, target in ipairs(entries) do
+                fill(target, nil, 2, size - 1)
+            end
+            return entries[rounds][size]
+        end
+
+        local function verify(): nil
+            for _, target in ipairs(entries) do
+                local sequence, hash = table.capacity(target)
+                assert(sequence == capacity and hash == 0)
+                assert(target[1] == value and target[size] == value)
+                for index = 2, size - 1 do
+                    assert(target[index] == nil)
+                end
+            end
+        end
+
+        return run, prepare, verify
+    end
+
+    assert(caseName == "construct", "unknown table workload " .. caseName)
+    local final: Entries = {}
+
+    local function run(): any
+        for _ = 1, rounds do
+            local entries: Entries = {}
+            if builtin then
+                table.reserve(entries, size)
+            end
+            fillLoop(entries, value, 1, size)
+            final = entries
+        end
+
+        return final[size]
+    end
+
+    local function verify(): nil
+        local _, hash = table.capacity(final)
+        assert(hash == 0 and #final == size)
+        for index = 1, size do
+            assert(final[index] == value)
+        end
+    end
+
+    return run, nil, verify
+end
+
+assert(size > 0 and rounds > 0)
+if variant ~= nil then
+    assert(variant == "loop" or variant == "builtin", "pass loop or builtin")
+end
+if args[6] == "copies" then
+    assert(caseName == "construct" and variant ~= nil)
+    constructionCopies(variant == "builtin")
+    return
+end
+
+local run: function(): any
+local prepare: (function(): nil)? = nil
+local verify: (function(): nil)? = nil
+if variant ~= nil then
+    run, prepare, verify = memoryWorkload(variant == "builtin")
+else
+    run = workload()
+end
 assert(run() == value)
+if verify then
+    verify()
+end
 for sample = 1, 3 do
+    if prepare then
+        prepare()
+    end
     collectgarbage("collect")
     local start = os.monotonic()
     local checked = run()
     local elapsed = os.monotonic() - start
     assert(checked == value)
-    print(caseName, size, rounds, references, sample, elapsed)
+    if verify then
+        verify()
+    end
+    if variant then
+        print(caseName, size, rounds, references, sample, elapsed, variant)
+    else
+        print(caseName, size, rounds, references, sample, elapsed)
+    end
 end

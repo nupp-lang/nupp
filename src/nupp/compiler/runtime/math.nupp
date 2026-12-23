@@ -866,36 +866,13 @@ function vec2.rotate(x: number, y: number, radians: number): number, number
     return x * c - y * s, x * s + y * c
 end
 
---- The angle of a vector, in [-pi, pi].
----
---- Written out rather than deferred to Lua's two-argument arc tangent, which is not
---- on the `lua51` surface: this module answers `math` on every target the
---- compiler emits for, and the quadrant correction is the whole of what the
---- two-argument form adds over the one.
-local function atan2(y: number, x: number): number
-    if x > 0 then
-        return math.atan(y / x)
-    elseif x < 0 then
-        -- Negative zero is on the negative side of the branch cut, which is the one
-        -- thing the sign comparison alone would get wrong.
-        local below = y < 0 or (y == 0 and 1 / y < 0)
-
-        return math.atan(y / x) + (below and -pi or pi)
-    elseif y > 0 then
-        return pi / 2
-    elseif y < 0 then
-        return -pi / 2
-    end
-
-    return 0
-end
-
+--- Returns the vector's angle in [-pi, pi], or zero for the zero vector.
 function vec2.angle(x: number, y: number): number
     if x == 0 and y == 0 then
         return 0
     end
 
-    return atan2(y, x)
+    return math.atan(y, x)
 end
 
 --- The unsigned turn between two vectors, zero when either has no direction.
@@ -904,7 +881,7 @@ function vec2.anglebetween(ax: number, ay: number, bx: number, by: number): numb
         return 0
     end
 
-    return atan2(math.abs(vec2.cross(ax, ay, bx, by)), vec2.dot(ax, ay, bx, by))
+    return math.atan(math.abs(vec2.cross(ax, ay, bx, by)), vec2.dot(ax, ay, bx, by))
 end
 
 --- The signed turn between two vectors, in [-pi, pi).
@@ -912,7 +889,7 @@ function vec2.signedanglebetween(ax: number, ay: number, bx: number, by: number)
     if (ax == 0 and ay == 0) or (bx == 0 and by == 0) then
         return 0
     end
-    local turn = atan2(vec2.cross(ax, ay, bx, by), vec2.dot(ax, ay, bx, by))
+    local turn = math.atan(vec2.cross(ax, ay, bx, by), vec2.dot(ax, ay, bx, by))
 
     return turn == pi and -pi or turn
 end

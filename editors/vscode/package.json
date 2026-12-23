@@ -75,6 +75,14 @@
       ]
     },
     "configurationDefaults": {
+      "cSpell.languageSettings": [
+        {
+          "languageId": "nupp",
+          "ignoreRegExpList": [
+            "/\\b[a-z][a-z0-9]*\\b/g"
+          ]
+        }
+      ],
       "[nupp]": {
         "editor.semanticHighlighting.enabled": false,
         "editor.rulers": [

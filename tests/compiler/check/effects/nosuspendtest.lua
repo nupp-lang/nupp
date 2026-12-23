@@ -411,7 +411,7 @@ function M.acceptsAnAnnotatedPreludeCall()
                 "    local n = math.floor(1.5)",
                 "    local s = string.rep('-', n)",
                 "    local t = table.concat({'a'}, ',')",
-                "    local b = bit.band(1, 2)",
+                "    local b = math.i32.andbits(1, 2)",
                 "    local now = os.time()",
                 "    print(n, s, t, b, now)",
                 "end",

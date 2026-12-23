@@ -122,11 +122,13 @@ local rules = {
     {"^src/nupp/runtime/provider/gpucosts%.nupp$", {"gpu"}},
     {"^src/nupp/runtime/provider/nativegpu%.nupp$", {"gpu"}},
     {"^tests/stdlib/io/gpu/", {"gpu"}},
-    {"^tests/tools/toolchain/wgpunativepintest%.py$", {"gpu"}},
+    {"^tests/tools/toolchain/wgpunativepintest%.mjs$", {"gpu"}},
     {"^tests/fixtures/wgpu/", {"gpu"}},
     {"^tests/fixtures/naga%-panic%.spv$", {"gpu"}},
     {"^%.github/scripts/wgpu%-conformance%.lua$", {"gpu"}},
-    {"^%.github/scripts/test%-wgpu%-conformance%.py$", {"gpu"}},
+    {"^%.github/scripts/test%-gpu%-conformance%.sh$", {"gpu"}},
+    {"^%.github/scripts/test%-gpu%-conformance%-windows%.sh$", {"gpu"}},
+    {"^%.github/scripts/test%-wgpu%-conformance%.mjs$", {"gpu"}},
     {"^src/nupp/gpu/", {"library", "gpu"}},
     {"^src/nupp/compiler/gpu/", {"gpu"}},
     {"^bench/wgpu%-spike/typed/counted%.nupp$", {"gpu"}},
@@ -218,7 +220,14 @@ local rules = {
     {"^tests/tools/packaging/bundle/", {"windows-pr"}},
 
     {"^templates/", {"packaging"}},
-    {"^editors/", {"editors"}},
+    -- Only the manifest and its standalone check have no compiler inputs.
+    {"^editors/vscode/package%.json$", {"vscode-manifest"}},
+    {"^editors/vscode/scripts/check%-extension%.js$", {"vscode-manifest"}},
+    {
+        "^editors/",
+        {"editors"},
+        {["editors/vscode/package.json"] = true, ["editors/vscode/scripts/check-extension.js"] = true,}
+    },
 
     -- The budget suite compiles these and holds what they compile to: an edit to
     -- one moves a budget, so it has to reach the suite holding it.
@@ -261,7 +270,7 @@ local rules = {
         {
             ["tests/tools/packaging/pages-current.test.mjs"] = true,
             ["tests/stdlib/io/gpu/gpudevicetest.lua"] = true,
-            ["tests/tools/toolchain/wgpunativepintest.py"] = true,
+            ["tests/tools/toolchain/wgpunativepintest.mjs"] = true,
             ["tests/fixtures/wgpu/abi.c"] = true,
             ["tests/fixtures/naga-panic.spv"] = true
         }
@@ -315,7 +324,9 @@ local rules = {
             [".github/scripts/test-lens-gate.lua"] = true,
             [".github/scripts/test-validate-local.mjs"] = true,
             [".github/scripts/wgpu-conformance.lua"] = true,
-            [".github/scripts/test-wgpu-conformance.py"] = true
+            [".github/scripts/test-gpu-conformance.sh"] = true,
+            [".github/scripts/test-gpu-conformance-windows.sh"] = true,
+            [".github/scripts/test-wgpu-conformance.mjs"] = true,
         }
     },
     {"^%.githooks/", {"everything"}},
@@ -323,7 +334,12 @@ local rules = {
     {
         "^scripts/",
         {"everything"},
-        {["scripts/validate-local"] = true, ["scripts/wgpu-native"] = true, ["scripts/wgpu-native.pins.json"] = true}
+        {
+            ["scripts/validate-local"] = true,
+            ["scripts/wgpu-native"] = true,
+            ["scripts/wgpu-native.mjs"] = true,
+            ["scripts/wgpu-native.pins.json"] = true
+        }
     },
     {"^nupp%.lua$", {"everything"}},
 }
@@ -336,6 +352,7 @@ classifier.jobs = {
     "docs-site",
     "fast-checks",
     "linux-integration",
+    "linux-x64",
     "macos-integration",
     "macos-smoke",
     "windows-integration",
@@ -367,13 +384,10 @@ function classifier.surfacesOf(path)
     return found
 end
 
---- Whether every path is documentation or a design spec, and there is one.
---- A merge queue entry whose own change is that runs only what those paths
---- select: its tree's code is the entry ahead's, which runs its own checks.
-function classifier.docsOnly(paths)
+local function onlySurfaces(paths, allowed)
     for _, path in ipairs(paths) do
         for surface in pairs(classifier.surfacesOf(path)) do
-            if surface ~= "docs" and surface ~= "specs" then
+            if not allowed[surface] then
                 return false
             end
         end
@@ -382,10 +396,64 @@ function classifier.docsOnly(paths)
     return #paths > 0
 end
 
+--- Whether every path is documentation or a design spec, and there is one.
+function classifier.docsOnly(paths)
+    return onlySurfaces(paths, {docs = true, specs = true})
+end
+
+--- The local validator has its own contract checks in the classifier job.
+--- A mixed change still uses the whole queue diff.
+function classifier.queueEntryOnly(paths)
+    return classifier.docsOnly(paths) or onlySurfaces(paths, {["local-validation"] = true})
+end
+
+--- Both the merge group and the push must agree on the tip's coverage.
+function classifier.queueEntryFile(name)
+    local paths = {}
+    for line in io.lines(name) do
+        if line ~= "" then
+            paths[#paths + 1] = line
+        end
+    end
+
+    return classifier.queueEntryOnly(paths)
+end
+
 local function select(jobs, name, why, reasons)
     if not jobs[name] then
         jobs[name], reasons[name] = true, why
     end
+end
+
+-- The Linux x64 backend runs these suites independently of the ARM matrix.
+-- Only a complete suite-only selection can prove that none of them changed.
+local backendSuites = {
+    pegraphemittest = true,
+    pegraphstagetest = true,
+    pesafepointtest = true,
+    pepublishtest = true,
+    petieruptest = true,
+}
+
+local function needsBackend(paths, suites)
+    if not suites or suites == "" then
+        return true
+    end
+    local reached = {}
+    for name in suites:gmatch("%S+") do
+        if backendSuites[name] then
+            return true
+        end
+        reached[name] = true
+    end
+    for _, path in ipairs(paths) do
+        local name = path:match("/([%w_]+test)%.lua$") or path:match("/([%w_]+test)%.nupp$")
+        if not path:match("^tests/") or not reached[name] then
+            return true
+        end
+    end
+
+    return false
 end
 
 --- The selection for a whole change.
@@ -394,7 +462,7 @@ end
 --- reached, and `reasons` says which surface selected each job, so a run can
 --- print why it is doing what it is doing. `proofs` lists the selected CBMC
 --- task arguments in a stable order.
-function classifier.classify(paths)
+function classifier.classify(paths, suites)
     local surfaces, jobs, reasons = {}, {}, {}
     local changedC = {}
     for _, path in ipairs(paths) do
@@ -468,6 +536,9 @@ function classifier.classify(paths)
     if broadSource then
         select(jobs, "fast-checks", "source changed", reasons)
         select(jobs, "linux-integration", "source changed", reasons)
+        if needsBackend(paths, suites) then
+            select(jobs, "linux-x64", "the Linux x64 backend can observe this change", reasons)
+        end
     end
 
     -- Shared compiler and runtime code, platform code, packaging and test
@@ -551,7 +622,7 @@ end
 -- that catch most mistakes within the first hour. The merge queue runs the
 -- whole selection on the commit it would land, so nothing dropped here goes
 -- unrun before the trunk has it.
-classifier.pullRequestJobs = {"docs-site", "fast-checks", "linux-integration", "gpu-linux", "proofs"}
+classifier.pullRequestJobs = {"docs-site", "fast-checks", "linux-integration", "linux-x64", "gpu-linux", "proofs"}
 
 --- Narrow a selection to the pull request profile, in place.
 ---
@@ -667,7 +738,7 @@ if invokedDirectly then
         end
     end
 
-    local selection = classifier.classify(paths)
+    local selection = classifier.classify(paths, os.getenv("NUPP_CI_SUITES"))
     local macos = os.getenv("NUPP_CI_MACOS_MODE")
     if macos == "smoke" then
         classifier.withMacosSmoke(selection, #paths == 0)

@@ -1,18 +1,22 @@
 # Portable Lua libraries
 
-Nupp libraries are ordinary Nupp modules. What varies by host is bound to the
-selected target by the build, so a library is written once for every host.
+Use integer operators for masks, including inside
+[compile-time blocks](../../language/comptime.md). For a fixed word width,
+use `math.i32` for signed results or `math.u32` for unsigned results.
+For example, extract the high byte and format it as two hexadecimal digits.
+
+```nupp
+local word = math.u32.wrap(0xAB223344)
+local high = math.u32.shiftrightlogical(word, 24)
+print(string.format("%02x", high)) -- ab
+```
 
 ## LuaJIT library modules
 
-The VM provides `bit`, `table.new`, and
-`table.clear` on the `table` library. The checker also declares `ffi` and the
-`jit.*` modules, which are LuaJIT facilities the VM does not have: requiring one
-fails at run time.
-
-```nupp
-print(bit.tohex(bit.bswap(0x11223344))) -- 44332211
-```
+The VM provides `table.new` and `table.clear` on the `table` library.
+Nupp has no built-in `bit` module or global. An import of `bit` now
+requires a module supplied by your project.
+The checker declares `ffi`, but the VM cannot load it.
 
 ## Target implementations
 

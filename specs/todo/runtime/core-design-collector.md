@@ -33,8 +33,12 @@ collected objects. Frame stores require no heap barrier: rescan their roots
 before completing marking. Heap mutations use the existing Nupp shading/
 barrier discipline so a new black-to-white edge cannot escape the cycle.
 
-Marking, weak-key/weak-value handling, ephemeron reachability, finalization and
-sweeping retain their required ordering. Object layout visitors are shared
+Keep marking, weak keys and values, ephemeron reachability and sweeping
+correct through the [cleanup migration](../language/nupp-language-contract.md#introspection-and-lifetime).
+While application finalizers exist, preserve their ordering and roots.
+After their callers migrate, reclaim native resources without reentering
+application code. The collector owns pacing and mode selection. Public
+statistics and explicit collection remain available. Object layout visitors are shared
 with transfer and snapshot traversal while each operation applies its own
 resource policy. Payload storage has a clear owner; a view retains that owner.
 Unmapping/resetting scoped memory is forbidden while a root, borrow, cleanup,

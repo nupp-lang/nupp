@@ -91,8 +91,7 @@ intrinsic namespaces and the declared modules:
 - `io.window` opens one window and pumps its frames on the process main thread.
 - `io.gamepad` reports attached gamepads by slot, with typed events and level queries.
 - [](os.randombytes) provides cryptographically secure random bytes.
-  [](math.Xoshiro128) owns deterministic pseudo-random sequences with explicit,
-  serializable state.
+  `math.Random` generates [repeatable sequences](../math.md#random-sequences).
 - [](coroutine.suspend) waits for a callback result. [](coroutine) owns
   application task scopes, and [](coroutine.Scope.work) provides isolated worker
   lanes. [](coroutine.source) registers readiness sources.
@@ -109,7 +108,9 @@ scheduler and sendable values.
 `table.fill(t, value, first, last)` assigns the same value to an inclusive range
 of integer keys in a mutable general table. The bounds default to 1 and the raw
 length at entry. Supply both bounds when filling a sparse range. Each bound
-you supply must be a positive integer. Reversed bounds select an empty range.
+you supply must be a positive integer. A nonempty range covers
+`last - first + 1` keys. Reversed bounds select an empty range. The runtime
+checks the bounds and the range size before writing any keys.
 
 Passing nil clears the selected keys. Reference values remain shared. The
 operation uses raw entries and skips indexing and length metamethods. Sets,
@@ -130,9 +131,14 @@ existing storage intact.
 
 `table.capacity(t)` returns the allocated sequence slots and the number of hash
 entries the table can accommodate under its load policy. It reads both counts
-without scanning entries or allocating. These operations support general tables
-with open integer keys on the native core. Packed arrays, sets, and closed
-records are outside this interface. Frozen general tables allow inspection.
+without scanning entries or allocating. The counts include unused slots and
+use the same units as `table.reserve`. Frozen general tables allow inspection.
+
+These operations support general tables with open integer keys on the native
+core. Packed arrays, sets, and closed records use their own operations.
+`table.fill`, `table.reserve`, and `table.capacity` are available on macOS
+ARM64, Linux ARM64 and x86-64, and Windows ARM64 and x86-64. Portable Lua and
+the browser target lack these operations.
 
 ## Availability and initialization
 

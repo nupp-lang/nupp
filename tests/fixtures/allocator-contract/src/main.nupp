@@ -37,6 +37,17 @@ local function run(allocator: contract.Allocator, counters: contract.Counters): 
 end
 
 local luaCounters = {allocated = 0, closed = 0}
-run(luaallocator.new(luaCounters), luaCounters)
+local lua = luaallocator.new(luaCounters)
+run(lua, luaCounters)
+
+-- The Lua provider can promise only byte alignment. Reject a block that
+-- falls short of the request and drop it before the error reaches the caller.
+local ok, why = pcall(function(): nil
+    local block = lua:allocate(64, 2)
+    block:close()
+end)
+assert(not ok and tostring(why):find("incompatible block", 1, true))
+assert(luaCounters.allocated == 7 and luaCounters.closed == 7)
+
 local nuppCounters = {allocated = 0, closed = 0}
 run(nuppallocator.new(nuppCounters), nuppCounters)

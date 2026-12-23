@@ -7,8 +7,13 @@ projected: true
 
 ## Requirements
 
+Follow the [Nupp language contract](../language/nupp-language-contract.md#requirements)
+for all stages. Nupp defines its syntax, runtime and library behavior.
+Lua parity adds no release criteria. Preserve the pinned seed and migrate
+actual consumers before retiring their APIs.
+
 Nupp uses a runtime written in Nupp and a C bridge. The Rust VM and
-Cranelift are removed on `core-dev`, and generated C is the default for all
+Cranelift are gone from `main`. Generated C is the default for all
 five native bootstrap targets until the owned backend builds the runtime.
 The owner accepted the flip at
 [`e0b815c24`](https://github.com/nupp-lang/nupp/commit/e0b815c24bc79777a6c373be17a758d300dd89b2).
@@ -28,13 +33,14 @@ and the specs split from it retire each (`owned-runtime` and
 
 The [native runtime plan](../runtime/nupp-native-runtime/nupp-native-runtime.md#design)
 records the accepted scope and the current architecture.
-[Required CI](https://github.com/nupp-lang/nupp/actions/runs/47197511688)
-passed on core-dev at b0b437c80. At the reviewed revision, Nupp main still
-contains the Rust workspace. Main's changes since its merge base with
-core-dev reach core-dev first, one reviewable area per phase, so the
-candidate merge resolves each conflict to the core-dev side. Run the repaired hosted macOS catalog while
-preparing the promotion candidate. Both results inform the owner's
-promotion decision. Explicit SIMD operations stay in the source; the
+The native core became the default on `main` at
+[`f788fe6ee`](https://github.com/nupp-lang/nupp/commit/f788fe6eeaafd8aa17398cb9cdcacb56807a700d).
+The [promotion checks](https://github.com/nupp-lang/nupp/actions/runs/50715757129)
+covered that revision, including the hosted macOS catalog. The previous
+Rust workspace remains on `luajit`. The port phases below refer to
+`core-dev`, the integration branch before promotion.
+
+Explicit SIMD operations stay in the source. The
 vector work's `graph-vectorize` adds automatic
 vectorization beside them.
 
@@ -59,12 +65,14 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [edge-keyed-compile-cache](../../done/compiler/edge-keyed-compile-cache.md#design) | done | Check records and core module chunks kept by what each check read. |
 | [ci-reliability-and-speed](../../done/testing/ci-reliability-and-speed.md#design) | 1 | CI cost, feedback time, job deadlines and flake repairs. |
 | [cheap-to-change](../../done/testing/cheap-to-change.md#design) | done | Test cost budgets and shared test infrastructure. |
+| [nupp-language-contract](../language/nupp-language-contract.md#design) | 2 | Stable bindings, runtime Nupp evaluation, math, diagnostics and cleanup. |
+| [snapshot-identity](../../done/runtime/snapshot-identity.md#design) | done | Stable object IDs for history and compact saves. |
 | [nupp-native-runtime](../runtime/nupp-native-runtime/nupp-native-runtime.md#design) | 2 | Accepted flip, current architecture and runtime follow-ups. |
 | [core-design-values](../../done/runtime/core-design-values.md#design) | done | Value representation. |
 | [core-design-frames-and-calls](../../done/runtime/core-design-frames-and-calls.md#design) | done | Frames and calling convention. |
 | [core-design-collector](../runtime/core-design-collector.md#design) | 2 | Collector. |
 | [nupp-allocation-elimination](../performance/nupp-allocation-elimination.md#design) | 2 | Allocation and recovery contracts for the performance phase. |
-| [nupp-table-memory](../standard-library/nupp-table-memory.md#design) | 2 | `table.fill`, `table.reserve` and capacity inspection. |
+| [nupp-table-memory](../../done/standard-library/nupp-table-memory.md#design) | 2 | `table.fill`, `table.reserve` and capacity inspection. |
 | [associated-types-adoption](../language/associated-types-adoption.md#design) | 3 | Associated types where the library needs them. |
 | [nupp-api-on-main](../standard-library/nupp-api-on-main.md#design) | 3 | Public API ownership, landed batches and current follow-ups. |
 | [nupp-direct-module-exports](../standard-library/nupp-direct-module-exports.md#design) | 3 | Direct declarations for the remaining `export =` namespaces. |
@@ -75,8 +83,9 @@ Each spec with tasks lands, phase by phase, in the stage the
 | [workers-and-channels](../standard-library/workers-and-channels.md#design) | 3 | Worker and channel contracts the core adopts. |
 | [task-queues-and-progress](../standard-library/task-queues-and-progress.md#design) | 3 | `coroutine.queue` and `coroutine.report`. |
 | [parallel-game-storage](../runtime/parallel-game-storage.md#design) | 3 | Checked partitions and VM-free jobs on the core's worker lanes. |
+| [snapshot-policies](../runtime/snapshot-policies.md#design) | 3 | Restore policies apart from types, operation drains, restore modes and compact saves. |
 | [copy-reduction](../performance/copy-reduction.md#design) | 3 | Fewer copies on the native byte paths. |
-| [graphics-surface](../graphics/graphics-surface/graphics-surface.md) | 3 | Native graphics command transport. |
+| [graphics-surface](../../done/graphics/graphics-surface/graphics-surface.md) | 3 | Native graphics command transport. |
 | [device-track](../graphics/device-track.md) | Any | The SDL3 pin, bindings and runtime module, the minimal `io.window`, and `io.gamepad` with the windowless pump. |
 | [device-pads-audio](../../done/graphics/device-pads-audio.md) | Any | The gamepad and audio output designs. |
 | [simd-and-wasm-packs](../testing/simd-and-wasm-packs.md#design) | 3 | SIMD and Wasm conformance packs, once the owned backend selects SIMD and a Wasm emitter exists. |
@@ -90,7 +99,7 @@ work lands them.
 | Design record | Owned by | Role in the rewrite |
 | --- | --- | --- |
 | [nupp-owned-backend](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design) | partial-evaluation-compiler | Machine IR, selection, allocation and encoding for all compiled code, ahead of time and at run time, held to `clang -O2` on the same graph. |
-| [nupp-runtime-contracts](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design) | nupp-native-runtime | Value, object, bytecode, collector, execution and suspension contracts. `core-dev` code cites its section numbers. |
+| [nupp-runtime-contracts](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#design) | nupp-native-runtime | Value, object, bytecode, collector, execution and suspension contracts. The runtime code cites its section numbers. |
 | [core-design-tables-and-objects](../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md#design) | nupp-native-runtime | Tables, records and object layout. |
 | [core-design-suspension](../../design/runtime/nupp-native-runtime/core-design-suspension.md#design) | nupp-native-runtime | Suspension model. |
 | [vm-snapshots-rewind-tecs](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design) | nupp-native-runtime | Snapshots, replacement, rewind and the Tecs migration. |
@@ -106,8 +115,8 @@ the waits its own spec names are met, and nothing waits for a whole stage.
 | Stage | Specs | Why this place |
 | --- | --- | --- |
 | 1 | partial-evaluation-compiler, graph-stage, compiled-tiers, owned-backend-x86-64, owned-runtime, vectorization, gpu-kernels, shared-incremental-compiler, ci-reliability-and-speed | The JIT and the derived compiler, faster self-builds, and cheaper CI and tests speed up every later task. |
-| 2 | nupp-native-runtime, core-design-collector, nupp-allocation-elimination, nupp-table-memory | The runtime contracts verify or tune the core that every program runs on. |
-| 3 | The fourteen language, library, concurrency, graphics, tooling and test pack specs | No stage 1 or 2 work needs them. |
+| 2 | nupp-language-contract, nupp-native-runtime, core-design-collector, nupp-allocation-elimination, nupp-table-memory | The runtime contracts verify or tune the core that every program runs on. |
+| 3 | The fifteen language, library, concurrency, graphics, runtime, tooling and test pack specs | No stage 1 or 2 work needs them. |
 
 The rollout tasks below, device-track, device-pads-audio, author-checks and
 compiler-checks have no stage.
@@ -120,6 +129,9 @@ spec, so a spec that others wait on stays small. These are the waits
 between specs. Tasks that need a browser runtime, which no spec builds
 yet, start with a manual task instead.
 
+- `snapshot-history-branches`, `snapshot-policy-declarations` and
+  `snapshot-dirty-tracking` wait on `snapshot-identity` so they identify
+  objects the same way after collection.
 - `graph-background-jit` in compiled-tiers, `owned-x86-64`,
   `owned-runtime-arm64` and `graph-vectorize` need graph-stage, whose code
   has to beat the interpreter before they start.
@@ -157,6 +169,7 @@ yet, start with a manual task instead.
 
 ```mermaid
 graph TD
+  nupp_language_contract["nupp-language-contract"]
   partial_evaluation_compiler["partial-evaluation-compiler"]
   graph_stage["graph-stage"] --> compiled_tiers["compiled-tiers"]
   graph_stage --> owned_backend_x86_64["owned-backend-x86-64"]
@@ -253,18 +266,18 @@ graph TD
   - Each change main made to every other path, including `tests/stdlib/`, `tests/integration/`, `native/`, `host/`, `editors/`, `.github/`, `docs/`, `bench/`, `CONTRIBUTING.md` and `.gitattributes` since main's merge base with core-dev is ported to core-dev, or `specs/done/runtime/native-core-landing.md` lists its commit as not needed there, with the reason and the core-dev equivalent when one exists.
   - A main change to a file core-dev removed with the Rust VM is checked for a core-dev equivalent, including the Windows hostevents, browser channel and macOS shell-lane fixes.
   - Required core-dev CI passes on the phase PR's head.
-- [ ] `core-main-delivery` Validate and promote the native core (**PHASE**)
-  - [ ] `core-main-readiness` Collect promotion evidence (**PARALLEL**)
-    - [ ] `macos-hosted-catalog-followup` Complete the repaired hosted macOS catalog
+- [x] `core-main-delivery` Validate and promote the native core (**PHASE**)
+  - [x] `core-main-readiness` Collect promotion evidence (**PARALLEL**)
+    - [x] `macos-hosted-catalog-followup` Complete the repaired hosted macOS catalog
       - Run every configured catalog and compiler-workload shard on one exact source revision, including normal and spill coverage. Resolve failures and timeouts and retain the expected-case inventory.
       - The [Native core CI follow-up](../../done/testing/ci-reliability-and-speed.md#native-core-ci-follow-up) section records the workflow run, covered revision, shard durations and cache reuse.
-    - [ ] `core-main-candidate` Record the native core promotion candidate
+    - [x] `core-main-candidate` Record the native core promotion candidate
       - Merge current main into core-dev in a candidate revision, resolving each conflict to the ported core-dev side. A main commit that the port phases did not cover is ported in this merge or listed in `specs/done/runtime/native-core-landing.md` the same way.
       - `specs/done/runtime/native-core-landing.md` records the candidate SHA, its required CI run and its native bootstrap evidence.
-  - [ ] `core-main-promotion` Promote the accepted native core to Nupp main (**MANUAL**)
+  - [x] `core-main-promotion` Promote the accepted native core to Nupp main (**MANUAL**)
     - Door: one-way: advancing main replaces the Rust workspace that main's users build with the native core.
     - Review both results. If the candidate changes inputs covered by the catalog receipt, rerun the affected shards on the candidate before promotion.
     - Record the approved candidate and advance Nupp main to that revision.
 - [ ] `rewrite-nupp-runtime` Deliver the remaining native runtime work (**PHASE**)
   - Depends on spec: `nupp-native-runtime`
-  - `specs/done/runtime/nupp-native-runtime/nupp-native-runtime.md` exists on `core-dev`.
+  - `specs/done/runtime/nupp-native-runtime/nupp-native-runtime.md` exists on `main`.

@@ -68,13 +68,9 @@ function M.suitesReached(paths, suites)
         local relative = path:gsub("^tests/", ""):gsub("%.lua$", ""):gsub("%.nupp$", "")
         local module = relative:gsub("/", ".")
         for other, text in pairs(suites) do
-            if not reached[other]
-                and (
-                    text:find('"' .. module .. '"', 1, true)
-                    or text:find(relative .. ".lua", 1, true)
-                    or text:find(relative .. ".nupp", 1, true)
-                )
-            then
+            -- Lua admits single quotes and long strings too. Match the name
+            -- itself in either form. An extra match only schedules more tests.
+            if not reached[other] and (text:find(module, 1, true) or text:find(relative, 1, true)) then
                 reached[other] = true
                 pending[#pending + 1] = other
             end
@@ -96,15 +92,17 @@ function M.select(paths, suites)
     end
     local selection = classifier.classify(paths)
     local surfaces = selection.surfaces
-    if surfaces["local-validation"] then
+    if surfaces["local-validation"] or surfaces["vscode-manifest"] then
         local rest = {}
         for _, path in ipairs(paths) do
-            if not classifier.surfacesOf(path)["local-validation"] then
+            local own = classifier.surfacesOf(path)
+            if not own["local-validation"] and not own["vscode-manifest"] then
                 rest[#rest + 1] = path
             end
         end
         local result = M.select(rest, suites)
-        result.validator = true
+        result.validator = surfaces["local-validation"]
+        result.extension = surfaces["vscode-manifest"]
 
         return result
     end
@@ -172,6 +170,9 @@ if arg and arg[0] and arg[0]:match("test%-selection%.lua$") then
     local result = M.select(paths)
     if result.validator then
         print("local-validation")
+    end
+    if result.extension then
+        print("vscode-manifest")
     end
     if result.all then
         print("all")

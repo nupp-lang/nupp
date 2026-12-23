@@ -67,7 +67,7 @@ end
     assert(parent ~= partialParent, "callers of a partial check must also be checked again")
     local parentAgain = compilerEnv.checkModuleSource(env, dir .. "/d.nupp", files["d.nupp"])
     assert(parentAgain == parent, "a caller checked against completed dependencies can be reused")
-    os.execute("rm -rf " .. string.format("%q", dir))
+    fixture.remove(dir)
 end
 
 -- A completed check of a carried module releases its tree. Compiling that module
@@ -77,11 +77,15 @@ end
 function M.recheckingACarriedModuleKeepsItsTypes()
     local files = {
         ["nupp.lua"] = 'return {include = {"."}}\n',
-        ["latebus.nupp"] = 'module latebus\n\nconst events = require("events")\n\n'
-            .. "export function make(bus: events.MessageBus<integer>): string\n"
-            .. '    return bus:count() == 0 and "empty" or "full"\nend\n',
-        ["main.nupp"] = 'const events = require("events")\nconst latebus = require("latebus")\n\n'
-            .. "const bus: events.MessageBus<integer> = events.MessageBus()\nprint(latebus.make(bus))\n",
+        [
+            "latebus.nupp"
+        ] = 'module latebus\n\nconst events = require("events")\n\n'
+        .. "export function make(bus: events.MessageBus<integer>): string\n"
+        .. '    return bus:count() == 0 and "empty" or "full"\nend\n',
+        [
+            "main.nupp"
+        ] = 'const events = require("events")\nconst latebus = require("latebus")\n\n'
+        .. "const bus: events.MessageBus<integer> = events.MessageBus()\nprint(latebus.make(bus))\n",
     }
     local dir = tempProject(files)
     local env = compilerEnv.new(dir, {cache = false})
@@ -108,7 +112,7 @@ function M.recheckingACarriedModuleKeepsItsTypes()
             assert(diagnostic.severity ~= "error", name .. ": " .. tostring(diagnostic.message))
         end
     end
-    os.execute("rm -rf " .. string.format("%q", dir))
+    fixture.remove(dir)
 end
 
 function M.moduleSourceChecksReuseOnlyMatchingSourceAndContext()
@@ -146,7 +150,7 @@ function M.moduleSourceChecksReuseOnlyMatchingSourceAndContext()
     assert(renamed ~= named, "changed module ownership must not reuse the earlier check")
     local changed, changedDiagnostics = compilerEnv.checkModuleSource(env, path, source .. "export const other = 2\n")
     assert(changed ~= strict and #changedDiagnostics == 0, "changed source gets its own completed check")
-    os.execute("rm -rf " .. string.format("%q", dir))
+    fixture.remove(dir)
 end
 
 function M.bundledSourcesShareTheirPendingAndCompletedExports()
@@ -167,24 +171,24 @@ function M.bundledSourcesShareTheirPendingAndCompletedExports()
     assert(reflection.result == nil, "recursive bundled implementations also release their parse result")
     testAssert.eq(loaded.resource, "/types/init.nupp")
     testAssert.eq(loaded.declarationOnly, false)
-    local declared = assert(env.bundled.bit)
+    local declared = assert(env.bundled.ffi)
     assert(declared.declarationOnly and not declared.inProgress, "declaration modules retain their checking mode")
-    os.execute("rm -rf " .. string.format("%q", dir))
+    fixture.remove(dir)
 end
 
 function M.warmingBundledMetadataPreservesProjectModulePrecedence()
     local dir = tempProject({
         ["nupp.lua"] = 'return {include = {"."}}\n',
-        ["bit.nupp"] = 'module bit\nexport const projectOnly = "project"\n',
+        ["ffi.nupp"] = 'module ffi\nexport const projectOnly = "project"\n',
     })
     local env = compilerEnv.new(dir, {cache = false})
-    local bundled = assert(env.bundled.bit)
-    assert(env.loaded.bit == nil, "reading bundled metadata does not select it over project source")
-    local resolved = assert(env.resolveModule(env, "bit"))
-    local selected = assert(env.loaded.bit)
-    assert(selected ~= bundled and selected.path == dir .. "/bit.nupp")
+    local bundled = assert(env.bundled.ffi)
+    assert(env.loaded.ffi == nil, "reading bundled metadata does not select it over project source")
+    local resolved = assert(env.resolveModule(env, "ffi"))
+    local selected = assert(env.loaded.ffi)
+    assert(selected ~= bundled and selected.path == dir .. "/ffi.nupp")
     assert(selected.type == resolved and selected.exports.values.projectOnly)
-    os.execute("rm -rf " .. string.format("%q", dir))
+    fixture.remove(dir)
 end
 
 function M.malformedBundledDeclarationsAreRefusedInBothProfiles()
@@ -201,16 +205,16 @@ function M.malformedBundledDeclarationsAreRefusedInBothProfiles()
     }
     local original = parser.parse
     parser.parse = function(source, filename, ...)
-        return original(filename == "bit" and "local =" or source, filename, ...)
+        return original(filename == "ffi" and "local =" or source, filename, ...)
     end
     local ok, reason = pcall(function()
         for _, env in ipairs(environments) do
-            testAssert.eq(env.bundled.bit, false, "syntax errors cannot become unknown-but-accepted modules")
-            assert(env.loaded.bit == nil and env.loadedPaths.bit == nil, "a refused bundle leaves no selected record")
+            testAssert.eq(env.bundled.ffi, false, "syntax errors cannot become unknown-but-accepted modules")
+            assert(env.loaded.ffi == nil and env.loadedPaths.ffi == nil, "a refused bundle leaves no selected record")
         end
     end)
     parser.parse = original
-    os.execute("rm -rf " .. string.format("%q", dir))
+    fixture.remove(dir)
     assert(ok, reason)
 end
 
@@ -247,7 +251,7 @@ function M.moduleSourceCheckFailuresReleaseTheirPendingEntry()
     assert(#broken > 0 and not env.loaded.sample.inProgress, "diagnostic failures complete their module record")
     local _, recovered = compilerEnv.checkModuleSource(env, path, source, {moduleName = "sample"})
     testAssert.eq(#recovered, 0, "corrected source can replace the failed check")
-    os.execute("rm -rf " .. string.format("%q", dir))
+    fixture.remove(dir)
 end
 
 return M

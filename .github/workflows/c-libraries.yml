@@ -1,10 +1,10 @@
 name: Pinned C libraries
 on:
   workflow_dispatch:
-  # Only core-dev saves the built libraries, and a ref reads only its own
-  # caches and core-dev's. GitHub evicts an entry nobody has read for a week,
+  # Only the default branch saves the built libraries, and a ref reads
+  # its own caches and the default branch's. GitHub evicts an entry nobody has read for a week,
   # or sooner when the repository's caches are over quota, and only a change
-  # to the inputs pushes core-dev. This run keeps core-dev's entries read, and
+  # to the inputs pushes the default branch. This run keeps those entries read, and
   # rebuilds them once a day at most when they were evicted anyway.
   schedule:
     - cron: '23 9 * * *'
@@ -14,6 +14,8 @@ on:
     paths: &inputs
       - '.github/workflows/c-libraries.yml'
       - '.github/actions/c-assembler/**'
+      - '.github/actions/windows-arm64-tools/**'
+      - '.github/actions/restore-c-libraries/**'
       - '.github/scripts/select-msvc-x64.ps1'
       - '.github/scripts/test-c-libraries.sh'
       - '.github/scripts/test-libuv.sh'
@@ -44,15 +46,14 @@ on:
 permissions:
   contents: read
 env:
-  # Every other ref restores core-dev's entries and saves none of its own.
-  SAVE_CACHE: ${{ github.ref == 'refs/heads/core-dev' }}
+  # Every other ref restores the default branch's entries.
+  SAVE_CACHE: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
 # A draft push can arrive after ready_for_review for the same ref.
 # Keep its skipped run from canceling the checks that just started.
 concurrency:
   group: ${{ github.event.pull_request.draft && 'draft-' || '' }}c-libraries-${{ github.ref }}
-  # A cancelled core-dev run saves nothing, so a busy day left core-dev with
-  # no entry at all. Its next run waits instead.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/core-dev' }}
+  # The default branch waits for its previous run to save the cache.
+  cancel-in-progress: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
 jobs:
   conformance:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -190,24 +191,12 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
-      - name: Provision MSYS2's clangarm64 toolchain
-        shell: pwsh
-        run: |
-          $bash = 'C:/msys64/usr/bin/bash.exe'
-          if (!(Test-Path $bash)) { throw 'MSYS2 is required at C:/msys64' }
-          # The compiler, linker and LLVM tools only. The whole toolchain group
-          # also brings lldb, clang-tools-extra and the analyzer, and with them
-          # Python, Tcl/Tk and ncurses, which took most of this step's minutes
-          # to unpack and which nothing here runs. The download itself is
-          # seconds, so caching the packages would save nothing.
-          & $bash -lc 'pacman -S --needed --noconfirm mingw-w64-clang-aarch64-clang mingw-w64-clang-aarch64-lld mingw-w64-clang-aarch64-llvm mingw-w64-clang-aarch64-llvm-tools mingw-w64-clang-aarch64-compiler-rt mingw-w64-clang-aarch64-crt mingw-w64-clang-aarch64-headers mingw-w64-clang-aarch64-libc++ mingw-w64-clang-aarch64-libunwind mingw-w64-clang-aarch64-winpthreads mingw-w64-clang-aarch64-cmake mingw-w64-clang-aarch64-ninja make perl diffutils'
-          if ($LASTEXITCODE) { throw 'clangarm64 provisioning failed' }
-          Add-Content $env:GITHUB_PATH 'C:\msys64\clangarm64\bin'
+      - uses: ./.github/actions/windows-arm64-tools
       - id: cache
         uses: actions/cache/restore@v4
         with:
           path: .nupp-c-library-cache
-          key: c-libraries-aarch64-pc-windows-gnullvm-${{ hashFiles('scripts/toolchain.pins', 'scripts/native-libraries', 'scripts/host-machine', 'scripts/c-libraries/**', 'native/crc/**', 'native/markdown/**', 'native/yaml/**', 'native/sqlite/**', 'notices/*LICENSE*', 'notices/sqlite-PUBLIC-DOMAIN.txt') }}
+          key: c-libraries-aarch64-pc-windows-gnullvm-${{ hashFiles('.github/actions/windows-arm64-tools/action.yml', 'scripts/toolchain.pins', 'scripts/native-libraries', 'scripts/host-machine', 'scripts/c-libraries/**', 'native/crc/**', 'native/markdown/**', 'native/yaml/**', 'native/sqlite/**', 'notices/*LICENSE*', 'notices/sqlite-PUBLIC-DOMAIN.txt') }}
           restore-keys: |
             c-libraries-aarch64-pc-windows-gnullvm-
       - name: Build the pinned libraries and the core bridge without Rust

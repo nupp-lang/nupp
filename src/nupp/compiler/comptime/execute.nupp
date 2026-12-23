@@ -307,7 +307,7 @@ export function call(state: any, node: any, callee: any, args: any): any
         end
         callable = callee
     end
-    local produced = pack(pcall(callable, unpack(args, 1, args.n)))
+    local produced = pack(pcall(callable, table.unpack(args, 1, args.n)))
     if not produced[1] then
         local message = produced[2]
         fail("NUPP2412", node, type(message) == "string" and message or "the call failed")
@@ -364,7 +364,7 @@ local function evalList(state, exprs)
         if index == count and expands(node) then
             local value = operation(function()
                 local results = evalMulti(state, node)
-                return unpack(results, 1, results.n)
+                return table.unpack(results, 1, results.n)
             end)
             value.single = false
             values[index] = value

@@ -10,7 +10,7 @@ and its pinned formatter.
 
 ## Making changes
 
-Do changes in a worktree. When finished, merge the trunk, `core-dev`, into
+Do changes in a worktree. When finished, merge the trunk, `main`, into
 your branch, resolve conflicts, push your branch and land it through the
 merge queue (see "Verification" below). Never rebase or force push a pushed
 branch: the queue squashes each PR into one commit.
@@ -21,11 +21,16 @@ lines under 72 characters.
 
 Before every commit, run `./bin/nupp fmt --write` on all changed code files.
 
-When validation costs more than the changes, batch up to three or four related
-changes behind one validation or stage-zero boundary. Keep a separate, buildable,
-formatted commit for each change. Run the union of their affected checks once on
-the finished batch before pushing; that run validates its tip, not every earlier
-commit. Bisect a failing batch by commit. Ordinary changes still land individually.
+Land one PR per spec or goal, whatever its size, unless its review can't
+cover the diff; then split it as Avoozl's "Split a big phase" says. Fold small related fixes
+into it rather than opening PRs of their own; nobody reviews PRs here, and
+each CI run costs far more than a bigger diff. Keep a separate, buildable,
+formatted commit for each change inside the PR. Run the union of their
+affected checks once on the finished PR before pushing; that run validates
+its tip, not every earlier commit. Bisect a failing PR by commit. Open a PR
+of its own only for unrelated work, a spec revision that the work loop's
+"Check the spec" step requires, or a fix `main` needs now, such as a red
+base.
 
 The trunk moving underneath you while you integrate, and the merge that follows,
 is the expected, natural consequence of other agents working in parallel out
@@ -64,7 +69,7 @@ compiler cache and test timings, reuses the repository-wide toolchain cache,
 and turns the formatting hook on:
 
 ```sh
-./scripts/worktree example-task /private/tmp/nupp-example-task origin/core-dev
+./scripts/worktree example-task /private/tmp/nupp-example-task origin/main
 ```
 
 Use task-specific branch and directory names. Never replace an existing
@@ -72,7 +77,7 @@ cache path; inspect it instead. Run subsequent Nupp commands from the task
 worktree. Removing the completed worktree removes its local seeded caches, not
 the repository-wide native cache.
 
-Remove your own worktree once its work has landed on `core-dev`, and not before: a
+Remove your own worktree once its work has landed on `main`, and not before: a
 worktree still holding unmerged work is the work. Leave every other worktree
 alone, in whatever state it is in. One that looks abandoned may be a task
 somebody else has open, and uncommitted changes in a tree that is not yours are
@@ -283,13 +288,13 @@ on `PATH` or uses the executable named by `CBMC`. See
   `tests/tools/repository/cichangeclassifiertest.lua` and
   `.github/ci-coverage.json` hold the classifier, the workflow and the test
   groups to one account of what is covered.
-- Land finished work through a pull request into `core-dev`. A ruleset holds
-  `core-dev` to a merge queue, so a direct push to it is refused. Push your
+- Land finished work through a pull request into `main`. A ruleset holds
+  `main` to a merge queue, so a direct push to it is refused. Push your
   branch by name, open its PR, and queue it at once with
   `gh pr merge N --repo nupp-lang/nupp --auto`. No person reviews it, but a
   fresh review passes it and the PR gets a `review` status. The
   queue runs CI on the PR merged with everything ahead of it and merges it
-  when `required-ci` and `review` pass. A red `core-dev` is fixed forward, by whoever is
+  when `required-ci` and `review` pass. A red `main` is fixed forward, by whoever is
   holding the thread. The run you did here still comes first, which is why
   "run the suites that cover what changed" above is the part worth being
   strict about -- a queued run that fails drops the PR and delays the ones
@@ -342,37 +347,46 @@ above.
 
 - Read the skills from a checkout of
   [mtdowling/avoozl](https://github.com/mtdowling/avoozl), under `skill/`,
-  pinned to commit `4169645673b4cea9e93d491f81c6a2c4f321cd2c`. Don't copy them into
+  pinned to commit `a7d7ec948b35f23f6c7306b62ed38fe46662bfec`. Don't copy them into
   `.agents/skills/`.
 - Every PR a session opens, a phase PR, a small PR or a red base fix,
   lands through the work loop's `land` script, which marks it ready and
-  queues it in `core-dev`'s squash merge queue, in place of the
+  queues it in `main`'s squash merge queue, in place of the
   `gh pr merge` step above. To take a moved
-  `core-dev`, merge it into the branch. Never rebase or force push a pushed branch.
+  `main`, merge it into the branch. Never rebase or force push a pushed branch.
 - CI runs on ready PRs only, not on bare branches or drafts. A draft PR
   runs the focused suites locally with `scripts/test-changed
-  origin/core-dev` before each checkpoint push; CI runs once it is marked
+  origin/main` before each checkpoint push; CI runs once it is marked
   ready.
-- Land a task once it is useful on its own and green. Don't hold it for
-  the rest of its phase. A phase PR may land with some of the phase's
-  tasks unticked: its review checks the tasks the PR ticks and that
-  `core-dev` works without the rest. The phase stays open, so claim it
-  again for what is left, after deleting the landed PR's local branch and
-  review log. Tasks that are only useful together land
-  together, and so do tasks too small to be worth a CI run of their own.
+- Build the whole phase in its PR and land it once every task is ticked
+  and green. Don't land a phase PR partway to save waiting. Land it early
+  only when the rest is blocked, such as on a `Depends on spec:` phase
+  or a `(**MANUAL**)` task: its review checks the tasks the PR ticks and that `main`
+  works without the rest, and the phase stays open, so claim it again for
+  what is left, after deleting the landed PR's local branch and review log.
+- With `PR_SCOPE` `spec`, a phase PR goes on into the spec's next phase
+  once one is done, up to the whole spec, and stops taking phases where
+  the work loop's
+  [Build the phase](https://github.com/mtdowling/avoozl/blob/a7d7ec948b35f23f6c7306b62ed38fe46662bfec/skill/work-loop/SKILL.md#build-the-phase) step 6 says. Split a spec into phases where
+  a reader should see the steps, not to keep PRs small.
+- Fold a related fix into the phase PR you are building as a ride-along
+  fix, its own commit and a line in the body's `## Fixes` section, as
+  [Ride-along fixes](https://github.com/mtdowling/avoozl/blob/a7d7ec948b35f23f6c7306b62ed38fe46662bfec/skill/rules.md#ride-along-fixes) says, rather than
+  opening a small PR. A fix that opens a one-way door, or that `main`
+  needs now, such as a red base, still gets its own PR.
 - When several phases are open, take one from the lowest stage of the
   [landing order](specs/todo/planning/rewrite-nupp.md#landing-order)
   first. Stages are a priority. Between specs, only a `Depends on spec:`
   bullet makes a phase wait.
 - Check a spec before you build a phase from it, as the work loop's
-  [Check the spec](https://github.com/mtdowling/avoozl/blob/4169645673b4cea9e93d491f81c6a2c4f321cd2c/skill/work-loop/SKILL.md#check-the-spec)
+  [Check the spec](https://github.com/mtdowling/avoozl/blob/a7d7ec948b35f23f6c7306b62ed38fe46662bfec/skill/work-loop/SKILL.md#check-the-spec)
   says.
-- `core-dev` requires every review thread to be resolved. Once the push
+- `main` requires every review thread to be resolved. Once the push
   that fixes a finding is up, reply on its thread and resolve it.
 - A PR that touches macOS-specific paths, or that has `ci:macos`,
   runs on this repository's Mac lane, since CI runs no macOS for a branch.
   Other lanes take the rest.
-- The red base step counts only a failing `required-ci` on a `core-dev` push.
+- The red base step counts only a failing `required-ci` on a `main` push.
   A failing nightly or measurements run gets its own fix and stops no other
   work.
 
@@ -381,9 +395,10 @@ above.
 - `INTEGRATION_MODE`: github
 - `LOCAL_VALIDATE`: scripts/validate-local
 - `LOCAL_BATCH_MAX`: 4
+- `PR_SCOPE`: spec
 
 GitHub lands the PRs while Avoozl runs in shadow. On the coordinating
-host, follow [local integration](https://github.com/mtdowling/avoozl/blob/4169645673b4cea9e93d491f81c6a2c4f321cd2c/skill/work-loop/local-integration.md#shadow-validation)
+host, follow [local integration](https://github.com/mtdowling/avoozl/blob/a7d7ec948b35f23f6c7306b62ed38fe46662bfec/skill/work-loop/local-integration.md#shadow-validation)
 with the merge group's exact run ID and the validator on the base.
 Compare the required jobs, cases, results and elapsed time, including
 retries and runner waits. Exclude canceled, superseded or incomplete
