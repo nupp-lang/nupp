@@ -44,6 +44,23 @@ const process = require("nupp.runtime.core.hostprocess")
 
 -- One step of `for k, v in pairs(t)` over a state table {t, key, k, v}:
 -- advances key and stores the pair at 3 and 4. Answers true or false.
+-- `for k, v in pairs(t)`'s step (PAIRS_NEXT): the key after `after` in
+-- table `subject`, raw, or nil past its last. The loop keeps the key it
+-- continues from, so no state table is made.
+local function pairsNext(ctx: voidptr, subject: uint64, after: uint64): uint64
+    @unsafe do
+        if subject & values.TAG_MASK ~= values.TAG_OBJ then
+            error("bad argument #1 to 'for iterator' (table expected)")
+        end
+        local key = tables.nextKey(subject & values.PAYLOAD, after)
+        if key == tables.ABSENT then
+            texts.libraryError(ctx, librarytexts.TEXT_NEXT_KEY)
+        end
+
+        return key
+    end
+end
+
 local function nextStep(ctx: voidptr, stateValue: uint64): uint64
     @unsafe do
         local h = guestvalues.guestheap(ctx)
@@ -375,6 +392,10 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return guestnumbers.exactIntegerChain(ctx, a, b, c, d)
     elseif id == librarycalls.NEXT_STEP then
         return nextStep(ctx, a)
+    elseif id == tablelibrary.PAIRS_NEXT then
+        return pairsNext(ctx, a, b)
+    elseif id == tablelibrary.EMPTY_TABLE then
+        return guestscope.emptyTable(ctx)
     elseif id == librarycalls.TONUMBER then
         return guestnumbers.tonumber(ctx, a)
     elseif id == librarycalls.OS_GETENV then

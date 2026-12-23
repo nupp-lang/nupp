@@ -616,15 +616,17 @@ export function invoke(
     dynamic: boolean?,
     count: integer?,
     open: boolean?,
-    given: integer?
+    given: integer?,
+    immediate: boolean?
 ): any
     -- `own.recoveralias` is the managed runtime's, through coremanaged.
     if node.recoverManagedAlias and catalog(ctx).manages[node] then
         return managedcells.recover(ctx, node, keepResult, count, open)
     end
-    -- A library call with several results is open already: its pack.
+    -- A library call with several results is open already: its pack, the
+    -- scope's one result pack when `immediate` says it is read at once.
     if open and graph.packedcall(node) and not graphcalls.spreadsLibrary(node) then
-        return librarypack(ctx, node)
+        return librarypack(ctx, node, immediate)
     end
     local p = catalog(ctx)
     local site = need(
@@ -1898,7 +1900,10 @@ export function invokeMethod(
     return count and values or values[1]
 end
 
-export function openinvoke(ctx: any, node: any): any
+--- With `immediate`, every result is read from the pack at once and
+--- nothing runs between the call and that read, so a library call that
+--- fills the scope's one result pack (corelibrary `fills`) may answer it.
+export function openinvoke(ctx: any, node: any, immediate: boolean?): any
     if node.kind == "safeCall" then
         return safeinvoke(ctx, node, true, nil, true)
     elseif protectedcall(node) then
@@ -1910,7 +1915,7 @@ export function openinvoke(ctx: any, node: any): any
         return invokeMethod(ctx, node, true, nil, nil, true)
     end
 
-    return invoke(ctx, node, true, true, nil, true)
+    return invoke(ctx, node, true, true, nil, true, nil, immediate)
 end
 
 -- The values select(n, ...) chooses among, as one pack: its `...`, or a

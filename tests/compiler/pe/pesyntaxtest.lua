@@ -239,7 +239,7 @@ function M.functionsCallAsRecorded()
         noted = "0 1 0 0 0",
         odds = "0 0 0 0 0",
         operands = "0 0 5 0 0",
-        placed = "0 0 0 4 2",
+        placed = "0 2 0 4 2",
         plucked = "0 0 1 2 0",
         pluckedPath = "0 0 1 3 0",
         pragmas = "0 0 0 0 0",

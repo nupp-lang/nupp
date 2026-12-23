@@ -19,3 +19,6 @@ export const SET_BITWISE: uint64 = 212ULL
 export const TABLE_SETUNION: uint64 = 213ULL
 export const TABLE_SETINTERSECT: uint64 = 214ULL
 export const TABLE_SETSUBTRACT: uint64 = 215ULL
+export const PAIRS_NEXT: uint64 = 259ULL
+export const NEXT_FILL: uint64 = 260ULL
+export const EMPTY_TABLE: uint64 = 261ULL

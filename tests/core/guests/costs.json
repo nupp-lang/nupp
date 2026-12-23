@@ -101,6 +101,7 @@
     "guest:loadhostile": 965,
     "guest:loadlifetime": 900,
     "guest:loadsource": 3947,
+    "guest:loopallocations": 60,
     "guest:logwarn": 217,
     "guest:loopparameteralias": 21,
     "guest:markdown": 146,

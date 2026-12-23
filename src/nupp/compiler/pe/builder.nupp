@@ -765,6 +765,19 @@ export function block(s: any): integer?
     return open(s)
 end
 
+--- Continues in a new block the current one jumps to, so what is built next
+--- follows, in block order, every block built so far. A loop's exit is made
+--- where the loop first leaves, before the blocks of its body.
+export function advance(s: any): nil
+    if s.current == nil then
+        return
+    end
+    local after = newBlock(s)
+    jumpTo(s, after)
+    seal(s, after)
+    s.current = after
+end
+
 --- Starts a loop: the current block jumps to a new header, which is where
 --- the loop's test, if it has one, is evaluated. `writes`, when given, is
 --- the set of variables the loop may write, as `{[var] = true}`; a variable
