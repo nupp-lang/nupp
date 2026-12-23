@@ -365,12 +365,15 @@ above.
   works without the rest, and the phase stays open, so claim it again for
   what is left, after deleting the landed PR's local branch and review log.
 - With `PR_SCOPE` `spec`, a phase PR goes on into the spec's next phase
-  once one is done, up to the whole spec, and lands early only where the
-  work loop's Build the phase step 6 says. Split a spec into phases where
+  once one is done, up to the whole spec, and stops taking phases where
+  the work loop's
+  [Build the phase](https://github.com/mtdowling/avoozl/blob/a7d7ec948b35f23f6c7306b62ed38fe46662bfec/skill/work-loop/SKILL.md#build-the-phase) step 6 says. Split a spec into phases where
   a reader should see the steps, not to keep PRs small.
 - Fold a related fix into the phase PR you are building as a ride-along
   fix, its own commit and a line in the body's `## Fixes` section, as
-  the Avoozl rules' Ride-along fixes says, rather than opening a small PR.
+  [Ride-along fixes](https://github.com/mtdowling/avoozl/blob/a7d7ec948b35f23f6c7306b62ed38fe46662bfec/skill/rules.md#ride-along-fixes) says, rather than
+  opening a small PR. A fix that opens a one-way door, or that `main`
+  needs now, such as a red base, still gets its own PR.
 - When several phases are open, take one from the lowest stage of the
   [landing order](specs/todo/planning/rewrite-nupp.md#landing-order)
   first. Stages are a priority. Between specs, only a `Depends on spec:`

@@ -42,7 +42,8 @@ and the list order says which task waits on which.
 - Each top-level item ends in `(**PHASE**)` and is one phase. Phases
   land in list order, and one PR builds as many in a row as it can, up to
   the whole spec, as [AGENTS.md](../AGENTS.md#work-loop-sessions) says.
-  It stops early only at a phase that waits on another spec or a person.
+  It stops where the work loop's Build the phase step 6 says, such as at
+  a phase that waits on another spec.
 - A task slug never changes. A new task gets a new slug.
 - `(**PARALLEL**)` on a group lets its tasks run side by side.
 - `(**MANUAL**)` marks a task a person does. The phase PR gets `hold` when
