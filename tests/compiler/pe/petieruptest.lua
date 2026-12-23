@@ -692,7 +692,7 @@ end
 
 -- Every function of a program with a native entry: the run repeats the
 -- interpreter's answer through returns, cells, closures and the calls
--- between them, which leave compiled code and come back at the next entry.
+-- between them, which leave compiled code and come back into it.
 function M.aProgramRunsWithEveryFunctionCompiled()
     if not supported() then
         return
@@ -721,6 +721,32 @@ function M.aProgramRunsWithEveryFunctionCompiled()
     local result = run(tool, dir, false, {})
     test.eq(result.status, 0, result.text)
     test.eq(assert(read(dir .. "/out.bin")):sub(1, 8), expected)
+
+    -- A call that leaves compiled code comes back into it: the caller is
+    -- entered again at the instruction its call returns to, so the run
+    -- enters native code more often than one that knows first entries only.
+    local function entered(cache)
+        local observed = shim.build(source, source.selected, SCRATCH, nil, cache, true)
+        write(dir .. "/program.bundle", guestBundle(source, observed, 2))
+        local counted = run(tool, dir, false, {})
+        test.eq(counted.status, 0, counted.text)
+        local output = assert(read(dir .. "/out.bin"))
+        test.eq(output:sub(1, 8), expected)
+
+        local a, b, c, d = output:byte(9, 12)
+
+        return a | (b << 8) | (c << 16) | (d << 24)
+    end
+
+    local resumed, first = 0, {}
+    for i, entry in ipairs(entries) do
+        resumed = resumed + #entry.resumes
+        first[i] = {owner = entry.owner, code = entry.code, resumes = {}}
+    end
+    test(resumed > 0, "calls have instructions to return to")
+    local once, again = entered(first), entered(entries)
+    test(once > 0, "functions are entered at their first instructions")
+    test(again > once, ("returns enter compiled code: %d entries, %d without"):format(again, once))
     discard(dir, {"program.bundle", "in.bin", "out.bin"})
 end
 

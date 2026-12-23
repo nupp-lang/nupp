@@ -1093,7 +1093,9 @@ end
 --- the machine, the byte of the context that holds the dispatch table, and
 --- optionally the name the lowering goes by. x86-64 uses System V unless
 --- `target.windows` asks for the Windows C ABI.
---- `target.eagerCallSaves` keeps call saves at their definitions. Returns
+--- `target.eagerCallSaves` keeps call saves at their definitions.
+--- `target.frameDispatch` is the byte of the dispatch table holding the
+--- frame dispatch, which a dispatch in another frame then goes through. Returns
 --- `{words, calls, frameBytes, instructions}`:
 ---
 --- - `words`, the code, entered at its first word with the handler ABI's
@@ -1140,7 +1142,13 @@ export function emit(g: any, target: any, phases: {[string]: number}?): any
     if forX64 then
         physical = target.windows == true and "x86_64-pc-windows-msvc" or "x86_64-unknown-linux-gnu"
     end
-    local result = sink.derivedHandler(derived, target.name or "compiled", target.dispatch as integer, physical)
+    local result = sink.derivedHandler(
+        derived,
+        target.name or "compiled",
+        target.dispatch as integer,
+        physical,
+        target.frameDispatch
+    )
     lap("lower")
     local instructions = #result.machine.op
     if forX64 then

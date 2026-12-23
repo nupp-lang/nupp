@@ -3,13 +3,14 @@
 module nupp.core.guestaot
 
 local bytecode = require("nupp.compiler.vm.corebytecode")
+local guestlayout = require("nupp.core.guestlayout")
 local graphstage = require("nupp.compiler.pe.graphstage")
 local hash = require("nupp.compiler.hash")
 local runtimegraphs = require("nupp.compiler.pe.runtimegraphs")
 
 -- The version binds the entry map and its key to this backend's calling
 -- convention. Advance it when the cached native entry contract changes.
-export const VERSION = 3
+export const VERSION = 4
 export const KEY_WORDS = 8
 
 export type Refusal = {
@@ -144,8 +145,43 @@ export function compile(source: any, requested: {integer}): ({any}, {Refusal})
     local target = {
         machine = graphstage.MACHINE,
         dispatch = runtime.context.DISPATCH_TABLE.value,
+        -- A call or a return the code does not continue through enters
+        -- the other function's native code where it has some.
+        frameDispatch = guestlayout.FRAME_DISPATCH_OFFSET,
         eagerCallSaves = true
     }
+    local returnsTo: {
+        [integer]: boolean
+    } = {[callK.id as integer] = true, [bytecode.describe("CallV").id as integer] = true}
+
+    -- The code a function is entered again by, for each instruction a call
+    -- of its returns to: the frame a return restores is dispatched by its
+    -- pc (`guestshim`), which finds these. An instruction with no handler
+    -- graph, or whose code calls what the runtime lacks, stays bytecode.
+    local function resumes(body: any, entered: any, machine: any): {any}
+        local found: {any} = {}
+        local code: string = body.code
+        local last: integer = (body.instructionCount as integer) - 1
+        for i = 1, last do
+            local before = string.byte(code, (i - 1) * graphstage.INSTRUCTION_BYTES + 1) as integer
+            local opcode = string.byte(code, i * graphstage.INSTRUCTION_BYTES + 1) as integer
+            if returnsTo[before] and runtime.graphs[opcode] ~= nil then
+                entered.entry = i
+                local compiled = graphstage.compile(runtime.graphs, code, 0, last, entered, machine)
+                local linked = true
+                for _, call in ipairs(compiled.code.calls) do
+                    linked = linked and source.selected[call.name] ~= nil
+                end
+                if linked then
+                    found[#found + 1] = {at = i, code = compiled.code}
+                end
+            end
+        end
+        entered.entry = nil
+
+        return found
+    end
+
     local previous = -1
     for _, owner in ipairs(requested) do
         assert(owner > previous, "native entries require ascending, distinct owners")
@@ -176,7 +212,14 @@ export function compile(source: any, requested: {integer}): ({any}, {Refusal})
                 end
             end
             if linked then
-                result[#result + 1] = {owner = owner, code = compiled.code, phases = compiled.phases}
+                result[
+                    #result + 1
+                ] = {
+                    owner = owner,
+                    code = compiled.code,
+                    phases = compiled.phases,
+                    resumes = resumes(body, options, target)
+                }
             end
         end
     end
