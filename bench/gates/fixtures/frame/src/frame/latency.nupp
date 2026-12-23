@@ -1,0 +1,96 @@
+--[[
+Frame times in the buckets `gates.histogram` keeps, written as the rows the
+gates read.
+
+Values below 2,048 are exact; above that each power of two is split into
+1,024 buckets. A row is `[value, count]`: each bucket's lowest value and its
+count, except that the largest value is a row of its own so the gates see the
+exact maximum. A percentile is the highest value of its bucket, capped at the
+largest, as `gates.histogram` reports it.
+]]
+module frame.latency
+
+local EXACT_LIMIT: integer = 2048
+
+local function width(value: integer): integer
+    local size: integer = 1
+    while value >= EXACT_LIMIT * size do
+        size = size * 2
+    end
+
+    return size
+end
+
+local function lowest(value: integer): integer
+    return value - value % width(value)
+end
+
+--- Bucketed nanosecond frame times.
+export record Latency
+    total: integer
+
+    largest: integer
+
+    @private counts: {[integer]: integer}
+
+    constructor(self)
+        self.total = 0
+        self.largest = 0
+        self.counts = {}
+    end
+
+    --- Counts one frame of `value` nanoseconds.
+    function record(self, value: integer)
+        local bucket = lowest(math.max(value, 0))
+        self.counts[bucket] = (self.counts[bucket] or 0) + 1
+        self.total = self.total + 1
+        if value > self.largest then
+            self.largest = value
+        end
+    end
+
+    --- The buckets, lowest first.
+    function buckets(self): {integer}
+        local sorted: {integer} = {}
+        for bucket in pairs(self.counts) do
+            sorted[#sorted + 1] = bucket
+        end
+        table.sort(sorted)
+
+        return sorted
+    end
+
+    --- The value at `fraction` of the frames.
+    function percentile(self, fraction: number): integer
+        local wanted = math.max(math.ceil(fraction * self.total) as integer, 1)
+        local seen: integer = 0
+        for _, bucket in ipairs(self:buckets()) do
+            seen = seen + (self.counts[bucket] or 0)
+            if seen >= wanted then
+                return math.min(bucket + width(bucket) - 1, self.largest)
+            end
+        end
+
+        return self.largest
+    end
+
+    --- The rows as JSON: `[[value, count], ...]`.
+    function rows(self): string
+        local parts: {string} = {}
+        local top = lowest(self.largest)
+        for _, bucket in ipairs(self:buckets()) do
+            local count = self.counts[bucket] or 0
+            if bucket == top and self.total > 0 then
+                count = count - 1
+            end
+            if count > 0 then
+                parts[#parts + 1] = "[" .. tostring(bucket) .. "," .. tostring(count) .. "]"
+            end
+        end
+        if self.total > 0 then
+            parts[#parts + 1] = "[" .. tostring(self.largest) .. ",1]"
+        end
+
+        return "[" .. table.concat(parts, ",") .. "]"
+    end
+end

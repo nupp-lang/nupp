@@ -1,0 +1,60 @@
+-- Histogram buckets, merging and the coordinated-omission correction on a
+-- recorded series whose percentiles are worked out by hand.
+local test = require("assert")
+local histogram = require("gates.histogram")
+local suite = {}
+
+function suite.smallValuesAreExact(): nil
+    local h = histogram.Histogram()
+    for value = 1, 100 do
+        h:record(value)
+    end
+    test.eq(h.total, 100)
+    test.eq(h:percentile(0.5), 50)
+    test.eq(h:percentile(0.99), 99)
+    test.eq(h:percentile(1.0), 100)
+end
+
+function suite.largeValuesKeepThreeDigits(): nil
+    local h = histogram.Histogram()
+    h:record(123456789)
+    local reported = h:percentile(0.5)
+    test(reported >= 123456789 and reported - 123456789 <= 123456789 // 1000)
+end
+
+function suite.mergingAddsTheCounts(): nil
+    local low = histogram.Histogram()
+    local high = histogram.Histogram()
+    for value = 1, 1000 do
+        low:record(value)
+        high:record(value + 1000)
+    end
+    low:merge(high)
+    test.eq(low.total, 2000)
+    test.eq(low.largest, 2000)
+    test.eq(low:percentile(0.5), 1000)
+end
+
+-- 99 operations of 1,000 ns and one stall of 100,000 ns at a 1,000 ns
+-- interval. The correction adds the 99 operations the stall hid, at 99,000 ns
+-- down to 1,000 ns, so 199 samples are counted and the 198th, p99, is
+-- 99,000 ns, reported as the top of its 64 ns bucket.
+function suite.aStallCountsTheOperationsItHid(): nil
+    local corrected = histogram.Histogram()
+    local raw = histogram.Histogram()
+    for _ = 1, 99 do
+        corrected:recordCorrected(1000, 1000)
+        raw:record(1000)
+    end
+    corrected:recordCorrected(100000, 1000)
+    raw:record(100000)
+
+    test.eq(raw.total, 100)
+    test.eq(raw:percentile(0.99), 1000)
+    test.eq(corrected.total, 199)
+    test.eq(corrected:percentile(0.5), 1000)
+    test.eq(corrected:percentile(0.99), 99007)
+    test.eq(corrected:percentile(1.0), 100000)
+end
+
+return suite

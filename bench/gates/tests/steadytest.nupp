@@ -1,0 +1,69 @@
+-- Synthetic iteration series of each shape Barrett et al. classify, with half
+-- a percent of seeded noise, each given the class their paper would give it.
+local test = require("assert")
+local steady = require("gates.steady")
+local suite = {}
+
+--- A series of `count` iterations at each level in turn, with seeded noise.
+local function series(levels: {{number}}, seed: integer): {number}
+    local random = math.Random(seed)
+    local values: {number} = {}
+    for _, level in ipairs(levels) do
+        for _ = 1, level[1] do
+            values[#values + 1] = level[2] * (1.0 + 0.01 * (random:next() - 0.5))
+        end
+    end
+
+    return values
+end
+
+local function near(actual: number, expected: number): nil
+    test(math.abs(actual - expected) <= 0.01 * expected, tostring(actual) .. " is not near " .. tostring(expected))
+end
+
+function suite.aSeriesAtOneLevelIsFlat(): nil
+    local result = steady.classify(series({{1000, 100.0}}, 1))
+    test.eq(result.kind, "flat")
+    test.eq(#result.segments, 1)
+    near(result.steady, 100.0)
+end
+
+function suite.aSeriesThatSettlesFasterWarmsUp(): nil
+    local result = steady.classify(series({{25, 300.0}, {75, 180.0}, {900, 100.0}}, 2))
+    test.eq(result.kind, "warmup")
+    test.eq(#result.segments, 3)
+    test.eq(result.segments[3].first, 101)
+    near(result.steady, 100.0)
+end
+
+function suite.aSeriesThatSettlesSlowerSlowsDown(): nil
+    local result = steady.classify(series({{50, 140.0}, {350, 100.0}, {600, 125.0}}, 3))
+    test.eq(result.kind, "slowdown")
+    near(result.steady, 125.0)
+end
+
+function suite.aSeriesThatChangesLateHasNoSteadyState(): nil
+    local values = series({{900, 100.0}, {100, 150.0}}, 4)
+    local result = steady.classify(values)
+    test.eq(result.kind, "no-steady-state")
+    near(result.steady, 150.0)
+end
+
+function suite.noiseAloneIsNotAChange(): nil
+    local random = math.Random(5)
+    local values: {number} = {}
+    for index = 1, 1000 do
+        values[index] = 100.0 * (1.0 + 0.008 * (random:next() - 0.5))
+    end
+    test.eq(steady.classify(values).kind, "flat")
+end
+
+function suite.aBenchmarkTakesTheMeanOfItsProcesses(): nil
+    local processes = {
+        steady.classify(series({{1000, 100.0}}, 6)),
+        steady.classify(series({{100, 200.0}, {900, 110.0}}, 7)),
+    }
+    near(steady.steadyTime(processes), 105.0)
+end
+
+return suite

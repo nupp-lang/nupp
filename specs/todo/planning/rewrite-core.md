@@ -246,6 +246,7 @@ graph TD
   end
   subgraph phase_core_latency_gate["core-latency-gate Pass the tail-latency gate"]
     core_collector_landed["core-collector-landed Land the collector and barrier"]
+    core_scheduler_scaling["core-scheduler-scaling Keep the server's cost flat in parked tasks"]
     core_latency_measured["core-latency-measured Measure the tail-latency gate"]
     core_structure_pass["core-structure-pass Check the new core's size and structure"]
   end
@@ -280,7 +281,8 @@ graph TD
   core_arm64_landed --> core_throughput_measured
   core_throughput_measured --> core_collector_plan
   core_collector_plan --> core_collector_landed
-  core_collector_landed --> core_latency_measured
+  core_collector_landed --> core_scheduler_scaling
+  core_scheduler_scaling --> core_latency_measured
   core_latency_measured --> core_structure_pass
   spec_performance_gates --> core_baselines
   spec_editions_and_migration --> core_edition
@@ -372,6 +374,9 @@ graph TD
   - [ ] `core-collector-landed` Land the collector and barrier
     - Depends on spec: `collector-and-barrier`
     - The fallback report lists no collector fallback on the hot paths of the idiomatic fixtures.
+  - [ ] `core-scheduler-scaling` Keep the server's cost flat in parked tasks
+    - The server fixture's Nupp side serves a request in the same time, within 10%, with one task or 256 parked on `io.net`, and an idle server with 256 parked tasks uses no measurable CPU. Today 256 parked tasks make a request about twelve times slower and burn about 0.6 of a core while idle.
+    - A connection accepted in one task can be handed to a task it spawns and served there. Today its cell closes when the accept loop's iteration ends, before the child runs, and the client sees a reset.
   - [ ] `core-latency-measured` Measure the tail-latency gate
     - The tail-latency gate in [Gates](#gates) passes on both machines.
   - [ ] `core-structure-pass` Check the new core's size and structure

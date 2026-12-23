@@ -1,0 +1,224 @@
+--[[
+A verdict as `report.json` and `report.md`.
+
+The JSON is written field by field in a fixed order, so two reports of the
+same results are the same bytes and a diff between runs shows only what
+moved. `SCHEMA` is its JSON Schema, which `bench/gates/run --schema` prints.
+]]
+module gates.report
+
+local rules = require("gates.rules")
+
+--- The report format's version, bumped when a field changes meaning.
+export const VERSION: integer = 1
+
+local function quote(text: string): string
+    local escaped = text:gsub('[%c"\\]', function(character: string): string
+        return switch character do
+            case '"' -> '\\"'
+            case "\\" -> "\\\\"
+            case "\n" -> "\\n"
+            case "\t" -> "\\t"
+            else -> string.format("\\u%04x", character:byte())
+        end
+    end)
+
+    return '"' .. escaped .. '"'
+end
+
+local function number(value: number): string
+    if value ~= value or value == math.huge or value == -math.huge then
+        return "null"
+    end
+    if math.type(value) == "integer" then
+        return tostring(value)
+    end
+
+    return string.format("%.6g", value)
+end
+
+local function strings(values: {string}): string
+    local quoted: {string} = {}
+    for index, value in ipairs(values) do
+        quoted[index] = quote(value)
+    end
+
+    return "[" .. table.concat(quoted, ", ") .. "]"
+end
+
+local function measureJson(measure: rules.Measure): string
+    return string.format(
+        '{"name": %s, "point": %s, "low": %s, "upper": %s, "bar": %s, "passed": %s}',
+        quote(measure.name),
+        number(measure.point),
+        number(measure.low),
+        number(measure.upper),
+        number(measure.bar),
+        tostring(measure.passed)
+    )
+end
+
+local function benchmarkJson(benchmark: rules.Benchmark): string
+    return string.format(
+        '{"name": %s, "reference": %s, "ratio": %s, "classes": {"flat": %d, "warmup": %d, "slowdown": %d, "noSteadyState": %d}}',
+        quote(benchmark.name),
+        quote(benchmark.reference),
+        number(benchmark.ratio),
+        benchmark.flat,
+        benchmark.warmup,
+        benchmark.slowdown,
+        benchmark.noSteadyState
+    )
+end
+
+local function list(items: {string}): string
+    if #items == 0 then
+        return "[]"
+    end
+
+    return "[\n    " .. table.concat(items, ",\n    ") .. "\n  ]"
+end
+
+--- `report.json` for `verdict`, with the host details `machine` holds as
+--- JSON text.
+export function json(verdict: rules.Verdict, machine: string): string
+    local measures: {string} = {}
+    for index, measure in ipairs(verdict.measures) do
+        measures[index] = measureJson(measure)
+    end
+    local benchmarks: {string} = {}
+    for index, benchmark in ipairs(verdict.benchmarks) do
+        benchmarks[index] = benchmarkJson(benchmark)
+    end
+
+    return table.concat(
+        {
+            "{",
+            '  "version": ' .. tostring(VERSION) .. ",",
+            '  "gate": ' .. quote(verdict.gate) .. ",",
+            '  "status": ' .. quote(verdict.status) .. ",",
+            '  "reason": ' .. quote(verdict.reason) .. ",",
+            '  "fixtures": ' .. strings(verdict.fixtures) .. ",",
+            '  "machine": ' .. machine .. ",",
+            '  "measures": ' .. list(measures) .. ",",
+            '  "benchmarks": ' .. list(benchmarks),
+            "}",
+            "",
+        },
+        "\n"
+    )
+end
+
+--- `report.md` for `verdict`.
+export function markdown(verdict: rules.Verdict, description: string): string
+    local lines: {
+        string
+    } = {
+        "# Gate " .. verdict.gate,
+        "",
+        description .. ".",
+        "",
+        "Status: **" .. verdict.status .. "**" .. (verdict.reason ~= "" and " (" .. verdict.reason .. ")" or ""),
+        "",
+    }
+    if #verdict.measures > 0 then
+        lines[#lines + 1] = "| Measure | Point | 95% interval | Bar | Passed |"
+        lines[#lines + 1] = "| --- | ---: | --- | ---: | --- |"
+        for _, measure in ipairs(verdict.measures) do
+            lines[
+                #lines + 1
+            ] = string.format(
+                "| %s | %s | %s to %s | %s | %s |",
+                measure.name,
+                number(measure.point),
+                number(measure.low),
+                number(measure.upper),
+                number(measure.bar),
+                measure.passed and "yes" or "no"
+            )
+        end
+        lines[#lines + 1] = ""
+    end
+    if #verdict.benchmarks > 0 then
+        lines[#lines + 1] = "| Benchmark | Reference | Ratio | Flat | Warm-up | Slowdown | No steady state |"
+        lines[#lines + 1] = "| --- | --- | ---: | ---: | ---: | ---: | ---: |"
+        for _, benchmark in ipairs(verdict.benchmarks) do
+            lines[
+                #lines + 1
+            ] = string.format(
+                "| %s | %s | %s | %d | %d | %d | %d |",
+                benchmark.name,
+                benchmark.reference,
+                number(benchmark.ratio),
+                benchmark.flat,
+                benchmark.warmup,
+                benchmark.slowdown,
+                benchmark.noSteadyState
+            )
+        end
+        lines[#lines + 1] = ""
+    end
+
+    return table.concat(lines, "\n")
+end
+
+--- The JSON Schema of `report.json`.
+export const SCHEMA = [[
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Nupp performance gate report",
+  "type": "object",
+  "required": ["version", "gate", "status", "reason", "fixtures", "machine", "measures", "benchmarks"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {"const": 1},
+    "gate": {
+      "enum": ["throughput-checkpoint", "throughput", "native-throughput", "tail-latency", "collector-fallbacks", "rebuild"]
+    },
+    "status": {"enum": ["passed", "failed", "unavailable"]},
+    "reason": {"type": "string", "description": "Why the gate failed or is unavailable; empty when it passed"},
+    "fixtures": {"type": "array", "items": {"type": "string"}},
+    "machine": {"type": ["object", "null"], "description": "The host details the run recorded"},
+    "measures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "point", "low", "upper", "bar", "passed"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string"},
+          "point": {"type": ["number", "null"], "description": "Nupp over the reference, or the measured value"},
+          "low": {"type": ["number", "null"], "description": "Lower end of the 95% interval"},
+          "upper": {"type": ["number", "null"], "description": "Upper end of the 95% interval"},
+          "bar": {"type": "number"},
+          "passed": {"type": "boolean", "description": "Whether the point is at or below the bar"}
+        }
+      }
+    },
+    "benchmarks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "reference", "ratio", "classes"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string"},
+          "reference": {"type": "string", "description": "The implementation this benchmark was measured against"},
+          "ratio": {"type": ["number", "null"]},
+          "classes": {
+            "type": "object",
+            "required": ["flat", "warmup", "slowdown", "noSteadyState"],
+            "additionalProperties": false,
+            "properties": {
+              "flat": {"type": "integer"},
+              "warmup": {"type": "integer"},
+              "slowdown": {"type": "integer"},
+              "noSteadyState": {"type": "integer"}
+            }
+          }
+        }
+      }
+    }
+  }
+}
+]]

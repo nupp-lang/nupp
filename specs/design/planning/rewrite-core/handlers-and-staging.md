@@ -209,7 +209,7 @@ Adding a backend adds a directory.
 #### Specialized opcodes
 
 A JIT-free platform still specializes. When a site such as `CALLI` or
-`ANYGET` keeps observing the same receiver type, the interpreter rewrites
+`ANYCAST` keeps observing the same receiver type, the interpreter rewrites
 the instruction in place to a specialized opcode. That opcode's handler is
 the generic handler specialized on the observed fact, generated ahead of time
 with its guard inside. A miss rewrites the site back. Bytecode is data, so

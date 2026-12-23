@@ -34,9 +34,11 @@ bench/gates/run --machine m5-pro --gate throughput build/gates
 
 ### Gate harness
 
-`bench/gates/run` is a Nupp program. It runs the fixtures a gate names,
-applies the statistics below, and writes `report.json` and `report.md`
-under its output directory. A gate is passed or failed only when every
+`bench/gates/run --gate NAME OUT` checks the machine, runs the fixtures
+the gate names, and hands their results to `gates.main`, the Nupp program
+under `bench/gates/src/`, which applies the statistics below and writes
+`report.json` and `report.md` under OUT. `--report NAME OUT` reports on
+the results already in OUT without running anything. A gate is passed or failed only when every
 fixture it names produced a result on that machine. A gate whose input
 does not exist yet, such as the collector fallback report before a
 compiler emits one, is unavailable, and an unavailable gate is not a pass.
@@ -54,11 +56,27 @@ Every ratio is Nupp over the reference, so lower is better, and the report
 gives each ratio's 95% confidence interval beside the point estimate. The
 bars are the plan's; this spec only measures against them.
 
+### Fixture results
+
+Each fixture's runner, `bench/gates/fixtures/FIXTURE/run RESULT`, writes
+one JSON document, and the harness reads `OUT/results/FIXTURE.json`. Times
+and latencies are in whatever unit the fixture chooses, the same on both
+sides, since every gate compares ratios.
+
+| Fixture | Shape |
+| --- | --- |
+| `awfy`, `benchmarks-game` | `benchmarks[]` of `name` and `runs`, where `runs.IMPLEMENTATION` lists one series of iteration times per process, for `nupp` and each reference that ran |
+| `frame`, `server` | `configurations[]` of `name`, `gated` (false for a configuration reported but not gated) and `runs.nupp` and `runs.rust`, each a list of runs of `[value, count]` histogram rows |
+| `fallbacks` | `fixtures[]` of `name`, `report` and `profile`, as [Collector fallbacks](#collector-fallbacks) describes |
+| `compile` | `measures[]` of `name`, `value` and `unit`, checked against the budget of the same name in `bench/gates/budgets.json`: `cold-self-build`, `body-self-build`, `layout-self-build`, `first-diagnostic` and `dev-binary` in seconds and `peak-rss` in GiB |
+
 ### Toolchains
 
-The reference toolchains are pinned in `scripts/toolchain.pins` with a
-digest per host, as LuaJIT already is, and `scripts/toolchain` prints each
-one's prefix:
+The reference toolchains are pinned in `bench/gates/toolchain.pins` with a
+digest per host, and `bench/gates/toolchain` prints each one's prefix. They
+live apart from `scripts/toolchain.pins` because CI keys its caches on that
+file and builds nothing with these. The pinned hosts are the M5 Pro, x86-64
+Linux and arm64 Linux:
 
 | Toolchain | Reference role | Pin |
 | --- | --- | --- |
@@ -66,7 +84,7 @@ one's prefix:
 | HotSpot | Managed runtime | The newest JDK LTS release (JDK 25 at the time of writing), run with C2 and default flags apart from a fixed heap size |
 | GraalVM | Managed runtime | GraalVM Community for the same JDK, its JIT on the JVM |
 | Rust | Native | The newest stable `rustc`, built with `-O` (`--release`) and no target-specific flags |
-| Load generator | Harness | An open-loop HTTP generator that records HdrHistogram output with coordinated-omission correction |
+| Load generator | Harness | wrk2, an open-loop HTTP generator that records HdrHistogram output with coordinated-omission correction, built from source against the repository's pinned LuaJIT, OpenSSL and zlib |
 
 ### Are We Fast Yet
 
@@ -157,6 +175,12 @@ allocations it lists on a hot path, which is any function the fixture's
 profile places above 1% of samples. Until a compiler emits the report,
 the gate is unavailable.
 
+The report is JSON with `fallbacks[]` of `function`, `site` (`FILE:LINE`)
+and `reason`, and the profile is `samples`, a count per function under the
+same names. Each idiomatic fixture leaves `FIXTURE.report.json` and
+`FIXTURE.profile.json` in `OUT/fallbacks/`, and
+`bench/gates/fixtures/fallbacks/run` gathers them into the gate's result.
+
 ### Statistics
 
 Throughput follows Kalibera and Jones, "Rigorous Benchmarking in Reasonable
@@ -244,32 +268,32 @@ graph TD
 
 ## Tasks
 
-- [ ] `gates-harness` Build the gate harness (**PHASE**)
-  - [ ] `gates-toolchains` Pin the comparison toolchains
-    - `scripts/toolchain.pins` pins HotSpot, GraalVM, Rust and the load generator with a SHA-256 per host for the M5 Pro and x86-64 Linux, and `scripts/toolchain java`, `graalvm`, `rust` and `loadgen` print each prefix after verifying its digest.
-  - [ ] `gates-statistics` Implement the throughput and latency statistics
+- [x] `gates-harness` Build the gate harness (**PHASE**)
+  - [x] `gates-toolchains` Pin the comparison toolchains
+    - `bench/gates/toolchain.pins` pins HotSpot, GraalVM, Rust and the load generator with a SHA-256 per host for the M5 Pro, x86-64 Linux and arm64 Linux, and `bench/gates/toolchain java`, `graalvm`, `rust` and `loadgen` print each prefix after verifying its digest.
+  - [x] `gates-statistics` Implement the throughput and latency statistics
     - An in-process Nupp test classifies synthetic series that are flat, warm up, slow down and never settle, and each gets the classification Barrett et al. would give it.
     - An in-process test checks the bootstrapped geometric-mean interval against a closed-form case, and that merging HdrHistograms and correcting for coordinated omission give the expected percentiles on a recorded series.
-  - [ ] `gates-report` Report each gate as passed, failed or unavailable
+  - [x] `gates-report` Report each gate as passed, failed or unavailable
     - `bench/gates/run --gate NAME OUT` writes `report.json` and `report.md` with each fixture's numbers, ratio, interval and verdict, and `--schema` prints the JSON Schema of `report.json`.
     - A gate missing a fixture result reports unavailable, and an in-process test holds each gate in [Gate harness](#gate-harness) to its bar on recorded inputs at, just under and just over it.
     - The run refuses to start on a loaded machine, as [Machine control](#machine-control) says.
-- [ ] `gates-fixtures` Build the fixtures (**PHASE**) (**PARALLEL**)
-  - [ ] `gates-awfy` Port Are We Fast Yet
+- [x] `gates-fixtures` Build the fixtures (**PHASE**) (**PARALLEL**)
+  - [x] `gates-awfy` Port Are We Fast Yet
     - `bench/awfy/` holds the fourteen benchmarks in Nupp and Rust, and the Lua and Java versions vendored from a pinned commit with the MIT license under `notices/`.
     - Every version passes `verifyResult` at the default and the smallest input size, and a run stops when two versions disagree.
-  - [ ] `gates-benchmarks-game` Write the Benchmarks Game subset
+  - [x] `gates-benchmarks-game` Write the Benchmarks Game subset
     - `bench/benchmarks-game/` holds binary-trees, fannkuch-redux, fasta, k-nucleotide, mandelbrot, n-body, reverse-complement and spectral-norm in Nupp, Java and Rust, single-threaded, without explicit SIMD or `unsafe`.
     - Each program's output matches the reference output for its input size.
-  - [ ] `gates-frame-fixture` Build the frame fixture
+  - [x] `gates-frame-fixture` Build the frame fixture
     - The Nupp and Rust versions run 36,000 frames after 600 frames of warm-up and report p50, p99, p999 and max frame time, with snapshot capture as a separate configuration.
     - Both versions reach the same world checksum after the last frame.
-  - [ ] `gates-server-fixture` Build the server fixture
+  - [x] `gates-server-fixture` Build the server fixture
     - The Nupp server on libuv and the Rust server on tokio and hyper answer the same requests with byte-identical responses.
     - A run measures the Rust server's saturation throughput, then reports p50, p99, p999 and max at 50% and 80% of it for both servers from coordinated-omission-corrected histograms.
-  - [ ] `gates-compile-fixtures` Add compile-time fixtures
+  - [x] `gates-compile-fixtures` Add compile-time fixtures
     - `bench/gates/run --gate rebuild` reports the cold self-build, body-edit and layout-edit self-builds and peak RSS from `bench/compiler-reuse`, plus time to first diagnostic and time to a runnable dev binary after a private body edit.
-  - [ ] `gates-fallback-reader` Read the collector fallback report
+  - [x] `gates-fallback-reader` Read the collector fallback report
     - The `collector-fallbacks` gate counts fallbacks on hot paths from a recorded report in an in-process test, and reports unavailable when no compiler emits the report.
 - [ ] `gates-baselines` Record the baselines (**PHASE**)
   - [ ] `gates-baseline-runs` Run every gate on today's compiler

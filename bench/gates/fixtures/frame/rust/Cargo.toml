@@ -1,0 +1,11 @@
+[package]
+name = "frame"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+
+[profile.release]
+codegen-units = 1
+lto = true

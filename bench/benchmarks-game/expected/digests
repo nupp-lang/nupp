@@ -1,0 +1,13 @@
+# The SHA-256 of each program's output at the sizes in ../sizes that the
+# game has no reference output for, which every version wrote. Record them with
+# `bench/gates/fixtures/benchmarks-game/run --digests`.
+# NAME              SIZE      SHA-256 of the output, which every version wrote
+binary-trees        15        92b6df65f712164fc10a53dbc1085312406b233110001316a85b78ed0a16cfab
+fannkuch-redux      9         8240a83dc671a1906b1f4ce51a46866362bec862c62128f4429ec1f3e7bf1bb8
+fasta               500000    1dc21045102d2131a8ad4ee8cc426053b17bde4fe108539af7da33eb317fca93
+k-nucleotide        100000    538e644c7a90dfaea49e4cc64a4975de41ca0dd086f67ebf74c071b4291f3492
+mandelbrot          1000      66b74292639771ac7a6d9307c2a1985b0be22b09f28159cc142f0af988532789
+n-body              200000    9f7da97662c75f746058a652d3e961ae8d291b7aa2e4edcc236b3be40daa595b
+reverse-complement  500000    0051559c5d8f93220a2bf0cd0ced290cca4487c8579b6f68279ede611663822f
+spectral-norm       400       f7c672a6d4bef189bb0d57f9506dc827209a6d39a204090d3017dd3d9e4561ba
+fasta               100000    2907f3fb66fea247549c0f26b5b5d5cd1940a055574b72dad344283e1eb0fd10

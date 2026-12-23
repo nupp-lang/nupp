@@ -102,7 +102,7 @@ alone. Representative families:
 | Allocation | `NEW.FRAME`, `NEW.REGION`, `NEW.OWNED`, `NEW.GC`, each with a type id |
 | Suspension | `YIELD`, `AWAIT`, permitted only in a function flagged as suspending |
 | Failure | `PANIC`, which unwinds to the task or worker boundary |
-| Dynamic edge | `ANYGET`, `ANYCALL`, `ANYCAST`, used only where code holds an `any` |
+| Dynamic edge | `ANYBOX` wraps a typed value with its type id, and `ANYCAST` narrows an `any` to a type, checked against the box's type id. Nothing else reads an `any`, so field access and calls run on the narrowed value |
 
 Each family is declared in its own file beside its handlers, and the opcode
 numbering, decoder and verifier table are generated from those

@@ -1,0 +1,164 @@
+#!/bin/sh
+# Installs the reference toolchains the performance gates compare Nupp against,
+# pinned in bench/gates/toolchain.pins, and prints each one's prefix.
+#
+#   bench/gates/toolchain java|graalvm|rust|loadgen...
+#
+# `java` and `graalvm` print a JDK home, `rust` a prefix holding bin/rustc and
+# bin/cargo, and `loadgen` a prefix holding bin/wrk. An archive is checked
+# against its digest before a byte of it is unpacked, and a prefix is unpacked
+# beside its final name and renamed, so a killed run never leaves a
+# half-installed prefix that a later one trusts.
+set -eu
+ROOT=$(CDPATH='' cd -- "$(dirname "$0")/../.." && pwd)
+. "$ROOT/bench/gates/toolchain.pins"
+
+die() {
+    printf 'gates toolchain: %s\n' "$*" >&2
+    exit 1
+}
+note() { printf 'gates toolchain: %s\n' "$*" >&2; }
+
+if command -v shasum >/dev/null 2>&1; then
+    sha256_stdin() { shasum -a 256 | cut -d' ' -f1; }
+elif command -v sha256sum >/dev/null 2>&1; then
+    sha256_stdin() { sha256sum | cut -d' ' -f1; }
+else
+    die "no sha256 tool found; install shasum or sha256sum"
+fi
+sha256() { sha256_stdin < "$1"; }
+short() { printf '%s' "$1" | cut -c1-16; }
+
+# Beside the repository's shared toolchain cache, so every worktree of this
+# checkout shares one copy of each reference.
+CACHE="$(dirname "$(sh "$ROOT/scripts/toolchain" --prefix)")/gates"
+HOST=$(sh "$ROOT/scripts/stage0-runtime" --host)
+HOST_KEY=$(printf '%s' "$HOST" | tr 'a-z-' 'A-Z_')
+
+# The pin named GATE_$1_<host>, or nothing when this host has none.
+pin() { eval "printf '%s' \"\${GATE_${1}_${HOST_KEY}:-}\""; }
+
+# The archive at URL $1, cached by its digest $2 and verified before use.
+fetch() {
+    url=$1 digest=$2
+    file="$CACHE/archives/$digest"
+    if [ -f "$file" ] && [ "$(sha256 "$file")" = "$digest" ]; then
+        printf '%s\n' "$file"
+        return 0
+    fi
+
+    mkdir -p "$CACHE/archives"
+    note "fetching $url"
+    if ! curl --fail --location --silent --show-error --output "$file.$$" "$url"; then
+        rm -f "$file.$$"
+        die "cannot download $url"
+    fi
+
+    found=$(sha256 "$file.$$")
+    if [ "$found" != "$digest" ]; then
+        rm -f "$file.$$"
+        die "$url has digest $found, expected $digest; refusing to unpack it"
+    fi
+
+    mv "$file.$$" "$file"
+    printf '%s\n' "$file"
+}
+
+# A fresh staging directory beside prefix $1.
+staging() {
+    rm -rf "$1.$$"
+    mkdir -p "$1.$$"
+    printf '%s\n' "$1.$$"
+}
+
+# Marks staging directory $1 complete and moves it to prefix $2.
+publish() {
+    printf 'done\n' > "$1/.complete"
+    rm -rf "$2"
+    mv "$1" "$2"
+}
+
+# A JDK home from the GATE_$1 pins: Temurin for HotSpot, or GraalVM.
+jdk() {
+    name=$1
+    file=$(pin "${name}_FILE")
+    digest=$(pin "${name}_SHA256")
+    [ -n "$file" ] && [ -n "$digest" ] || die "no $name pin for $HOST in bench/gates/toolchain.pins"
+    eval "base=\$GATE_${name}_BASE"
+    prefix="$CACHE/$(printf '%s' "$name" | tr 'A-Z' 'a-z')-$(short "$digest")"
+    if [ ! -f "$prefix/.complete" ]; then
+        archive=$(fetch "$base/$file" "$digest")
+        stage=$(staging "$prefix")
+        tar -xf "$archive" -C "$stage" || die "cannot unpack $file"
+        publish "$stage" "$prefix"
+    fi
+
+    # The archive holds one top directory, and macOS keeps the JDK under
+    # Contents/Home inside it.
+    home=$(find "$prefix" -mindepth 1 -maxdepth 1 -type d | head -n 1)
+    [ -x "$home/Contents/Home/bin/java" ] && home="$home/Contents/Home"
+    [ -x "$home/bin/java" ] || die "$name has no bin/java under $prefix"
+    printf '%s\n' "$home"
+}
+
+# rustc, cargo and the standard library, installed into one prefix. rustc finds
+# its sysroot beside its own executable, so the prefix works after the rename.
+rust() {
+    rustc=$(pin RUST_RUSTC_SHA256)
+    cargo=$(pin RUST_CARGO_SHA256)
+    std=$(pin RUST_STD_SHA256)
+    [ -n "$rustc" ] && [ -n "$cargo" ] && [ -n "$std" ] \
+        || die "no Rust pin for $HOST in bench/gates/toolchain.pins"
+    prefix="$CACHE/rust-$(printf '%s %s %s' "$rustc" "$cargo" "$std" | sha256_stdin | cut -c1-16)"
+    if [ ! -f "$prefix/.complete" ]; then
+        stage=$(staging "$prefix")
+        for component in "rustc:$rustc" "cargo:$cargo" "rust-std:$std"; do
+            name=${component%%:*}
+            archive=$(fetch "$GATE_RUST_BASE/$name-$GATE_RUST_VERSION-$HOST.tar.xz" "${component#*:}")
+            mkdir "$stage/$name"
+            tar -xf "$archive" -C "$stage/$name" || die "cannot unpack $name"
+            bash "$stage/$name/$name-$GATE_RUST_VERSION-$HOST/install.sh" \
+                --prefix="$stage/prefix" --disable-ldconfig >&2
+            rm -rf "${stage:?}/$name"
+        done
+        publish "$stage" "$prefix"
+    fi
+
+    [ -x "$prefix/prefix/bin/rustc" ] || die "Rust has no bin/rustc under $prefix"
+    printf '%s\n' "$prefix/prefix"
+}
+
+# wrk2, built against the pinned LuaJIT, OpenSSL and zlib.
+loadgen() {
+    luajit=$(sh "$ROOT/scripts/toolchain" luajit)
+    openssl=$(sh "$ROOT/scripts/native-libraries" openssl | tail -n 1)
+    zlib=$(sh "$ROOT/scripts/native-libraries" zlib | tail -n 1)
+    key=$(printf '%s\n%s\n%s\n%s\n%s\n' "$GATE_WRK2_SHA256" "$(sha256 "$ROOT/bench/gates/wrk2.patch")" \
+        "$luajit" "$openssl" "$zlib" | sha256_stdin | cut -c1-16)
+    prefix="$CACHE/wrk2-$key"
+    if [ ! -f "$prefix/.complete" ]; then
+        archive=$(fetch "$GATE_WRK2_URL" "$GATE_WRK2_SHA256")
+        stage=$(staging "$prefix")
+        tar -xf "$archive" -C "$stage" || die "cannot unpack wrk2"
+        source="$stage/wrk2-$GATE_WRK2_REV"
+        patch -f -p1 -d "$source" < "$ROOT/bench/gates/wrk2.patch" >&2
+        make -C "$source" CC="${CC:-cc}" LUAJIT="$luajit" OPENSSL="$openssl" ZLIB="$zlib" >&2
+        mkdir "$stage/bin"
+        cp "$source/wrk" "$stage/bin/wrk"
+        rm -rf "$source"
+        publish "$stage" "$prefix"
+    fi
+
+    printf '%s\n' "$prefix"
+}
+
+[ "$#" -gt 0 ] || die "usage: bench/gates/toolchain java|graalvm|rust|loadgen..."
+for component in "$@"; do
+    case "$component" in
+        java) jdk JAVA ;;
+        graalvm) jdk GRAALVM ;;
+        rust) rust ;;
+        loadgen) loadgen ;;
+        *) die "unknown component $component; expected java, graalvm, rust or loadgen" ;;
+    esac
+done

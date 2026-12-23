@@ -1,0 +1,103 @@
+--[[
+fasta: write three DNA sequences, one repeating a fixed fragment and two drawn
+from weighted alphabets by a linear congruential generator.
+]]
+module bgame.fasta
+
+local LINE: integer = 60
+local IM: integer = 139968
+local IA: integer = 3877
+local IC: integer = 29573
+
+local ALU: string = "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGG"
+    .. "GAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGA"
+    .. "CCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAAT"
+    .. "ACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCA"
+    .. "GCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGG"
+    .. "AGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCC"
+    .. "AGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA"
+
+--- A weighted alphabet: each symbol beside the chance of drawing it.
+local record Alphabet
+    symbols: {string}
+
+    weights: {number}
+end
+
+local IUB = Alphabet(
+    symbols = {"a", "c", "g", "t", "B", "D", "H", "K", "M", "N", "R", "S", "V", "W", "Y"},
+    weights = {0.27, 0.12, 0.12, 0.27, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02}
+)
+
+local HOMO_SAPIENS = Alphabet(
+    symbols = {"a", "c", "g", "t"},
+    weights = {0.3029549426680, 0.1979883004921, 0.1975473066391, 0.3015094502008}
+)
+
+--- The generator's state, carried from one sequence to the next.
+local record Random
+    last: integer = 42
+
+    function next(self, max: number): number
+        self.last = (self.last * IA + IC) % IM
+
+        return max * self.last / IM
+    end
+end
+
+local function repeated(out: {string}, header: string, source: string, n: integer): nil
+    out[#out + 1] = header
+    local doubled = source .. source
+    local length = #source
+    local start = 0
+    local remaining = n
+    while remaining > 0 do
+        local width: integer = math.min(LINE, remaining)
+        out[#out + 1] = doubled:sub(start + 1, start + width)
+        out[#out + 1] = "\n"
+        start = (start + width) % length
+        remaining = remaining - width
+    end
+end
+
+local function drawn(out: {string}, header: string, alphabet: Alphabet, n: integer, random: Random): nil
+    out[#out + 1] = header
+    local cumulative: {number} = {}
+    local total = 0.0
+    for i, weight in ipairs(alphabet.weights) do
+        total = total + weight
+        cumulative[i] = total
+    end
+    local symbols = alphabet.symbols
+    local last = #symbols
+    local line: {string} = {}
+    local remaining = n
+    while remaining > 0 do
+        local width: integer = math.min(LINE, remaining)
+        for column = 1, width do
+            local r = random:next(1.0)
+            local chosen = last
+            for i = 1, last do
+                if r < cumulative[i] then
+                    chosen = i
+                    break
+                end
+            end
+            line[column] = symbols[chosen]
+        end
+        out[#out + 1] = table.concat(line, "", 1, width)
+        out[#out + 1] = "\n"
+        remaining = remaining - width
+    end
+end
+
+--- The program's output for `n`.
+export function run(n: integer, input: string): string
+    local out: {string} = {}
+    local random = Random()
+    repeated(out, ">ONE Homo sapiens alu\n", ALU, n * 2)
+    drawn(out, ">TWO IUB ambiguity codes\n", IUB, n * 3, random)
+    drawn(out, ">THREE Homo sapiens frequency\n", HOMO_SAPIENS, n * 5, random)
+
+    return table.concat(out)
+end
