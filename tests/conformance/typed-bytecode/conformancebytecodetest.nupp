@@ -41,8 +41,7 @@ conformance.case(
     function(): nil
         conformance.present("src/nupp/core/bytecode/*.nupp")
         conformance.holds("src/nupp/runtime/typed/handlers/opcodes.list", "EXT")
-    end,
-    INTERPRETER
+    end
 )
 
 conformance.case(
