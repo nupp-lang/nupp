@@ -241,8 +241,8 @@ frame.run(application)
 `coroutine.create` captures the handler active when the coroutine is created,
 even if another handler resumes it. `coroutine.wrap` follows the same rule.
 `coroutine.resume` keeps its ordinary behavior. Work created outside a handler
-inherits none; native waits drive readiness sources on the current thread, while
-browser waits require the application's root coroutine or an installed handler.
+inherits none. Without a handler, waits drive readiness sources on the
+current thread.
 `coroutine.cansuspend()` reports whether waiting is permitted here.
 
 Closing an installation cancels outstanding waits inherited from it. A coroutine

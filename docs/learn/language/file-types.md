@@ -5,9 +5,8 @@ redirects: learn/language/gradual-typing
 
 # File types
 
-A file's extension says what it holds: Nupp source, an interface somebody else
-implements, or plain Lua the toolchain runs unchanged. One project mixes all
-three, and a module's name never includes the extension.
+A project can mix checked `.nupp` modules and plain `.lua` files.
+Import either by module name, without the file extension.
 
 ```nupp
 module models

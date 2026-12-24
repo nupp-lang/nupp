@@ -217,8 +217,8 @@ assert(made.x == 3)           -- read by name, through the declaration
 
 Two structs with the same layout in two modules are two types, because the
 id names the declaration, not the layout. Code that knows a struct's static
-type reads its fields at their offsets and never looks at the id. Where a
-struct behaves differently from LuaJIT FFI cdata:
+type reads its fields at their offsets and never looks at the id. Lua code
+can use the declared type in the following ways.
 
 - Lua reads and writes a scalar field by name: a number, an integer or a
   boolean. A nested struct, a fixed array, a vector, a pointer or a bitfield
@@ -228,7 +228,7 @@ struct behaves differently from LuaJIT FFI cdata:
   the same arity are not told apart by their parameter types: the first
   declared runs.
 - `getmetatable` of a struct answers the table its declaration gives its
-  instances, where LuaJIT answers `"ffi"`.
+  instances.
 - Bytes that reach a program without a struct's type, such as storage cast
   from a raw pointer, carry no type id: `is` answers false for them, and Lua
   cannot name their fields.

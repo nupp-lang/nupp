@@ -49,11 +49,9 @@ function, with `backend` set to `"core"`.
 
 ## Optimization passes
 
-There are none. The optimizer rewrote the Lua the compiler used to generate,
-and went with it, along with the options that drove it: `-O0`, `-O1` and `-O2`,
-`--remarks`, `--remarks-for`, `--remarks-out` and `-Zno-opt` are unknown options
-now, a manifest target takes no `optimize` key, and no `OPT` remark is
-reported.
+The VM can compile hot code while a program runs. The instruction
+listing shows the input to the VM. It does not show which code ran
+natively in a particular execution.
 
 ## Measuring
 

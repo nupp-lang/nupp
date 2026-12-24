@@ -916,8 +916,8 @@ built app in 2.4s: 2 compiled, 0 reused
 ```
 
 One activity is current at a time, so the second line's parts add up to the
-whole rather than overlapping; `bundle` is lowering the binary's image and
-stamping it. A module is charged for its own checking and not for the
+whole rather than overlapping; `bundle` is preparing the program
+bundle. A module is charged for its own checking and not for the
 dependencies its check pulled in, so the list names where the time went rather
 than whichever module happened to be reached first.
 
@@ -1723,10 +1723,9 @@ two. A mismatch keeps the stages for inspection and exits 1. See
 [build.md](../learn/projects/build.md#self-hosting) for what `selfHost`
 configures.
 
-`--binary` names the target it stamped and the size the two runs agreed on. A
+`--binary` names the target it packaged and the size the two runs agreed on. A
 mismatch keeps both stages for inspection and exits 1. See
-[distribution.md](distribution.md) for the payload format whose determinism
-this verifies.
+[distribution.md](distribution.md) for the packaging check.
 
 `--package-seed DIR` then packages stage three's compiler and runtime as a
 release-ready seed archive in `DIR`, with its SHA-256 digest beside it, and
@@ -2165,7 +2164,7 @@ the tag before publishing it.
 `--json` adds the runtime underneath:
 
 ```json
-{"version": "1.2.3", "runtime": "Nupp VM"}
+{"ok": true, "runtime": "Lua 5.5", "version": "1.2.3"}
 ```
 
 Answering costs nothing but starting the process: the number is a string in the

@@ -4,9 +4,9 @@ order: 50
 
 # Nupp syntax
 
-Nupp's grammar has two layers: LuaJIT's Lua dialect, and a typed layer written
-on top of it. Both are implemented, and
-[the ABNF grammar](../../reference/grammar.md) is the normative definition.
+Nupp adds type annotations and declarations to a Lua-based expression and
+statement syntax. See [the grammar](../../reference/grammar.md) for the
+complete rules.
 
 ```nupp
 local prices = {10, 20, 30}
@@ -21,9 +21,8 @@ declarations, and contracts the checker reads.
 
 ## Level 0: untyped base
 
-Level 0 is LuaJIT 3.0's dialect in full. See [the syntax-extension umbrella
-issue](https://github.com/LuaJIT/LuaJIT/issues/1475) for the extensions LuaJIT
-tracks. Nupp implements every one of them and takes nothing away.
+The base language includes bit operators, compound assignment, short
+functions and nil-aware access.
 
 ### Bit and arithmetic operators
 
@@ -83,8 +82,7 @@ local function describe(user: User?): string
 end
 ```
 
-`??=` assigns only when the target is `nil`, and is Nupp's own addition. The
-other two are LuaJIT's.
+`??=` assigns only when the target is `nil`.
 
 ```nupp:fragment
 local function fill(user: User): nil
@@ -409,15 +407,13 @@ The expression form is recognized only as `switch selector do ... end`. The
 required `do` is the unambiguous boundary after an arbitrary selector, and it
 keeps `switch(x)`, `switch {x}`, and `switch "x"` as ordinary Lua calls.
 
-## Compatibility with Lua and LuaJIT
+## Compatibility with Lua
 
-### Plain Lua is valid Nupp
+A `.lua` file uses the untyped language. In a `.nupp` file, the parser also
+recognizes declarations and the checker validates their uses. For runtime
+differences, see [Differences from Lua](lua-differences.md).
 
-Every valid LuaJIT program is a valid Nupp program. The compiler's test suite
-pins this against a large body of real-world Lua: it must parse with no errors,
-round-trip byte for byte, and check with no diagnostics.
-
-There is exactly one deliberate overlap. Lua reads
+Lua reads
 
 ```lua
 local type Alias = 5
@@ -438,9 +434,8 @@ house-style judgement a project can turn off.
 
 ### Builtin functions
 
-LuaJIT's `table.new` and `table.clear`, and Nupp's own `table.clone`, are
-available directly in Nupp source, with no `require`. Recognition follows the
-prelude definition, so a local named `table` is left alone.
+`table.new`, `table.clear` and `table.clone` are available directly.
+A local named `table` shadows the standard library.
 
 ```nupp
 local buffer = table.new(64, 0)
