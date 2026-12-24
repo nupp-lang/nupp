@@ -361,7 +361,7 @@ graph TD
 - [ ] `core-interpreter-landed` Run the conformance suite on the new interpreter (**PHASE**)
   - Depends on spec: `core-interpreter`
   - The conformance suite passes on the interpreter derived from the handlers, and comptime results reach the image as frozen heap data.
-- [ ] `core-stencil-plan` Write the stencil tier spec (**PHASE**)
+- [x] `core-stencil-plan` Write the stencil tier spec (**PHASE**)
   - Writes spec: `specs/todo/compiler/stencil-tier.md`
   - The spec has `## Requirements`, `## Design` and `## Tasks`, builds clang-built stencils on arm64 and x86-64 and dev builds from them, and has the compiler build itself on the new core.
   - Its last phase deletes the untyped bytecode and the `gueststep` handlers.
@@ -395,7 +395,7 @@ graph TD
     - The optimizing tier runs on arm64 with the same graph as on x86-64.
   - [ ] `core-throughput-measured` Measure the throughput gates
     - The throughput and native throughput gates in [Gates](#gates) pass on both machines.
-- [ ] `core-collector-plan` Write the collector and barrier spec (**PHASE**)
+- [x] `core-collector-plan` Write the collector and barrier spec (**PHASE**)
   - Writes spec: `specs/todo/runtime/collector-and-barrier.md`
   - The spec has `## Requirements`, `## Design` and `## Tasks`, and builds the shared barrier, untraced storage, the frozen start-up region, time-sliced collection and safepoint elision the placement contract fixes.
   - Its tasks include what `snapshot-dirty-tracking` and `snapshot-delta-capture` need from the barrier.
