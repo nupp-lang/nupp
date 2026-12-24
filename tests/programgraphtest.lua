@@ -2371,7 +2371,7 @@ function M.checkedBuiltinRequireProjectsTheSameSharedValueAsTheBuiltinName()
         end
         test.eq(imports, 1)
         assert(projections >= 3)
-        assert(loader and loader.obj.token.definition.filename == 'nupp:lua.d.nupp')
+        assert(loader and loader.obj.token.definition.filename == 'nupp:globals.nupp')
         local complete = program.compile(p, route.profile())
         assert(require('nupp.compiler.vm.coregraphexecutable').fromChecked(complete, 8))
         local g = complete.graphs[p.entry + 1]

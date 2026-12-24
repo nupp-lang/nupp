@@ -255,7 +255,7 @@ local function environmentWithPreludeDiagnostic(severity)
                 code = "TEST",
                 severity = severity == "warning" and "warning" or "error",
                 msg = "injected prelude diagnostic",
-                filename = "prelude.d.nupp",
+                filename = "nupp:globals.nupp",
                 line = 1,
                 col = 1,
                 offset = 1,

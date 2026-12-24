@@ -94,6 +94,20 @@ end
 
 local M = {}
 
+function M.retiredFilesCannotProduceExecutableChunks()
+    local corechunk = require("nupp.compiler.vm.corechunk")
+    local path = "src/widget.d.nupp"
+    local source = "return 42"
+
+    local function refused(chunk, reason)
+        assert(chunk == nil, "a retired input produced an executable chunk")
+        assert(reason:find("retired", 1, true) and reason:find("widget.nupp", 1, true), reason)
+    end
+
+    refused(corechunk.compileProgram(source, path, "@" .. path, "widget", true))
+    refused(corechunk.compileModule(source, path, "@" .. path))
+end
+
 function M.parsesChecksAndRunsDeclaredExports()
     withProject(
         {
@@ -750,9 +764,9 @@ function M.nestedManifestsBoundTheSourceWalk()
     )
 end
 
--- An include root is an explicit root: one inside another project is walked
--- as before, though that project's directory holds a manifest.
--- base-passes: a guard that the nested-manifest stop still walks an explicit include root, as the base does
+-- An include root is an explicit root: one inside another project is walked as before,
+-- though that project's directory holds a manifest. base-passes: a guard that the
+-- nested-manifest stop still walks an explicit include root, as the base does
 function M.anIncludeRootInsideAnotherProjectIsStillWalked()
     withProject(
         {

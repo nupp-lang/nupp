@@ -10,6 +10,21 @@ const span = require("bytes.span")
 const byteio = require("nupp.io.internal.bytes")
 const storage = require("nupp.runtime.provider.heapstorage")
 
+const {type Interest, type StreamMode, type ErrorMode} = require("io.internal.process.types")
+const {type Path} = require("io.internal.files.path")
+
+-- Frozen host spawn descriptor, distinct from the public process.Options names.
+export type SpawnOptions = {
+    args: {string},
+    cwd: Path?,
+    env: {[string]: string}?,
+    clearEnv: boolean?,
+    stdin: StreamMode?,
+    stdout: StreamMode?,
+    stderr: ErrorMode?,
+    timeoutMs: integer?
+}
+
 const AGAIN_LINUX = 11
 const AGAIN_BSD = 35
 const INTERRUPTED = 4
@@ -50,7 +65,7 @@ end
 
 -- Only the existing private host descriptor uses clearEnv; public process
 -- options and the process state machine remain in their shared modules.
-export function spawn(options: any): (any?, any?, any?, any?, integer, string?, integer?)
+export function spawn(options: SpawnOptions): (any?, any?, any?, any?, integer, string?, integer?)
     for _, argument in ipairs(options.args) do
         if argument:find("\0", 1, true) then
             return nil, nil, nil, nil, 0, "process argument contains NUL", INVALID
@@ -211,7 +226,7 @@ local record Readiness
     end
 end
 
-export function waitReady(interest: any, milliseconds: number): integer
+export function waitReady(interest: Interest, milliseconds: number): integer
     const readiness = Readiness()
     readiness.descriptor = pollcalls.open()
     if readiness.descriptor < 0 then

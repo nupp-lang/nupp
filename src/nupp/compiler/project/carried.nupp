@@ -5,16 +5,11 @@ one is read from.
 Two readers need the same answer. The project environment resolves a `require`
 of one of these names to its file, and the declaration fingerprint stamps
 stored checks with the content of every file a check can read. Kept here, the
-two cannot drift: a module added to either map is resolved and stamped at once.
+two cannot drift: a module added to the map is resolved and stamped at once.
 ]]
 module nupp.compiler.project.carried
 
--- Bundled module declarations (require("ffi") etc.). One relative path
--- reaches them whether they are on disk beside the compiled modules or carried
--- inside the stage-0 bundle.
-export const declarations: {
-    [string]: string
-} = {["ffi"] = "/decls/ffi.d.nupp", ["nupp.workers.native"] = "/nupp/workers/native.d.nupp",}
+const corelibrary = require("nupp.compiler.vm.corelibrary")
 
 -- The standard library, which is this compiler's own Nupp rather than a description
 -- of someone else's C. It is typed already, so there is nothing to declare a second
@@ -38,7 +33,6 @@ export const implementations: {
     ["io.net"] = "/io/net/init.nupp",
     ["io.net.internal.contracts"] = "/io/net/internal/contracts.nupp",
     ["io.net.internal.tls"] = "/io/net/internal/tls.nupp",
-    ["nupp.runtime.rawcoroutine"] = "/nupp/runtime/rawcoroutine.nupp",
     ["nupp.runtime.standardcoroutine"] = "/nupp/runtime/standardcoroutine.nupp",
     ["warn"] = "/warn.nupp",
     ["types"] = "/types/init.nupp",
@@ -274,16 +268,55 @@ export const implementations: {
     ["nupp.runtime.fileglob"] = "/nupp/runtime/fileglob.nupp",
     ["nupp.runtime.filepaths"] = "/nupp/runtime/filepaths.nupp",
     ["nupp.runtime.temporaryhooks"] = "/nupp/runtime/temporaryhooks.nupp",
+    ["nupp.compiler.corecdecl"] = "/nupp/compiler/corecdecl.nupp",
+    ["nupp.compiler.nativecdecl"] = "/nupp/compiler/nativecdecl.nupp",
+    ["nupp.generator"] = "/nupp/generator.nupp",
+    ["nupp.runtime.files"] = "/nupp/runtime/files.nupp",
+    ["nupp.runtime.processes"] = "/nupp/runtime/processes.nupp",
+    ["nupp.runtime.provider.coreclock"] = "/nupp/runtime/provider/coreclock.nupp",
+    ["nupp.runtime.provider.corehttp"] = "/nupp/runtime/provider/corehttp.nupp",
+    ["nupp.runtime.provider.corenethost"] = "/nupp/runtime/provider/corenethost.nupp",
+    ["nupp.runtime.provider.coreprocesshost"] = "/nupp/runtime/provider/coreprocesshost.nupp",
+    ["nupp.runtime.provider.coresystem"] = "/nupp/runtime/provider/coresystem.nupp",
+    ["nupp.runtime.provider.heapstorage"] = "/nupp/runtime/provider/heapstorage.nupp",
+    ["nupp.runtime.reactor"] = "/nupp/runtime/reactor.nupp",
+    ["nupp.vm.clock"] = "/nupp/vm/clock.nupp",
+    ["nupp.vm.files"] = "/nupp/vm/files.nupp",
+    ["nupp.vm.http"] = "/nupp/vm/http.nupp",
+    ["nupp.vm.net"] = "/nupp/vm/net.nupp",
+    ["nupp.vm.process"] = "/nupp/vm/process.nupp",
+    ["nupp.vm.uri"] = "/nupp/vm/uri.nupp",
+    ["nupp.runtime.provider.coreuri"] = "/nupp/runtime/provider/coreuri.nupp",
+    ["nupp.runtime.provider.corechannels"] = "/nupp/runtime/provider/corechannels.nupp",
+    ["nupp.runtime.provider.corewakes"] = "/nupp/runtime/provider/corewakes.nupp",
+    ["nupp.runtime.provider.coreworkers"] = "/nupp/runtime/provider/coreworkers.nupp",
+    ["nupp.runtime.provider.coreworkersnative"] = "/nupp/runtime/provider/coreworkersnative.nupp",
+    ["nupp.runtime.scheduler"] = "/nupp/runtime/scheduler.nupp",
+    ["nupp.runtime.taskownership"] = "/nupp/runtime/taskownership.nupp",
+    ["nupp.suspension.internal.coroutines"] = "/nupp/suspension/internal/coroutines.nupp",
+    ["nupp.suspension.internal.provider"] = "/nupp/suspension/internal/provider.nupp",
+    ["nupp.workers.native"] = "/nupp/workers/native.nupp",
+    ["nupp.compiler.floatparts"] = "/nupp/compiler/floatparts.nupp",
+    ["nupp.compiler.project.plaincodec"] = "/nupp/compiler/project/plaincodec.nupp",
+    ["nupp.compiler.vm.imagebytes"] = "/nupp/compiler/vm/imagebytes.nupp",
+    ["nupp.runtime.coderecipe"] = "/nupp/runtime/coderecipe.nupp",
+    ["nupp.runtime.coroutineconstructors"] = "/nupp/runtime/coroutineconstructors.nupp",
+    ["nupp.runtime.libraryvalues"] = "/nupp/runtime/libraryvalues.nupp",
+    ["nupp.runtime.luaargs"] = "/nupp/runtime/luaargs.nupp",
+    ["nupp.runtime.luaio"] = "/nupp/runtime/luaio.nupp",
+    ["nupp.runtime.luaprocess"] = "/nupp/runtime/luaprocess.nupp",
+    ["nupp.runtime.luastreams"] = "/nupp/runtime/luastreams.nupp",
+    ["nupp.runtime.provider.corereflection"] = "/nupp/runtime/provider/corereflection.nupp",
+    ["nupp.vm"] = "/nupp/vm.nupp",
+    ["nupp.vm.snapshot"] = "/nupp/vm/snapshot.nupp",
     ["nupp.runtime.provider.corefiles"] = "/nupp/runtime/provider/corefiles.nupp",
     ["nupp.runtime.provider.coresnapshot"] = "/nupp/runtime/provider/coresnapshot.nupp",
     ["nupp.runtime.provider.coregames"] = "/nupp/runtime/provider/coregames.nupp",
     ["nupp.runtime.provider.coretemporary"] = "/nupp/runtime/provider/coretemporary.nupp",
-    ["nupp.runtime.filesystemcalls"] = "/nupp/runtime/filesystemcalls.d.nupp",
     ["nupp.runtime.standardtable"] = "/nupp/runtime/standardtable.nupp",
     ["nupp.runtime.keyset"] = "/nupp/runtime/keyset.nupp",
     ["nupp.runtime.standardmath"] = "/nupp/runtime/standardmath.nupp",
     ["nupp.runtime.hashset"] = "/nupp/runtime/hashset.nupp",
-    ["nupp.runtime.hostcalls"] = "/nupp/runtime/hostcalls.d.nupp",
     ["nupp.runtime.setoperations"] = "/nupp/runtime/setoperations.nupp",
     ["nupp.runtime.setoperators"] = "/nupp/runtime/setoperators.nupp",
     ["nupp.runtime.snapshotobjects"] = "/nupp/runtime/snapshotobjects.nupp",
@@ -337,6 +370,7 @@ export const implementations: {
     ["nupp.runtime.system"] = "/nupp/runtime/system.nupp",
     ["nupp.runtime.systeminfo"] = "/nupp/runtime/systeminfo.nupp",
     ["os.host"] = "/os/host.nupp",
+    ["nupp.host.internal.ffi"] = "/nupp/host/internal/ffi.nupp",
     ["nupp.host.internal.values"] = "/nupp/host/internal/values.nupp",
     ["nupp.runtime.provider.nativehost"] = "/nupp/runtime/provider/nativehost.nupp",
     ["nupp.runtime.browser.host"] = "/nupp/runtime/browser/host.nupp",
@@ -345,7 +379,6 @@ export const implementations: {
     ["nupp.util.internal.bitset"] = "/nupp/util/internal/bitset.nupp",
     ["nupp.util.internal.store"] = "/nupp/util/internal/store.nupp",
     ["debug.log"] = "/debug/log.nupp",
-    ["nupp.foreign"] = "/nupp/foreign.nupp",
     ["nupp.suspension"] = "/nupp/suspension/init.nupp",
     ["nupp.suspension.host"] = "/nupp/suspension/host.nupp",
     ["nupp.compiler.hostpid"] = "/nupp/compiler/hostpid.nupp",
@@ -371,14 +404,18 @@ export const implementations: {
     ["nupp.io"] = "/nupp/io/init.nupp",
 }
 
---- Returns every carried file named by either map, sorted.
+-- Register the exact source of each provider the core lowers directly. Its
+-- record is checked like any module and stamped with the other library files.
+export const coreBindings = corelibrary.callmodules()
+for name in pairs(coreBindings) do
+    implementations[name] = "/" .. name:gsub("%.", "/") .. ".nupp"
+end
+
+--- Returns every carried file the compiler can check, sorted.
 ---
 --- @return the files, by the spelling `nupp.compiler.bundled` reads
 export function files(): {string}
     local found: {string} = {}
-    for _, file in pairs(declarations) do
-        found[#found + 1] = file
-    end
     for _, file in pairs(implementations) do
         found[#found + 1] = file
     end

@@ -140,7 +140,9 @@ end
 
 return cycleB
 ]],
-        ["src/external.d.nupp"] = "local add: function(number, number): number\nreturn {add = add}\n",
+        [
+            "src/external.nupp"
+        ] = "local function add(a: number, b: number): number return a + b end\nreturn {add = add}\n",
         [
             "src/external_user.nupp"
         ] = [[
@@ -539,8 +541,8 @@ function M.coldPieceKeysTakeWhatWorkersReadFromTheWorkers()
         ["pieces.alpha"] = {path = "=alpha.nupp", reads = {}},
         ["pieces.beta"] = {path = "=beta.nupp", reads = {"pieces.alpha", "pieces.declared", "T"}},
         ["pieces.main"] = {path = "=main.nupp", reads = {"pieces.beta", "pieces.declared"}},
-        ["pieces.declared"] = {path = "=declared.d.nupp", reads = {"pieces.inner"}},
-        ["pieces.inner"] = {path = "=inner.d.nupp", reads = {}},
+        ["pieces.declared"] = {path = "=declared.nupp", reads = {"pieces.inner"}},
+        ["pieces.inner"] = {path = "=inner.nupp", reads = {}},
     }
     local plan = {}
     for _, name in ipairs({"pieces.alpha", "pieces.beta", "pieces.main"}) do
@@ -754,7 +756,7 @@ end
     assert(linked.dependencies[2][1] == 1)
 
     local declaration = emit("reader", reader)
-    declaration.path = "reader.d.nupp"
+    declaration.path = "dependency/reader.nupp"
     local caller = emit("caller", 'local reader = require("reader")')
     linked = moduleobject.link({caller, declaration, emit("schema", definitions)}, {[declaration.path] = true})
     assert(#linked.components == 2)
@@ -827,7 +829,7 @@ function M.retainedModulesCarryDependenciesBetweenQueuedModules()
         outside = {
             outside = {
                 name = "outside",
-                path = "outside.d.nupp",
+                path = "outside.nupp",
                 reads = {},
                 deps = {{name = "moduleCallGuarantee", key = "provider\0read"}},
             },
@@ -1109,13 +1111,16 @@ return {make = make}
         )
     end
     write(
-        directory .. "/src/lib/view.d.nupp",
+        directory .. "/src/lib/view.nupp",
         [[
-@tag(name = "via declaration")
+module lib.view
+@tag(name = "via module")
 local record View
-    value: function(): number
+    value: number
 end
-return View
+export function value(): number
+    return View(value = 42).value
+end
 ]]
     )
     write(

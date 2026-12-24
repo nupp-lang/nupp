@@ -179,6 +179,9 @@ export function main(argv: {string}): integer
         local emitter = require("nupp.tools.vm.corecompiler") as {main: function({string}): integer}
 
         return emitter.main(rest)
+    elseif name == "__core-vm-bindings" or name == "__core-prelude-bindings" then
+        -- Both native emitters check ordinary VM binding modules.
+        return 0
     elseif name == "__core-c" then
         -- The native core's runtime as C (scripts/core-c).
         local rest: {string} = {}

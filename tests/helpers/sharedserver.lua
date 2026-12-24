@@ -200,8 +200,7 @@ end
 -- spells them by. The environment lists a project once and keeps the list, so
 -- this walks its roots again, as a fresh run's discovery would: dot
 -- directories and the build output are not source. The second set is the files
--- that answer a `require` without being in the environment's list: declarations
--- and Lua modules.
+-- that answer a `require` without being in the environment's list, the Lua modules.
 local function sources(env)
     local envMod = require("nupp.compiler.project.env")
     local outDir = envMod.outDir(env)
@@ -212,7 +211,7 @@ local function sources(env)
         end)
         for _, path in ipairs(listed) do
             local spelled = path:gsub("\\", "/"):gsub("/+", "/"):gsub("^%./", ""):gsub("/%./", "/")
-            if path:match("%.d%.nupp$") or (path:match("%.lua$") and not ("/" .. path):match("/nupp%.lua$")) then
+            if (path:match("%.lua$") and not ("/" .. path):match("/nupp%.lua$")) then
                 unlisted[spelled] = true
             elseif path:match("%.nupp$") then
                 found[spelled] = true

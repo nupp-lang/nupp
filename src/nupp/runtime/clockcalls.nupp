@@ -1,0 +1,8 @@
+@!internal
+module nupp.runtime.clockcalls
+
+local record Clock
+    walltime: function(): number
+end
+
+export = Clock

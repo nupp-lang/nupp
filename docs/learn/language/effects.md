@@ -76,7 +76,6 @@ visible.
 - Nupp function with a body: inferred, propagated, then checked against the
   annotation.
 - `cdef function`: trusted declaration; there is no Nupp body to inspect.
-- Bodyless function binding in `.d.nupp`: trusted declaration.
 - Visible function without `@effects`: inferred summary is available to
   same-file analysis.
 - Unknown or unresolved call: worst case (`top`).
@@ -96,21 +95,17 @@ cdef function copyBytes(destination: voidptr, source: voidptr, count: uint64): i
 parameter-rooted paths in the contract. Omit it only when the declaration's
 implementation really is contained by the other members.
 
-For a bodyless Nupp declaration, `@effects` combines with `const`:
+A foreign call and a local binding have separate contracts. For example,
+the clock reads external state on each call, even though the binding to
+the function stays the same.
 
-```nupp:fragment
--- clock.d.nupp
+```nupp
 @effects(external = true)
-const monotonicNow: function(): number
+cdef function monotonicNow(): int64
 
-return {monotonicNow = monotonicNow}
+const now = monotonicNow
+print(now())
 ```
-
-The two promises are independent. `@effects` describes calling the value, and
-`const` says the binding continues to hold that same value. This trusted use of
-`const` belongs on a bodyless declaration surface such as a `.d.nupp` file. Do
-not apply it to an ordinary module to suggest the module is stable: the promise
-is shallow and says nothing about mutation of the module's fields.
 
 ## Contract members
 
@@ -502,7 +497,7 @@ current limits are part of the contract with users:
 - imported effects and relationships use separate fact digests; a consumer
   invalidates when a fact it observed changes, including a missing fact becoming
   available;
-- a trusted C or `.d.nupp` declaration is only as correct as its author.
+- a trusted C declaration is only as correct as its author.
 
 These choices lose proofs. They are safe defaults: when the compiler cannot
 establish a fact, it declines instead of manufacturing a proof.

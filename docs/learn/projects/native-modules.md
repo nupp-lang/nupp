@@ -6,61 +6,39 @@ redirects: learn/projects/embedding
 
 # Native modules
 
-A native module is a typed Nupp module whose functions are C, or any language
-that can export a C ABI. It is a shared library that reaches a program one of
-two ways, and the program cannot tell which:
-
-- An application that embeds the VM registers the module in process.
-- A program run by `nupp` loads the module when it first requires it.
-
-Either way the module arrives through one versioned C ABI,
-`native/include/nuppextension.h`, and either way it is checked against the
-module's `.d.nupp` declaration before any of its code runs. The declaration is
-what typed callers were checked against, so a library that registers another
-signature is refused, not called.
+Use [C interop](../runtime/c-interop/index.md) for new native bindings.
+The source module declares each symbol it calls and exports its checked
+interface. Callers import that module in the usual way.
 
 ## Declaring the module
 
-Declare the module the way any module without a Nupp body is declared: a
-`.d.nupp` file that returns a record of functions. An `@extension` line names
-the library that provides it, the way a `cdef ... from` declaration names one:
+For example, a library called `counter` can export a C function named
+`counter_add`. Configure the library in `nupp.lua` and put the Nupp binding
+in the ordinary module.
 
-```nupp:fragment [src/demo/counter.d.nupp]
---- @extension counter
-local record Counter
-    --- `a + b`, computed natively.
-    add: function(a: integer, b: integer): integer
+```nupp:fragment [src/demo/counter.nupp]
+module demo.counter
 
-    --- A counter resource starting at `start`.
-    new: function(start: integer): any
+cdef function counter_add(a: int32, b: int32): int32 from "counter"
 
-    --- Adds `n` to `counter` and answers its value.
-    bump: function(counter: any, n: integer): integer
-
-    --- Calls `f(x)` and answers its result plus one.
-    apply: function(f: function(integer): integer, x: integer): integer
-
-    --- `text` reversed, answered from another thread after `ms` milliseconds.
-    later: function(text: string, ms: integer): string
+export function add(a: int32, b: int32): int32
+    return counter_add(a, b)
 end
-
-return Counter
 ```
-
-Callers use it like any module:
 
 ```nupp:fragment
 local counter = require("demo.counter")
-
 assert(counter.add(19, 23) == 42)
-assert(counter.apply(function(x: integer): integer
-    return x * 2
-end, 20) == 41)
 ```
 
-When a program is compiled for the VM, its image carries the declaration of
-every native module it requires. The runtime compares the library with that
-declaration, not with whatever declaration the library brought along.
+## Legacy extension ABI
+
+The rest of this page describes the older extension interface in
+`native/include/nuppextension.h` for maintainers of existing hosts. Its
+registration, resource and checkpoint protocols require a compatible host.
+The current source compiler rejects companion declarations. A library
+exposing only the extension entry point needs a C adapter that exposes
+individual symbols before it can be called through `cdef`.
 
 Values cross the boundary as these types. Arguments are checked against the
 declared parameter types before the native function runs, and results against

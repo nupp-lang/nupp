@@ -1,0 +1,177 @@
+module nupp.runtime.vm.os
+
+-- The operating-system edges native code reaches by C ABI, implemented by
+-- the native glue. A member `name` here is the
+-- exported symbol `nupp_os_<name in snake case>`; the lowering reads each
+-- signature from this declaration, so adding an edge is a line here and its
+-- export in the glue. Pages first: the runtime's arenas and heap are written
+-- in Nupp over them; standard input and output let a standalone harness read
+-- its data and report.
+-- Blocking OS I/O does not park a guest task. These entries neither collect
+-- the Nupp heap nor raise guest values, and their external effects are not pure.
+local record Os
+    --- Maps `bytes` of zeroed, readable and writable memory at a page
+    --- boundary, or nil when the system refuses.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    mapPages: function(bytes: uint64): voidptr?
+
+    --- Unmaps what `mapPages` mapped at `base` for `bytes`.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    unmapPages: function(base: voidptr, bytes: uint64): nil
+
+    --- Advises the system about the pages at `base`: 0 says their contents are
+    --- no longer needed, 1 that they are about to be used.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    advisePages: function(base: voidptr, bytes: uint64, advice: int64): nil
+
+    --- The system's page size in bytes.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    pageSize: function(): uint64
+
+    --- A monotonic clock in nanoseconds, for measurements.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    monotonicNanos: function(): uint64
+
+    --- Reads up to `bytes` of standard input into `base`: the count read, 0 at
+    --- its end, negative when the read failed.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    readInput: function(base: voidptr, bytes: uint64): int64
+
+    --- Writes `bytes` at `base` to standard output: the count written, negative
+    --- when the write failed.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    writeOutput: function(base: voidptr, bytes: uint64): int64
+
+    --- Copies the environment variable named by the `nameBytes` bytes at `name`
+    --- into `out`, at most `room` bytes: the value's whole length, or -1 when
+    --- it is unset.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    environment: function(name: voidptr, nameBytes: uint64, out: voidptr, room: uint64): int64
+
+    --- Writes the binary64 `bits` as Lua 5.5 writes a float, C's "%.15g" or,
+    --- when that reads back as another number, "%.17g", into `out`, at most
+    --- `room` bytes: the text's whole length.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    formatNumber: function(bits: uint64, out: voidptr, room: uint64): int64
+
+    --- Reads the `bytes` at `text` as C's strtod does, the whole text but for
+    --- surrounding space: 1 with the binary64 bits stored at `out`, or 0 when it
+    --- is not one numeral.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    parseNumber: function(text: voidptr, bytes: uint64, out: voidptr): int64
+
+    --- C's math function `op` of the binary64 bits `x` (and `y` for the
+    --- two-operand ones), as binary64 bits: 0 pow, 1 exp, 2 log, 3 log2,
+    --- 4 log10, 5 sin, 6 cos, 7 tan, 8 asin, 9 acos, 10 atan2(x, y), 11 fmod.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    mathFunction: function(op: uint64, x: uint64, y: uint64): uint64
+
+    --- A seed for the guest's random numbers: the wall clock in nanoseconds
+    --- mixed with an address and the process id, as Lua's seed mixes the
+    --- time with addresses.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    randomSeed: function(): uint64
+
+    --- Copies the program argument at `index`, 0 the program and then its
+    --- arguments in order, into `out`, at most `room` bytes: its whole
+    --- length, or -1 past the last. The core reads its command line
+    --- (hostarguments); the VM builds its `arg` table itself.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    argument: function(index: uint64, out: voidptr, room: uint64): int64
+
+    --- Starts the blocking-work pool's `threads` workers, once: the wake
+    --- descriptor that is readable while results wait, or the negated error
+    --- number.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    poolStart: function(threads: uint64): int64
+
+    --- Submits a pool job, its bytes copied now: an open of the path at
+    --- `base` with access `word` (kind 1), a read of at most `bytes` bytes
+    --- from descriptor `word` (2), or a write of the bytes at `base` to it
+    --- (3). Its ticket, or the negated error number.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    poolSubmit: function(kind: uint64, word: uint64, base: voidptr, bytes: uint64): int64
+
+    --- The ticket of a finished pool job not yet taken, or 0.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    poolTake: function(): int64
+
+    --- Collects taken pool job `ticket`, copying what a read read into `out`,
+    --- at most `room` bytes: what its system call answered.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    poolFinish: function(ticket: uint64, out: voidptr, room: uint64): int64
+
+    --- Withdraws pool job `ticket` if no worker has started it: 1, or 0.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    poolCancel: function(ticket: uint64): int64
+
+    -- Entry teardown settles only its own outstanding I/O ticket.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    poolsettle: function(ticket: uint64): int64
+
+    --- Sleeps for `nanos` nanoseconds: the scheduler's wait while nothing but
+    --- its timers can wake it. Answers 0.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    sleepNanos: function(nanos: uint64): uint64
+
+    -- The selector writes these raw atomics in place (LDAR, CASAL); the frozen VM
+    -- does not. SeqCst access requires a naturally aligned live word.
+    -- The caller owns the
+    -- mapped extent and retains it throughout the operation.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    atomicload64: function(base: voidptr, offset: int64): uint64
+
+    -- SeqCst compare-and-swap; returns the prior word whether it matched or
+    -- not. Alignment and lifetime have the same preconditions as atomicload64.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    atomiccas64: function(base: voidptr, offset: int64, expected: uint64, replacement: uint64): uint64
+
+    --- Fills exactly bytes from the host secure random source: 0 on success,
+    --- otherwise its negative OS status. The core asks the C library's
+    --- getentropy (hostentropy).
+    --- No result bytes are publishable after failure. The destination stays
+    --- owned and writable through this noncollecting, noncallback call.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    securefill: function(base: voidptr, bytes: uint64): int64
+
+    --- Executing facts: fields 0..2 size/fill text, 3 answers pointer bits,
+    --- and 4 queries usable parallelism. Scalar queries require a zero range.
+    --- Text sizing uses a zero range; a short/invalid loan writes nothing.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    systemquery: function(field: uint64, base: voidptr, room: uint64): int64
+
+    --- The C library's dynamic loader, for foreign calls: dlopen of the
+    --- NUL-terminated `path` (null for the program itself) with `mode`.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    dlopen: function(path: voidptr, mode: int64): voidptr
+
+    --- dlsym of the NUL-terminated `name` in `library`: its address, or null.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    dlsym: function(library: voidptr, name: voidptr): voidptr
+
+    --- dlclose of what dlopen answered: 0, or nonzero when it failed.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    dlclose: function(library: voidptr): int64
+
+    --- Calls the C function a block of words names, as the platform's C
+    --- calling convention passes its arguments: the function, then x0-x7,
+    --- d0-d7, the first sixteen words of the stack and x8. Answers x0 and
+    --- leaves x0, x1 and d0-d3 in their words. The selector writes it where
+    --- it is called. Checked static kernel calls retain this primitive;
+    --- guest C calls use libffi instead.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    foreignCall: function(block: voidptr): uint64
+
+    --- The bridge's table of resolved foreign symbols, whose words past the
+    --- linked code's the guest's foreign calls cache theirs in.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    foreignCells: function(): voidptr
+
+    --- The fixed libffi handler void(cif, result, arguments, userdata).
+    --- The selector writes this raw copy/thread guard in place. It is not
+    --- itself a visitor: foreignabi prepares the signature-specific closure.
+    @vmHelperEffects(mayCollect = false, mayPark = false, mayRaise = false, pure = false)
+    foreignCollector: function(): voidptr
+end
+
+export = Os

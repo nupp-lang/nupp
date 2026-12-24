@@ -28,8 +28,8 @@ checked module
 - R2. Typed values carry no tags. Only `any` is boxed, and no handler outside
   the dynamic-edge family reads a type tag.
 - R3. An instruction is added by editing its family file, the numbering list
-  and its tests, and nothing else. The generated decoder, verifier table,
-  `nupp bc` names, dispatch and completeness test follow from the
+  and its tests, and nothing else by hand. The generated decoder, verifier
+  table, `nupp bc` names, dispatch and completeness test follow from the
   declaration, and the structure costs nothing at run time.
 - R4. The lowering records each allocation's storage class in its opcode, and
   the interpreter honors it.
@@ -324,9 +324,13 @@ says.
   seed release before the handlers could use them, and the interpreter ignores
   binding times anyway. `Static<T>` and ordinary functions carry the same
   information with no seed.
-- **Checking the generated tables in.** Every new instruction would then edit
-  shared generated files, which [R3](#requirements) forbids, and the tables
-  could drift from the declarations between regenerations.
+- **Generating the compiler's table at build time.** The pinned seed builds
+  the compiler from its sources alone and has no step that runs the
+  generator first, and it could gain one only a release later
+  ([R10](#requirements)). The checked-in table is the generator's output,
+  rewritten by it and held to it by `declarationstest`, so it cannot drift
+  from the declarations and no one edits it by hand. The typed step, which
+  only the runtime build reads, is still generated and never checked in.
 - **An interpreter loop in C.** It would be a second implementation of every
   opcode, and the native lowering already builds tail-calling handlers.
 - **Keeping the comptime worker process.** The interpreter is memory safe and
@@ -403,8 +407,8 @@ graph TD
 ## Tasks
 
 - [ ] `interp-declarations` Declare the opcodes and generate their tables (**PHASE**)
-  - [ ] `interp-generator` Generate closed tables from declaration files (R3, R10)
-    - `src/nupp/build/declarations/` writes the numbering, decoder, verifier table, `nupp bc` names, typed step function and inventory into `build/generated/`, the seed runs it on a fresh checkout, and `bin/nupp` regenerates when a family file is newer than its output.
+  - [x] `interp-generator` Generate closed tables from declaration files (R3, R10)
+    - `src/nupp/build/declarations/` writes the typed step function into `build/generated/` when the runtime builds, and the compiler's opcode table into `src/nupp/core/bytecode/opcodes.nupp`, which `declarationstest` holds to what it writes.
     - Generating twice from the same declarations gives byte-identical output, and renumbering an opcode in `opcodes.list` is a generator error.
   - [x] `interp-binding-times` Check binding times in the generator (R1)
     - `Static<T>` is a transparent alias, and in-process tests show the generator refusing a dynamic value in a static position and each handler rule broken by a fixture handler.
@@ -433,7 +437,7 @@ graph TD
   - [ ] `interp-dispatch` Generate the interpreter and its typed boundary (R1)
     - `nupp run --core typed` runs a program on the generated interpreter, built by both the generated-C and the owned backends, and a call between today's core and the new one converts each argument once by its declared type.
   - [ ] `interp-new-instruction` Add `POPCNT` through its family file alone (R3)
-    - The diff adds `POPCNT.I32` and `POPCNT.I64` to `arith.nupp`, two lines to `opcodes.list` and their conformance cases, and touches no other file.
+    - The diff adds `POPCNT.I32` and `POPCNT.I64` to `arith.nupp`, two lines to `opcodes.list` and their conformance cases, and touches no other file by hand; the generator rewrites the compiler's table.
 - [ ] `interp-conformance` Pass the conformance suite on the new interpreter (**PHASE**)
   - [ ] `interp-conformance-run` Run every case on the new core (R6)
     - `./bin/nupp test --group=conformance --core typed` compiles each suite with the new lowering and runs it in-process on the new interpreter, and every case passes or is `pending` on a later member spec.

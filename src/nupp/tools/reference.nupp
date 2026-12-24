@@ -21,6 +21,7 @@ construct cannot quietly stop working the way this says it does.
 ]]
 module nupp.tools.reference
 
+local bundled = require("nupp.compiler.bundled")
 local lints = require("nupp.compiler.lints")
 local explain = require("nupp.tools.explain")
 
@@ -87,14 +88,12 @@ is refused in one (`NUPP1006`).
 | Extension | Meaning |
 | --- | --- |
 | `.nupp` | Nupp source, checked |
-| `.d.nupp` | declares an interface somebody else implements |
 | `.lua` | plain Lua; the typed layer is refused |
 
 Every `.nupp` file holds two rules beyond ordinary checking: an unknown variable
 is an error (`NUPP2105`), and an exported declaration must write its types
 (`NUPP2106`), so nothing untyped crosses a module boundary. A `.lua` file
-reports neither, since an unknown name there may be a Lua global, and a
-`.d.nupp` file may use `any` at the boundary it describes. LuaCATS and EmmyLua
+reports neither, since an unknown name there may be a Lua global. LuaCATS and EmmyLua
 comments in a `.lua` file are imported as checker facts.
 
 A `struct` has a fixed C layout, and C headers import as checked declarations.
@@ -1152,28 +1151,8 @@ growable arena, following Goose: the `one-growable-arena` lint reports a second.
 
 The runtime's modules are not part of the library a project sees: only a module
 of the runtime's own `nupp` package may require them, which is what the example
-is. It checks against a declaration of the surface it uses, as the companion
-beside it does.
+is. The example uses the runtime's own checked arena module.
 ]=],
-        context = {
-            [
-                "nupp/runtime/vm/arena.d.nupp"
-            ] = [=[
--- The surface of the runtime's arena module, declared for a project that
--- checks against it without compiling the runtime.
-local struct Arena
-    cursor: uint64
-    limit: uint64
-end
-local close: function(takes a: Arena*): nil
-local open: function(bytes: uint64): affine(Arena*, close)
-local openGrowable: function(bytes: uint64): affine(Arena*, close)
-local alloc: function(borrows a: Arena*, bytes: uint64, alignment: uint64): voidptr? borrows (a)
-local reset: function(exclusive a: Arena*): nil
-local used: function(a: Arena*): uint64
-return {close = close, open = open, openGrowable = openGrowable, alloc = alloc, reset = reset, used = used}
-]=]
-        },
         example = [=[
 module nupp.runtime.vm.items
 
@@ -1274,59 +1253,10 @@ read-modify-write operations answer the word before the change.
 A marking flag, a worker handoff and a scheduler queue are written with these
 and nothing else; the declaration has no guest implementation, so a program the
 VM runs does not reach it. Only a module of the runtime's own `nupp` package
-may require it, as the example is, and it checks against the declaration
-itself, as the companion beside the example does.
+may require it, as the example is, and it checks against the same source module
+that accompanies this example.
 ]=],
-        context = {
-            [
-                "nupp/runtime/vm/atomic.d.nupp"
-            ] = [=[
--- The atomic operations native code is written against: loads, stores,
--- exchanges and a fence on words at a byte offset from a base, and the same on
--- the thirty-two bit halves. The native compiler consumes every call here as
--- Cranelift's sequentially consistent atomic instructions, the strongest
--- ordering, so an acquire or a release is what each promises at least; nothing
--- here has a guest implementation.
-local record Atomic
-    --- The word at `base + offset`.
-    load: function(base: voidptr, offset: int64): uint64
-
-    --- Stores `value` at `base + offset`.
-    store: function(base: voidptr, offset: int64, value: uint64): nil
-
-    --- Replaces the word with `replacement` when it holds `expected`; answers
-    --- what the word held, which is `expected` when the swap happened.
-    compareAndSwap: function(base: voidptr, offset: int64, expected: uint64, replacement: uint64): uint64
-
-    --- Adds to the word, answering what it held before.
-    add: function(base: voidptr, offset: int64, value: uint64): uint64
-
-    --- Subtracts from the word, answering what it held before.
-    sub: function(base: voidptr, offset: int64, value: uint64): uint64
-
-    --- Replaces the word, answering what it held before.
-    exchange: function(base: voidptr, offset: int64, value: uint64): uint64
-
-    bitAnd: function(base: voidptr, offset: int64, value: uint64): uint64
-    bitOr: function(base: voidptr, offset: int64, value: uint64): uint64
-    bitXor: function(base: voidptr, offset: int64, value: uint64): uint64
-
-    --- The same operations on a thirty-two bit half at `base + offset`.
-    load32: function(base: voidptr, offset: int64): uint32
-
-    store32: function(base: voidptr, offset: int64, value: uint32): nil
-    compareAndSwap32: function(base: voidptr, offset: int64, expected: uint32, replacement: uint32): uint32
-    add32: function(base: voidptr, offset: int64, value: uint32): uint32
-    sub32: function(base: voidptr, offset: int64, value: uint32): uint32
-    exchange32: function(base: voidptr, offset: int64, value: uint32): uint32
-
-    --- A full barrier: every load and store before it completes before any
-    --- after it.
-    fence: function(): nil
-end
-return Atomic
-]=]
-        },
+        context = {["nupp/runtime/vm/atomic.nupp"] = assert(bundled.source("/nupp/runtime/vm/atomic.nupp"))},
         example = [=[
 module nupp.runtime.vm.counter
 
@@ -2290,9 +2220,8 @@ project-wide and is the one declaration exempt from the visibility rule. Neither
 the definition nor any application leaves anything in the compiled program.
 
 Built-in contracts use the same surface. `@effects` is a complete effect
-summary: visible bodies are checked against it and bodyless declarations are
-trusted. `const` is the shallow identity promise for a bodyless binding in a
-`.d.nupp`, and it does not freeze a table's fields. `@relax` records a closed
+summary. The checker verifies visible bodies and trusts foreign declarations.
+`const` keeps a binding stable without freezing the table it refers to. `@relax` records a closed
 set of observable guarantees an optimization may change, locally to one
 function. `@deprecated(reason = "...", replacement = "...")` marks an API for
 tooling: uses report the suppressible `deprecated` lint, editors strike it
@@ -2499,11 +2428,10 @@ valid -- every test suite is one, because the runner reads the table a suite
 returns -- but it does not gain declared-module cycle or qualified-namespace
 behavior.
 
-A `.d.nupp` file describes a module implemented elsewhere and cannot declare
-`module`. It declares the module's members and returns a value of the module's
-type, such as `local greet: function(name: string): string` followed by
-`return {greet = greet}`; `require` returns that type. A declaration file that
-returns nothing declares only globals.
+A module exports its own checked interface. Move signatures from retired
+`.d.nupp` files to the definitions in the ordinary source module, then remove
+the companion. Declare foreign symbols with `cdef function`. A dynamic
+dependency needs a checked adapter at its boundary.
 ]=],
         context = {
             [

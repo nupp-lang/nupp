@@ -931,8 +931,16 @@ function fingerprint.declarationFingerprint(
         checked[file] = true
     end
     local parts = {}
+    local stamped = {}
     for _, relative in ipairs(list("")) do
         if checked[relative] or relative:match("%.nupp$") and not relative:match("^/templates/") then
+            parts[#parts + 1] = relative .. "\0" .. (read(relative) or "missing")
+            stamped[relative] = true
+        end
+    end
+    -- In a checkout the compiler reads the bootstrap contracts outside src.
+    for _, relative in ipairs(list("/prelude")) do
+        if not stamped[relative] and relative:match("%.nupp$") then
             parts[#parts + 1] = relative .. "\0" .. (read(relative) or "missing")
         end
     end

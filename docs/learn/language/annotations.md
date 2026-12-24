@@ -381,22 +381,16 @@ complete examples.
 
 ## Const declaration bindings
 
-`const` on a bodyless declaration says that the binding keeps the same runtime
-value. It is a shallow identity promise, not deep immutability: a const module
-binding does not freeze the module's fields.
+A `const` binding keeps the same value. Reassigning the binding is an error.
+The fields of a table it refers to can still change.
 
-```nupp [clock.d.nupp]
--- clock.d.nupp: a declaration for an implementation outside this source
-const monotonicNow: function(): number
-
-return {monotonicNow = monotonicNow}
+```nupp
+const now = os.clock
+print(now())
 ```
 
-In visible Nupp, `const` is checked from the binding itself. In `.d.nupp` files
-and similar bodyless declaration surfaces, it is the trusted statement that the
-host implementation will not replace the binding. Reassigning a const binding is
-an error. The standard declaration of `ipairs` is const, and that identity fact
-is one part of the proof for numeric array-loop lowering.
+The prelude also records which builtin bindings are stable. The compiler
+uses the identity of `ipairs` when lowering numeric array loops.
 
 ## Compiler-registered definitions
 

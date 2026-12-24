@@ -1,0 +1,14 @@
+module nupp.compiler.vm.nativebindings
+
+-- The native backend supplies these operations. Their modules contribute
+-- checked signatures to a unit, never executable function bodies.
+export const MODULES: {
+    [string]: string
+} = {
+    ["nupp.runtime.vm.atomic"] = "atomic",
+    ["nupp.runtime.vm.frames"] = "frames",
+    ["nupp.runtime.vm.intrinsics"] = "intrinsics",
+    ["nupp.runtime.vm.os"] = "os",
+    ["nupp.runtime.vm.program"] = "program",
+    ["nupp.runtime.vm.slots"] = "slots",
+}

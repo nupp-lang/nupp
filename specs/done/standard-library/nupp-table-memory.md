@@ -40,7 +40,7 @@ destination replacement has a different contract from allocating a clone.
 
 ### Baseline and adoption
 
-[`lua.d.nupp`](../../../src/nupp/compiler/decls/lua.d.nupp) declares
+[`globals.nupp`](../../../vm/prelude/globals.nupp) declares
 `table.move`, `table.new`, `table.clear` and `table.clone`.
 [`corelibrary.nupp`](../../../src/nupp/compiler/vm/corelibrary.nupp)
 binds the calls to the native implementation in

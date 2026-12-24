@@ -612,8 +612,8 @@ end
 function M.formattedLuaDeclarationHelpersCloseImportedNamespaces()
     local bundled = require("nupp.compiler.bundled")
     local cst = require("nupp.compiler.syntax.cst")
-    local source = assert(bundled.source("/decls/lua.d.nupp"))
-    local parsed = parser.parse(source, "lua.d.nupp")
+    local source = assert(bundled.source("/prelude/libraries.nupp"))
+    local parsed = parser.parse(source, "libraries.nupp")
     local wanted = {__NuppPatternClassEnd = true, __NuppPatternCaptures = true, __NuppFindResults = true}
     local pieces = {'const types2 = require("types")'}
 

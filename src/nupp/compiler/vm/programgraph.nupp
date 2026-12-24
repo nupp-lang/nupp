@@ -1,5 +1,7 @@
 module nupp.compiler.vm.programgraph
 
+local preludeContracts = require("nupp.compiler.preludecontracts")
+
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local types = require("nupp.compiler.types")
@@ -338,7 +340,7 @@ export function builtinprojection(node: any): any
         token
         and token.text == name
         and definition
-        and definition.filename == "nupp:lua.d.nupp"
+        and preludeContracts.runtimeBinding(definition)
         and definition.name == name
         and definition.token
         and definition.token.text == name,

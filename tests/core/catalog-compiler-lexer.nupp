@@ -33,7 +33,7 @@ end
 if lexes("return name") == 3 then
     score = score + 2
 end
-if lexes(slurp("src/nupp/compiler/decls/lua.d.nupp")) > 1000 then
+if lexes(slurp("vm/prelude/globals.nupp")) > 1000 then
     score = score + 4
 end
 if lexes(slurp("src/nupp/compiler/syntax/lexer.nupp")) > 1000 then

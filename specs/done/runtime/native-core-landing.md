@@ -274,7 +274,7 @@ under other compiler project changes.
   `effecttransporttest` and `nosuspendtest` cases.
   `noSuspendBuiltinCallsStillPublishNoSuspend` returns `number`, because
   core-dev's `math.floor` returns `number`
-  (`src/nupp/compiler/decls/lua.d.nupp`).
+  (`vm/prelude/globals.nupp`).
 
 #### Self-contained inputs
 
