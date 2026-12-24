@@ -374,16 +374,16 @@ graph TD
     - The compiler builds itself on the new core, and a dev build after a body edit re-stitches only the changed function.
   - [ ] `core-rebuild-measured` Measure the rebuild gate
     - The rebuild and stencil speedup gates in [Gates](#gates) pass on both machines.
-- [x] `core-optimizing-plan` Write the optimizing tier specs (**PHASE**) (**PARALLEL**)
-  - [x] `optimizing-tier-spec` Write the optimizing tier spec
+- [ ] `core-optimizing-plan` Write the optimizing tier specs (**PHASE**) (**PARALLEL**)
+  - [ ] `optimizing-tier-spec` Write the optimizing tier spec
     - Writes spec: `specs/todo/compiler/optimizing-tier.md`
     - The spec has `## Requirements`, `## Design` and `## Tasks`, builds the optimizing tier from staged handlers with partial escape analysis, profile-driven inlining and profile-guided ahead-of-time builds, takes over the rewrite of vectorization and x64-register-allocation, and specializes a regex with a constant pattern, as [text matching](../standard-library/nupp-text-patterns.md#tasks)' `text-regex-specialized` asks.
     - Its last phase deletes the core-form route and generated C.
-  - [x] `owned-backend-arm64-spec` Write the arm64 owned backend spec
+  - [ ] `owned-backend-arm64-spec` Write the arm64 owned backend spec
     - Writes spec: `specs/todo/compiler/owned-backend-arm64.md`
     - The spec has `## Requirements`, `## Design` and `## Tasks`, and holds arm64 output to `clang -O2` on the same graph as the x86-64 backend's spec does.
     - The backend implements the `Backend` record in its own directory, and the x86-64 backend is moved onto the same record.
-  - [x] `core-runtime-tasks-moved` Take over the native runtime's core tasks
+  - [ ] `core-runtime-tasks-moved` Take over the native runtime's core tasks
     - Each core task the triage removed from `nupp-native-runtime` (values, records, numbers, image, collector, tiers, `hot-reload`, `benchmark-suite`, `target-parity`) and `rewrite-nupp-runtime` is a task of optimizing-tier or collector-and-barrier, or is recorded in this spec as not needed with the reason.
     - Paused waits on rewrite-core in nupp-text-patterns' `text-regex-specialized`, parallel-game-storage, vectorization and x64-register-allocation name optimizing-tier instead.
 - [ ] `core-throughput-gate` Pass the throughput gates (**PHASE**)
@@ -399,7 +399,6 @@ graph TD
   - Writes spec: `specs/todo/runtime/collector-and-barrier.md`
   - The spec has `## Requirements`, `## Design` and `## Tasks`, and builds the shared barrier, untraced storage, the frozen start-up region, time-sliced collection and safepoint elision the placement contract fixes.
   - Its tasks include what `snapshot-dirty-tracking` and `snapshot-delta-capture` need from the barrier.
-  - Its tasks include the ones [Moved runtime tasks](#moved-runtime-tasks) gives collector-and-barrier.
 - [ ] `core-latency-gate` Pass the tail-latency gate (**PHASE**)
   - [ ] `core-collector-landed` Land the collector and barrier
     - Depends on spec: `collector-and-barrier`
