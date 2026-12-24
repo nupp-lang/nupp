@@ -28,7 +28,7 @@ const socialMetadata = [
   '<meta property="og:image" content="https://nupp.org/images/og.png">',
   '<meta property="og:image:width" content="1731">',
   '<meta property="og:image:height" content="909">',
-  '<meta property="og:image:alt" content="Nupp — LuaJIT with static guarantees.">',
+  '<meta property="og:image:alt" content="Nupp and a nuppeppo in a moonlit forest">',
   '<meta name="twitter:card" content="summary_large_image">',
   '<meta name="twitter:image" content="https://nupp.org/images/og.png">',
 ].join("");
