@@ -335,7 +335,7 @@ graph TD
 - [ ] `core-interpreter-landed` Run the conformance suite on the new interpreter (**PHASE**)
   - Depends on spec: `core-interpreter`
   - The conformance suite passes on the interpreter derived from the handlers, and comptime results reach the image as frozen heap data.
-- [ ] `core-stencil-plan` Write the stencil tier spec (**PHASE**)
+- [x] `core-stencil-plan` Write the stencil tier spec (**PHASE**)
   - Writes spec: `specs/todo/compiler/stencil-tier.md`
   - The spec has `## Requirements`, `## Design` and `## Tasks`, builds clang-built stencils on arm64 and x86-64 and dev builds from them, and has the compiler build itself on the new core.
   - Its last phase deletes the untyped bytecode and the `gueststep` handlers.
