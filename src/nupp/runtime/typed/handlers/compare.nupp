@@ -71,15 +71,6 @@ export const EQ = declare.family({
     suspends = false
 })
 
--- The instruction a comparison's branch goes to.
-local function branch(pc: voidptr, taken: boolean): voidptr
-    if taken then
-        return jumpTarget(pc, fieldD(pc))
-    end
-
-    return nextInstruction(pc)
-end
-
 -- A Boolean value.
 local function truth(holds: boolean): uint64
     if holds then
@@ -90,51 +81,67 @@ local function truth(holds: boolean): uint64
 end
 
 export function jltI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
-    local taken = slots.readInteger(frame, ints, fieldA(pc)) < slots.readInteger(frame, ints, fieldB(pc))
+    if slots.readInteger(frame, ints, fieldA(pc)) < slots.readInteger(frame, ints, fieldB(pc)) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
 
-    return native.dispatch(branch(pc, taken), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function jleI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
-    local taken = slots.readInteger(frame, ints, fieldA(pc)) <= slots.readInteger(frame, ints, fieldB(pc))
+    if slots.readInteger(frame, ints, fieldA(pc)) <= slots.readInteger(frame, ints, fieldB(pc)) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
 
-    return native.dispatch(branch(pc, taken), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function jeqI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
-    local taken = slots.readInteger(frame, ints, fieldA(pc)) == slots.readInteger(frame, ints, fieldB(pc))
+    if slots.readInteger(frame, ints, fieldA(pc)) == slots.readInteger(frame, ints, fieldB(pc)) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
 
-    return native.dispatch(branch(pc, taken), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function jneI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
-    local taken = slots.readInteger(frame, ints, fieldA(pc)) ~= slots.readInteger(frame, ints, fieldB(pc))
+    if slots.readInteger(frame, ints, fieldA(pc)) ~= slots.readInteger(frame, ints, fieldB(pc)) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
 
-    return native.dispatch(branch(pc, taken), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function jltF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
-    local taken = slots.readFloat(frame, floats, fieldA(pc)) < slots.readFloat(frame, floats, fieldB(pc))
+    if slots.readFloat(frame, floats, fieldA(pc)) < slots.readFloat(frame, floats, fieldB(pc)) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
 
-    return native.dispatch(branch(pc, taken), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function jleF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
-    local taken = slots.readFloat(frame, floats, fieldA(pc)) <= slots.readFloat(frame, floats, fieldB(pc))
+    if slots.readFloat(frame, floats, fieldA(pc)) <= slots.readFloat(frame, floats, fieldB(pc)) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
 
-    return native.dispatch(branch(pc, taken), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function jeqF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
-    local taken = slots.readFloat(frame, floats, fieldA(pc)) == slots.readFloat(frame, floats, fieldB(pc))
+    if slots.readFloat(frame, floats, fieldA(pc)) == slots.readFloat(frame, floats, fieldB(pc)) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
 
-    return native.dispatch(branch(pc, taken), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function jneF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
-    local taken = slots.readFloat(frame, floats, fieldA(pc)) ~= slots.readFloat(frame, floats, fieldB(pc))
+    if slots.readFloat(frame, floats, fieldA(pc)) ~= slots.readFloat(frame, floats, fieldB(pc)) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
 
-    return native.dispatch(branch(pc, taken), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function ltI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64

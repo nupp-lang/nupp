@@ -262,6 +262,117 @@ local STEP_REQUIRES: {
     [string]: string
 } = {native = "nupp.runtime.vm.intrinsics", program = "nupp.runtime.vm.program", ops = "nupp.runtime.core.guestops"}
 
+-- Whether byte `byte` may be part of a name.
+local function nameByte(byte: integer?): boolean
+    return byte ~= nil
+        and (byte >= 48 and byte <= 57 or byte >= 65 and byte <= 90 or byte >= 97 and byte <= 122 or byte == 95)
+end
+
+-- `text` with each whole name that `by` holds replaced by what it holds.
+local function replaceNames(text: string, by: {[string]: string}): string
+    local out: {string} = {}
+    local at = 1
+    while at <= #text do
+        local stop = at
+        if nameByte(text:byte(at)) then
+            while nameByte(text:byte(stop + 1)) do
+                stop += 1
+            end
+            local name = text:sub(at, stop)
+            out[#out + 1] = by[name] or name
+        else
+            while stop < #text and not nameByte(text:byte(stop + 1)) do
+                stop += 1
+            end
+            out[#out + 1] = text:sub(at, stop)
+        end
+        at = stop + 1
+    end
+
+    return table.concat(out)
+end
+
+-- The arguments of the call whose `(` is at `open` in `text`, split at its
+-- top-level commas, and the position of its `)`; nil when it does not close.
+local function callArguments(text: string, open: integer): ({string}?, integer?)
+    local arguments: {string} = {}
+    local depth, start = 0, open + 1
+    for at = open, #text do
+        local char = text:sub(at, at)
+        if char == "(" then
+            depth += 1
+        elseif char == ")" then
+            depth -= 1
+            if depth == 0 then
+                local last = text:sub(start, at - 1)
+                if last:find("%S") ~= nil or #arguments > 0 then
+                    arguments[#arguments + 1] = last
+                end
+                return arguments, at
+            end
+        elseif char == "," and depth == 1 then
+            arguments[#arguments + 1] = text:sub(start, at - 1)
+            start = at + 1
+        end
+    end
+
+    return nil, nil
+end
+
+-- `argument` trimmed, in parentheses unless it is one name.
+local function operand(argument: string): string
+    local trimmed = argument:match("^%s*(.-)%s*$") or argument
+    if trimmed:find("^[%a_][%w_]*$") ~= nil then
+        return trimmed
+    end
+
+    return "(" .. trimmed .. ")"
+end
+
+-- `text` with one round of calls of the inline helpers written in place:
+-- each its expression, with the call's arguments for its parameters.
+local function inlineOnce(text: string, inline: {[string]: families.Inline}): string
+    for name, helper in pairs(inline) do
+        local out: {string} = {}
+        local from = 1
+        while true do
+            local at = text:find(name .. "(", from, true)
+            if at == nil then
+                break
+            end
+            local open = at + #name
+            local arguments, close = callArguments(text, open)
+            if nameByte(text:byte(at - 1)) or arguments == nil or #arguments ~= #helper.params then
+                out[#out + 1] = text:sub(from, open)
+                from = open + 1
+            else
+                local by: {[string]: string} = {}
+                for index, param in ipairs(helper.params) do
+                    by[param] = operand(arguments[index])
+                end
+                out[#out + 1] = text:sub(from, at - 1) .. "(" .. replaceNames(helper.expr, by) .. ")"
+                from = (close as integer) + 1
+            end
+        end
+        out[#out + 1] = text:sub(from)
+        text = table.concat(out)
+    end
+
+    return text
+end
+
+-- `text` with every call of an inline helper written in place, and the
+-- calls their expressions make.
+local function inlined(text: string, inline: {[string]: families.Inline}): string
+    while true do
+        local next = inlineOnce(text, inline)
+        if next == text then
+            return text
+        end
+        text = next
+    end
+end
+
 -- The step module's text.
 local function step(declared: {Family}, all: {Opcode}): string
     local requires: {[string]: string} = {}
@@ -300,9 +411,15 @@ local function step(declared: {Family}, all: {Opcode}): string
         out[#out + 1] = ("const %s = require(%q)"):format(name, requires[name])
     end
     out[#out + 1] = ""
+    local inline: {[string]: families.Inline} = {}
+    for _, family in ipairs(declared) do
+        for name, helper in pairs(family.inline) do
+            inline[name] = helper
+        end
+    end
     for _, family in ipairs(declared) do
         for _, helper in ipairs(family.helpers) do
-            out[#out + 1] = helper
+            out[#out + 1] = inlined(helper, inline)
             out[#out + 1] = ""
         end
     end
@@ -336,11 +453,11 @@ local function step(declared: {Family}, all: {Opcode}): string
                 out[
                     #out + 1
                 ] = ("        %s extension == %d then"):format(position == 1 and "if" or "elseif", inner.number)
-                out[#out + 1] = indent(bodyOf(byFamily, inner), "        ")
+                out[#out + 1] = indent(inlined(bodyOf(byFamily, inner), inline), "        ")
             end
             out[#out + 1] = "        end"
         end
-        out[#out + 1] = indent(bodyOf(byFamily, opcode), "    ")
+        out[#out + 1] = indent(inlined(bodyOf(byFamily, opcode), inline), "    ")
     end
     out[#out + 1] = "    end"
     out[#out + 1] = ""

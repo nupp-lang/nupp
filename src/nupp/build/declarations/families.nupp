@@ -32,6 +32,13 @@ export type Handler = {
     line: integer
 }
 
+--- A helper written in place: each of `params` in `expr` is the argument
+--- the call gives it.
+export type Inline = {
+    params: {string},
+    expr: string
+}
+
 --- What one family file holds.
 export type Family = {
     name: string,
@@ -44,7 +51,11 @@ export type Family = {
 
     --- The text of each module-level local function and constant that is
     --- neither a declaration nor a require, in file order.
-    helpers: {string}
+    helpers: {string},
+
+    --- The helpers the step writes in place where they are called: a helper
+    --- file's functions whose body returns one expression.
+    inline: {[string]: Inline}
 }
 
 local function fail(path: string, line: integer, message: string): never
@@ -189,7 +200,15 @@ export function read(name: string, path: string, source: string): Family
     if #parsed.errors > 0 then
         fail(path, parsed.errors[1].line or 0, parsed.errors[1].msg)
     end
-    local family: Family = {name = name, path = path, declarations = {}, handlers = {}, requires = {}, helpers = {}}
+    local family: Family = {
+        name = name,
+        path = path,
+        declarations = {},
+        handlers = {},
+        requires = {},
+        helpers = {},
+        inline = {}
+    }
     local root: any = parsed.root
     local exportedFunctions: {any} = {}
     for _, block in ipairs(root.blocks or {}) do
@@ -230,8 +249,23 @@ export function read(name: string, path: string, source: string): Family
         local fname = inner.kind == "funcStmt" and inner.name.base and inner.name.base.text or inner.name.text
         if #family.declarations == 0 then
             -- A file of helpers alone: each exported function is one, local
-            -- to the step module.
-            family.helpers[#family.helpers + 1] = "local " .. slice(source, inner, inner)
+            -- to the step module, or written in place where it returns one
+            -- expression. A derived handler evaluates those in place, and a
+            -- unit of their own would read the program.
+            local stats = inner.body.body and inner.body.body.stats or {}
+            local params = inner.body.params or {}
+            local returned = #stats == 1 and stats[1]
+            if returned and returned.kind == "returnStmt" and #(returned.exprs or {}) == 1 then
+                local names: {string} = {}
+                for index, param in ipairs(params) do
+                    names[index] = param.name.text
+                end
+                family.inline[
+                    fname or ""
+                ] = {params = names, expr = slice(source, returned.exprs[1], returned.exprs[1])}
+            else
+                family.helpers[#family.helpers + 1] = "local " .. slice(source, inner, inner)
+            end
             continue
         end
         local body = inner.body
