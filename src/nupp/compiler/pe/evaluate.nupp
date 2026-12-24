@@ -30,6 +30,7 @@ code are recorded on the safepoint where it spent them, each with its state.
 module nupp.compiler.pe.evaluate
 
 local builder = require("nupp.compiler.pe.builder")
+local checkedkinds = require("nupp.compiler.vm.checkedkinds")
 local cache = require("nupp.compiler.pe.cache")
 local cleanups = require("nupp.compiler.pe.cleanups")
 local construction = require("nupp.compiler.vm.construction")
@@ -4656,6 +4657,21 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     end
     graph.verify(g)
     chosen.finish(ev.ctx)
+    -- What the checker says each value is, for a typed derivation to class it
+    -- by (nupp.compiler.vm.checkedkinds): a number of one kind that cannot be
+    -- nil. Worked out only when one asks.
+    local types = ev.types
+    checkedkinds.record(g, function(): {[integer]: string}
+        local kinds: {[integer]: string} = {}
+        for value, t in pairs(types) do
+            local kind = not nullableType(t) and typeKind(t) or nil
+            if kind == "int64" or kind == "float64" then
+                kinds[value as integer] = kind as string
+            end
+        end
+
+        return kinds
+    end)
 
     return g
 end

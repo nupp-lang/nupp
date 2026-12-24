@@ -11,7 +11,13 @@ tagged; the checked types say which of them are numbers of one kind:
 - a numeric constant;
 - a call's result whose callee the checker typed so, unboxed when it lands;
 - what arithmetic on typed operands makes, by `rule`;
-- a block parameter every edge into it passes a value of the same class.
+- a block parameter every edge into it passes a value of the same class;
+- a value the checker says is a number of one kind that cannot be nil
+  (nupp.compiler.vm.checkedkinds): read through a variable of that type, or
+  made by a cast to it. One an operation without a typed form makes is
+  unboxed after it, and one an edge brings in tagged or of the other class is
+  unboxed on that edge, by a checked `UNBOX` that raises where the checker
+  was wrong.
 
 Every other value stays a value slot. A typed value an operation without a
 typed form reads is boxed for it, so the classes this answers only decide
@@ -99,6 +105,58 @@ export function rule(op: string, args: {integer}, classes: {string?}): (string?,
     return nil, nil, nil
 end
 
+-- The library calls whose operands `rule` may type.
+const ARITHMETIC_CALLS: {[integer]: boolean} = {[DIVIDE] = true, [FLOOR_DIVIDE] = true, [UNM] = true}
+
+-- The operations whose operands `rule` may type, and which raise on what is
+-- not a number as `UNBOX` does. Equality is left out: it answers false of a
+-- nil the checker wrongly typed a number, where an unbox would raise.
+const ARITHMETIC: {[string]: boolean} = {Add = true, Sub = true, Mul = true, Mod = true, Lt = true, Le = true}
+
+-- The values of `g` arithmetic reads: an operand of an operation `rule` may
+-- type, and what a move or an edge passes into one.
+local function computing(g: any): {[integer]: boolean}
+    local read: {[integer]: boolean} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local args = block.args[at]
+            if ARITHMETIC[op] then
+                for _, value in ipairs(args) do
+                    read[value] = true
+                end
+            elseif op == "LibCall" and ARITHMETIC_CALLS[corelibrary.split(args[1])] then
+                for index = 2, #args do
+                    read[args[index]] = true
+                end
+            end
+        end
+    end
+    local changed = true
+    while changed do
+        changed = false
+        for _, block in ipairs(g.blocks) do
+            for at, op in ipairs(block.op) do
+                local dst = block.dst[at]
+                local source = block.args[at][1]
+                if op == "Move" and dst ~= nil and read[dst] and not read[source] then
+                    read[source], changed = true, true
+                end
+            end
+            for _, edge in ipairs(block.term.edges or {}) do
+                local params = g.blocks[edge.target].params
+                local offset = #params - #edge.args
+                for index, value in ipairs(edge.args) do
+                    if read[params[index + offset]] and not read[value] then
+                        read[value], changed = true, true
+                    end
+                end
+            end
+        end
+    end
+
+    return read
+end
+
 -- The class of constant `constant` of a graph, if it is a number.
 
 --- The integer sums of `g` that wrap rather than trap: an `Add` whose sum
@@ -160,21 +218,38 @@ local function constantClass(constant: any): string?
 end
 
 --- The class of each typed value of graph `g`, by value id. `owner` is its
---- checked owner (its `paramKinds`), and `resultOf(term)` the checked result
---- kind of the function invoke terminator `term` calls, when it is known.
-export function classes(g: any, owner: any, resultOf: function(any): string?): {[integer]: string}
+--- checked owner (its `paramKinds`), `resultOf(term)` the checked result
+--- kind of the function invoke terminator `term` calls, when it is known,
+--- and `checked` the checked kind of each value it knows one for
+--- (nupp.compiler.vm.checkedkinds).
+export function classes(
+    g: any,
+    owner: any,
+    resultOf: function(any): string?,
+    checked: {[integer]: string}?
+): {[integer]: string}
     local class: {[integer]: string} = {}
+    local kinds: {[integer]: string} = checked or {}
+    local computed = next(kinds) ~= nil and computing(g) or {}
+
+    -- The class value `value`'s checked kind gives it, if any: only to one
+    -- arithmetic reads, as unboxing what is only stored or passed on costs a
+    -- box at each of those uses and saves nothing.
+    local function seeded(value: integer): string?
+        return computed[value] and kindClass(kinds[value]) or nil
+    end
+
     -- A value's class once known: `i`, `f`, or `v` for a tagged one. A
     -- block parameter no edge has reached yet is unknown, and loops settle
     -- from there.
     local paramKinds = owner and owner.paramKinds or {}
     if #paramKinds == g.nparams then
         for index = 1, g.nparams as integer do
-            class[index] = kindClass(paramKinds[index]) or "v"
+            class[index] = kindClass(paramKinds[index]) or seeded(index) or "v"
         end
     else
         for index = 1, g.nparams as integer do
-            class[index] = "v"
+            class[index] = seeded(index) or "v"
         end
     end
 
@@ -197,6 +272,16 @@ export function classes(g: any, owner: any, resultOf: function(any): string?): {
     local settling = false
 
     local function meet(value: integer, incoming: string?): nil
+        -- A checked kind decides the parameter: what an edge brings of
+        -- another class is unboxed on that edge.
+        local fixed = seeded(value)
+        if fixed ~= nil then
+            if class[value] ~= fixed then
+                class[value] = fixed as string
+                changed = true
+            end
+            return
+        end
         local held = class[value]
         local next: string = incoming or "v"
         if held ~= nil and held ~= next then
@@ -256,6 +341,11 @@ export function classes(g: any, owner: any, resultOf: function(any): string?): {
                         if not pending then
                             local _, made = rule(op, args, operandClasses)
                             result = made or "v"
+                            -- A number the operation leaves tagged is unboxed
+                            -- after it when its checked kind says which.
+                            if result == "v" then
+                                result = seeded(dst as integer) or "v"
+                            end
                         end
                     end
                     if result ~= nil and class[dst] ~= result then
