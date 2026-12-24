@@ -1,5 +1,6 @@
 module nupp.compiler.vm.coregraphcontracts
 
+local checkedkinds = require("nupp.compiler.vm.checkedkinds")
 local program = require("nupp.compiler.vm.programgraph")
 local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 local graph = require("nupp.compiler.vm.graph")
@@ -853,6 +854,7 @@ export function enter(unit: any, owner: any, g: any): nil
     end
     output.catalog[index], unit.callEdges[index] = record, {}
     local copied = semantic.copyGraph(g, v, true)
+    checkedkinds.carry(g, copied)
     if frame.relocate then
         frame.relocate(copied)
     end
