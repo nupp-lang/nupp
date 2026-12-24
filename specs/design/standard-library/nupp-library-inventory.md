@@ -185,7 +185,7 @@ entry to the public tables when it ships.
 | `table.Array.Layout` | Keep | `forcount` | `alignment`, `fields`, `fingerprint`, `name` |
 | `table.Array.SegmentLayout` | Keep |  | `bytecount`, `field`, `offset` |
 | `table.Pool` | Keep | `acquire`, `constructor`, `free`, `live`, `pages`, `release`, `reserve`, `reset`, `used` | `capacity` |
-| `utf8` | Keep | `decodeat`, `decodebefore`, `encode`, `isvalid`, `len`, `truncate`, `validprefixlen` |  |
+| `utf8` | Keep | `checked`, `checkedall`, `checkedc`, `checkedlines`, `checkedvalues`, `decodeat`, `decodebefore`, `encode`, `isvalid`, `len`, `truncate`, `validprefixlen` |  |
 
 ## Math and geometry
 
