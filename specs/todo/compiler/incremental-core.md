@@ -304,7 +304,7 @@ graph TD
   - [ ] `incr-timing` Report queries in `nupp check --json` (R7)
     - `timing.queries` gives reran and reused counts by kind and `timing.slowest` the slowest queries by kind and key, `--schema` describes both, and `timing.compiledModules` counts modules with any query that reran.
 - [ ] `incr-flat` Flatten the front half's data (**PHASE**)
-  - [ ] `incr-intern` Intern through sharded pools (R4)
+  - [x] `incr-intern` Intern through sharded pools (R4)
     - Strings, symbols, paths and effect paths intern into pools sharded by hash, an in-process test interns from several workers at once, and no interned ID appears in any written cache or image.
   - [ ] `incr-tokens` Lex into parallel token arrays (R4)
     - The lexer writes kind and start offset arrays with trivia tokens, and reprinting every `.nupp` file in the repository from its tokens gives its bytes back.

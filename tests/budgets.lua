@@ -76,6 +76,10 @@ M.DECLARED = {
         seconds = 27,
         reason = "16.5 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
     },
+    interntest = {
+        seconds = 28,
+        reason = "new on 24 December 2026, before a hosted-runner time: 48.7 s, 46.9 s of it loading, in a dev container where s0readertest takes 31.5 s"
+    },
     jsonfastpathtest = {
         seconds = 60,
         reason = "43.1 s at most over three hosted Linux arm64 runs on 24 December 2026, loading included"

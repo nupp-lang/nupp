@@ -236,6 +236,7 @@ indexedassignmenttest         | port        | -                     | the checke
 inlinemethodtest              | port        | -                     | the checker: static and instance functions generate distinct forms; parameters beside the receiver survive
 inlinepathtest                | port        | -                     | the checker: The `inline-module-path` lint and the import its fix writes; drop the process starts a direct call can replace
 interfaceimagetest            | port        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
+interntest                    | keep        | -                     | the compiler: sharded intern pools across worker lanes; no interned ID reaches a cache or an image
 intersectiontest              | port        | -                     | the type system: parser gives intersection higher precedence than union; intersections canonicalize and render with precedence
 iofileargumenttest            | merge       | iofilepositionstest   | file handle argument errors, the same subject
 iofilepositionstest           | port        | -                     | the compiler: Receiver and argument positions of real file handles' errors, called as a method and with the receiver written out

@@ -166,7 +166,7 @@ asserttest base64test bitsettest bufferapitest compressiondifferentialtest compr
 digestprovidertest digesttest sustest taskfailuretest taskstest
 workerstartuptest workersupporttest boundedcachetest portablefiletest
 processfiletest processprovidertest processtest scalaradapterstest jsonfuseddifferentialtest
-jsonpolicytest valuebuildertest standardtabletest typefactoriestest
+jsonpolicytest valuebuildertest standardtabletest typefactoriestest interntest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "unit"
@@ -866,6 +866,7 @@ packages[
 ] = {cache = false, reason = "Local generator rocks also read external LuaRocks configuration."}
 
 enable("repository", [[
+nupp/compiler/intern
 nupp/compiler/s0
 nupp/test
 ]])
