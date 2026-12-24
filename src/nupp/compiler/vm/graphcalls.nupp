@@ -1,5 +1,7 @@
 module nupp.compiler.vm.graphcalls
 
+local preludeContracts = require("nupp.compiler.preludecontracts")
+
 --- Calls in the graph: the checked signature and effects contract each
 --- invoke keeps, and which calls are the core's library calls.
 local corelibrary = require("nupp.compiler.vm.corelibrary")
@@ -923,7 +925,7 @@ end
 -- Whether `node` is a name the prelude declares (Lua's globals).
 export function preludeName(node: any): boolean
     local definition = node and node.kind == "name" and node.token and node.token.definition
-    return type(definition) == "table" and definition.filename == "nupp:lua.d.nupp"
+    return preludeContracts.runtimeBinding(definition)
 end
 
 -- The library functions `nupp.runtime.libraryvalues` carries, which a name
@@ -1312,23 +1314,8 @@ export function mayTakeLibraryValue(root: any, dynamic: boolean?): boolean
     return found
 end
 
--- The declaration modules whose functions the core implements as library
--- calls: a call of one is that call, and requiring the module loads
--- nothing.
-local corecallmodules: {
-    [string]: string
-} = {
-    [RAW_COROUTINE_MODULE] = "coroutine",
-    ["nupp.runtime.storagecalls"] = "storagecalls",
-    ["nupp.runtime.hostcalls"] = "hostcalls",
-    ["nupp.runtime.buffercalls"] = "buffercalls",
-    ["nupp.runtime.foreigncalls"] = "foreigncalls",
-    ["nupp.runtime.scalarcalls"] = "scalarcalls"
-}
-
-for name, short in pairs(corelibrary.callmodules()) do
-    corecallmodules[name] = short
-end
+-- Checking and lowering use the same registry. No module loads for these calls.
+local corecallmodules = corelibrary.callmodules()
 
 export function corecallmodule(name: string?): boolean
     return name ~= nil and corecallmodules[name] ~= nil

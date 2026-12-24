@@ -673,8 +673,7 @@ local function checkBatch(request: any): any
                     config = context.config,
                     target = context.target,
                     checkOnly = not context.build,
-                    external = path:match("%.d%.nupp$") ~= nil
-                    or envMod.isDependencyTypePath(session.inc.env, path) and not context.linked[name],
+                    external = envMod.isDependencyTypePath(session.inc.env, path) and not context.linked[name],
                     constSelection = context.constSelection,
                     specializationHash = emptySpecializationHash,
                     rewritten = false,

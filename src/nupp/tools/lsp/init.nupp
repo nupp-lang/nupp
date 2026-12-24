@@ -1010,7 +1010,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
 
         local function add(path, source)
             path = fs.canonical(path)
-            if path:match("%.nupp$") and not path:match("%.d%.nupp$") and not byPath[path] then
+            if path:match("%.nupp$") and not byPath[path] then
                 local entry = {file = path, text = source}
                 sources[#sources + 1], byPath[path] = entry, entry
             end

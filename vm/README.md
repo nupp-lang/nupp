@@ -1,19 +1,14 @@
-# VM declarations and modules
+# VM modules
 
-The VM supplies some modules natively and implements a few standard ones
-itself. Their Nupp sources live here.
+The compiler checks each VM service through its ordinary Nupp module.
+`src/nupp/vm.nupp` exports the supervisor's `spawn` function. The modules in
+`src/nupp/vm/` import the providers that implement the clock, files, network,
+process and snapshot services. The compiler carries those sources for projects
+outside this checkout.
 
-| Directory | What it holds |
-| --- | --- |
-| `decls` | declarations of the `nupp.vm.*` primitives and the other modules the runtime answers natively |
-| `lib` | the VM's own spelling of standard modules, such as `nupp.tasks` and `nupp.generator`, which replace the portable ones when a program runs on the VM |
-
-The compiler carries `decls` as `nupp/compiler/vmdecls` (`nupp.lua`) and puts
-both directories in front of the search roots when it checks or lowers a VM
-module (`src/nupp/compiler/runtime/init.nupp`,
-`src/nupp/tools/vm/project.nupp`).
-
-The rest of the runtime is elsewhere:
+The VM loads its array, buffer, suspension and math implementations from
+`vm/lib` ahead of the portable sources. Task scopes and generators use the
+implementations in `src/nupp`.
 
 | Where | What |
 | --- | --- |

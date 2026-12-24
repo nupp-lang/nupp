@@ -214,7 +214,7 @@ function M.theTestRunnerCarriesEverySourceButTheNativeCore()
     local listing = assert(io.popen("git -C '" .. ROOT .. "' ls-files src"))
     local missing, carried, checked = {}, {}, 0
     for path in listing:lines() do
-        if path:match("%.nupp$") and not path:match("%.d%.nupp$") then
+        if path:match("%.nupp$") then
             checked = checked + 1
             local core = (path:match("^src/nupp/runtime/core/") or path:match("^src/nupp/core/"))
                 and not SHARED_CORE[path]

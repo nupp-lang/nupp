@@ -59,7 +59,18 @@ local function tempProject(section)
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write('return {include = {"."}}\n')
     manifest:close()
-    for name, source in pairs(section.context or {}) do
+    local context = section.context or {}
+    if section.title == "Arenas over pages" then
+        -- Check the runtime example against the actual providers.
+        context = {}
+        for _, module in ipairs({"arena", "os", "intrinsics"}) do
+            local name = "nupp/runtime/vm/" .. module .. ".nupp"
+            local file = assert(io.open(HERE .. "/../src/" .. name, "rb"))
+            context[name] = file:read("*a")
+            file:close()
+        end
+    end
+    for name, source in pairs(context) do
         local companionParent = name:match("^(.*)/[^/]+$")
         if companionParent then
             assert(os.execute("mkdir -p '" .. dir .. "/" .. companionParent .. "'") == 0)

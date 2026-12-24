@@ -2,8 +2,8 @@ module nupp.runtime.core.guestreactor
 
 -- The reactor's calls a program reaches through the file calls' LibCall
 -- (HOST_FILES), from REACTOR_FIRST to REACTOR_LAST (librarylayouts): the
--- poller's (pollcalls.d.nupp) and the blocking-work pool's
--- (poolcalls.d.nupp), each answering what the bridge's call did. The one
+-- poller's (pollcalls.nupp) and the blocking-work pool's
+-- (poolcalls.nupp), each answering what the bridge's call did. The one
 -- table (nupp.compiler.vm.corelibrary) numbers them.
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")

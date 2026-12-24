@@ -103,9 +103,7 @@ export function install(
         end
     end
 
-    -- The VM's own modules are written over primitives only the VM declares, so
-    -- they are checked where those declarations and their sibling VM modules
-    -- resolve first, as the image builder checks them.
+    -- Resolve the VM library before the portable sources, as the image builder does.
     local vmEnv: envMod.Env? = nil
 
     local function vmModuleEnv(): envMod.Env
@@ -115,7 +113,6 @@ export function install(
             made = envMod.new(root)
             local roots = assert((made as any).roots) as {string}
             table.insert(roots, 1, root .. "/vm/lib")
-            table.insert(roots, 1, root .. "/vm/decls")
             vmEnv = made
         end
 

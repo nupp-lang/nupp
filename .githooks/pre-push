@@ -53,7 +53,7 @@ while read -r _local localSha _remote remoteSha; do
     if [ -n "$base" ] && [ "$base" != "$localSha" ] && [ "$base" != "$remoteSha" ]; then
         parents="$parents $base"
     fi
-    found=$(push_paths '*.nupp' '*.d.nupp')
+    found=$(push_paths '*.nupp')
     changed=$(printf '%s\n%s' "$changed" "$found")
     cFound=$(push_paths '*.c' '*.h' 'CMakeLists.txt' '*/CMakeLists.txt' '*.cmake')
     cChanged=$(printf '%s\n%s' "${cChanged-}" "$cFound")
@@ -136,7 +136,6 @@ fi
 modules=""
 for file in $present; do
     case "$file" in
-        *.d.nupp) ;;
         src/*|tests/tools/test/runner/*|evals/lib/*) modules="$modules $file" ;;
     esac
 done

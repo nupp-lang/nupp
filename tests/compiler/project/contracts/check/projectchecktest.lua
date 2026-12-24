@@ -458,29 +458,52 @@ end
 -- A path the project does not reach is not an error, it is a different
 -- question: the caller gets it back to ask on its own terms.
 function M.checkOfNamedFilesHandsBackWhatTheProjectDoesNotReach()
-    local dir = tempProject({
-        ["nupp.lua"] = [[
-return {
-   include = {"src"},
-   build = {outDir = "out", entries = {"main"}},
-}
-]],
-        ["src/main.nupp"] = "return 1",
-        ["src/surface.d.nupp"] = "declare function elsewhere(): integer\n",
-    })
-
+    local dir = tempProject({["nupp.lua"] = 'return {include = {"src"}}', ["src/main.nupp"] = "return 1",})
+    local outside = tempProject({["surface.nupp"] = "return 2"})
     local unchecked = {}
     testAssert.eq(
         project.check(dir, {
-            paths = {dir .. "/src/main.nupp", dir .. "/src/surface.d.nupp"},
+            paths = {dir .. "/src/main.nupp", outside .. "/surface.nupp"},
             unchecked = unchecked,
             diagnostics = {}
         }),
         0
     )
-    testAssert.eq(#unchecked, 1, "the declaration file is not a module of the walk")
-    testAssert.eq(unchecked[1], dir .. "/src/surface.d.nupp", "and it is named back")
+    testAssert.eq(#unchecked, 1)
+    testAssert.eq(unchecked[1], outside .. "/surface.nupp")
+    remove(outside)
+    remove(dir)
+end
 
+function M.retiredInputsAreRefusedAloneAndBesideTheirSource()
+    local dir = tempProject({
+        ["nupp.lua"] = 'return {include = {"src"},build = {entries = {"main"}}}',
+        ["src/main.nupp"] = "return 1",
+        ["src/widget.d.nupp"] = "return {answer = 42}",
+    })
+    local path = dir .. "/src/widget.d.nupp"
+
+    local function refuse(command, paths)
+        local diagnostics, unchecked = {}, {}
+        assert(command(dir, {diagnostics = diagnostics, paths = paths, unchecked = unchecked}) ~= 0)
+        testAssert.eq(#unchecked, 0)
+        local first = assert(diagnostics[1])
+        testAssert.eq(first.code, "NUPP1002")
+        testAssert.eq(first.filename, path)
+        assert(first.msg:find("widget.nupp", 1, true), first.msg)
+        assert(first.help:find("interface", 1, true) or first.help:find("companion", 1, true))
+    end
+
+    for _, companion in ipairs({false, true}) do
+        if companion then
+            write(dir .. "/src/widget.nupp", "return {answer = 1}")
+        end
+        refuse(project.check)
+        refuse(project.check, {path})
+        refuse(project.build)
+    end
+    assert(os.remove(path))
+    testAssert.eq(project.check(dir, {diagnostics = {}}), 0)
     remove(dir)
 end
 

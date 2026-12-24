@@ -281,10 +281,10 @@ function M.exportName(line)
     return nil
 end
 
---- The module a `.nupp` or `.d.nupp` file under `src/` is: `src/os/path.nupp`
+--- The module a `.nupp` file under `src/` is: `src/os/path.nupp`
 --- is `os.path`, and an `init` file is its folder's.
 function M.moduleName(path)
-    local name = path:gsub("^src/", ""):gsub("%.d%.nupp$", ""):gsub("%.nupp$", ""):gsub("/init$", "")
+    local name = path:gsub("^src/", ""):gsub("%.nupp$", ""):gsub("/init$", "")
 
     return (name:gsub("/", "."))
 end

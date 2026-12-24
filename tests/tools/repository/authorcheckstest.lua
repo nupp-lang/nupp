@@ -404,7 +404,7 @@ function M.anExportsNameIsTheWordAfterItsKind()
     test.eq(change.exportName("export sealed interface Shape"), "Shape")
     test.eq(change.exportName("export const LIMIT = 4"), "LIMIT")
     test.eq(change.exportName("local function x()"), nil)
-    test.eq(change.moduleName("src/os/path.d.nupp"), "os.path")
+    test.eq(change.moduleName("src/os/path.nupp"), "os.path")
     test.eq(change.moduleName("src/serde/init.nupp"), "serde")
 end
 
@@ -753,7 +753,7 @@ function M.aDuplicateGroupWarnsWhenItTouchesAnAddedLine()
         ["src/a/y.nupp"] = "z\n"
     })
     local inputs, changed = duplicates.inputs(c, function()
-        return {"src/a/x.nupp", "src/a/y.nupp", "src/a/z.nupp", "src/a/t.d.nupp"}
+        return {"src/a/x.nupp", "src/a/y.nupp", "src/a/z.nupp", "src/a/t.lua"}
     end)
     test.eq(table.concat(inputs, " "), "src/a/x.nupp src/a/y.nupp src/a/z.nupp")
     test.eq(table.concat(changed, " "), "src/a/x.nupp src/a/y.nupp")

@@ -60,11 +60,11 @@ local function project(callback, model, client, clientModule)
     local dir = os.tmpname()
     os.remove(dir)
     local path = clientPath(dir, clientModule)
-    assert(os.execute("mkdir -p '" .. path:match("^(.*)/") .. "'") == 0)
+    assert(fs.mkdir(path:match("^(.*)/")))
     write(dir .. "/src/model.nupp", model or MODEL)
     write(path, client or CLIENT)
     local ok, result = pcall(callback, dir)
-    os.execute("rm -rf '" .. dir .. "'")
+    os.remove(dir, true)
     if not ok then
         error(result, 0)
     end
@@ -541,11 +541,11 @@ end
 function M.checkedIntrinsicsOutsideTheBodyBatchRetainTheirContracts()
     project(
         function(dir)
-            assert(os.execute("mkdir -p '" .. dir .. "/src/nupp/runtime/vm'") == 0)
-            local source = assert(io.open(ROOT .. "/src/nupp/runtime/vm/intrinsics.d.nupp", "rb"))
+            assert(fs.mkdir(dir .. "/src/nupp/runtime/vm"))
+            local source = assert(io.open(ROOT .. "/src/nupp/runtime/vm/intrinsics.nupp", "rb"))
             local text = source:read("*a")
             source:close()
-            write(dir .. "/src/nupp/runtime/vm/intrinsics.d.nupp", text)
+            write(dir .. "/src/nupp/runtime/vm/intrinsics.nupp", text)
             local s = session(dir, false, INTERNAL_CLIENT)
             local caller = s.module(INTERNAL_CLIENT).functions.use
             assert(unit.callee(caller, callOf(caller)) == nil)
@@ -819,8 +819,8 @@ end
 local function externalBatchFixture(callback)
     project(
         function(dir)
-            assert(os.execute("mkdir -p '" .. dir .. "/src/nupp/runtime/vm'") == 0)
-            for _, name in ipairs({"effects.nupp", "intrinsics.d.nupp", "os.d.nupp"}) do
+            assert(fs.mkdir(dir .. "/src/nupp/runtime/vm"))
+            for _, name in ipairs({"effects.nupp", "intrinsics.nupp", "os.nupp"}) do
                 local source = assert(io.open(ROOT .. "/src/nupp/runtime/vm/" .. name, "rb"))
                 local text = source:read("*a")
                 source:close()

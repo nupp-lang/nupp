@@ -64,21 +64,15 @@ function M.aFailedAtomicRewriteLeavesTheSourceWhole()
     os.execute("rm -rf '" .. dir .. "'")
 end
 
--- A declaration file is source: somebody wrote it and somebody reads it. The
--- module list drops them because nothing requires one; formatting does not.
-function M.formatsDeclarationFilesToo()
-    local dir = tempProject({
-        ["nupp.lua"] = 'return { include = { "src" } }\n',
-        ["src/decls.d.nupp"] = "global record Thing\n    id:  integer\nend\n",
-    })
-    local out, ok = run(dir, "fmt -w")
-    assert(ok, "the declaration file formats: " .. out)
-    assert(lines(out) == "src/decls.d.nupp", "and is named as one of the project's files: " .. lines(out))
-    assert(
-        readFile(dir .. "/src/decls.d.nupp") == "global record Thing\n    id: integer\nend\n",
-        "with its annotation spacing normalized"
-    )
-    os.execute("rm -rf '" .. dir .. "'")
+function M.refusesRetiredInputsWithoutRewritingThem()
+    local dir = tempProject({["nupp.lua"] = 'return { include = { "src" } }\n', ["src/decls.d.nupp"] = UNFORMATTED,})
+    for _, command in ipairs({"fmt -w", "fmt -w src/decls.d.nupp"}) do
+        local out, ok = run(dir, command)
+        assert(not ok and out:find("NUPP1002", 1, true), out)
+        assert(out:find("decls.nupp", 1, true), out)
+        assert(readFile(dir .. "/src/decls.d.nupp") == UNFORMATTED)
+    end
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A project that declares no include roots is its own root — and that is the

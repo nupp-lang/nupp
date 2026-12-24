@@ -171,20 +171,26 @@ function M.addedDeletedAndRenamedFilesMatchAFreshRun()
     scratchdir.remove(dir)
 end
 
--- A declaration answers a `require` without being one of the project's listed
--- sources, so its arrival, edit and removal are each checked.
-function M.addedEditedAndDeletedDeclarationsMatchAFreshRun()
+function M.retiredEditorBuffersNeverSupplyModules()
     local dir = project({["user.nupp"] = 'local outside = require("outside")\nprint(outside.value + 1)\n'})
     local server, connect = shared.inProcess(dir)
     local cli = connect("headers")
-    assert(codes(agrees(dir, cli, "user.nupp", nil, nil, "missing")) ~= "", "a missing module is reported")
+    local path = dir .. "/outside.d.nupp"
+    local uri = text.pathToUri(path)
+    local source = "return {value = 1}\n"
+    write(dir, "outside.d.nupp", source)
+    cli.notify("textDocument/didOpen", {textDocument = {uri = uri, languageId = "nupp", version = 1, text = source}})
+    local problem = cli.diagnostics(uri).diagnostics[1]
+    test.eq(problem.code, "NUPP1002")
+    assert(problem.message:find("outside.nupp", 1, true), problem.message)
+    assert(codes(agrees(dir, cli, "user.nupp", nil, nil, "missing")) ~= "", "a retired file cannot satisfy require")
 
-    local declared = "local outside: {value: integer}\nreturn outside\n"
-    write(dir, "outside.d.nupp", declared)
-    test.eq(codes(agrees(dir, cli, "user.nupp", nil, nil, "added")), "", "an added declaration is found")
-    write(dir, "outside.d.nupp", (declared:gsub("integer", "string")))
+    local declared = "return {value = 1}\n"
+    write(dir, "outside.nupp", declared)
+    test.eq(codes(agrees(dir, cli, "user.nupp", nil, nil, "added")), "", "an added module is found")
+    write(dir, "outside.nupp", (declared:gsub("1", '"bad"')))
     assert(codes(agrees(dir, cli, "user.nupp", nil, nil, "edited")) ~= "", "an edited one is read again")
-    os.remove(dir .. "/outside.d.nupp")
+    os.remove(dir .. "/outside.nupp")
     assert(codes(agrees(dir, cli, "user.nupp", nil, nil, "deleted")) ~= "", "a deleted one is missing")
 
     cli.close()

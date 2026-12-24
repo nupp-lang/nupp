@@ -82,7 +82,7 @@ build = {
          entries = { "app.main" },
          stub = "nupp",
          output = "build/app",
-         resources = { "src/app/*.d.nupp" },
+         resources = { "src/app/*.json" },
          dependencies = { "fast", "codec" }
       }
    }

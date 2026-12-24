@@ -1,7 +1,7 @@
 module nupp.runtime.core.guesttime
 
 -- The clocks and calendar a program reaches through the file calls' LibCall
--- (HOST_FILES), from TIME_FIRST to TIME_LAST (librarylayouts): timecalls.d.nupp's,
+-- (HOST_FILES), from TIME_FIRST to TIME_LAST (librarylayouts): timecalls.nupp's,
 -- each answering what its C library call did (hostclock). Broken-down
 -- times cross as FIELDS int64 words in C's `struct tm` order, from a builder's room.
 const native = require("nupp.runtime.vm.intrinsics")

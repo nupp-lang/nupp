@@ -92,7 +92,7 @@ end
 local function compilerSources()
     local sources = {}
     for _, path in ipairs(fs.listFiles(ROOT .. "/src/nupp/compiler")) do
-        if path:match("%.nupp$") and not path:match("%.d%.nupp$") then
+        if path:match("%.nupp$") then
             sources[#sources + 1] = path
         end
     end

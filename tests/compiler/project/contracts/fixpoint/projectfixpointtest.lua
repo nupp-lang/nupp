@@ -206,7 +206,7 @@ end
 
 -- scripts/core-self-build runs the compiler on the core with the switch's
 -- arguments, and names that pair for the child compilers it starts.
-function M.coreSelfBuildRunsTheSwitchOnTheCorePair()
+local function coreSelfBuild(legacy)
     if package.config:sub(1, 1) == "\\" then
         return
     end
@@ -225,6 +225,46 @@ cp "$NUPP_CORE_RUNTIME" "$NUPP_CORE_BRIDGE_DIR/nupp-core"
 printf '%s\n' "$NUPP_CORE_BRIDGE_DIR"
 ]],
     })
+    if legacy then
+        write(dir .. "/nupp.lua", "return {}")
+        write(
+            dir .. "/vm/prelude/namespaces.nupp",
+            [[@!internal
+module nupp.prelude
+local record Namespaces
+    nupp: {}
+    types: {}
+    own: {}
+end
+local types = Namespaces.types
+export = Namespaces
+]]
+        )
+        write(
+            dir .. "/vm/prelude/libraries.nupp",
+            "module nupp.libraries\nlocal record Libraries\n    os: {}\nend\nexport = Libraries\n"
+        )
+        write(
+            dir .. "/vm/prelude/globals.nupp",
+            [[module nupp.globals
+local record FileCleanup
+    close: function(): nil
+end
+local __nuppCloseFile = FileCleanup.close
+local record Globals
+    print: function(): nil
+    @readonly table: {}
+end
+export = Globals
+]]
+        )
+        for _, name in ipairs({"atomic", "frames", "intrinsics", "os", "program", "slots"}) do
+            write(
+                dir .. "/src/nupp/runtime/vm/" .. name .. ".nupp",
+                "module nupp.runtime.vm." .. name .. "\nlocal record Native end\nexport = Native\n"
+            )
+        end
+    end
     local runtime = dir .. "/nupp-core"
     write(
         runtime,
@@ -234,11 +274,33 @@ printf '%s\n' "$NUPP_CORE_BRIDGE_DIR"
                 'if [ "$1" = --catalog-runtime ]; then exit 0; fi',
                 'test "$NUPP_CORE_CATALOG" = 1 || exit 1',
                 'test "$NUPP_CORE_BUILD_JOBS:$NUPP_NATIVE_JOBS" = 2:1 || exit 1',
+                (
+                    'if [ "$4" = __core-vm-bindings ] || [ "$4" = __core-prelude-bindings ]; then exit %d; fi'
+                ):format(legacy and 1 or 0),
                 'if [ "$4" = __core-c ]; then',
+                '    if [ -f "$NUPP_COMPILER_ROOT/src/nupp/runtime/vm/os.d.nupp" ]; then',
+                '        grep -q "^return Native$" "$NUPP_COMPILER_ROOT/src/nupp/runtime/vm/os.d.nupp" || exit 1',
+                '        echo checked > "$NUPP_CORE_RUNTIME_FACTS"',
+                '        exit 0',
+                '    fi',
+                legacy and '    test "$1" = "$NUPP_CORE_COMPILER" && test -s "$1" || exit 1'
+                or '    test ! -e "$1" || exit 1',
                 '    printf "generated runtime\\n" > "$5/generated.c"',
                 '    exit 0',
                 'fi',
-                'test -f "$5/.native-stage/runtime" || exit 1',
+                'test "$4" = __core-compiler || exit 1',
+                legacy
+                and '! grep -q "^@!internal" "$NUPP_COMPILER_ROOT/src/nupp/compiler/decls/prelude.d.nupp" || exit 1'
+                or ':',
+                legacy
+                and 'grep -q "^local types: {}$" "$NUPP_COMPILER_ROOT/src/nupp/compiler/decls/prelude.d.nupp" || exit 1'
+                or ':',
+                legacy
+                and 'grep -q "^const table: {}$" "$NUPP_COMPILER_ROOT/src/nupp/compiler/decls/lua.d.nupp" || exit 1'
+                or ':',
+                legacy and 'test -f "$NUPP_COMPILER_ROOT/src/nupp/runtime/vm/os.nupp" || exit 1' or ':',
+                legacy and 'test -s "$NUPP_CORE_RUNTIME_FACTS" && test ! -e "$5/.native-stage/runtime" || exit 1'
+                or 'test -f "$5/.native-stage/runtime" || exit 1',
                 ("printf '%%s\\n' \"$@\" > '%s/arguments'"):format(dir),
                 ("printf '%%s\\n' \"$NUPP_CORE_RUNTIME\" \"$NUPP_CORE_COMPILER\" > '%s/pair'"):format(dir),
                 'printf "NUPPCORE\\n" > "$5/compiler.bundle"',
@@ -277,6 +339,14 @@ printf '%s\n' "$NUPP_CORE_BRIDGE_DIR"
         tostring(pair):match("^/[^\n]*/nupp%-core\n/[^\n]*/compiler%.bundle\n$"),
         "children run on the same pair, named from the root: " .. tostring(pair)
     )
+end
+
+function M.coreSelfBuildRunsTheSwitchOnTheCorePair()
+    coreSelfBuild(false)
+end
+
+function M.coreSelfBuildUsesTheNewEmitterForLegacyBindings()
+    coreSelfBuild(true)
 end
 
 -- A compiler on the core starts a child compiler, a checkout's bin/nupp, on
