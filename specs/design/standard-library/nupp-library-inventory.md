@@ -87,10 +87,10 @@ A retired name can disappear as soon as its callers migrate.
 
 ### Migration status
 
-The public reference still includes 22 operations marked for retirement.
+The public reference still includes 21 operations marked for retirement.
 The four [string pattern functions](../../todo/standard-library/nupp-text-patterns.md#tasks)
 remain available during migration. The loaders `dofile`, `load`, `loadfile`
-and `loadstring` and the global `unpack` have
+and `loadstring` have
 [callers to migrate](#callers-to-migrate). The other 13 belong to the
 optional `ffi` module. Its `errno`, `metatype`, `offsetof`
 and `typeinfo` declarations are gone. The remaining noncallable names are
@@ -676,7 +676,7 @@ ownership and `defer` cover errors, cancellation and abandonment.
 | --- | --- | --- |
 | `load`, `loadstring`, `loadfile`, `dofile` | The [CLI](../../../src/nupp/tools/cli/run.nupp), [manifest reader](../../../src/nupp/tools/build/manifest.nupp), [templates](../../../src/nupp/tools/template.nupp) and [test runner](../../../src/nupp/tools/cli/testrunner.nupp) evaluate code. The [project reader](../../../src/nupp/compiler/project/header.nupp) also evaluates literals. | Parse literals directly. Use checked units for source once available. Preserve manifest restrictions, the pinned seed and private loading of verified images. |
 | `_G`, `_VERSION`, mutable `package` fields | The [instance loader](../../../src/nupp/runtime/luaload.nupp) aliases `package.loaded`. [Worker startup](../../../src/nupp/runtime/provider/coreworkers.nupp) looks up modules. [Version reporting](../../../src/nupp/tools/version.nupp) and [test caching](../../../tests/cache.lua) inspect the host. | Give each instance a private registry. Preserve cycles and initialization order. Pass host metadata and search paths explicitly. |
-| Global `unpack` | The [legacy loader](../../../src/nupp/compiler/runtime/init.nupp), [CLI](../../../src/nupp/tools/cli/run.nupp) and [browser workers](../../../src/nupp/runtime/browser/workers.nupp) can run on hosts without `table.unpack`. | Use `table.unpack` for checked calls, including tuple slices. Keep a fallback inside adapters that still need it. |
+| Global `unpack` | The [legacy loader](../../../src/nupp/compiler/runtime/init.nupp), [CLI](../../../src/nupp/tools/cli/run.nupp) and [browser workers](../../../src/nupp/runtime/browser/workers.nupp) can run on hosts without `table.unpack`. | Checked calls use `table.unpack`, including tuple slices. The host adapters look up the old global only when the table library lacks it. |
 | `require("bit")` | The project must supply this module. The [private implementation](../../../src/nupp/runtime/bitops.nupp) still serves constant evaluation and library fallbacks. The [dispatch](../../../bench/switch-dispatch.lua) and [span](../../../bench/span-range-lowering/trace.lua) benchmarks use LuaJIT's module under that interpreter. | Use [integer operators and fixed-width math](../../../docs/learn/projects/portability/libraries.md) for integer inputs. Round fractional inputs to the nearest even integer on ties before wrapping. |
 | `ffi` | [Native storage](../../../src/nupp/runtime/provider/nativestorage.nupp) allocates and copies buffers. [Packaged views](../../../tests/core/nupp/core/catalogsharedbytes.nupp) use the compiler's [scalar type witnesses](../../../src/nupp/compiler/vm/scalartypeof.nupp). | Use checked C bindings and typed views. Keep alignment and allocator selection. The external Lua host uses `errno` in [the runner](../../../tests/run.lua) and `metatype` in [the benchmark](../../../bench/reification.lua). The checked interface also drops unused `typeinfo` and `offsetof`. |
 | Collector controls and finalizers | [Benchmarks](../../../src/debug/bench.nupp) and [tiering](../../../src/nupp/compiler/pe/tierup.nupp) pause collection. [Guest tests](../../../tests/core/catalog-gc-options.nupp) cover modes and parameters. | Keep collection and counting public. Move tuning and mode checks behind the private runtime interface. Use owned resources for cleanup. |

@@ -211,7 +211,6 @@ local LUA_NAMES = {
     ["tonumber"] = true,
     ["tostring"] = true,
     ["type"] = true,
-    ["unpack"] = true,
     ["utf8.char"] = true,
     ["utf8.codepoint"] = true,
     ["utf8.codes"] = true,

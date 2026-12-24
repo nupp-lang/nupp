@@ -402,14 +402,6 @@ local record Globals
             A...
         ): ((true, R...) | (false, E))
 
-    --- Returns the elements of `t` from index `i` through `j` as separate values.
-    ---
-    --- @param t the array to expand
-    --- @param i the first index, 1 by default
-    --- @param j the last index, `#t` by default
-    --- @return the selected elements
-    unpack: function<T>(t: const{T}, i: number?, j: number?): ...T
-
     --- Loads module `name` the first time it is asked for and returns its value. Later
     --- calls hand back the value cached in `package.loaded`.
     ---

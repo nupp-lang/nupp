@@ -603,17 +603,29 @@ function M.selectChoosesFromEachAlternativeOfAProtectedCall()
     testAssert.eq(codes(prefix .. "local beyond = select(6, pcall(three))"), "NUPP2010")
 end
 
+function M.unpackIsNotAnAmbientBinding()
+    testAssert.eq(codes("local expand = unpack"), "NUPP2105")
+    clean(
+        [[
+local function unpack(tuple: {number, string}): boolean
+    return tuple[1] == 0
+end
+local flag: boolean = unpack({0, "zero"})
+]]
+    )
+end
+
 function M.unpackPreservesTupleAndArrayElementTypes()
     clean(
         table.concat(
             {
                 "local function takeTuple(tuple: {number, string, boolean})",
-                "   local n, s = unpack(tuple, 1, 2)",
+                "   local n, s = table.unpack(tuple, 1, 2)",
                 "   local exactNumber: number = n",
                 "   local exactString: string = s",
                 "end",
                 "local list: {string} = {'a', 'b'}",
-                "local a, b = unpack(list)",
+                "local a, b = table.unpack(list)",
                 "local first: string = a",
                 "local second: string = b",
             },

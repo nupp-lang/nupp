@@ -32,7 +32,7 @@ local wire = require("nupp.runtime.browser.hostwire")
 local json = require("nupp.runtime.provider.lunajson")
 local ffi = require("ffi")
 
-local unpackValues: any = rawget(_G, "unpack") or (table as any).unpack
+local unpackValues: any = table.unpack or rawget(_G, "unpack")
 
 local provider = {}
 

@@ -169,16 +169,17 @@ local count = select("#", pair()) -- integer
 local second: string = select(2, pair()) -- the exact suffix, (string)
 ```
 
-### `unpack` and `unpackof`
+### `table.unpack` and `unpackof`
 
-`unpack` returns exact slots for a tuple table and a homogeneous tail for an
+Use `table.unpack` in place of the former global `unpack`. It returns exact
+slots for a tuple table and a homogeneous tail for an
 array, with constant bounds producing an exact slice. `unpackof` is its type
 counterpart: it appends a computed tuple or array in the final position of a
 tuple construction:
 
 ```nupp
 local point: {number, number} = {1, 2}
-local x: number, y: number = unpack(point)
+local x: number, y: number = table.unpack(point)
 
 local type Prepend<Value, Values> = {Value, unpackof Values}
 ```

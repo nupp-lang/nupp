@@ -6137,7 +6137,6 @@ function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary()
         "error",
         "pcall",
         "xpcall",
-        "unpack",
         "require",
         "collectgarbage",
         "load",
@@ -6150,7 +6149,7 @@ function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary()
     }) do
         assert(globals[name], "lost a callable, array, value or function global: " .. name)
     end
-    for _, name in ipairs({"bit", "gcinfo", "getfenv", "setfenv", "newproxy"}) do
+    for _, name in ipairs({"bit", "gcinfo", "getfenv", "setfenv", "newproxy", "unpack"}) do
         assert(not globals[name], "unavailable global in the reference: " .. name)
     end
     assert(not globals.arg, "raw host argv became a checked public global")

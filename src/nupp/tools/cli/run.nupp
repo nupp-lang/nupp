@@ -224,7 +224,8 @@ local function run(options: any): integer
         rawset(coreIO, "cli", cliModule)
     end
     activateArguments(programArg)
-    local ok, runErr = pcall(chunk, unpack(programArgs))
+    local expand = (table.unpack or rawget(_G, "unpack")) as function({string}): ...string
+    local ok, runErr = pcall(chunk, expand(programArgs))
     activateArguments(toolArg)
     if coreIO then
         rawset(coreIO, "cli", originalCLI)

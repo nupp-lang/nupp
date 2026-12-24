@@ -1,8 +1,8 @@
 module nupp.core.cataloglegacyglobals
 
--- The global unpack alias still expands a sequence. Legacy host
+-- The table library expands a sequence through an alias. Legacy host
 -- capabilities are absent from the core, even through dynamic lookup.
-local unpackAny = unpack as function(table, integer?, integer?): ...any
+local unpackAny = table.unpack as function(table, integer?, integer?): ...any
 local a, b, c = unpackAny({1, 2, 3})
 local platform = tostring(rawget(_G, "jit"))
 local environment = rawget(_G, "setfenv")

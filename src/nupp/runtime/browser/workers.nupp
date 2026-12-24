@@ -39,6 +39,8 @@ type workers.Task<F is Callable> = contracts.Task<F>
 local type Packed = common.Packed
 
 local pack = common.pack
+-- Browser guests can use a LuaJIT build without the table library alias.
+local unpackValues = (table.unpack or rawget(_G, "unpack")) as function(table, integer?, integer?): ...any
 
 local type SendableDescriptor = {
     module: string,
@@ -442,7 +444,7 @@ function TaskImpl:await(): ...any
         error(self._cancelled, 2)
     end
 
-    return unpack(self._values, 1, self._count)
+    return unpackValues(self._values, 1, self._count)
 end
 
 local function submitImpl(self: workers.Scope, dedicated: boolean, fn: any, ...: any): any
@@ -770,7 +772,7 @@ local function runFrame(frame: any): any
                 arguments.values[index] = appchannels.plant(descriptor)
             end
 
-            return pack(callable(unpack(arguments.values, 1, arguments.count)))
+            return pack(callable(unpackValues(arguments.values, 1, arguments.count)))
         end,
         workerFailure
     )

@@ -1687,8 +1687,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         local tableEntry = baseName ~= "" and c.env and c.env.globals and c.env.globals[baseName] or nil
         local baseEntry = baseName ~= "" and c.lookupEntry(baseName) or nil
         local stableMember = tableEntry and baseEntry and tableEntry.definition == baseEntry.definition
-        local builtinUnpack = stableGlobal and calleeName == "unpack"
-            or stableMember and baseName == "table" and memberName == "unpack"
+        local builtinUnpack = stableMember and baseName == "table" and memberName == "unpack"
         if builtinUnpack and node.argumentPack then
             local tableType = T.packAt(node.argumentPack, 1)
             local elements, elementType = {}, nil

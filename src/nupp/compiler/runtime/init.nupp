@@ -27,7 +27,8 @@ export function install(
         return {n = select("#", ...), ...}
     end
 
-    local unpackAny = unpack as function(table, integer?, integer?): ...any
+    -- Lua 5.1 hosts can supply only the global form. Keep it in the loader.
+    local unpackAny = (table.unpack or rawget(_G, "unpack")) as function(table, integer?, integer?): ...any
 
     -- The compiler lazily requires pieces of itself while `compile` runs, and in a
     -- project whose source is the compiler's own, those names resolve here too.
@@ -99,7 +100,7 @@ export function install(
                 error(failure, 0)
             end
 
-            return unpack(result, 1, result.n)
+            return unpackAny(result, 1, result.n)
         end
     end
 

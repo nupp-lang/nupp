@@ -118,7 +118,7 @@ local type Prepend<Value, Values> = {Value, unpackof Values}
 
 When `Values` reduces to a tuple its slots are appended, and `{never}`, the
 array that cannot contain an element, contributes zero slots. See [Type
-packs](packs.md#unpack-and-unpackof) for the runtime operator this mirrors.
+packs](packs.md#tableunpack-and-unpackof) for the runtime operator this mirrors.
 
 ### Rejecting a computed contract
 
