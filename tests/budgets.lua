@@ -64,6 +64,10 @@ M.DECLARED = {
         seconds = 55,
         reason = "34.0 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
     },
+    conformancescalartest = {
+        seconds = 60,
+        reason = "38.2 s alone on a local Linux arm64 host on 24 December 2026, loading included"
+    },
     declarationstest = {
         seconds = 60,
         reason = "37.1 s alone on a local Linux arm64 host on 24 December 2026, loading included: it parses and generates every family file"
