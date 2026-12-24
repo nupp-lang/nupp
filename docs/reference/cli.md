@@ -4,7 +4,7 @@ order: 650
 
 # `nupp` command
 
-One executable holds every tool. Each command carries its own `--help`, which is
+Each `nupp` command carries its own `--help`, which is
 the text `nupp help <command>` prints, and this page shows that text beside the
 output the command writes.
 
@@ -727,7 +727,7 @@ nupp duplicates --mode=exact src/first.nupp src/second.nupp
 ```
 
 With no files, the command scans `.nupp` sources under the project's include
-roots, excluding declaration files and build outputs. Naming files compares
+roots, excluding build outputs. Naming files compares
 those files with one another. The scan parses source without executing it or
 requiring a successful type check.
 
