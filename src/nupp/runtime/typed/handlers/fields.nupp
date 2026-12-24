@@ -1,78 +1,61 @@
 module nupp.runtime.typed.handlers.fields
 
 --[[
-The fields of a typed instruction word, which every family reads. This file
+The fields of a typed instruction, which every family reads. This file
 declares no instructions: the generator copies its functions into the typed
 step function beside the handlers, where a derived handler evaluates them in
-place. The fields (specs/design/planning/rewrite-core/
-typed-bytecode.md, "Instruction words"): the opcode is the low byte, which is
-the byte `native.dispatch` indexes by, and the operands follow it in the
-word's other three bytes. An extended instruction's operands are in the word
-after it.
+place.
+
+A typed instruction takes the 16 bytes today's instructions do, so the two
+interleave in one function while the typed families grow: its opcode is
+byte 0, the byte `native.dispatch` indexes by; registers and small numbers
+are bytes 1 to 3 (`a`, `b`, `c`); `d` is the signed 32 bits at 4, a jump's
+displacement in instructions or a 32-bit number; and `w` is the 64 bits at 8.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
 const program = require("nupp.runtime.vm.program")
 
---- The bytes of one instruction word.
-export const WORD_BYTES: uint64 = 4ULL
+--- The bytes of one instruction.
+export const INSTRUCTION_BYTES: uint64 = 16ULL
 
---- Field `a` of an `ABC`, `ABx` or `AsBx` word.
+--- Byte operand `a`.
 export function fieldA(pc: voidptr): int64
     return program.readByte(pc, 1)
 end
 
---- Field `b` of an `ABC` word.
+--- Byte operand `b`.
 export function fieldB(pc: voidptr): int64
     return program.readByte(pc, 2)
 end
 
---- Field `c` of an `ABC` word.
+--- Byte operand `c`.
 export function fieldC(pc: voidptr): int64
     return program.readByte(pc, 3)
 end
 
---- Field `bx` of an `ABx` word: 16 bits, unsigned.
-export function fieldBx(pc: voidptr): int64
-    return program.readByte(pc, 2) | (program.readByte(pc, 3) << 8)
+--- Operand `d`: 32 bits, signed.
+export function fieldD(pc: voidptr): int64
+    return program.readSigned32(pc, 4)
 end
 
---- Field `sbx` of an `AsBx` word: 16 bits, signed.
-export function fieldSbx(pc: voidptr): int64
-    local raw = fieldBx(pc)
-    if raw >= 0x8000 then
-        return raw - 0x10000
-    end
-
-    return raw
+--- Operand `w` as an integer.
+export function fieldWInteger(pc: voidptr): int64
+    return program.readInteger(pc, 8)
 end
 
---- Field `sj` of an `sJ` word: 24 bits, signed, counting words.
-export function fieldSj(pc: voidptr): int64
-    local raw = program.readByte(pc, 1) | (program.readByte(pc, 2) << 8) | (program.readByte(pc, 3) << 16)
-    if raw >= 0x800000 then
-        return raw - 0x1000000
-    end
-
-    return raw
+--- Operand `w` as a float.
+export function fieldWFloat(pc: voidptr): float64
+    return program.readFloat(pc, 8)
 end
 
 --- The instruction after the one at `pc`.
-export function nextWord(pc: voidptr): voidptr
-    return native.offset(pc, native.index(WORD_BYTES))
+export function nextInstruction(pc: voidptr): voidptr
+    return native.offset(pc, native.index(INSTRUCTION_BYTES))
 end
 
---- The instruction `words` words after the one after `pc`: a jump's target.
-export function jumpTarget(pc: voidptr, words: int64): voidptr
-    return native.offset(pc, (words + 1) * native.index(WORD_BYTES))
-end
-
---- The operand word of an extended instruction at `pc`.
-export function operandWord(pc: voidptr): voidptr
-    return native.offset(pc, native.index(WORD_BYTES))
-end
-
---- The instruction after an extended instruction and its operand word.
-export function nextExtendedWord(pc: voidptr): voidptr
-    return native.offset(pc, 2 * native.index(WORD_BYTES))
+--- The instruction `count` instructions after the one after `pc`: a jump's
+--- target.
+export function jumpTarget(pc: voidptr, count: int64): voidptr
+    return native.offset(pc, (count + 1) * native.index(INSTRUCTION_BYTES))
 end

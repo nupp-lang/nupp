@@ -188,7 +188,14 @@ end
 -- required module's function, not a constant (corebytecode.functionOperands).
 local constantOperand: {[string]: integer} = {}
 local jumpOperand: {[string]: integer} = {}
+local inspected: {string} = {}
 for name in pairs(bytecode.opcodeIds()) do
+    inspected[#inspected + 1] = name
+end
+for name in pairs(bytecode.typedIds()) do
+    inspected[#inspected + 1] = name
+end
+for _, name in ipairs(inspected) do
     for index, field in ipairs(bytecode.describe(name).fields) do
         if field.class == "k" and name ~= "Require" then
             constantOperand[name] = index + 1

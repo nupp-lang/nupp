@@ -746,6 +746,22 @@ export function describe(
         native.fieldOffset<frames.FunctionInfo>("valueCount"),
         native.load64(fn, native.fieldOffset<Function>("valueCount"))
     )
+    -- A typed function's first instruction holds its integer and float slot
+    -- counts (chunkadmission checks its registers against them).
+    if native.load64(fn, native.fieldOffset<Function>("instructionCount")) > 0ULL
+        and native.word(native.load8(native.pointer(code), 0)) == opcodes.TYPED_ENTER
+    then
+        native.store64(
+            info,
+            native.fieldOffset<frames.FunctionInfo>("integerCount"),
+            native.word(native.load8(native.pointer(code), 1))
+        )
+        native.store64(
+            info,
+            native.fieldOffset<frames.FunctionInfo>("floatCount"),
+            native.word(native.load8(native.pointer(code), 2))
+        )
+    end
 
     return frames.planFixed(info, plan)
 end

@@ -6,32 +6,33 @@ const declare = require("nupp.runtime.typed.declare")
 const native = require("nupp.runtime.vm.intrinsics")
 const slots = require("nupp.runtime.vm.slots")
 const ops = require("nupp.runtime.core.guestops")
-local {fieldA, fieldB, fieldC, nextWord} = require("nupp.runtime.typed.handlers.fields")
+const context = require("nupp.runtime.core.context")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const guestscope = require("nupp.runtime.core.guestscope")
+const values = require("nupp.runtime.vm.values")
+local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
 
 --- `a = b op c`, by the operands' type: an integer form traps on overflow.
 export const ADD = declare.family({
     name = "ADD",
-    form = "ABC",
     types = {"I64", "F64"},
-    operands = {a = "raw", b = "raw", c = "raw"},
+    operands = {a = "out t", b = "t", c = "t"},
     allocates = false,
     suspends = false
 })
 
 export const SUB = declare.family({
     name = "SUB",
-    form = "ABC",
     types = {"I64", "F64"},
-    operands = {a = "raw", b = "raw", c = "raw"},
+    operands = {a = "out t", b = "t", c = "t"},
     allocates = false,
     suspends = false
 })
 
 export const MUL = declare.family({
     name = "MUL",
-    form = "ABC",
     types = {"I64", "F64"},
-    operands = {a = "raw", b = "raw", c = "raw"},
+    operands = {a = "out t", b = "t", c = "t"},
     allocates = false,
     suspends = false
 })
@@ -39,16 +40,52 @@ export const MUL = declare.family({
 --- `a = b / c` over floats.
 export const DIV = declare.family({
     name = "DIV",
-    form = "ABC",
     types = {"F64"},
-    operands = {a = "raw", b = "raw", c = "raw"},
+    operands = {a = "out t", b = "t", c = "t"},
     allocates = false,
     suspends = false
 })
 
--- An integer result that overflowed: the trap every integer form raises.
+--- `a = b % c` over integers, the remainder taking the divisor's sign.
+export const MOD = declare.family({
+    name = "MOD",
+    types = {"I64"},
+    operands = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `a = b // c` over integers, rounding toward negative infinity.
+export const IDIV = declare.family({
+    name = "IDIV",
+    types = {"I64"},
+    operands = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `a = -b`.
+export const NEG = declare.family({
+    name = "NEG",
+    types = {"I64", "F64"},
+    operands = {a = "out t", b = "t"},
+    allocates = false,
+    suspends = false
+})
+
+-- An integer result that overflowed: the guest error every integer form
+-- raises.
 local function overflowed(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
-    ops.fail(ctx, frame, pc, ops.INVALID)
+    guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+    ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+    return native.fail()
+end
+
+-- An integer division or modulo by zero.
+local function dividedByZero(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
+    guesterrors.fault(ctx, guestscope.FAULT_MODZERO, values.NIL, values.NIL)
+    ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
     return native.fail()
 end
@@ -63,7 +100,7 @@ export function addI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
     end
     slots.writeIntegerBits(frame, ints, fieldA(pc), sum)
 
-    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function subI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
@@ -76,25 +113,25 @@ export function subI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
     end
     slots.writeIntegerBits(frame, ints, fieldA(pc), difference)
 
-    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function mulI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
     local left = slots.readInteger(frame, ints, fieldB(pc))
     local right = slots.readInteger(frame, ints, fieldC(pc))
     local low = native.word(left) * native.word(right)
-    -- The product fits when the high word is the low word's sign extended.
-    local high = native.signedMulHigh(left, right)
-    local sign: uint64 = 0ULL
-    if low >> 63ULL ~= 0ULL then
-        sign = 0xffffffffffffffffULL
-    end
-    if high ~= sign then
+    -- The wrapped product divides back to the right operand only when it fit;
+    -- -1 times the least integer is the one case the division cannot test.
+    if left == -1 then
+        if native.word(right) == 0x8000000000000000ULL then
+            return overflowed(ctx, frame, pc)
+        end
+    elseif left ~= 0 and native.index(low) // left ~= right then
         return overflowed(ctx, frame, pc)
     end
     slots.writeIntegerBits(frame, ints, fieldA(pc), low)
 
-    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function addF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
@@ -105,7 +142,7 @@ export function addF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
         slots.readFloat(frame, floats, fieldB(pc)) + slots.readFloat(frame, floats, fieldC(pc))
     )
 
-    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function subF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
@@ -116,7 +153,7 @@ export function subF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
         slots.readFloat(frame, floats, fieldB(pc)) - slots.readFloat(frame, floats, fieldC(pc))
     )
 
-    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function mulF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
@@ -127,7 +164,7 @@ export function mulF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
         slots.readFloat(frame, floats, fieldB(pc)) * slots.readFloat(frame, floats, fieldC(pc))
     )
 
-    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function divF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
@@ -138,5 +175,63 @@ export function divF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
         slots.readFloat(frame, floats, fieldB(pc)) / slots.readFloat(frame, floats, fieldC(pc))
     )
 
-    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function modI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    local left = slots.readInteger(frame, ints, fieldB(pc))
+    local right = slots.readInteger(frame, ints, fieldC(pc))
+    if right == 0 then
+        return dividedByZero(ctx, frame, pc)
+    end
+    -- The smallest integer by -1 overflows the machine's remainder; it is 0.
+    local remainder: int64 = 0
+    if right ~= -1 then
+        remainder = left % right
+    end
+    slots.writeInteger(frame, ints, fieldA(pc), remainder)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function idivI64(
+    pc: voidptr,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local left = slots.readInteger(frame, ints, fieldB(pc))
+    local right = slots.readInteger(frame, ints, fieldC(pc))
+    if right == 0 then
+        return dividedByZero(ctx, frame, pc)
+    end
+    if right == -1 then
+        if native.word(left) == 0x8000000000000000ULL then
+            return overflowed(ctx, frame, pc)
+        end
+        slots.writeInteger(frame, ints, fieldA(pc), -left)
+
+        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    end
+    slots.writeInteger(frame, ints, fieldA(pc), left // right)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function negI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    local operand = slots.readIntegerBits(frame, ints, fieldB(pc))
+    if operand == 0x8000000000000000ULL then
+        return overflowed(ctx, frame, pc)
+    end
+    slots.writeIntegerBits(frame, ints, fieldA(pc), 0ULL - operand)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function negF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    slots.writeFloat(frame, floats, fieldA(pc), -slots.readFloat(frame, floats, fieldB(pc)))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

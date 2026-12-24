@@ -22,7 +22,6 @@ local {nextWord} = require("nupp.runtime.typed.handlers.fields")
 
 export const NOP = declare.family({
     name = "NOP",
-    form = "ABC",
     operands = {},
     allocates = false,
     suspends = false
@@ -118,6 +117,46 @@ function M.theRepositorysFamiliesGenerate(): nil
     local step = assert(outputs[declarations.STEP_PATH])
     test(step:find("export function step", 1, true) ~= nil)
     test(outputs[declarations.TABLE_PATH]:find("\"ADD.I64\"", 1, true) ~= nil)
+end
+
+function M.theCheckedInTableIsTheGenerators(): nil
+    local outputs = declarations.generate(repository())
+    test.eq(
+        assert(fs.readFile(declarations.TABLE_PATH)),
+        outputs[declarations.TABLE_PATH],
+        "run `nupp run src/nupp/build/declarations/main.nupp` after changing a family"
+    )
+end
+
+function M.operandsTheirPlaceCannotHoldAreRefused(): nil
+    local wide = FAMILY:gsub("operands = {}", "operands = {d = \"out i\"}")
+    test(
+        (refusal({
+            list = HEADER .. "NOP\n",
+            families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = wide}
+        }) or ""):find("NOP operand d cannot hold `out i`", 1, true) ~= nil
+    )
+    local typeless = FAMILY:gsub("operands = {}", "operands = {a = \"t\"}")
+    test(
+        (refusal({
+            list = HEADER .. "NOP\n",
+            families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = typeless}
+        }) or ""):find("no type with a slot class", 1, true) ~= nil
+    )
+end
+
+function M.fieldsComeInByteOrderWithTheirClass(): nil
+    local opcodes: any = loader("nupp.core.bytecode.opcodes")
+    local add = opcodes.BY_NAME["ADD.I64"]
+    test.eq(add.flow, "next")
+    test.eq(#add.fields, 3)
+    test.eq(add.fields[1].class, "i")
+    test.eq(add.fields[1].mode, "def")
+    test.eq(add.fields[3].offset, 3)
+    local jump = opcodes.BY_NAME["JLT.F64"]
+    test.eq(jump.flow, "branch")
+    test.eq(jump.fields[3].class, "j")
+    test.eq(jump.fields[3].bytes, 4)
 end
 
 return M

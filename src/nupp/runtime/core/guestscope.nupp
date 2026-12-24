@@ -293,6 +293,8 @@ export const FAULT_NOINT: uint64 = 9ULL
 export const FAULT_READONLY: uint64 = 10ULL
 -- Argument admission failed before a callee frame could be prepared.
 export const FAULT_ARGUMENT: uint64 = 11ULL
+-- A typed integer operation whose result int64 cannot hold.
+export const FAULT_OVERFLOW: uint64 = 12ULL
 
 -- Services.finalclose: the exit has not begun to finalize every marked
 -- table, is running their finalizers (setmetatable marks no more, as in

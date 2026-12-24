@@ -5,12 +5,14 @@ The generator of the typed core's closed tables (specs/todo/compiler/
 core-interpreter.md, "The generator"). It reads the family files under
 `src/nupp/runtime/typed/handlers/` and their `opcodes.list`, and writes:
 
-- `nupp/runtime/typed/step.nupp`, the typed step function: every handler's
-  body under its opcode's arm, with its family's helpers beside it, in the
-  shape of nupp.runtime.core.gueststep, which the handler derivation reads;
-- `nupp/core/bytecode/opcodes.nupp`, the compiler's table of every opcode:
-  its number, form, operand kinds and family, which the encoder, the `nupp bc`
-  listing, the verifier table and the completeness test read.
+- `build/generated/nupp/runtime/typed/step.nupp`, the typed step function:
+  every handler's body under its opcode's arm, with its family's helpers
+  beside it, in the shape of nupp.runtime.core.gueststep, which the handler
+  derivation reads. The runtime build writes it (nupp.core.guestbuild);
+- `src/nupp/core/bytecode/opcodes.nupp`, the compiler's table of every
+  opcode: its number, flow and encoded fields, which the encoder
+  (nupp.compiler.vm.corebytecode), admission's shapes and `nupp bc` read.
+  It is checked in, and a test holds it to this generator.
 
 `generate` is pure over the sources it is given, so the same declarations give
 byte-identical output.
@@ -18,6 +20,7 @@ byte-identical output.
 
 local families = require("nupp.build.declarations.families")
 local numbering = require("nupp.build.declarations.numbering")
+local fs = require("nupp.compiler.fs")
 
 local {type Family} = require("nupp.build.declarations.families")
 local {type Numbering} = require("nupp.build.declarations.numbering")
@@ -27,14 +30,36 @@ export const FAMILY_DIRECTORY = "src/nupp/runtime/typed/handlers"
 
 export const LIST_NAME = "opcodes.list"
 
---- Where the output goes, from the repository root.
+--- Where the runtime's generated modules go, from the repository root: the
+--- runtime build writes them and includes the directory as a source root.
 export const OUTPUT_DIRECTORY = "build/generated"
 
-export const STEP_PATH = "nupp/runtime/typed/step.nupp"
-export const TABLE_PATH = "nupp/core/bytecode/opcodes.nupp"
+--- The typed step module, from the repository root.
+export const STEP_PATH = "build/generated/nupp/runtime/typed/step.nupp"
 
---- The word forms an instruction takes.
-export const FORMS: {[string]: boolean} = {ABC = true, ABx = true, sJ = true, AsBx = true}
+--- The compiler's opcode table, from the repository root. It is checked
+--- in, so the compiler builds from its sources alone, and
+--- tests/core/typed/declarationstest.nupp holds it to the generator.
+export const TABLE_PATH = "src/nupp/core/bytecode/opcodes.nupp"
+
+--- Each operand field's place in an instruction: its byte offset and width.
+export const PLACES: {[string]: {integer}} = {a = {1, 1}, b = {2, 1}, c = {3, 1}, d = {4, 4}, w = {8, 8}}
+
+--- Where execution may go after an instruction.
+export const FLOWS: {[string]: boolean} = {next = true, jump = true, branch = true, stop = true}
+
+-- The register class each type's `t` operands take.
+const TYPE_CLASSES: {[string]: string} = {I = "i", I64 = "i", F = "f", F64 = "f", V = "v"}
+
+--- One operand of an encoded instruction: a register of class `i`, `f` or
+--- `v` it defines (`def`) or reads (`use`), or a jump (`j`), number (`n`)
+--- or constant index (`k`) it reads, at byte `offset`, `bytes` wide.
+export type Field = {
+    class: string,
+    mode: string,
+    offset: integer,
+    bytes: integer
+}
 
 --- One opcode, as the declarations and the list give it.
 export type Opcode = {
@@ -43,8 +68,8 @@ export type Opcode = {
     extended: boolean,
     family: string,
     handler: string,
-    form: string,
-    operands: {[string]: string},
+    flow: string,
+    fields: {Field},
     allocates: boolean,
     suspends: boolean
 }
@@ -91,6 +116,40 @@ local function expand(fields: {[string]: any}): {string}
     return out
 end
 
+-- The encoded fields of opcode `name`, from its declaration's operands, in
+-- byte order.
+local function operandFields(path: string, line: integer, name: string, operands: {[string]: string}): {Field}
+    local typeName = name:match("^[^%.]+%.([^%.]+)")
+    local out: {Field} = {}
+    for place, text in pairs(operands) do
+        local at = PLACES[place]
+        if at == nil then
+            fail(("%s:%d: %s has operand %s, not one of a, b, c, d and w"):format(path, line, name, place))
+        end
+        local defines = text:match("^out ") ~= nil
+        local class = defines and text:sub(5) or text
+        if class == "t" then
+            class = typeName and TYPE_CLASSES[typeName] or ""
+            if class == "" then
+                fail(("%s:%d: %s has a `t` operand and no type with a slot class"):format(path, line, name))
+            end
+        end
+        local register = class == "i" or class == "f" or class == "v"
+        local valid = register and at[2] == 1
+            or (class == "j" or class == "k") and place == "d"
+            or class == "n" and not defines
+        if not valid or defines and not register then
+            fail(("%s:%d: %s operand %s cannot hold `%s`"):format(path, line, name, place, text))
+        end
+        out[#out + 1] = {class = class, mode = defines and "def" or "use", offset = at[1], bytes = at[2]}
+    end
+    table.sort(out, function(left: Field, right: Field): boolean
+        return left.offset < right.offset
+    end)
+
+    return out
+end
+
 --- Every opcode of `list`, in number order, checked against `declared`: each
 --- declared opcode is numbered, each numbered one declared, and each has its
 --- handler.
@@ -100,12 +159,12 @@ export function opcodes(declared: {Family}, list: Numbering): {Opcode}
     for _, family in ipairs(declared) do
         for _, declaration in ipairs(family.declarations) do
             local fields = declaration.fields
-            local form = fields.form
-            if not FORMS[form] then
+            local flow = fields.flow or "next"
+            if not FLOWS[flow] then
                 fail(
                     (
-                        "%s:%d: %s has form %s, not one of ABC, ABx, sJ and AsBx"
-                    ):format(family.path, declaration.line, tostring(fields.name), tostring(form))
+                        "%s:%d: %s has flow %s, not one of next, jump, branch and stop"
+                    ):format(family.path, declaration.line, tostring(fields.name), tostring(flow))
                 )
             end
             for _, name in ipairs(expand(fields)) do
@@ -141,8 +200,8 @@ export function opcodes(declared: {Family}, list: Numbering): {Opcode}
                     extended = entry.extended,
                     family = family.name,
                     handler = handler,
-                    form = form,
-                    operands = fields.operands or {},
+                    flow = flow,
+                    fields = operandFields(family.path, declaration.line, name, fields.operands or {}),
                     allocates = fields.allocates == true,
                     suspends = fields.suspends == true
                 }
@@ -296,21 +355,6 @@ local function step(declared: {Family}, all: {Opcode}): string
     return table.concat(out, "\n")
 end
 
--- A literal table of strings, sorted by key.
-local function stringMap(map: {[string]: string}): string
-    local keys: {string} = {}
-    for key in pairs(map) do
-        keys[#keys + 1] = key
-    end
-    table.sort(keys)
-    local parts: {string} = {}
-    for _, key in ipairs(keys) do
-        parts[#parts + 1] = ("%s = %q"):format(key, map[key])
-    end
-
-    return "{" .. table.concat(parts, ", ") .. "}"
-end
-
 -- The compiler's table module's text.
 local function compilerTable(list: Numbering, all: {Opcode}): string
     local out: {
@@ -321,15 +365,22 @@ local function compilerTable(list: Numbering, all: {Opcode}): string
         "-- Generated by nupp.build.declarations from the family files under",
         "-- " .. FAMILY_DIRECTORY .. ". Edit those, not this.",
         "",
+        "--- One operand of an encoded instruction (nupp.build.declarations.Field).",
+        "export type Field = {",
+        "    class: string,",
+        "    mode: string,",
+        "    offset: integer,",
+        "    bytes: integer",
+        "}",
+        "",
         "--- One typed opcode.",
         "export type Opcode = {",
         "    name: string,",
+        "    constant: string,",
         "    number: integer,",
         "    extended: boolean,",
-        "    family: string,",
-        "    handler: string,",
-        "    form: string,",
-        "    operands: {[string]: string},",
+        "    flow: string,",
+        "    fields: {Field},",
         "    allocates: boolean,",
         "    suspends: boolean",
         "}",
@@ -341,18 +392,25 @@ local function compilerTable(list: Numbering, all: {Opcode}): string
         "export const LIST: {Opcode} = {"
     }
     for index, opcode in ipairs(all) do
+        local fields: {string} = {}
+        for _, field in ipairs(opcode.fields) do
+            fields[
+                #fields + 1
+            ] = (
+                "{class = %q, mode = %q, offset = %d, bytes = %d}"
+            ):format(field.class, field.mode, field.offset, field.bytes)
+        end
         out[
             #out + 1
         ] = (
-            "    {name = %q, number = %d, extended = %s, family = %q, handler = %q, form = %q, operands = %s, allocates = %s, suspends = %s}%s"
+            "    {name = %q, constant = %q, number = %d, extended = %s, flow = %q, fields = {%s}, allocates = %s, suspends = %s}%s"
         ):format(
             opcode.name,
+            constantName(opcode.name),
             opcode.number,
             tostring(opcode.extended),
-            opcode.family,
-            opcode.handler,
-            opcode.form,
-            stringMap(opcode.operands),
+            opcode.flow,
+            table.concat(fields, ", "),
             tostring(opcode.allocates),
             tostring(opcode.suspends),
             index < #all and "," or ""
@@ -377,8 +435,8 @@ export type Sources = {
     families: {[string]: string}
 }
 
---- Generates every output from `sources`: each output's path under the
---- output directory, and its text.
+--- Generates every output from `sources`: each output's path from the
+--- repository root, and its text.
 --- @raises string when the declarations, the list and the handlers disagree
 export function generate(sources: Sources): {[string]: string}
     local list = numbering.read(FAMILY_DIRECTORY .. "/" .. LIST_NAME, sources.list)
@@ -408,5 +466,62 @@ export function generate(sources: Sources): {[string]: string}
     declared = ordered
     local all = opcodes(declared, list)
 
-    return {[STEP_PATH] = step(declared, all), [TABLE_PATH] = compilerTable(list, all)}
+    local outputs: {[string]: string} = {[STEP_PATH] = step(declared, all), [TABLE_PATH] = compilerTable(list, all)}
+    -- Formatted as `nupp fmt` writes them, so a checked-in output is one the
+    -- formatter leaves alone.
+    local formatter: any = require("nupp.tools.fmt")
+    for path, text in pairs(outputs) do
+        local formatted, problems = formatter.format(text, path)
+        if #problems > 0 then
+            fail(("%s does not format: %s"):format(path, tostring(problems[1].message or problems[1])))
+        end
+        outputs[path] = formatted
+    end
+
+    return outputs
+end
+
+--- The sources under repository root `root`.
+--- @raises string when a file cannot be read
+export function sourcesAt(root: string): Sources
+    local directory = fs.join(root, FAMILY_DIRECTORY)
+
+    local function read(path: string): string
+        local text, problem = fs.readFile(path)
+        if text == nil then
+            error("declarations: cannot read " .. path .. ": " .. tostring(problem), 0)
+        end
+
+        return text
+    end
+
+    local sources: Sources = {list = read(fs.join(directory, LIST_NAME)), families = {}}
+    for _, path in ipairs(fs.listFiles(directory)) do
+        local name = fs.basename(path)
+        if name:match("%.nupp$") then
+            sources.families[name] = read(path)
+        end
+    end
+
+    return sources
+end
+
+--- Writes output `path`, from the generation of the sources under `root`,
+--- unless it already holds that text, and answers its full path.
+--- @raises string when the sources cannot be read or generated, or the
+--- output cannot be written
+export function write(root: string, path: string): string
+    local outputs = generate(sourcesAt(root))
+    local text = outputs[path]
+    if text == nil then
+        error("declarations: no output " .. path, 0)
+    end
+    local target = fs.join(root, path)
+    fs.mkdir(fs.dirname(target))
+    local wrote, problem = fs.writeFileIfChanged(target, text)
+    if not wrote then
+        error("declarations: cannot write " .. target .. ": " .. tostring(problem), 0)
+    end
+
+    return target
 end

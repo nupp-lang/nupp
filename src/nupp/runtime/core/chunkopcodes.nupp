@@ -15,6 +15,10 @@ export const MODULE_OPERAND: uint64 = 1024ULL
 export const BRANCH_OPERAND: uint64 = 2048ULL
 export const FALLS: uint64 = 4096ULL
 export const KNOWN: uint64 = 8192ULL
+-- A typed opcode's integer and float registers: a bit per byte, from
+-- these.
+export const INTEGER_REGISTERS: uint64 = 16ULL
+export const FLOAT_REGISTERS: uint64 = 24ULL
 
 -- The encoded capacities a raw chunk is admitted against: the slots a
 -- register operand may name, the arguments a call stages after its
@@ -38,9 +42,47 @@ export const EQ: uint64 = 8ULL
 export const JMP: uint64 = 9ULL
 export const JMP_IF: uint64 = 10ULL
 export const JMP_IF_NOT: uint64 = 11ULL
+export const TYPED_ENTER: uint64 = 12ULL
+export const TYPED_MOV_I: uint64 = 13ULL
+export const TYPED_MOV_F: uint64 = 14ULL
+export const TYPED_MOV_V: uint64 = 15ULL
+export const TYPED_KINT: uint64 = 16ULL
+export const TYPED_KI64: uint64 = 17ULL
+export const TYPED_KF64: uint64 = 18ULL
+export const TYPED_JMP: uint64 = 19ULL
+export const TYPED_ADD_I64: uint64 = 20ULL
+export const TYPED_SUB_I64: uint64 = 21ULL
+export const TYPED_MUL_I64: uint64 = 22ULL
+export const TYPED_MOD_I64: uint64 = 23ULL
+export const TYPED_IDIV_I64: uint64 = 24ULL
+export const TYPED_NEG_I64: uint64 = 25ULL
+export const TYPED_ADD_F64: uint64 = 26ULL
+export const TYPED_SUB_F64: uint64 = 27ULL
+export const TYPED_MUL_F64: uint64 = 28ULL
+export const TYPED_DIV_F64: uint64 = 29ULL
+export const TYPED_NEG_F64: uint64 = 30ULL
+export const TYPED_BOX_I: uint64 = 31ULL
 export const MOD: uint64 = 32ULL
+export const TYPED_BOX_F: uint64 = 33ULL
+export const TYPED_UNBOX_I: uint64 = 34ULL
+export const TYPED_UNBOX_F: uint64 = 35ULL
 export const REQUIRE: uint64 = 36ULL
+export const TYPED_I2F: uint64 = 37ULL
+export const TYPED_JLT_I64: uint64 = 38ULL
+export const TYPED_JLE_I64: uint64 = 39ULL
+export const TYPED_JEQ_I64: uint64 = 40ULL
+export const TYPED_JNE_I64: uint64 = 41ULL
+export const TYPED_JLT_F64: uint64 = 42ULL
+export const TYPED_JLE_F64: uint64 = 43ULL
+export const TYPED_JEQ_F64: uint64 = 44ULL
+export const TYPED_JNE_F64: uint64 = 45ULL
+export const TYPED_LT_I64: uint64 = 46ULL
+export const TYPED_LE_I64: uint64 = 47ULL
+export const TYPED_EQ_I64: uint64 = 48ULL
+export const TYPED_LT_F64: uint64 = 49ULL
 export const CALL_K: uint64 = 50ULL
+export const TYPED_LE_F64: uint64 = 51ULL
+export const TYPED_EQ_F64: uint64 = 52ULL
 export const RET: uint64 = 56ULL
 export const NEW_TABLE: uint64 = 58ULL
 export const GET_IDX: uint64 = 59ULL
@@ -91,12 +133,88 @@ export function shape(op: uint64): uint64
         return 0x3802ULL
     elseif op == JMP_IF_NOT then
         return 0x3802ULL
+    elseif op == TYPED_ENTER then
+        return 0x3000ULL
+    elseif op == TYPED_MOV_I then
+        return 0x63000ULL
+    elseif op == TYPED_MOV_F then
+        return 0x6003000ULL
+    elseif op == TYPED_MOV_V then
+        return 0x3006ULL
+    elseif op == TYPED_KINT then
+        return 0x23000ULL
+    elseif op == TYPED_KI64 then
+        return 0x23000ULL
+    elseif op == TYPED_KF64 then
+        return 0x2003000ULL
+    elseif op == TYPED_JMP then
+        return 0x2800ULL
+    elseif op == TYPED_ADD_I64 then
+        return 0xE3000ULL
+    elseif op == TYPED_SUB_I64 then
+        return 0xE3000ULL
+    elseif op == TYPED_MUL_I64 then
+        return 0xE3000ULL
+    elseif op == TYPED_MOD_I64 then
+        return 0xE3000ULL
+    elseif op == TYPED_IDIV_I64 then
+        return 0xE3000ULL
+    elseif op == TYPED_NEG_I64 then
+        return 0x63000ULL
+    elseif op == TYPED_ADD_F64 then
+        return 0xE003000ULL
+    elseif op == TYPED_SUB_F64 then
+        return 0xE003000ULL
+    elseif op == TYPED_MUL_F64 then
+        return 0xE003000ULL
+    elseif op == TYPED_DIV_F64 then
+        return 0xE003000ULL
+    elseif op == TYPED_NEG_F64 then
+        return 0x6003000ULL
+    elseif op == TYPED_BOX_I then
+        return 0x43002ULL
     elseif op == MOD then
         return 0x300EULL
+    elseif op == TYPED_BOX_F then
+        return 0x4003002ULL
+    elseif op == TYPED_UNBOX_I then
+        return 0x23004ULL
+    elseif op == TYPED_UNBOX_F then
+        return 0x2003004ULL
     elseif op == REQUIRE then
         return 0x3402ULL
+    elseif op == TYPED_I2F then
+        return 0x2043000ULL
+    elseif op == TYPED_JLT_I64 then
+        return 0x63800ULL
+    elseif op == TYPED_JLE_I64 then
+        return 0x63800ULL
+    elseif op == TYPED_JEQ_I64 then
+        return 0x63800ULL
+    elseif op == TYPED_JNE_I64 then
+        return 0x63800ULL
+    elseif op == TYPED_JLT_F64 then
+        return 0x6003800ULL
+    elseif op == TYPED_JLE_F64 then
+        return 0x6003800ULL
+    elseif op == TYPED_JEQ_F64 then
+        return 0x6003800ULL
+    elseif op == TYPED_JNE_F64 then
+        return 0x6003800ULL
+    elseif op == TYPED_LT_I64 then
+        return 0xC3002ULL
+    elseif op == TYPED_LE_I64 then
+        return 0xC3002ULL
+    elseif op == TYPED_EQ_I64 then
+        return 0xC3002ULL
+    elseif op == TYPED_LT_F64 then
+        return 0xC003002ULL
     elseif op == CALL_K then
         return 0x3106ULL
+    elseif op == TYPED_LE_F64 then
+        return 0xC003002ULL
+    elseif op == TYPED_EQ_F64 then
+        return 0xC003002ULL
     elseif op == RET then
         return 0x2002ULL
     elseif op == NEW_TABLE then

@@ -1,0 +1,170 @@
+-- Programs on the typed interpreter (nupp run --core typed): compiled by the
+-- chunk compiler with the typed lowering on (nupp.compiler.vm.coretyping),
+-- loaded and run in this process, where the runtime dispatches the typed
+-- opcodes beside today's.
+local test = require("assert")
+local corechunk = require("nupp.compiler.vm.corechunk")
+local executable = require("nupp.compiler.vm.coregraphexecutable")
+local bytecode = require("nupp.compiler.vm.corebytecode")
+local coretarget = require("nupp.compiler.vm.coretarget")
+
+local M = {}
+
+local serial = 0
+
+-- Runs `source` as a program, typed or not, and answers what its module
+-- returns, or false and the error it raised.
+local function run(source, typed)
+    serial = serial + 1
+    local display = ("typedrun%d.nupp"):format(serial)
+    executable.useTyped(typed)
+    local ok, bytes, problem = pcall(corechunk.compileProgram, source, display, "@" .. display, "main")
+    executable.useTyped(false)
+    assert(ok, bytes)
+    assert(bytes, problem)
+
+    return pcall(function()
+        local value, failure = load(bytes, "@" .. display, "b")
+        if failure ~= nil then
+            error(failure, 0)
+        end
+
+        return value
+    end)
+end
+
+-- Whether this process's runtime dispatches every typed opcode: one built by
+-- an older compiler sends them to its invalid handler, and the lowering
+-- leaves them out.
+local function runtimeRunsTyped()
+    local snapshot = coretarget.capture()
+    for name, id in pairs(bytecode.typedIds()) do
+        if not coretarget.supports(snapshot, (name:gsub("%.", "_")), id) then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- Both interpreters answer the same for `source`.
+local function same(source, expected)
+    local ok, value = run(source, false)
+    assert(ok, value)
+    test.eq(value, expected, "today's interpreter")
+    local typedOk, typedValue = run(source, true)
+    assert(typedOk, typedValue)
+    test.eq(typedValue, expected, "the typed interpreter")
+end
+
+function M.recursionOverIntegers()
+    same(
+        [[
+local function fib(n: integer): integer
+    if n < 2 then
+        return n
+    end
+    return fib(n - 1) + fib(n - 2)
+end
+
+return fib(20)
+]],
+        6765
+    )
+end
+
+function M.loopsCarryIntegersAndFloats()
+    same(
+        [[
+local function sum(n: integer): integer
+    local total = 0
+    for i = 1, n do
+        total = total + i * 2 - 1
+    end
+    return total
+end
+
+local function mean(n: integer): float64
+    local x: float64 = 0.0
+    for i = 1, n do
+        x = x + i / 2
+    end
+    return x / n
+end
+
+return tostring(sum(1000)) .. " " .. tostring(mean(1000))
+]],
+        "1000000 250.25"
+    )
+end
+
+function M.integerDivisionRoundsDown()
+    same(
+        [[
+local function quotients(a: integer, b: integer): string
+    return tostring(a // b) .. " " .. tostring(a % b) .. " " .. tostring(-a // b) .. " " .. tostring(-a % b)
+end
+
+return quotients(7, 2)
+]],
+        "3 1 -4 1"
+    )
+end
+
+function M.typedValuesReachUntypedCode()
+    same(
+        [[
+local function label(n: integer): string
+    local doubled = n * 2
+    local parts = {}
+    parts[#parts + 1] = doubled
+    return tostring(parts[1]) .. "/" .. tostring(doubled + 0.5)
+end
+
+return label(21)
+]],
+        "42/42.5"
+    )
+end
+
+function M.integerOverflowTrapsOnlyWhenTyped()
+    if not runtimeRunsTyped() then
+        return
+    end
+    local source = [[
+local function grow(n: integer): integer
+    local x = n
+    for _ = 1, 70 do
+        x = x * 2
+    end
+    return x
+end
+
+return grow(1)
+]]
+    local ok, value = run(source, false)
+    test(ok, value)
+    local typedOk, problem = run(source, true)
+    test.eq(typedOk, false)
+    test(tostring(problem):find("integer overflow", 1, true) ~= nil, tostring(problem))
+end
+
+function M.integerDivisionByZeroIsAnError()
+    if not runtimeRunsTyped() then
+        return
+    end
+    local typedOk, problem = run(
+        [[
+local function divide(a: integer, b: integer): integer
+    return a // b
+end
+
+return divide(1, 0)
+]],
+        true
+    )
+    test.eq(typedOk, false)
+    test(tostring(problem):find("n%%0", 1, true) ~= nil, tostring(problem))
+end
+
+return M

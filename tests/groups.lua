@@ -193,7 +193,7 @@ quaterniontest geometrycontrolstest geometryapitest soatest standardostest spiin
 stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelistingtest
 docheadingstest doclinkstest overloaddoctest duplicatestest fmtfuzztest
 fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest authorcheckstest
-toollayeringtest testrunnertest declarationstest
+toollayeringtest testrunnertest declarationstest typedruntest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "component"

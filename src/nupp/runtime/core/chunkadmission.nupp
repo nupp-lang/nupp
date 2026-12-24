@@ -55,6 +55,9 @@ const REGISTER_BYTES: uint64 = 8ULL
 -- The fewest values a frame running XPHandle or Destroy holds: they call
 -- through its last slots.
 const META_VALUES: uint64 = 5ULL
+-- A typed function's integer and float counts, packed into one word.
+const COUNT_MASK: uint64 = 0xffffULL
+const COUNT_SHIFT: uint64 = 16ULL
 -- The two passes over a chunk's code (scan).
 const CHECK: uint64 = 0ULL
 const UPVALUES: uint64 = 1ULL
@@ -199,20 +202,28 @@ local function windows(d: voidptr, op: uint64, at: uint64, nv: uint64): boolean
 end
 
 -- Whether the operands `shape` marks fit a function of `size` instructions,
--- `nv` values and `nk` constants: registers, constants, branch targets and
--- modules.
+-- `nv` values, `nk` constants and the integers and floats `counts` holds (the
+-- integers in its low 16 bits, the floats above): registers, constants,
+-- branch targets and modules.
 local function operands(
     d: voidptr,
     at: uint64,
     pc: uint64,
     size: uint64,
     nv: uint64,
+    counts: uint64,
     nk: uint64,
     shape: uint64
 ): boolean
+    local ni = counts & COUNT_MASK
+    local nf = counts >> COUNT_SHIFT
     local b = BYTE_A
     while b < REGISTER_BYTES do
-        if shape & (1ULL << b) ~= 0ULL and byteAt(d, at, b) >= nv then
+        local register = byteAt(d, at, b)
+        if shape & (1ULL << b) ~= 0ULL and register >= nv
+            or shape & (1ULL << (opcodes.INTEGER_REGISTERS + b)) ~= 0ULL and register >= ni
+            or shape & (1ULL << (opcodes.FLOAT_REGISTERS + b)) ~= 0ULL and register >= nf
+        then
             return false
         end
         b = b + 1ULL
@@ -274,10 +285,19 @@ local function scan(
     local site = native.load64(fn, native.fieldOffset<catalog.Function>("firstCall"))
     local last = site + native.load64(fn, native.fieldOffset<catalog.Function>("callCount"))
     local next = relocation
+    -- A typed function's first instruction gives its integer and float slots
+    -- (ENTER); no other instruction is one.
+    local counts: uint64 = 0ULL
+    if size > 0ULL and byteAt(d, code, 0ULL) == opcodes.TYPED_ENTER then
+        counts = byteAt(d, code, BYTE_A) | (byteAt(d, code, BYTE_B) << COUNT_SHIFT)
+    end
     local pc: uint64 = 0ULL
     while pc < size do
         local at = code + pc * INSTRUCTION_BYTES
         local op = byteAt(d, at, 0ULL)
+        if op == opcodes.TYPED_ENTER and pc ~= 0ULL then
+            return 0ULL
+        end
         if phase == UPVALUES then
             if op == opcodes.GET_UPVAL and held ~= 0ULL and signedAt(d, at) + 1ULL >= held then
                 return 0ULL
@@ -288,7 +308,7 @@ local function scan(
             if shape == 0ULL
                 or relocated
                 and (next >= count or not relocates(native.load64(words, native.index(next * WORD)), shape, at))
-                or not operands(d, at, pc, size, nv, nk, shape)
+                or not operands(d, at, pc, size, nv, counts, nk, shape)
                 or not windows(d, op, at, nv)
             then
                 return 0ULL

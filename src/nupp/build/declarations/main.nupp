@@ -1,40 +1,15 @@
 module nupp.build.declarations.main
 
--- Writes the typed core's generated tables: `nupp run` this file from the
--- repository root, optionally naming the root and the output directory.
+-- Writes the typed core's generated modules: `nupp run` this file from the
+-- repository root, optionally naming the root.
 --
---     nupp run src/nupp/build/declarations/main.nupp [ROOT [OUTPUT]]
+--     nupp run src/nupp/build/declarations/main.nupp [ROOT]
 
 local declarations = require("nupp.build.declarations")
-local fs = require("nupp.compiler.fs")
 
 local arguments: {string} = {...}
 local root = arguments[1] or "."
-local output = arguments[2] or fs.join(root, declarations.OUTPUT_DIRECTORY)
-local directory = fs.join(root, declarations.FAMILY_DIRECTORY)
 
-local function read(path: string): string
-    local text, problem = fs.readFile(path)
-    if text == nil then
-        error("declarations: cannot read " .. path .. ": " .. tostring(problem), 0)
-    end
-
-    return text
-end
-
-local sources: declarations.Sources = {list = read(fs.join(directory, declarations.LIST_NAME)), families = {}}
-for _, path in ipairs(fs.listFiles(directory)) do
-    local name = fs.basename(path)
-    if name:match("%.nupp$") then
-        sources.families[name] = read(path)
-    end
-end
-
-for path, text in pairs(declarations.generate(sources)) do
-    local target = fs.join(output, path)
-    fs.mkdir(fs.dirname(target))
-    local wrote, problem = fs.writeFileIfChanged(target, text)
-    if not wrote then
-        error("declarations: cannot write " .. target .. ": " .. tostring(problem), 0)
-    end
+for _, path in ipairs({declarations.STEP_PATH, declarations.TABLE_PATH}) do
+    print(declarations.write(root, path))
 end

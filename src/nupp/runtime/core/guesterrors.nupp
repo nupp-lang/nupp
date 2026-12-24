@@ -259,6 +259,7 @@ const PHRASE_THREAD: uint64 = 20ULL
 const PHRASE_BITWISE: uint64 = 21ULL
 const PHRASE_NOINT: uint64 = 22ULL
 const PHRASE_READONLY: uint64 = 23ULL
+const PHRASE_OVERFLOW: uint64 = 24ULL
 
 -- Appends phrase `id`; answers 1 when backing is refused.
 local function appendPhrase(h: heap.Heap*, borrows b: strings.Builder*, id: uint64): uint64
@@ -321,6 +322,10 @@ local function appendPhrase(h: heap.Heap*, borrows b: strings.Builder*, id: uint
             | strings.appendWord(h, b, 0x617265706f206573ULL, 8ULL)
             | strings.appendWord(h, b, 0x206e6f206e6f6974ULL, 8ULL)
             | strings.appendWord(h, b, 0x2061ULL, 2ULL)
+    elseif id == PHRASE_OVERFLOW then
+        -- "integer overflow"
+        return strings.appendWord(h, b, 0x2072656765746e69ULL, 8ULL)
+            | strings.appendWord(h, b, 0x776f6c667265766fULL, 8ULL)
     elseif id == PHRASE_NOINT then
         -- "number has no integer representation"
         return strings.appendWord(h, b, 0x68207265626d756eULL, 8ULL)
@@ -470,6 +475,8 @@ export function runtimeError(ctx: voidptr): uint64
             refused = appendPhrase(h, builder, PHRASE_READONLY)
         elseif kind == guestscope.FAULT_MODZERO then
             refused = appendPhrase(h, builder, PHRASE_MODZERO)
+        elseif kind == guestscope.FAULT_OVERFLOW then
+            refused = appendPhrase(h, builder, PHRASE_OVERFLOW)
         elseif kind == guestscope.FAULT_COMPARE then
             if typePhrase(culprit) == typePhrase(other) then
                 refused = appendPhrase(h, builder, PHRASE_COMPARETWO)

@@ -88,10 +88,10 @@ two paths, NaN and the infinities (`NUPP2413`).
 | --- | --- |
 | `src/nupp/runtime/typed/handlers/` | One file per opcode family: its declarations and handlers, and `opcodes.list` |
 | `src/nupp/runtime/typed/` | The loader, the verifier, the typed boundary and comptime's entry: runtime code, built into the runtime as `runtime/core` is |
-| `src/nupp/core/bytecode/` | The image encoder, the frame layout tables and the `nupp bc` listing |
+| `src/nupp/core/bytecode/` | The compiler's opcode table, which the generator writes and a test holds to it, and later the image encoder, the frame layout tables and the `nupp bc` listing |
 | `src/nupp/core/lower/` | The lowering from checked declarations to typed bytecode |
 | `src/nupp/build/declarations/` | The generator |
-| `build/generated/nupp/` | The generator's output, never checked in |
+| `build/generated/nupp/` | The typed step function, which the runtime build generates and never checks in |
 
 The old route keeps running beside it. The compiler is built and run by
 today's core until phase 4 of the core rewrite, and `nupp run --core typed`
@@ -112,9 +112,8 @@ const declare = require("nupp.runtime.typed.declare")
 
 export const ADD = declare.family({
     name = "ADD",
-    form = "ABC",
     types = {"I32", "I64", "U32", "U64", "F32", "F64"},
-    operands = {a = "raw", b = "raw", c = "raw"},
+    operands = {a = "out t", b = "t", c = "t"},
     allocates = false,
     suspends = false,
 })
@@ -130,7 +129,12 @@ export function add_i64(pc: Static<voidptr>, regs: voidptr, ints: voidptr, float
 end
 ```
 
-A family module is read by the generator and never built itself. `Static<T>`
+An operand names its field and what the field holds: `a`, `b` and `c` are
+bytes, `d` is 32 signed bits and `w` 64 bits; a register of class `i`, `f` or
+`v`, or `t` for the class of the opcode's type, with `out` on the one it
+defines; `j` a jump's displacement, `n` a number or `k` a constant's index.
+`flow` says where execution goes after it (`next`, `jump`, `branch` or
+`stop`). A family module is read by the generator and never built itself. `Static<T>`
 is a transparent alias of `T`, so today's checker accepts it, and the
 generator checks it: it refuses a dynamic value flowing into a `Static<T>`
 position and holds each handler to the
@@ -159,22 +163,24 @@ plus `control` for moves, constants, jumps and returns:
 
 ### The generator
 
-`src/nupp/build/declarations/` parses the family files and writes closed
-tables into `build/generated/`: the opcode numbering for the runtime and for
-the compiler, the decoder, the verifier table, the `nupp bc` names, the
-completeness test's inventory, and the typed step function, one module holding
-every handler under its opcode's arm, in the shape of
-[`runtime/core/gueststep.nupp`](../../../src/nupp/runtime/core/gueststep.nupp).
-Each handler's body is copied into its arm, with the family's helpers beside
+`src/nupp/build/declarations/` parses the family files and writes two
+modules. The typed step function holds every handler under its opcode's arm,
+in the shape of
+[`runtime/core/gueststep.nupp`](../../../src/nupp/runtime/core/gueststep.nupp):
+each handler's body is copied into its arm, with the family's helpers beside
 it, so the C compiler and the owned backend see one module and inline across
-it.
+it. The runtime build (`core/guestbuild.nupp`) generates it into
+`build/generated/` and adds that root for it alone, so neither `nupp.lua` nor
+the build scripts carry a step for it.
 
-`nupp.lua` lists `build/generated` beside `src` under `include`, a key the
-pinned seed already reads, and the runtime's service closure resolves a module
-in either root. `scripts/core-self-build` runs the generator with the builder
-before it builds the compiler and the runtime, and `bin/nupp` regenerates when
-a family file is newer than its output. The generator is ordinary Nupp under
-the stage-zero rules, so the seed runs it on a fresh checkout.
+The compiler's table, `src/nupp/core/bytecode/opcodes.nupp`, gives each
+opcode's number, flow and encoded fields. The encoder
+(`vm/corebytecode.nupp`) takes its recipes from it, and admission's shapes
+(`runtime/core/chunkopcodes.nupp`) are generated from the encoder's recipes as
+today's are. It is checked in, formatted as `nupp fmt` writes it, so the
+pinned seed builds the compiler from its sources alone, and
+`declarationstest` fails when it differs from what the generator writes. `nupp
+run src/nupp/build/declarations/main.nupp` rewrites it after a family changes.
 
 The [incremental core](incremental-core.md) declares its query kinds and syntax
 productions through the same generator. Whichever spec's task reaches it first
@@ -198,18 +204,38 @@ kind and the frame layout table is the window plan with its safepoint bitsets.
 Each opcode's handler is derived from the typed step function with its opcode
 byte known, by the same evaluation that derives today's handlers
 ([`pe/handlers.nupp`](../../../src/nupp/compiler/pe/handlers.nupp)), and lowered
-by either the generated-C or the owned backend into a second 256-entry table.
-`native.dispatch` reads the table from the context, so entering a typed
-function installs the typed table and returning to today's code restores the
-other. An instruction's opcode is its word's low byte, which is the byte
-`native.dispatch` indexes by.
+by either the generated-C or the owned backend into the one 256-entry dispatch
+table today's handlers fill. The typed opcodes take the ids today's opcodes
+leave free: `opcodes.list`'s `reserved` line names today's ids, and the
+numbering skips them. So a function can hold both kinds of instruction, and
+typed coverage grows a function at a time while today's instructions carry
+what has no typed form yet.
+
+While both kinds share a function, a typed instruction takes the 16 bytes
+today's instructions do: the opcode is byte 0, the byte `native.dispatch`
+indexes by, registers are bytes 1 to 3, `d` is the signed word at 4 and `w`
+the 64 bits at 8. Jumps, call sites, resume points and line tables keep
+counting 16-byte instructions. The 32-bit word form follows once today's
+instructions are deleted. A typed function's first instruction, `ENTER`,
+gives its integer and float window sizes, which admission checks every typed
+register against and the catalog plans the frame by.
 
 A call into the interpreter from today's core, and a call out of it, cross at a
 typed boundary: arguments and results are converted once by their declared
-types. The conformance runner and comptime enter through it while the compiler
+types. Until calls have typed forms, the boundary is every call: arguments and
+results travel in value slots, a typed function unboxes its typed parameters
+after `ENTER`, and a typed value is boxed where an instruction without a typed
+form reads it. The conformance runner and comptime enter through it while the compiler
 still runs on today's core.
 
 ### Lowering
+
+While today's route runs, the first lowering is a pass of today's executable
+derivation (`vm/coregraphexecutable.nupp`): `vm/coretyping.nupp` gives each
+value of a function's graph a class from the checked kinds of its parameters
+and its callees' results, its constants and its arithmetic, and the derivation
+emits a typed instruction wherever its operands have one, boxing elsewhere.
+It runs only for a runtime whose dispatch names every typed opcode.
 
 The lowering reads checked declarations and writes typed bytecode. It keeps
 everything the checker proved: slot kinds from types, struct ranges from

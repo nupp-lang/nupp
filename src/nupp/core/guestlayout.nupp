@@ -126,7 +126,18 @@ export function plan(source: any, scratchBytes: integer, target: string, aot: bo
     for _, fn in ipairs(executable.functions) do
         maximumFrame = math.max(
             maximumFrame,
-            align((align(layouts.Frame.size) + (fn.valueCount as integer) * 8) as integer)
+            -- A typed function's integer and float registers follow its values.
+            align(
+                (
+                    align(
+                        layouts.Frame.size
+                    ) + (
+                        (
+                            fn.valueCount as integer
+                        ) + ((fn.integerCount or 0) as integer) + ((fn.floatCount or 0) as integer)
+                    ) * 8
+                ) as integer
+            )
         ) as integer
     end
     -- The frames as deep as the catalog lets calls nest. A mapped pool is
@@ -174,7 +185,8 @@ export function plan(source: any, scratchBytes: integer, target: string, aot: bo
 end
 
 -- The invalid entry fills slots for opcodes this runtime does not carry.
-export function dispatchNames(handlers: {[string]: boolean}): {string}
+-- `typed` places the typed step function's opcodes, by name, at their ids.
+export function dispatchNames(handlers: {[string]: boolean}, typed: {[string]: integer}?): {string}
     local dispatch: {string} = {}
     for index = 1, 256 do
         dispatch[index] = "Invalid"
@@ -183,6 +195,10 @@ export function dispatchNames(handlers: {[string]: boolean}): {string}
         if handlers[name] then
             dispatch[id + 1] = name
         end
+    end
+    for name, id in pairs(typed or {}) do
+        assert(dispatch[id + 1] == "Invalid", "typed opcode " .. name .. " takes a named id")
+        dispatch[id + 1] = name
     end
 
     return dispatch

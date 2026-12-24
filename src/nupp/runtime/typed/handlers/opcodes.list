@@ -1,20 +1,45 @@
 # The number of every typed opcode (nupp.build.declarations.numbering). One
-# opcode a line: the primary space, then EXT, then the extended space. A new
-# opcode appends a line.
+# opcode a line: the primary space, then EXT and the extended space when
+# there is one. A new opcode appends a line.
 format 1 sealed 0 digest -
 # Today's step function's opcodes (nupp.compiler.vm.corebytecode), which share
 # the dispatch table until the old route is deleted.
 reserved 0-11 32 36 50 56 58-60 86 88 100-104 244-255
+ENTER
 MOV.I
 MOV.F
 MOV.V
 KINT
+KI64
+KF64
 JMP
 ADD.I64
 SUB.I64
 MUL.I64
+MOD.I64
+IDIV.I64
+NEG.I64
 ADD.F64
 SUB.F64
 MUL.F64
 DIV.F64
-EXT
+NEG.F64
+BOX.I
+BOX.F
+UNBOX.I
+UNBOX.F
+I2F
+JLT.I64
+JLE.I64
+JEQ.I64
+JNE.I64
+JLT.F64
+JLE.F64
+JEQ.F64
+JNE.F64
+LT.I64
+LE.I64
+EQ.I64
+LT.F64
+LE.F64
+EQ.F64
