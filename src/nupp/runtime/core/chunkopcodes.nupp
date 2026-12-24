@@ -84,6 +84,7 @@ export const CALL_K: uint64 = 50ULL
 export const TYPED_LE_F64: uint64 = 51ULL
 export const TYPED_EQ_F64: uint64 = 52ULL
 export const TYPED_WADD_I64: uint64 = 53ULL
+export const TYPED_SADD_I64: uint64 = 54ULL
 export const RET: uint64 = 56ULL
 export const NEW_TABLE: uint64 = 58ULL
 export const GET_IDX: uint64 = 59ULL
@@ -217,6 +218,8 @@ export function shape(op: uint64): uint64
     elseif op == TYPED_EQ_F64 then
         return 0xC003002ULL
     elseif op == TYPED_WADD_I64 then
+        return 0xE3000ULL
+    elseif op == TYPED_SADD_I64 then
         return 0xE3000ULL
     elseif op == RET then
         return 0x2002ULL

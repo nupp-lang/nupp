@@ -1,6 +1,7 @@
 module nupp.runtime.typed.handlers.arith
 
--- Integer and float arithmetic. An integer form traps on overflow. A
+-- Integer and float arithmetic. An integer form traps on overflow, and the
+-- `WADD` and `SADD` forms wrap and saturate instead. A
 -- handler raises where it fails, as nupp.runtime.core.gueststep does: a
 -- helper would be a leaf, which may not reach the frame.
 
@@ -27,6 +28,17 @@ export const ADD = declare.family({
 --- compares (nupp.compiler.vm.coretyping.wrapChecked).
 export const WADD = declare.family({
     name = "WADD",
+    types = {"I64"},
+    operands = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `a = b + c` over integers, clamped to the type's range where the sum
+--- does not fit: the explicit saturating operation
+--- (specs/design/planning/rewrite-core/language-core.md#arithmetic-and-conversion).
+export const SADD = declare.family({
+    name = "SADD",
     types = {"I64"},
     operands = {a = "out t", b = "t", c = "t"},
     allocates = false,
@@ -117,6 +129,27 @@ export function waddI64(
     frame: voidptr
 ): uint64
     local sum = slots.readIntegerBits(frame, ints, fieldB(pc)) + slots.readIntegerBits(frame, ints, fieldC(pc))
+    slots.writeIntegerBits(frame, ints, fieldA(pc), sum)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function saddI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local left = slots.readIntegerBits(frame, ints, fieldB(pc))
+    local right = slots.readIntegerBits(frame, ints, fieldC(pc))
+    local sum = left + right
+    -- An overflowed sum has both operands' sign, which picks the bound: the
+    -- largest integer, and one past it, the least, when they are negative.
+    if ((left ~ sum) & (right ~ sum)) >> 63ULL ~= 0ULL then
+        sum = 0x7fffffffffffffffULL + (left >> 63ULL)
+    end
     slots.writeIntegerBits(frame, ints, fieldA(pc), sum)
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
