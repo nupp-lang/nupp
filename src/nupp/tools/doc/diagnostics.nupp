@@ -82,6 +82,10 @@ local function section(
             .. "functions, which is every policy but `off`."
         out[#out + 1] = ""
     end
+    if entry.edition == 2 then
+        out[#out + 1] = "This applies only to a package whose manifest names `edition = 2`."
+        out[#out + 1] = ""
+    end
     if entry.right then
         out[#out + 1] = fence("Accepted", entry.right)
         out[#out + 1] = ""

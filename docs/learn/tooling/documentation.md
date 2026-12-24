@@ -111,7 +111,7 @@ A tag's description continues onto any following indented line. Any other
 `@name` is kept as a tag with its value.
 
 Tags are read wherever a function is declared, including the typed bindings and
-function-typed record fields that declaration files are written with, so
+function-typed record fields used in the prelude. For example,
 `local ipairs: function<V>(t: {V}): ...` documents its arguments like any other
 function. The checker reports an `@param` name that does not match a real
 parameter.
@@ -648,8 +648,8 @@ Globals. Types appear on their owning module pages, including `types.Layout`
 and `types.Layout.Field` on the `types` page. The API navigation starts with
 each library collapsed.
 
-The builtin declarations come from the compiler's prelude and its library
-declaration files, so the reference uses the signatures the checker enforces.
+The API reference reads the signatures the checker uses from the compiler's
+prelude and the source modules that provide the libraries.
 The generated examples are static code blocks.
 
 ## Cross-references

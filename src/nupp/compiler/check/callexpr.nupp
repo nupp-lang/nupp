@@ -107,6 +107,7 @@ local specializeReceiver = generics.specializeReceiver
 
 local callexpr: {install: function(state.Checker): state.ExprHandlers} = {}
 
+local editionindex = require("nupp.compiler.check.editionindex")
 local COMPILER_SURFACES = require("nupp.compiler.check.surfaces").COMPILER_SURFACES
 local RECEIVER_INTRINSICS = require("nupp.compiler.check.receiverintrinsics")
 
@@ -512,6 +513,10 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
     end
 
     handlers.call = function(node: cst.Call | cst.SafeCall): Type
+        if c.edition == 2 then
+            -- A library position is 1-based; edition 2's are shifted or refused.
+            editionindex.rewriteCall(c, node)
+        end
         -- The intrinsic dispatch below asks the same three questions of every call,
         -- what is being called, what it is dotted off, and what was passed, so they
         -- are answered once here. An empty name matches nothing, which is what a callee
@@ -2109,6 +2114,9 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             return T.any
         end
         local ot = c.infer(receiver)
+        if c.edition == 2 then
+            editionindex.rewriteMethod(c, node, ot)
+        end
         -- `o?.:m()` tolerates a nil receiver and `o:m?.()` a nil method; either check
         -- makes the whole call optional, and both drop the nil they check for before
         -- the lookup that follows.

@@ -83,8 +83,7 @@ export type BufferWriteLease = WriteLease
 
 --- Growable byte storage.
 ---
---- Its pointer and logical length never escape separately. A buffer uses a
---- native array on LuaJIT or a rooted allocation in a Wasm application.
+--- Its pointer and logical length never escape separately.
 ---
 --- `Buffer.create()` creates an empty growable buffer. A string supplies initial
 --- bytes; an integer reserves capacity without changing the length.

@@ -18,6 +18,7 @@ const moduleaccess = require("nupp.compiler.check.moduleaccess")
 local apiidentity = require("nupp.compiler.apiidentity")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local T = require("nupp.compiler.types")
+local editiontypes = require("nupp.compiler.check.editiontypes")
 local borrowResults = require("nupp.compiler.check.borrowresults")
 local typeEqualities = require("nupp.compiler.check.typeequalities")
 local generics = require("nupp.compiler.types.generics")
@@ -1527,7 +1528,19 @@ export function install(c: state.Checker): nil
                 return T.any
             end
 
-            local t, def, lookupErr, moduleName, visibility = T.builtins[name], nil
+            local t, def, lookupErr, moduleName, visibility = editiontypes.builtin(c.edition, name), nil
+            if c.edition == 2 then
+                local short = editiontypes.shortName(name)
+                if short then
+                    c.diag("NUPP2153", base, ("edition 2 spells %s as %s"):format(name, short), {
+                        c.edits.fix(("write `%s`"):format(short), c.edits.replaceToken(base, short))
+                    })
+                elseif t == T.number then
+                    -- Reported once the module is checked, when what initializes the
+                    -- binding says which type to offer.
+                    c.retiredNumbers[#c.retiredNumbers + 1] = node
+                end
+            end
             local conflicts: {any}?
             if not t then
                 t, def, lookupErr, moduleName, visibility, conflicts = c.lookupType(name)

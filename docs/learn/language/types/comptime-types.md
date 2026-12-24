@@ -25,8 +25,8 @@ if value ~= nil then
 end
 ```
 
-The compiled Lua is `local value = nil` followed by the assignment and the
-test. `Optional` itself is not emitted, and nothing calls it at runtime. See
+At runtime, `value` starts as `nil`. The assignment and test run without
+calling `Optional`. See
 [comptime.md](../comptime.md) for the value-level half of the same
 construct, where `comptime do ... end` folds a computation into a literal.
 

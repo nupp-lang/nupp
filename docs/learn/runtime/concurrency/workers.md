@@ -33,15 +33,12 @@ end
 ```
 
 `jobs.hash` is still an ordinary function. Calling `jobs.hash(bytes)` runs it
-in the current Lua state; passing it to `scope:work` runs it on the worker
+in the current VM state; passing it to `scope:work` runs it on the worker
 scheduler. There is no worker declaration or parallel version of the function.
 
-::: note Workers need a compiler-owned binary, or a browser package
-Natively, workers run only in a `binary` target whose `stub` is `"nupp"`. The
-host supplies the pinned LuaJIT, stamped payload, native scheduler primitives,
-and early machine-code address-space reservation. Builds refuse workers in
-module and bundle targets and with third-party binary stubs. See
-[Compiler-native features](../../projects/build.md#compiler-native-features).
+::: note Building a program with workers
+Use a [binary target](../../projects/build.md#native-facilities) with the
+Nupp runtime. Each worker runs in its own VM state.
 
 ```lua
 -- nupp.lua
@@ -55,9 +52,9 @@ return {
 }
 ```
 
-Browser packages use [the browser backend](#browser-lanes), where a lane is a
-Web Worker rather than a thread. The build binds that implementation for a
-browser target.
+The browser target checks which host services the program uses. It does
+not produce a runnable browser package. See
+[Browser host](../../projects/build.md#browser-host) for the build options.
 :::
 
 ## Structured scopes
@@ -202,7 +199,7 @@ anything. Later and concurrent scopes reuse the same lanes rather than creating
 a pool or a thread per task.
 
 Submission chooses the lane with the fewest unsettled tasks. Each lane runs
-one task at a time in its own Lua state, while different lanes run in parallel.
+one task at a time in its own VM state, while different lanes run in parallel.
 The lanes remain alive until process exit so repeated short scopes do not pay
 Lua-state startup for every task.
 
@@ -353,8 +350,7 @@ a nil message from an empty or closed queue. Both try operations are
 Closing the sender lets the receiver drain accepted messages before reporting
 closure. Closing the receiver discards queued messages and wakes blocked
 senders with closure. Cancellation wakes both capacity and receive waits.
-An idle native state sleeps in the host wait; a browser state yields to its
-worker event loop.
+An idle state sleeps while the host waits for work.
 
 Endpoints are affine owners. Passing one as a direct `takes` worker argument
 moves it; subsequent use of the old binding is a compile error. Each endpoint
@@ -365,23 +361,8 @@ They cannot be cloned, and their payload types cannot be widened through
 
 Mutable messages cross as independent copies. Native channels also support
 published `bytes.SharedBytes` and moved fixed-width arrays under the storage rules
-below. Browser channels carry copied values and refuse native storage
-attachments. A channel typed `any` accepts copied values; declare an explicit
+below. A channel typed `any` accepts copied values; declare an explicit
 owning payload type when moving storage, so failed sends preserve its type.
-
-## Browser channels
-
-Browser endpoints use direct `MessagePort` connections established at startup.
-Worker-to-worker messages continue when the page is busy; neither the page nor
-the main Nupp state relays each message. Credits count accepted messages and
-bytes in transit as well as queued messages, and return on consumption or
-discard. General channels require neither `SharedArrayBuffer` nor cross-origin
-isolation. The browser adapter caps one encoded channel message at 512 KiB,
-including its copied value envelope; a smaller channel byte limit still applies.
-
-Channels carry application messages. Device adapters can use their own
-preallocated sample buffers or rings; this API does not promise audio callback
-deadlines or uninterrupted device playback.
 
 ## Functions that can be submitted
 
@@ -457,7 +438,7 @@ names the path to it rather than the argument:
 
 ```
 main.nupp:9:9: error: NUPP2006: argument 1.hook is a function, which cannot
-  cross into another Lua state
+  cross into another VM state
 ```
 
 Refused this way: functions, threads, userdata, cdata, C pointers, and any
@@ -578,9 +559,9 @@ ownership mode and element shape keeps the refusal above.
 
 [](bytes.SharedBytes) shares immutable engine storage with any number of readers; a move
 hands exclusive mutable storage to one lane. Build shared bytes with
-`bytes.Buffer` and consume its unread bytes with `buffer:freeze()`. On LuaJIT,
-freezing copies through a string into engine storage; later worker transfers
-share that storage.
+`bytes.Buffer` and consume its unread bytes with `buffer:freeze()`. Freezing
+copies the unread bytes once through a string. Later worker transfers
+share the immutable region.
 
 ## Failure and termination
 
@@ -617,8 +598,7 @@ end
 A worker failure carries its message and the worker's traceback back to the
 caller. The stack is captured before the worker call unwinds, so it identifies
 where the worker failed. Cancellation keeps its separate identity and does not
-become a failure with a traceback. A bytecode payload stripped of debug
-information retains stack frames but cannot recover stripped names or lines.
+become a failure with a traceback.
 
 Both raise. A scope is fail-fast rather than a supervisor, so a failure is
 handled where the scope is left, not by awaiting the task that carries it. Where
@@ -656,42 +636,3 @@ The same rule applies to nontermination: an infinite worker task makes its
 scope infinite. Use `work` for bounded CPU jobs and `worker` for a service that shuts down
 within its scope. Durable work, retries across process failure, and jobs that
 outlive the caller belong to a broker or [](io.Process).
-
-## Browser lanes
-
-The [browser
-implementation](../../performance/ahead-of-time/wasm.md#browser-package)
-uses the same worker API. A lane is a module Web Worker holding its own LuaJIT
-guest, booted from the same verified application package the page loaded. The
-packaging step ships the lane entry point beside the content-addressed runtime.
-A lane
-checks that the manifest it fetches has the digest of the one the page verified,
-so a deploy between page load and a lane's start fails that lane's tasks with
-"the application manifest changed after the page loaded it" rather than pairing
-two builds. Nothing is shared between lanes, so no Wasm threads, no
-`SharedArrayBuffer`, and no cross-origin isolation headers are involved.
-
-The page's pool is bounded by both the package's lane limit and
-`navigator.hardwareConcurrency`, and `os.info().parallelism`
-returns that bound there. Lanes boot as work arrives rather than when the first
-worker is submitted.
-
-Three things a program can observe differ, because a browser gives two Workers no
-synchronous channel:
-
-- a reply reaches the calling state when it next waits, so `Task:isdone` returns
-  as of that point rather than the moment a lane produced the value;
-- `Task:cancel` still reports whether it made the first request, but a queued
-  task settles at the next wait rather than inside the call;
-- reading a cancellation request costs one turn of the lane's event loop, so
-  `tasks.checkpoint()` belongs at a granularity the loop chooses rather than on
-  every iteration of a tight one.
-
-One thing the native scheduler offers is not there. A [moved owned
-buffer](#moving-owned-buffers) cannot transfer its native pointer ownership into
-another guest, so owned storage keeps the copy refusal. Channel endpoints move through
-their direct-port startup protocol rather than copying a native pointer.
-
-Everything else is the same: a scope is fail-fast, a scope deadline reaches a
-lane, and `coroutine.checkpoint()` is where a running lane observes that its
-cancellation was requested.

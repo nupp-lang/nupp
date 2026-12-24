@@ -4,8 +4,8 @@ order: 200
 
 # Tooling
 
-One executable holds the checker, formatter, build system, documentation
-generator, language server, profiler, and interop tools. The checker, editor,
+The `nupp` command runs the checker, formatter, build system, documentation
+generator, language server, profiler and interop tools. The checker, editor,
 and build share the type system and incremental engine; documentation uses the
 same lossless parser without invoking the checker.
 

@@ -367,7 +367,7 @@ local record Libraries
             plain: Plain?
         ): unpackof __NuppFindResults(Pattern, Plain),
 
-        --- Formats the arguments into `fmt` using LuaJIT's bounded-width `printf`
+        --- Formats the arguments into `fmt` using a bounded-width `printf`
         --- subset, plus `%q` quoting, `%p` object identity, and hexadecimal floats with
         --- `%a`/`%A`.
         ---

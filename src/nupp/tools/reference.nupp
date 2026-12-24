@@ -80,10 +80,9 @@ local SECTIONS: {reference.Section} = {
         title = "Nupp and Lua",
         codes = {"NUPP1006", "NUPP2105", "NUPP2106"},
         body = [=[
-A statically typed language whose untyped base is LuaJIT's Lua dialect, and
-which works beside plain `.lua` files. Programs are lowered to images the Nupp VM
-runs. A `.lua` file is required, built, and run as written, and the typed layer
-is refused in one (`NUPP1006`).
+Nupp is a statically typed Lua dialect with its own virtual machine.
+A project can mix checked `.nupp` modules and plain `.lua` files. Type
+annotations and declarations in a `.lua` file produce `NUPP1006`.
 
 | Extension | Meaning |
 | --- | --- |
@@ -2459,12 +2458,10 @@ return user
     ),
 
     reference.Section(
-        title = "LuaJIT 3.0 syntax",
+        title = "Syntax extensions",
         codes = {"NUPP2504"},
         body = [=[
-Nupp implements every LuaJIT 3.0 syntax extension and adds to them.
-
-Available: `continue`; compound assignment (`+= -= *= /= //= %= &= |=`); the
+Nupp supports `continue`; compound assignment (`+= -= *= /= //= %= &= |=`); the
 ternary `c ? a : b`; `??` for nil-coalescing; safe navigation `?.`; short
 functions `|x| -> e`; `const` bindings including `const function` and immutable
 named table fields; and the customary forms `!`, `&&`, `||`, `!=`.
@@ -2560,9 +2557,7 @@ host's scheduling policy until the installation leaves scope, per coroutine
 rather than per process. `handler` is an ordinary value satisfying
 `coroutine.host.Handler`. Where none is installed a wait drives the
 registered readiness sources on the current thread, which is what a
-command-line program wants. In a browser application only the root coroutine
-can wait on the page; anywhere else a wait with no handler raises "cannot
-suspend here".
+command-line program wants.
 
 Libraries wait for callbacks through `coroutine.suspend` and register readiness
 sources through `coroutine.source`. `coroutine.create` and `coroutine.wrap`

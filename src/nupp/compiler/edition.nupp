@@ -1,0 +1,31 @@
+--[[
+The language edition a module is written in.
+
+A package names its edition in its manifest, `edition = 2`, and every module of
+the package is checked and lowered by it; a module never chooses one of its own.
+A manifest without the key is edition 1, the language as it was before editions
+existed. See specs/todo/language/editions-and-migration.md.
+]]
+module nupp.compiler.edition
+
+--- The edition before the key existed, and what a manifest without it means.
+export const FIRST: integer = 1
+
+--- The newest edition this compiler implements.
+export const LATEST: integer = 2
+
+--- Whether `value` names an edition this compiler implements.
+export function valid(value: any): boolean
+    return value == FIRST or value == LATEST
+end
+
+--- The edition a manifest declares for its package's modules.
+---
+--- @param config a manifest, validated or not
+export function of(config: any): integer
+    if type(config) == "table" and config.edition == LATEST then
+        return LATEST
+    end
+
+    return FIRST
+end

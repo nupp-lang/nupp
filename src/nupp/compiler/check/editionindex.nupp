@@ -1,0 +1,333 @@
+--[[
+Edition 2's 0-based positions, written as the edition 1 tree every lowering reads.
+
+Edition 2 changes the code that indexes, not the storage it reads: an array keeps
+the runtime's array part for the keys `1..n`. So the checker rewrites what an
+edition 2 module writes into the tree edition 1 would have written for it, before
+the rewritten part is typed, and everything below the checker -- the core form,
+the sealed views, the frame and data arrays and every specialization of them --
+reads one shape and agrees on the offset by construction:
+
+- `a[i]` on an array, a tuple or a sealed indexed view becomes `a[i + 1]`, and a
+  constant index is folded, so `t[0]` names a tuple's first element;
+- `for i, v in ipairs(a)` binds `i` one less than the position the loop walks,
+  leaving the loop itself the `ipairs` loop the lowerings specialize;
+- the positions passed to `table.insert`, `table.remove`, `table.move`,
+  `table.concat`, `select`, `string.sub`, `string.byte` and `utf8.codepoint`
+  are each one more, and a negative constant, which counts from the end, is kept;
+- a function that reports a position -- `string.find`, `string.index`,
+  `string.rindex`, `utf8.offset`, `utf8.codes`, or `ipairs` outside a loop
+  header -- is refused, since its answer would be 1-based.
+
+`#a` keeps its meaning, the count of elements, and a map's keys are keys, not
+positions, so indexing one is left alone.
+]]
+module nupp.compiler.check.editionindex
+
+local T = require("nupp.compiler.types")
+local indexedViews = require("nupp.compiler.types.indexedviews")
+local lexer = require("nupp.compiler.syntax.lexer")
+local cst = require("nupp.compiler.syntax.cst")
+local relations = require("nupp.compiler.types.relations")
+local state = require("nupp.compiler.check.state")
+
+--- Which arguments of each library function are positions, by the 1-based index
+--- of the argument, and how many arguments the call must pass for them to be.
+local record Positions
+    --- The arguments that are positions.
+    at: {integer}
+
+    --- The fewest arguments a call passes for these to be positions: a two
+    --- argument `table.insert` appends, and has none.
+    least: integer
+end
+
+--- The position arguments of each function, by library and name.
+local SHIFTED: {
+    [string]: {[string]: Positions}
+} = {
+    table = {
+        insert = Positions(at = {2}, least = 3),
+        remove = Positions(at = {2}, least = 2),
+        move = Positions(at = {2, 3, 4}, least = 4),
+        concat = Positions(at = {3, 4}, least = 3),
+    },
+    string = {sub = Positions(at = {2, 3}, least = 2), byte = Positions(at = {2, 3}, least = 2)},
+    utf8 = {codepoint = Positions(at = {2, 3}, least = 2)},
+}
+
+--- The functions whose results are positions, which edition 2 cannot read.
+local REFUSED: {
+    [string]: {[string]: boolean}
+} = {string = {find = true, index = true, rindex = true}, utf8 = {offset = true, codes = true},}
+
+local isToken = cst.isToken
+
+--- The first token of a node, which places what is made in its stead.
+local function firstToken(node: any): any
+    if isToken(node) then
+        return node
+    end
+    for _, child in ipairs(node) do
+        local found = firstToken(child)
+        if found then
+            return found
+        end
+    end
+
+    return nil
+end
+
+--- A token at `at`'s position with its own text. A parsed token keeps its
+--- fields in the token arena, so it is copied the way the lexer copies one.
+local function tokenAt(at: any, kind: string, text: string): any
+    local made = lexer.copyToken(at)
+    made.kind = kind
+    made.text = text
+    made.definition = nil
+    made.inferredType = nil
+    made.semanticKind = nil
+    made.triviaFirst, made.triviaCount = 0, 0
+
+    return made
+end
+
+local function numberNode(at: any, value: integer): any
+    local token = tokenAt(at, "number", tostring(value))
+
+    return {token, kind = "number", token = token}
+end
+
+local function nameNode(at: any, text: string): any
+    local token = tokenAt(at, "name", text)
+
+    return {token, kind = "name", token = token}
+end
+
+local function binop(lhs: any, op: string, rhs: any, at: any): any
+    local token = tokenAt(at, op, op)
+
+    return {lhs, token, rhs, kind = "binop", lhs = lhs, op = token, rhs = rhs}
+end
+
+--- The non-negative integer a decimal literal writes, or nil.
+local function literal(node: any): integer?
+    local token = node.kind == "number" and node.token or nil
+    local digits = token and token.text:gsub("_", "") or nil
+    if digits and digits:match("^%d+$") and #digits < 16 then
+        return tonumber(digits) as integer
+    end
+
+    return nil
+end
+
+--- Whether `node` is a negative constant, a position counted from the end.
+local function fromEnd(node: any): boolean
+    return node.kind == "unop" and node.op ~= nil and node.op.kind == "-" and literal(node.operand) ~= nil
+end
+
+--- `node` as the 1-based position it names: one more, folded for a constant.
+local function plusOne(node: any): any
+    local at = firstToken(node)
+    local value = literal(node)
+    if value ~= nil then
+        return numberNode(at, value + 1)
+    end
+
+    return binop(node, "+", numberNode(at, 1), at)
+end
+
+--- Put `new` where `old` stands anywhere in the syntax under `parent`, outside
+--- `skip`: a loop's names sit in a list of their own.
+local function replaceWithin(parent: any, old: any, new: any, skip: any): boolean
+    for index, child in ipairs(parent) do
+        if child == old then
+            parent[index] = new
+            return true
+        elseif type(child) == "table"
+            and child ~= skip
+            and not isToken(child)
+            and replaceWithin(child, old, new, skip)
+        then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- Put `new` where `old` stands among `parent`'s children.
+local function replaceChild(parent: any, old: any, new: any): nil
+    for index, child in ipairs(parent) do
+        if child == old then
+            parent[index] = new
+            return
+        end
+    end
+end
+
+--- Whether indexing a value of type `t` reads a position.
+export function positional(t: T.Type): boolean
+    local raw = T.unwrapOwnership(t)
+    if raw.tag == "const" then
+        raw = T.unwrapOwnership((raw as any).inner)
+    end
+    if raw.tag == "array" or raw.tag == "tuple" then
+        return true
+    end
+
+    return indexedViews.describe(raw) ~= nil
+end
+
+--- Rewrite the key of an edition 2 `a[i]` into the 1-based key it reads, once.
+export function shiftKey(node: any): nil
+    local key = node.expr
+    if node.editionShifted or not key or key.kind == "string" then
+        return
+    end
+    node.editionShifted = true
+    local shifted = plusOne(key)
+    replaceChild(node, key, shifted)
+    node.expr = shifted
+end
+
+--- The global library a name resolves to, when it is not shadowed.
+local function globalNamed(c: state.Checker, node: any): string?
+    local token = node and node.kind == "name" and node.token or nil
+    if not token then
+        return nil
+    end
+    local globals = c.env and c.env.globals
+    local global = globals and globals[token.text]
+    if not global then
+        return nil
+    end
+    local entry = c.lookupEntry(token.text)
+    if entry and entry.definition ~= global.definition then
+        return nil
+    end
+
+    return token.text
+end
+
+--- Shift the position arguments `positions` names in the argument list `args`,
+--- counting from `first`, the index the library's first argument has there.
+local function shiftArguments(args: any, positions: Positions, first: integer): nil
+    local exprs = args and args.exprs
+    if not exprs or #exprs + (first - 1) < positions.least then
+        return
+    end
+    for _, at in ipairs(positions.at) do
+        local index = at - (first - 1)
+        local argument = exprs[index]
+        if argument and not fromEnd(argument) then
+            local shifted = plusOne(argument)
+            replaceChild(args, argument, shifted)
+            exprs[index] = shifted
+        end
+    end
+end
+
+local function refuse(c: state.Checker, node: any, name: string): nil
+    c.diag("NUPP2156", node, ("%s reports 1-based positions, which edition 2 does not read"):format(name), nil, {
+        help = "edition 2 positions start at 0; find the position with code that counts from 0"
+    })
+end
+
+--- Rewrite or refuse an edition 2 call to a library position function, before
+--- the call is typed.
+export function rewriteCall(c: state.Checker, node: any): nil
+    if node.editionShifted then
+        return
+    end
+    node.editionShifted = true
+    local callee = node.obj
+    if not callee then
+        return
+    end
+    local global = globalNamed(c, callee)
+    if global == "ipairs" and not node.editionLoopHeader then
+        refuse(c, node, "ipairs outside a loop header")
+        return
+    elseif global == "select" then
+        local first = node.args and node.args.exprs and node.args.exprs[1]
+        if first and first.kind ~= "string" then
+            shiftArguments(node.args, Positions(at = {1}, least = 1), 1)
+        end
+        return
+    end
+    if callee.kind ~= "dotIndex" or not callee.name then
+        return
+    end
+    local library = globalNamed(c, callee.obj)
+    if not library then
+        return
+    end
+    local name = callee.name.text
+    local refused = REFUSED[library]
+    if refused and refused[name] then
+        refuse(c, node, library .. "." .. name)
+        return
+    end
+    local shifted = SHIFTED[library]
+    local positions = shifted and shifted[name]
+    if positions then
+        shiftArguments(node.args, positions, 1)
+    end
+end
+
+--- Rewrite or refuse an edition 2 string method call whose receiver has been
+--- typed, before its arguments are.
+export function rewriteMethod(c: state.Checker, node: any, receiver: T.Type): nil
+    if node.editionShifted or not node.name or not relations.isA(T.unwrapOwnership(receiver), T.string) then
+        return
+    end
+    node.editionShifted = true
+    local name = node.name.text
+    local refused = REFUSED.string
+    if refused and refused[name] then
+        refuse(c, node, "string." .. name)
+        return
+    end
+    local shifted = SHIFTED.string
+    local positions = shifted and shifted[name]
+    if positions then
+        -- The receiver is the library's first argument.
+        shiftArguments(node.args, positions, 2)
+    end
+end
+
+--- Make an edition 2 `for i, v in ipairs(a)` bind `i` from 0: the loop binds a
+--- hidden name, and the body begins `local i = hidden - 1`. The loop stays the
+--- `ipairs` loop it was, so every lowering that specializes one still does.
+export function rewriteIpairsLoop(c: state.Checker, stat: any): nil
+    local call = stat.exprs and #stat.exprs == 1 and stat.exprs[1] or nil
+    if not call or call.kind ~= "call" or globalNamed(c, call.obj) ~= "ipairs" then
+        return
+    end
+    call.editionLoopHeader = true
+    local index = stat.names and stat.names[1]
+    local body = stat.body
+    if stat.editionShifted or not index or index.text == "_" or not body or not body.stats then
+        return
+    end
+    stat.editionShifted = true
+    local hidden = tokenAt(index, "name", "__editionPosition" .. index.text)
+    stat.names[1] = hidden
+    replaceWithin(stat, index, hidden, body)
+    local value = binop(nameNode(index, hidden.text), "-", numberNode(index, 1), index)
+    -- The written name keeps its own token, as the loop owner rewrite keeps it,
+    -- so what it declares is the token the source holds.
+    local declared = index
+    local binding = {
+        declared,
+        value,
+        kind = "localStmt",
+        names = {declared},
+        types = {},
+        exprs = {value},
+        editionPosition = true,
+    }
+    table.insert(body.stats, 1, binding)
+    table.insert(body, 1, binding)
+end

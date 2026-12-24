@@ -39,9 +39,9 @@ that spawns many children wants. A bare body is the zero-argument case.
 Arguments to `spawn` are plain values: an owner or a borrow cannot be tracked
 through the table the child unpacks them from. Arguments to `work` are copied
 into a worker's own VM, and the callable must be sendable, a module function or a
-literal whose effectively-final captures can be copied. The selected worker
-provider says which values may cross: the native provider moves an engine-backed
-`table.Array` buffer, the browser provider refuses every ownership mode.
+literal whose effectively-final captures can be copied. See
+[workers and channels](workers.md) for which values a worker can copy or
+move.
 
 `await` returns the body's complete result pack, including nil positions, and
 may be called again after settlement. `isdone` checks settlement without

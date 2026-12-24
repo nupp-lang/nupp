@@ -38,6 +38,7 @@ local unused = require("nupp.compiler.check.unused")
 local discard = require("nupp.compiler.check.discard")
 local privateexport = require("nupp.compiler.check.privateexport")
 local inlinepath = require("nupp.compiler.check.inlinepath")
+local editions = require("nupp.compiler.check.editions")
 local nativeonly = require("nupp.compiler.check.nativeonly")
 local nosuspendMod = require("nupp.compiler.check.nosuspend")
 local aotMod = require("nupp.compiler.check.aot")
@@ -1057,6 +1058,11 @@ function checkMod.check(
     result.moduleName = opts and opts.moduleName
         or env and env.moduleNameForPath and env.moduleNameForPath(env, filename)
         or nil
+    -- The edition comes from the module's package, never from the module, so two
+    -- files of one package always mean the same thing by the same source.
+    result.edition = opts and opts.edition
+        or env and env.editionForPath and filename and env.editionForPath(env, filename)
+        or 1
     local declaredModuleName, declaredModuleNode = cst.declaredModule(result.root)
     result.declaredModuleName = declaredModuleName
     local registry = opts and opts.annotations or env and env.annotations or annotationMod.default()
@@ -1076,6 +1082,10 @@ function checkMod.check(
         filename = filename,
         env = env,
         opts = opts,
+        edition = result.edition,
+        retiredNumbers = {},
+        untypedTables = {},
+        editionConstants = {},
         reducerMemo = {},
         comptimeDepth = 0,
         comptimeFunctionDepth = 0,
@@ -3677,6 +3687,7 @@ function checkMod.check(
         ] = name .. "=" .. tostring(c.moduleExports.comptimeFunctions[name].identity)
     end
     c.moduleExports.comptimeFunctionFingerprint = table.concat(comptimeIdentities, "\0")
+    editions.report(c)
     -- By position, and at one position in the order they were reported: a sort
     -- that is not stable answered differently on LuaJIT and the VM.
     local reported: {[any]: integer} = {}

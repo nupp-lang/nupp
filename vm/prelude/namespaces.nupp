@@ -143,7 +143,7 @@ local record Namespaces
         --- A Lua string.
         @readonly string: @comptime type,
 
-        --- A LuaJIT double.
+        --- A double-precision number.
         @readonly number: @comptime type,
 
         --- A number known to be integral.
@@ -180,7 +180,7 @@ local record Namespaces
         --- An established signed 32-bit Lua integer.
         @readonly int32: @comptime type,
 
-        --- A boxed 64-bit signed cdata integer, as LuaJIT's `1LL`.
+        --- A signed 64-bit integer, as in `1LL`.
         @readonly int64: @comptime type,
 
         --- Unsigned physical storage; loads as `uint32`.
@@ -192,7 +192,7 @@ local record Namespaces
         --- An established unsigned 32-bit Lua integer.
         @readonly uint32: @comptime type,
 
-        --- A boxed 64-bit unsigned cdata integer, as LuaJIT's `1ULL`.
+        --- An unsigned 64-bit integer, as in `1ULL`.
         @readonly uint64: @comptime type,
 
         --- The singleton type inhabited by a value.

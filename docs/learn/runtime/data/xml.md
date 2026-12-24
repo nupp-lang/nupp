@@ -157,9 +157,7 @@ average near 8, on smithy-java's benchmark payloads (`bench/xml`):
 A UTF-8 document read with `encoding = true` is not copied, so it costs only
 the scan for its declaration.
 
-The typed codec is 200 to 900 times slower than smithy-java's codec on the
-JVM for the same payloads, because the core has no JIT yet. The
-comparison is in `bench/xml/README.md`.
+See `bench/xml/README.md` for the payloads and measurement procedure.
 
 ## Leniencies of the default against strict
 

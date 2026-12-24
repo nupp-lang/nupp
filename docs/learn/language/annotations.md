@@ -78,8 +78,8 @@ why it is written without a visibility: applications name an unqualified
 to reach it through. It is the one declaration exempt from `NUPP2119`; see
 [modules.md](modules.md#exports-and-privacy) for the visibility rule
 every other declaration holds to. Definitions and applications may live in
-different files, no runtime import is required, and the definition record itself
-and every application are erased from generated Lua.
+different files, no runtime import is required, and the compiler erases both the
+definition record and its applications.
 
 ## Single-value applications
 
@@ -291,9 +291,8 @@ the `Info` surface.
 Annotation names, argument values, and referenced types participate in the
 descriptor fingerprint and comptime cache key, so changing serialization
 metadata invalidates a reflected materialization even when no field type
-changes. Reflection remains read-only, and annotations remain absent from
-generated runtime Lua unless a comptime result or materializer deliberately
-turns them into a runtime value.
+changes. Reflection remains read-only, and annotations appear at runtime
+only when a comptime result or materializer turns them into a value.
 
 See the [annotation declarations](../../api.md#annotations) for builtin arguments,
 targets, and contracts.
