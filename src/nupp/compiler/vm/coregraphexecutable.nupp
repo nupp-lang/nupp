@@ -126,7 +126,13 @@ end
 -- emits nothing. A value is live in its block from where it is defined (a
 -- parameter before the first instruction) to its last use; a result does
 -- not overlap an operand that dies at the instruction defining it.
-local function assignSlots(g: any): (any, integer)
+-- `counted`, when given, narrows the values that take a slot: the typed
+-- registers of one class are assigned the same way, over that class's values
+-- alone, so each register is reused once its value dies.
+local function assignSlots(g: any, counted: (function(integer): boolean)?): (any, integer)
+    local takes: function(integer): boolean = counted or function(value: integer): boolean
+        return value > g.nparams
+    end
     local slotOf: {[integer]: integer} = {}
     local highest: integer = 0
     local parent: {[integer]: integer} = {}
@@ -152,7 +158,7 @@ local function assignSlots(g: any): (any, integer)
         local count = #block.op
 
         local function define(value: integer?, at: integer): nil
-            if value ~= nil and value > g.nparams then
+            if value ~= nil and takes(value) then
                 blockOf[value], startOf[value], endOf[value] = block.id, at, at
                 members[value] = {[block.id] = {value}}
                 sizes[value] = 1
@@ -160,7 +166,7 @@ local function assignSlots(g: any): (any, integer)
         end
 
         local function use(value: integer?, at: integer): nil
-            if value ~= nil and value > g.nparams and blockOf[value] == block.id then
+            if value ~= nil and takes(value) and blockOf[value] == block.id then
                 endOf[value] = math.max(endOf[value] as integer, at) as integer
             end
         end
@@ -334,17 +340,17 @@ local function assignSlots(g: any): (any, integer)
 
         -- Parameters with a preferred slot take it before the others choose.
         for _, value in ipairs(block.params) do
-            if value > g.nparams and preferred(value) ~= nil then
+            if takes(value) and preferred(value) ~= nil then
                 take(value)
             end
         end
         for _, value in ipairs(block.params) do
-            if value > g.nparams and slotOf[value] == nil then
+            if takes(value) and slotOf[value] == nil then
                 take(value)
             end
         end
         for _, value in ipairs(block.params) do
-            if value > g.nparams then
+            if takes(value) then
                 release(value, 0)
             end
         end
@@ -353,13 +359,13 @@ local function assignSlots(g: any): (any, integer)
             local args = block.args[at]
             for index = (immediateOperands[op] or 0) + 1, #args do
                 local value = args[index]
-                if value > g.nparams and not seen[value] and endOf[value] == at then
+                if takes(value) and not seen[value] and endOf[value] == at then
                     seen[value] = true
                     free[#free + 1] = slotOf[value] as integer
                 end
             end
             local dst = block.dst[at]
-            if dst ~= nil and dst ~= 0 then
+            if dst ~= nil and dst ~= 0 and takes(dst) then
                 take(dst)
                 release(dst, at)
             end
@@ -499,24 +505,37 @@ end
 export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typing: any?): any
     local snapshot = target or coretarget.capture()
     -- The values the typed interpreter holds unboxed (nupp.compiler.vm.coretyping),
-    -- each in a register of its class: one per value, then a scratch register
-    -- for each class's parallel copies.
+    -- each in a register of its class, then a scratch register for each
+    -- class's parallel copies.
     local typedClass: {[integer]: string} = typing and typing.classes or {}
     local intReg: {[integer]: integer} = {}
     local floatReg: {[integer]: integer} = {}
     local intCount: integer = 0
     local floatCount: integer = 0
     do
-        local ordered: {integer} = {}
-        for value in pairs(typedClass) do
-            ordered[#ordered + 1] = value
-        end
-        table.sort(ordered)
-        for _, value in ipairs(ordered) do
+        -- A typed parameter, live in every block, keeps a register of its
+        -- own; every other typed value shares its class's registers with the
+        -- values not live beside it, as value slots are shared.
+        for value = 1, g.nparams as integer do
             if typedClass[value] == "i" then
                 intReg[value], intCount = intCount, intCount + 1
-            else
+            elseif typedClass[value] == "f" then
                 floatReg[value], floatCount = floatCount, floatCount + 1
+            end
+        end
+        for _, class in ipairs({"i", "f"}) do
+            local registers, used = assignSlots(g, function(value: integer): boolean
+                return value > g.nparams and typedClass[value] == class
+            end)
+            local base = class == "i" and intCount or floatCount
+            local into = class == "i" and intReg or floatReg
+            for value, slot in pairs(registers as {[integer]: integer}) do
+                into[value] = base + slot
+            end
+            if class == "i" then
+                intCount = base + used
+            else
+                floatCount = base + used
             end
         end
         if intCount + 1 >= bytecode.REGISTER_CAPACITY or floatCount + 2 >= bytecode.REGISTER_CAPACITY then
@@ -882,8 +901,8 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- The instructions an edge's copies take: `results` call results first,
     -- from the slots after the callee, then its arguments into the
     -- parameters. Value slots are copied in parallel first; then typed
-    -- arguments are boxed into tagged parameters, results unboxed into typed
-    -- ones, and each typed class copied in parallel.
+    -- arguments are boxed into tagged parameters, each typed class is copied
+    -- in parallel, and results are unboxed into typed parameters.
     local function edgeMoves(edge: any, results: integer): {{any}}
         local params = g.blocks[edge.target].params
         local destinations, sources = {}, {}
@@ -929,15 +948,17 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         for _, instruction in ipairs(boxes) do
             out[#out + 1] = instruction
         end
-        for _, instruction in ipairs(unboxes) do
-            out[#out + 1] = instruction
-        end
         for _, class in ipairs({"i", "f"}) do
             local copy = typedCopies[class]
             local spare = class == "i" and intScratch or floatScratch
             for _, move in ipairs(copies.schedule(copy.to, copy.from, spare)) do
                 out[#out + 1] = {class == "i" and "MOV.I" or "MOV.F", move[1], move[2]}
             end
+        end
+        -- Registers are shared, so what lands in one is written only once
+        -- every typed copy has read the registers it copies from.
+        for _, instruction in ipairs(unboxes) do
+            out[#out + 1] = instruction
         end
 
         return out
