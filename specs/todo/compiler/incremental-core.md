@@ -1,0 +1,336 @@
+---
+category: Compiler
+---
+
+# Incremental core
+
+The compiler checks, caches and invalidates one declaration at a time, over
+flat interned data, so a rebuild after an edit costs what the edit touched.
+This spec builds the query engine, the per-declaration queries of the front
+half, the flat data they run on, the memory model and the mapped disk cache
+the [incremental compiler contract](../../design/planning/rewrite-core/incremental-compiler.md)
+fixes, and then deletes the per-module machinery they replace.
+
+```text
+edit a private body of nupp.cli.internal.terminal
+  parse(terminal.nupp)          reruns
+  signature(requested)          reruns, equal to the last one: cutoff
+  facts(requested)              reruns, equal: cutoff
+  body(requested)               reruns
+  every other query             reused
+```
+
+## Requirements
+
+- R1. A private body edit reruns the edited file's parse and declarations,
+  that file's signatures and facts, and the edited function's body. A query
+  whose new result equals its old one stops invalidation there, so no other
+  declaration reruns unless a fact it read changed.
+- R2. An exported signature edit reruns only the declarations that read the
+  changed signature, never every module that imports its file.
+- R3. Output never depends on scheduling. Diagnostics, caches, images and
+  `nupp fixpoint` are byte-identical at every worker count.
+- R4. Compiler data is flat: arrays of structs indexed by 32-bit IDs, with
+  interned strings, symbols, paths, types and effect paths. Peak memory is
+  roughly the program's signatures and facts plus each worker's largest
+  function, not the program's trees.
+- R5. The disk cache stores the in-memory format, mapped and read lazily, and
+  stays plain data that is never load-bearing: deleting it or finding it
+  corrupt costs one slow command and changes no answer.
+- R6. A query kind is added in its own file, with no edit to a shared
+  dispatch file, and the structure costs nothing at run time, as the rewrite's
+  [extensibility requirement](../planning/rewrite-core.md#requirements) says.
+- R7. Every command that compiles reports which queries reran, which were
+  reused, and where the time went.
+- R8. The per-module query graph, its module records, the record-tree syntax
+  and the interface images are deleted once nothing reads them.
+
+## Design
+
+### Baseline
+
+Today's [query engine](../../../src/nupp/compiler/project/query.nupp) memoizes
+per module. An input carries a revision, a derived query records its
+dependencies, and a recomputation equal to the last one backdates its change
+stamp, which is the early cutoff. The
+[query graph](../../../src/nupp/compiler/project/incremental.nupp) keys it
+per file with cutoff at the module interface, so a body edit rechecks its file
+and an exported type edit rechecks every reader.
+[`project.edges`](../../../src/nupp/compiler/project/edges.nupp) keeps what
+each module's check read, for the next process, and fails every reader of a
+module whose record does not hold, even when its interface came out the same.
+[`project.interfaceimage`](../../../src/nupp/compiler/project/interfaceimage.nupp)
+hands interfaces to parallel check workers by rebuilding every type node in the
+receiver, and [`project.preludecache`](../../../src/nupp/compiler/project/preludecache.nupp)
+numbers the prelude's table graph so it can be stored at all.
+
+The front half is tables. A token is a record with a string `kind`, and the
+[concrete syntax tree](../../../src/nupp/compiler/syntax/cst.nupp) is one
+record per production holding its tokens in its array part. A
+[type](../../../src/nupp/compiler/types/init.nupp) is an interned record whose
+`id` doubles as identity. The checker, `src/nupp/compiler/check/`, is about
+42,000 lines over these records, `syntax/` about 9,200 and `project/` about
+13,400.
+
+The [reuse benchmark](../../../bench/compiler-reuse/baseline.md) measured the
+self-build on an Apple M5 Pro: 238 s cold with 90.5 s in the parallel check,
+85.6 s with nothing changed, 67.6 s after a private body edit that redid 1 of
+663 modules, 95.5 s after an exported field reorder that redid 70, and
+2.3 GiB peak RSS. The rebuild gate's
+[compile fixtures](../performance/performance-gates.md#compile-fixtures) add
+the time from a body edit that is a type error to its diagnostic, which was
+17.5 s through `nupp check --json` on a warm cache on the arm64 Linux
+development host. The baseline phase of
+[performance gates](../performance/performance-gates.md#baselines) records
+every one of these on the two gate machines.
+
+### What this spec builds
+
+The incremental core owns the engine and the front half's queries. The
+member specs that build the back half add their query kinds to it the same
+way this spec adds its own:
+
+| Query | Key | Built by |
+| --- | --- | --- |
+| Parse | File | This spec |
+| Declarations | File | This spec |
+| Signature | Declaration | This spec |
+| Facts | Declaration | This spec |
+| Body | Function | This spec |
+| Lowering, Instantiation, Comptime | Function, generic and type arguments, block and static arguments | Core interpreter |
+| Code | Function and tier | Stencil tier, then optimizing tier |
+
+### Query kinds
+
+A query kind is declared once, in `src/nupp/compiler/queries/<kind>.nupp`:
+its key struct, its result type, the function that computes it, the
+equality that decides cutoff, the content key it is written out under, and
+its record codec. A generator collects the declarations at build time and
+writes the kind numbering, the engine's dispatch `switch` over kinds, and the
+record codec table. Its output is closed, with no registration or lookup by
+name at run time, and is not checked in.
+
+A checked-in list, `src/nupp/compiler/queries/kinds.list`, fixes each kind's
+number, because records on disk carry it. A new kind appends to the list, and
+the generator refuses to renumber an existing kind within a cache format
+version. Adding a query kind therefore changes its own file, the list and its
+tests. A test enumerates the declarations and fails when a kind lacks a codec,
+a content key or a case in the engine's tests.
+
+### Engine
+
+The engine keeps one table per kind: a dense array of entries indexed by the
+key's interned ID, each holding the result, the revision it last changed,
+the revision it was last verified and the range of its recorded reads in a
+shared read array. A read is a kind, a key ID and the fingerprint the value had.
+
+A request first validates: when no read changed since the entry was verified,
+the result stands without running anything. Otherwise the query reruns, and
+when the new result equals the old one under its kind's equality, the change
+revision stays where it was, so every reader validates without rerunning. A
+recursive group of facts is solved to one fixed point, as the effect system
+does today, and is one entry for cutoff.
+
+Only signatures, facts and results that leave the compiler outlive a
+session's phase, and only they are written out. Everything else is rebuilt
+from them on demand.
+
+### Per-declaration checking
+
+Exports carry written types, so signatures come from syntax and the
+signatures they name. Signatures are checked before any body, and every body
+is checked against immutable signatures and facts. A facts query is separate
+from the signature query, so a body edit that changes an inferred effect,
+such as a function that now allocates, reruns only the callers that read
+that fact. A body query reads the signatures and facts of what it names,
+recorded per declaration rather than per module.
+
+Bodies run on worker threads, one function at a time. Interned IDs are dense
+integers local to one session and never written out; anything that reaches a
+cache, an image or a diagnostic is keyed by content and written in source
+order of declarations, which is what holds R3.
+
+### Flat data
+
+- **Tokens** are parallel arrays of kind, a `u8`, and start offset, a `u32`,
+  with trivia as tokens of its own kinds so the source reprints exactly. Line
+  and column come from a per-file array of line starts on demand.
+- **Syntax** is a postorder array of kind, first token and subtree size, so a
+  subtree is the contiguous range that ends at its node. Each production is
+  declared once, in `src/nupp/compiler/syntax/productions/<family>.nupp`, with
+  its named children, and the generator writes the parser's node builders and
+  a typed accessor per child, so a pass still reads `If.cond(tree, node)` by
+  name and a field belonging to another kind is still not readable. The
+  formatter, the language server and the checker read syntax only through the
+  accessors.
+- **Interning** is one pool per kind of value (strings, symbols, paths and
+  effect paths), sharded by hash so workers intern without a global lock.
+  Equality of interned values is an integer comparison.
+- **Types** are interned into arrays of tag and operand range, so type
+  equality is an ID comparison. Whether a record satisfies a structural
+  interface is cached by the pair of their type IDs.
+
+The checker moves onto these representations one layer at a time, behind the
+accessors, so each step leaves the repository working.
+
+### Memory
+
+Each worker keeps scratch arrays for the function it is checking: its
+checked form and everything else only that function needs. They are
+truncated once the function's outputs are kept, so a function's working set
+is freed all at once and reused by the next one, without any allocation per
+node. Peak memory is then the signatures and facts plus each worker's scratch
+high-water mark.
+
+The disk cache writes the engine's tables in their in-memory layout, one file
+per kind, sealed with a digest of itself. A process maps them read-only and
+reads an entry only when a request reaches it, so a warm check touches the
+signatures and facts it reads and nothing else. A seal that does not match,
+an unknown format version or a different compiler fingerprint is a miss. The
+runtime gains a read-only file mapping for it, with POSIX `mmap` and Windows
+`MapViewOfFile` beneath one interface.
+
+### Timing
+
+Every query reports its time and whether it reran. `nupp check --json` keeps
+`timing.compiledModules`, now the number of modules with any query that
+reran, and adds `timing.queries`, the reran and reused counts by kind, and
+`timing.slowest`, the slowest queries by kind and key, so a slow command names
+the edit that invalidated it.
+
+### Measurement
+
+Counts are the acceptance of each phase, because they do not depend on the
+runtime the compiler runs on: which queries reran, bytes per syntax node, and
+peak memory of a check. The time bars of the
+[rebuild gate](../planning/rewrite-core.md#gates) are held by the rewrite
+plan's `core-rebuild-measured` once the compiler runs on the new core, and
+each phase PR here records `bench/gates/run --gate rebuild` against the
+baseline beside its counts.
+
+### Stage zero
+
+The engine, the queries and the flat data are compiler sources, so they use
+only what the pinned image understands, as
+[the stage-zero rules](../../../AGENTS.md#the-stage-zero-compiler) say. They
+are written in the new edition, which is why the first phase waits on
+editions-and-migration. Arrays of structs and fixed-width integers exist in
+the language today, and the scratch arrays need no language region.
+
+### Deletions
+
+| Deleted | Once |
+| --- | --- |
+| The module-keyed graph in `project/incremental.nupp` and the module records in `project/edges.nupp` | Every check runs through declaration queries |
+| `project/interfaceimage.nupp` | Workers read signatures from the shared engine tables |
+| `project/preludecache.nupp` and the plain-data prelude store | The prelude's signatures are ordinary cached queries |
+| The record-tree syntax in `syntax/cst.nupp` and the record token stream | Every pass reads syntax through the accessors |
+| The per-module diagnostics in the build state's `checks.buf` | Diagnostics are results of body queries |
+
+[`project.store`](../../../src/nupp/compiler/project/store.nupp)'s sealed
+plain-data files and [`project.fingerprint`](../../../src/nupp/compiler/project/fingerprint.nupp)
+stay: the mapped cache uses the same sealing rule and compiler stamps.
+
+### Rejected alternatives
+
+- **Converting the checker in one step.** Moving 42,000 lines of checker off
+  records at once leaves nothing working between the first commit and the
+  last. The accessors and the interned types let it move one layer at a time.
+- **A per-node allocator for syntax.** Bump allocation of nodes still leaves a
+  header per node and pointers between them. A postorder array needs neither.
+- **Keeping the interface image as the worker handoff.** It rebuilds every
+  type in every receiver. Immutable engine tables are read in place.
+- **Arenas as a language region for the compiler.** The compiler's working
+  set is already arrays, so truncating them frees it. A region would make the
+  first workload wait on a placement feature it does not need.
+
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_incr_engine["incr-engine Build the query engine"]
+    incr_query_kinds["incr-query-kinds Declare query kinds in their own files (R6)"]
+    incr_engine_core["incr-engine-core Validate, recompute and cut off per entry (R1, R3)"]
+    incr_timing["incr-timing Report queries in nupp check --json (R7)"]
+  end
+  subgraph phase_incr_flat["incr-flat Flatten the front half's data"]
+    incr_intern["incr-intern Intern through sharded pools (R4)"]
+    incr_tokens["incr-tokens Lex into parallel token arrays (R4)"]
+    incr_syntax["incr-syntax Parse into postorder syntax arrays (R4, R6)"]
+    incr_types["incr-types Intern types into flat arrays (R4)"]
+  end
+  subgraph phase_incr_declarations["incr-declarations Check one declaration at a time"]
+    incr_signatures["incr-signatures Build parse, declarations and signature queries (R2)"]
+    incr_facts["incr-facts Key facts apart from signatures (R1)"]
+    incr_bodies["incr-bodies Check bodies per function on workers (R1, R3)"]
+  end
+  subgraph phase_incr_memory["incr-memory Free working sets and map the cache"]
+    incr_scratch["incr-scratch Keep each function's working set in scratch arrays (R4)"]
+    incr_mapped_file["incr-mapped-file Map files read-only in the runtime (R5)"]
+    incr_disk_cache["incr-disk-cache Write the engine's tables in their in-memory layout (R5)"]
+  end
+  subgraph phase_incr_deletions["incr-deletions Delete the per-module machinery"]
+    incr_delete_module_graph["incr-delete-module-graph Delete the module graph and its records (R8)"]
+    incr_delete_record_syntax["incr-delete-record-syntax Delete the record-tree syntax (R8)"]
+  end
+  spec_editions_and_migration[["spec editions-and-migration"]]
+  incr_query_kinds --> incr_engine_core
+  incr_engine_core --> incr_timing
+  incr_timing --> incr_intern
+  incr_intern --> incr_tokens
+  incr_tokens --> incr_syntax
+  incr_syntax --> incr_types
+  incr_types --> incr_signatures
+  incr_signatures --> incr_facts
+  incr_facts --> incr_bodies
+  incr_bodies --> incr_scratch
+  incr_scratch --> incr_mapped_file
+  incr_mapped_file --> incr_disk_cache
+  incr_disk_cache --> incr_delete_module_graph
+  incr_delete_module_graph --> incr_delete_record_syntax
+  spec_editions_and_migration --> incr_query_kinds
+```
+<!-- /task-graph -->
+
+## Tasks
+
+- [ ] `incr-engine` Build the query engine (**PHASE**)
+  - [ ] `incr-query-kinds` Declare query kinds in their own files (R6)
+    - Depends on spec: `editions-and-migration`
+    - Each kind is one file under `src/nupp/compiler/queries/`, and the generator writes the kind numbering, the engine's dispatch `switch` and the record codec table from them, with no lookup by name at run time.
+    - A test fixture kind is added by a diff that touches only its file, `kinds.list` and its test, and the completeness test fails when a kind lacks a codec, a content key or an engine case.
+  - [ ] `incr-engine-core` Validate, recompute and cut off per entry (R1, R3)
+    - In-process tests show that an unchanged input reruns nothing, that a result equal to its last value stops invalidation at that entry, and that a recursive group reaches one fixed point.
+    - The engine's written records are byte-identical from a one-worker and a sixteen-worker run of the same session.
+  - [ ] `incr-timing` Report queries in `nupp check --json` (R7)
+    - `timing.queries` gives reran and reused counts by kind and `timing.slowest` the slowest queries by kind and key, `--schema` describes both, and `timing.compiledModules` counts modules with any query that reran.
+- [ ] `incr-flat` Flatten the front half's data (**PHASE**)
+  - [ ] `incr-intern` Intern through sharded pools (R4)
+    - Strings, symbols, paths and effect paths intern into pools sharded by hash, an in-process test interns from several workers at once, and no interned ID appears in any written cache or image.
+  - [ ] `incr-tokens` Lex into parallel token arrays (R4)
+    - The lexer writes kind and start offset arrays with trivia tokens, and reprinting every `.nupp` file in the repository from its tokens gives its bytes back.
+  - [ ] `incr-syntax` Parse into postorder syntax arrays (R4, R6)
+    - Productions are declared under `src/nupp/compiler/syntax/productions/`, the generator writes the node builders and accessors, and the formatter, the language server and the checker read syntax only through the accessors.
+    - `nupp fmt` over the repository is byte-identical before and after, and the phase PR records bytes per syntax node for the compiler's own sources before and after.
+  - [ ] `incr-types` Intern types into flat arrays (R4)
+    - Type equality is an ID comparison, structural conformance is cached by the pair of type IDs, and the checker's suites pass on the flat types.
+- [ ] `incr-declarations` Check one declaration at a time (**PHASE**)
+  - [ ] `incr-signatures` Build parse, declarations and signature queries (R2)
+    - Signatures are computed from syntax and named signatures alone, every body is checked against immutable signatures, and a body that tries to shape an exported signature is a diagnostic.
+  - [ ] `incr-facts` Key facts apart from signatures (R1)
+    - A body edit that makes a function allocate reruns only the bodies that read its `allocates` fact, and an in-process test shows a caller that read only the signature keeps its result.
+  - [ ] `incr-bodies` Check bodies per function on workers (R1, R3)
+    - Body queries run on worker threads against immutable signatures and facts, and diagnostics are byte-identical at one and at sixteen workers.
+    - After the private body edit in `bench/compiler-reuse/edits.py`, `timing.queries` shows one body query rerun and no signature or facts change, and after its layout edit only the declarations that read the reordered type's signature rerun.
+- [ ] `incr-memory` Free working sets and map the cache (**PHASE**)
+  - [ ] `incr-scratch` Keep each function's working set in scratch arrays (R4)
+    - A function's checked form lives in its worker's scratch arrays, which are truncated once its outputs are kept, and the phase PR records the self-check's peak RSS against the baseline.
+  - [ ] `incr-mapped-file` Map files read-only in the runtime (R5)
+    - One interface maps a file read-only with POSIX `mmap` and Windows `MapViewOfFile`, its contracts pass under `scripts/core-bridge --sanitize --test`, and the suites that cover it pass on macOS, Linux and Windows.
+  - [ ] `incr-disk-cache` Write the engine's tables in their in-memory layout (R5)
+    - A warm `nupp check` of one file in the self-build reads only the entries its requests reach, as `timing.queries` reports.
+    - An in-process test flips bytes in each cache file and deletes each one, and every check after it gives the same diagnostics as a cold run.
+- [ ] `incr-deletions` Delete the per-module machinery (**PHASE**)
+  - [ ] `incr-delete-module-graph` Delete the module graph and its records (R8)
+    - The module-keyed graph in `project/incremental.nupp`, the module records in `project/edges.nupp`, `project/interfaceimage.nupp`, `project/preludecache.nupp` and the per-module diagnostics in `checks.buf` are gone, and nothing refers to them.
+  - [ ] `incr-delete-record-syntax` Delete the record-tree syntax (R8)
+    - `syntax/cst.nupp`'s record tree and the record token stream are gone, and `./bin/nupp duplicates` over `src/nupp/compiler/queries/`, `syntax/` and `project/` reports no duplication that should be shared.

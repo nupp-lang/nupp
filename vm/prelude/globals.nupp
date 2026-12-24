@@ -628,7 +628,7 @@ local record Globals
         --- leaves that region's requirement unchanged. Entries stay in `t`.
         ---
         --- @typearg V the element type
-        --- @param t the general table to reserve space in
+        --- @param t the table or typed array to reserve space in
         --- @param nseq the requested sequence capacity
         --- @param nrec the requested hash-entry capacity
         @readonly reserve: @nosuspend function<V>(t: {[integer]: V}, nseq: integer?, nrec: integer?),
@@ -636,7 +636,7 @@ local record Globals
         --- Reports allocated sequence slots and allocated room for hash entries.
         ---
         --- @typearg V the element type
-        --- @param t the general table to inspect
+        --- @param t the table or typed array to inspect
         --- @return the sequence capacity and hash-entry capacity
         @readonly capacity: @nosuspend function<V>(t: const{[integer]: V}): (integer, integer),
 
