@@ -204,6 +204,10 @@ conformance.case(
     "the loader verifies every image",
     function(): nil
         conformance.present("src/nupp/core/bytecode/verify.nupp")
+        -- The verifier alone is not the rule: the loader runs it on every
+        -- image it admits.
+        conformance.present("src/nupp/runtime/typed/loader.nupp")
+        conformance.holds("src/nupp/runtime/typed/loader.nupp", "verify")
     end,
     INTERPRETER
 )

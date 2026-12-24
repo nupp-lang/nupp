@@ -439,6 +439,7 @@ Examples:
 
     nupp bc src/main.nupp
     nupp bc --json src/main.nupp
+    nupp bc --core typed src/main.nupp
 
 Usage:
   nupp bc [options] FILE
@@ -449,6 +450,10 @@ Arguments:
 Options:
   --format FORMAT, --json, --text
                    Select the report representation.
+  --core CORE, --default, --typed
+                   Which core to list for: `typed` lists the typed
+                   interpreter's form, whose arithmetic on numbers known by
+                   their types is unboxed.
   --width COLUMNS  Columns the listing may use. Defaults to the terminal's
                    width.
   --schema         Print the JSON Schema of JSON output and exit.
