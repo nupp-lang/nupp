@@ -8,8 +8,8 @@ local parser = require("nupp.compiler.syntax.parser")
 local check = require("nupp.compiler.check")
 local envMod = require("nupp.compiler.project.env")
 local fs = require("nupp.compiler.fs")
-local tempProject = require("helpers.projectfixture").tempProject
-local remove = require("helpers.projectfixture").remove
+local tempProject = require("helpers.tempproject").create
+local remove = require("helpers.scratchdir").remove
 
 local function diagnostics(src, edition)
     local result = parser.parse(src, "test.nupp")
