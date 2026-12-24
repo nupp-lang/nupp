@@ -213,9 +213,16 @@ A JIT-free platform still specializes. When a site such as `CALLI` or
 the instruction in place to a specialized opcode. That opcode's handler is
 the generic handler specialized on the observed fact, generated ahead of time
 with its guard inside. A miss rewrites the site back. Bytecode is data, so
-consoles and iOS allow it. This is quickening with inline caches
-([Brunthaler](#sources)), the technique CPython's specializing interpreter
-uses.
+consoles and iOS allow it. This is quickening ([Brunthaler](#sources)), as
+Dalvik's quickened field and virtual-call instructions did for statically
+typed bytecode. Typed bytecode leaves few sites to rewrite: only calls
+through an interface the lowering could not resolve, and casts from `any`.
+
+The interpreter runs the bytecode in place, with no translation to an
+internal form first. [Titzer](#sources) shows an in-place interpreter over
+typed WebAssembly bytecode, guided by side tables the validator computes,
+competitive with interpreters that translate first and without their
+translation cost at start-up.
 
 #### Stencils
 
@@ -243,7 +250,11 @@ Stencil boundaries are bytecode boundaries, and tiers 0 and 1 share the
 canonical frame layout. Moving between them at a deopt or an on-stack
 replacement is a jump.
 
-**Prior evidence.** The partial-evaluation compiler built a stitched
+**Prior evidence.** Baseline compilers for statically typed bytecode, such
+as V8's Liftoff and Wasmtime's Winch for WebAssembly and HotSpot's C1 for
+Java, show what one fast pass over typed code reaches, and
+[Xu and Kjolstad](#sources) measured copy-and-patch on WebAssembly against
+Liftoff. The partial-evaluation compiler built a stitched
 baseline (`baseline-stitch`) and measured it no faster than the interpreter
 (`baseline-measure`, Decision 11). Its templates read and wrote every operand
 through the frame windows, on untyped opcodes whose handlers dispatch on
@@ -272,8 +283,9 @@ default to typed classes instead of the boxed `v` class.
 To meet the [throughput gate](../../../todo/planning/rewrite-core.md#gates), tier
 2 carries:
 
-- inlining driven by profiles, with speculative devirtualization of calls
-  through structural interfaces;
+- devirtualization from types first and from profiles second, as
+  [Devirtualization](#devirtualization) says, with inlining through every
+  resolved call;
 - global value numbering and code motion ([Click](#sources));
 - hoisting of loop-invariant code;
 - range-check elimination where refinements leave a check
@@ -290,11 +302,32 @@ To meet the [throughput gate](../../../todo/planning/rewrite-core.md#gates), tie
 Speculation follows Graal's model of guards with frame states
 ([Duboscq et al.](#sources)).
 
+#### Devirtualization
+
+Most calls in a typed program have one target the compiler can prove. A
+generic function is compiled per instantiation, so a call on a type
+parameter's method is direct. A call through a structural interface is
+resolved by the set of types that reach it: in a closed program, rapid type
+analysis ([Bacon and Sweeney](#sources)) over the types the program
+constructs, refined by class hierarchy analysis ([Dean et al.](#sources)),
+turns a call with one possible receiver into a direct call and one with a few
+into a type switch, with no guard and no profile. Release AOT relies on this
+alone.
+
+Speculation covers what the proof leaves: code loaded at run time, hot
+reload, plugins, and a call that several types reach. There a profile picks
+the receivers to inline behind a type-id guard, and a remaining call goes
+through the interface method table, dispatched as Java dispatches interface
+calls ([Alpern et al.](#sources)).
+
 #### Ahead-of-time code
 
 Release AOT is tier 2 with types as the only facts, so it contains no
 guards. Profile-guided AOT feeds tier 2 profiles recorded from earlier tier 1
-and tier 2 runs, so a release binary speculates without warming up. Its
+and tier 2 runs, so a release binary speculates without warming up. Android's
+ART compiles statically typed bytecode the same way, ahead of time from
+profiles recorded on earlier runs, on devices where code generated at run
+time is restricted. Its
 guards exit to the interpreter or to stencils. Exits run existing code and
 generate none, so profile-guided AOT works on consoles. AOT code is stored
 in the image's native code section, keyed by function identity and backend
@@ -425,8 +458,14 @@ The rewrite deletes, as `core-interpreter`, `stencil-tier` and
   Algorithm for High-Level Languages and Bytecode", *PACMPL* 5 (OOPSLA
   2021).
 - Brunthaler, "Inline Caching Meets Quickening", ECOOP 2010.
-- Hölzle, Chambers and Ungar, "Optimizing Dynamically-Typed Object-Oriented
-  Languages with Polymorphic Inline Caches", ECOOP 1991.
+- Titzer, "A Fast In-Place Interpreter for WebAssembly", *PACMPL* 6
+  (OOPSLA 2022).
+- Bacon and Sweeney, "Fast Static Analysis of C++ Virtual Function Calls",
+  OOPSLA 1996.
+- Dean, Grove and Chambers, "Optimization of Object-Oriented Programs Using
+  Static Class Hierarchy Analysis", ECOOP 1995.
+- Alpern, Cocchi, Fink and Grove, "Efficient Implementation of Java
+  Interfaces: Invokeinterface Considered Harmless", OOPSLA 2001.
 - Hölzle, Chambers and Ungar, "Debugging Optimized Code with Dynamic
   Deoptimization", PLDI 1992.
 - Fink and Qian, "Design, Implementation and Evaluation of Adaptive

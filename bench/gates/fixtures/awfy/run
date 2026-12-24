@@ -1,6 +1,6 @@
 #!/bin/sh
-# Runs Are We Fast Yet (bench/awfy/) in Nupp, LuaJIT, HotSpot, GraalVM and
-# Rust and writes the `awfy` result the throughput gates read.
+# Runs Are We Fast Yet (bench/awfy/) in Nupp, HotSpot limited to its C1 tier,
+# HotSpot, GraalVM and Rust and writes the `awfy` result the throughput gates read.
 #
 #   bench/gates/fixtures/awfy/run RESULT
 #
@@ -16,7 +16,7 @@
 #                         sets one benchmark's, as AWFY_ITERATIONS_Havlak
 #   AWFY_SIZE             default, smallest or quick: the sizes column timed
 #   AWFY_BENCHMARKS       the benchmarks to run, by default all fourteen
-#   AWFY_IMPLEMENTATIONS  nupp luajit hotspot graalvm rust, or a subset
+#   AWFY_IMPLEMENTATIONS  nupp hotspot-c1 hotspot graalvm rust, or a subset
 #   AWFY_HEAP             the JVMs' fixed heap (2g)
 #   AWFY_NUPP             a Nupp harness to run in place of the one built here
 #   AWFY_QUICK=1          a smoke run: one process of four iterations at the
@@ -46,7 +46,7 @@ case "$size" in
     quick) column=4 ;;
     *) die "AWFY_SIZE is default, smallest or quick, not $size" ;;
 esac
-implementations=${AWFY_IMPLEMENTATIONS:-nupp luajit hotspot graalvm rust}
+implementations=${AWFY_IMPLEMENTATIONS:-nupp hotspot-c1 hotspot graalvm rust}
 benchmarks=${AWFY_BENCHMARKS:-$(awk '!/^#/ && NF { print $1 }' "$AWFY/sizes")}
 heap=${AWFY_HEAP:-2g}
 
@@ -74,10 +74,6 @@ build_nupp() {
         note "building the Nupp harness"
         (cd "$AWFY" && "$ROOT/bin/nupp" build >&2) || die "the Nupp harness does not build"
     fi
-}
-
-build_luajit() {
-    luajit="$(sh "$ROOT/scripts/toolchain" luajit)/bin/luajit"
 }
 
 build_hotspot() {
@@ -111,7 +107,7 @@ build_rust() {
 harness() {
     case "$1" in
         nupp) "$nupp_harness" "$2" "$3" "$4" ;;
-        luajit) (cd "$AWFY/lua" && "$luajit" harness.lua "$2" "$3" "$4") ;;
+        hotspot-c1) "$java_home/bin/java" -XX:TieredStopAtLevel=1 "-Xms$heap" "-Xmx$heap" -cp "$classes" Harness "$2" "$3" "$4" ;;
         hotspot) "$java_home/bin/java" "-Xms$heap" "-Xmx$heap" -cp "$classes" Harness "$2" "$3" "$4" ;;
         graalvm) "$graalvm_home/bin/java" "-Xms$heap" "-Xmx$heap" -cp "$classes" Harness "$2" "$3" "$4" ;;
         rust) "$rust_harness" "$2" "$3" "$4" ;;
@@ -135,7 +131,8 @@ measure() {
 mkdir -p "$BUILD"
 for implementation in $implementations; do
     case "$implementation" in
-        nupp | luajit | hotspot | graalvm | rust) "build_$implementation" ;;
+        nupp | hotspot | graalvm | rust) "build_$implementation" ;;
+        hotspot-c1) build_hotspot ;;
         *) die "no implementation named $implementation" ;;
     esac
 done
