@@ -179,7 +179,9 @@ edition 1 is.
 A compiled `Regex` is a program the DFA, Pike VM and backtracker interpret.
 Specializing that interpretation on a known program is the staging the
 [handlers contract](../../design/planning/rewrite-core/handlers-and-staging.md#static-and-dynamic-values)
-defines, so it waits for the core rewrite: a static pattern specialized
+defines, so it waits for the
+[optimizing tier](../compiler/optimizing-tier.md#static-arguments), which
+specializes a search on a constant pattern first: a static pattern specialized
 ahead of time, a hot dynamic pattern specialized at run time where a JIT is
 allowed, and both held to the unspecialized results.
 
@@ -222,7 +224,7 @@ graph TD
     text_regex_specialized["text-regex-specialized Specialize compiled regexes"]
   end
   spec_editions_and_migration[["spec editions-and-migration"]]
-  spec_rewrite_core[["spec rewrite-core"]]
+  spec_optimizing_tier[["spec optimizing-tier"]]
   text_regex_module --> text_string_helpers
   text_string_helpers --> text_callers_moved
   text_callers_moved --> text_regex_timing
@@ -234,7 +236,7 @@ graph TD
   text_regex_bytes --> text_lua_patterns_removed
   text_lua_patterns_removed --> text_regex_specialized
   spec_editions_and_migration --> text_lua_patterns_removed
-  spec_rewrite_core --> text_regex_specialized
+  spec_optimizing_tier --> text_regex_specialized
 ```
 <!-- /task-graph -->
 
@@ -266,6 +268,6 @@ graph TD
   - Depends on spec: `editions-and-migration`
   - `src/nupp/runtime/core/corepattern.nupp` and the pattern forms of `string.find`, `string.match`, `string.gmatch` and `string.gsub` are gone, and the library inventory lists them as retired.
 - [ ] `text-regex-specialized` Specialize compiled regexes (**PHASE**)
-  - Depends on spec: `rewrite-core`
+  - Depends on spec: `optimizing-tier`
   - A static pattern compiles ahead of time to a specialized search, and a hot dynamic pattern is specialized at run time where a JIT is allowed.
   - Specialized and unspecialized searches give the same matches, captures, errors and offsets over the corpus and a randomized differential test.

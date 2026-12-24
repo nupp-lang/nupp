@@ -33,8 +33,8 @@ The Wasm route has no task in any spec. The SIMD route ends at
 [vectorization](../compiler/vectorization.md#tasks). Each phase
 starts with a manual task that a person ticks once its route has landed.
 Vectorization itself waits on the
-[core rewrite](../planning/rewrite-core.md#phases), so these packs wait on
-it too.
+[optimizing tier](../compiler/optimizing-tier.md#design), so these packs
+wait on it too.
 
 ### The packs
 
