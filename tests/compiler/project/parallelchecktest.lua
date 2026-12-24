@@ -663,8 +663,7 @@ function M.parallelChecksMatchSerialRecordsAndDiagnosticsAcrossSchedules()
     assert(os.remove(directory, true))
 end
 
--- base-passes: checks the lexer against the previous loader for imports and deprecation
--- metadata
+-- base-passes: preserve import and deprecation names across the loader change
 function M.headersAndBuildsReadTheSameLiteralNames()
     local parser = require("nupp.compiler.syntax.parser")
     local header = require("nupp.compiler.project.header")
