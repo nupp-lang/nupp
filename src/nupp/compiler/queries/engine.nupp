@@ -49,6 +49,12 @@ const KIND_STRIDE = 4294967296
 -- reaching a fixed point.
 const MAX_ROUNDS = 1000
 
+-- The revision restored entries changed at, and the one a session starts
+-- at: anything this session computes is stamped later than anything it
+-- restored.
+const RESTORED = 1
+const FIRST_REVISION = 2
+
 -- What the first line of `records` says the rest is.
 const RECORDS_HEADER = "nupp-queries 1\n"
 
@@ -95,6 +101,8 @@ export record Table
     readCount: {integer}
     group: {integer}
     frame: {integer}
+    ranAt: {integer}
+    reusedAt: {integer}
     ran: integer
     reused: integer
     cutoffs: integer
@@ -144,7 +152,15 @@ end
 
 --- A new, empty engine.
 export function new(): Engine
-    return Engine(revision = 1, tables = {}, byName = {}, readRef = {}, readStamp = {}, stack = {}, groups = {})
+    return Engine(
+        revision = FIRST_REVISION,
+        tables = {},
+        byName = {},
+        readRef = {},
+        readStamp = {},
+        stack = {},
+        groups = {}
+    )
 end
 
 --- Registers a kind and answers its number, which is its registration order.
@@ -171,6 +187,8 @@ export function define(e: Engine, spec: KindSpec): integer
         readCount = {},
         group = {},
         frame = {},
+        ranAt = {},
+        reusedAt = {},
         ran = 0,
         reused = 0,
         cutoffs = 0
@@ -216,6 +234,8 @@ local function intern(t: Table, key: string): integer
     t.readCount[id] = 0
     t.group[id] = 0
     t.frame[id] = 0
+    t.ranAt[id] = 0
+    t.reusedAt[id] = 0
 
     return id
 end
@@ -375,6 +395,7 @@ local function validateGroup(e: Engine, t: Table, id: integer, frame: Frame): bo
         if ok and green then
             mt.state[mid] = DONE
             mt.verifiedAt[mid] = e.revision
+            mt.reusedAt[mid] = e.revision
         else
             abandon(e, ref)
         end
@@ -505,6 +526,7 @@ local function computeAt(e: Engine, t: Table, id: integer, frame: Frame, before:
         end
         startRound(e, frame)
         t.ran = t.ran + 1
+        t.ranAt[id] = e.revision
         const value = compute(e, key)
         if frame.low < frame.pos then
             joinGroup(e, t, id, frame, value, before)
@@ -533,6 +555,7 @@ local function settle(e: Engine, t: Table, id: integer, frame: Frame, before: in
         end
         if green then
             t.reused = t.reused + 1
+            t.reusedAt[id] = e.revision
             return
         end
         from = STALE
@@ -602,9 +625,7 @@ export function get(e: Engine, name: string, key: string): any
         record(e, number, id, t.changedAt[id])
         return t.scratch[id]
     end
-    if state == DONE and t.verifiedAt[id] == e.revision then
-        t.reused = t.reused + 1
-    elseif state ~= PROVISIONAL then
+    if state ~= PROVISIONAL and (state ~= DONE or t.verifiedAt[id] ~= e.revision) then
         refresh(e, number, id)
     end
     if t.state[id] == PROVISIONAL then
@@ -631,6 +652,94 @@ export function resetCounts(e: Engine): nil
     for _, t in ipairs(e.tables) do
         t.ran, t.reused, t.cutoffs = 0, 0, 0
     end
+end
+
+--- Puts back an entry a previous session settled, before this one asks for
+--- anything: an input's value, or a derived entry's value and what it read.
+---
+--- A restored entry counts as unverified, so the first request validates it
+--- against the inputs set since. Its reads carry the fingerprint every restored
+--- entry has, so a read of an entry this session never restored fails
+--- validation rather than passing it.
+---
+--- @raises string after the session has set an input or answered a request
+export function restore(e: Engine, name: string, key: string, value: any, reads: {Request}): nil
+    if e.revision ~= FIRST_REVISION or #e.stack > 0 then
+        error("query entries are restored before anything else", 2)
+    end
+    const t = tableNamed(e, name)
+    const id = intern(t, key)
+    const stamped: {integer} = {}
+    for _, read in ipairs(reads) do
+        const rt = tableNamed(e, read.name)
+        stamped[#stamped + 1] = pack(rt.number, intern(rt, read.key))
+        stamped[#stamped + 1] = RESTORED
+    end
+    storeReads(e, t, id, stamped)
+    t.value[id] = value
+    t.changedAt[id] = RESTORED
+    t.state[id] = DONE
+    if t.kind.compute == nil then
+        t.verifiedAt[id] = RESTORED
+    else
+        t.verifiedAt[id] = 0
+    end
+end
+
+--- Marks restored entries as one recursive group, as the session that
+--- settled them solved them, so they validate as a unit again.
+---
+--- @raises string after the session has set an input or answered a request
+export function restoreGroup(e: Engine, members: {Request}): nil
+    if e.revision ~= FIRST_REVISION or #e.stack > 0 then
+        error("query entries are restored before anything else", 2)
+    end
+    const refs: {integer} = {}
+    const gid = #e.groups + 1
+    for _, member in ipairs(members) do
+        const t = tableNamed(e, member.name)
+        const id = intern(t, member.key)
+        refs[#refs + 1] = pack(t.number, id)
+        t.group[id] = gid
+    end
+    e.groups[gid] = refs
+end
+
+--- One kind's work since a revision: how many of its entries ran, and how many
+--- were validated without running.
+export record KindCount
+    kind: string
+    reran: integer
+    reused: integer
+end
+
+--- Every derived kind's count of entries that ran, and of entries validated
+--- without running, at `since` or later, in registration order.
+export function summary(e: Engine, since: integer): {KindCount}
+    const out: {KindCount} = {}
+    for _, t in ipairs(e.tables) do
+        if t.kind.compute ~= nil then
+            local reran: integer, reused: integer = 0, 0
+            for id = 1, #t.keys do
+                if t.ranAt[id] >= since then
+                    reran = reran + 1
+                elseif t.reusedAt[id] >= since then
+                    reused = reused + 1
+                end
+            end
+            out[#out + 1] = KindCount(kind = t.kind.name, reran = reran, reused = reused)
+        end
+    end
+
+    return out
+end
+
+--- Whether the entry for `key` ran at `since` or later.
+export function reran(e: Engine, name: string, key: string, since: integer): boolean
+    const t = tableNamed(e, name)
+    const id = t.ids[key]
+
+    return id ~= nil and t.ranAt[id] >= since
 end
 
 --- The engine's current revision.

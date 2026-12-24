@@ -1,10 +1,12 @@
 -- The query engine: validation, early cutoff, recursive groups and records
 -- that do not depend on how requests were shared among workers
--- (nupp.compiler.queries.engine, nupp.compiler.queries.session).
+-- (nupp.compiler.queries.engine, nupp.compiler.queries.session), and the
+-- coarse module kinds a check's counts come from (nupp.compiler.queries.modules).
 module nupp.compiler.queries.queryenginetest
 
 const engine = require("nupp.compiler.queries.engine")
 const session = require("nupp.compiler.queries.session")
+const modulequeries = require("nupp.compiler.queries.modules")
 const {type Engine, type Request} = require("nupp.compiler.queries.engine")
 
 local function text(value: any): string
@@ -280,4 +282,91 @@ export function recordsMatchAcrossWorkerCounts(): nil
     -- Inputs are read but never written; derived results are.
     assert(one[1]:find("5:width2:m1", 1, true))
     assert(not one[1]:find("\n6:source", 1, true))
+end
+
+-- A module's check-cache record, as the coarse kinds read it.
+local function state(source: string, interface: string, dependencies: {string}): any
+    return {sourceHash = source, interfaceHash = interface, dependencies = dependencies}
+end
+
+local function modulesRun(previous: {[string]: any}, current: {[string]: any}, rechecked: {string}): any
+    const order: {string} = {}
+    for name in pairs(current) do
+        order[#order + 1] = name
+    end
+    table.sort(order)
+    const again: {[string]: boolean} = {}
+    for _, name in ipairs(rechecked) do
+        again[name] = true
+    end
+    const account = modulequeries.account(previous, current, order, again)
+    assert(account.compiled + account.reused == #order)
+    assert(#account.queries == 1 and account.queries[1].kind == "module")
+    assert(account.queries[1].reran == account.compiled and account.queries[1].reused == account.reused)
+
+    return account
+end
+
+export function moduleQueriesCountWhatRan(): nil
+    const first = {
+        app = state("s-app", "i-app", {
+            "lib",
+            "util"
+        }),
+        lib = state("s-lib", "i-lib", {
+            "util"
+        }),
+        util = state("s-util", "i-util", {}),
+    }
+
+    -- Nothing restored: every module runs.
+    assert(modulesRun({}, first, {"app", "lib", "util"}).compiled == 3)
+
+    -- An unchanged project runs nothing.
+    const warm = modulesRun(first, first, {})
+    assert(warm.compiled == 0 and warm.reused == 3)
+
+    -- A body edit leaves the interface where it was: only that module runs,
+    -- and its readers are cut off.
+    const body = {app = first.app, lib = first.lib, util = state("s-util2", "i-util", {})}
+    const edited = modulesRun(first, body, {"util"})
+    assert(edited.compiled == 1 and edited.reran.util)
+
+    -- An interface edit reaches the readers.
+    const surface = {app = first.app, lib = first.lib, util = state("s-util3", "i-util3", {})}
+    const reached = modulesRun(first, surface, {"util", "lib", "app"})
+    assert(reached.compiled == 3)
+
+    -- So does the engine on its own: a dependency's interface moved, whatever
+    -- the check cache did about it.
+    assert(modulesRun(first, surface, {"util"}).compiled == 3)
+
+    -- A module the check cache checked again for a reason of its own runs.
+    const forced = modulesRun(first, first, {"lib"})
+    assert(forced.compiled == 1 and forced.reran.lib)
+end
+
+export function moduleQueriesRestoreRequireCycles(): nil
+    const ring = {
+        a = state("s-a", "i-a", {
+            "b"
+        }),
+        b = state("s-b", "i-b", {
+            "a"
+        }),
+        c = state("s-c", "i-c", {
+            "a"
+        }),
+        d = state("s-d", "i-d", {"d"}),
+    }
+    assert(modulesRun({}, ring, {"a", "b", "c", "d"}).compiled == 4)
+
+    -- An unchanged cycle validates as one group, as does a self edge.
+    assert(modulesRun(ring, ring, {}).compiled == 0)
+
+    -- A body edit inside the cycle reruns the group, and the reader outside it
+    -- is cut off.
+    const edited = {a = state("s-a2", "i-a", {"b"}), b = ring.b, c = ring.c, d = ring.d}
+    const account = modulesRun(ring, edited, {"a"})
+    assert(account.reran.a and account.reran.b and not account.reran.c and not account.reran.d)
 end
