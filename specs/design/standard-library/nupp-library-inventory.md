@@ -67,8 +67,8 @@ the migration is open, then use the generated reference for the living API.
 
 ## Coverage
 
-The inventory covers 3,118 names. Keep or change 1,877 operations and
-1,124 types, fields and values. Retire 92 operations and 25 other names.
+The inventory covers 3,154 names. Keep or change 1,887 operations and
+1,150 types, fields and values. Retire 92 operations and 25 other names.
 Count each overload set once and count renamed operations under the new
 name. Proposed additions are counted separately.
 
@@ -148,15 +148,12 @@ adds these to `nupp.snapshot`.
 | `nupp.snapshot` | `RestoreContext`, `SizeReport` |
 
 The [text patterns spec](../../todo/standard-library/nupp-text-patterns.md#tasks)
-adds the following string helpers and regular expressions. Move each
-entry to the public tables when it ships.
+also proposes these string helpers. The regular expression API appears
+in [Collections and text](#collections-and-text).
 
 | Owner | Operations | Types, fields and values |
 | --- | --- | --- |
 | `string` | `codes`, `count`, `cutprefix`, `cutsuffix`, `endswith`, `fields`, `fromcodes`, `has`, `index`, `lines`, `replace`, `rindex`, `split`, `startswith`, `trim` |  |
-| `regex` | `compile`, `escape`, `trycompile` | `Error`, `Match`, `Options`, `Regex` |
-| `regex.Regex` | `each`, `find`, `replace`, `split`, `test` | `groups`, `names`, `source` |
-| `regex.Match` | `get`, `span` | `start`, `stop`, `text` |
 
 ## Globals and assertions
 
@@ -174,6 +171,11 @@ entry to the public tables when it ships.
 
 | Owner | Decision | Operations | Types, fields and values |
 | --- | --- | --- | --- |
+| `regex` | Keep | `compile`, `escape`, `trycompile` | `Error`, `Match`, `Options`, `Regex` |
+| `regex.Error` | Keep |  | `message`, `start`, `stop` |
+| `regex.Match` | Keep | `get`, `span` | `start`, `stop`, `text` |
+| `regex.Options` | Keep |  | `cancelled`, `crlf`, `dotall`, `extended`, `ignorecase`, `lazy`, `multiline`, `nestlimit`, `patternlimit`, `repetitionlimit`, `sizelimit`, `unicode`, `worklimit` |
+| `regex.Regex` | Keep | `each`, `find`, `replace`, `split`, `test` | `groups`, `names`, `source` |
 | `string` | Keep | `byte`, `char`, `format`, `len`, `lower`, `rep`, `reverse`, `sub`, `upper` |  |
 | `string` | Retire | `find`, `gmatch`, `gsub`, `match` |  |
 | `table` | Keep | `capacity`, `clear`, `clone`, `concat`, `contains`, `createset`, `fill`, `freeze`, `insert`, `isfrozen`, `keyset`, `move`, `new`, `newhashset` | `Array`, `Pool`, `Set` |

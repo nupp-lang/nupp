@@ -1,0 +1,132 @@
+@!internal
+
+--[[
+UTF-8 decoding for the parser and the matchers.
+
+Unlike [](utf8), a malformed sequence decodes to -1 rather than to the
+replacement character, because a regex must tell a real U+FFFD in the input
+from a byte that is no scalar at all.
+]]
+module regex.internal.text
+
+--- The scalar starting at byte `at` of `s` and its length in bytes, or -1 and
+--- one for a malformed sequence and -1 and zero past the end.
+export function decode(s: string, at: integer): (integer, integer)
+    local lead = string.byte(s, at)
+    if lead == nil then
+        return -1, 0
+    end
+    if lead < 0x80 then
+        return lead, 1
+    end
+    local need: integer
+    local scalar: integer
+    local minimum: integer
+    if lead >= 0xc2 and lead <= 0xdf then
+        need = 1
+        scalar = lead & 0x1f
+        minimum = 0x80
+    elseif lead >= 0xe0 and lead <= 0xef then
+        need = 2
+        scalar = lead & 0x0f
+        minimum = 0x800
+    elseif lead >= 0xf0 and lead <= 0xf4 then
+        need = 3
+        scalar = lead & 0x07
+        minimum = 0x10000
+    else
+        return -1, 1
+    end
+    for index = 1, need do
+        local byte = string.byte(s, at + index)
+        if byte == nil or byte < 0x80 or byte > 0xbf then
+            return -1, 1
+        end
+        scalar = (scalar << 6) | (byte & 0x3f)
+    end
+    if scalar < minimum or scalar > 0x10ffff or (scalar >= 0xd800 and scalar <= 0xdfff) then
+        return -1, 1
+    end
+
+    return scalar, need + 1
+end
+
+--- The scalar ending just before byte `at`, or -1 when the bytes before it
+--- end no valid sequence or `at` is the start.
+export function decodebefore(s: string, at: integer): integer
+    if at <= 1 then
+        return -1
+    end
+    local last = string.byte(s, at - 1) ?? 0
+    if last < 0x80 then
+        return last
+    end
+    local start = at - 1
+    local limit = at - 4
+    while start > 1 and start > limit do
+        local byte = string.byte(s, start) ?? 0
+        if byte < 0x80 or byte > 0xbf then
+            break
+        end
+        start -= 1
+    end
+    local scalar, length = decode(s, start)
+    if scalar >= 0 and start + length == at then
+        return scalar
+    end
+
+    return -1
+end
+
+--- The UTF-8 encoding of one scalar.
+export function encode(scalar: integer): string
+    if scalar < 0x80 then
+        return string.char(scalar)
+    elseif scalar < 0x800 then
+        return string.char(0xc0 | (scalar >> 6), 0x80 | (scalar & 0x3f))
+    elseif scalar < 0x10000 then
+        return string.char(0xe0 | (scalar >> 12), 0x80 | ((scalar >> 6) & 0x3f), 0x80 | (scalar & 0x3f))
+    end
+
+    return string.char(
+        0xf0 | (scalar >> 18),
+        0x80 | ((scalar >> 12) & 0x3f),
+        0x80 | ((scalar >> 6) & 0x3f),
+        0x80 | (scalar & 0x3f)
+    )
+end
+
+--- Whether byte `at` starts a scalar, or is past the end: false only inside
+--- a valid multi-byte sequence. A stray continuation byte is a position of
+--- its own.
+export function boundary(s: string, at: integer): boolean
+    local byte = string.byte(s, at)
+    if byte == nil or byte < 0x80 or byte > 0xbf then
+        return true
+    end
+    local start = at - 1
+    local limit = at - 3
+    while start >= 1 and start >= limit do
+        local lead = string.byte(s, start) ?? 0
+        if lead < 0x80 then
+            return true
+        end
+        if lead >= 0xc0 then
+            local scalar, length = decode(s, start)
+            return not (scalar >= 0 and start + length > at)
+        end
+        start -= 1
+    end
+
+    return true
+end
+
+--- The position after the scalar at `at`, or one byte on for a malformed one.
+export function advance(s: string, at: integer): integer
+    local _, length = decode(s, at)
+    if length == 0 then
+        return at + 1
+    end
+
+    return at + length
+end
