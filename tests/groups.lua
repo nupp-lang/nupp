@@ -197,7 +197,7 @@ quaterniontest geometrycontrolstest geometryapitest soatest standardostest spiin
 stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelistingtest
 docheadingstest doclinkstest overloaddoctest duplicatestest fmtfuzztest
 fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest authorcheckstest
-toollayeringtest testrunnertest
+toollayeringtest testrunnertest flattokenstest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "component"
@@ -601,6 +601,15 @@ local profiles = {
         "bench"
     }),
     evaluations = contract({"evals"}),
+    -- The flat token suite reprints every .nupp file in the repository, so
+    -- every tree that holds one is an input.
+    everysource = contract({
+        "tests",
+        "bench",
+        "evals",
+        "vm",
+        "editors"
+    }),
     -- The conformance suite reads the rewrite contracts, the rewrite plan's
     -- member specs and the tree whose files the pending cases look for.
     conformance = contract({
@@ -865,6 +874,9 @@ packages[
     "compiler/project/contracts/generators"
 ] = {cache = false, reason = "Local generator rocks also read external LuaRocks configuration."}
 
+enable("everysource", [[
+nupp/compiler/syntax
+]])
 enable("repository", [[
 nupp/compiler/intern
 nupp/compiler/s0
