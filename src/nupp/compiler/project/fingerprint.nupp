@@ -500,23 +500,11 @@ local function requiredBy(text: string, path: string): {string}, boolean, {strin
             then
                 literal = tokens[index + 2]
             end
-            if not literal then
-                unknown = unknown or not (reflective or #declared > 0)
+            local name = literal and lexer.literalstring(literal.text)
+            if name then
+                names[#names + 1] = name
             else
-                -- On its own line: `chunk and pcall(chunk)` is one value, the way any
-                -- call inside a larger expression is, so the string would arrive as
-                -- nil.
-                local chunk = loadstring("return " .. literal.text)
-                if not chunk then
-                    unknown = unknown or not (reflective or #declared > 0)
-                else
-                    local ok, value = pcall(chunk)
-                    if not ok or type(value) ~= "string" then
-                        unknown = unknown or not (reflective or #declared > 0)
-                    else
-                        names[#names + 1] = value as string
-                    end
-                end
+                unknown = unknown or not (reflective or #declared > 0)
             end
         end
     end

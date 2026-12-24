@@ -432,6 +432,14 @@ function M.deprecatedMetadataIsTypedAndTargeted()
     testAssert.eq(checked("@deprecated\ndo end"), "NUPP2112")
 end
 
+function M.syntaxMetadataUsesTheDecodedFormat()
+    for _, text in ipairs({[["j\x73on"]], "`json`", "[=[json]=]"}) do
+        local codes, result = checked("@syntax(" .. text .. ")\nlocal document: {integer} = {1}")
+        testAssert.eq(codes, "", text)
+        testAssert.eq(result.root.blocks[1].stats[1].stat.embeddedStringFormat, "json", text)
+    end
+end
+
 function M.syntaxAnnotationsAreTypedButDoNotConstrainBindings()
     local codes, result = checked(table.concat({'@syntax("json")', "local document: {integer} = {1}",}, "\n"))
     testAssert.eq(codes, "")

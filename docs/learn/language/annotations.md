@@ -57,8 +57,9 @@ end
 The record's fields are the annotation's members, so ordinary Nupp types apply
 and an optional field may be omitted. Annotation values are literal compile-time
 constants: strings, numbers, booleans, nil, and literal tables composed from
-those values. A field marked [`@ref`](#type-reference-members) accepts a type
-reference instead.
+those values. Annotations store the decoded string. For example,
+`@syntax("j\x73on")` selects the same format as `@syntax("json")`.
+A field marked [`@ref`](#type-reference-members) accepts a type reference instead.
 
 A zero-field definition creates a marker annotation:
 

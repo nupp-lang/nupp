@@ -8,6 +8,7 @@ const assert2 = require("assert")
 local apiidentity = require("nupp.compiler.apiidentity")
 local T = require("nupp.compiler.types")
 local cst = require("nupp.compiler.syntax.cst")
+local lexer = require("nupp.compiler.syntax.lexer")
 local relations = require("nupp.compiler.types.relations")
 local generics = require("nupp.compiler.types.generics")
 local hash = require("nupp.compiler.hash")
@@ -62,19 +63,6 @@ end
 local function providerFilePaths(program)
     local paths, seen = {}, {}
 
-    local function stringLiteral(token)
-        if not token then
-            return nil
-        end
-        local chunk = loadstring("return " .. token.text)
-        if not chunk then
-            return nil
-        end
-        local ok, value = pcall(chunk)
-
-        return ok and type(value) == "string" and value or nil
-    end
-
     local function dotted(node)
         if not node or cst.isToken(node) then
             return nil
@@ -99,7 +87,7 @@ local function providerFilePaths(program)
             local args = node.args and node.args.exprs or {}
             local first = args[1]
             local token = first and first.kind == "string" and first.token or nil
-            local path = stringLiteral(token)
+            local path = token and lexer.literalstring(token.text) or nil
             if path and path ~= "" and #args == 1 then
                 if not seen[path] then
                     seen[path] = true

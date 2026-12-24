@@ -89,16 +89,11 @@ export function install(c: state.Checker): Ops
     end
 
     function ops.stringValue(expr)
-        if not expr or expr.kind ~= "string" then
+        if not expr or expr.kind ~= "string" or not expr.token then
             return nil
         end
-        local text = expr.token.text
-        local quote = text:sub(1, 1)
-        if (quote == '"' or quote == "'") and text:sub(-1) == quote then
-            return text:sub(2, -2)
-        end
 
-        return nil
+        return lexer.literalstring(expr.token.text)
     end
 
     local function constantAnnotationExpr(expr)
@@ -139,16 +134,11 @@ export function install(c: state.Checker): Ops
             return true
         elseif kind == "falseExpr" then
             return false
-        elseif kind == "number" or kind == "string" then
-            local text = expr.token and expr.token.text or (kind == "number" and "0" or '""')
-            local chunk = loadstring("return " .. text)
-            if chunk then
-                local ok, value = pcall(chunk)
-                if ok then
-                    return value
-                end
-            end
-            return text
+        elseif kind == "string" then
+            return ops.stringValue(expr)
+        elseif kind == "number" then
+            local text = expr.token and expr.token.text or "0"
+            return tonumber((text:gsub("_", ""))) or text
         elseif kind == "tableExpr" then
             local value, nextIndex = {}, 1
             for _, field in ipairs(expr.fields or {}) do

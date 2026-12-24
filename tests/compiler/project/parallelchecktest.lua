@@ -663,6 +663,35 @@ function M.parallelChecksMatchSerialRecordsAndDiagnosticsAcrossSchedules()
     assert(os.remove(directory, true))
 end
 
+-- base-passes: checks the lexer against the previous loader for imports and deprecation
+-- metadata
+function M.headersAndBuildsReadTheSameLiteralNames()
+    local parser = require("nupp.compiler.syntax.parser")
+    local header = require("nupp.compiler.project.header")
+    local moduleobject = require("nupp.tools.build.moduleobject")
+    local path = "reader.nupp"
+    local parsed = parser.parse(
+        [==[
+module reader
+local direct = require(`app.direct`)
+local other = _G.require(`app.other`)
+local escaped = require("app\x2eescaped")
+local block = require([=[
+app.block]=])
+@deprecated(replacement = `reader.current`)
+export function legacy(): integer return 1 end
+]==],
+        path
+    )
+    testAssert.eq(#parsed.errors, 0)
+    local info = header.of(path, "reader", parsed)
+    testAssert.eq(table.concat(info.dependencies, ","), "app.block,app.direct,app.escaped")
+    testAssert.eq(info.declarations[1].deprecated.replacement, "reader.current")
+    local index = {declaredModules = {["app.other"] = true}}
+    local emitted = moduleobject.emit(path, parsed, info, index)
+    testAssert.eq(table.concat(emitted.dependencies, ","), "app.block,app.direct,app.escaped,app.other")
+end
+
 function M.builtinReadsOrderTheirImplementations()
     local parser = require("nupp.compiler.syntax.parser")
     local header = require("nupp.compiler.project.header")

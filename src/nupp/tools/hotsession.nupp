@@ -20,6 +20,7 @@ local buildModules = require("nupp.tools.build.modules")
 local hash = require("nupp.compiler.hash")
 local escapeeffects = require("nupp.compiler.escapeeffects")
 local cst = require("nupp.compiler.syntax.cst")
+local lexer = require("nupp.compiler.syntax.lexer")
 local envMod = require("nupp.compiler.project.env")
 local fs = require("nupp.compiler.fs")
 local cheader = require("nupp.compiler.cinterop.cheader")
@@ -666,13 +667,8 @@ local function stringLiteral(text)
     if type(text) ~= "string" then
         return nil
     end
-    local literal = loadstring("return " .. text)
-    if not literal then
-        return nil
-    end
-    local ok, value = pcall(literal)
 
-    return ok and type(value) == "string" and value or nil
+    return lexer.literalstring(text)
 end
 
 -- A logical library bound statically loads through no loader.

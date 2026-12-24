@@ -9,7 +9,6 @@ module nupp.tools.cli.run
 
 local errors = require("nupp.tools.cli.error")
 local usageError = errors.forCommand("run")
-local report = require("nupp.tools.cli.report")
 local cliModule = require("io.cli")
 
 local function configureGpuCosts(path: string?): (boolean, string?)

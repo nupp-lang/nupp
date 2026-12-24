@@ -6,6 +6,7 @@ module nupp.tools.build.moduleobject
 
 local componentsOf = require("nupp.compiler.components")
 local cst = require("nupp.compiler.syntax.cst")
+local lexer = require("nupp.compiler.syntax.lexer")
 local docblock = require("nupp.compiler.syntax.docblock")
 local receiverIntrinsics = require("nupp.compiler.check.receiverintrinsics")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
@@ -76,13 +77,8 @@ local function globalRequire(node): string?
     if not argument or argument.kind ~= "string" or not argument.token then
         return nil
     end
-    local chunk = loadstring("return " .. argument.token.text)
-    if not chunk then
-        return nil
-    end
-    local ok, value = pcall(chunk)
 
-    return ok and type(value) == "string" and value as string or nil
+    return lexer.literalstring(argument.token.text)
 end
 
 --- The object for a parsed module. `index.declaredModules` names the modules a

@@ -85,14 +85,8 @@ local function defaultValue(node: any): any, boolean
         return nil, false
     elseif kind == "number" then
         local text = (node.token and node.token.text or "0"):gsub("_", "")
-        local chunk = loadstring("return " .. text)
-        if chunk then
-            local ok, value = pcall(chunk)
-            if ok and type(value) == "number" then
-                return value, true
-            end
-        end
-        return nil, false
+        local value = tonumber(text)
+        return value, value ~= nil
     elseif kind == "paren" then
         return defaultValue(node.expr)
     elseif kind == "unop" and node.op and (node.op.kind == "-" or node.op.kind == "+") then
