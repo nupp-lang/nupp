@@ -85,7 +85,14 @@ export const NEG = declare.family({
     suspends = false
 })
 
-export function addI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function addI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     local left = slots.readIntegerBits(frame, ints, fieldB(pc))
     local right = slots.readIntegerBits(frame, ints, fieldC(pc))
     local sum = left + right
@@ -102,7 +109,7 @@ export function addI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
 end
 
 export function waddI64(
-    pc: voidptr,
+    pc: declare.Static<voidptr>,
     regs: voidptr,
     ints: voidptr,
     floats: voidptr,
@@ -115,7 +122,14 @@ export function waddI64(
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function subI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function subI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     local left = slots.readIntegerBits(frame, ints, fieldB(pc))
     local right = slots.readIntegerBits(frame, ints, fieldC(pc))
     local difference = left - right
@@ -131,7 +145,14 @@ export function subI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function mulI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function mulI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     local left = slots.readInteger(frame, ints, fieldB(pc))
     local right = slots.readInteger(frame, ints, fieldC(pc))
     local low = native.word(left) * native.word(right)
@@ -155,7 +176,14 @@ export function mulI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function addF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function addF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     slots.writeFloat(
         frame,
         floats,
@@ -166,7 +194,14 @@ export function addF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function subF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function subF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     slots.writeFloat(
         frame,
         floats,
@@ -177,7 +212,14 @@ export function subF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function mulF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function mulF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     slots.writeFloat(
         frame,
         floats,
@@ -188,7 +230,14 @@ export function mulF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function divF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function divF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     slots.writeFloat(
         frame,
         floats,
@@ -199,7 +248,14 @@ export function divF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function modI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function modI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     local left = slots.readInteger(frame, ints, fieldB(pc))
     local right = slots.readInteger(frame, ints, fieldC(pc))
     if right == 0 then
@@ -219,7 +275,7 @@ export function modI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
 end
 
 export function idivI64(
-    pc: voidptr,
+    pc: declare.Static<voidptr>,
     regs: voidptr,
     ints: voidptr,
     floats: voidptr,
@@ -250,7 +306,14 @@ export function idivI64(
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function negI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function negI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     local operand = slots.readIntegerBits(frame, ints, fieldB(pc))
     if operand == 0x8000000000000000ULL then
         guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
@@ -263,7 +326,14 @@ export function negI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function negF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function negF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     slots.writeFloat(frame, floats, fieldA(pc), -slots.readFloat(frame, floats, fieldB(pc)))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)

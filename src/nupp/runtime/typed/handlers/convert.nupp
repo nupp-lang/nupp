@@ -48,13 +48,27 @@ local function floatBits(value: uint64): boolean
     return value & values.QNAN ~= values.QNAN or value == values.QNAN
 end
 
-export function boxI(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function boxI(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     slots.writeValue(frame, regs, fieldA(pc), guestscope.integer(ctx, slots.readIntegerBits(frame, ints, fieldB(pc))))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function boxF(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function boxF(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     local bits = native.bits(slots.readFloat(frame, floats, fieldB(pc)))
     -- Every NaN is the one NaN value.
     if bits & values.QNAN == values.QNAN then
@@ -66,7 +80,14 @@ export function boxF(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
 end
 
 --- An integral float is its integer, as where Lua needs an integer.
-export function unboxI(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function unboxI(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     local value = slots.readValue(frame, regs, fieldB(pc))
     local bits: uint64 = 0ULL
     if integers.isInteger(value) then
@@ -89,7 +110,14 @@ export function unboxI(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function unboxF(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function unboxF(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     local value = slots.readValue(frame, regs, fieldB(pc))
     if floatBits(value) then
         slots.writeFloat(frame, floats, fieldA(pc), native.fromBits(value))
@@ -105,7 +133,14 @@ export function unboxF(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function i2f(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function i2f(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     slots.writeFloat(frame, floats, fieldA(pc), native.toFloat(slots.readInteger(frame, ints, fieldB(pc))))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)

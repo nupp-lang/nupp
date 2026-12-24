@@ -19,6 +19,7 @@ byte-identical output.
 ]]
 
 local families = require("nupp.build.declarations.families")
+local bindingtimes = require("nupp.build.declarations.bindingtimes")
 local numbering = require("nupp.build.declarations.numbering")
 local fs = require("nupp.compiler.fs")
 
@@ -426,7 +427,8 @@ local function step(declared: {Family}, all: {Opcode}): string
     end
     for _, family in ipairs(declared) do
         for _, helper in ipairs(family.helpers) do
-            out[#out + 1] = inlined(helper, inline)
+            -- A binding time is the generator's to check; the step holds the type.
+            out[#out + 1] = (inlined(helper, inline):gsub("declare%.Static<([^<>]*)>", "%1"))
             out[#out + 1] = ""
         end
     end
@@ -559,6 +561,50 @@ export type Sources = {
     families: {[string]: string}
 }
 
+-- Holds every handler to the binding-time rules, with its opcode's
+-- declaration saying whether it may allocate (nupp.build.declarations.bindingtimes).
+local function checkBindingTimes(declared: {Family}, all: {Opcode}): nil
+    local statics: {[string]: {[integer]: boolean}} = {}
+    local handlers: {[string]: boolean} = {}
+    local helpers: {[string]: boolean} = {}
+    for _, family in ipairs(declared) do
+        for name, positions in pairs(family.statics) do
+            statics[name] = positions
+        end
+        for name in pairs(family.handlers) do
+            handlers[name] = true
+        end
+        for name in pairs(family.helperNames) do
+            helpers[name] = true
+        end
+    end
+    local byFamily: {[string]: Family} = {}
+    for _, family in ipairs(declared) do
+        byFamily[family.name] = family
+    end
+    local seen: {[string]: boolean} = {}
+    for _, opcode in ipairs(all) do
+        local family = byFamily[opcode.family]
+        local handler = family and family.handlers[opcode.handler]
+        -- A handler shared by opcodes is checked once for each answer to
+        -- whether they allocate.
+        local key = opcode.handler .. (opcode.allocates and "+" or "-")
+        if family ~= nil and handler ~= nil and not seen[key] then
+            seen[key] = true
+            local others: {[string]: boolean} = {}
+            for name in pairs(handlers) do
+                others[name] = name ~= opcode.handler
+            end
+            bindingtimes.check(family.path, opcode.handler, handler.node, {
+                allocates = opcode.allocates,
+                statics = statics,
+                handlers = others,
+                helpers = helpers
+            })
+        end
+    end
+end
+
 --- Generates every output from `sources`: each output's path from the
 --- repository root, and its text.
 --- @raises string when the declarations, the list and the handlers disagree
@@ -589,6 +635,7 @@ export function generate(sources: Sources): {[string]: string}
     end
     declared = ordered
     local all = opcodes(declared, list)
+    checkBindingTimes(declared, all)
 
     local outputs: {[string]: string} = {[STEP_PATH] = step(declared, all), [TABLE_PATH] = compilerTable(list, all)}
     -- Formatted as `nupp fmt` writes them, so a checked-in output is one the

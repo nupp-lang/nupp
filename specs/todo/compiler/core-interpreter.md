@@ -406,7 +406,7 @@ graph TD
   - [ ] `interp-generator` Generate closed tables from declaration files (R3, R10)
     - `src/nupp/build/declarations/` writes the numbering, decoder, verifier table, `nupp bc` names, typed step function and inventory into `build/generated/`, the seed runs it on a fresh checkout, and `bin/nupp` regenerates when a family file is newer than its output.
     - Generating twice from the same declarations gives byte-identical output, and renumbering an opcode in `opcodes.list` is a generator error.
-  - [ ] `interp-binding-times` Check binding times in the generator (R1)
+  - [x] `interp-binding-times` Check binding times in the generator (R1)
     - `Static<T>` is a transparent alias, and in-process tests show the generator refusing a dynamic value in a static position and each handler rule broken by a fixture handler.
   - [ ] `interp-format` Encode instruction words, pools and frame layout tables (R2)
     - In-process tests round-trip every instruction form, `EXT` and `WIDE`, constant pools and frame layout tables through the encoder and decoder.

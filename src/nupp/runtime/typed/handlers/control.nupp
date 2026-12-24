@@ -67,46 +67,102 @@ export const JMP = declare.family({
     suspends = false
 })
 
-export function enter(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function enter(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function movI(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function movI(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     slots.writeInteger(frame, ints, fieldA(pc), slots.readInteger(frame, ints, fieldB(pc)))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function movF(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function movF(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     slots.writeFloat(frame, floats, fieldA(pc), slots.readFloat(frame, floats, fieldB(pc)))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function movV(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function movV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     slots.writeValue(frame, regs, fieldA(pc), slots.readValue(frame, regs, fieldB(pc)))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function kint(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function kint(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     slots.writeInteger(frame, ints, fieldA(pc), fieldD(pc))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function ki64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function ki64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     slots.writeInteger(frame, ints, fieldA(pc), fieldWInteger(pc))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function kf64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function kf64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     slots.writeFloat(frame, floats, fieldA(pc), fieldWFloat(pc))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function jmp(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+export function jmp(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
     return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
 end

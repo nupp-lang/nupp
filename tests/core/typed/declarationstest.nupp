@@ -35,11 +35,13 @@ end
 local FIELDS = [[
 module nupp.runtime.typed.handlers.fields
 
+const declare = require("nupp.runtime.typed.declare")
+
 export function nextWord(pc: voidptr): voidptr
     return pc
 end
 
-export function chosen(pc: voidptr, taken: boolean): voidptr
+export function chosen(pc: declare.Static<voidptr>, taken: boolean): voidptr
     if taken then
         return pc
     end
@@ -102,6 +104,54 @@ function M.generatingTwiceGivesTheSameBytes(): nil
     test(step:find("native.dispatch((pc), regs", 1, true) ~= nil)
     test(step:find("local function nextWord", 1, true) == nil)
     test(step:find("local function chosen", 1, true) ~= nil)
+    -- `Static<T>` is the generator's to check; the step holds `T`.
+    test(step:find("Static<", 1, true) == nil)
+end
+
+-- What `generate` raises when the sample handler's body is `body`, its
+-- `pc` is declared `pcType` and its family allocates when `allocates` is.
+local function handlerRefusal(body: string, pcType: string?, allocates: boolean?): string
+    local family = FAMILY:gsub("return native%.dispatch%(nextWord%(pc%), regs, ints, floats, ctx, frame%)", function(): string
+        return body .. "\n    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)"
+    end)
+    family = family:gsub("function nop%(pc: voidptr", function(): string
+        return "function nop(pc: " .. (pcType or "voidptr")
+    end)
+    if allocates then
+        family = family:gsub("allocates = false", "allocates = true")
+    end
+
+    return refusal({list = HEADER .. "NOP\n", families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = family}}) or ""
+end
+
+function M.handlersKeepTheBindingTimeRules(): nil
+    local STATIC = "declare.Static<voidptr>"
+    local refusals = {
+        {"local n = 0\n    while n < 1 do\n        n = n + 1\n    end", "straight-line code"},
+        {"for i = 1, native.load(ints) do\n        native.store(regs, i)\n    end", "finite static set"},
+        {"step(pc, regs, ints, floats, ctx, frame)", "no handler calls another handler"},
+        {"if ints == nil then\n        return 0ULL\n    end", "a slow path is a runtime call"},
+        {"native.assume(regs)", "`assume` applies only"},
+        {"heap.allocate(ctx, 16)", "its family does not allocate, and it calls heap.allocate"},
+        {"slots.read(regs, 0, native.load(ints))", "slot operands are static"},
+        {"local taken = chosen(pc, true)", "a dynamic value reaches Static parameter 1 of chosen"}
+    }
+    for _, case in ipairs(refusals) do
+        local problem = handlerRefusal(case[1])
+        test(problem:find(case[2], 1, true) ~= nil, ("%q gave %q"):format(case[1], problem))
+        test(problem:find("sample.nupp:", 1, true) ~= nil, problem)
+        test(problem:find("handler nop", 1, true) ~= nil, problem)
+    end
+
+    -- What the instruction decides stays static through locals and pure
+    -- reads, and a family that allocates may.
+    test.eq(handlerRefusal("local at = native.offset(pc, 4)\n    local taken = chosen(at, ints == nil)", STATIC), "")
+    test.eq(handlerRefusal("for i = 1, 2 do\n        slots.read(regs, 0, i)\n    end", STATIC), "")
+    test.eq(handlerRefusal("heap.allocate(ctx, 16)", nil, true), "")
+    test(
+        handlerRefusal("local at = native.load(regs)\n    local taken = chosen(at, true)", STATIC)
+            :find("Static parameter 1", 1, true) ~= nil
+    )
 end
 
 function M.disagreementsBetweenTheListAndTheFamiliesAreRefused(): nil

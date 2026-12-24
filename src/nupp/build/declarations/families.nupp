@@ -8,6 +8,7 @@ here runs a family module; the generator only reads its syntax.
 ]]
 
 local parser = require("nupp.compiler.syntax.parser")
+local bindingtimes = require("nupp.build.declarations.bindingtimes")
 local lexer = require("nupp.compiler.syntax.lexer")
 local cst = require("nupp.compiler.syntax.cst")
 
@@ -29,7 +30,10 @@ export type Declaration = {
 export type Handler = {
     name: string,
     body: string,
-    line: integer
+    line: integer,
+
+    --- The handler's function body, which the binding-time check reads.
+    node: any
 }
 
 --- A helper written in place: each of `params` in `expr` is the argument
@@ -55,7 +59,14 @@ export type Family = {
 
     --- The helpers the step writes in place where they are called: a helper
     --- file's functions whose body returns one expression.
-    inline: {[string]: Inline}
+    inline: {[string]: Inline},
+
+    --- Every function's parameters declared `Static<T>`, by name and
+    --- position (nupp.build.declarations.bindingtimes).
+    statics: {[string]: {[integer]: boolean}},
+
+    --- The names of the functions that are not handlers.
+    helperNames: {[string]: boolean}
 }
 
 local function fail(path: string, line: integer, message: string): never
@@ -207,7 +218,9 @@ export function read(name: string, path: string, source: string): Family
         handlers = {},
         requires = {},
         helpers = {},
-        inline = {}
+        inline = {},
+        statics = {},
+        helperNames = {}
     }
     local root: any = parsed.root
     local exportedFunctions: {any} = {}
@@ -241,17 +254,23 @@ export function read(name: string, path: string, source: string): Family
             elseif (inner.kind == "funcStmt" or inner.kind == "localFuncStmt") and exported then
                 exportedFunctions[#exportedFunctions + 1] = inner
             else
+                if inner.kind == "localFuncStmt" and inner.name ~= nil then
+                    family.statics[inner.name.text] = bindingtimes.staticPositions(source, inner.body)
+                    family.helperNames[inner.name.text] = true
+                end
                 family.helpers[#family.helpers + 1] = slice(source, inner, inner)
             end
         end
     end
     for _, inner in ipairs(exportedFunctions) do
         local fname = inner.kind == "funcStmt" and inner.name.base and inner.name.base.text or inner.name.text
+        family.statics[fname or ""] = bindingtimes.staticPositions(source, inner.body)
         if #family.declarations == 0 then
             -- A file of helpers alone: each exported function is one, local
             -- to the step module, or written in place where it returns one
             -- expression. A derived handler evaluates those in place, and a
             -- unit of their own would read the program.
+            family.helperNames[fname or ""] = true
             local stats = inner.body.body and inner.body.body.stats or {}
             local params = inner.body.params or {}
             local returned = #stats == 1 and stats[1]
@@ -285,7 +304,7 @@ export function read(name: string, path: string, source: string): Family
                 text = source:sub(lineStart, first.offset - 1) .. text
             end
         end
-        family.handlers[fname or ""] = {name = fname or "", body = text, line = tokenLine(stats[1])}
+        family.handlers[fname or ""] = {name = fname or "", body = text, line = tokenLine(stats[1]), node = body}
     end
 
     return family
