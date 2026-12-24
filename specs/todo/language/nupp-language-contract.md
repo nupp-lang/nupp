@@ -68,7 +68,7 @@ the new core becomes the default, as
 compatibility logic out of new features and optimizations. A Lua script run
 by CI imposes no requirement on the Nupp VM.
 
-Editions and migration owns the manifest: `nupp.nupp` replaces `nupp.lua`,
+Editions and migration owns the manifest: `package.nupp` replaces `nupp.lua`,
 which stays readable by the pinned seed until the pin moves. The
 [test suite reset](../testing/test-suite-reset.md) moves the tests to Nupp.
 Keep tests of Nupp syntax, diagnostics and round trips.

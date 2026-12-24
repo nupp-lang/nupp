@@ -61,10 +61,10 @@ function suite.everyGateIsUnavailableWithoutItsFixtures(): nil
     end
 end
 
-function suite.theCheckpointHoldsNuppToTheDynamicReference(): nil
-    expect(status("throughput-checkpoint", {awfy = awfy(10.0, {luajit = 10.0})}, nil), "passed", "at")
-    expect(status("throughput-checkpoint", {awfy = awfy(9.9, {luajit = 10.0})}, nil), "passed", "under")
-    expect(status("throughput-checkpoint", {awfy = awfy(10.1, {luajit = 10.0})}, nil), "failed", "over")
+function suite.theCheckpointHoldsNuppToTheBaselineCompiler(): nil
+    expect(status("throughput-checkpoint", {awfy = awfy(10.0, {["hotspot-c1"] = 10.0})}, nil), "passed", "at")
+    expect(status("throughput-checkpoint", {awfy = awfy(9.9, {["hotspot-c1"] = 10.0})}, nil), "passed", "under")
+    expect(status("throughput-checkpoint", {awfy = awfy(10.1, {["hotspot-c1"] = 10.0})}, nil), "failed", "over")
     expect(status("throughput-checkpoint", {awfy = awfy(10.0, {hotspot = 10.0})}, nil), "unavailable", "no reference")
 end
 
