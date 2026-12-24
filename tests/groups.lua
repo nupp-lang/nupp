@@ -54,6 +54,10 @@ local groups = {
         "referencetest",
     },
 
+    -- The rewrite contracts' conformance suite, which the core interpreter's
+    -- lowering runs on the new interpreter (specs/todo/testing/test-suite-reset.md#conformance-suite).
+    conformance = {"conformance*test"},
+
     ["fmt"] = {"fmt*test"},
     ["tree-format"] = {"fmttreetest", "fmttree2test", "fmttree3test", "fmttree4test"},
 
@@ -256,6 +260,11 @@ end
 scopes.xmlconformancetest = "integration"
 scopes.jsonfastpathtest = "component"
 scopes.tracebacktest = "component"
+-- The test suite reset's inventory: the triage record, the budgets and the
+-- process-start lint, each read from the tree in process.
+scopes.suitetriagetest = "component"
+scopes.suitebudgetstest = "component"
+scopes.testprocesslinttest = "component"
 scopes.resultliststest = "integration"
 scopes.handlerordertest = "integration"
 scopes.luaparitytest = "integration"
@@ -483,7 +492,7 @@ scopes.serdedebugcontracttest = "integration"
 -- suite in one of these areas needs no entry here. A glob matching no suite is
 -- an error, as a group's is. A suite named above keeps its own scope, which is
 -- how `perfbudgettest` stays an integration suite.
-local scopeGlobs = {["pe*test"] = "component"}
+local scopeGlobs = {["pe*test"] = "component", ["conformance*test"] = "component"}
 
 -- Closed repository contracts cover generated modules and ordinary child CLI
 -- checks. Git supplies source membership, including untracked source files but
@@ -592,6 +601,15 @@ local profiles = {
         "bench"
     }),
     evaluations = contract({"evals"}),
+    -- The conformance suite reads the rewrite contracts, the rewrite plan's
+    -- member specs and the tree whose files the pending cases look for.
+    conformance = contract({
+        "tests/conformance",
+        "tests/helpers/conformance.nupp",
+        "specs/design/planning/rewrite-core",
+        "specs/todo/planning/rewrite-core.md",
+        "bench"
+    }),
 }
 local packages = {}
 
@@ -722,6 +740,17 @@ tools/docs
 enable("runner", [[
 tools/test
 ]])
+enable(
+    "conformance",
+    [[
+conformance
+conformance/handlers-and-staging
+conformance/incremental-compiler
+conformance/language-core
+conformance/placement-and-collector
+conformance/typed-bytecode
+]]
+)
 enable(
     "benchmark",
     [[
@@ -897,4 +926,42 @@ requires("core", "serde.yaml's libyaml codec, which writes through the core's C 
 yamlbindingtest
 ]])
 
-return groups, {scopes = scopes, scopeGlobs = scopeGlobs, packages = packages, runtimes = runtimes}
+-- The suites that may start a process, each naming the boundary it tests, as the
+-- test suite reset's Process starts section says
+-- (specs/todo/testing/test-suite-reset.md#process-starts). `testprocesslinttest`
+-- reports every other suite that starts one, and fails when more do than
+-- `ceiling`, which the reset's port phase brings to zero.
+local processes = {
+    boundaries = {
+        absoluteentrytest = "argument parsing",
+        clitest = "argument parsing",
+        fmtclitest = "argument parsing",
+        fmtoptionclitest = "argument parsing",
+        publicclitest = "argument parsing",
+        benchrunnertest = "exit codes",
+        bootstraptest = "exit codes",
+        fmtcacheclitest = "exit codes",
+        processtest = "exit codes",
+        projecttestcommandtest = "exit codes",
+        runnertest = "exit codes",
+        serdecontracttest = "exit codes",
+        worktreetest = "exit codes",
+        buildprogressclitest = "stdout and stderr",
+        clidoctest = "stdout and stderr",
+        duplicateclitest = "stdout and stderr",
+        jsonschematest = "stdout and stderr",
+        lspclitest = "stdout and stderr",
+        lsptest = "stdout and stderr",
+        workerreporttest = "stdout and stderr",
+        processnativetest = "signals",
+    },
+    ceiling = 171,
+}
+
+return groups, {
+    scopes = scopes,
+    scopeGlobs = scopeGlobs,
+    packages = packages,
+    runtimes = runtimes,
+    processes = processes,
+}

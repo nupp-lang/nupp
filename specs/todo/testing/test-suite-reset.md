@@ -244,20 +244,20 @@ graph TD
 
 ## Tasks
 
-- [ ] `suite-reset-inventory` Record a disposition and budget for every suite (**PHASE**)
-  - [ ] `suite-reset-triage-record` Write the triage record
+- [x] `suite-reset-inventory` Record a disposition and budget for every suite (**PHASE**)
+  - [x] `suite-reset-triage-record` Write the triage record
     - `tests/triage.nupp` lists every suite under `tests/` with one disposition from [Triage record](#triage-record) and a reason, and every `retire-with` entry names the member spec that deletes its code.
     - `suitetriagetest` fails in-process when a suite on disk is unlisted or a listed suite is missing.
-  - [ ] `suite-reset-budgets` Enforce a time budget for every suite
+  - [x] `suite-reset-budgets` Enforce a time budget for every suite
     - Every suite has a budget from [Time budgets](#time-budgets), and a suite with a declared budget gives its reason.
     - A run reports each suite over budget, `./bin/nupp test --budgets` prints each suite's budget and last time, and a scheduled or dispatched run on the hosted Linux arm64 runner fails a suite the triage record keeps when it is more than 25% over its budget, where a pull request or merge queue run only reports it.
-  - [ ] `suite-reset-process-lint` Report process starts in tests
+  - [x] `suite-reset-process-lint` Report process starts in tests
     - `testprocesslinttest` reports each process start in a suite outside the CLI allowlist, and the allowlist names the boundary each entry tests.
-- [ ] `suite-reset-conformance` Build the conformance suite (**PHASE**)
-  - [ ] `suite-reset-conformance-harness` Add the conformance harness
+- [x] `suite-reset-conformance` Build the conformance suite (**PHASE**)
+  - [x] `suite-reset-conformance-harness` Add the conformance harness
     - `tests/helpers/conformance.nupp` runs cases in-process in the shared lane, each naming a contract section anchor, and supports `pending` with the member spec that makes a case pass.
     - `conformancecoveragetest` fails when a contract section has no case or a case names an anchor that does not exist.
-  - [ ] `suite-reset-conformance-cases` Cover every contract section
+  - [x] `suite-reset-conformance-cases` Cover every contract section
     - Every section of the five rewrite contracts has at least one case under `tests/conformance/`, and the whole suite runs within 60 s on the hosted Linux arm64 runner.
     - Every case the current core fails is `pending`, and the report lists the pending count by member spec.
 - [ ] `suite-reset-port` Retire, port and merge the suites (**PHASE**) (**PARALLEL**)

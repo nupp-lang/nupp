@@ -1,0 +1,183 @@
+-- Process starts in the suites, as the test suite reset's Process starts section
+-- says: a suite may start a process only when tests/groups.lua allows it and
+-- names the CLI or process boundary it tests. Every other suite that starts one
+-- is reported, and the count may not rise above the ceiling recorded beside
+-- the allowlist, which the reset's port phase brings to zero.
+--
+-- A start is a call to the `io` library's `popen` or the `os` library's
+-- `execute`, a use of the process library (`io.internal.process`,
+-- `nupp.compiler.process`), or a require of a helper under tests/helpers that
+-- makes one, found from the helpers themselves.
+local test = require("assert")
+local triage = require("tests.triage")
+local suite = {}
+
+-- Spelled in pieces so this suite's own source names no process start, which
+-- would put it in the runner's shell lane.
+local DIRECT: {
+    string
+} = {"io." .. "popen", "os." .. "execute", "io.internal." .. "process", "nupp.compiler." .. "process"}
+
+local BOUNDARIES: {
+    [string]: boolean
+} = {["argument parsing"] = true, ["exit codes"] = true, ["stdout and stderr"] = true, signals = true,}
+
+local function read(path: string): string
+    local file = assert(io.open(path, "rb"), "cannot read " .. path)
+    local text = file:read("*a") as string
+    file:close()
+
+    return text
+end
+
+--- The lines of TEXT that are not comments.
+local function code(text: string): {string}
+    local lines: {string} = {}
+    for line in text:gmatch("[^\n]+") do
+        if not line:match("^%s*%-%-") then
+            lines[#lines + 1] = line
+        end
+    end
+
+    return lines
+end
+
+local function occurrences(line: string, needle: string): integer
+    local count: integer = 0
+    local from: integer = 1
+    while true do
+        local at = line:find(needle, from, true)
+        if at == nil then
+            return count
+        end
+        count = count + 1
+        from = at + #needle
+    end
+end
+
+--- How many process starts TEXT makes, given the helpers that make one.
+local function starts(text: string, helpers: {[string]: boolean}): integer
+    local count: integer = 0
+    for _, line in ipairs(code(text)) do
+        for _, call in ipairs(DIRECT) do
+            count = count + occurrences(line, call)
+        end
+        for name in line:gmatch("helpers%.([%w_]+)[\"']") do
+            if helpers[name] then
+                count = count + 1
+            end
+        end
+    end
+
+    return count
+end
+
+--- The helpers, by module name, that start a process themselves or through
+--- another helper. HELPERS maps each helper's name to its source.
+local function startingHelpers(helpers: {[string]: string}): {[string]: boolean}
+    local starting: {[string]: boolean} = {}
+    local grew = true
+    while grew do
+        grew = false
+        for name, text in pairs(helpers) do
+            if not starting[name] and starts(text, starting) > 0 then
+                starting[name] = true
+                grew = true
+            end
+        end
+    end
+
+    return starting
+end
+
+local function repositoryHelpers(): {[string]: string}
+    local found: {[string]: string} = {}
+    for _, path in ipairs(os.glob("tests/helpers/*.lua") or {}) do
+        local text = tostring(path)
+        found[text:match("([^/]+)%.lua$") as string] = read(text)
+    end
+
+    return found
+end
+
+local function suitePaths(): {[string]: string}
+    local found: {[string]: string} = {}
+    for _, extension in ipairs({"lua", "nupp"}) do
+        for _, path in ipairs(os.glob("tests/**/*test." .. extension) or {}) do
+            local text = tostring(path)
+            found[text:match("([^/]+)%.[^.]+$") as string] = text
+        end
+    end
+
+    return found
+end
+
+local function processPolicy(): any
+    local chunk = loadfile("tests/groups.lua")
+    test(chunk ~= nil, "tests/groups.lua does not load")
+    local _, policy = (chunk as function(): (any, any))()
+
+    return policy.processes
+end
+
+function suite.aHelperThatStartsAProcessCountsForWhatRequiresIt(): nil
+    local helpers = startingHelpers({
+        shell = "local pipe = " .. DIRECT[1] .. "(command)\n",
+        wrapper = "local shell = require(\"helpers.shell\")\n",
+        paths = "-- " .. DIRECT[1] .. " is only named here\nreturn {}\n",
+    })
+    test(helpers.shell and helpers.wrapper, "a helper and its wrapper start processes")
+    test(not helpers.paths, "a comment is not a process start")
+    test(
+        starts("local w = require(\"helpers.wrapper\")\n" .. DIRECT[2] .. "(\"true\")\n", helpers) == 2,
+        "both starts count"
+    )
+end
+
+function suite.everyAllowedSuiteNamesItsBoundaryAndStartsAProcess(): nil
+    local policy = processPolicy()
+    local helpers = startingHelpers(repositoryHelpers())
+    local paths = suitePaths()
+    for name, boundary in pairs(policy.boundaries) do
+        local suiteName = name as string
+        test(
+            BOUNDARIES[boundary as string],
+            suiteName .. " names no boundary the allowlist knows: " .. tostring(boundary)
+        )
+        local path = paths[suiteName]
+        test(path ~= nil, suiteName .. " is allowed but is not a suite")
+        if path ~= nil then
+            test(starts(read(path), helpers) > 0, suiteName .. " is allowed but starts no process")
+        end
+    end
+end
+
+function suite.processStartsOutsideTheAllowlistDoNotGrow(): nil
+    local policy = processPolicy()
+    local helpers = startingHelpers(repositoryHelpers())
+    local paths = suitePaths()
+    local outside: {string} = {}
+    local sites: integer = 0
+    for _, entry in ipairs(triage.suites()) do
+        local path = paths[entry.suite]
+        if path ~= nil and policy.boundaries[entry.suite] == nil then
+            local count = starts(read(path), helpers)
+            if count > 0 then
+                outside[#outside + 1] = ("%s (%d)"):format(entry.suite, count)
+                sites = sites + count
+            end
+        end
+    end
+    table.sort(outside)
+    print(
+        (
+            "%d suites start a process outside the allowlist, at %d sites: %s"
+        ):format(#outside, sites, table.concat(outside, ", "))
+    )
+    test(
+        #outside <= policy.ceiling,
+        ("%d suites start a process outside the allowlist, more than the %d recorded"):format(#outside, policy.ceiling)
+    )
+end
+
+return suite
