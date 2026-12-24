@@ -260,6 +260,10 @@ export interface Provider
     --- Validates a raw encoded JSON string fragment.
     @readonly verifiedstring: function(text: string): any
 
+    --- Retains bytes as a complete JSON value without validating them. Only an
+    --- encoding that produced the bytes itself may call this.
+    @readonly fragment: function(bytes: string): any
+
     --- Creates a JSON writer over exclusive access to the canonical buffer.
     @readonly newwriter: function(exclusive out: SharedBuffer, nullvalue: any?): any
 

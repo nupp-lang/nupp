@@ -109,6 +109,6 @@ export const Capabilities = implementation.Capabilities
 export const FileBody = implementation.FileBody
 export const ReaderBody = implementation.ReaderBody
 export const Request = implementation.Request
-export const capabilities = implementation.capabilities
+export const capabilities: function(): Capabilities = implementation.capabilities
 export const file = implementation.file
 export const reader = implementation.reader

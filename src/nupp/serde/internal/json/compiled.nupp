@@ -135,13 +135,22 @@ end
 local record Resolver<M is core.Member> is lowering.Resolver<M>
     @readonly active: {[unknown]: boolean} = {}
     depth: integer = 0
-    function resolve<T>(self, adapter: core.Adapter<T, M>, plan: plans.Plan<M>, path: string): lowering.Recipe<T>?
-        if self.active[adapter] or plan.description.nullable or self.depth >= 128 then
+    function resolve<T>(
+        self,
+        adapter: core.Adapter<T, M>,
+        plan: plans.Plan<M>,
+        path: string,
+        present: boolean?
+    ): lowering.Recipe<T>?
+        if self.active[adapter]
+            or plan.description.nullable and not present and not declarations.transparent(adapter)
+            or self.depth >= 128
+        then
             return nil
         end
         self.active[adapter] = true
         self.depth += 1
-        local recipe = declarations.nativeRecipe(adapter, plan, self, path)
+        local recipe = declarations.nativeRecipe(adapter, plan, self, path, present)
         if recipe == nil then
             local scalar = scalars.nativeScalar(adapter)
             if scalar ~= nil then
@@ -160,6 +169,10 @@ end
 export interface Decoder<T>
     accepts: function(self, borrows bytes: string): boolean
     decode: function(self, bytes: string): T
+
+    --- Decodes the input, or says it did not: a schema that may decline an
+    --- input leaves it to the checked reader, which reports any failure.
+    attempt: function(self, bytes: string): (T?, boolean)
 end
 local record Native<T> is Decoder<T>
     @readonly schema: any
@@ -183,6 +196,18 @@ local record Native<T> is Decoder<T>
         end
 
         return value as T
+    end
+
+    function attempt(self, bytes: string): (T?, boolean)
+        if not self.schema.fallback then
+            return self:decode(bytes), true
+        end
+        local value, problem = self.invoke(self.schema, bytes)
+        if problem ~= nil then
+            return nil, false
+        end
+
+        return value as T, true
     end
 end
 
