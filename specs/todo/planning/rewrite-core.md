@@ -138,10 +138,8 @@ These are the waits between specs beyond each member spec's own:
   wait on collector-and-barrier, which builds the barrier they mark. A note
   in its Design says so until collector-and-barrier exists.
 - nupp-text-patterns' regex specialization, parallel-game-storage,
-  vectorization and x64-register-allocation wait on rewrite-core where they
-  named graph-stage, compiled-tiers or `guest-aot`. A wait on a spec that does not exist yet
-  fails the graph lint, so each moves to optimizing-tier or
-  collector-and-barrier once that spec is written.
+  vectorization and x64-register-allocation wait on optimizing-tier where
+  they named graph-stage, compiled-tiers or `guest-aot`.
 
 ```mermaid
 graph TD
@@ -187,6 +185,34 @@ table keying replaced by the explicit collections, and `utf8-text`, whose
 regex and string helpers land as
 [text matching](../standard-library/nupp-text-patterns.md#tasks) phase
 `text-regex` while the language core takes over string semantics.
+
+### Moved runtime tasks
+
+The core tasks the triage took out of nupp-native-runtime, and
+`rewrite-nupp-runtime`, went to the phase 5 and 6 specs or are not needed.
+Collector-and-barrier is written by `core-collector-plan`, whose tasks
+include the ones this table gives it.
+
+| Task | Goes to | Why |
+| --- | --- | --- |
+| `value-layouts` | Not needed | Typed values carry no tags and tables retire, so numeric subtypes, packed array switches and their equality have no layout left to verify. Equality and identity are conformance cases. |
+| `image-identity` | optimizing-tier `opt-native-section` | Code identity, source positions, plugin loading and the pinned format's decoder are checked where the loader reads the native code section. |
+| `memory-stress` | collector-and-barrier | Retention under collect-at-every-allocation is the new collector's to prove. |
+| `byte-types` | collector-and-barrier | Bytes are untraced storage, and shared backing is the shared immutable heap. |
+| `nominal-metadata` | Not needed | Interface images are deleted in phase 4, and declaration queries carry nominal identity instead. |
+| `schema-roots` | Not needed | Prototypes, weak modes and metamethod roots go with metatables, whose collector paths phase 6 deletes. |
+| `number-model`, `number-model-sized`, `number-model-fma` | optimizing-tier `opt-graph-differential` | The conformance suite holds the interpreter to the number model, and tier 2 is held to the interpreter on those cases, `fma` rounding included. |
+| `records-structs`, `records-structs-layout`, `records-structs-writes` | Not needed | The language core replaces the struct-reference design, its record and struct sections have conformance cases, and the lowering takes layouts from types. |
+| `hot-reload` | optimizing-tier `opt-hot-reload` | Inlined bodies are tier 2's to invalidate. |
+| `benchmark-suite` | Not needed | performance-gates pins the references, the workloads and the reports. |
+| `generational-gc`, `allocation-fast-path`, `gc-tuning` | collector-and-barrier | The sticky-mark collector and its size classes replace the collector these measured. |
+| `frame-layouts` | optimizing-tier `opt-safepoint-maps` | Frame and region storage is rooted through frame layout tables in the interpreter and through safepoint maps in tier 2. |
+| `backend-quality` | optimizing-tier `opt-backend-quality` | Tier 2's graphs are what the owned backends are held to `clang -O2` on. |
+| `graph-optimizations` | optimizing-tier `opt-graph-optimizations` | Frame write-back, typed calls and grouped exits are tier 2's. |
+| `result-destinations` | optimizing-tier `opt-result-destinations` | Caller-owned destinations are built where tier 2 compiles calls. |
+| `target-parity`, no-codegen delivery | optimizing-tier `opt-jit-free` | Release and profile-guided code run with executable mappings denied. |
+| `target-parity`, browser, Wasm, GPU and console ABI runs | Not needed | No spec in this plan builds a Wasm or console backend, and GPU kernels are gpu-kernels' to cover. |
+| `rewrite-nupp-runtime` | Not needed | It only waited for nupp-native-runtime, which keeps its own tasks. |
 
 ### Rejected alternatives
 
@@ -348,16 +374,16 @@ graph TD
     - The compiler builds itself on the new core, and a dev build after a body edit re-stitches only the changed function.
   - [ ] `core-rebuild-measured` Measure the rebuild gate
     - The rebuild and stencil speedup gates in [Gates](#gates) pass on both machines.
-- [ ] `core-optimizing-plan` Write the optimizing tier specs (**PHASE**) (**PARALLEL**)
-  - [ ] `optimizing-tier-spec` Write the optimizing tier spec
+- [x] `core-optimizing-plan` Write the optimizing tier specs (**PHASE**) (**PARALLEL**)
+  - [x] `optimizing-tier-spec` Write the optimizing tier spec
     - Writes spec: `specs/todo/compiler/optimizing-tier.md`
     - The spec has `## Requirements`, `## Design` and `## Tasks`, builds the optimizing tier from staged handlers with partial escape analysis, profile-driven inlining and profile-guided ahead-of-time builds, takes over the rewrite of vectorization and x64-register-allocation, and specializes a regex with a constant pattern, as [text matching](../standard-library/nupp-text-patterns.md#tasks)' `text-regex-specialized` asks.
     - Its last phase deletes the core-form route and generated C.
-  - [ ] `owned-backend-arm64-spec` Write the arm64 owned backend spec
+  - [x] `owned-backend-arm64-spec` Write the arm64 owned backend spec
     - Writes spec: `specs/todo/compiler/owned-backend-arm64.md`
     - The spec has `## Requirements`, `## Design` and `## Tasks`, and holds arm64 output to `clang -O2` on the same graph as the x86-64 backend's spec does.
     - The backend implements the `Backend` record in its own directory, and the x86-64 backend is moved onto the same record.
-  - [ ] `core-runtime-tasks-moved` Take over the native runtime's core tasks
+  - [x] `core-runtime-tasks-moved` Take over the native runtime's core tasks
     - Each core task the triage removed from `nupp-native-runtime` (values, records, numbers, image, collector, tiers, `hot-reload`, `benchmark-suite`, `target-parity`) and `rewrite-nupp-runtime` is a task of optimizing-tier or collector-and-barrier, or is recorded in this spec as not needed with the reason.
     - Paused waits on rewrite-core in nupp-text-patterns' `text-regex-specialized`, parallel-game-storage, vectorization and x64-register-allocation name optimizing-tier instead.
 - [ ] `core-throughput-gate` Pass the throughput gates (**PHASE**)
@@ -373,6 +399,7 @@ graph TD
   - Writes spec: `specs/todo/runtime/collector-and-barrier.md`
   - The spec has `## Requirements`, `## Design` and `## Tasks`, and builds the shared barrier, untraced storage, the frozen start-up region, time-sliced collection and safepoint elision the placement contract fixes.
   - Its tasks include what `snapshot-dirty-tracking` and `snapshot-delta-capture` need from the barrier.
+  - Its tasks include the ones [Moved runtime tasks](#moved-runtime-tasks) gives collector-and-barrier.
 - [ ] `core-latency-gate` Pass the tail-latency gate (**PHASE**)
   - [ ] `core-collector-landed` Land the collector and barrier
     - Depends on spec: `collector-and-barrier`
