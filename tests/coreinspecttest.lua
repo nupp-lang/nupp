@@ -61,9 +61,9 @@ local function project(files, within)
     return dir, top
 end
 
-local function inspected(files, name, text, within)
+local function inspected(files, name, text, within, typed)
     local dir, top = project(files, within)
-    local ok, result, problem = pcall(coreinspect.inspect, dir, dir .. "/" .. name, text)
+    local ok, result, problem = pcall(coreinspect.inspect, dir, dir .. "/" .. name, text, typed)
     removeTree(top)
     assert(not fs.exists(top), "the project is removed")
     assert(ok, tostring(result))
@@ -99,6 +99,26 @@ function M.listsTheChunkAndEachFunctionWithMonotonicProgramCounters()
             assert(ids[ins.op], "an opcode is one of the core's: " .. ins.op)
             assert(ins.line == nil or ins.line >= 1, "a line is a line of the file")
         end
+    end
+end
+
+function M.aTypedListingUnboxesWhatItsTypesSayAreNumbers()
+    local source = "local function add(a: int64, b: int64): int64\n    return a + b\nend\n\nreturn add\n"
+    local typed, problem = inspected({["sample.nupp"] = source}, "sample.nupp", nil, nil, true)
+    assert(typed, problem and problem.message)
+    local add = named(typed.functions, "add")
+    local ops = {}
+    for _, ins in ipairs(add.instructions) do
+        ops[ins.op] = true
+    end
+    test.eq(add.instructions[1].op, "ENTER", "a typed function opens its windows")
+    assert(ops["ADD.I64"], "the sum of two int64 parameters is a typed add")
+    assert(add.slots and add.slots.int >= 2, "both parameters take integer slots")
+    local untyped = inspected({["sample.nupp"] = source}, "sample.nupp")
+    local plain = named(untyped.functions, "add")
+    test.eq(plain.slots, nil, "an untyped listing has no typed windows")
+    for _, ins in ipairs(plain.instructions) do
+        assert(ins.op ~= "ADD.I64", "the default core lists no typed instruction")
     end
 end
 

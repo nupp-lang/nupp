@@ -1580,10 +1580,12 @@ export function typedRequested(): boolean
     return typedChosen or os.getenv("NUPP_CORE_TYPED") == "1"
 end
 
-local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owners: {any}?): any
+local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owners: {any}?, listed: boolean?): any
     semantic.semantic(normalized)
     local functions = {}
-    local typed = owners ~= nil and normalized.schema.version == 8 and runsTyped(target)
+    -- A listing shows the typed form whichever runtime is at hand; a run
+    -- takes it only from a runtime whose dispatch names every typed opcode.
+    local typed = owners ~= nil and normalized.schema.version == 8 and (listed == true or runsTyped(target))
     for index, g in ipairs(normalized.graphs) do
         local typing: any = nil
         if typed then
@@ -1662,8 +1664,9 @@ end
 -- This issuer is not a native loader or production frame/effect authority.
 -- A `chunk` is installed into a program whose library may raise argument
 -- errors or read call names at the chunk's own calls, so it always carries
--- its calls' rows.
-export function fromChecked(compiled: any, version: integer?, chunk: boolean?): any
+-- its calls' rows. `listedTyped` derives the typed form for a listing
+-- (`nupp bc --core typed`), whatever runtime is at hand.
+export function fromChecked(compiled: any, version: integer?, chunk: boolean?, listedTyped: boolean?): any
     local target: coretarget.Snapshot = compiled.catalog.runtimeTarget or coretarget.capture()
     local normalized, diagnostics = contracts.normalize(compiled, version)
     need(
@@ -1671,7 +1674,8 @@ export function fromChecked(compiled: any, version: integer?, chunk: boolean?): 
         "at most three module initializers are executable before v8"
     )
     need(normalized.modules[#normalized.modules].chunk == normalized.entry, "entry module must initialize last")
-    local result = deriveCatalog(normalized, target, typedRequested() and compiled.catalog.owners or nil)
+    local owners = (typedRequested() or listedTyped == true) and compiled.catalog.owners or nil
+    local result = deriveCatalog(normalized, target, owners, listedTyped)
     described(result, compiled.catalog)
     -- Argument errors name the call they are positioned at, and
     -- debug.getinfo the names calls give the functions they call.
