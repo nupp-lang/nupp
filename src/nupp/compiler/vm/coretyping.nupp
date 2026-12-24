@@ -104,24 +104,37 @@ end
 --- The integer sums of `g` that wrap rather than trap: an `Add` whose sum
 --- is compared with one of its own operands is a wrap check, as a numeric
 --- loop's step is (nupp.compiler.vm.taggedstatements), so the check sees the
---- wrapped sum it asks about.
+--- wrapped sum it asks about. An unsigned loop compares both with their sign
+--- bits flipped, by `BXOR`, which the check sees through.
 export function wrapChecked(g: any): {[integer]: boolean}
     local sums: {[integer]: {integer}} = {}
+    local flipped: {[integer]: integer} = {}
+    local bxor = corelibrary.id("BXOR")
     for _, block in ipairs(g.blocks) do
         for at, op in ipairs(block.op) do
             local dst = block.dst[at]
-            if op == "Add" and dst ~= nil and dst ~= 0 then
-                sums[dst as integer] = block.args[at]
+            if dst ~= nil and dst ~= 0 then
+                local args = block.args[at]
+                if op == "Add" then
+                    sums[dst as integer] = args
+                elseif op == "LibCall" and corelibrary.split(args[1]) == bxor then
+                    flipped[dst as integer] = args[2]
+                end
             end
         end
     end
+
+    local function unflipped(value: integer): integer
+        return flipped[value] or value
+    end
+
     local wrapping: {[integer]: boolean} = {}
     for _, block in ipairs(g.blocks) do
         for at, op in ipairs(block.op) do
             if op == "Lt" or op == "Le" then
                 local args = block.args[at]
                 for side = 1, 2 do
-                    local sum, other = args[side], args[3 - side]
+                    local sum, other = unflipped(args[side]), unflipped(args[3 - side])
                     local operands = sums[sum]
                     if operands ~= nil and (operands[1] == other or operands[2] == other) then
                         wrapping[sum] = true

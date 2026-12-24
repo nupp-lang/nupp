@@ -48,14 +48,6 @@ local function floatBits(value: uint64): boolean
     return value & values.QNAN ~= values.QNAN or value == values.QNAN
 end
 
--- A value of a type the slot does not hold.
-local function mistyped(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64): uint64
-    guesterrors.fault(ctx, guestscope.FAULT_ARITH, value, value)
-    ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
-
-    return native.fail()
-end
-
 export function boxI(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
     slots.writeValue(frame, regs, fieldA(pc), guestscope.integer(ctx, slots.readIntegerBits(frame, ints, fieldB(pc))))
 
@@ -73,12 +65,26 @@ export function boxF(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
+--- An integral float is its integer, as where Lua needs an integer.
 export function unboxI(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
     local value = slots.readValue(frame, regs, fieldB(pc))
-    if not integers.isInteger(value) then
-        return mistyped(ctx, frame, pc, value)
+    local bits: uint64 = 0ULL
+    if integers.isInteger(value) then
+        bits = integers.bitsOf(value)
+    elseif value & values.QNAN ~= values.QNAN and integers.integralFloat(value) then
+        bits = integers.floatToBits(value)
+    elseif floatBits(value) then
+        guesterrors.fault(ctx, guestscope.FAULT_NOINT, value, value)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    else
+        guesterrors.fault(ctx, guestscope.FAULT_ARITH, value, value)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
     end
-    slots.writeIntegerBits(frame, ints, fieldA(pc), integers.bitsOf(value))
+    slots.writeIntegerBits(frame, ints, fieldA(pc), bits)
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
@@ -90,7 +96,10 @@ export function unboxF(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
     elseif integers.isInteger(value) then
         slots.writeFloat(frame, floats, fieldA(pc), native.toFloat(native.index(integers.bitsOf(value))))
     else
-        return mistyped(ctx, frame, pc, value)
+        guesterrors.fault(ctx, guestscope.FAULT_ARITH, value, value)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
     end
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)

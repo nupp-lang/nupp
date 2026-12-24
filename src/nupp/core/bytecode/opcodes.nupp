@@ -546,8 +546,8 @@ export const LIST: {
         suspends = false
     },
     {
-        name = "ADDW.I64",
-        constant = "ADDW_I64",
+        name = "WADD.I64",
+        constant = "WADD_I64",
         number = 53,
         extended = false,
         flow = "next",

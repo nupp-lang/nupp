@@ -846,7 +846,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             return false
         end
         if name == "ADD.I64" and dst ~= nil and wrapping[dst as integer] then
-            name = "ADDW.I64"
+            name = "WADD.I64"
         end
         local operands: {integer} = {}
         local converted: integer = 0

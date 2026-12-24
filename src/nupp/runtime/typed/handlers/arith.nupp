@@ -1,6 +1,8 @@
 module nupp.runtime.typed.handlers.arith
 
--- Integer and float arithmetic. An integer form traps on overflow.
+-- Integer and float arithmetic. An integer form traps on overflow. A
+-- handler raises where it fails, as nupp.runtime.core.gueststep does: a
+-- helper would be a leaf, which may not reach the frame.
 
 const declare = require("nupp.runtime.typed.declare")
 const native = require("nupp.runtime.vm.intrinsics")
@@ -23,8 +25,8 @@ export const ADD = declare.family({
 
 --- `a = b + c` over integers, wrapping at 64 bits: a sum its own check
 --- compares (nupp.compiler.vm.coretyping.wrapChecked).
-export const ADDW = declare.family({
-    name = "ADDW",
+export const WADD = declare.family({
+    name = "WADD",
     types = {"I64"},
     operands = {a = "out t", b = "t", c = "t"},
     allocates = false,
@@ -83,38 +85,23 @@ export const NEG = declare.family({
     suspends = false
 })
 
--- An integer result that overflowed: the guest error every integer form
--- raises.
-local function overflowed(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
-    guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
-    ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
-
-    return native.fail()
-end
-
--- An integer division or modulo by zero.
--- Raises fault `kind`, `n%0` or `n//0`, for an integer operation by zero.
-local function dividedByZero(ctx: voidptr, frame: voidptr, pc: voidptr, kind: uint64): uint64
-    guesterrors.fault(ctx, kind, values.NIL, values.NIL)
-    ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
-
-    return native.fail()
-end
-
 export function addI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
     local left = slots.readIntegerBits(frame, ints, fieldB(pc))
     local right = slots.readIntegerBits(frame, ints, fieldC(pc))
     local sum = left + right
     -- Signed overflow: both operands' signs differ from the sum's.
     if ((left ~ sum) & (right ~ sum)) >> 63ULL ~= 0ULL then
-        return overflowed(ctx, frame, pc)
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
     end
     slots.writeIntegerBits(frame, ints, fieldA(pc), sum)
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
-export function addwI64(
+export function waddI64(
     pc: voidptr,
     regs: voidptr,
     ints: voidptr,
@@ -134,7 +121,10 @@ export function subI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
     local difference = left - right
     -- Signed overflow: the operands' signs differ and the result's is the right's.
     if ((left ~ right) & (left ~ difference)) >> 63ULL ~= 0ULL then
-        return overflowed(ctx, frame, pc)
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
     end
     slots.writeIntegerBits(frame, ints, fieldA(pc), difference)
 
@@ -149,10 +139,16 @@ export function mulI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
     -- -1 times the least integer is the one case the division cannot test.
     if left == -1 then
         if native.word(right) == 0x8000000000000000ULL then
-            return overflowed(ctx, frame, pc)
+            guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+            return native.fail()
         end
     elseif left ~= 0 and native.index(low) // left ~= right then
-        return overflowed(ctx, frame, pc)
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
     end
     slots.writeIntegerBits(frame, ints, fieldA(pc), low)
 
@@ -207,7 +203,10 @@ export function modI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
     local left = slots.readInteger(frame, ints, fieldB(pc))
     local right = slots.readInteger(frame, ints, fieldC(pc))
     if right == 0 then
-        return dividedByZero(ctx, frame, pc, guestscope.FAULT_MODZERO)
+        guesterrors.fault(ctx, guestscope.FAULT_MODZERO, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
     end
     -- The smallest integer by -1 overflows the machine's remainder; it is 0.
     local remainder: int64 = 0
@@ -230,11 +229,17 @@ export function idivI64(
     local left = slots.readInteger(frame, ints, fieldB(pc))
     local right = slots.readInteger(frame, ints, fieldC(pc))
     if right == 0 then
-        return dividedByZero(ctx, frame, pc, guestscope.FAULT_IDIVZERO)
+        guesterrors.fault(ctx, guestscope.FAULT_IDIVZERO, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
     end
     if right == -1 then
         if native.word(left) == 0x8000000000000000ULL then
-            return overflowed(ctx, frame, pc)
+            guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+            return native.fail()
         end
         slots.writeInteger(frame, ints, fieldA(pc), -left)
 
@@ -248,7 +253,10 @@ end
 export function negI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
     local operand = slots.readIntegerBits(frame, ints, fieldB(pc))
     if operand == 0x8000000000000000ULL then
-        return overflowed(ctx, frame, pc)
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
     end
     slots.writeIntegerBits(frame, ints, fieldA(pc), 0ULL - operand)
 
