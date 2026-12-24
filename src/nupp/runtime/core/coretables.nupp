@@ -409,6 +409,14 @@ end
 export function capacityOf(table: uint64, hashed: boolean): uint64
     @unsafe do
         local o = native.pointer(table) as heap.Header*
+        if packedkind(table) ~= 0ULL then
+            if hashed then
+                return 0ULL
+            end
+            local d = packedof(o)
+
+            return d.cap // packedwidth(d.kind)
+        end
         if hashed then
             return hashEntries(hashOf(o))
         end
@@ -512,6 +520,17 @@ export function reserve(h: heap.Heap*, table: uint64, sequence: uint64, entries:
     end
     @unsafe do
         local object = native.pointer(table) as heap.Header*
+        -- A packed array holds no keyed entries; only its elements need room.
+        if packedkind(table) ~= 0ULL then
+            local status = packedreserve(h, packedof(object), sequence)
+            if status == storage.INVALID then
+                return INVALID_CAPACITY
+            elseif status ~= storage.OK then
+                return NO_MEMORY
+            end
+
+            return OK
+        end
         local growArray = sequence > arrayOf(object).capacity
         local growHash = entries > hashEntries(hashOf(object))
         if not growArray and not growHash then
