@@ -144,8 +144,11 @@ a shared process gives no per-suite CPU time:
 A declared budget is 1.6 times the suite's measured time, rounded up,
 so the slack is not spent on the runner's noise. A run reports each
 suite over budget, `--budgets` prints the table with each suite's last
-time, and on the reference runner a suite the triage record keeps fails
-when it is more than 25% over its budget. A suite marked to port, merge
+time, and a scheduled or dispatched run on the reference runner fails a
+suite the triage record keeps when it is more than 25% over its budget.
+A pull request or merge queue run only reports it: one suite's time on a
+hosted runner varies severalfold from run to run with the compile cache
+it starts from, and a failure there would drop the queue for that noise. A suite marked to port, merge
 or retire is reported but does not fail: it is rewritten or deleted
 rather than held to a budget it was not written for, and it meets its
 budget when the port phase rewrites it. Splitting a suite into shards does not raise its
@@ -247,7 +250,7 @@ graph TD
     - `suitetriagetest` fails in-process when a suite on disk is unlisted or a listed suite is missing.
   - [ ] `suite-reset-budgets` Enforce a time budget for every suite
     - Every suite has a budget from [Time budgets](#time-budgets), and a suite with a declared budget gives its reason.
-    - A run reports each suite over budget, `./bin/nupp test --budgets` prints each suite's budget and last time, and on the hosted Linux arm64 runner a suite the triage record keeps fails when it is more than 25% over its budget.
+    - A run reports each suite over budget, `./bin/nupp test --budgets` prints each suite's budget and last time, and a scheduled or dispatched run on the hosted Linux arm64 runner fails a suite the triage record keeps when it is more than 25% over its budget, where a pull request or merge queue run only reports it.
   - [ ] `suite-reset-process-lint` Report process starts in tests
     - `testprocesslinttest` reports each process start in a suite outside the CLI allowlist, and the allowlist names the boundary each entry tests.
 - [ ] `suite-reset-conformance` Build the conformance suite (**PHASE**)
