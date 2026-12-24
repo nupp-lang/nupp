@@ -1,0 +1,294 @@
+module nupp.core.bytecode.verify
+
+--[[
+The loader's check of a typed function, by one linear pass over its words
+(specs/design/planning/rewrite-core/typed-bytecode.md#verification-and-trust).
+It decodes each instruction (nupp.core.bytecode.words) once, checks each
+operand against the frame layout table (nupp.core.bytecode.layout) and the
+constant pool (nupp.core.bytecode.pool), and checks the jumps and safepoints
+it collected once the pass has seen every instruction start.
+
+A refusal is raised as `verify: FUNCTION@WORD: why`, with the function's name
+and the 0-based word the instruction or record it is about starts at.
+
+The frame is today's window plan: the first instruction is `ENTER`, whose
+operands are the integer, float and vector slot counts, and the layout's slots
+are the value window, then the integer, float and vector windows, in that
+order. A slot operand indexes the window of its field's class:
+
+| Class | Window | Its slots' kinds |
+| --- | --- | --- |
+| `i` | integers | `raw` |
+| `f` | floats | `raw` |
+| `v` | values | `box` or a `ref.*` kind |
+
+and the vector window's slots are `vec`. A `j` operand is a displacement in
+words from the word after its instruction, which must start an instruction of
+the function; a `k` operand indexes the constant pool; an `n` operand is a
+number the instruction alone uses.
+
+It checks:
+
+- that every word decodes to an opcode the table holds, with its operands;
+- operand kinds against the frame layout table, and the windows' kinds;
+- that every jump lands on an instruction of the function;
+- that the last instruction does not run off the end of the function;
+- that each constant index names an entry of the pool;
+- that every instruction whose opcode allocates or suspends has a safepoint
+  record, every record is at an instruction, and its live slots are traced
+  (`box` or `ref.*`);
+- that a function whose may-suspend flag is clear holds no opcode that
+  suspends;
+- that each struct range lies in the frame and overlaps no other, and each
+  cleanup releases a slot that can be released: an affine value's `ref.owned`
+  slot, or a deferred closure's `box` or `ref.gc` slot.
+
+Not yet checked, because the opcode table declares nothing they read:
+
+- call signatures against callee and import signatures, and suspension flags
+  on calls: `interp-handlers-calls` and `interp-handlers-suspend` declare the
+  call opcodes;
+- placement provenance on stores, which refuses a `ref.frame`, `ref.region` or
+  `ref.owned` slot stored into a collected object: `interp-lower-placement`
+  and `interp-handlers-memory` declare the store and allocation opcodes;
+- the kind of pool entry a constant-loading opcode reads: the table gains it
+  with the first opcode that has a `k` operand;
+- bounds-fact citations: `interp-specialized` declares the element access
+  opcodes that cite them.
+]]
+
+const opcodes = require("nupp.core.bytecode.opcodes")
+const words = require("nupp.core.bytecode.words")
+const pool = require("nupp.core.bytecode.pool")
+const layout = require("nupp.core.bytecode.layout")
+
+--- One function of an image: its name, its code words, its constant pool and
+--- its frame layout table.
+export type Function = {
+    name: string,
+    code: {integer},
+    pool: {pool.Entry},
+    layout: layout.Layout
+}
+
+-- One decoded instruction: the word it starts at, the word after it, its
+-- opcode and its operands.
+local type Decoded = {
+    at: integer,
+    after: integer,
+    opcode: opcodes.Opcode,
+    instruction: words.Instruction
+}
+
+-- The windows of a frame: each one's first slot and its count, in the layout's
+-- slot numbering from 0.
+local type Windows = {
+    values: integer,
+    integers: integer,
+    floats: integer,
+    vectors: integer
+}
+
+-- The kinds a slot of the value window may have.
+local function valueKind(kind: string): boolean
+    return kind == "box" or kind:sub(1, 4) == "ref."
+end
+
+local function refuse(fn: Function, word: integer, why: string): never
+    error(("verify: %s@%d: %s"):format(fn.name, word, why), 0)
+end
+
+-- Each word of `fn` an instruction starts at, decoded, in order.
+local function decodeAll(codes: words.Table, fn: Function): {Decoded}
+    local decoded: {Decoded} = {}
+    local at: integer = 1
+    while at <= #fn.code do
+        local ok, instruction, after = pcall(words.decode, codes, fn.code, at)
+        if not ok then
+            refuse(fn, at - 1, tostring(instruction))
+        end
+        local operands = instruction as words.Instruction
+        local opcode = codes.byName[operands[1] as string] as opcodes.Opcode
+        local item: Decoded = {at = at - 1, after = (after as integer) - 1, opcode = opcode, instruction = operands}
+        decoded[#decoded + 1] = item
+        at = after as integer
+    end
+
+    return decoded
+end
+
+-- The windows `ENTER` gives the frame of `fn`, checked against its layout.
+local function windowsOf(fn: Function, enter: Decoded): Windows
+    local operands = enter.instruction
+    local integers = operands[2] as integer
+    local floats = operands[3] as integer
+    local vectors = operands[4] as integer
+    local values = #fn.layout.kinds - integers - floats - vectors
+    if values < 0 then
+        refuse(
+            fn,
+            enter.at,
+            (
+                "ENTER names %d integer, %d float and %d vector slots of a frame of %d"
+            ):format(integers, floats, vectors, #fn.layout.kinds)
+        )
+    end
+    local windows: Windows = {values = values, integers = integers, floats = floats, vectors = vectors}
+    for slot, kind in ipairs(fn.layout.kinds) do
+        local index = slot - 1
+        local fits = true
+        local window = "value"
+        if index < values then
+            fits = valueKind(kind)
+        elseif index < values + integers then
+            window, fits = "integer", kind == "raw"
+        elseif index < values + integers + floats then
+            window, fits = "float", kind == "raw"
+        else
+            window, fits = "vector", kind == "vec"
+        end
+        if not fits then
+            refuse(fn, enter.at, ("slot %d of the %s window is a %s slot"):format(index, window, kind))
+        end
+    end
+
+    return windows
+end
+
+-- Checks the slot operand `value` of class `class` against `windows`.
+local function slotOperand(
+    fn: Function,
+    at: integer,
+    windows: Windows,
+    class: string,
+    value: integer,
+    index: integer
+): nil
+    local count = 0
+    local window = ""
+    if class == "i" then
+        count, window = windows.integers, "integer"
+    elseif class == "f" then
+        count, window = windows.floats, "float"
+    else
+        count, window = windows.values, "value"
+    end
+    if value < 0 or value >= count then
+        refuse(fn, at, ("operand %d names %s slot %d of %d"):format(index, window, value, count))
+    end
+end
+
+-- Checks the frame layout table's records that name slots alone.
+local function records(fn: Function): nil
+    local frame = fn.layout
+    local count = #frame.kinds
+    local owner: {[integer]: integer} = {}
+    for index, range in ipairs(frame.structs) do
+        if range.count < 1 or range.first < 0 or range.first + range.count > count then
+            refuse(fn, 0, ("struct range %d lies outside a frame of %d"):format(index, count))
+        end
+        for slot = range.first, range.first + range.count - 1 do
+            if owner[slot] ~= nil then
+                refuse(fn, 0, ("struct ranges %d and %d share slot %d"):format(owner[slot] as integer, index, slot))
+            end
+            owner[slot] = index
+        end
+    end
+    for index, cleanup in ipairs(frame.cleanups) do
+        local kind = frame.kinds[cleanup.slot + 1]
+        local fits = false
+        if kind == nil then
+            refuse(fn, 0, ("cleanup %d names slot %d of a frame of %d"):format(index, cleanup.slot, count))
+        elseif cleanup.kind == "affine" then
+            fits = kind == "ref.owned"
+        elseif cleanup.kind == "defer" then
+            fits = kind == "box" or kind == "ref.gc"
+        end
+        if not fits then
+            refuse(
+                fn,
+                0,
+                (
+                    "cleanup %d releases slot %d, a %s slot, as %s"
+                ):format(index, cleanup.slot, tostring(kind), cleanup.kind)
+            )
+        end
+    end
+end
+
+--- Verifies function `fn` under the opcode table `codes`.
+---
+--- @raises string `verify: FUNCTION@WORD: why` for the first rule it breaks
+export function verify(codes: words.Table, fn: Function): nil
+    records(fn)
+    local decoded = decodeAll(codes, fn)
+    if #decoded == 0 or decoded[1].opcode.name ~= "ENTER" then
+        refuse(fn, 0, "the first instruction is not ENTER")
+    end
+    local windows = windowsOf(fn, decoded[1])
+    local starts: {[integer]: Decoded} = {}
+    local jumps: {{integer}} = {}
+    for position, item in ipairs(decoded) do
+        starts[item.at] = item
+        local opcode = item.opcode
+        if position > 1 and opcode.name == "ENTER" then
+            refuse(fn, item.at, "ENTER is not the first instruction")
+        end
+        if opcode.suspends and not fn.layout.suspends then
+            refuse(fn, item.at, opcode.name .. " suspends in a function that may not")
+        end
+        for index, field in ipairs(opcode.fields) do
+            local value = item.instruction[index + 1] as integer
+            local class = field.class
+            if class == "i" or class == "f" or class == "v" then
+                slotOperand(fn, item.at, windows, class, value, index)
+            elseif class == "j" then
+                jumps[#jumps + 1] = {item.at, item.after + value}
+            elseif class == "k" then
+                if value < 0 or value >= #fn.pool then
+                    refuse(fn, item.at, ("operand %d names constant %d of %d"):format(index, value, #fn.pool))
+                end
+            elseif class ~= "n" then
+                refuse(fn, item.at, ("operand %d has class %s, which no slot or constant has"):format(index, class))
+            end
+        end
+    end
+
+    local last = decoded[#decoded]
+    if last.opcode.flow ~= "jump" and last.opcode.flow ~= "stop" then
+        refuse(fn, last.at, "the last instruction runs off the end of the function")
+    end
+    for _, jump in ipairs(jumps) do
+        if starts[jump[2]] == nil then
+            refuse(fn, jump[1], ("the jump lands on word %d, where no instruction starts"):format(jump[2]))
+        end
+    end
+
+    local marked: {[integer]: boolean} = {}
+    for _, point in ipairs(fn.layout.safepoints) do
+        if starts[point.position] == nil then
+            refuse(fn, point.position, "a safepoint is recorded where no instruction starts")
+        end
+        marked[point.position] = true
+        for _, slot in ipairs(point.live) do
+            local kind = fn.layout.kinds[slot + 1]
+            if kind == nil or not valueKind(kind as string) then
+                refuse(fn, point.position, ("the safepoint names slot %d, which is not traced"):format(slot))
+            end
+        end
+    end
+    for _, item in ipairs(decoded) do
+        if (item.opcode.allocates or item.opcode.suspends) and not marked[item.at] then
+            refuse(fn, item.at, item.opcode.name .. " has no safepoint record")
+        end
+    end
+end
+
+--- Verifies every function of an image under `codes`.
+---
+--- @raises string the first refusal of the first function that breaks a rule
+export function verifyAll(codes: words.Table, functions: {Function}): nil
+    for _, fn in ipairs(functions) do
+        verify(codes, fn)
+    end
+end

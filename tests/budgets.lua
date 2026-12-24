@@ -32,6 +32,10 @@ M.DECLARED = {
         seconds = 51,
         reason = "31.8 s alone on a local Linux arm64 host on 24 December 2026, loading included: it compiles the format modules it reaches by name"
     },
+    bytecodeverifytest = {
+        seconds = 57,
+        reason = "35.1 s alone on a local Linux arm64 host on 24 December 2026, loading included: it compiles the format and verifier modules it reaches by name"
+    },
     compressionnativeprovidertest = {
         seconds = 54,
         reason = "33.2 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
