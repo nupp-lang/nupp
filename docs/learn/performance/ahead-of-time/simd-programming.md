@@ -49,8 +49,7 @@ operation does not correspond to a fixed number of processor instructions.
 SIMD packs several values into a wide register. ARM's *NEON* instructions,
 used on Apple silicon, operate on 128-bit vectors. On x86, *SSE*, *AVX*, and
 *AVX-512* provide widths of 128, 256, and 512 bits when the processor supports
-them. WebAssembly's *SIMD128* extension provides 128-bit vector operations
-that its runtime maps to the host processor.
+them.
 
 A *vector* is a group of values of one type, and a *lane* is one position in
 that group. The value in a lane is an *element*. Its size determines how many
@@ -250,9 +249,10 @@ elements, and both the partial load and its store receive that mask.
 
 ## Running a kernel
 
-The VM runs explicit lane operations as vector instructions, so a kernel needs
-no separate build step under `nupp run`. A `binary` target whose program has
-vector code is stamped onto a runtime with its image compiled ahead of time.
+Run a kernel with `nupp run` or include it in a
+[binary target](../../projects/build.md). Choose a fixed lane count when
+the algorithm requires it. Use a preferred species when the loop can
+adapt to the available width.
 
 A loop without `simd` operations is scalar in Nupp's *intermediate
 representation* (IR). Explicit SIMD puts the lane operations in the source, so

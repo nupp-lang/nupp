@@ -250,7 +250,7 @@ local record Globals
     ---
     --- The result is the closed set of those names rather than `string`, so a
     --- comparison against one of them narrows, a chain over all of them is exhaustive,
-    --- and a comparison against a name LuaJIT never returns is caught where it is
+    --- and a comparison against a name `type` never returns is caught where it is
     --- written.
     ---
     --- @param v the value to classify
@@ -491,7 +491,7 @@ local record Globals
     --- The global environment table, in which `_G._G` is `_G` itself.
     _G: table
 
-    --- The language version the interpreter implements, "Lua 5.1" under LuaJIT.
+    --- The Lua compatibility version reported by the runtime, "Lua 5.5".
     _VERSION: string
 
     --- Manipulates tables and their sequences.
@@ -577,7 +577,7 @@ local record Globals
             [integer]: any
         },
 
-        -- LuaJIT extensions
+        -- Table helpers
 
         --- Creates a table preallocated for `narray` array slots and `nhash` hash
         --- slots, so filling it in does not have to rehash.

@@ -813,13 +813,18 @@ return {
                 -- is the one the site never shows. It sits in the API reference
                 -- under the standard module that owns each declaration.
                 stdlib = {path = "api", title = "API reference",},
-                -- The site is the docs tree: a page is published by being written
-                -- to `docs/`, at the route its path gives, under the title its
-                -- heading gives. What a path cannot say, a page says in its own
-                -- front matter, so nothing here repeats a directory listing back
-                -- at itself.
+                -- Publish the home page and the reader guides. Keep engineering
+                -- notes and CI reports out of navigation, search and page output.
                 pages = {
-                    {glob = "docs/**.md"},
+                    {
+                        base = "docs",
+                        glob = {
+                            "docs/index.md",
+                            "docs/getting-started/**.md",
+                            "docs/learn/**.md",
+                            "docs/reference/**.md",
+                        },
+                    },
                     -- What deriving adds to a declaration reads as one page
                     -- whether a reader arrives from the reference or from the
                     -- module route, so the reference page is also the overview

@@ -708,7 +708,7 @@ export sealed interface Buffer is own.Closeable
 
     --- Consumes this buffer and returns its unread bytes as an immutable region.
     ---
-    --- LuaJIT copies the bytes through a string into engine storage.
+    --- Freezing copies the unread bytes through a string into shared storage.
     function freeze(takes self: Buffer): immutable.SharedBytes
         -- The public freeze call selects the engine; loading Buffer stays portable.
         local copy: function(string): immutable.SharedBytes = rawget(immutable.SharedBytes as table, "copy") as any

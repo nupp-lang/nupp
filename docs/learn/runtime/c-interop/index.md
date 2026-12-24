@@ -89,9 +89,9 @@ build that uses an unresolved library reports its name, expected filename, and
 the paths searched. A configured library that the target does not use needs
 no file.
 
-Runs and tests use the resolved absolute path. Binary builds copy used libraries
-to `outDir/lib` and bind them relative to the executable,
-so the output can move to another directory. The deployed program does not read
+Runs and tests use the resolved absolute path. Binary builds package the
+libraries the program uses. Keep them with the launcher when moving the
+[package](../../../reference/distribution.md). The deployed program does not read
 the build machine's override variable.
 
 A C dependency also declares a logical library under its dependency
@@ -125,17 +125,17 @@ types do:
 
 | Nupp | C |
 | --- | --- |
-| `number` | double |
-| `float` | float |
-| `boolean` | bool |
-| `integer` | int32_t |
-| int8 … int64 | int8_t … int64_t |
-| uint8 … uint64 | uint8_t … uint64_t |
-| `cstring` | const char * |
-| `voidptr` | void * |
-| T (a cdef struct) | struct T |
-| T* | <C type name> * |
-| function(A): R | R (*)(A) |
+| `number` | `double` |
+| `float` | `float` |
+| `boolean` | `bool` |
+| `integer` | `int32_t` |
+| `int8` … `int64` | `int8_t` … `int64_t` |
+| `uint8` … `uint64` | `uint8_t` … `uint64_t` |
+| `cstring` | `const char *` |
+| `voidptr` | `void *` |
+| `T` (a cdef struct) | `struct T` |
+| `T*` | Pointer to the C type for `T` |
+| `function(A): R` | `R (*)(A)` |
 
 `cstring` and `voidptr` are allowed in a `cdef struct` but rejected in a plain
 Nupp `struct`, because a GC-managed struct gives them no anchor.

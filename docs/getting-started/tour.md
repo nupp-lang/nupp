@@ -5,9 +5,8 @@ redirects: learn/getting-started/tour
 
 # Tour of Nupp
 
-Nupp adds a type system, ownership, and checked C interop to LuaJIT's Lua
-dialect without changing what the syntax underneath means. Each section below is the short
-version of one construct, with a link to the page that owns the long one.
+Nupp checks types, ownership and C calls before a program runs.
+This function takes a point and returns a new point with scaled coordinates.
 
 ```nupp
 local record Point
@@ -20,11 +19,12 @@ local function scale(p: Point, k: number): Point
 end
 ```
 
-## Plain Lua is valid Nupp
+## Lua and Nupp files
 
-Every valid LuaJIT program is valid Nupp syntax. A `.lua` file runs as written;
-renaming it to `.nupp` enables the typed syntax and the checks that come with
-it, such as unknown-variable errors.
+Use `.lua` for plain Lua and `.nupp` for checked code. Renaming a file
+enables checks such as unknown-variable errors. Both run on the Nupp VM.
+See [Differences from Lua](../learn/language/lua-differences.md) for runtime
+behavior that can affect existing code.
 
 ```nupp
 local function greet(name)
@@ -43,12 +43,9 @@ local function greet(name: string): string
 end
 ```
 
-There is one place the two dialects disagree, and it is documented rather than
-discovered: Lua reads `local type Alias = 5` as two statements, and Nupp reads
-it as a type alias. A newline or semicolon after `type` picks the Lua meaning.
-See [plain Lua is valid
-Nupp](../learn/language/syntax.md#plain-lua-is-valid-nupp) for the compatibility
-guarantee the test suite pins.
+In a `.nupp` file, `local type Alias = 5` declares a type alias. Put a
+newline or semicolon after `type` to read it as two Lua statements.
+See [Compatibility with Lua](../learn/language/syntax.md#compatibility-with-lua).
 
 ## Records are tables
 
@@ -382,10 +379,9 @@ function-like macros.
 - [](bytes.span) for bounds-checked views over C storage
 :::
 
-## Tooling in one binary
+## Project tools
 
-The checker, formatter, documentation generator, language server, build system,
-profiler, and C importer are the same executable, built from the same parse.
+The `nupp` command checks, builds, formats and tests your project.
 
 ```bash
 nupp check          # type-check the project

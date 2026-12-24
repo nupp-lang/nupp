@@ -7,11 +7,10 @@ layout: home
 
 # Nupp
 
-A statically typed Lua dialect with its own VM.
+A statically typed Lua dialect with its own virtual machine.
 
-Nupp adds checked types, resource contracts, concurrency, and a complete project
-toolchain to Lua's modules and control flow, and runs the result on the Nupp
-VM.
+Write checked code in `.nupp` files and import plain `.lua` modules alongside
+them. Use `nupp check` to check a project and `nupp run` to run a file.
 
 [Get started](getting-started/index.md)
 
@@ -60,8 +59,7 @@ local report = assert(io.open("report.txt", "r"))
 print(consume(report))
 ```
 
-C headers import as checked declarations, and a Rust application can embed the
-VM and the modules it runs. See [ownership](learn/runtime/ownership/index.md),
+Import C headers as checked declarations. See [ownership](learn/runtime/ownership/index.md),
 [C interop](learn/runtime/c-interop/index.md), and
 [native modules](learn/projects/native-modules.md).
 
@@ -118,7 +116,7 @@ and the [standard library](learn/runtime/data/standard-library.md).
 ## Kernels and SIMD
 
 `@aot` holds a function to a checked subset with stable numeric meaning, and
-`nupp.simd` writes a loop in CPU vector lanes with its species, masks, and tail
+`simd` expresses a loop in CPU vector lanes with its species, masks, and tail
 stated. `target = "gpu"` compiles a checked resident-buffer map to WGSL
 for the native WebGPU provider.
 
@@ -140,9 +138,9 @@ and
 
 ## Libraries and binaries
 
-A library is its source, and building it checks its modules. A program builds
-to one executable: its image stamped onto the VM runtime for the machine
-building it.
+A library ships as source. For an application, distribute the launcher,
+the matching `.core` directory and any libraries beside the launcher.
+A library only needs an include path in its manifest.
 
 ```lua [nupp.lua]
 return {
@@ -155,9 +153,7 @@ See [project builds](learn/projects/build.md) and
 
 ## Language-aware tools
 
-The checker, builder, test runner, formatter, language server, documentation
-generator, profiler, coverage tool, migration tools, and compiler inspectors
-ship in one executable.
+The `nupp` command checks, formats, tests and builds a project.
 
 ```text
 nupp check                 # check the configured source graph

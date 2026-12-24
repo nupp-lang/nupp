@@ -21,11 +21,9 @@ lines under 72 characters.
 
 Before every commit, run `./bin/nupp fmt --write` on all changed code files.
 
-Land one PR per spec or goal, whatever its size, unless its review can't
-cover the diff; then split it as Avoozl's "Split a big phase" says. Fold small related fixes
-into it rather than opening PRs of their own; nobody reviews PRs here, and
-each CI run costs far more than a bigger diff. Keep a separate, buildable,
-formatted commit for each change inside the PR. Run the union of their
+Land one PR per spec or goal, whatever its size. Fold small related fixes
+into it. Each CI run costs far more than a bigger diff. Keep each change
+in a separate, buildable, formatted commit. Run the union of their
 affected checks once on the finished PR before pushing; that run validates
 its tip, not every earlier commit. Bisect a failing PR by commit. Open a PR
 of its own only for unrelated work, a spec revision that the work loop's
@@ -293,11 +291,10 @@ on `PATH` or uses the executable named by `CBMC`. See
 - Land finished work through a pull request into `main`. A ruleset holds
   `main` to a merge queue, so a direct push to it is refused. Push your
   branch by name, open its PR, and queue it at once with
-  `gh pr merge N --repo nupp-lang/nupp --auto`. No person reviews it, but a
-  fresh review passes it and the PR gets a `review` status. The
-  queue runs CI on the PR merged with everything ahead of it and merges it
-  when `required-ci` and `review` pass. A red `main` is fixed forward, by whoever is
-  holding the thread. The run you did here still comes first, which is why
+  `gh pr merge N --repo nupp-lang/nupp --auto`. The queue runs CI on
+  the PR merged with everything ahead of it and merges it when
+  `required-ci` passes. Whoever holds the thread fixes a red `main`
+  forward. The run you did here still comes first, which is why
   "run the suites that cover what changed" above is the part worth being
   strict about -- a queued run that fails drops the PR and delays the ones
   behind it, and it is the slow way to learn something a focused local run
@@ -343,13 +340,17 @@ behind a dynamic lookup. Then land the epic's last task.
 
 ## Work-loop sessions
 
-A work-loop session runs the Avoozl skills: `work-loop`, `spec-to-prs` and
-`lens-review`. It follows these rules where they differ from the sections
-above.
+A work-loop session runs Avoozl's `work-loop` and `spec-to-prs` skills.
+It follows these rules where they differ from the sections above.
+
+The owner waives all Avoozl reviews for every PR into `main`, including
+new pushes, resumed PRs and finished specs. Skip review sessions, review
+logs and the `review` status. Do not ask for a waiver on each commit.
+Keep acceptance checks, local validation, CI, holds and manual decisions.
 
 - Read the skills from a checkout of
   [mtdowling/avoozl](https://github.com/mtdowling/avoozl), under `skill/`,
-  pinned to commit `a7d7ec948b35f23f6c7306b62ed38fe46662bfec`. Don't copy them into
+  pinned to commit `90799962b73cf5f764fadfc8d413242f7a054b32`. Don't copy them into
   `.agents/skills/`.
 - Every PR a session opens, a phase PR, a small PR or a red base fix,
   lands through the work loop's `land` script, which marks it ready and
@@ -363,17 +364,17 @@ above.
 - Build the whole phase in its PR and land it once every task is ticked
   and green. Don't land a phase PR partway to save waiting. Land it early
   only when the rest is blocked, such as on a `Depends on spec:` phase
-  or a `(**MANUAL**)` task: its review checks the tasks the PR ticks and that `main`
-  works without the rest, and the phase stays open, so claim it again for
-  what is left, after deleting the landed PR's local branch and review log.
+  or a `(**MANUAL**)` task. Verify the tasks the PR ticks and that `main`
+  works without the rest. The phase stays open. After deleting the landed
+  PR's local branch, claim the phase again for what is left.
 - With `PR_SCOPE` `spec`, a phase PR goes on into the spec's next phase
   once one is done, up to the whole spec, and stops taking phases where
   the work loop's
-  [Build the phase](https://github.com/mtdowling/avoozl/blob/a7d7ec948b35f23f6c7306b62ed38fe46662bfec/skill/work-loop/SKILL.md#build-the-phase) step 6 says. Split a spec into phases where
+  [Build the phase](https://github.com/mtdowling/avoozl/blob/90799962b73cf5f764fadfc8d413242f7a054b32/skill/work-loop/SKILL.md#build-the-phase) step 6 says. Split a spec into phases where
   a reader should see the steps, not to keep PRs small.
 - Fold a related fix into the phase PR you are building as a ride-along
   fix, its own commit and a line in the body's `## Fixes` section, as
-  [Ride-along fixes](https://github.com/mtdowling/avoozl/blob/a7d7ec948b35f23f6c7306b62ed38fe46662bfec/skill/rules.md#ride-along-fixes) says, rather than
+  [Ride-along fixes](https://github.com/mtdowling/avoozl/blob/90799962b73cf5f764fadfc8d413242f7a054b32/skill/rules.md#ride-along-fixes) says, rather than
   opening a small PR. A fix that opens a one-way door, or that `main`
   needs now, such as a red base, still gets its own PR.
 - When several phases are open, take the one that comes first in the
@@ -381,7 +382,7 @@ above.
   The order is a priority. Between specs, only a `Depends on spec:`
   bullet makes a phase wait.
 - Check a spec before you build a phase from it, as the work loop's
-  [Check the spec](https://github.com/mtdowling/avoozl/blob/a7d7ec948b35f23f6c7306b62ed38fe46662bfec/skill/work-loop/SKILL.md#check-the-spec)
+  [Check the spec](https://github.com/mtdowling/avoozl/blob/90799962b73cf5f764fadfc8d413242f7a054b32/skill/work-loop/SKILL.md#check-the-spec)
   says.
 - `main` requires every review thread to be resolved. Once the push
   that fixes a finding is up, reply on its thread and resolve it.
@@ -398,9 +399,10 @@ above.
 - `LOCAL_VALIDATE`: scripts/validate-local
 - `LOCAL_BATCH_MAX`: 4
 - `PR_SCOPE`: spec
+- `REVIEW_MODE`: waived
 
 GitHub lands the PRs while Avoozl runs in shadow. On the coordinating
-host, follow [local integration](https://github.com/mtdowling/avoozl/blob/a7d7ec948b35f23f6c7306b62ed38fe46662bfec/skill/work-loop/local-integration.md#shadow-validation)
+host, follow [local integration](https://github.com/mtdowling/avoozl/blob/90799962b73cf5f764fadfc8d413242f7a054b32/skill/work-loop/local-integration.md#shadow-validation)
 with the merge group's exact run ID and the validator on the base.
 Compare the required jobs, cases, results and elapsed time, including
 retries and runner waits. Exclude canceled, superseded or incomplete

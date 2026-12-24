@@ -291,8 +291,7 @@ The initial native form requires a visible local struct with numeric storage
 fields supported by AOT spans. It supports row counts, direct field reads, stores, and compound
 updates under the usual AOT bounds proofs. Whole-row values, dynamic field
 selection, constructing views inside the kernel, and passing views through
-native helpers are not admitted. Wasm and GPU row-view entries are also refused;
-their existing span entry forms remain available.
+native helpers are not admitted. Use spans for GPU entry points.
 
 ## Snapshots and ECS storage
 
