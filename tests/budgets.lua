@@ -28,16 +28,16 @@ M.SLACK = 0.25
 --- runner's noise.
 M.DECLARED = {
     compressionnativeprovidertest = {
-        seconds = 18,
-        reason = "10.7 s on the hosted Linux arm64 runner on 23 December 2026, 17% of it in its cases"
+        seconds = 54,
+        reason = "33.2 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
     },
     compressiontest = {
         seconds = 11,
         reason = "6.4 s on the hosted Linux arm64 runner on 23 December 2026, 1% of it in its cases"
     },
     conformancebytecodetest = {
-        seconds = 10,
-        reason = "new on 23 December 2026, before a hosted-runner time: compiling the suite and the programs its cases compile"
+        seconds = 53,
+        reason = "32.6 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
     },
     conformancecoveragetest = {
         seconds = 10,
@@ -56,8 +56,8 @@ M.DECLARED = {
         reason = "new on 23 December 2026, before a hosted-runner time: compiling the suite and the programs its cases compile"
     },
     conformanceplacementtest = {
-        seconds = 10,
-        reason = "new on 23 December 2026, before a hosted-runner time: compiling the suite and the programs its cases compile"
+        seconds = 55,
+        reason = "34.0 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
     },
     digestboundarytest = {
         seconds = 60,
@@ -104,12 +104,12 @@ M.DECLARED = {
         reason = "20.0 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
     },
     s0oracletest = {
-        seconds = 9,
-        reason = "5.2 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+        seconds = 48,
+        reason = "30.0 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
     },
     s0readertest = {
-        seconds = 4,
-        reason = "1.9 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+        seconds = 11,
+        reason = "6.5 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
     },
     s0selectiontest = {
         seconds = 17,
@@ -128,20 +128,20 @@ M.DECLARED = {
         reason = "36.2 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
     },
     structpooltest = {
-        seconds = 2,
-        reason = "1.1 s on the hosted Linux arm64 runner on 23 December 2026, 42% of it in its cases"
+        seconds = 9,
+        reason = "5.3 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
     },
     suitebudgetstest = {
         seconds = 10,
         reason = "new on 23 December 2026, before a hosted-runner time: compiling `tests/triage.nupp` and reading the suites"
     },
     suitetriagetest = {
-        seconds = 10,
-        reason = "new on 23 December 2026, before a hosted-runner time: compiling `tests/triage.nupp` and reading the suites"
+        seconds = 55,
+        reason = "34.1 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
     },
     testprocesslinttest = {
-        seconds = 20,
-        reason = "new on 23 December 2026, before a hosted-runner time: compiling `tests/triage.nupp` and reading the suites"
+        seconds = 52,
+        reason = "32.4 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
     },
     xmlcodecdecodetest = {
         seconds = 60,

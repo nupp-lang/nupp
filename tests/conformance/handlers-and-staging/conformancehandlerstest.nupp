@@ -70,6 +70,15 @@ conformance.case(
 )
 
 conformance.case(
+    "handlers-and-staging#devirtualization",
+    "a call through an interface one constructed type reaches is direct",
+    function(): nil
+        conformance.present("src/nupp/core/tier2/devirtualize.nupp")
+    end,
+    OPTIMIZING
+)
+
+conformance.case(
     "handlers-and-staging#frames-virtualize-by-construction",
     "handlers index slots by static operands",
     function(): nil
