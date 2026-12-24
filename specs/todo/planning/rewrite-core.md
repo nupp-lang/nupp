@@ -65,7 +65,7 @@ scripts that report each gate.
 | Gate | Measured on | Bar | Owning phase |
 | --- | --- | --- | --- |
 | Rebuild | The baseline measured in phase 0 | About 100 ms from a body edit to the first diagnostic and about 500 ms to a runnable dev binary; cold self-build and peak memory as ratios against the baseline | `core-rebuild-gate` |
-| Throughput checkpoint | Are We Fast Yet | Geometric mean at or below 1.0 of the dynamic-language reference. A checkpoint at the start of the optimizing tier | `core-throughput-gate` |
+| Throughput checkpoint | Are We Fast Yet | Geometric mean at or below 1.0 of HotSpot limited to its C1 tier. A checkpoint at the start of the optimizing tier | `core-throughput-gate` |
 | Stencil speedup | The generated interpreter on the same fixtures | At least 2x the interpreter, or tier 1 is dropped. The earlier stitching attempt recorded in partial-evaluation-compiler Decision 11 was no faster than the interpreter because untyped operands went through frame memory | `core-rebuild-gate` |
 | Throughput | Are We Fast Yet, at steady state | Geometric mean at or below 1.0 of the managed-runtime reference | `core-throughput-gate` |
 | Native throughput | Idiomatic Benchmarks Game programs | Geometric mean within about 1.2 of the native reference | `core-throughput-gate` |
@@ -102,7 +102,7 @@ is still needed.
 | --- | --- |
 | 1 | The old edition, the `edition` key and the migration tool, once nothing in the repository uses them |
 | 3 | `src/nupp/compiler/pe/interpret.nupp` and the comptime evaluator built on it, once comptime runs on the new interpreter |
-| 4 | The untyped bytecode and the `gueststep` handlers, once the compiler builds itself on the new core |
+| 4 | The untyped bytecode and the `gueststep` handlers, once the compiler builds itself on the new core, and the per-module query graph, interface images and record-tree syntax, once every check runs through declaration queries |
 | 5 | The core-form route (`pe/evaluate.nupp`'s per-construct rules, `pe/policy.nupp`) and generated C, once the optimizing tier matches the old route's speed |
 | 6 | Collector paths for tables, metatables and `__gc` finalizers |
 
@@ -131,6 +131,9 @@ device-track has no stage. Take it whenever someone is free for it.
 These are the waits between specs beyond each member spec's own:
 
 - editions-and-migration waits on retire-metatables landing on `main`.
+- core-interpreter and incremental-core run beside editions-and-migration and
+  test-suite-reset. The lowering reads whichever edition a package declares,
+  and the interpreter runs the conformance cases that exist when it starts.
 - snapshot-policies' `snapshot-dirty-tracking` and `snapshot-delta-capture`
   wait on collector-and-barrier, which builds the barrier they mark. A note
   in its Design says so until collector-and-barrier exists.
@@ -145,8 +148,8 @@ graph TD
   performance_gates["performance-gates"] --> editions_and_migration["editions-and-migration"]
   retire_metatables["retire-metatables"] --> editions_and_migration
   editions_and_migration --> test_suite_reset["test-suite-reset"]
-  test_suite_reset --> core_interpreter["core-interpreter"]
-  test_suite_reset --> incremental_core["incremental-core"]
+  performance_gates --> core_interpreter["core-interpreter"]
+  performance_gates --> incremental_core["incremental-core"]
   core_interpreter --> stencil_tier["stencil-tier"]
   incremental_core --> stencil_tier
   stencil_tier --> optimizing_tier["optimizing-tier"]
@@ -321,12 +324,12 @@ graph TD
   - Depends on spec: `test-suite-reset`
   - The conformance suite runs in-process in Nupp, every suite holds its time budget, and no Lua test remains that tests retired semantics.
 - [ ] `core-interpreter-plan` Write the interpreter and incremental specs (**PHASE**) (**PARALLEL**)
-  - [ ] `core-interpreter-spec` Write the core interpreter spec
+  - [x] `core-interpreter-spec` Write the core interpreter spec
     - Writes spec: `specs/todo/compiler/core-interpreter.md`
     - The spec has `## Requirements`, `## Design` and `## Tasks`, builds the typed bytecode, the handlers and the interpreter derived from them, encodes placement in the bytecode, and moves comptime onto the interpreter.
     - It lays the handlers out as [source layout and extension](../../design/planning/rewrite-core/handlers-and-staging.md#source-layout-and-extension) says, and one of its tasks adds an instruction whose diff touches only its family file, the numbering list and its tests.
     - Its last phase deletes `src/nupp/compiler/pe/interpret.nupp` and the comptime evaluator built on it.
-  - [ ] `incremental-core-spec` Write the incremental core spec
+  - [x] `incremental-core-spec` Write the incremental core spec
     - Writes spec: `specs/todo/compiler/incremental-core.md`
     - The spec has `## Requirements`, `## Design` and `## Tasks`, and builds the queries, early cutoff, flat data and arenas the incremental compiler contract fixes.
 - [ ] `core-interpreter-landed` Run the conformance suite on the new interpreter (**PHASE**)

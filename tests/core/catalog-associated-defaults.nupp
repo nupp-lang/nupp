@@ -1,0 +1,49 @@
+module nupp.core.catalogassociateddefaults
+
+-- An interface's default method reaching an associated type through `self`:
+-- the call's argument and result are a projection (`self.Result`), which
+-- erases to a value as a type parameter does.
+local interface Benchmark
+    associated type Result
+
+    benchmark: function(self): self.Result
+
+    verifyResult: function(self, result: self.Result): boolean
+
+    function inner(self): boolean
+        return self:verifyResult(self:benchmark())
+    end
+end
+
+local record Sieve is Benchmark
+    associated type Result = integer
+
+    function benchmark(self): integer
+        return 669
+    end
+
+    function verifyResult(self, result: integer): boolean
+        return result == 669
+    end
+end
+
+local record Words is Benchmark
+    associated type Result = string
+
+    function benchmark(self): string
+        return "awfy"
+    end
+
+    function verifyResult(self, result: string): boolean
+        return result == "awfy"
+    end
+end
+
+local score = 0
+if Sieve():inner() then
+    score = score + 1
+end
+if Words():inner() then
+    score = score + 2
+end
+export const result = score

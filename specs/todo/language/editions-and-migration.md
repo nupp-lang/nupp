@@ -11,7 +11,7 @@ repository then moves to the new edition in one pull request, and the old
 edition is deleted once nothing uses it.
 
 ```nupp
--- nupp.nupp
+-- package.nupp
 return Manifest(
     name = "game",
     edition = 2,
@@ -36,7 +36,7 @@ return Manifest(
   with its reason, never a guess.
 - R5. The repository moves to the new edition in one pull request, with
   every suite and `nupp fixpoint --runtime core` passing on its head.
-- R6. `nupp.nupp`, a literal checked against a manifest record type,
+- R6. `package.nupp`, a literal checked against a manifest record type,
   replaces the executable `nupp.lua`.
 - R7. The old edition, the generated `nupp.lua`, the `edition` key and the
   migration tool are deleted once nothing in the repository reads them. A
@@ -178,15 +178,20 @@ run on this host". The new seed release fixes that for every host in
 ### Manifest
 
 `nupp.lua` is a Lua program that returns a table, and
-`src/nupp/tools/build/manifest.nupp` validates what it returns. `nupp.nupp`
+`src/nupp/tools/build/manifest.nupp` validates what it returns. `package.nupp`
 replaces it with one `Manifest` literal checked against a record type the
 build owns and evaluated by comptime, so a manifest reads no files, no
 clock and no environment. The record type is the build's closed list of
 keys, which is where an unknown key is refused today.
 
+The file is named for what it is, a package's manifest, and its presence
+marks the package root. It is data, not build logic: a name like
+`build.nupp` would read as a script that runs, as `build.zig` and `build.rs`
+do.
+
 The pinned seed reads `nupp.lua`, and a key it does not know fails every
-build. Until a seed that reads `nupp.nupp` is pinned, each package's
-`nupp.lua` is generated from its `nupp.nupp`, and CI fails when the two
+build. Until a seed that reads `package.nupp` is pinned, each package's
+`nupp.lua` is generated from its `package.nupp`, and CI fails when the two
 differ. This spec owns the manifest format, and
 [nupp-workspaces](../tooling/nupp-workspaces/nupp-workspaces.md) builds
 its workspace manifest on it.
@@ -218,7 +223,7 @@ graph TD
     edition_seed_release["edition-seed-release Publish a seed that knows edition 2"]
     edition_pin_move["edition-pin-move Pin the edition 2 seed"]
   end
-  subgraph phase_edition_manifest["edition-manifest Replace nupp.lua with nupp.nupp"]
+  subgraph phase_edition_manifest["edition-manifest Replace nupp.lua with package.nupp"]
     edition_manifest_record["edition-manifest-record Check manifests against a record type (R6)"]
     edition_manifest_generated["edition-manifest-generated Generate nupp.lua for the pinned seed"]
   end
@@ -228,7 +233,7 @@ graph TD
   end
   subgraph phase_edition_retire["edition-retire Delete the old edition and the edition mechanism"]
     edition_old_removed["edition-old-removed Delete edition 1 (R7)"]
-    edition_manifest_seed["edition-manifest-seed Publish a seed that reads nupp.nupp"]
+    edition_manifest_seed["edition-manifest-seed Publish a seed that reads package.nupp"]
     edition_lua_manifest_removed["edition-lua-manifest-removed Delete the generated nupp.lua files"]
     edition_mechanism_removed["edition-mechanism-removed Delete the edition key and the migration tool (R7)"]
   end
@@ -319,18 +324,18 @@ graph TD
       release with verified digests.
     - `nupp fixpoint --runtime core` passes from the new pin on Linux and
       macOS.
-- [ ] `edition-manifest` Replace `nupp.lua` with `nupp.nupp` (**PHASE**)
+- [ ] `edition-manifest` Replace `nupp.lua` with `package.nupp` (**PHASE**)
   - [ ] `edition-manifest-record` Check manifests against a record type (R6)
-    - Door: one-way: `nupp.nupp` and its `Manifest` record become the project file format.
-    - The build reads `nupp.nupp` by comptime evaluation against the
+    - Door: one-way: `package.nupp` and its `Manifest` record become the project file format.
+    - The build reads `package.nupp` by comptime evaluation against the
       `Manifest` record, and an unknown key, a wrong type or a file read
       reports the key's path.
-    - `nupp init` writes `nupp.nupp`.
+    - `nupp init` writes `package.nupp`.
   - [ ] `edition-manifest-generated` Generate `nupp.lua` for the pinned seed
-    - Every package in the repository has a `nupp.nupp`, and its `nupp.lua`
+    - Every package in the repository has a `package.nupp`, and its `nupp.lua`
       is generated from it.
     - A CI check fails when a generated `nupp.lua` differs from what its
-      `nupp.nupp` generates.
+      `package.nupp` generates.
 - [ ] `edition-flip` Move the repository to edition 2 (**PHASE**)
   - [ ] `edition-text-ready` Wait for edition 2 text matching (**MANUAL**)
     - The `text-edition-two` phase of the [text matching spec](../standard-library/nupp-text-patterns.md#tasks) has landed on `main`, so the migration tool translates Lua patterns.
@@ -346,9 +351,9 @@ graph TD
     - The compiler refuses `edition = 1` with a diagnostic that names
       `nupp migrate`, reads a manifest without the key as edition 2, and
       the edition 1 lowering, bindings and checker rules are gone.
-  - [ ] `edition-manifest-seed` Publish a seed that reads `nupp.nupp` (**MANUAL**)
+  - [ ] `edition-manifest-seed` Publish a seed that reads `package.nupp` (**MANUAL**)
     - Door: one-way: a published release that later pins fetch.
-    - The release reads `nupp.nupp`, reads a manifest without `edition` as
+    - The release reads `package.nupp`, reads a manifest without `edition` as
       edition 2, and runs on every host in `STAGE0_CORE_HOSTS`.
   - [ ] `edition-lua-manifest-removed` Delete the generated `nupp.lua` files
     - The pin names the release from `edition-manifest-seed`, no `nupp.lua`

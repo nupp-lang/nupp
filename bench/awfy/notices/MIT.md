@@ -2,7 +2,7 @@
 
 The benchmarks under `bench/awfy/` come from
 [Are We Fast Yet](https://github.com/smarr/are-we-fast-yet) at the commit
-`awfy.pins` names. The Lua and Java versions are copied unchanged, and the Nupp
+`awfy.pins` names. The Java versions are copied unchanged, and the Nupp
 and Rust versions are ports of them. The source files are under the MIT license
 below, each carrying it in its header; `LICENSE.md` beside this file gives the
 terms of the parts derived from Mario Wolczko's Richards and DeltaBlue and from

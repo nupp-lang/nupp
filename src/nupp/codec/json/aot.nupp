@@ -704,6 +704,10 @@ function json.encodedString(value: string): any
     return result
 end
 
+function json.fragment(bytes: string): any
+    return setmetatable({bytes = bytes,}, ENCODED_VALUE)
+end
+
 function json.verified(text: string): any
     json.decode(text, json.NULL)
     return setmetatable({bytes = text}, ENCODED_VALUE)
@@ -868,6 +872,7 @@ local checked: contracts.Provider = {
     pull = json.pull,
     verified = json.verified,
     verifiedstring = json.verifiedString,
+    fragment = json.fragment,
     newwriter = json.newWriter,
     NULL = json.NULL,
     EMPTY_ARRAY = json.EMPTY_ARRAY,

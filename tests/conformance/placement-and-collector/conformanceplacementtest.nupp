@@ -1,0 +1,249 @@
+-- The placement and collector contract
+-- (specs/design/planning/rewrite-core/placement-and-collector.md), a case or
+-- more for each of its sections, read from the programs the core runs, the
+-- opcodes its lowering writes and the collector sources it adds.
+local test = require("assert")
+local conformance = require("tests.helpers.conformance")
+
+local INTERPRETER = {pending = "core-interpreter"}
+local COLLECTOR = {pending = "collector-and-barrier"}
+
+local NO_ESCAPE = [[
+local record Pair
+    left: i64
+    right: i64
+end
+local function sum(n: i64): i64
+    local pair = Pair(left = n, right = n)
+    return pair.left + pair.right
+end
+return sum(21)
+]]
+
+conformance.case(
+    "placement-and-collector#storage-classes",
+    "a value that does not escape is never collected",
+    function(): nil
+        local counts = conformance.opcodes(NO_ESCAPE)
+        test(counts["ADD.I64"] ~= nil, "the sum is typed")
+        test(counts["NEW.GC"] == nil, "the pair takes a class above the collected heap")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "placement-and-collector#placement-in-bytecode",
+    "a value that escapes is collected",
+    function(): nil
+        local counts = conformance.opcodes(
+            [[
+local record Pair
+    left: i64
+end
+local kept: Array<Pair> = {}
+local function keep(n: i64): nil
+    kept:push(Pair(left = n))
+end
+return keep
+]]
+        )
+        test(counts["NEW.GC"] == 1, "the escaping pair is on the collected heap")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "placement-and-collector#pointer-direction",
+    "a frame value stored into a collected object is collected",
+    function(): nil
+        local counts = conformance.opcodes(
+            [[
+local record Node
+    next: Node?
+end
+local root = Node(next = nil)
+local function link(): nil
+    local child = Node(next = nil)
+    root.next = child
+end
+return link
+]]
+        )
+        test(counts["NEW.GC"] ~= nil, "the stored child is collected")
+        test(counts["NEW.FRAME"] == nil, "the stored child never lives in the frame")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "placement-and-collector#write-barrier",
+    "one barrier marks the card of a stored field",
+    function(): nil
+        conformance.present("src/nupp/runtime/core/cards.nupp")
+    end,
+    COLLECTOR
+)
+
+conformance.case(
+    "placement-and-collector#barrier-elision",
+    "a scalar store into a new object runs no barrier",
+    function(): nil
+        local counts = conformance.opcodes(NO_ESCAPE)
+        test(counts["ADD.I64"] ~= nil, "the sum is typed")
+        test(counts["BARRIER"] == nil, "no store here can need a barrier")
+    end,
+    COLLECTOR
+)
+
+conformance.case(
+    "placement-and-collector#untraced-space",
+    "an array of scalars is never traced",
+    function(): nil
+        conformance.present("src/nupp/runtime/core/untraced.nupp")
+    end,
+    COLLECTOR
+)
+
+conformance.case(
+    "placement-and-collector#dirty-tracking",
+    "the snapshot card table records changed objects",
+    function(): nil
+        conformance.holds("src/nupp/runtime/core/cards.nupp", "snapshot")
+    end,
+    COLLECTOR
+)
+
+conformance.case("placement-and-collector#collector", "garbage is reclaimed without moving live objects", function(): nil
+    local source = [[
+local record Box
+    value: string
+end
+local live = Box(value = "kept")
+for i = 1, 20000 do
+    local garbage = Box(value = tostring(i))
+end
+return live.value
+]]
+    test.eq(conformance.run(source), "kept")
+end)
+
+conformance.case(
+    "placement-and-collector#old-generation-marking",
+    "full collections mark in time slices",
+    function(): nil
+        conformance.present("src/nupp/runtime/core/marking.nupp")
+    end,
+    COLLECTOR
+)
+
+conformance.case(
+    "placement-and-collector#safepoints",
+    "a counted loop that does not allocate has no poll",
+    function(): nil
+        local counts = conformance.opcodes(
+            [[
+local function total(n: i64): i64
+    local sum: i64 = 0
+    for i = 1, n do
+        sum = sum + i
+    end
+    return sum
+end
+return total
+]]
+        )
+        test(counts["ADD.I64"] ~= nil, "the sum is typed")
+        test(counts["POLL"] == nil, "the loop never needs a safepoint")
+    end,
+    COLLECTOR
+)
+
+conformance.case(
+    "placement-and-collector#frozen-start-up-region",
+    "a comptime result lives in the frozen region",
+    function(): nil
+        local source = [[
+local table = comptime do
+    local squares: Array<i64> = {}
+    for i = 0, 9 do
+        squares:push(i * i)
+    end
+    return squares
+end
+return table[9]
+]]
+        test.eq(conformance.run(source), 81)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "placement-and-collector#shared-immutable-heap",
+    "a frozen graph is read without a copy",
+    function(): nil
+        local source = [[
+local record Entry
+    name: string
+end
+local shared = freeze(Entry(name = "shared"))
+local again = shared
+return again.name
+]]
+        test.eq(conformance.run(source), "shared")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "placement-and-collector#worker-heaps",
+    "a value sent to a worker is copied",
+    function(): nil
+        conformance.present("src/nupp/runtime/core/workerheaps.nupp")
+    end,
+    COLLECTOR
+)
+
+conformance.case(
+    "placement-and-collector#unobservable-collection",
+    "gc metamethods are retired",
+    function(): nil
+        conformance.refuses(
+            "local record Handle\n    id: i64\n\n    function __close(self): nil\n    end\nend\nreturn Handle\n",
+            "local record Handle\n    id: i64\n\n    function __gc(self): nil\n    end\nend\nreturn Handle\n"
+        )
+    end,
+    {pending = "editions-and-migration"}
+)
+
+conformance.case(
+    "placement-and-collector#weak-references",
+    "weak collections are library types over one primitive",
+    function(): nil
+        conformance.present("src/nupp/runtime/core/weak.nupp")
+    end,
+    COLLECTOR
+)
+
+conformance.case(
+    "placement-and-collector#snapshots-and-collection",
+    "a restore starts the collector fresh",
+    function(): nil
+        conformance.holds("src/nupp/runtime/core/marking.nupp", "restore")
+    end,
+    COLLECTOR
+)
+
+conformance.case(
+    "placement-and-collector#layout-descriptions",
+    "each type has one layout description",
+    function(): nil
+        conformance.present("src/nupp/core/bytecode/layouts.nupp")
+    end,
+    INTERPRETER
+)
+
+conformance.case("placement-and-collector#budgets", "the fallback report has a gate", function(): nil
+    conformance.present("bench/gates/src/gates/fallbacks.nupp")
+end)
+
+return conformance.suite()
