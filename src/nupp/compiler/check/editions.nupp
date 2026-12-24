@@ -71,6 +71,36 @@ local function reportNumbers(c: state.Checker): nil
     end
 end
 
+--- The `)` closing a function's parameters, where its result annotation goes.
+local function closingParen(body: any): any
+    for _, child in ipairs(body) do
+        if type(child) == "table" and child.text == ")" then
+            return child
+        end
+    end
+
+    return nil
+end
+
+--- Refuse each empty `{}` an edition 2 function returns with no declared result,
+--- which has no type to take. A module's own `return` is not a function's.
+export function refuseUntypedReturns(c: state.Checker, stat: any, body: any): nil
+    if not body then
+        return
+    end
+    for _, returned in ipairs(stat.exprs or {}) do
+        if returned and returned.kind == "tableExpr" and #(returned.fields or {}) == 0 then
+            local close = closingParen(body)
+            local fixes = close
+                and {c.edits.fix("annotate the result `{any}`", c.edits.replaceToken(close, "): {any}"))}
+                or nil
+            c.diag("NUPP2154", returned, "an empty {} has no type to take; annotate the function's result", fixes, {
+                help = "edition 2 has no untyped table: a {} takes the type its destination expects"
+            })
+        end
+    end
+end
+
 --- Report what the file's edition refuses. An edition 1 file records nothing,
 --- so this reports nothing for it.
 export function report(c: state.Checker): nil

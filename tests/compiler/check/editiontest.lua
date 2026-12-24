@@ -11,15 +11,10 @@ local fs = require("nupp.compiler.fs")
 local tempProject = require("helpers.projectfixture").tempProject
 local remove = require("helpers.projectfixture").remove
 
--- One environment serves every check: a check of `test.nupp` leaves nothing in
--- it another reads, and building one costs more than the checks it serves.
-local sharedEnv
-
 local function diagnostics(src, edition)
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
-    sharedEnv = sharedEnv or envMod.new(".")
-    return check.check(result, "test.nupp", sharedEnv, {edition = edition}), result
+    return check.check(result, "test.nupp", envMod.new("."), {edition = edition}), result
 end
 
 local function withCode(src, edition, code)
@@ -173,6 +168,16 @@ function M.anEmptyTableWithNoTypeIsAnnotatedByItsFirstUse()
     }) do
         testAssert.eq(#withCode(src, 2, "NUPP2154"), 0, "a {} with a type to take\n" .. src)
     end
+end
+
+function M.aFunctionReturningAnEmptyTableNamesItsResult()
+    local src = "local function make()\n    return {}\nend\nreturn make\n"
+    local found = withCode(src, 2, "NUPP2154")
+    testAssert.eq(#found, 1, "the empty {} is refused")
+    local _, text = onlyFix(found[1])
+    testAssert.eq(text, "): {any}", "the fix annotates the result")
+    testAssert.eq(#withCode(src, 1, "NUPP2154"), 0, "edition 1 returns a table")
+    testAssert.eq(#withCode("return {}\n", 2, "NUPP2154"), 0, "a module's own return is not a function's")
 end
 
 -- What the manifest says reaches the checker through the package: one source,

@@ -107,7 +107,8 @@ local wide: u64 = 18446744073709551615
 A `{}` takes the type its destination expects. An empty one bound to a local
 with no annotation has none, and is refused with a fix that writes the
 annotation its first use implies, such as `{string}` for a local appended
-strings (`NUPP2154`).
+strings (`NUPP2154`). So is an empty `{}` a function returns with no declared
+result, whose fix declares one.
 
 ## Targets and outputs
 

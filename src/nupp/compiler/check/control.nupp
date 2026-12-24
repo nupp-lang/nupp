@@ -18,6 +18,7 @@ local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
+local editions = require("nupp.compiler.check.editions")
 
 local isA = relations.isA
 local packIsA = relations.packIsA
@@ -1001,6 +1002,9 @@ export function install(c: state.Checker): state.StatHandlers
                 local contextual: any = returned
                 contextual.expectedResult = expected
             end
+        end
+        if c.edition == 2 and not annotatedPack and not constructor then
+            editions.refuseUntypedReturns(c, stat, c.functionBodies[#c.functionBodies])
         end
         local returnedPack = constructor and T.pack({}) or c.inferListPack(stat.exprs)
         local ts = returnedPack.head
