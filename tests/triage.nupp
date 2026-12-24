@@ -101,6 +101,7 @@ bundlescopetest               | port        | -                     | the tools:
 bundlesignaturetest           | port        | -                     | the tools: mach o packaging replaces the stub signature with a signable layout
 bundletest                    | port        | -                     | the tools: one bundle tree carries runs rebuilds and travels alone; a coroutine only task bundle does not acquire workers or time; drop the process starts a direct call can replace
 bundlethreadtest              | port        | -                     | the tools: Worker threads in the core's C bridge (native/corebridge/worker.h): a stamped binary starts instances of itself on threads of their own, each with its own heap, and reads back the replies they leave; drop the process starts a direct call can replace
+bytecodeformattest            | keep        | -                     | the typed image format: every instruction form, EXT and WIDE, constant pools and frame layout tables round-trip
 cabitest                      | port        | -                     | C interop: canonical identity is nominal and module qualified; description carries target layout and semantic fingerprints
 cachestamptest                | port        | -                     | the project model: What a stored answer is stamped with, and where it is stored; drop the process starts a direct call can replace
 callableconstructiontest      | port        | -                     | the checker: legacy keyword is an unbound identifier; default construction and aliases
@@ -145,6 +146,7 @@ corewarnlogtest               | retire-with | collector-and-barrier | routes the
 corpustest                    | retire      | -                     | the superset oracle: real-world untyped Lua parses and round-trips, which no longer holds without Lua compatibility
 coveragereporttest            | port        | -                     | the tools: What the coverage report says about a run, from the two files a run leaves; drop the process starts a direct call can replace
 coveragetest                  | port        | -                     | the tools: The report is deliberately static: exercise it as a user does, through the public command, and inspect the artifacts rather than reaching into its implementation; drop the process starts a direct call can replace
+declarationstest              | keep        | -                     | the typed core's generator: numbering, refusals, binding times and the checked-in opcode table
 declarationwitnessestest      | port        | -                     | the checker: interface witnesses preserve nominal capabilities; annotation sources normalize equivalent paths
 declaredborrowtest            | port        | -                     | the checker: a definition keeps its declared self borrow; a definition borrows its renamed explicit argument
 declaredmoduletest            | port        | -                     | the project model: parses checks and runs declared exports; a value carrying export is refused beside an export assignment; drop the process starts a direct call can replace
@@ -475,6 +477,7 @@ timerstest                    | port        | -                     | integratio
 tlstest                       | port        | -                     | the standard library: omitted authority uses the configured system roots; close returns when the peer has stopped reading; drop the process starts a direct call can replace
 toollayeringtest              | port        | -                     | the tools: The compiler may not depend on the tools built on it
 tracebacktest                 | port        | -                     | the standard library: debug.traceback([thread,] [message [, level]]): the message, then a 'stack traceback:' listing of the levels from `level` outward
+typedruntest                  | port        | -                     | the typed interpreter: typed programs answer as untyped ones do, loops stop before their counter wraps, typed division by zero raises
 typedtest                     | port        | -                     | the parser: local annotations; type expressions
 typefactoriestest             | port        | -                     | the standard library: layout only loading does not initialize workgroups or providers; factories remain callable through stored references
 typeleveltest                 | port        | -                     | the type system: integer literal identities preserve the whole signed domain; arithmetic requires a concrete float operand to infer float; drop the process starts a direct call can replace
