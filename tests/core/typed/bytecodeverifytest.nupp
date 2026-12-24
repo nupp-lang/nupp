@@ -1,5 +1,6 @@
 -- The typed image verifier (nupp.core.bytecode.verify): one valid function,
--- and one that breaks each rule it checks.
+-- and one that breaks each rule it checks; and the loader that runs it on
+-- every code section it admits (nupp.core.bytecode.loader).
 local test = require("assert")
 
 -- The format is internal to the `nupp` namespace, so the suite reaches it by
@@ -8,47 +9,111 @@ local loader: any = require
 local words: any = loader("nupp.core.bytecode.words")
 local verify: any = loader("nupp.core.bytecode.verify")
 local opcodes: any = loader("nupp.core.bytecode.opcodes")
+local codesection: any = loader("nupp.core.bytecode.loader")
 
 local M = {}
 
--- The real table, and one with an opcode that suspends and one that reads the
--- constant pool, which no family declares yet.
+-- The real table, and one with the opcodes no family declares yet: one that
+-- suspends, one that reads the constant pool, calls, stores, a span's count
+-- and an access that cites a bounds fact.
 local CODES = words.opcodeTable()
+
+-- A fixture opcode numbered `number`.
+local function fixture(
+    number: integer,
+    name: string,
+    fields: {any},
+    role: string?,
+    pool: string?,
+    suspends: boolean?
+): any
+    return {
+        name = name,
+        constant = name:gsub("%.", "_"),
+        number = number,
+        extended = false,
+        flow = "next",
+        fields = fields,
+        allocates = false,
+        suspends = suspends == true,
+        role = role or "plain",
+        pool = pool or ""
+    }
+end
+
+local function field(class: string, mode: string, offset: integer): any
+    return {class = class, mode = mode, offset = offset, bytes = offset == 4 and 4 or 1}
+end
+
 local FIXTURES = (function(): any
     local list: {any} = {}
     for _, opcode in ipairs(opcodes.LIST) do
         list[#list + 1] = opcode
     end
+    list[#list + 1] = fixture(200, "YIELD", {}, nil, nil, true)
+    list[#list + 1] = fixture(201, "K.POOL", {field("i", "def", 1), field("k", "use", 4)}, nil, "i64")
     list[
         #list + 1
-    ] = {
-        name = "YIELD",
-        constant = "YIELD",
-        number = 200,
-        extended = false,
-        flow = "next",
-        fields = {},
-        allocates = false,
-        suspends = true
-    }
+    ] = fixture(202, "CALL", {field("i", "def", 1), field("i", "use", 2), field("k", "use", 4)}, "call", "function")
     list[
         #list + 1
-    ] = {
-        name = "K.POOL",
-        constant = "K_POOL",
-        number = 201,
-        extended = false,
-        flow = "next",
-        fields = {
-            {class = "i", mode = "def", offset = 1, bytes = 1},
-            {class = "k", mode = "use", offset = 4, bytes = 4}
-        },
-        allocates = false,
-        suspends = false
-    }
+    ] = fixture(203, "CALLC", {field("i", "def", 1), field("i", "use", 2), field("k", "use", 4)}, "callc", "csig")
+    list[
+        #list + 1
+    ] = fixture(204, "STOREF.GC", {field("v", "use", 1), field("v", "use", 2), field("n", "use", 3)}, "store.gc")
+    list[
+        #list + 1
+    ] = fixture(205, "STOREF.FRAME", {field("v", "use", 1), field("v", "use", 2), field("n", "use", 3)}, "store.frame")
+    list[#list + 1] = fixture(206, "SPANLEN", {field("i", "def", 1), field("v", "use", 2)}, "span.count")
+    list[
+        #list + 1
+    ] = fixture(
+        207,
+        "SPANGET.CITED",
+        {field("i", "def", 1), field("v", "use", 2), field("i", "use", 3)},
+        "element.cited"
+    )
 
     return words.opcodeTable(list)
 end)()
+
+-- The word each of `instructions` starts at under `codes`, and after them
+-- the word the last one ends at.
+local function starts(instructions: {any}, codes: any): {integer}
+    local out: {integer} = {}
+    local at: {integer} = {}
+    for index, instruction in ipairs(instructions) do
+        at[index] = #out
+        words.encode(codes, instruction, out)
+    end
+    at[#instructions + 1] = #out
+
+    return at
+end
+
+-- `instructions` with each jump's displacement taken from its target: a jump
+-- written `{"JMP", "@3"}` lands on the third instruction.
+local function assemble(instructions: {any}, codes: any): ({any}, {integer})
+    local placed: {any} = {}
+    for index, instruction in ipairs(instructions) do
+        local copy: {any} = {}
+        for at, value in ipairs(instruction) do
+            copy[at] = type(value) == "string" and at > 1 and 0 or value
+        end
+        placed[index] = copy
+    end
+    local at = starts(placed, codes)
+    for index, instruction in ipairs(instructions) do
+        for slot, value in ipairs(instruction) do
+            if slot > 1 and type(value) == "string" then
+                local target = tonumber((value as string):sub(2)) as integer
+                placed[index][slot] = at[target] - at[index + 1]
+            end
+        end
+    end
+
+    return placed, starts(placed, codes)
+end
 
 -- A function of `instructions` over the valid function's frame, changed by
 -- `edit` when one is given.
@@ -207,6 +272,15 @@ function M.constantsNameEntriesOfThePool(): nil
         "operand 2 names constant 1 of 1",
         FIXTURES
     )
+    refused(
+        fn(reading, FIXTURES, function(made: any): nil
+            made.pool = {{kind = "f64", value = 7}}
+            made.layout.safepoints = {}
+        end),
+        1,
+        "operand 2 names constant 0 of kind f64, where K.POOL reads kind i64",
+        FIXTURES
+    )
 end
 
 function M.allocationsAndSuspensionsHaveSafepoints(): nil
@@ -238,6 +312,20 @@ function M.allocationsAndSuspensionsHaveSafepoints(): nil
         3,
         "names slot 1, which is not traced"
     )
+    -- The first box is read after the second is made, so the second's
+    -- safepoint must hold it; the box each defines is not yet live.
+    local boxing = function(live: {integer}): any
+        return fn(
+            {{"ENTER", 1, 1, 0}, {"KINT", 0, 5}, {"BOX.I", 0, 0}, {"BOX.I", 1, 0}, {"UNBOX.I", 0, 0}, {"JMP", -5}},
+            nil,
+            function(made: any): nil
+                made.layout.kinds = {"box", "box", "raw", "raw"}
+                made.layout.safepoints = {{position = 2, live = {}}, {position = 3, live = live}}
+            end
+        )
+    end
+    test.eq(refusal(boxing({0})), "")
+    refused(boxing({}), 3, "the safepoint leaves out live value slot 0")
 end
 
 function M.onlyASuspendingFunctionSuspends(): nil
@@ -305,6 +393,355 @@ function M.structsAndCleanupsNameSlotsTheyMayHold(): nil
             end)
         ),
         ""
+    )
+end
+
+-- A function of `instructions` under the fixture table with `kinds` for its
+-- frame and `edit` applied to it.
+local function framed(instructions: {any}, kinds: {string}, edit: (function(any): nil)?): any
+    local made = {
+        name = "sample",
+        code = words.encodeAll(FIXTURES, (assemble(instructions, FIXTURES))),
+        pool = {},
+        layout = {kinds = kinds, structs = {}, safepoints = {}, cleanups = {}, suspends = false}
+    }
+    if edit ~= nil then
+        edit(made)
+    end
+
+    return made
+end
+
+-- What verifying function `index` of `image` raises, or "" when it passes.
+local function refusalIn(image: any, index: integer?): string
+    local ok, problem = pcall(verify.verify, FIXTURES, image.functions[index or 1], image)
+    if ok then
+        return ""
+    end
+
+    return tostring(problem)
+end
+
+local function refusedIn(image: any, word: integer, why: string): nil
+    local problem = refusalIn(image)
+    test(problem:find(("verify: sample@%d: "):format(word), 1, true) ~= nil, problem)
+    test(problem:find(why, 1, true) ~= nil, ("%q is not %q"):format(problem, why))
+end
+
+-- An image whose first function calls `opcode` with constant `entry`, and
+-- whose second takes and gives an integer.
+local function calling(opcode: string, entry: any, edit: (function(any): nil)?): any
+    local caller = framed(
+        {
+            {"ENTER", 2, 0, 0},
+            {opcode, 0, 1, 0},
+            {"JMP", "@3"}
+        },
+        {"raw", "raw"},
+        function(made: any): nil
+            made.pool = {entry}
+            made.layout.safepoints = {{position = 1, live = {}}}
+        end
+    )
+    local callee = framed({{"ENTER", 1, 0, 0}, {"JMP", "@2"}}, {"raw"}, function(made: any): nil
+        made.name = "callee"
+        made.signature = {params = {"i"}, results = {"i"}, suspends = false}
+    end)
+    local image = {functions = {caller, callee}, imports = {}, csigs = {}}
+    if edit ~= nil then
+        edit(image)
+    end
+
+    return image
+end
+
+function M.callsMatchTheSignaturesTheyCall(): nil
+    local known = {kind = "function", value = 1}
+    test.eq(refusalIn(calling("CALL", known)), "")
+    verify.verifyImage(FIXTURES, calling("CALL", known))
+    refusedIn(
+        calling("CALL", known, function(image: any): nil
+            image.functions[2].signature.params = {"f"}
+        end),
+        1,
+        "passes (i) to a function taking (f)"
+    )
+    refusedIn(
+        calling("CALL", known, function(image: any): nil
+            image.functions[2].signature.results = {}
+        end),
+        1,
+        "takes (i) from a function giving ()"
+    )
+    refusedIn(
+        calling("CALL", known, function(image: any): nil
+            image.functions[2].signature = nil
+        end),
+        1,
+        "calls function 1, which has no signature"
+    )
+    -- Ids past the image's functions are its imports.
+    local imported = function(image: any): nil
+        image.imports = {{params = {"i"}, results = {"i"}, suspends = false}}
+    end
+    test.eq(refusalIn(calling("CALL", {kind = "function", value = 2}, imported)), "")
+    refusedIn(calling("CALL", {kind = "function", value = 3}, imported), 1, "calls function 3 of 2 and 1 imports")
+    -- A call names a function constant, and a call is a safepoint.
+    refusedIn(calling("CALL", {kind = "i64", value = 1}), 1, "of kind i64, where CALL reads kind function")
+    refusedIn(
+        calling("CALL", known, function(image: any): nil
+            image.functions[1].layout.safepoints = {}
+        end),
+        1,
+        "CALL has no safepoint record"
+    )
+    local alone = calling("CALL", known)
+    local ok, problem = pcall(verify.verify, FIXTURES, alone.functions[1])
+    test(not ok and tostring(problem):find("CALL calls outside an image", 1, true) ~= nil, tostring(problem))
+end
+
+function M.cCallsMatchTheirCSignature(): nil
+    local entry = {kind = "csig", value = 0}
+    refusedIn(calling("CALLC", entry), 1, "calls C signature 0 of 0")
+    test.eq(
+        refusalIn(
+            calling("CALLC", entry, function(image: any): nil
+                image.csigs = {{params = {"i"}, results = {"i"}, suspends = false}}
+            end)
+        ),
+        ""
+    )
+    refusedIn(
+        calling("CALLC", entry, function(image: any): nil
+            image.csigs = {{params = {"i", "i"}, results = {"i"}, suspends = false}}
+        end),
+        1,
+        "passes (i) to a function taking (i, i)"
+    )
+end
+
+function M.onlyASuspendingFunctionCallsOneThatMaySuspend(): nil
+    local suspending = function(image: any): nil
+        image.imports = {{params = {"i"}, results = {"i"}, suspends = true}}
+    end
+    local entry = {kind = "function", value = 2}
+    refusedIn(
+        calling("CALL", entry, suspending),
+        1,
+        "CALL calls a function that may suspend in a function that may not"
+    )
+    test.eq(
+        refusalIn(
+            calling("CALL", entry, function(image: any): nil
+                suspending(image)
+                image.functions[1].layout.suspends = true
+            end)
+        ),
+        ""
+    )
+    -- A function's own signature says what its frame does.
+    local image = calling("CALL", {kind = "function", value = 1}, function(image: any): nil
+        image.functions[2].signature.suspends = true
+    end)
+    local problem = refusalIn(image, 2)
+    test(problem:find("verify: callee@0: the signature and the frame layout disagree", 1, true) ~= nil, problem)
+end
+
+function M.storesKeepThePointerDirection(): nil
+    local kinds = {"ref.gc", "ref.frame", "box", "ref.region"}
+    local storing = function(instruction: {any}): any
+        return {functions = {framed({{"ENTER", 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds)}}
+    end
+    test.eq(refusalIn(storing({"STOREF.GC", 0, 2, 0})), "")
+    test.eq(refusalIn(storing({"STOREF.GC", 0, 0, 1})), "")
+    test.eq(refusalIn(storing({"STOREF.FRAME", 1, 3, 0})), "")
+    refusedIn(storing({"STOREF.GC", 0, 1, 0}), 1, "stores value slot 1, a ref.frame slot, into a collected object")
+    refusedIn(storing({"STOREF.GC", 0, 3, 0}), 1, "stores value slot 3, a ref.region slot, into a collected object")
+    refusedIn(storing({"STOREF.GC", 1, 2, 0}), 1, "stores into value slot 1, a ref.frame slot, as a gc object")
+    refusedIn(storing({"STOREF.FRAME", 0, 2, 0}), 1, "stores into value slot 0, a ref.gc slot, as a frame object")
+end
+
+-- A loop over the span in value slot 0 that reads elements `cursor` and
+-- `cursor + 1`, two at a time, citing the fact its guard proves for each.
+-- Integer slots: 0 cursor, 1 count, 2 room, 3 step, 4 the guarded sum, 5 an
+-- element. `change` edits the instructions before they are placed.
+local LOOP = {
+    {"ENTER", 6, 0, 0},
+    {"KINT", 0, 0},
+    {"KINT", 2, 2},
+    {"KINT", 3, 2},
+    {"SPANLEN", 1, 0},
+    {"ADD.I64", 4, 0, 2},
+    {"JLT.I64", 1, 4, "@12"},
+    {"SPANGET.CITED", 5, 0, 0},
+    {"SPANGET.CITED", 5, 0, 0},
+    {"ADD.I64", 0, 0, 3},
+    {"JMP", "@6"},
+    {"JMP", "@12"}
+}
+
+-- `LOOP` with `edits` (instruction index to its replacement, or to `false`
+-- to drop it, by the original numbering) and its citations changed by `cite`.
+local function looping(edits: {[integer]: any}?, cite: (function(any, {integer}): nil)?): (any, {integer})
+    local list: {any} = {}
+    local renumber: {integer} = {}
+    for index, instruction in ipairs(LOOP) do
+        local edit = edits ~= nil and edits[index] or nil
+        renumber[index] = #list + 1
+        if edit ~= false then
+            list[#list + 1] = edit or instruction
+        end
+    end
+    renumber[#LOOP + 1] = #list + 1
+    -- Jump labels follow the instructions they name.
+    for index, instruction in ipairs(list) do
+        local copy: {any} = {}
+        for slot, value in ipairs(instruction) do
+            if slot > 1 and type(value) == "string" then
+                copy[slot] = "@" .. renumber[tonumber((value as string):sub(2)) as integer]
+            else
+                copy[slot] = value
+            end
+        end
+        list[index] = copy
+    end
+    local placed, at = assemble(list, FIXTURES)
+    local made = framed(placed, {"ref.gc", "box", "raw", "raw", "raw", "raw", "raw", "raw"})
+    made.citations = {
+        {position = at[renumber[8]], loop = at[renumber[6]], offset = 0},
+        {position = at[renumber[9]], loop = at[renumber[6]], offset = 1}
+    }
+    if cite ~= nil then
+        cite(made, at)
+    end
+
+    return {functions = {made}}, at
+end
+
+-- Checks that the loop `edits` and `cite` give is refused at the access
+-- `access` (8 or 9) with `why`.
+local function unproved(
+    edits: {[integer]: any}?,
+    cite: (function(any, {integer}): nil)?,
+    why: string,
+    access: integer?
+): nil
+    local image, at = looping(edits, cite)
+    local word = at[access or 8]
+    local problem = refusalIn(image)
+    test(problem:find(("verify: sample@%d: "):format(word), 1, true) ~= nil, problem)
+    test(problem:find(why, 1, true) ~= nil, ("%q is not %q"):format(problem, why))
+end
+
+-- Drops the citation of the second access, for a loop that replaces it.
+local function firstOnly(made: any): nil
+    made.citations[2] = nil
+end
+
+function M.aBoundsFactIsReDerivedFromTheBytecode(): nil
+    test.eq(refusalIn((looping())), "")
+    -- The room the guard checks covers only the offsets below it.
+    unproved(
+        nil,
+        function(made: any): nil
+            made.citations[2].offset = 2
+        end,
+        "offset 2 is not inside the room the loop guards",
+        9
+    )
+    -- Every cited access has a citation, and every citation an access.
+    unproved(
+        nil,
+        function(made: any): nil
+            made.citations[1] = made.citations[2]
+            made.citations[2] = nil
+        end,
+        "SPANGET.CITED cites no bounds fact"
+    )
+    local image, at = looping(nil, function(made: any, at: {integer}): nil
+        made.citations[3] = {position = at[10], loop = at[6], offset = 0}
+    end)
+    local problem = refusalIn(image)
+    test(
+        problem:find(("sample@%d: a bounds fact is cited where no cited access starts"):format(at[10]), 1, true) ~= nil,
+        problem
+    )
+end
+
+function M.aBoundsFactNeedsTheGuardAndTheCount(): nil
+    unproved({[7] = {"JLT.I64", 4, 1, "@12"}}, nil, "the loop's sum is not compared below its count")
+    unproved({[7] = {"JLT.I64", 1, 4, "@8"}}, nil, "the loop's sum is not compared below its count")
+    unproved({[6] = {"ADD.I64", 4, 1, 2}}, nil, "the loop does not open with ADD.I64 of integer slot 0")
+    unproved({[6] = {"ADD.I64", 4, 0, 1}}, nil, "offset 0 is not inside the room the loop guards")
+    unproved({[5] = {"SPANLEN", 1, 1}}, nil, "integer slot 1 counts another span than value slot 0")
+    unproved({[5] = {"KINT", 1, 100}}, nil, "integer slot 1 is not the span's count")
+    unproved({[9] = {"MOV.V", 0, 1}}, firstOnly, "value slot 0 is defined again")
+end
+
+function M.aBoundsFactNeedsTheCursorToStepUpOnce(): nil
+    unproved({[2] = {"KINT", 0, -1}}, nil, "integer slot 0 does not start at a constant of at least zero")
+    unproved({[10] = {"ADD.I64", 0, 0, 1}}, nil, "integer slot 0 is not stepped by a constant above zero")
+    unproved({[10] = {"ADD.I64", 0, 0, 0}}, nil, "integer slot 0 is not stepped by a constant above zero")
+    unproved({[9] = {"KINT", 0, 0}}, firstOnly, "integer slot 0 is defined at word")
+    -- The loop is closed by a jump back to its first word, is entered there
+    -- alone, and runs forward.
+    unproved({[11] = {"JMP", "@12"}}, nil, "no jump back to word")
+    unproved({[5] = {"JLT.I64", 1, 1, "@8"}}, nil, "jumps into the loop")
+    unproved({[9] = {"JLT.I64", 1, 1, "@8"}}, firstOnly, "jumps back to word")
+end
+
+-- The words of `image`'s code section.
+local function section(image: any): {integer}
+    local out: {integer} = {}
+    codesection.encode(image.functions, out)
+
+    return out
+end
+
+-- What loading `words` raises, or "" when it admits them.
+local function loadRefusal(words: {integer}, interface: any?): string
+    local ok, problem = pcall(codesection.load, FIXTURES, words, interface)
+    if ok then
+        return ""
+    end
+
+    return tostring(problem)
+end
+
+function M.theLoaderAdmitsOnlyCodeThatVerifies(): nil
+    local words = section((looping()))
+    local admitted = codesection.load(FIXTURES, words)
+    test.eq(#admitted.functions, 1)
+    test.eq(admitted.functions[1].name, "0")
+    test.eq(#admitted.functions[1].citations, 2)
+    test.eq(admitted.functions[1].citations[2].offset, 1)
+    -- The last word is the second citation's offset: past the room, the fact
+    -- no longer holds and the section is refused.
+    words[#words] = 2
+    local problem = loadRefusal(words)
+    test(
+        problem:find("verify: 0@", 1, true) ~= nil and problem:find("offset 2 is not inside the room", 1, true) ~= nil,
+        problem
+    )
+    words[#words] = nil
+    test(loadRefusal(words):find("code section: a citation is cut short", 1, true) ~= nil)
+    words[#words + 1] = 1
+    words[#words + 1] = 0
+    test(loadRefusal(words):find("code section: 1 words follow the last function", 1, true) ~= nil)
+end
+
+function M.theLoaderChecksCallsAgainstTheInterface(): nil
+    local image = calling("CALL", {kind = "function", value = 1})
+    local words = section(image)
+    local signature = {params = {"i"}, results = {"i"}, suspends = false}
+    test.eq(loadRefusal(words, {signatures = {[2] = signature}}), "")
+    test(loadRefusal(words):find("verify: 0@1: calls function 1, which has no signature", 1, true) ~= nil)
+    local imported = section(calling("CALL", {kind = "function", value = 2}))
+    test.eq(loadRefusal(imported, {signatures = {[2] = signature}, imports = {signature}}), "")
+    test(
+        loadRefusal(imported, {
+            signatures = {[2] = signature}
+        }):find("calls function 2 of 2 and 0 imports", 1, true) ~= nil
     )
 end
 

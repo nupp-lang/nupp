@@ -421,7 +421,7 @@ graph TD
     - Each allocation site's opcode names its storage class, an in-process test checks one site per class against the proof that admitted it, and the verifier refuses a store of a `ref.frame`, `ref.region` or `ref.owned` slot into a collected object.
   - [ ] `interp-lower-generics` Lower generic instantiations once per build
     - An instantiation is lowered once per build and shared across same-layout type arguments, and a cold one takes the dictionary variant, each shown by an in-process test.
-  - [ ] `interp-verifier` Verify images by one linear pass (R5)
+  - [x] `interp-verifier` Verify images by one linear pass (R5)
     - The verifier checks every rule in [verification and trust](../../design/planning/rewrite-core/typed-bytecode.md#verification-and-trust), and an in-process test feeds it one image breaking each rule.
 - [ ] `interp-handlers` Write the handlers and generate the interpreter (**PHASE**) (**PARALLEL**)
   - [ ] `interp-handlers-scalar` Write the control, arithmetic, compare and convert handlers (R1, R2)

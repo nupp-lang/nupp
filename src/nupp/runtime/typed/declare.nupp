@@ -37,7 +37,15 @@ export type Family = {
     suspends: boolean,
 
     --- Whether its opcodes are in the space `EXT` selects.
-    extended: boolean?
+    extended: boolean?,
+
+    --- What the verifier checks it for beyond its operands, one of
+    --- nupp.build.declarations.ROLES: `plain` when it is left out.
+    role: string?,
+
+    --- The kind of constant pool entry its `k` operand names, which a call's
+    --- role fixes and any other family with a `k` operand states.
+    pool: string?
 }
 
 --- Declares a family. The generator reads the table where it is written, so

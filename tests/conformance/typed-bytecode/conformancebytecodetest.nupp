@@ -199,17 +199,47 @@ conformance.case(
     INTERPRETER
 )
 
-conformance.case(
-    "typed-bytecode#verification-and-trust",
-    "the loader verifies every image",
-    function(): nil
-        conformance.present("src/nupp/core/bytecode/verify.nupp")
-        -- The verifier alone is not the rule: the loader runs it on every
-        -- image it admits.
-        conformance.present("src/nupp/runtime/typed/loader.nupp")
-        conformance.holds("src/nupp/runtime/typed/loader.nupp", "verify")
-    end,
-    INTERPRETER
-)
+conformance.case("typed-bytecode#verification-and-trust", "the loader verifies every image", function(): nil
+    -- The format is internal to the `nupp` namespace, so the case reaches it
+    -- by name when it runs.
+    local loader: any = require
+    local words: any = loader("nupp.core.bytecode.words")
+    local codesection: any = loader("nupp.core.bytecode.loader")
+    local codes = words.opcodeTable()
+
+    -- A function that boxes an integer it converted, at a safepoint that
+    -- holds the box, and the same function with its safepoint record dropped.
+    local function section(safepoints: {any}): {integer}
+        local fn = {
+            name = "boxing",
+            code = words.encodeAll(codes, {
+                {"ENTER", 1, 1, 0},
+                {"KINT", 0, 5},
+                {"I2F", 0, 0},
+                {"BOX.I", 0, 0},
+                {"JMP", -4}
+            }),
+            pool = {},
+            layout = {
+                kinds = {"box", "raw", "raw"},
+                structs = {},
+                safepoints = safepoints,
+                cleanups = {},
+                suspends = false
+            }
+        }
+        local out: {integer} = {}
+        codesection.encode({fn}, out)
+
+        return out
+    end
+
+    test.eq(#codesection.load(codes, section({{position = 3, live = {0}}})).functions, 1)
+    local ok, problem = pcall(codesection.load, codes, section({}))
+    test(
+        not ok and tostring(problem):find("verify: 0@3: BOX.I has no safepoint record", 1, true) ~= nil,
+        tostring(problem)
+    )
+end)
 
 return conformance.suite()

@@ -5,8 +5,10 @@ The loader's check of a typed function, by one linear pass over its words
 (specs/design/planning/rewrite-core/typed-bytecode.md#verification-and-trust).
 It decodes each instruction (nupp.core.bytecode.words) once, checks each
 operand against the frame layout table (nupp.core.bytecode.layout) and the
-constant pool (nupp.core.bytecode.pool), and checks the jumps and safepoints
-it collected once the pass has seen every instruction start.
+constant pool (nupp.core.bytecode.pool), and checks the jumps, safepoints and
+cited facts it collected once the pass has seen every instruction start. The
+safepoints' live sets are held to the value slots' liveness, which goes round
+each loop until it settles.
 
 A refusal is raised as `verify: FUNCTION@WORD: why`, with the function's name
 and the 0-based word the instruction or record it is about starts at.
@@ -33,28 +35,59 @@ It checks:
 - operand kinds against the frame layout table, and the windows' kinds;
 - that every jump lands on an instruction of the function;
 - that the last instruction does not run off the end of the function;
-- that each constant index names an entry of the pool;
-- that every instruction whose opcode allocates or suspends has a safepoint
-  record, every record is at an instruction, and its live slots are traced
-  (`box` or `ref.*`);
+- that each constant index names an entry of the pool, of the kind its
+  opcode's `pool` declares;
+- that every instruction whose opcode allocates, suspends or calls has a
+  safepoint record, every record is at an instruction, its live slots are
+  traced (`box` or `ref.*`), and it holds every value slot read after the
+  safepoint before it is written again;
 - that a function whose may-suspend flag is clear holds no opcode that
-  suspends;
+  suspends and calls no function whose flag is set;
+- call signatures, against the callee's or the import's signature, or the C
+  signature a `callc` names;
+- placement provenance on every store: a store names its destination's
+  storage class, its object operand is a slot of that class, and a store into
+  a collected object holds no `ref.frame`, `ref.region` or `ref.owned` slot;
+- each bounds-fact citation, re-derived from the bytecode alone;
 - that each struct range lies in the frame and overlaps no other, and each
   cleanup releases a slot that can be released: an affine value's `ref.owned`
   slot, or a deferred closure's `box` or `ref.gc` slot.
 
-Not yet checked, because the opcode table declares nothing they read:
+An opcode's `role` (nupp.build.declarations.ROLES) says which of the call,
+store and element rules it is held to. Until the call, memory and element
+handlers fix their operands, the rules read them by class and order:
 
-- call signatures against callee and import signatures, and suspension flags
-  on calls: `interp-handlers-calls` and `interp-handlers-suspend` declare the
-  call opcodes;
-- placement provenance on stores, which refuses a `ref.frame`, `ref.region` or
-  `ref.owned` slot stored into a collected object: `interp-lower-placement`
-  and `interp-handlers-memory` declare the store and allocation opcodes;
-- the kind of pool entry a constant-loading opcode reads: the table gains it
-  with the first opcode that has a `k` operand;
-- bounds-fact citations: `interp-specialized` declares the element access
-  opcodes that cite them.
+- a call's register operands it reads are its arguments, and those it
+  defines are its results, in field order, each of the class of the
+  signature's parameter or result there. Its `k` operand names a `function`
+  entry, whose id is a function of the image below the image's function
+  count and an import above it, or a `csig` entry indexing the image's C
+  signatures;
+- a store's first value operand is the object it stores into, and the last
+  register operand it reads after that is the value it stores;
+- an element access's first value operand is the span, and its first integer
+  operand is the index.
+
+A citation names a cited access's word, the first word of the loop that
+proves it and the offset `k` of the element it reads from the index. It holds
+when the bytecode alone shows the fragment of
+[runtime contracts 3.4](../../../../specs/design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#3-bytecode-and-the-verifier):
+
+- one `JMP` back to the loop's first word follows the access, closing the
+  loop, which no jump from outside it enters past that word and in which no
+  jump goes back to a word after it;
+- the loop opens with `ADD.I64 t, cursor, room` and `JLT.I64 count, t`,
+  leaving the loop, where `room` is a constant above `k`;
+- `count` is defined once, before the loop, by the `span.count` of the span
+  the access reads, which nothing defines again after it;
+- `cursor` starts as a constant of at least zero before the loop, and the
+  loop's only other definition of it, after the access, is
+  `ADD.I64 cursor, cursor, step` with `step` a constant above zero.
+
+A constant is an integer slot defined once, by `KINT` or `KI64`, in the
+function's straight-line opening, which runs before any other instruction.
+A fact carried from one span to another through `GUARDLENLE` waits for the
+element handlers that add it.
 ]]
 
 const opcodes = require("nupp.core.bytecode.opcodes")
@@ -62,13 +95,39 @@ const words = require("nupp.core.bytecode.words")
 const pool = require("nupp.core.bytecode.pool")
 const layout = require("nupp.core.bytecode.layout")
 
---- One function of an image: its name, its code words, its constant pool and
---- its frame layout table.
+--- What a function takes and gives, by register class (`i`, `f` or `v`), and
+--- whether it may suspend.
+export type Signature = {
+    params: {string},
+    results: {string},
+    suspends: boolean
+}
+
+--- A cited access's bounds fact: the access's word, the first word of the
+--- loop that proves it and the offset of the element it reads from its index.
+export type Citation = {
+    position: integer,
+    loop: integer,
+    offset: integer
+}
+
+--- One function of an image: its name, its code words, its constant pool, its
+--- frame layout table, the signature it is called by and its cited facts.
 export type Function = {
     name: string,
     code: {integer},
     pool: {pool.Entry},
-    layout: layout.Layout
+    layout: layout.Layout,
+    signature: Signature?,
+    citations: {Citation}?
+}
+
+--- An image's functions, the signatures of the functions it imports and the
+--- C signatures it calls through.
+export type Image = {
+    functions: {Function},
+    imports: {Signature}?,
+    csigs: {Signature}?
 }
 
 -- One decoded instruction: the word it starts at, the word after it, its
@@ -89,13 +148,55 @@ local type Windows = {
     vectors: integer
 }
 
+-- A jump: the instruction it is in and the word it lands on.
+local type Jump = {
+    source: Decoded,
+    target: integer
+}
+
+-- What one pass over a function learned: each instruction start, its jumps,
+-- each register's definitions (keyed `i3`, `v0`) and where the straight-line
+-- opening ends.
+local type Pass = {
+    fn: Function,
+    decoded: {Decoded},
+    starts: {[integer]: Decoded},
+    jumps: {Jump},
+    defs: {[string]: {Decoded}},
+    opening: integer
+}
+
+-- The storage classes whose references a collected object may not hold.
+const UNCOLLECTED: {[string]: boolean} = {["ref.frame"] = true, ["ref.region"] = true, ["ref.owned"] = true}
+
 -- The kinds a slot of the value window may have.
 local function valueKind(kind: string): boolean
     return kind == "box" or kind:sub(1, 4) == "ref."
 end
 
+local function register(class: string): boolean
+    return class == "i" or class == "f" or class == "v"
+end
+
 local function refuse(fn: Function, word: integer, why: string): never
     error(("verify: %s@%d: %s"):format(fn.name, word, why), 0)
+end
+
+-- Operand `index` of `item`.
+local function operand(item: Decoded, index: integer): integer
+    return item.instruction[index + 1] as integer
+end
+
+-- The index of `item`'s first operand of `class` and `mode`, after operand
+-- `after`, or 0.
+local function find(item: Decoded, class: string, mode: string, after: integer): integer
+    for index, field in ipairs(item.opcode.fields) do
+        if index > after and field.class == class and field.mode == mode then
+            return index
+        end
+    end
+
+    return 0
 end
 
 -- Each word of `fn` an instruction starts at, decoded, in order.
@@ -214,22 +315,430 @@ local function records(fn: Function): nil
             )
         end
     end
+    local signature = fn.signature
+    if signature ~= nil and signature.suspends ~= frame.suspends then
+        refuse(fn, 0, "the signature and the frame layout disagree on whether it may suspend")
+    end
 end
 
---- Verifies function `fn` under the opcode table `codes`.
+-- The classes of `item`'s register operands of `mode`, in field order.
+local function classes(item: Decoded, mode: string): {string}
+    local out: {string} = {}
+    for _, field in ipairs(item.opcode.fields) do
+        if register(field.class) and field.mode == mode then
+            out[#out + 1] = field.class
+        end
+    end
+
+    return out
+end
+
+local function same(a: {string}, b: {string}): boolean
+    if #a ~= #b then
+        return false
+    end
+    for index, value in ipairs(a) do
+        if b[index] ~= value then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- The signature the call `item` calls through, by its constant `entry`.
+local function callee(fn: Function, item: Decoded, entry: pool.Entry, image: Image?): Signature
+    if image == nil then
+        refuse(fn, item.at, item.opcode.name .. " calls outside an image")
+    end
+    local known = image as Image
+    local id = entry.value
+    if item.opcode.role == "callc" then
+        local csigs = known.csigs or {}
+        local found = csigs[id + 1]
+        if found == nil then
+            refuse(fn, item.at, ("calls C signature %d of %d"):format(id, #csigs))
+        end
+
+        return found as Signature
+    end
+    local functions = known.functions
+    if id < #functions then
+        local target = functions[id + 1]
+        if target.signature == nil then
+            refuse(fn, item.at, ("calls function %d, which has no signature"):format(id))
+        end
+
+        return target.signature as Signature
+    end
+    local imports = known.imports or {}
+    local found = imports[id - #functions + 1]
+    if found == nil then
+        refuse(fn, item.at, ("calls function %d of %d and %d imports"):format(id, #functions, #imports))
+    end
+
+    return found as Signature
+end
+
+-- Checks the call `item` against what it calls.
+local function call(fn: Function, item: Decoded, entry: pool.Entry, image: Image?): nil
+    local signature = callee(fn, item, entry, image)
+    local args = classes(item, "use")
+    local results = classes(item, "def")
+    if not same(args, signature.params) then
+        refuse(
+            fn,
+            item.at,
+            (
+                "passes (%s) to a function taking (%s)"
+            ):format(table.concat(args, ", "), table.concat(signature.params, ", "))
+        )
+    end
+    if not same(results, signature.results) then
+        refuse(
+            fn,
+            item.at,
+            (
+                "takes (%s) from a function giving (%s)"
+            ):format(table.concat(results, ", "), table.concat(signature.results, ", "))
+        )
+    end
+    if signature.suspends and not fn.layout.suspends then
+        refuse(fn, item.at, item.opcode.name .. " calls a function that may suspend in a function that may not")
+    end
+end
+
+-- Checks the store `item`'s destination and the reference it stores.
+local function store(fn: Function, item: Decoded): nil
+    local class = item.opcode.role:sub(7)
+    local object = find(item, "v", "use", 0)
+    if object == 0 then
+        refuse(fn, item.at, item.opcode.name .. " stores into no object")
+    end
+    local slot = operand(item, object)
+    local kind = fn.layout.kinds[slot + 1] as string
+    if kind ~= "ref." .. class then
+        refuse(fn, item.at, ("stores into value slot %d, a %s slot, as a %s object"):format(slot, kind, class))
+    end
+    local stored: integer = 0
+    for index, field in ipairs(item.opcode.fields) do
+        if index > object and register(field.class) and field.mode == "use" then
+            stored = index
+        end
+    end
+    if stored == 0 or item.opcode.fields[stored].class ~= "v" or class ~= "gc" then
+        return nil
+    end
+    local value = operand(item, stored)
+    local held = fn.layout.kinds[value + 1] as string
+    if UNCOLLECTED[held] then
+        refuse(fn, item.at, ("stores value slot %d, a %s slot, into a collected object"):format(value, held))
+    end
+end
+
+-- The value of the constant integer slot `slot` the loop at `loop` reads, or
+-- nil when it is not one.
+local function constant(pass: Pass, slot: integer, loop: integer): integer?
+    local defs = pass.defs["i" .. slot] or {}
+    if #defs ~= 1 then
+        return nil
+    end
+    local def = defs[1]
+    local name = def.opcode.name
+    if def.at >= pass.opening or def.at >= loop or (name ~= "KINT" and name ~= "KI64") then
+        return nil
+    end
+
+    return operand(def, 2)
+end
+
+-- Re-derives the bounds fact `citation` the access `item` cites.
+local function cited(pass: Pass, item: Decoded, citation: Citation): nil
+    local fn = pass.fn
+
+    local function fail(why: string): never
+        refuse(fn, item.at, "the cited bounds fact does not hold: " .. why)
+    end
+
+    local loop = citation.loop
+    local header = pass.starts[loop]
+    if header == nil or loop >= item.at then
+        fail(("no loop starts at word %d before the access"):format(loop))
+    end
+    -- The loop: from its first word to the first jump back to it after the
+    -- access.
+    local close = -1
+    for _, jump in ipairs(pass.jumps) do
+        local source = jump.source
+        if jump.target == loop
+            and source.opcode.flow == "jump"
+            and source.at > item.at
+            and (close < 0 or source.at < close)
+        then
+            close = source.at
+        end
+    end
+    if close < 0 then
+        fail(("no jump back to word %d closes a loop around the access"):format(loop))
+    end
+    for _, jump in ipairs(pass.jumps) do
+        local source = jump.source.at
+        local inside = source >= loop and source <= close
+        if jump.target > loop and jump.target <= close then
+            if not inside then
+                fail(("word %d jumps into the loop at word %d"):format(source, jump.target))
+            elseif jump.target <= source then
+                fail(("word %d jumps back to word %d inside the loop"):format(source, jump.target))
+            end
+        end
+    end
+    -- The guard: `ADD.I64 t, cursor, room`, then `JLT.I64 count, t` out of
+    -- the loop.
+    local span = operand(item, find(item, "v", "use", 0))
+    local cursor = operand(item, find(item, "i", "use", 0))
+    local guard = pass.starts[header.after]
+    if header.opcode.name ~= "ADD.I64" or operand(header, 2) ~= cursor or operand(header, 1) == cursor then
+        fail(("the loop does not open with ADD.I64 of integer slot %d"):format(cursor))
+    end
+    local sum = operand(header, 1)
+    local exit = guard ~= nil and guard.after + operand(guard, 3) or loop
+    if guard == nil
+        or guard.opcode.name ~= "JLT.I64"
+        or operand(guard, 2) ~= sum
+        or (exit >= loop and exit <= close)
+    then
+        fail("the loop's sum is not compared below its count on the way out of it")
+    end
+    local room = constant(pass, operand(header, 3), loop)
+    if room == nil or (room as integer) <= citation.offset or citation.offset < 0 then
+        fail(("offset %d is not inside the room the loop guards"):format(citation.offset))
+    end
+    -- The count: the span's, loaded once before the loop.
+    local count = operand(guard as Decoded, 1)
+    local counts = pass.defs["i" .. count] or {}
+    local load = counts[1]
+    if #counts ~= 1 or load.opcode.role ~= "span.count" or load.at >= loop then
+        fail(("integer slot %d is not the span's count, loaded once before the loop"):format(count))
+    end
+    if operand(load, find(load, "v", "use", 0)) ~= span then
+        fail(("integer slot %d counts another span than value slot %d"):format(count, span))
+    end
+    for _, def in ipairs(pass.defs["v" .. span] or {}) do
+        if def.at > load.at then
+            fail(("value slot %d is defined again at word %d"):format(span, def.at))
+        end
+    end
+    -- The cursor: a constant of at least zero, stepped once by a constant
+    -- above zero after the access.
+    local start: integer? = nil
+    local step: Decoded? = nil
+    for _, def in ipairs(pass.defs["i" .. cursor] or {}) do
+        if def.at < loop and def.at < pass.opening and def.opcode.name == "KINT" and start == nil then
+            start = operand(def, 2)
+        elseif def.at > item.at
+            and def.at < close
+            and def.opcode.name == "ADD.I64"
+            and step == nil
+            and operand(def, 2) == cursor
+        then
+            step = def
+        else
+            fail(("integer slot %d is defined at word %d"):format(cursor, def.at))
+        end
+    end
+    if start == nil or (start as integer) < 0 then
+        fail(("integer slot %d does not start at a constant of at least zero"):format(cursor))
+    end
+    local by = step ~= nil and constant(pass, operand(step as Decoded, 3), loop) or nil
+    if by == nil or (by as integer) <= 0 then
+        fail(("integer slot %d is not stepped by a constant above zero"):format(cursor))
+    end
+end
+
+-- The value slots `item` reads and defines.
+local function valueSlots(item: Decoded, mode: string): {integer}
+    local out: {integer} = {}
+    for index, field in ipairs(item.opcode.fields) do
+        if field.class == "v" and field.mode == mode then
+            out[#out + 1] = operand(item, index)
+        end
+    end
+
+    return out
+end
+
+-- The instructions execution may go to after `item`.
+local function successors(pass: Pass, item: Decoded): {Decoded}
+    local out: {Decoded} = {}
+    local flow = item.opcode.flow
+    if flow == "next" or flow == "branch" then
+        local following = pass.starts[item.after]
+        if following ~= nil then
+            out[#out + 1] = following
+        end
+    end
+    if flow == "jump" or flow == "branch" then
+        for index, field in ipairs(item.opcode.fields) do
+            if field.class == "j" then
+                out[#out + 1] = pass.starts[item.after + operand(item, index)] as Decoded
+            end
+        end
+    end
+
+    return out
+end
+
+-- Checks that each safepoint's live set holds every value slot read after
+-- it before it is written again, by the slots' liveness.
+local function liveAtSafepoints(pass: Pass): nil
+    local fn = pass.fn
+    local liveIn: {[integer]: {[integer]: boolean}} = {}
+    local liveOut: {[integer]: {[integer]: boolean}} = {}
+    for _, item in ipairs(pass.decoded) do
+        liveIn[item.at] = {}
+        liveOut[item.at] = {}
+    end
+    local changed = true
+    while changed do
+        changed = false
+        for position = #pass.decoded, 1, -1 do
+            local item = pass.decoded[position]
+            local out = liveOut[item.at] as {[integer]: boolean}
+            for _, successor in ipairs(successors(pass, item)) do
+                for slot in pairs(liveIn[successor.at] as {[integer]: boolean}) do
+                    if not out[slot] then
+                        out[slot] = true
+                        changed = true
+                    end
+                end
+            end
+            local into = liveIn[item.at] as {[integer]: boolean}
+            local defined: {[integer]: boolean} = {}
+            for _, slot in ipairs(valueSlots(item, "def")) do
+                defined[slot] = true
+            end
+            for slot in pairs(out) do
+                if not defined[slot] and not into[slot] then
+                    into[slot] = true
+                    changed = true
+                end
+            end
+            for _, slot in ipairs(valueSlots(item, "use")) do
+                if not into[slot] then
+                    into[slot] = true
+                    changed = true
+                end
+            end
+        end
+    end
+    for _, point in ipairs(fn.layout.safepoints) do
+        local item = pass.starts[point.position] as Decoded
+        local listed: {[integer]: boolean} = {}
+        for _, slot in ipairs(point.live) do
+            listed[slot] = true
+        end
+        local defined: {[integer]: boolean} = {}
+        for _, slot in ipairs(valueSlots(item, "def")) do
+            defined[slot] = true
+        end
+        local missing: {integer} = {}
+        for slot in pairs(liveOut[point.position] as {[integer]: boolean}) do
+            if not defined[slot] and not listed[slot] then
+                missing[#missing + 1] = slot
+            end
+        end
+        table.sort(missing)
+        if #missing > 0 then
+            refuse(fn, point.position, ("the safepoint leaves out live value slot %d"):format(missing[1]))
+        end
+    end
+end
+
+-- Checks `fn`'s citations: each names a cited access, and each cited access
+-- has one that holds.
+local function citations(pass: Pass): nil
+    local fn = pass.fn
+    local byPosition: {[integer]: Citation} = {}
+    for _, citation in ipairs(fn.citations or {}) do
+        local at = pass.starts[citation.position]
+        if at == nil or at.opcode.role ~= "element.cited" then
+            refuse(fn, citation.position, "a bounds fact is cited where no cited access starts")
+        end
+        if byPosition[citation.position] ~= nil then
+            refuse(fn, citation.position, "the access cites two bounds facts")
+        end
+        byPosition[citation.position] = citation
+    end
+    for _, item in ipairs(pass.decoded) do
+        if item.opcode.role == "element.cited" then
+            local citation = byPosition[item.at]
+            if citation == nil then
+                refuse(fn, item.at, item.opcode.name .. " cites no bounds fact")
+            end
+            cited(pass, item, citation as Citation)
+        end
+    end
+end
+
+-- Checks the operands of `item`, and its call or store, recording its jumps
+-- and definitions in `pass`.
+local function instruction(pass: Pass, item: Decoded, windows: Windows, image: Image?): nil
+    local fn = pass.fn
+    local opcode = item.opcode
+    for index, field in ipairs(opcode.fields) do
+        local value = operand(item, index)
+        local class = field.class
+        if register(class) then
+            slotOperand(fn, item.at, windows, class, value, index)
+            if field.mode == "def" then
+                local key = class .. value
+                local defs = pass.defs[key] or {}
+                defs[#defs + 1] = item
+                pass.defs[key] = defs
+            end
+        elseif class == "j" then
+            pass.jumps[#pass.jumps + 1] = {source = item, target = item.after + value}
+        elseif class == "k" then
+            if value < 0 or value >= #fn.pool then
+                refuse(fn, item.at, ("operand %d names constant %d of %d"):format(index, value, #fn.pool))
+            end
+            local entry = fn.pool[value + 1]
+            if entry.kind ~= opcode.pool then
+                refuse(
+                    fn,
+                    item.at,
+                    (
+                        "operand %d names constant %d of kind %s, where %s reads kind %s"
+                    ):format(index, value, entry.kind, opcode.name, opcode.pool == "" and "none" or opcode.pool)
+                )
+            end
+            if opcode.role == "call" or opcode.role == "callc" then
+                call(fn, item, entry, image)
+            end
+        elseif class ~= "n" then
+            refuse(fn, item.at, ("operand %d has class %s, which no slot or constant has"):format(index, class))
+        end
+    end
+    if opcode.role:sub(1, 6) == "store." then
+        store(fn, item)
+    end
+end
+
+--- Verifies function `fn` under the opcode table `codes`, with the calls it
+--- makes checked against `image`; a function that calls must be verified
+--- with its image.
 ---
 --- @raises string `verify: FUNCTION@WORD: why` for the first rule it breaks
-export function verify(codes: words.Table, fn: Function): nil
+export function verify(codes: words.Table, fn: Function, image: Image?): nil
     records(fn)
     local decoded = decodeAll(codes, fn)
     if #decoded == 0 or decoded[1].opcode.name ~= "ENTER" then
         refuse(fn, 0, "the first instruction is not ENTER")
     end
     local windows = windowsOf(fn, decoded[1])
-    local starts: {[integer]: Decoded} = {}
-    local jumps: {{integer}} = {}
+    local pass: Pass = {fn = fn, decoded = decoded, starts = {}, jumps = {}, defs = {}, opening = -1}
     for position, item in ipairs(decoded) do
-        starts[item.at] = item
+        pass.starts[item.at] = item
         local opcode = item.opcode
         if position > 1 and opcode.name == "ENTER" then
             refuse(fn, item.at, "ENTER is not the first instruction")
@@ -237,36 +746,28 @@ export function verify(codes: words.Table, fn: Function): nil
         if opcode.suspends and not fn.layout.suspends then
             refuse(fn, item.at, opcode.name .. " suspends in a function that may not")
         end
-        for index, field in ipairs(opcode.fields) do
-            local value = item.instruction[index + 1] as integer
-            local class = field.class
-            if class == "i" or class == "f" or class == "v" then
-                slotOperand(fn, item.at, windows, class, value, index)
-            elseif class == "j" then
-                jumps[#jumps + 1] = {item.at, item.after + value}
-            elseif class == "k" then
-                if value < 0 or value >= #fn.pool then
-                    refuse(fn, item.at, ("operand %d names constant %d of %d"):format(index, value, #fn.pool))
-                end
-            elseif class ~= "n" then
-                refuse(fn, item.at, ("operand %d has class %s, which no slot or constant has"):format(index, class))
-            end
+        if pass.opening < 0 and opcode.flow ~= "next" then
+            pass.opening = item.at
         end
+        instruction(pass, item, windows, image)
+    end
+    if pass.opening < 0 then
+        pass.opening = #fn.code
     end
 
     local last = decoded[#decoded]
     if last.opcode.flow ~= "jump" and last.opcode.flow ~= "stop" then
         refuse(fn, last.at, "the last instruction runs off the end of the function")
     end
-    for _, jump in ipairs(jumps) do
-        if starts[jump[2]] == nil then
-            refuse(fn, jump[1], ("the jump lands on word %d, where no instruction starts"):format(jump[2]))
+    for _, jump in ipairs(pass.jumps) do
+        if pass.starts[jump.target] == nil then
+            refuse(fn, jump.source.at, ("the jump lands on word %d, where no instruction starts"):format(jump.target))
         end
     end
 
     local marked: {[integer]: boolean} = {}
     for _, point in ipairs(fn.layout.safepoints) do
-        if starts[point.position] == nil then
+        if pass.starts[point.position] == nil then
             refuse(fn, point.position, "a safepoint is recorded where no instruction starts")
         end
         marked[point.position] = true
@@ -278,17 +779,29 @@ export function verify(codes: words.Table, fn: Function): nil
         end
     end
     for _, item in ipairs(decoded) do
-        if (item.opcode.allocates or item.opcode.suspends) and not marked[item.at] then
-            refuse(fn, item.at, item.opcode.name .. " has no safepoint record")
+        local opcode = item.opcode
+        local calls = opcode.role == "call" or opcode.role == "callc"
+        if (opcode.allocates or opcode.suspends or calls) and not marked[item.at] then
+            refuse(fn, item.at, opcode.name .. " has no safepoint record")
         end
+    end
+    liveAtSafepoints(pass)
+    citations(pass)
+end
+
+--- Verifies every function of `image` under `codes`.
+---
+--- @raises string the first refusal of the first function that breaks a rule
+export function verifyImage(codes: words.Table, image: Image): nil
+    for _, fn in ipairs(image.functions) do
+        verify(codes, fn, image)
     end
 end
 
---- Verifies every function of an image under `codes`.
+--- Verifies `functions`, an image that imports nothing and calls no C, under
+--- `codes`.
 ---
 --- @raises string the first refusal of the first function that breaks a rule
 export function verifyAll(codes: words.Table, functions: {Function}): nil
-    for _, fn in ipairs(functions) do
-        verify(codes, fn)
-    end
+    verifyImage(codes, {functions = functions})
 end

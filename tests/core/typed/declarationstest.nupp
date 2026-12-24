@@ -205,6 +205,36 @@ function M.operandsTheirPlaceCannotHoldAreRefused(): nil
     )
 end
 
+function M.rolesAndPoolKindsAreTheVerifiersToRead(): nil
+    -- What a role or a constant names reaches the compiler's table.
+    local calling = FAMILY:gsub("operands = {}", "operands = {d = \"k\"},\n    role = \"call\"")
+    local written = declarations.generate({
+        list = HEADER .. "NOP\n",
+        families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = calling}
+    })[declarations.TABLE_PATH]
+    test(written:find("role = \"call\"", 1, true) ~= nil, written)
+    test(written:find("pool = \"function\"", 1, true) ~= nil, written)
+    -- An unknown role, a constant of no kind, and a call through a constant
+    -- that is not a function are refused.
+    local cases = {
+        {"operands = {},\n    role = \"jump\"", "NOP has role jump, which the verifier does not know"},
+        {"operands = {d = \"k\"}", "NOP reads a constant and names no pool kind"},
+        {"operands = {d = \"k\"},\n    pool = \"bytes\"", "of kind bytes, which the pool has no kind of"},
+        {
+            "operands = {d = \"k\"},\n    role = \"callc\",\n    pool = \"function\"",
+            "NOP is a callc, whose constant is a csig entry"
+        }
+    }
+    for _, case in ipairs(cases) do
+        local family = FAMILY:gsub("operands = {}", case[1])
+        local problem = refusal({
+            list = HEADER .. "NOP\n",
+            families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = family}
+        }) or ""
+        test(problem:find(case[2], 1, true) ~= nil, ("%q is not %q"):format(problem, case[2]))
+    end
+end
+
 function M.fieldsComeInByteOrderWithTheirClass(): nil
     local opcodes: any = loader("nupp.core.bytecode.opcodes")
     local add = opcodes.BY_NAME["ADD.I64"]

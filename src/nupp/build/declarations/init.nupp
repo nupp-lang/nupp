@@ -49,6 +49,37 @@ export const PLACES: {[string]: {integer}} = {a = {1, 1}, b = {2, 1}, c = {3, 1}
 --- Where execution may go after an instruction.
 export const FLOWS: {[string]: boolean} = {next = true, jump = true, branch = true, stop = true}
 
+--- What the verifier (nupp.core.bytecode.verify) checks an instruction for
+--- beyond its operands: `plain` (the default); `call` and `callc`, which
+--- call the function or C signature their `k` operand names; `store.gc`,
+--- `store.frame`, `store.region` and `store.owned`, which store into an
+--- object of that storage class; `element`, an element access that checks its
+--- own bounds, and `element.cited`, one that cites a bounds fact; and
+--- `span.count`, which loads a span's count.
+export const ROLES: {
+    [string]: boolean
+} = {
+    plain = true,
+    call = true,
+    callc = true,
+    ["store.gc"] = true,
+    ["store.frame"] = true,
+    ["store.region"] = true,
+    ["store.owned"] = true,
+    element = true,
+    ["element.cited"] = true,
+    ["span.count"] = true
+}
+
+--- The kind of constant pool entry a role's `k` operand names, where the
+--- role fixes it.
+export const ROLE_POOLS: {[string]: string} = {call = "function", callc = "csig"}
+
+--- The kinds of constant pool entry (nupp.core.bytecode.pool.KINDS).
+export const POOLS: {
+    [string]: boolean
+} = {i64 = true, f64 = true, string = true, type = true, ["function"] = true, csig = true}
+
 -- The register class each type's `t` operands take.
 const TYPE_CLASSES: {[string]: string} = {I = "i", I64 = "i", F = "f", F64 = "f", V = "v"}
 
@@ -72,7 +103,9 @@ export type Opcode = {
     flow: string,
     fields: {Field},
     allocates: boolean,
-    suspends: boolean
+    suspends: boolean,
+    role: string,
+    pool: string
 }
 
 local function fail(message: string): never
@@ -168,6 +201,38 @@ export function opcodes(declared: {Family}, list: Numbering): {Opcode}
                     ):format(family.path, declaration.line, tostring(fields.name), tostring(flow))
                 )
             end
+            local role = fields.role or "plain"
+            if not ROLES[role] then
+                fail(
+                    (
+                        "%s:%d: %s has role %s, which the verifier does not know"
+                    ):format(family.path, declaration.line, tostring(fields.name), tostring(role))
+                )
+            end
+            local poolKind = fields.pool or ROLE_POOLS[role] or ""
+            if poolKind ~= "" and not POOLS[poolKind] then
+                fail(
+                    (
+                        "%s:%d: %s reads pool entries of kind %s, which the pool has no kind of"
+                    ):format(family.path, declaration.line, tostring(fields.name), tostring(poolKind))
+                )
+            end
+            if ROLE_POOLS[role] ~= nil and poolKind ~= ROLE_POOLS[role] then
+                fail(
+                    (
+                        "%s:%d: %s is a %s, whose constant is a %s entry"
+                    ):format(family.path, declaration.line, tostring(fields.name), role, ROLE_POOLS[role])
+                )
+            end
+            for _, text in pairs(fields.operands or {}) do
+                if text == "k" and poolKind == "" then
+                    fail(
+                        (
+                            "%s:%d: %s reads a constant and names no pool kind"
+                        ):format(family.path, declaration.line, tostring(fields.name))
+                    )
+                end
+            end
             for _, name in ipairs(expand(fields)) do
                 if byName[name] ~= nil then
                     fail(("%s:%d: %s is declared twice"):format(family.path, declaration.line, name))
@@ -204,7 +269,9 @@ export function opcodes(declared: {Family}, list: Numbering): {Opcode}
                     flow = flow,
                     fields = operandFields(family.path, declaration.line, name, fields.operands or {}),
                     allocates = fields.allocates == true,
-                    suspends = fields.suspends == true
+                    suspends = fields.suspends == true,
+                    role = role,
+                    pool = poolKind
                 }
             end
         end
@@ -508,7 +575,9 @@ local function compilerTable(list: Numbering, all: {Opcode}): string
         "    flow: string,",
         "    fields: {Field},",
         "    allocates: boolean,",
-        "    suspends: boolean",
+        "    suspends: boolean,",
+        "    role: string,",
+        "    pool: string",
         "}",
         "",
         "--- The image format version the numbering belongs to.",
@@ -529,7 +598,7 @@ local function compilerTable(list: Numbering, all: {Opcode}): string
         out[
             #out + 1
         ] = (
-            "    {name = %q, constant = %q, number = %d, extended = %s, flow = %q, fields = {%s}, allocates = %s, suspends = %s}%s"
+            "    {name = %q, constant = %q, number = %d, extended = %s, flow = %q, fields = {%s}, allocates = %s, suspends = %s, role = %q, pool = %q}%s"
         ):format(
             opcode.name,
             constantName(opcode.name),
@@ -539,6 +608,8 @@ local function compilerTable(list: Numbering, all: {Opcode}): string
             table.concat(fields, ", "),
             tostring(opcode.allocates),
             tostring(opcode.suspends),
+            opcode.role,
+            opcode.pool,
             index < #all and "," or ""
         )
     end

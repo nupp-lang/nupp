@@ -20,7 +20,9 @@ export type Opcode = {
     flow: string,
     fields: {Field},
     allocates: boolean,
-    suspends: boolean
+    suspends: boolean,
+    role: string,
+    pool: string
 }
 
 --- The image format version the numbering belongs to.
@@ -42,7 +44,9 @@ export const LIST: {
             {class = "n", mode = "use", offset = 3, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "MOV.I",
@@ -55,7 +59,9 @@ export const LIST: {
             {class = "i", mode = "use", offset = 2, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "MOV.F",
@@ -68,7 +74,9 @@ export const LIST: {
             {class = "f", mode = "use", offset = 2, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "MOV.V",
@@ -81,7 +89,9 @@ export const LIST: {
             {class = "v", mode = "use", offset = 2, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "KINT",
@@ -94,7 +104,9 @@ export const LIST: {
             {class = "n", mode = "use", offset = 4, bytes = 4}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "KI64",
@@ -107,7 +119,9 @@ export const LIST: {
             {class = "n", mode = "use", offset = 8, bytes = 8}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "KF64",
@@ -120,7 +134,9 @@ export const LIST: {
             {class = "n", mode = "use", offset = 8, bytes = 8}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "JMP",
@@ -130,7 +146,9 @@ export const LIST: {
         flow = "jump",
         fields = {{class = "j", mode = "use", offset = 4, bytes = 4}},
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "ADD.I64",
@@ -144,7 +162,9 @@ export const LIST: {
             {class = "i", mode = "use", offset = 3, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "SUB.I64",
@@ -158,7 +178,9 @@ export const LIST: {
             {class = "i", mode = "use", offset = 3, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "MUL.I64",
@@ -172,7 +194,9 @@ export const LIST: {
             {class = "i", mode = "use", offset = 3, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "MOD.I64",
@@ -186,7 +210,9 @@ export const LIST: {
             {class = "i", mode = "use", offset = 3, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "IDIV.I64",
@@ -200,7 +226,9 @@ export const LIST: {
             {class = "i", mode = "use", offset = 3, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "NEG.I64",
@@ -213,7 +241,9 @@ export const LIST: {
             {class = "i", mode = "use", offset = 2, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "ADD.F64",
@@ -227,7 +257,9 @@ export const LIST: {
             {class = "f", mode = "use", offset = 3, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "SUB.F64",
@@ -241,7 +273,9 @@ export const LIST: {
             {class = "f", mode = "use", offset = 3, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "MUL.F64",
@@ -255,7 +289,9 @@ export const LIST: {
             {class = "f", mode = "use", offset = 3, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "DIV.F64",
@@ -269,7 +305,9 @@ export const LIST: {
             {class = "f", mode = "use", offset = 3, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "NEG.F64",
@@ -282,7 +320,9 @@ export const LIST: {
             {class = "f", mode = "use", offset = 2, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "BOX.I",
@@ -295,7 +335,9 @@ export const LIST: {
             {class = "i", mode = "use", offset = 2, bytes = 1}
         },
         allocates = true,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "BOX.F",
@@ -308,7 +350,9 @@ export const LIST: {
             {class = "f", mode = "use", offset = 2, bytes = 1}
         },
         allocates = true,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "UNBOX.I",
@@ -321,7 +365,9 @@ export const LIST: {
             {class = "v", mode = "use", offset = 2, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "UNBOX.F",
@@ -334,7 +380,9 @@ export const LIST: {
             {class = "v", mode = "use", offset = 2, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "I2F",
@@ -347,7 +395,9 @@ export const LIST: {
             {class = "i", mode = "use", offset = 2, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "JLT.I64",
@@ -361,7 +411,9 @@ export const LIST: {
             {class = "j", mode = "use", offset = 4, bytes = 4}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "JLE.I64",
@@ -375,7 +427,9 @@ export const LIST: {
             {class = "j", mode = "use", offset = 4, bytes = 4}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "JEQ.I64",
@@ -389,7 +443,9 @@ export const LIST: {
             {class = "j", mode = "use", offset = 4, bytes = 4}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "JNE.I64",
@@ -403,7 +459,9 @@ export const LIST: {
             {class = "j", mode = "use", offset = 4, bytes = 4}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "JLT.F64",
@@ -417,7 +475,9 @@ export const LIST: {
             {class = "j", mode = "use", offset = 4, bytes = 4}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "JLE.F64",
@@ -431,7 +491,9 @@ export const LIST: {
             {class = "j", mode = "use", offset = 4, bytes = 4}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "JEQ.F64",
@@ -445,7 +507,9 @@ export const LIST: {
             {class = "j", mode = "use", offset = 4, bytes = 4}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "JNE.F64",
@@ -459,7 +523,9 @@ export const LIST: {
             {class = "j", mode = "use", offset = 4, bytes = 4}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "LT.I64",
@@ -473,7 +539,9 @@ export const LIST: {
             {class = "i", mode = "use", offset = 3, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "LE.I64",
@@ -487,7 +555,9 @@ export const LIST: {
             {class = "i", mode = "use", offset = 3, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "EQ.I64",
@@ -501,7 +571,9 @@ export const LIST: {
             {class = "i", mode = "use", offset = 3, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "LT.F64",
@@ -515,7 +587,9 @@ export const LIST: {
             {class = "f", mode = "use", offset = 3, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "LE.F64",
@@ -529,7 +603,9 @@ export const LIST: {
             {class = "f", mode = "use", offset = 3, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "EQ.F64",
@@ -543,7 +619,9 @@ export const LIST: {
             {class = "f", mode = "use", offset = 3, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "WADD.I64",
@@ -557,7 +635,9 @@ export const LIST: {
             {class = "i", mode = "use", offset = 3, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "SADD.I64",
@@ -571,7 +651,9 @@ export const LIST: {
             {class = "i", mode = "use", offset = 3, bytes = 1}
         },
         allocates = false,
-        suspends = false
+        suspends = false,
+        role = "plain",
+        pool = ""
     }
 }
 
