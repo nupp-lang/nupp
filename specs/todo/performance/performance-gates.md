@@ -245,6 +245,7 @@ graph TD
     gates_fallback_reader["gates-fallback-reader Read the collector fallback report"]
   end
   subgraph phase_gates_baselines["gates-baselines Record the baselines"]
+    gates_c1_reference["gates-c1-reference Hold the checkpoint to HotSpot C1"]
     gates_baseline_runs["gates-baseline-runs Run every gate on today's compiler"]
     gates_bars_approval["gates-bars-approval Fix the gate bars against the baselines"]
   end
@@ -256,12 +257,13 @@ graph TD
   gates_report --> gates_server_fixture
   gates_report --> gates_compile_fixtures
   gates_report --> gates_fallback_reader
-  gates_awfy --> gates_baseline_runs
-  gates_benchmarks_game --> gates_baseline_runs
-  gates_frame_fixture --> gates_baseline_runs
-  gates_server_fixture --> gates_baseline_runs
-  gates_compile_fixtures --> gates_baseline_runs
-  gates_fallback_reader --> gates_baseline_runs
+  gates_awfy --> gates_c1_reference
+  gates_benchmarks_game --> gates_c1_reference
+  gates_frame_fixture --> gates_c1_reference
+  gates_server_fixture --> gates_c1_reference
+  gates_compile_fixtures --> gates_c1_reference
+  gates_fallback_reader --> gates_c1_reference
+  gates_c1_reference --> gates_baseline_runs
   gates_baseline_runs --> gates_bars_approval
 ```
 <!-- /task-graph -->
@@ -280,7 +282,7 @@ graph TD
     - The run refuses to start on a loaded machine, as [Machine control](#machine-control) says.
 - [x] `gates-fixtures` Build the fixtures (**PHASE**) (**PARALLEL**)
   - [x] `gates-awfy` Port Are We Fast Yet
-    - `bench/awfy/` holds the fourteen benchmarks in Nupp and Rust, and the Java versions vendored from a pinned commit with the MIT license under `notices/`.
+    - `bench/awfy/` holds the fourteen benchmarks in Nupp and Rust, and the Lua and Java versions vendored from a pinned commit with the MIT license under `notices/`.
     - Every version passes `verifyResult` at the default and the smallest input size, and a run stops when two versions disagree.
   - [x] `gates-benchmarks-game` Write the Benchmarks Game subset
     - `bench/benchmarks-game/` holds binary-trees, fannkuch-redux, fasta, k-nucleotide, mandelbrot, n-body, reverse-complement and spectral-norm in Nupp, Java and Rust, single-threaded, without explicit SIMD or `unsafe`.
@@ -296,6 +298,9 @@ graph TD
   - [x] `gates-fallback-reader` Read the collector fallback report
     - The `collector-fallbacks` gate counts fallbacks on hot paths from a recorded report in an in-process test, and reports unavailable when no compiler emits the report.
 - [ ] `gates-baselines` Record the baselines (**PHASE**)
+  - [x] `gates-c1-reference` Hold the checkpoint to HotSpot C1
+    - The `throughput-checkpoint` gate compares Nupp with HotSpot run with `-XX:TieredStopAtLevel=1`, the AWFY fixture times that configuration, and `rulestest` holds the gate to it.
+    - `bench/awfy/` vendors only the Java versions, and no gate or fixture runs LuaJIT.
   - [ ] `gates-baseline-runs` Run every gate on today's compiler
     - `bench/gates/results/m5-pro.md` and `bench/gates/results/x86-64-linux.md` hold a report for every gate with today's fastest Nupp configuration, HotSpot C1, HotSpot, GraalVM and Rust, and the host details [Machine control](#machine-control) lists.
   - [ ] `gates-bars-approval` Fix the gate bars against the baselines (**MANUAL**)
