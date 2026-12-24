@@ -1976,6 +1976,87 @@ function M.documentsMethodImplementationsUnderTheirOwnType()
     assert(not listed["Elsewhere:extend"], "a method on an unreachable table is not listed")
 end
 
+function M.directTypeExportsOwnTheirOutOfLineMethods()
+    local module = assert(
+        doc.extract(
+            [[
+module example
+export struct Point
+    x: number
+end
+function Point.origin(): Point return Point(0) end
+export record Timer
+    @private reset: function(self: Timer): nil
+end
+function Timer:stop(): nil end
+function Timer:reset(): nil end
+local record Hidden end
+function Hidden:leak(): nil end
+function unrelated:leak(): nil end
+]],
+            "src/example.nupp",
+            "example"
+        )
+    )
+    local items = {}
+    for _, item in ipairs(module.items) do
+        items[item.path] = item
+    end
+    assert(#module.items == 2, "only the public types belong on the page")
+    local point = assert(items["example.Point"])
+    local timer = assert(items["example.Timer"])
+    assert(#point.members == 2 and point.members[2].path == "example.Point.origin")
+    assert(point.members[2].isFunction and not point.members[2].instanceMethod)
+    assert(#timer.members == 1 and timer.members[1].path == "example.Timer.stop")
+    assert(timer.members[1].instanceMethod)
+end
+
+function M.exportedAssignmentsKeepTheirCheckedSignatures()
+    local module = assert(
+        doc.extract(
+            [[
+module sample
+local api = {}
+local impl: {
+    sum: function(seed: number): number & function(x: number, seed: number): number,
+    --- @internal
+    hidden: function(): nil
+} = {} as any
+--- Adds values.
+--- @export
+impl.sum = (function(a: any, b: any): any return a end) as any
+--- @export
+impl.hidden = function(): nil end
+api.reduce = impl
+--- @export
+api.shape = (function(n: any): any return n end) as (function(n: integer): integer & function(): integer)
+--- @export
+api.flag = "on" as string
+api.mutable = 42
+--- @export
+other.leak = 42
+--- @export
+api._private = 42
+export = api
+]],
+            "src/sample.nupp",
+            "sample"
+        )
+    )
+    local items = {}
+    for _, item in ipairs(module.items) do
+        items[item.path] = item
+    end
+    assert(#module.items == 3, "publish only the tagged members of exported tables")
+    local sum = assert(items["sample.reduce.sum"])
+    assert(sum.kind == "function" and #sum.forms == 2 and sum.params[2].name == "seed")
+    assert(sum.doc.text == "Adds values." and not sum.signature:find("any"))
+    local shape = assert(items["sample.shape"])
+    assert(shape.kind == "function" and #shape.forms == 2 and not shape.readOnly)
+    local flag = assert(items["sample.flag"])
+    assert(flag.kind == "variable" and flag.signature:find("string") and not flag.readOnly)
+end
+
 function M.foldsMethodsWrittenWithAnExplicitReceiverAndHidesAPrivateTypesOwn()
     local source = table.concat(
         {
@@ -7071,6 +7152,10 @@ function M.everyPublishedModuleSaysWhatItIs()
     assert(doc.build(root, config, settings, {format = "json", output = output}) == 0)
     local model = require("testjson").decode(readFile(output))
     os.remove(output)
+
+    local inventory = readFile(root .. "/specs/design/standard-library/nupp-library-inventory.md")
+    local builtin = assert(require("nupp.tools.doc.stdlib").page({path = "reference/lua"}))
+    require("helpers.libraryinventory")(inventory, model.modules, builtin)
 
     local empty = {}
     assert(
