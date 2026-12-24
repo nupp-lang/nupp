@@ -32,16 +32,16 @@ M.DECLARED = {
         reason = "33.2 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
     },
     compressiontest = {
-        seconds = 11,
-        reason = "6.4 s on the hosted Linux arm64 runner on 23 December 2026, 1% of it in its cases"
+        seconds = 18,
+        reason = "11.1 s at most over three hosted Linux arm64 runs on 24 December 2026, loading included"
     },
     conformancebytecodetest = {
         seconds = 53,
         reason = "32.6 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
     },
     conformancecoveragetest = {
-        seconds = 10,
-        reason = "new on 23 December 2026, before a hosted-runner time: compiling the suite and the programs its cases compile"
+        seconds = 53,
+        reason = "32.5 s at most over three hosted Linux arm64 runs on 24 December 2026, loading included"
     },
     conformancehandlerstest = {
         seconds = 10,
@@ -52,8 +52,8 @@ M.DECLARED = {
         reason = "new on 23 December 2026, before a hosted-runner time: compiling the suite and the programs its cases compile"
     },
     conformancelanguagetest = {
-        seconds = 10,
-        reason = "new on 23 December 2026, before a hosted-runner time: compiling the suite and the programs its cases compile"
+        seconds = 60,
+        reason = "46.4 s at most over three hosted Linux arm64 runs on 24 December 2026, loading included"
     },
     conformanceplacementtest = {
         seconds = 55,
@@ -75,21 +75,25 @@ M.DECLARED = {
         seconds = 27,
         reason = "16.5 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
     },
+    jsonfastpathtest = {
+        seconds = 60,
+        reason = "43.1 s at most over three hosted Linux arm64 runs on 24 December 2026, loading included"
+    },
     pooltest = {
         seconds = 7,
         reason = "4.1 s on the hosted Linux arm64 runner on 23 December 2026, 20% of it in its cases"
     },
     portableiocontractstest = {
-        seconds = 49,
-        reason = "30.2 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+        seconds = 60,
+        reason = "56.6 s at most over three hosted Linux arm64 runs on 24 December 2026, loading included"
     },
     processcompat_test = {
         seconds = 15,
         reason = "9.1 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
     },
     randomtest = {
-        seconds = 2,
-        reason = "1.2 s on the hosted Linux arm64 runner on 23 December 2026, 5% of it in its cases"
+        seconds = 6,
+        reason = "3.2 s at most over three hosted Linux arm64 runs on 24 December 2026, loading included"
     },
     s0allocationtest = {
         seconds = 14,
@@ -112,28 +116,28 @@ M.DECLARED = {
         reason = "6.5 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
     },
     s0selectiontest = {
-        seconds = 17,
-        reason = "10.4 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+        seconds = 60,
+        reason = "37.8 s at most over three hosted Linux arm64 runs on 24 December 2026, loading included"
     },
     snapshotrecordtest = {
-        seconds = 11,
-        reason = "6.6 s on the hosted Linux arm64 runner on 23 December 2026, 8% of it in its cases"
+        seconds = 50,
+        reason = "31.1 s at most over three hosted Linux arm64 runs on 24 December 2026, loading included"
     },
     snapshotstoragetest = {
-        seconds = 8,
-        reason = "4.4 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+        seconds = 51,
+        reason = "31.5 s at most over three hosted Linux arm64 runs on 24 December 2026, loading included"
     },
     streamadapterstest = {
         seconds = 58,
         reason = "36.2 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
     },
     structpooltest = {
-        seconds = 9,
-        reason = "5.3 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
+        seconds = 28,
+        reason = "17.2 s at most over three hosted Linux arm64 runs on 24 December 2026, loading included"
     },
     suitebudgetstest = {
-        seconds = 10,
-        reason = "new on 23 December 2026, before a hosted-runner time: compiling `tests/triage.nupp` and reading the suites"
+        seconds = 30,
+        reason = "18.3 s at most over three hosted Linux arm64 runs on 24 December 2026, loading included"
     },
     suitetriagetest = {
         seconds = 55,
@@ -180,9 +184,9 @@ M.DECLARED = {
         reason = "1.3 s on the hosted Linux arm64 runner on 23 December 2026, 5% of it in its cases"
     },
     yamlbindingtest = {
-        seconds = 56,
-        reason = "35.0 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
-    },
+        seconds = 60,
+        reason = "59.0 s at most over three hosted Linux arm64 runs on 24 December 2026, loading included"
+    }
 }
 
 --- The budget in seconds of SUITE in LANE, and the reason when it is declared.
