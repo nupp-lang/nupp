@@ -9,13 +9,9 @@
 ; and are defined in the lexical grammar; the syntactic grammar is written
 ; over the token stream.
 ;
-; LEVEL 0: untyped base language. LuaJIT 3.0's Lua dialect per the
-; syntax-extension umbrella issue LuaJIT/LuaJIT#1475, in full: bit
-; operators, customary operators, floor division, ternary conditional,
-; safe navigation, nil-coalescing, compound assignment, continue, const,
-; short functions, named varargs, underscores in numerals, and cdata
-; number literal suffixes. Nupp adds interpolated strings, `??=`, and
-; type annotations on short-function parameters; it takes nothing away.
+; LEVEL 0: untyped expressions and statements, including bit operators,
+; safe navigation, compound assignment, short functions, named varargs
+; and interpolated strings.
 ; LEVEL 1: typed layer. Annotations, generics, record/interface/
 ; struct declarations, cdef C declarations, and short-function
 ; parameter annotations. Both levels are implemented.
@@ -100,7 +96,7 @@ explist        = exp *("," exp)
 
 exp            = condexp
 
-; Ternary conditional (LJ 3.0). Right-associative via the recursive third arm.
+; Ternary conditional. Right-associative via the recursive third arm.
 ; The second arm may not directly contain a method call. [CS-2]
 condexp        = orexp ["?" exp ":" condexp]
 
@@ -109,7 +105,7 @@ condexp        = orexp ["?" exp ":" condexp]
 ; and everything after the lexer sees only the classic form. Writing one
 ; raises the `customary-operator` lint, which is a house-style judgment a
 ; project turns off; it is not a restriction. [CS-19]
-; Nil-coalescing (LJ 3.0): yields the left unless it is nil, so unlike
+; Nil-coalescing: yields the left unless it is nil, so unlike
 ; "or" it keeps a false value. Binds at the same tier as "or".
 orexp          = andexp *(("or" / "||" / "??") andexp) [orexit]
 
@@ -169,7 +165,7 @@ functiondef    = "function" funcbody
 ; arguments. The final suffix must be a call. [CS-20]
 newexp         = %s"new" suffixedexp
 
-; Short function expression (LuaJIT 3.0): |a, b| -> expr / x -> expr /
+; Short function expression: |a, b| -> expr / x -> expr /
 ; "||" for no parameters / -> do ... end for a block. "||" is one token,
 ; shared with `or`, and position decides which it is [CS-19].
 ; Nupp extension: parameters may carry type annotations.
@@ -191,7 +187,7 @@ ffitypearg     = "<" type ">"                   ; ffi.new<T>, ffi.cast<T>, ...
                / "[" exp "]"
                / methodcall                     ; method call [CS-2]
                / callargs
-               / "?." safesuffix                ; safe navigation (LJ 3.0)
+               / "?." safesuffix                ; safe navigation
 ; A method call takes the safe-navigation check on the receiver (through
 ; safesuffix, as obj?.:m()), on the method (obj:m?.()), or on both.
 methodcall     = ":" Name ["?."] callargs
@@ -242,7 +238,7 @@ DecNumeral     = 1*DIGIT ["." *DIGIT] [DecExponent]
 DecExponent    = ("e" / "E") ["+" / "-"] 1*DIGIT
 HexNumeral     = "0" ("x" / "X") 1*HEXDIG ["." *HEXDIG] [HexExponent]
 HexExponent    = ("p" / "P") ["+" / "-"] 1*DIGIT
-; Numeral suffixes (LuaJIT): 64-bit integers and imaginary numbers.
+; Numeral suffixes: 64-bit integers and imaginary numbers.
 ; Case-insensitive; ULL order only (no LLU).
 NumSuffix      = IntSuffix / ImagSuffix
 IntSuffix      = [("u" / "U")] ("l" / "L") ("l" / "L")
@@ -250,7 +246,7 @@ ImagSuffix     = "i" / "I"
 ; A Numeral immediately followed by a NameChar is malformed. [CS-3] An IntSuffix
 ; makes an integer, so it follows only a Numeral with no fraction or exponent.
 
-; Interpolated string (Nupp extension, not in LuaJIT 3.0): backtick-
+; Interpolated string: backtick-
 ; delimited, may span lines, "${" exp "}" splices values (tostring
 ; semantics at runtime). Braces inside an interpolation are matched, so
 ; table constructors work; interpolations nest. Lexed as a token sequence:
@@ -282,13 +278,12 @@ ANYCHAR        = %x00-10FFFF
 ; identically under level 1. All new keywords are CONTEXTUAL [CS-5]; no
 ; level-0 identifier becomes reserved.
 
-; Compound assignment (LJ 3.0), statement position only, which is what
+; Compound assignment, statement position only, which is what
 ; lets "~=" be exclusive-or assignment here while it stays the inequality
 ; operator in every expression: Lua has no assignment expression for the
 ; two readings to meet in. An indexed target's prefix and key are each
 ; evaluated once, and a "?." target suppresses both the read and the
-; write, the value expression included, on a nil receiver. "??=" is a Nupp
-; extension: LuaJIT lists it among the extensions it has not taken.
+; write, the value expression included, on a nil receiver.
 stat           =/ compoundstat
 compoundstat   = var compoundop exp
 compoundop     = "+=" / "-=" / "*=" / "/=" / "//=" / "%=" / "&=" / "|="
@@ -529,9 +524,7 @@ packunion      = typepack 1*("|" typepack)
 ;   enclosed in parentheses, brackets, a table constructor, or call arguments,
 ;   because the ":" would be ambiguous with the ternary's own ":". This covers
 ;   the safe-navigation forms too, "obj?.:m()" included, even though the "?."
-;   in front of the ":" would tell them apart: LuaJIT refuses them there, and
-;   conformity is worth more than the case. Use "cond ? (obj:m()) : e".
-;   (Follows LuaJIT/LuaJIT#1475.)
+;   in front of the ":" would tell them apart. Use "cond ? (obj:m()) : e".
 ;
 ; [CS-3] Numeral boundary. A Numeral token extends through its optional suffix;
 ;   if the character immediately after is a NameChar, the whole run is a single
@@ -569,7 +562,7 @@ packunion      = typepack 1*("|" typepack)
 ;   `local sealed interface Token`. Elsewhere it is an identifier, so
 ;   `local sealed = 1` and `t.sealed` keep their Lua meaning. A declared
 ;   `is nupp.Affine<cleanup>` contract selects an inherent cleanup policy.
-;   LuaJIT's `const` is likewise a soft keyword: at statement position it
+;   `const` is likewise a soft keyword: at statement position it
 ;   introduces a block-scoped immutable local when followed by a Name or
 ;   `function`, or an immutable named field when followed by a dotted field
 ;   path. `const... M.field = {...}` makes every named field in that fresh
@@ -751,5 +744,4 @@ packunion      = typepack 1*("|" typepack)
 ; right-associative; every other binary layer is left-associative. Precedence from
 ; loosest to tightest: ternary; or/||/??; and/&&; comparisons; |; ~ (xor); &;
 ; << >> ~>>; ..; + -; * / // %; unary (not ! # - ~); ^; suffixes (. : [] () ?.).
-; (Bit/shift placement follows Lua 5.3's precedence table for conformity;
-; semantics of the operators follow LuaJIT's bit.* library, not Lua 5.3.)
+; Bit and shift operators follow Lua 5.3 precedence.

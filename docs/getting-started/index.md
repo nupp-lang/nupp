@@ -5,9 +5,9 @@ redirects: learn/getting-started
 
 # Getting started
 
-The built-in application template creates a checked program, its test suite,
-and the project tasks that run both. Start here when `nupp` is already on
-`PATH`.
+Use the [current compiler](installation.md#build-from-source) on your
+`PATH`. The application template creates a program, a test and a task
+that runs the program.
 
 ```bash
 nupp init app hello

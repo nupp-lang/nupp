@@ -353,8 +353,7 @@ contracts; the rest are jobs another part of the language already does.
 
 ### Bit operators
 
-LuaJIT 3.0 gives the bit operators metamethods. Nupp does not accept them as
-contracts, so `__band`, `__bor`, `__bxor`, `__bnot`, `__shl`, `__shr` and
+Nupp rejects bit operator contracts. `__band`, `__bor`, `__bxor`, `__bnot`, `__shl`, `__shr` and
 `__sar` are rejected.
 
 ```nupp:refused
@@ -372,10 +371,8 @@ error: NUPP2118: metamethod __band is not one a declaration can contract for
 
 ### In-place arithmetic
 
-`a += b` where `a` holds a value with an `__add` contract calls `__add(a, b)`,
-not the `__add(a, b, true)` LuaJIT 3.0 specifies. Nothing depends on the
-in-place third argument: a metamethod that ignores it behaves identically under
-both.
+If `a` has an `__add` contract, `a += b` calls `__add(a, b)` and assigns the
+result to `a`.
 
 ### Cleanup and iteration
 

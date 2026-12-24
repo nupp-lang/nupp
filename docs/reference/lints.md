@@ -639,7 +639,7 @@ Only a path the checker resolved to a module is reported. Builtin namespaces and
 the public modules the compiler carries keep their qualified spelling, as do
 ordinary table fields, shadowed package roots, unresolved references, compiler
 intrinsics and compile-time code. A path with a comment inside it is left as
-written. Plain Lua, declaration files and generated source are not linted, and
+written. Plain Lua and generated source are not linted, and
 a file that assigns the global `require` gets no fix, since the import could not
 be trusted to call the builtin.
 

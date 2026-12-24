@@ -150,10 +150,10 @@ Use `readinto(buffer, offset, count)` to read at a storage offset instead.
 
 ## Copies
 
-On LuaJIT, strings are interned, so producing a string copies bytes.
+Converting a buffer to a string copies its unread bytes.
 Borrowing a view does not make a string snapshot.
 
-| Operation | Copies bytes on LuaJIT | Retains storage |
+| Operation | Copies bytes | Retains storage |
 | --- | --- | --- |
 | `buffer:tostring()` and `buffer:get(n)` | Yes | Result is an independent string |
 | `buffer:span()` and `array:read()` | No | Span retains its source |
@@ -172,7 +172,7 @@ pass span pointers to their native ABI; `read` still returns a string.
 
 `bytes.SharedBytes` holds an immutable region of reference-counted engine storage.
 It crosses [worker boundaries](../concurrency/workers.md) without copying its
-payload and requires the engine host supplied by a stamped binary.
+payload.
 
 ```nupp
 local buffer = bytes.Buffer.create()

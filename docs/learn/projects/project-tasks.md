@@ -70,8 +70,7 @@ for index = 1, select("#", ...) do
 end
 ```
 
-A `binary` target compiles it to one executable, and the task builds that
-target before running it:
+The task builds a `binary` target and runs its launcher.
 
 ```lua
 return {

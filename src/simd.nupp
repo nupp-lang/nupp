@@ -3518,10 +3518,8 @@ end
 --- may occupy several native registers to get it. Fixed counts must be
 --- between 2 and 64.
 ---
---- There is always a species. Where the running code has vector registers
---- a preferred species is as wide as they are; where it has none -- the
---- scalar Wasm tier, or a body running as ordinary Lua under `aot = "off"`
---- -- it is one lane wide, and the same loop runs a lane at a time. A fixed
+--- A preferred species uses the available vector width. Its scalar fallback
+--- has one lane, so the same loop runs one element at a time. A fixed
 --- species is its N lanes wherever it runs. A species of another
 --- element with the same lane count, whichever that is on the tier, is
 --- `widen` or `narrow` of this one. So a kernel is written once:
@@ -3548,10 +3546,8 @@ end) as(
     & function<T, const N: integer>(element: StorageWitness<T>, lanes: N): simd.Species<T, simd.Fixed<N>>
 )
 
---- The species for an element where the running code has vectors, and nil
---- where it does not: the scalar Wasm tier, and a body running as ordinary
---- Lua, which takes this library body. It is `simd.species` for a kernel
---- that keeps a scalar continuation of its own, which it tests for:
+--- Returns a vector species when available, or nil on the scalar path.
+--- Use it when a kernel provides its own scalar continuation.
 ---
 --- ```nupp:fragment
 --- if species = simd.vectors(array.uint32) then
