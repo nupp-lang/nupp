@@ -9,6 +9,7 @@ module nupp.tools.doc.extract
 
 const {type LexError} = require("nupp.compiler.syntax.lexer")
 
+local exports = require("nupp.tools.doc.exports")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local parser = require("nupp.compiler.syntax.parser")
@@ -1523,103 +1524,30 @@ end
 -- One declaration as an item
 ----------------------------------------------------------------------------
 
--- What a file publishes by name in a legacy returned table or a declared module's
--- `export =` table. `function m.thing()` says where it lands in its own spelling and
--- needs no such list; a `cdef` does not, so the table boundary is all that separates a
--- published binding from plumbing a module happens to call C for.
--- The locals a module assigns onto its own table, as `simd.reducer = reducer` does. A
--- function written on one of those is reached through the module by the field's name,
--- so it is as public as one written on the module table itself.
-local function publishedTables(root, moduleLocal: string?): {[string]: boolean}
-    local tables: {[string]: boolean} = {}
-    if moduleLocal == nil then
-        return tables
+-- A mutable assignment needs an explicit export tag. A nested table can
+-- supply the checked overloads even when the assigned function casts to any.
+local function assignedExports(stat, info, moduleLocal, bindings, includePrivate, append)
+    if not moduleLocal or #stat.targets ~= 1 or #stat.exprs ~= 1 then
+        return
     end
-    for _, block in ipairs(root.blocks or {}) do
-        for _, stat in ipairs(block.stats or {}) do
-            if stat.kind == "assignStmt" then
-                for index, target in ipairs(stat.targets or {}) do
-                    local value = stat.exprs and stat.exprs[index]
-                    if value
-                        and value.kind == "name"
-                        and value.token
-                        and syntax(target):match("^" .. moduleLocal .. "%.[%w_]+$") then
-                        tables[value.token.text] = true
-                    end
-                end
+    local owner, member = exports.targetNames(stat.targets[1])
+    if not owner or not member or not (stat.isConst or info.tags.export or info.tags.public) then
+        return
+    end
+    local target = owner .. "." .. member
+    local field = bindings.fields[target]
+    if field and hiddenEntry(field, includePrivate) then
+        return
+    end
+    if owner == moduleLocal then
+        append(target, field and field.type)
+    elseif info.tags.export or info.tags.public then
+        for _, alias in ipairs(bindings.aliases[owner] or {}) do
+            if includePrivate or not privateName(alias) then
+                append(moduleLocal .. "." .. alias .. "." .. member, field and field.type)
             end
         end
     end
-
-    return tables
-end
-
-local function returnedNames(root, moduleLocal: string?): any, any
-    local names, aliases = {}, {}
-
-    local function recordBinding(binding: any, member: string?): nil
-        if not binding or binding.kind ~= "name" or not binding.token then
-            return
-        end
-        local name = binding.token.text
-        names[name] = true
-        if member then
-            local held = aliases[name] or {}
-            for _, alias in ipairs(held) do
-                if alias == member then
-                    return
-                end
-            end
-            held[#held + 1] = member
-            aliases[name] = held
-        end
-    end
-
-    local function recordTable(value: any): nil
-        while value and (value.kind == "castExpr" or value.kind == "paren") do
-            value = value.expr
-        end
-        if not value or value.kind ~= "tableExpr" then
-            return
-        end
-        for _, field in ipairs(value.fields or {}) do
-            local member = field.kind == "fieldNamed"
-                and field.name.text
-                or field.kind == "fieldBracket"
-                and field.key
-                and field.key.kind == "string"
-                and syntax(field.key):match("^[\"']([%a_][%w_]*)[\"']$")
-                or nil
-            recordBinding(field.value, member)
-        end
-    end
-
-    for _, block in ipairs(root.blocks or {}) do
-        for _, stat in ipairs(block.stats or {}) do
-            if stat.kind == "returnStmt" then
-                for _, expr in ipairs(stat.exprs or {}) do
-                    recordTable(expr)
-                end
-            elseif stat.kind == "exportStmt" and stat.value then
-                recordTable(stat.value)
-            elseif stat.kind == "localStmt" and moduleLocal then
-                for index, binding in ipairs(stat.names or {}) do
-                    if binding.text == moduleLocal then
-                        recordTable(stat.exprs and stat.exprs[index])
-                    end
-                end
-            elseif stat.kind == "assignStmt" and moduleLocal then
-                for index, target in ipairs(stat.targets or {}) do
-                    local owner, member = syntax(target):match("^([%w_]+)%.([%w_]+)$")
-                    if owner == moduleLocal then
-                        recordBinding(stat.exprs and stat.exprs[index], member)
-                    end
-                end
-            end
-        end
-    end
-
-    return names, aliases
 end
 
 -- Statement annotations wrap the declaration they modify in `pragmaStmt` nodes. The
@@ -1635,7 +1563,8 @@ declarationItem = function(
     published,
     moduleLocal,
     publicNames,
-    publishedAs
+    publishedAs,
+    assignedType
 )
     local documented = stat
     local applied = {}
@@ -1658,6 +1587,7 @@ declarationItem = function(
     local info = parseDoc(lines)
     local public = everyDeclaration or declarationFile or explicitlyExported or info.tags.export or info.tags.public
     local kind, name, signature, itemComptimeKind
+    local binding
     if stat.kind == "funcStmt" or stat.kind == "localFuncStmt" then
         local declared = stat.kind == "funcStmt" and syntax(stat.name) or stat.name.text
         name = publishedAs or declared
@@ -1693,25 +1623,25 @@ declarationItem = function(
         end
         name, kind = publishedAs or stat.names[1].text, "variable"
         signature = (stat.isConst and "const " or "local ") .. name
-        local declared = bindingType(stat)
-        if declared then
-            signature = signature .. ": " .. syntax(declared)
-        end
-        if typeFunction(declared) then
+        binding = bindingType(stat)
+        if typeFunction(binding) then
             kind = "function"
             public = public or (published or {})[stat.names[1].text] == true
         end
-        itemComptimeKind = comptimeKind(bindingType(stat))
-    elseif stat.kind == "assignStmt" and stat.isConst and #stat.targets == 1 and #stat.exprs == 1 and moduleLocal then
-        local owner, member = syntax(stat.targets[1]):match("^([%w_]+)%.([%w_]+)$")
-        if owner ~= moduleLocal then
-            return nil
+    elseif stat.kind == "assignStmt" and publishedAs then
+        name, kind = publishedAs, "variable"
+        signature = (stat.isConst and "const " or "local ") .. name
+        binding = assignedType or bindingType(stat)
+        if typeFunction(binding) then
+            kind = "function"
         end
-        name, kind = moduleLocal .. "." .. member, "variable"
-        signature = "const " .. name
         public = true
     else
         return nil
+    end
+    if binding then
+        signature = signature .. ": " .. syntax(binding)
+        itemComptimeKind = comptimeKind(binding)
     end
     if info.tags["local"] then
         public = everyDeclaration
@@ -1793,9 +1723,7 @@ declarationItem = function(
         end
         item.annotation = {arguments = "typed", targets = targets}
     end
-    local declaredFunction = stat.kind == "localStmt" and typeFunction(bindingType(stat))
-        or stat.kind == "typeAlias" and typeFunction(stat.value)
-        or nil
+    local declaredFunction = typeFunction(binding) or stat.kind == "typeAlias" and typeFunction(stat.value) or nil
     if stat.kind == "typeAlias" then
         item.comptimeKind = item.comptimeKind or comptimeKind(stat.value)
     end
@@ -1809,10 +1737,9 @@ declarationItem = function(
         local details = functionDetails(stat, info)
         item.params, item.returns = details.params, details.returns
     elseif declaredFunction then
-        local details = stat.kind == "localStmt" and bindingFunctionDetails(bindingType(stat), info)
-            or typeFunctionDetails(declaredFunction, info)
+        local details = binding and bindingFunctionDetails(binding, info) or typeFunctionDetails(declaredFunction, info)
         item.params, item.returns = details.params, details.returns
-        item.forms = functionForms(stat.kind == "localStmt" and bindingType(stat) or stat.value, info)
+        item.forms = functionForms(binding or stat.value, info)
     elseif stat.kind == "typeAlias" and stat.value and stat.value.kind == "tshape" then
         item.members = buildMembers(stat.value.fields, item.path, includePrivate, info.fields)
     elseif stat.kind == "recordDecl" or stat.kind == "cdefStruct" then
@@ -1879,7 +1806,7 @@ local function unreachableOwner(
     name: string,
     moduleName: string,
     moduleLocal: string?,
-    publishedTables: {[string]: boolean}
+    publishedTables: {[string]: {string}}
 ): boolean
     local qualifiers = name:match("^(.*)[.:][^.:]+$")
     if qualifiers == nil then
@@ -1906,7 +1833,7 @@ local function foldMethods(
     hiddenMembers: {[string]: boolean},
     moduleName: string,
     moduleLocal: string?,
-    publishedTables: {[string]: boolean}
+    publishedTables: {[string]: {string}}
 ): {Item}
     local types: {[string]: Item} = {}
     for _, item in ipairs(items) do
@@ -1924,7 +1851,7 @@ local function foldMethods(
             -- An out-of-line implementation cannot republish a private field.
         elseif not owner and ownerPath and declaredTypes[ownerPath] then
             -- Its type is private, so it is too: the reader has no way to hold one.
-        elseif callable and unreachableOwner(item.name, moduleName, moduleLocal, publishedTables) then
+        elseif callable and not owner and unreachableOwner(item.name, moduleName, moduleLocal, publishedTables) then
             -- Attached to a table the module never hands out, so there is no spelling
             -- a reader could use to reach it.
         elseif owner then
@@ -2338,7 +2265,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
     local extraModules = {}
     local declaredTypes: {[string]: boolean} = {}
     local hiddenMembers: {[string]: boolean} = {}
-    local published, publicAliases = returnedNames(parsed.root, result.moduleLocal)
+    local bindings = exports.collect(parsed.root, result.moduleLocal)
     for _, block in ipairs(parsed.root.blocks or {}) do
         for _, stat in ipairs(block.stats or {}) do
             local typePath = declaredTypePath(stat, name)
@@ -2424,26 +2351,29 @@ export function extract(source: string, path: string?, name: string, opts: Optio
                     and typeFunction(bindingType(declaration))
                     and declaration.names[1].text
                     or nil
-                local aliases = localName and publicAliases[localName] or nil
+                local aliases = localName and bindings.aliases[localName] or nil
 
-                local function append(publishedAs: string?): nil
+                local function append(publishedAs: string?, assignedType: any?): nil
                     local item = declarationItem(
                         stat,
                         name,
                         opts.includePrivate,
                         declarationFile,
                         opts.includePrivate,
-                        published,
+                        bindings.names,
                         result.moduleLocal,
                         opts.publicNames,
-                        publishedAs
+                        publishedAs,
+                        assignedType
                     )
                     if item then
                         result.items[#result.items + 1] = item
                     end
                 end
 
-                if aliases then
+                if declaration.kind == "assignStmt" then
+                    assignedExports(declaration, info, result.moduleLocal, bindings, opts.includePrivate, append)
+                elseif aliases then
                     for _, alias in ipairs(aliases) do
                         append(alias)
                     end
@@ -2459,14 +2389,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
                 or item.members
         end
     end
-    result.items = foldMethods(
-        result.items,
-        declaredTypes,
-        hiddenMembers,
-        name,
-        result.moduleLocal,
-        publishedTables(parsed.root, result.moduleLocal)
-    )
+    result.items = foldMethods(result.items, declaredTypes, hiddenMembers, name, result.moduleLocal, bindings.aliases)
     if opts.returnedAsModule then
         local returned = cst.returnedLocal(parsed.root)
         local record = returned and recordNamed(parsed.root.blocks, returned) or nil

@@ -258,6 +258,7 @@ for name in (
     scopes[name] = "component"
 end
 scopes.xmlconformancetest = "integration"
+scopes.jsonfastpathtest = "component"
 scopes.tracebacktest = "component"
 -- The test suite reset's inventory: the triage record, the budgets and the
 -- process-start lint, each read from the tree in process.
