@@ -13,9 +13,7 @@ devices, and should not care which host it runs under.
 ::: warning
 Nothing answers host requests on the VM yet. There `host.attached()` is
 `false`, and every call, post, send and route is refused by name: `nupp: no host
-answers app.image.decode; no embedding application is attached`. The VM's
-[Rust embedding](../projects/native-modules.md#embedding-the-vm) has no host
-channel.
+answers app.image.decode; no embedding application is attached`.
 :::
 
 The host answers by kind, a dotted name such as `app.image.decode`. Nupp owns

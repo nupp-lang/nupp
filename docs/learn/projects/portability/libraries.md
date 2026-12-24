@@ -11,22 +11,18 @@ local high = math.u32.shiftrightlogical(word, 24)
 print(string.format("%02x", high)) -- ab
 ```
 
-## LuaJIT library modules
+## Library modules
 
 The VM provides `table.new` and `table.clear` on the `table` library.
 Nupp has no built-in `bit` module or global. An import of `bit` now
 requires a module supplied by your project.
-The checker declares `ffi`, but the VM cannot load it.
+For foreign functions, use [checked C declarations](../../runtime/c-interop/index.md).
 
 ## Target implementations
 
-The build binds builtin implementations for the selected native or browser
-host, and standard-library calls use those bindings. Fixed hashing, scalar SIMD,
-and layout arithmetic remain ordinary modules.
-
 Storage and struct operations use private runtime contracts. Their layouts and
 scalar codecs agree with the representation compiled into the program.
-[](bytes.Buffer) owns growable FIFO byte storage on native and browser hosts.
+[`bytes.Buffer`](../../runtime/data/bytes.md) owns growable FIFO byte storage.
 Borrowed spans retain its storage for the duration of their loan. Serialization
 belongs to [](serde).
 

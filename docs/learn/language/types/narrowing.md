@@ -271,8 +271,8 @@ end
 ```
 
 The checker infers this for a body whose every path raises, so the `never`
-return type is only needed where it cannot see that: an imported C `abort`, a
-declaration file with no body, or a loop that never ends. See
+return type is useful when the checker cannot see a body, as with an
+imported C `abort`. See
 [primitives.md](primitives.md#never-the-bottom-type) for the rest of what
 `never` does.
 

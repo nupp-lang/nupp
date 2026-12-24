@@ -97,8 +97,8 @@ end
 
 What that declaration is trusted for is exactly the members the record does not
 write. A record declaring `is Component` satisfies `Component` even if a runtime
-registrar has not installed the members yet. It is the same trust boundary as a
-declaration file or an FFI signature. If nothing ever installs them, the program
+registrar has not installed the members yet. The checker trusts that promise as it
+would a foreign function signature. If nothing ever installs them, the program
 still fails at run time.
 
 Every member the record does write is held to the parent's, at the declaration,

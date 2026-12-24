@@ -31,6 +31,9 @@ local M = {}
 -- asked through `check`, which is the promise being kept: what a build of that
 -- target would refuse, a check of it reports.
 --
+-- A third is an edition 2 package, for the rules only that edition has: an
+-- edition 1 package checks their `wrong` clean.
+--
 -- The projects outlive the suite. Removing them would take an `afterAll`, and a
 -- suite carrying lifecycle hooks is never sliced across shards -- which this
 -- one, among the heaviest in the run, needs to be.
@@ -46,8 +49,8 @@ end
 --- Through `build` rather than `check`, because the generator reports too — the
 --- NUPP3 family is what a program that checks cleanly cannot be lowered to, so
 --- checking it would report nothing and the example would look wrong.
-local function reportedFor(aot)
-    local key = aot and "aot" or "plain"
+local function reportedFor(aot, edition)
+    local key = (aot and "aot" or "plain") .. edition
     if reported[key] then
         return reported[key]
     end
@@ -60,6 +63,8 @@ local function reportedFor(aot)
             'return {include = {"."}, build = {targets = {aot = {kind = "modules", '
             .. 'aot = "require", aotTarget = "aarch64-apple-darwin"}}}}\n'
         )
+    elseif edition == 2 then
+        manifest:write('return {include = {"."}, edition = 2}\n')
     else
         manifest:write('return {include = {"."}}\n')
     end
@@ -82,7 +87,7 @@ local function reportedFor(aot)
 
     local names = {}
     for index, entry in ipairs(explain.entries) do
-        if entry.code ~= "NUPP2103" and (entry.aot and true or false) == aot then
+        if entry.code ~= "NUPP2103" and (entry.aot and true or false) == aot and (entry.edition or 1) == edition then
             for _, which in ipairs({"wrong", "right"}) do
                 if entry[which] then
                     local name = fileFor(index, which)
@@ -156,7 +161,7 @@ local function codesFor(entry, index, which)
     if entry.code == "NUPP2103" then
         return workspaceCodes(entry, which)
     end
-    return reportedFor(entry.aot and true or false)[fileFor(index, which)] or {}
+    return reportedFor(entry.aot and true or false, entry.edition or 1)[fileFor(index, which)] or {}
 end
 
 -- Both catalogues read the same two bulk compiler reports. Keep them in one

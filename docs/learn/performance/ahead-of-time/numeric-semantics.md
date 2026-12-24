@@ -112,30 +112,16 @@ A width changes only at a conversion the IR writes down. An operator never
 changes one, which is what keeps `float32` a storage fact rather than an
 arithmetic type:
 
-::: code-group
-```nupp:fragment [Nupp]
+```nupp:fragment
 local wide = inputs[i].value
 local doubled = wide + wide
 local narrow = math.f32.add(math.f32.narrow(wide), math.f32.narrow(wide))
 outputs[i].value = narrow + doubled
 ```
 
-```llvm [As lowered]
-%wide = fpext float %value to double
-%doubled = fadd double %wide, %wide
-%a = fptrunc double %wide to float
-%b = fptrunc double %wide to float
-%narrow = fadd float %a, %b
-%promoted = fpext float %narrow to double
-%sum = fadd double %promoted, %doubled
-%stored = fptrunc double %sum to float
-```
-:::
-
-Every cast there answers to something the source said: the load widens, the
-store narrows, `narrow` asks for binary32 twice and gets one single-precision
-add, and adding it back to a binary64 promotes it rather than narrowing the
-other operand.
+The load widens the stored value. `doubled` uses binary64 arithmetic.
+Each `narrow` converts to binary32 before `math.f32.add`. Adding the result
+to `doubled` promotes it to binary64, and the store rounds to binary32.
 
 An entry conversion takes a binary64, so an `int32` or `uint32` reaching one --
 a counted-loop index handed to `math.u32.wrap`, say -- is promoted to

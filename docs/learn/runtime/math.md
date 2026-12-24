@@ -46,7 +46,7 @@ local rotated = math.u32.rotateleft(flags, 7)
 
 The establishing conversions are `math.f32.narrow(number)`,
 `math.i32.wrap(integer)`, and `math.u32.wrap(integer)`. Ordinary
-arithmetic keeps LuaJIT's numeric meaning, so no refinement survives it. Use the
+arithmetic drops these refinements. Use the
 `f32`, `i32`, or `u32` namespace when the operation's width is part of its
 contract:
 

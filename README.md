@@ -2,9 +2,9 @@
 
 # Nupp
 
-Nupp is LuaJIT with checked types, resource contracts, concurrency, and native
-compilation. It keeps ordinary Lua modules and control flow while adding the
-information needed to check, optimize, and package a program.
+Nupp is a statically typed Lua dialect with its own virtual machine.
+Use `.nupp` for checked code and import plain `.lua` modules from the same
+project.
 
 ```nupp
 local record Point
@@ -21,7 +21,13 @@ print(scale(Point(x = 3, y = 4), 2).x)
 
 ## Install
 
-On Apple-silicon macOS:
+This README describes `main`. To use the current VM, follow the
+[source build instructions](CONTRIBUTING.md) and put the checkout's `bin`
+directory first on `PATH`. The packaged release
+[v0.0.14](https://github.com/nupp-lang/nupp/releases/tag/v0.0.14) predates
+the switch.
+
+For the released compiler on Apple-silicon macOS:
 
 ```bash
 brew install nupp-lang/tap/nupp
@@ -51,7 +57,7 @@ nupp task start
 ```
 
 See [Getting started](docs/getting-started/index.md) for the daily loop
-and the library and LÖVE templates. Building Nupp itself from a
+and the library template. Building Nupp itself from a
 source checkout is documented separately in
 [Contributing to Nupp](CONTRIBUTING.md).
 
@@ -59,8 +65,7 @@ source checkout is documented separately in
 
 - Checked `.nupp` source and plain `.lua` files share one module resolver.
 - Records, structs, interfaces, unions, refinements, generics, and narrowing
-  add checked structure. Native LuaJIT targets represent structs as FFI cdata;
-  portable targets select a checked table representation.
+  let the checker catch mismatched calls and missing fields.
 - Affine ownership, borrowing, pinning, and lexical scopes track cleanup and C
   pointer lifetimes.
 - Suspension, task scopes, and worker pools express waiting and parallel work
@@ -75,21 +80,14 @@ is under [Types](docs/learn/language/types/index.md).
 
 ## Compilation and deployment
 
-Builds can produce module trees, bundles, self-contained binaries, and embedded
-components.
-
-`@aot` marks CPU functions, including explicit SIMD, that the VM compiles
-natively. `@aot(target = "gpu")` produces checked resident-buffer kernels and
-structured workgroups. See
-[Ahead-of-time compilation](docs/learn/performance/ahead-of-time/index.md) and
-[GPU compute](docs/learn/performance/ahead-of-time/gpu.md).
+A library ships as source. For an application, `nupp build` writes a launcher
+and a matching `.core` directory. Distribute them together with the libraries
+the build writes beside them. See [Distribution](docs/reference/distribution.md).
 
 ## Tooling
 
-One executable provides checking, building, testing, formatting, editor
-services, documentation, profiling, coverage, migration, C import and export,
-ownership audits, and compiler inspection. Diagnostics carry stable codes,
-source spans, related locations, repair help, and structured fixes.
+Run `nupp check` to find errors, `nupp fmt --write` to format source, and
+`nupp explain CODE` to look up a diagnostic.
 
 See [Tooling](docs/learn/tooling/index.md) for the guided command map and the
 [CLI reference](docs/reference/cli.md) for exact options.

@@ -1,0 +1,146 @@
+--[[
+Edition 2's numeric constants, held to the type they meet.
+
+A numeric literal in edition 2 is an untyped constant: exact until it meets a
+type, then that type, and `i64` or `f64` when nothing expects one. A constant
+the type cannot hold is an error at the literal rather than a wrap or a
+rounding, so `local small: u8 = 256` is refused where it is written.
+
+The comparison is made on the literal's digits, not on the double a Lua number
+would round them to, so it is exact over the whole `i64` and `u64` range:
+`18446744073709551615` fits `u64` and `9223372036854775808` does not fit `i64`.
+]]
+module nupp.compiler.check.editionconstants
+
+local T = require("nupp.compiler.types")
+local editiontypes = require("nupp.compiler.check.editiontypes")
+
+--- The inclusive range of each sized integer type, as decimal magnitudes: the
+--- largest negative value's magnitude and the largest positive value.
+local RANGES: {
+    [string]: {string}
+} = {
+    int8 = {"128", "127"},
+    int16 = {"32768", "32767"},
+    int32 = {"2147483648", "2147483647"},
+    int64 = {"9223372036854775808", "9223372036854775807"},
+    uint8 = {"0", "255"},
+    uint16 = {"0", "65535"},
+    uint32 = {"0", "4294967295"},
+    uint64 = {"0", "18446744073709551615"},
+}
+
+--- The largest finite binary32 value.
+local MAX_F32: number = 3.4028234663852886e38
+
+--- The digits of a hexadecimal literal's value in decimal, carried in limbs of
+--- six decimal digits so every step stays exact in a double.
+local LIMB: integer = 1000000
+
+local function hexToDecimal(hex: string): string
+    local limbs: {integer} = {0}
+    for index = 1, #hex do
+        local carry = tonumber(hex:sub(index, index), 16) as integer
+        for at = 1, #limbs do
+            local value = limbs[at] * 16 + carry
+            limbs[at] = value % LIMB
+            carry = value // LIMB
+        end
+        while carry > 0 do
+            limbs[#limbs + 1] = carry % LIMB
+            carry = carry // LIMB
+        end
+    end
+    local parts: {string} = {tostring(limbs[#limbs])}
+    for at = #limbs - 1, 1, -1 do
+        parts[#parts + 1] = ("%06d"):format(limbs[at])
+    end
+
+    return table.concat(parts)
+end
+
+--- Whether decimal magnitude `a` is greater than `b`.
+local function greater(a: string, b: string): boolean
+    if #a ~= #b then
+        return #a > #b
+    end
+
+    return a > b
+end
+
+--- A literal's integer magnitude in decimal, or nil when it is a float.
+local function integerDigits(text: string): string?
+    local lower = text:gsub("_", ""):lower():gsub("u?ll$", "")
+    local hex = lower:match("^0x(%x+)$")
+    if hex then
+        return (hexToDecimal(hex):gsub("^0+(%d)", "%1"))
+    end
+    if lower:match("^%d+$") then
+        return (lower:gsub("^0+(%d)", "%1"))
+    end
+
+    return nil
+end
+
+--- The sized type a constant meets: what its destination expects, unwrapped, or
+--- nil when that is not a numeric type a constant is checked against.
+local function destination(expected: T.Type?): T.Type?
+    if expected == nil then
+        return nil
+    end
+    local raw = T.unwrapOwnership(expected)
+    if RANGES[raw.tag] or raw == T.float or raw == T.float32 then
+        return raw
+    end
+
+    return nil
+end
+
+--- The edition 2 spelling of a sized type.
+local function spelled(t: T.Type): string
+    if t == T.float then
+        return "f64"
+    end
+    local tag = t.tag
+
+    return editiontypes.shortName(tag) or tag
+end
+
+--- Why the constant `literal` does not fit, or nil when it does. `negative` is
+--- whether a unary minus is applied to it, and `expected` the type its
+--- destination expects, if any.
+export function problem(literal: any, negative: boolean, expected: T.Type?): string?
+    local token = literal and literal.token
+    if not token then
+        return nil
+    end
+    local target = destination(expected)
+    local digits = integerDigits(token.text)
+    local written = (negative and "-" or "") .. token.text
+    if digits then
+        local range = RANGES[target and target.tag or "int64"]
+        if not range then
+            -- An integer constant meeting a float type is that float.
+            return nil
+        end
+        local limit = negative and range[1] or range[2]
+        if greater(digits, limit) or negative and digits ~= "0" and range[1] == "0" then
+            return ("the constant %s does not fit %s"):format(written, spelled(target or T.integer))
+        end
+        return nil
+    end
+    local value = tonumber((token.text:gsub("_", "")))
+    if value == nil then
+        return nil
+    end
+    if value == math.huge then
+        return ("the constant %s does not fit %s"):format(written, spelled(target or T.float))
+    end
+    -- A float constant meeting an integer type is a type mismatch, which the
+    -- checker reports on its own.
+    if target == T.float32 and value > MAX_F32 then
+        return ("the constant %s does not fit f32"):format(written)
+    end
+
+    return nil
+end

@@ -793,8 +793,7 @@ rawset(span as table, "__foreignSpan", foreignSpan)
 
 --- Creates a checked shared span over a C array and an explicit logical count.
 ---
---- A native raw reference uses the caller's explicit extent. Wasm references also
---- check it against their rooted allocation. Later operations check this extent.
+--- The caller supplies the extent. Later operations check indices against it.
 ---
 --- ```nupp:fragment
 --- local struct Value

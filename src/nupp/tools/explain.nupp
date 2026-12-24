@@ -40,6 +40,11 @@ record explain.Entry
     --- on its own, or under `off`, is never lowered, so its `wrong` checks clean.
     aot: boolean
 
+    --- The edition whose packages report it: 2 for a rule only edition 2 has,
+    --- otherwise 1. An edition 1 package checks the `wrong` of an edition 2 rule
+    --- clean.
+    edition: integer
+
     --- Codes worth reading beside it.
     related: {string}
 
@@ -823,6 +828,67 @@ return use
 ]=],
         related = {"NUPP2150"},
         docs = "docs/learn/language/types/associated-types.md#projection-equality-constraints",
+    },
+    {
+        code = "NUPP2152",
+        summary = "`number` is written in an edition 2 package",
+        rule = "Edition 2 has no `number`: every numeric binding is an integer or a float of a "
+        .. "named width. Write the type the binding holds, `i64` for an integer and `f64` for "
+        .. "a float.",
+        wrong = "local count: number = 1\nreturn count\n",
+        right = "local count: i64 = 1\nreturn count\n",
+        edition = 2,
+        related = {"NUPP2153"},
+        docs = "docs/learn/projects/build.md#editions",
+    },
+    {
+        code = "NUPP2153",
+        summary = "A sized type is spelled by its edition 1 name in an edition 2 package",
+        rule = "Edition 2 spells the sized numeric types `i8` to `i64`, `u8` to `u64`, `f32` and "
+        .. "`f64`. Write the short name for `int32`, `uint8`, `float64` and the rest, and `i64` and "
+        .. "`f64` for `integer` and `float`.",
+        wrong = "local small: int32 = 1\nreturn small\n",
+        right = "local small: i32 = 1\nreturn small\n",
+        edition = 2,
+        related = {"NUPP2152"},
+        docs = "docs/learn/projects/build.md#editions",
+    },
+    {
+        code = "NUPP2154",
+        summary = "An empty `{}` in an edition 2 package has no type to take",
+        rule = "Edition 2 has no untyped table: a `{}` takes the type its destination expects, "
+        .. "and an empty one bound to a local with no annotation has none. Annotate the local; "
+        .. "the fix writes the annotation its first use implies.",
+        wrong = "local names = {}\nnames[#names] = \"ada\"\nreturn names\n",
+        right = "local names: {string} = {}\nnames[#names] = \"ada\"\nreturn names\n",
+        edition = 2,
+        related = {"NUPP2152"},
+        docs = "docs/learn/projects/build.md#editions",
+    },
+    {
+        code = "NUPP2155",
+        summary = "A numeric constant does not fit the type it meets",
+        rule = "An edition 2 numeric literal is an exact constant that takes the type its "
+        .. "destination expects, or `i64` or `f64` when nothing expects one. A constant that type "
+        .. "cannot hold is an error at the literal, never a wrap or a rounding.",
+        wrong = "local wide = 9223372036854775808\nreturn wide\n",
+        right = "local wide: u64 = 9223372036854775808\nreturn wide\n",
+        edition = 2,
+        related = {"NUPP2152"},
+        docs = "docs/learn/projects/build.md#editions",
+    },
+    {
+        code = "NUPP2156",
+        summary = "A library function that reports a 1-based position is called in an edition 2 package",
+        rule = "Edition 2 positions start at 0. The checker shifts the positions passed to the "
+        .. "library's position functions, but a function whose result is a position, such as "
+        .. "`string.find`, `utf8.offset` or `ipairs` outside a loop header, would answer from 1, "
+        .. "so edition 2 refuses it.",
+        wrong = "local at = string.find(\"ab\", \"b\")\nreturn at\n",
+        right = "local last = (\"ab\"):sub(1, 1)\nreturn last\n",
+        edition = 2,
+        related = {"NUPP2152"},
+        docs = "docs/learn/projects/build.md#editions",
     },
     {
         code = "NUPP2136",
@@ -2590,6 +2656,7 @@ function explain.lookup(code: string): explain.Entry?
             wrong = entry.wrong,
             right = entry.right,
             aot = entry.aot and true or false,
+            edition = entry.edition or 1,
             related = entry.related or {},
             docs = entry.docs,
             family = false
@@ -2610,6 +2677,7 @@ function explain.lookup(code: string): explain.Entry?
         wrong = nil,
         right = nil,
         aot = false,
+        edition = 1,
         related = {},
         docs = lint and "docs/reference/lints.md#" .. lint.name or family.docs,
         family = true
