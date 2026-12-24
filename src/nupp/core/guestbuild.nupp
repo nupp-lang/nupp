@@ -534,6 +534,9 @@ local CASES: {[string]: {
         modules = {"catalog-instance-shapes"},
         instances = {"catalog-instance-inherits"}
     },
+    associateddefaults = {fixture = "catalog-associated-defaults", version = 8},
+    packedreserve = {fixture = "catalog-packed-reserve", version = 8},
+    typeimportdefaults = {fixture = "catalog-type-import-defaults", version = 8, modules = {"catalog-instance-shapes"}},
     osfilesystem = {fixture = "catalog-os-filesystem", version = 8},
     -- The compiler's lexer and parser on the core.
     compilerfront = {fixture = "catalog-compiler-front", version = 8, follow = true},
@@ -1013,10 +1016,35 @@ local function requiredmodules(root: any, source: string, follow: boolean): ({st
         end
     end
 
+    -- A record that takes a default from an interface reads it from the
+    -- interface's module, which a type-only import still has to load.
+    local typeOnly: {[string]: boolean} = {}
+    local inherited: {string} = {}
+
+    local function inheritsFrom(node: any): nil
+        local from: {[string]: boolean} = {}
+        for _, taken in ipairs(node.inheritedDefaultNames or {}) do
+            from[taken.from] = true
+        end
+        for _, super in ipairs(node.supertypes or {}) do
+            local resolved = super.resolvedSupertype
+            local origin = resolved and (resolved.origin or resolved)
+            if from[super.interfaceName] and origin and type(origin.moduleName) == "string" then
+                inherited[#inherited + 1] = origin.moduleName
+            end
+        end
+    end
+
     local walk: function(any): nil
     walk = function(node: any): nil
         if type(node) ~= "table" then
             return
+        end
+        if node.kind == "recordDecl" and node.inheritedDefaultNames then
+            inheritsFrom(node)
+        end
+        if node.kind == "call" and node.typeOnlyRequire and type(node.requiredModule) == "string" then
+            typeOnly[node.requiredModule] = true
         end
         if node.kind == "call"
             and node.runtimeLoader == "require"
@@ -1096,6 +1124,11 @@ local function requiredmodules(root: any, source: string, follow: boolean): ({st
         end
     end
     walk(root)
+    for _, name in ipairs(inherited) do
+        if typeOnly[name] then
+            add(name, false)
+        end
+    end
     if #scalartypeof.imports(root) > 0 then
         add(scalartypeof.MODULE, false)
     end

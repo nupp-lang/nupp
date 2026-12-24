@@ -1,0 +1,21 @@
+module nupp.core.catalogtypeimportdefaults
+
+-- A record that takes a default method from an interface it imports by
+-- type alone: the import names no value, yet the default is read from the
+-- interface's module, so the program still loads it.
+local {type Shape} = require("nupp.core.cataloginstanceshapes")
+
+local record Square is Shape
+    side: integer
+
+    function area(self): integer
+        return self.side * self.side
+    end
+end
+
+local score: integer = 0
+if Square(side = 3):describe() == "area 9" then
+    score = 3
+end
+
+export const result = score
