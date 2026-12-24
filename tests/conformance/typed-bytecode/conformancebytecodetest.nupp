@@ -35,15 +35,10 @@ return build
     INTERPRETER
 )
 
-conformance.case(
-    "typed-bytecode#instruction-words",
-    "instructions are encoded as fixed words",
-    function(): nil
-        conformance.present("src/nupp/core/bytecode/*.nupp")
-        conformance.holds("src/nupp/runtime/typed/handlers/opcodes.list", "EXT")
-    end,
-    INTERPRETER
-)
+conformance.case("typed-bytecode#instruction-words", "instructions are encoded as fixed words", function(): nil
+    conformance.present("src/nupp/core/bytecode/*.nupp")
+    conformance.holds("src/nupp/runtime/typed/handlers/opcodes.list", "EXT")
+end)
 
 conformance.case(
     "typed-bytecode#slots-and-kinds",

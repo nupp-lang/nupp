@@ -538,6 +538,12 @@ export function session(projectRoot: string, requested: any, target: string, inc
         return true
     end
 
+    --- Whether module `name` is in the sealed batch.
+    function api.has(name: string): boolean
+        validate(state, false)
+        return state.modules[name] ~= nil
+    end
+
     function api.module(name: string): any
         validate(state, false)
         return need(state.modules[name], "module is outside sealed batch")

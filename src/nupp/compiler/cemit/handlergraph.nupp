@@ -46,13 +46,34 @@ local COMPARISON: {
 -- The nuppcore.h reader of each program load kind.
 local PROGRAM_LOAD: {
     [string]: string
-} = {uint8 = "program_readByte", int32 = "program_readSigned32", uint64 = "program_readWord"}
+} = {
+    uint8 = "program_readByte",
+    int32 = "program_readSigned32",
+    uint64 = "program_readWord",
+    int64 = "program_readInteger",
+    float64 = "program_readFloat"
+}
+
+-- The header's accessor for a slot, by its class and kind: a value, integer
+-- bits, a signed integer or a float.
+local SLOT_ACCESS: {
+    [string]: string
+} = {["v uint64"] = "Value", ["i uint64"] = "IntegerBits", ["i int64"] = "Integer", ["f float64"] = "Float"}
 
 local function need(ok: any, message: string): any
     if not ok then
         error("handler graph C: " .. message, 0)
     end
     return ok
+end
+
+local function slotAccessor(access: any): string
+    local suffix = need(
+        SLOT_ACCESS[tostring(access.class) .. " " .. tostring(access.kind)],
+        "slot access of class " .. tostring(access.class) .. " and kind " .. tostring(access.kind)
+    )
+
+    return (access.write and "slots_write" or "slots_read") .. suffix
 end
 
 local function v(id: integer): string
@@ -142,8 +163,8 @@ local function operation(g: any, block: any, at: integer, names: any): string
         local reader = need(PROGRAM_LOAD[args[3].kind], "program load of " .. tostring(args[3].kind))
         return into .. reader .. "(" .. v(args[1]) .. ", " .. v(args[2]) .. ");"
     elseif op == "FrameSlotRead" then
-        need(args[4].class == "v" and not args[4].write, "slot read of class " .. tostring(args[4].class))
-        return into .. "slots_readValue(" .. v(args[1]) .. ", " .. v(args[2]) .. ", " .. v(args[3]) .. ");"
+        need(not args[4].write, "slot read contract writes")
+        return into .. slotAccessor(args[4]) .. "(" .. v(args[1]) .. ", " .. v(args[2]) .. ", " .. v(args[3]) .. ");"
     elseif op == "PointerOffset" then
         return into .. "(void *)((uint8_t *)" .. v(args[1]) .. " + " .. v(args[2]) .. ");"
     elseif op == "INot" then
@@ -196,10 +217,10 @@ local function operation(g: any, block: any, at: integer, names: any): string
         end
         return into .. calleeName(names, args[1]) .. "(" .. table.concat(operands, ", ") .. ");"
     elseif op == "FrameSlotWrite" then
-        need(args[5].class == "v" and args[5].write, "slot write of class " .. tostring(args[5].class))
-        return "slots_writeValue(" .. v(
-            args[1]
-        ) .. ", " .. v(args[2]) .. ", " .. v(args[3]) .. ", " .. v(args[4]) .. ");"
+        need(args[5].write, "slot write contract reads")
+        return slotAccessor(
+            args[5]
+        ) .. "(" .. v(args[1]) .. ", " .. v(args[2]) .. ", " .. v(args[3]) .. ", " .. v(args[4]) .. ");"
     end
     error("handler graph C: operation " .. tostring(op), 0)
 end
