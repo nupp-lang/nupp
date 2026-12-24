@@ -22,7 +22,7 @@ For foreign functions, use [checked C declarations](../../runtime/c-interop/inde
 
 Storage and struct operations use private runtime contracts. Their layouts and
 scalar codecs agree with the representation compiled into the program.
-[](bytes.Buffer) owns growable FIFO byte storage.
+[`bytes.Buffer`](../../runtime/data/bytes.md) owns growable FIFO byte storage.
 Borrowed spans retain its storage for the duration of their loan. Serialization
 belongs to [](serde).
 
