@@ -666,6 +666,7 @@ compiler/project/contracts/syntax
 compiler/project/contracts/tasks
 compiler/project/contracts/test
 compiler/types
+core/typed
 integration/providers
 integration/stdlib
 integration/templates/contracts/app
