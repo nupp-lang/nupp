@@ -259,7 +259,8 @@ export function classes(g: any, owner: any, resultOf: function(any): string?): {
             elseif term.kind == "invoke" then
                 local results: {string} = {}
                 local count: integer = term.results and #term.results or term.result ~= nil and 1 or 0
-                local single = resultOf(term)
+                -- An open call's one result is the pack of all of them.
+                local single = not term.open and resultOf(term) or nil
                 for index = 1, count do
                     results[index] = count == 1 and kindClass(single) or "v"
                 end
