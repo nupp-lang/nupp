@@ -91,7 +91,7 @@ local function carriedResources(
             -- is what a program asks for. Elsewhere in the entry's namespace it is
             -- keyed from that namespace's directory, which is how a library the entry
             -- uses carries files for itself: the compiler reads its declarations as
-            -- `/compiler/decls/...` when the program it is part of starts in
+            -- `/compiler/prelude/...` when the program it is part of starts in
             -- `nupp.tools`. Anything else has no name a running program could know.
             local key = nil
             if staged:sub(1, #moduleDirPath + 1) == moduleDirPath .. "/" then
@@ -635,7 +635,7 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
         end
         -- The catalog writer checks its layout against the sources of this
         -- runtime. A distributed compiler needs the same inputs as a checkout.
-        for _, relative in ipairs({"src", "templates", "vm/decls", "vm/lib"}) do
+        for _, relative in ipairs({"src", "templates", "vm/lib"}) do
             local directory = join(root, relative)
             for _, source in ipairs(fs.listFiles(directory)) do
                 local name = source:sub(#directory + 2):gsub("\\", "/")

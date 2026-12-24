@@ -170,9 +170,11 @@ function M.bundledSourcesShareTheirPendingAndCompletedExports()
     assert(not reflection.inProgress and reflection.source and reflection.resource)
     assert(reflection.result == nil, "recursive bundled implementations also release their parse result")
     testAssert.eq(loaded.resource, "/types/init.nupp")
-    testAssert.eq(loaded.declarationOnly, false)
-    local declared = assert(env.bundled.ffi)
-    assert(declared.declarationOnly and not declared.inProgress, "declaration modules retain their checking mode")
+    assert(loaded.declared and not loaded.declarationOnly)
+    local host = assert(env.bundled.ffi)
+    testAssert.eq(host, env.loadedPaths["nupp.host.internal.ffi"])
+    assert(host.declared and not host.inProgress and host.source and host.result == nil)
+    testAssert.eq(host.resource, "/nupp/host/internal/ffi.nupp")
     fixture.remove(dir)
 end
 
@@ -203,14 +205,18 @@ function M.malformedBundledDeclarationsAreRefusedInBothProfiles()
             compat = "lua51"
         }),
     }
+    local provider = "nupp.host.internal.ffi"
     local original = parser.parse
     parser.parse = function(source, filename, ...)
-        return original(filename == "ffi" and "local =" or source, filename, ...)
+        return original(filename == provider and "local =" or source, filename, ...)
     end
     local ok, reason = pcall(function()
         for _, env in ipairs(environments) do
             testAssert.eq(env.bundled.ffi, false, "syntax errors cannot become unknown-but-accepted modules")
-            assert(env.loaded.ffi == nil and env.loadedPaths.ffi == nil, "a refused bundle leaves no selected record")
+            testAssert.eq(env.bundled[provider], false)
+            for _, name in ipairs({"ffi", provider}) do
+                assert(env.loaded[name] == nil and env.loadedPaths[name] == nil, "refused bundle retained " .. name)
+            end
         end
     end)
     parser.parse = original

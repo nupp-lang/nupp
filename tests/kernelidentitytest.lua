@@ -235,13 +235,7 @@ end
 
 function M.unverifiablePrivateInputsDisableKernelReuse()
     fixture(function(root, write)
-        for _, path in ipairs({
-            "src/nupp/core",
-            "src/nupp/runtime/vm",
-            "src/nupp/compiler/decls",
-            "vm/decls",
-            "tests/core/units"
-        }) do
+        for _, path in ipairs({"src/nupp/core", "src/nupp/runtime/vm", "vm/prelude", "tests/core/units"}) do
             assert(fs.mkdir(root .. "/" .. path))
         end
         assert(fs.mkdir(root .. "/src/test"))
@@ -326,12 +320,12 @@ function M.unverifiablePrivateInputsDisableKernelReuse()
             end) ~= narrow,
             "checked observations remain key inputs"
         )
-        write("src/nupp/runtime/vm/observed.d.nupp", "declare function observed(): nil\n")
+        write("src/nupp/runtime/vm/slots.nupp", "module nupp.runtime.vm.slots\n")
         assert(
             kernel.keyed(root, function()
                 return "checked-data"
             end) ~= narrow,
-            "explicit declaration data remains a key input"
+            "a changed VM operation module remains a key input"
         )
         authorized = false
         assert(
@@ -381,7 +375,12 @@ function M.theKernelKeyLeavesOutOnlyTheGuestProgramsLowering()
         "src/nupp/compiler/vm/coregraphexecutable.nupp",
         "src/nupp/compiler/check/init.nupp",
         "src/nupp/compiler/s0/select.nupp",
-        "src/nupp/runtime/vm/intrinsics.d.nupp"
+        "src/nupp/runtime/vm/atomic.nupp",
+        "src/nupp/runtime/vm/frames.nupp",
+        "src/nupp/runtime/vm/intrinsics.nupp",
+        "src/nupp/runtime/vm/os.nupp",
+        "src/nupp/runtime/vm/program.nupp",
+        "src/nupp/runtime/vm/slots.nupp"
     }) do
         assert(covered[path], path .. " is no input")
         assert(not outside[path], path .. " is left out")

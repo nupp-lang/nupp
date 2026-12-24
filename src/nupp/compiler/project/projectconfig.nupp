@@ -97,7 +97,7 @@ type projectconfig.RockPaths = {
     path: string,
     cpath: string,
 
-    --- Installed package directories containing module-shaped `.d.nupp` files.
+    --- Installed package directories containing checked modules.
     typeRoots: {string}
 }
 

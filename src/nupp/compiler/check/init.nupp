@@ -238,9 +238,9 @@ end
 --
 -- env (optional): { globals = {name -> entry}, globalTypes = {name -> type}, stringLib
 -- = shape type for string-method calls, resolveModule = function(env, modname) -> type?
--- }, shared across files. opts may provide declareGlobals (prelude/declaration files),
--- moduleName, an annotation registry, and a seeded module export interface for
--- recursive project declarations.
+-- }, shared across files. opts may provide declareGlobals (prelude or imported Lua
+-- annotations), moduleName, an annotation registry, and a seeded module export
+-- interface for recursive project declarations.
 
 ----------------------------------------------------------------------------
 -- Strict checking
@@ -248,16 +248,12 @@ end
 
 --- Whether a file is checked strictly when its caller did not say.
 ---
---- Every Nupp source file is. A plain `.lua` file is plain Lua and was never making a
---- claim: a name it does not declare may be a global somebody else set. A `.d.nupp`
---- describes an interface somebody else implements, and `any` is frequently the type
---- it really has -- a foreign `encode(v: any): string` really does take any
---- Lua value, and no annotation this project writes changes what LuaJIT accepts.
+--- Only legacy Lua files opt out of strict checking by default.
 function checkMod.strictByDefault(filename: string?): boolean
     if not filename then
         return true
     end
-    return not (filename:match("%.d%.nupp$") or filename:match("%.lua$"))
+    return not filename:match("%.lua$")
 end
 
 --- Every node the typed layer is written with: the type productions themselves, the
@@ -1095,12 +1091,9 @@ function checkMod.check(
         comptimeFunctionDepth = 0,
         comptimeFunctions = {},
         typeFunctionMemo = {},
-        -- A declaration file describes an interface it does not own, so its bare
-        -- declarations are that interface and have no table of the file's own to
-        -- attach to. Bundled declarations are checked under their module name
-        -- rather than a path, so they say so directly.
-        declarationFile = (opts and (opts.declarationFile or opts.declareGlobals)) and true
-        or (filename and filename:match("%.d%.nupp$")) and true
+        -- The annotation importer supplies a checked interface without
+        -- a source implementation. Prelude records use normal source rules.
+        declarationFile = (opts and (opts.declarationFile or opts.declareGlobals and not opts.preludeRecord)) and true
         or false,
         -- The table qualified declarations attach to, so `record M.Point` in a file
         -- that returns M exports Point while `record Other.Point` does not.
@@ -1458,9 +1451,6 @@ function checkMod.check(
         end
         if declarations > 1 then
             c.diag("NUPP1002", declaredModuleNode, "a source file declares exactly one module")
-        end
-        if filename and filename:match("%.d%.nupp$") then
-            c.diag("NUPP1002", declaredModuleNode, "declaration files cannot declare source modules")
         end
         for segment in declaredModuleName:gmatch("[^.]+") do
             if not segment:match("^[a-z][a-z0-9]*$") then
@@ -3422,8 +3412,7 @@ function checkMod.check(
         end
     end
 
-    -- Top-level statements bind into the root scope directly so that declaration files
-    -- can export them and module return types resolve.
+    -- Bind top-level statements in the root scope for module returns.
     for _, block in ipairs(result.root.blocks) do
         c.checkBlock(block, true)
     end
@@ -3489,15 +3478,33 @@ function checkMod.check(
         end
         env.globals = env.globals or {}
         env.globalTypes = env.globalTypes or {}
-        for name, entry in pairs(c.rootScope.vars) do
-            env.globals[name] = entry
+        if opts.preludeRecord then
+            -- Only the exported record supplies ambient values. Its private
+            -- locals stay private, including the helper's alias for types.
+            local exportedContract: any = c.moduleType
+            local contract: any = exportedContract and exportedContract.of
+            assert(contract and contract.name == opts.preludeRecord, "missing prelude contract")
+            for name, value in pairs(contract.byname) do
+                local definition = assert(contract.fieldDefs[name])
+                local constant = contract.writeByname[name] == nil
+                definition.constant = constant
+                env.globals[name] = state.Binding(t = value, ann = true, constant = constant, definition = definition)
+            end
+        else
+            for name, entry in pairs(c.rootScope.vars) do
+                env.globals[name] = entry
+            end
         end
         for name, t in pairs(c.rootScope.types) do
-            env.globalTypes[name] = t
+            if not opts.preludeRecord or name ~= opts.preludeRecord and name ~= "FileCleanup" then
+                env.globalTypes[name] = t
+            end
         end
         env.globalTypeDefs = env.globalTypeDefs or {}
         for name, def in pairs(c.rootScope.typeDefs) do
-            env.globalTypeDefs[name] = def
+            if not opts.preludeRecord or name ~= opts.preludeRecord and name ~= "FileCleanup" then
+                env.globalTypeDefs[name] = def
+            end
         end
     end
 

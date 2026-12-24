@@ -25,7 +25,7 @@ What a run does with its result follows from how it was called.
 - **`--check`, naming no files, or `--json`** lists the files that are not
   formatted, writes nothing, and exits 1 when that list is non-empty.
 
-With no files named, the subject is every `.nupp` and `.d.nupp` under the
+With no files named, the subject is every `.nupp` file under the
 manifest's include roots, minus build output. `--write` and `--check` together
 is a usage error: one fixes the formatting and the other reports it.
 

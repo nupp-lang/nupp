@@ -76,6 +76,13 @@ function M.requiredCiFailsForUnreportedOrUnsuccessfulSelectedJobs()
     end
 end
 
+function M.catalogKernelKeyIncludesTheCheckedPreludeAndProviderModules()
+    local inputs = assert(compilerWorkflow():match("env: &catalog%-key%-inputs(.-)run: &catalog%-key%-script"))
+    for _, path in ipairs({"vm/prelude/**", "src/nupp/runtime/vm/**", "tests/core/units/nupp.lua"}) do
+        test(inputs:find("'" .. path .. "'", 1, true), "catalog kernel cache misses " .. path)
+    end
+end
+
 function M.compilerCacheKeysUseOnlyTheNearestAncestorMarkers()
     if workflowShellAvailable() then
         test.eq(os.execute("bash .github/scripts/test-trunk-compiler-keys.sh"), 0)

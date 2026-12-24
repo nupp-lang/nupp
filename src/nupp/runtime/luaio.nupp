@@ -244,6 +244,8 @@ local function closefile(handle: any): nil
     end
 end
 
+hostcalls.setcleanup("nupp:globals#__nuppCloseFile", closefile)
+-- Bundles built by the pinned seed use the previous cleanup key.
 hostcalls.setcleanup("nupp:lua.d.nupp#__nuppCloseFile", closefile)
 
 --- The library values this module carries by name: `io` itself.

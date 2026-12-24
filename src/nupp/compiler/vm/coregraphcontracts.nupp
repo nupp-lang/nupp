@@ -458,12 +458,12 @@ local function rawgetroot(node: any, root: string): boolean
         and node.obj.kind == "name"
         and node.obj.token.text == "rawget"
         and node.obj.token.definition ~= nil
-        and node.obj.token.definition.filename == "nupp:lua.d.nupp"
+        and node.obj.token.definition.filename == "nupp:globals.nupp"
         and #node.args.exprs == 2
         and node.args.exprs[1].kind == "name"
         and node.args.exprs[1].token.text == "_G"
         and node.args.exprs[1].token.definition ~= nil
-        and node.args.exprs[1].token.definition.filename == "nupp:lua.d.nupp"
+        and node.args.exprs[1].token.definition.filename == "nupp:globals.nupp"
         and node.args.exprs[2].kind == "string"
         and lexer.stringValue(node.args.exprs[2].token.text) == root
 end

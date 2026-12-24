@@ -27,7 +27,6 @@ end
 | Extension | Holds |
 | --- | --- |
 | `.nupp` | Nupp source; unknown variables and untyped exports are errors |
-| `.d.nupp` | declarations for an interface somebody else implements |
 | `.lua` | plain Lua syntax; recognized type comments are imported |
 
 ## Unknown variables and untyped exports
@@ -88,13 +87,56 @@ may be a global the program sets at run time. See
 [LuaCATS](../projects/integrations/luacats.md) for the comment forms and how
 `nupp migrate` turns them into Nupp.
 
-## Declaration files
+## Migrating a declaration file
 
-A `.d.nupp` file describes an interface somebody else implements, and may
-write `any` where that is the type the interface actually has. A foreign
-`encode(v: any): string` does take any Lua value, and no
-annotation written here changes what that implementation accepts. A declaration
-file cannot declare a source module.
+Nupp reports `NUPP1002` for a retired `.d.nupp` file, even when the
+matching source exists. Move the contract into the module that supplies
+the value. Remove the companion file and run `nupp check` over the project.
+Callers keep the same module name.
+
+For a source module, write the public signature on the implementation.
+A caller of `require("widget")` now gets the type of this function directly.
+
+```nupp [widget.nupp]
+module widget
+
+export function label(id: integer): string
+    return "widget " .. tostring(id)
+end
+```
+
+For a C symbol, declare the foreign signature in the module. Export just
+the operations callers need. See [C interop](../runtime/c-interop/index.md)
+for library selection and header imports.
+
+```nupp [distance.nupp]
+module distance
+
+cdef function abs(value: int32): int32
+
+export function magnitude(value: int32): int32
+    return abs(value)
+end
+```
+
+For a dynamic provider, validate each value before returning it across a
+typed boundary. For example, an adapter can reject a missing or malformed
+label when reading a dynamically supplied table.
+
+```nupp [labels.nupp]
+module labels
+
+local function checkedLabel(value: any): string
+    if type(value) ~= "string" then
+        error("expected a string label")
+    end
+    return value
+end
+
+export function read(values: {[string]: string}, id: string): string
+    return checkedLabel(values[id])
+end
+```
 
 ## Constructs that aren't erased
 

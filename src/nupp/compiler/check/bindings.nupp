@@ -11,6 +11,8 @@ the module's own table, what publishes a member of it.
 ]]
 module nupp.compiler.check.bindings
 
+local preludeContracts = require("nupp.compiler.preludecontracts")
+
 local lexer = require("nupp.compiler.syntax.lexer")
 
 local apiidentity = require("nupp.compiler.apiidentity")
@@ -35,9 +37,6 @@ local type Type = T.Type
 --- A node of the tree being checked.
 local type Node = cst.Node
 
--- The file the prelude's declarations (Lua's globals) come from.
-const PRELUDE_FILE = "nupp:lua.d.nupp"
-
 -- The library function `node` names when it is one of the prelude's, or
 -- a field of one of its tables (`string.byte`), or nil. A local bound to one
 -- and never assigned again names that function wherever it is called
@@ -47,7 +46,7 @@ local function preludeLibrary(node: any): string?
         local token = name.kind == "name" and name.token or nil
         local definition = token and token.definition
 
-        return definition ~= nil and definition.filename == PRELUDE_FILE
+        return preludeContracts.runtimeBinding(definition)
     end
 
     if node == nil then

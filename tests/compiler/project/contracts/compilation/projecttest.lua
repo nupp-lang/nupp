@@ -99,18 +99,18 @@ function M.manifestBuildDiscoversModulesAndPreservesPaths()
 return {
    include = {"src"},
    build = {outDir = "out", entries = {"app.main"},
-      resources = {"src/app/*.d.nupp",
+      resources = {"src/app/*.json",
          {source = "src/schema.nupp", output = "app/data/schema.nupp"}}},
 }
 ]],
         ["src/app/main.nupp"] = "local lib = require('lib.util')\nreturn lib\n",
         ["src/lib/util.nupp"] = "return { answer = 42 }\n",
-        ["src/app/data.d.nupp"] = "return { ok: boolean }\n",
+        ["src/app/data.json"] = "{}\n",
         ["src/schema.nupp"] = "return { version = 1 }\n",
     })
     testAssert.eq(project.build(dir), 0)
     -- A library is its source, so its build writes nothing beside the record.
-    assert(not exists(dir .. "/out/app/data.d.nupp"), "a library build copies no resources")
+    assert(not exists(dir .. "/out/app/data.json"), "a library build copies no resources")
     assert(exists(dir .. "/out/.nupp-state.json"), "persistent state is written")
     assert(exists(dir .. "/out/.nupp-complete"), "the completion marker is published")
     assert(

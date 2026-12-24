@@ -903,8 +903,7 @@ end
 const NATIVE_HOST_LOADER = "nupp.runtime.native"
 
 -- The library module under `src/` that module `name` loads from on the
--- core, or nil when none does: a declaration file, or a host module the
--- core does not answer.
+-- core, or nil for a host module the core does not answer.
 local function librarypath(root: string, name: string): string?
     local graph: any = require("nupp.compiler.vm.graph")
     local relative = (graph.coremodule(name) as string):gsub("%.", "/")
@@ -1518,9 +1517,6 @@ local function moduleRequests(
         if projectEntry ~= nil and graph.coremodule(name) == name then
             local project = projectScope or projectEntry.inc
             sourcePath = project.modulePath(name)
-            if sourcePath ~= nil and (sourcePath as string):match("%.d%.nupp$") then
-                sourcePath = nil
-            end
             -- A rock's bundled module is carried as the program's
             -- own, as a VM bundle carries it, under the name its
             -- require finds it by.
@@ -2104,7 +2100,7 @@ local function discoverCold(
     for _, file in ipairs(project.projectFiles()) do
         local path = fs.normalize(file)
         local name = environment.moduleNameForPath(project.env, path)
-        if name ~= nil and not path:match("%.d%.nupp$") then
+        if name ~= nil then
             queue[#queue + 1] = {name = name, path = path}
         end
     end
