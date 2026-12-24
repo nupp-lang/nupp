@@ -4884,7 +4884,7 @@ end
 local overBudget = {}
 if budgetPolicy and #shard == 0 and not queueDir and not embedded then
     overBudget = budgetPolicy.over(suiteRecords, laneOfName)
-    if #overBudget > 0 and budgetPolicy.onReferenceRunner(os.getenv) then
+    if #overBudget > 0 and budgetPolicy.enforced(os.getenv) then
         local dispositions, problem = triageDispositions()
         local failing = dispositions and budgetPolicy.failing(overBudget, function(suite)
             return dispositions[suite]

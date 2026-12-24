@@ -125,6 +125,14 @@ function suite.theReferenceRunnerIsTheHostedLinuxArm64Runner(): nil
     }
     test(not policy.onReferenceRunner(environment(hostedElsewhere)), "a self-hosted runner is not")
     test(not policy.onReferenceRunner(environment({})), "a local run is not")
+    local scheduled: {[string]: string} = {GITHUB_EVENT_NAME = "schedule"}
+    local queued: {[string]: string} = {GITHUB_EVENT_NAME = "merge_group"}
+    for name, value in pairs(hosted) do
+        scheduled[name], queued[name] = value, value
+    end
+    test(policy.enforced(environment(scheduled)), "a scheduled run on the reference runner fails over-budget suites")
+    test(not policy.enforced(environment(queued)), "a merge queue run only reports them")
+    test(not policy.enforced(environment(hosted)), "a run of no event only reports them")
 end
 
 function suite.theRunnerReadsTheRecordsDispositions(): nil

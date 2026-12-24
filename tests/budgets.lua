@@ -4,11 +4,12 @@
 -- A suite's budget is its lane's default unless it declares one here with a
 -- reason, up to the 60 s the compiler checks are held to. A suite is measured
 -- by the time the runner records for it, loading included, summed over its
--- slices. Every run reports the suites over budget. On the reference runner, a
--- hosted GitHub Linux arm64 runner, a suite more than a quarter over its budget
--- fails the run when the triage record (tests/triage.nupp) says to keep it: a
--- suite marked to port, merge or retire is rewritten or deleted rather than
--- held to a budget it was never written for.
+-- slices. Every run reports the suites over budget. A scheduled or dispatched
+-- run on the reference runner, a hosted GitHub Linux arm64 runner, fails a
+-- suite more than a quarter over its budget when the triage record
+-- (tests/triage.nupp) says to keep it: a suite marked to port, merge or retire
+-- is rewritten or deleted rather than held to a budget it was never written
+-- for.
 --
 -- The runner reads this file beside tests/groups.lua, and the budget suites call
 -- it in process (tests/tools/test/suitebudgetstest.nupp).
@@ -246,6 +247,15 @@ function M.onReferenceRunner(getenv)
         and getenv("RUNNER_ENVIRONMENT") == "github-hosted"
         and getenv("RUNNER_OS") == "Linux"
         and getenv("RUNNER_ARCH") == "ARM64"
+end
+
+--- Whether this run fails a kept suite over budget: a scheduled or dispatched
+--- run on the reference runner. A pull request or merge queue run reports it,
+--- since one suite's hosted time varies severalfold with the compile cache.
+function M.enforced(getenv)
+    local event = getenv("GITHUB_EVENT_NAME")
+
+    return M.onReferenceRunner(getenv) and (event == "schedule" or event == "workflow_dispatch")
 end
 
 --- The suites of OVER that fail: more than the slack over their budget and kept,
