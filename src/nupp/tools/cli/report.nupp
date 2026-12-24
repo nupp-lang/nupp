@@ -432,6 +432,33 @@ export const DIAGNOSTIC = {
 export const DIAGNOSTICS = {type = "array", items = DIAGNOSTIC}
 
 --- `timing.parallel` in `check --json` and `build --json`.
+export const QUERIES = {
+    type = "array",
+    description = "Each query kind the run asked, in the engine's registration order: "
+    .. "how many of its entries ran and how many were validated without running. "
+    .. "Today the kinds are coarse, one `module` query a module over its source, "
+    .. "whether the check cache held its record, and its dependencies' interfaces, "
+    .. "and `compiledModules` is the number of modules whose `module` query ran.",
+    items = {
+        type = "object",
+        properties = {kind = {type = "string"}, reran = {type = "integer"}, reused = {type = "integer"}},
+        required = {"kind", "reran", "reused"},
+    },
+}
+
+--- One entry of a run's `slowest`: a module, also named as the query that
+--- checked it.
+export const SLOWEST_ITEM = {
+    type = "object",
+    properties = {
+        module = {type = "string"},
+        kind = {type = "string", description = "The query kind charged, `module` today."},
+        key = {type = "string", description = "The query's key: for a `module` query, the module."},
+        durationMs = {type = "number"},
+    },
+    required = {"module", "kind", "key", "durationMs"},
+}
+
 export const PARALLEL = {
     type = "object",
     description = "How a cold whole-project check or build used its workers. Absent when "

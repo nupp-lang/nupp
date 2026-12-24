@@ -297,6 +297,7 @@ different project.
    rather than a wall of progress text.
 7. Read `timing.compiledModules` and `timing.slowest` when a check of an
    unchanged project is slower than expected. `compiledModules = 0` is the
-   authoritative answer that nothing was redone, and `slowest` ranks modules by
-   time actually spent either way, since confirming that a cache entry is still
-   valid costs time too.
+   authoritative answer that nothing was redone, `timing.queries` gives each
+   query kind's reran and reused counts, and `slowest` ranks modules by time
+   actually spent either way, each named by its query's kind and key, since
+   confirming that a cache entry is still valid costs time too.
