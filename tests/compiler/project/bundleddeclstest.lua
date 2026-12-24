@@ -283,33 +283,6 @@ local function carriedSources()
     return resources
 end
 
-function M.packagedRegexKeepsItsTypesAndPrivateEngine()
-    local env = envMod.new("/private/tmp/nupp-regex-consumer", {cache = false, typeRoots = {}})
-    local resources = carriedSources()
-    local surface = require("nupp.compiler.standardsurface")
-    for name in pairs(surface.all()) do
-        if name == "regex" or name:match("^regex%.internal%.") then
-            local path = assert(env.bundledImplementation(name), name)
-            testAssert.eq(resources["nupp/compiler" .. path], "src" .. path, name)
-            testAssert.eq(env.bundledInternal(name), name ~= "regex", name)
-        end
-    end
-    local public = assert(env.resolveModuleExports(env, "regex"))
-    testAssert.eq(public.values.compile.tag, "func")
-    local source = [[
-local regex = require("regex")
-local options: regex.Options = {ignorecase = true}
-local pattern: regex.Regex = regex.compile("abc", options)
-local found: regex.Match? = pattern:find("ABC")
-return found
-]]
-    local parsed = parser.parse(source, "regex-consumer.nupp")
-    testAssert.eq(#parsed.errors, 0)
-    for _, diag in ipairs(check.check(parsed, "regex-consumer.nupp", env, {strict = true}) or {}) do
-        testAssert.ne(diag.severity, "error", diag.msg)
-    end
-end
-
 function M.vmSourcesAndPackagedProvidersUseTheSameModule()
     local env = envMod.new(ROOT, {config = {include = {"vm/decls", "vm/lib", "src"}}})
     local packaged = envMod.new("/private/tmp/nupp-vm-provider-consumer", {cache = false, typeRoots = {}})
@@ -399,6 +372,32 @@ assert(file:write("notes"))
     testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
     local public = assert(env.loadBundledModule("nupp.runtime.standardos"))
     testAssert.eq(public.exports.types.AppPath, nil, "the separate public type is removed")
+end
+
+function M.packagedRegexKeepsItsTypesAndPrivateEngine()
+    local env = envMod.new("/private/tmp/nupp-regex-consumer", {cache = false, typeRoots = {}})
+    local resources = carriedSources()
+    local surface = require("nupp.compiler.standardsurface")
+    for name in pairs(surface.all()) do
+        if name == "regex" or name:match("^regex%.internal%.") then
+            local path = assert(env.bundledImplementation(name), name)
+            testAssert.eq(resources["nupp/compiler" .. path], "src" .. path, name)
+            testAssert.eq(env.bundledInternal(name), name ~= "regex", name)
+        end
+    end
+    local public = assert(env.resolveModuleExports(env, "regex"))
+    testAssert.eq(public.values.compile.tag, "func")
+    local source = [[
+local options: regex.Options = {ignorecase = true}
+local pattern: regex.Regex = regex.compile("abc", options)
+local found: regex.Match? = pattern:find("ABC")
+return found
+]]
+    local parsed = parser.parse(source, "regex-consumer.nupp")
+    testAssert.eq(#parsed.errors, 0)
+    for _, diag in ipairs(check.check(parsed, "regex-consumer.nupp", env, {strict = true}) or {}) do
+        testAssert.ne(diag.severity, "error", diag.msg)
+    end
 end
 
 function M.movedFacadesKeepTheirTypesOutsideTheCompilerCheckout()

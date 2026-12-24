@@ -4,7 +4,6 @@
 `plain` is not enough.
 
 ```nupp
-local regex = require("regex")
 local pair = regex.compile("(?<key>\\w+)=(\\d+)")
 local m = pair:find("size=42") as regex.Match
 assert(m:get("key") == "size" and m:get(2) == "42")
