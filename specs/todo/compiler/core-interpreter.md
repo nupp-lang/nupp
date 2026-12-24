@@ -406,7 +406,7 @@ graph TD
 
 ## Tasks
 
-- [ ] `interp-declarations` Declare the opcodes and generate their tables (**PHASE**)
+- [x] `interp-declarations` Declare the opcodes and generate their tables (**PHASE**)
   - [x] `interp-generator` Generate closed tables from declaration files (R3, R10)
     - `src/nupp/build/declarations/` writes the typed step function into `build/generated/` when the runtime builds, and the compiler's opcode table into `src/nupp/core/bytecode/opcodes.nupp`, which `declarationstest` holds to what it writes.
     - Generating twice from the same declarations gives byte-identical output, and renumbering an opcode in `opcodes.list` is a generator error.
