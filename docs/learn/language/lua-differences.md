@@ -130,6 +130,15 @@ print(debug.traceback(co, "where"))   --> where
 
 ## Garbage collection
 
+Nupp can keep some local arrays off the collected heap. The goal is to
+use the heap only when the compiler cannot prove a shorter lifetime or
+another safe way to release the value. Today, even a local value can
+require collection.
+
+The runtime starts automatic collection when allocations reach a threshold.
+An incremental collection already in progress can advance at a later
+safepoint, even if the current function allocates nothing.
+
 The collector treats every register of a running function as a root, the
 temporaries an expression already finished with included, until the
 function stores something else there or returns. The native runtime gives
