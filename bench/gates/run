@@ -58,7 +58,7 @@ case "$(uname -s)" in
 esac
 
 if [ "$mode" = --gate ]; then
-    busy=$(awk -v load="$load" -v cores="$cores" 'BEGIN { print (load / cores > 0.5) ? 1 : 0 }')
+    busy=$(awk -v average="$load" -v cores="$cores" 'BEGIN { print (average / cores > 0.5) ? 1 : 0 }')
     [ "$busy" = 0 ] || die "load average $load on $cores cores is above 0.5 per core; refusing to measure"
 fi
 
