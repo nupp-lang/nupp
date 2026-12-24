@@ -332,7 +332,14 @@ end
 -- `text` with one round of calls of the inline helpers written in place:
 -- each its expression, with the call's arguments for its parameters.
 local function inlineOnce(text: string, inline: {[string]: families.Inline}): string
-    for name, helper in pairs(inline) do
+    -- In the order of their names, so the step is the same bytes each time.
+    local names: {string} = {}
+    for name in pairs(inline) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        local helper = inline[name] as families.Inline
         local out: {string} = {}
         local from = 1
         while true do
