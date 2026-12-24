@@ -1,0 +1,311 @@
+-- The typed image verifier (nupp.core.bytecode.verify): one valid function,
+-- and one that breaks each rule it checks.
+local test = require("assert")
+
+-- The format is internal to the `nupp` namespace, so the suite reaches it by
+-- name when it runs.
+local loader: any = require
+local words: any = loader("nupp.core.bytecode.words")
+local verify: any = loader("nupp.core.bytecode.verify")
+local opcodes: any = loader("nupp.core.bytecode.opcodes")
+
+local M = {}
+
+-- The real table, and one with an opcode that suspends and one that reads the
+-- constant pool, which no family declares yet.
+local CODES = words.opcodeTable()
+local FIXTURES = (function(): any
+    local list: {any} = {}
+    for _, opcode in ipairs(opcodes.LIST) do
+        list[#list + 1] = opcode
+    end
+    list[
+        #list + 1
+    ] = {
+        name = "YIELD",
+        constant = "YIELD",
+        number = 200,
+        extended = false,
+        flow = "next",
+        fields = {},
+        allocates = false,
+        suspends = true
+    }
+    list[
+        #list + 1
+    ] = {
+        name = "K.POOL",
+        constant = "K_POOL",
+        number = 201,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "k", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false
+    }
+
+    return words.opcodeTable(list)
+end)()
+
+-- A function of `instructions` over the valid function's frame, changed by
+-- `edit` when one is given.
+local function fn(instructions: {any}, codes: any?, edit: (function(any): nil)?): any
+    local made = {
+        name = "sample",
+        code = words.encodeAll(codes or CODES, instructions),
+        pool = {{kind = "i64", value = 7}},
+        layout = {
+            kinds = {"box", "raw", "raw"},
+            structs = {},
+            safepoints = {{position = 3, live = {0}}},
+            cleanups = {},
+            suspends = false
+        }
+    }
+    if edit ~= nil then
+        edit(made)
+    end
+
+    return made
+end
+
+-- ENTER, a constant, a conversion, a box at word 3 and a jump back to word 1.
+local VALID = {{"ENTER", 1, 1, 0}, {"KINT", 0, 5}, {"I2F", 0, 0}, {"BOX.I", 0, 0}, {"JMP", -4}}
+
+-- What verifying `made` raises, or "" when it passes.
+local function refusal(made: any, codes: any?): string
+    local ok, problem = pcall(verify.verify, codes or CODES, made)
+    if ok then
+        return ""
+    end
+
+    return tostring(problem)
+end
+
+-- Checks that `made` is refused with `why` at word `word`.
+local function refused(made: any, word: integer, why: string, codes: any?): nil
+    local problem = refusal(made, codes)
+    test(problem:find(("verify: sample@%d: "):format(word), 1, true) ~= nil, problem)
+    test(problem:find(why, 1, true) ~= nil, ("%q is not %q"):format(problem, why))
+end
+
+-- `VALID` with instruction `index` replaced by `instruction`.
+local function replaced(index: integer, instruction: {any}): {any}
+    local out: {any} = {}
+    for at, item in ipairs(VALID) do
+        out[at] = at == index and instruction or item
+    end
+
+    return out
+end
+
+function M.aWellFormedFunctionVerifies(): nil
+    test.eq(refusal(fn(VALID)), "")
+    -- A whole image, and a widened operand in a larger frame.
+    local wide = fn(
+        {
+            {"ENTER", 300, 0, 0},
+            {"KINT", 299, 1},
+            {"BOX.I", 0, 299},
+            {"JMP", -5}
+        },
+        nil,
+        function(made: any): nil
+            local kinds = {"box"}
+            for index = 1, 300 do
+                kinds[index + 1] = "raw"
+            end
+            made.layout.kinds = kinds
+            made.layout.safepoints = {{position = 4, live = {}}}
+        end
+    )
+    test.eq(refusal(wide), "")
+    verify.verifyAll(CODES, {fn(VALID), wide})
+end
+
+function M.everyWordDecodesToAnOpcodeTheTableHolds(): nil
+    refused(
+        fn(VALID, nil, function(made: any): nil
+            made.code[3] = 0
+        end),
+        2,
+        "no opcode is numbered 0"
+    )
+    refused(
+        fn(VALID, nil, function(made: any): nil
+            made.code = {made.code[1], opcodes.BY_NAME["JLT.I64"].number}
+        end),
+        1,
+        "cut short"
+    )
+end
+
+function M.theFrameIsTheWindowPlanEnterGives(): nil
+    refused(fn(replaced(1, {"KINT", 0, 5})), 0, "the first instruction is not ENTER")
+    refused(fn(replaced(2, {"ENTER", 1, 1, 0})), 1, "ENTER is not the first instruction")
+    refused(fn(replaced(1, {"ENTER", 2, 2, 0})), 0, "ENTER names 2 integer, 2 float and 0 vector slots of a frame of 3")
+    refused(
+        fn(VALID, nil, function(made: any): nil
+            made.layout.kinds = {"raw", "raw", "raw"}
+        end),
+        0,
+        "slot 0 of the value window is a raw slot"
+    )
+    refused(
+        fn(VALID, nil, function(made: any): nil
+            made.layout.kinds = {"box", "box", "raw"}
+        end),
+        0,
+        "slot 1 of the integer window is a box slot"
+    )
+end
+
+function M.slotOperandsNameTheirClasssWindow(): nil
+    refused(fn(replaced(3, {"I2F", 0, 1})), 2, "operand 2 names integer slot 1 of 1")
+    refused(fn(replaced(3, {"I2F", 1, 0})), 2, "operand 1 names float slot 1 of 1")
+    refused(fn(replaced(4, {"BOX.I", 2, 0})), 3, "operand 1 names value slot 2 of 1")
+end
+
+function M.jumpsLandOnInstructionsOfTheFunction(): nil
+    -- JLT.I64 takes two words, so a jump to its second lands inside it.
+    local branching = {{"ENTER", 1, 1, 0}, {"JLT.I64", 0, 0, 0}, {"BOX.I", 0, 0}, {"JMP", -4}}
+    local safe = function(made: any): nil
+        made.layout.safepoints = {{position = 3, live = {}}}
+    end
+    test.eq(refusal(fn(branching, nil, safe)), "")
+    refused(
+        fn({{"ENTER", 1, 1, 0}, {"JLT.I64", 0, 0, 0}, {"BOX.I", 0, 0}, {"JMP", -3}}, nil, safe),
+        4,
+        "lands on word 2"
+    )
+    refused(fn(replaced(5, {"JMP", 1})), 4, "lands on word 6")
+    refused(fn(replaced(5, {"JMP", -6})), 4, "lands on word -1")
+end
+
+function M.theLastInstructionDoesNotRunOffTheEnd(): nil
+    refused(fn({{"ENTER", 1, 1, 0}, {"KINT", 0, 5}}), 1, "runs off the end")
+    refused(fn({{"ENTER", 1, 1, 0}, {"JLT.I64", 0, 0, -3}}), 1, "runs off the end")
+end
+
+function M.constantsNameEntriesOfThePool(): nil
+    local reading = {{"ENTER", 1, 1, 0}, {"K.POOL", 0, 0}, {"JMP", -2}}
+    test.eq(
+        refusal(
+            fn(reading, FIXTURES, function(made: any): nil
+                made.layout.safepoints = {}
+            end),
+            FIXTURES
+        ),
+        ""
+    )
+    refused(
+        fn({{"ENTER", 1, 1, 0}, {"K.POOL", 0, 1}, {"JMP", -2}}, FIXTURES),
+        1,
+        "operand 2 names constant 1 of 1",
+        FIXTURES
+    )
+end
+
+function M.allocationsAndSuspensionsHaveSafepoints(): nil
+    refused(
+        fn(VALID, nil, function(made: any): nil
+            made.layout.safepoints = {}
+        end),
+        3,
+        "BOX.I has no safepoint record"
+    )
+    refused(
+        fn(VALID, nil, function(made: any): nil
+            made.layout.safepoints = {{position = 2, live = {}}}
+        end),
+        3,
+        "BOX.I has no safepoint record"
+    )
+    refused(
+        fn(VALID, nil, function(made: any): nil
+            made.layout.safepoints = {{position = 3, live = {}}, {position = 4, live = {}}, {position = 5, live = {}}}
+        end),
+        5,
+        "a safepoint is recorded where no instruction starts"
+    )
+    refused(
+        fn(VALID, nil, function(made: any): nil
+            made.layout.safepoints = {{position = 3, live = {1}}}
+        end),
+        3,
+        "names slot 1, which is not traced"
+    )
+end
+
+function M.onlyASuspendingFunctionSuspends(): nil
+    local yielding = {{"ENTER", 1, 1, 0}, {"YIELD"}, {"BOX.I", 0, 0}, {"JMP", -3}}
+    local points = function(suspends: boolean): function(any): nil
+        return function(made: any): nil
+            made.layout.suspends = suspends
+            made.layout.safepoints = {{position = 1, live = {0}}, {position = 2, live = {}}}
+        end
+    end
+    test.eq(refusal(fn(yielding, FIXTURES, points(true)), FIXTURES), "")
+    refused(fn(yielding, FIXTURES, points(false)), 1, "YIELD suspends in a function that may not", FIXTURES)
+    refused(
+        fn(yielding, FIXTURES, function(made: any): nil
+            made.layout.suspends = true
+            made.layout.safepoints = {{position = 2, live = {}}}
+        end),
+        1,
+        "YIELD has no safepoint record",
+        FIXTURES
+    )
+end
+
+function M.structsAndCleanupsNameSlotsTheyMayHold(): nil
+    refused(
+        fn(VALID, nil, function(made: any): nil
+            made.layout.structs = {{first = 1, count = 3, layout = 0}}
+        end),
+        0,
+        "struct range 1 lies outside a frame of 3"
+    )
+    refused(
+        fn(VALID, nil, function(made: any): nil
+            made.layout.structs = {{first = 1, count = 2, layout = 0}, {first = 2, count = 1, layout = 1}}
+        end),
+        0,
+        "struct ranges 1 and 2 share slot 2"
+    )
+    refused(
+        fn(VALID, nil, function(made: any): nil
+            made.layout.cleanups = {{slot = 0, kind = "affine"}}
+        end),
+        0,
+        "cleanup 1 releases slot 0, a box slot, as affine"
+    )
+    refused(
+        fn(VALID, nil, function(made: any): nil
+            made.layout.cleanups = {{slot = 1, kind = "defer"}}
+        end),
+        0,
+        "cleanup 1 releases slot 1, a raw slot, as defer"
+    )
+    refused(
+        fn(VALID, nil, function(made: any): nil
+            made.layout.cleanups = {{slot = 9, kind = "defer"}}
+        end),
+        0,
+        "cleanup 1 names slot 9 of a frame of 3"
+    )
+    test.eq(
+        refusal(
+            fn(VALID, nil, function(made: any): nil
+                made.layout.cleanups = {{slot = 0, kind = "defer"}}
+                made.layout.structs = {{first = 1, count = 2, layout = 4}}
+            end)
+        ),
+        ""
+    )
+end
+
+return M
