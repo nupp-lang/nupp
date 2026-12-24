@@ -31,9 +31,11 @@ end
 
 ## Docs tree
 
-Pages are Markdown under `docs/`, and writing one publishes it: the `docs`
-target in `nupp.lua` sweeps `docs/**.md` and gives each page the route its path
-names. What a path cannot say, the page says in its `---` front matter.
+The `docs` target in `nupp.lua` publishes `docs/index.md` and Markdown under
+`docs/getting-started/`, `docs/learn/` and `docs/reference/`. Keep internal
+engineering notes and CI reports outside those directories. A published
+page gets its route from its path. What a path cannot say, the page says
+in its `---` front matter.
 `./bin/nupp build --target docs` renders the site, and `nupp test doctest`
 covers generation.
 

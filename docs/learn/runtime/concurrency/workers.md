@@ -55,9 +55,9 @@ return {
 }
 ```
 
-Browser packages use [the browser backend](#browser-lanes), where a lane is a
-Web Worker rather than a thread. The build binds that implementation for a
-browser target.
+The browser target checks which host services the program uses. It does
+not produce a runnable browser package. See
+[Browser host](../../projects/build.md#browser-host) for the build options.
 :::
 
 ## Structured scopes
@@ -659,10 +659,9 @@ outlive the caller belong to a broker or [](io.Process).
 
 ## Browser lanes
 
-The [browser
-implementation](../../performance/ahead-of-time/wasm.md#browser-package)
-uses the same worker API. A lane is a module Web Worker holding its own LuaJIT
-guest, booted from the same verified application package the page loaded. The
+The browser adapter uses the same worker API. A lane is a module Web
+Worker holding its own LuaJIT guest, booted from the same verified
+application package the page loaded. The
 packaging step ships the lane entry point beside the content-addressed runtime.
 A lane
 checks that the manifest it fetches has the digest of the one the page verified,
