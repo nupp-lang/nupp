@@ -1,0 +1,113 @@
+-- The incremental compiler contract
+-- (specs/design/planning/rewrite-core/incremental-compiler.md), a case or more
+-- for each of its sections, read from the programs the compiler accepts and
+-- from the query sources incremental core adds.
+local test = require("assert")
+local conformance = require("tests.helpers.conformance")
+
+local INCREMENTAL = {pending = "incremental-core"}
+
+conformance.case("incremental-compiler#baseline", "the reuse baseline is recorded", function(): nil
+    conformance.holds("bench/compiler-reuse/baseline.md", "peak")
+end)
+
+conformance.case(
+    "incremental-compiler#queries-per-declaration",
+    "each query kind is declared in its own file",
+    function(): nil
+        conformance.present("src/nupp/compiler/queries/*.nupp")
+        conformance.present("src/nupp/compiler/queries/kinds.list")
+    end,
+    INCREMENTAL
+)
+
+conformance.case(
+    "incremental-compiler#early-cutoff",
+    "signatures and facts are separate queries",
+    function(): nil
+        conformance.present("src/nupp/compiler/queries/signature.nupp")
+        conformance.present("src/nupp/compiler/queries/facts.nupp")
+    end,
+    INCREMENTAL
+)
+
+conformance.case(
+    "incremental-compiler#interfaces-from-syntax",
+    "an export without a written type is refused",
+    function(): nil
+        conformance.refuses(
+            "module m\nexport function size(text: string): i64\n    return #text\nend\n",
+            "module m\nexport function size(text: string)\n    return #text\nend\n"
+        )
+    end,
+    {pending = "editions-and-migration"}
+)
+
+conformance.case(
+    "incremental-compiler#parallel-checking",
+    "bodies check against immutable signatures",
+    function(): nil
+        conformance.present("src/nupp/compiler/queries/body.nupp")
+    end,
+    INCREMENTAL
+)
+
+conformance.case(
+    "incremental-compiler#compilation-units",
+    "the function is the unit of lowering",
+    function(): nil
+        conformance.present("src/nupp/compiler/queries/lowering.nupp")
+    end,
+    INCREMENTAL
+)
+
+conformance.case(
+    "incremental-compiler#flat-data",
+    "syntax is read through generated accessors",
+    function(): nil
+        conformance.present("src/nupp/compiler/syntax/productions/*.nupp")
+        conformance.absent("src/nupp/compiler/syntax/cst.nupp")
+    end,
+    INCREMENTAL
+)
+
+conformance.case(
+    "incremental-compiler#memory",
+    "the module keyed graph is gone",
+    function(): nil
+        for _, path in ipairs({
+            "src/nupp/compiler/project/interfaceimage.nupp",
+            "src/nupp/compiler/project/preludecache.nupp",
+        }) do
+            conformance.absent(path)
+        end
+    end,
+    INCREMENTAL
+)
+
+conformance.case("incremental-compiler#language-rules", "inference stays inside a private function", function(): nil
+    test.eq(
+        conformance.run("local function twice(text: string)\n    return text .. text\nend\nreturn twice(\"ab\")\n"),
+        "abab"
+    )
+end)
+
+conformance.case(
+    "incremental-compiler#timing-and-budgets",
+    "every query reports its time",
+    function(): nil
+        conformance.holds("src/nupp/compiler/queries/engine.nupp", "timing")
+    end,
+    INCREMENTAL
+)
+
+conformance.case(
+    "incremental-compiler#first-workload",
+    "the compiler stores its tokens as arrays",
+    function(): nil
+        conformance.holds("src/nupp/compiler/syntax/lexer.nupp", "Array<")
+    end,
+    INCREMENTAL
+)
+
+return conformance.suite()

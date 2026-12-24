@@ -105,8 +105,9 @@ that identity closed; untyped stale references therefore cannot affect a later
 document.
 
 A prepared `serde` JSON traversal can write at the current value
-position. Its recursive walk drains completed fields and list members at
-the same threshold, so a large root does not need to exist as one staged string.
+position. It writes the value's syntax and the key bytes it worked out when it
+was prepared straight into one output, and the writer appends that output in
+one batch.
 
 `encoded(value)` performs ordinary encoding once. `verified(text)` instead
 validates an existing immutable JSON string without decoding or re-encoding it.
@@ -150,9 +151,29 @@ local record Write<T, M is core.Member> is WriteOperation<T>
     @readonly factory: plans.PolicyFactory
     @readonly operation: extensions.Operation<T, M>
     @readonly cache: extensions.Scope
+    -- The value's bytes from its selected encoding in one pass, or nil when it
+    -- has none or the pass fails. A failure is reported by the checked path.
+    function bytes(self, borrows value: T): string?
+        local encoding = self.operation.encoding
+        if encoding == nil then
+            return nil
+        end
+        local out = lowering.out()
+        if not pcall(encoding.emit, encoding, value, out, encoding.dynamic and lowering.Budget() or nil) then
+            return nil
+        end
+
+        return out:text()
+    end
+
     function writeValue(self, borrows value: T, exclusive sink: json.Writer): nil
         local operation = self.operation
         local encoding = operation.encoding
+        local bytes = self:bytes(value)
+        if bytes ~= nil then
+            sink:write(json.fragment(bytes))
+            return
+        end
         if encoding ~= nil then
             local ok, problem = pcall(
                 encoding.write,
@@ -179,8 +200,13 @@ local record Write<T, M is core.Member> is WriteOperation<T>
     end
 
     function encode(self, borrows value: T): string
+        local bytes = self:bytes(value)
+        if bytes ~= nil then
+            return bytes
+        end
         local buffer = require("nupp.io.internal.bytes").newBuffer()
         self:append(value, buffer)
+
         return buffer:tostring()
     end
 end
@@ -219,7 +245,10 @@ local record Read<T, M is core.Member> is ReadOperation<T>
         local operation = self.operation
         local native = self.native
         if native ~= nil and native:accepts(bytes) then
-            return native:decode(bytes)
+            local value, decoded = native:attempt(bytes)
+            if decoded then
+                return value as T
+            end
         end
         local cursor = syntax.reader(bytes:sub(1))
         local source = contexts.builder(identity, self.factory as table, context):freeze()

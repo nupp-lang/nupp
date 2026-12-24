@@ -72,7 +72,9 @@ suites recover most of the time, and the triage removes most of the code.
 ### Triage record
 
 `tests/triage.nupp` lists every suite by its file stem with one
-disposition and a one-line reason:
+disposition and a one-line reason, as text lines of
+`suite | disposition | target | reason` rather than constructors, so the
+runner reads a suite's disposition without compiling the module:
 
 | Disposition | Meaning |
 | --- | --- |
@@ -83,7 +85,9 @@ disposition and a one-line reason:
 | `retire-with` | Tests code a later phase deletes, such as `pe/evaluate.nupp` or the untyped bytecode; kept until that phase and deleted with the code, naming the member spec that deletes it |
 
 A suite that tests the route being deleted is never ported: porting it
-would spend work on code with a scheduled deletion. `suitetriagetest`
+would spend work on code with a scheduled deletion. A Nupp suite that
+starts a process a direct call can replace, or takes more than 60 s, is
+`port` rather than `keep`. `suitetriagetest`
 holds the record to the tree in-process: every suite on disk is listed,
 every listed suite exists, and no `retire` suite remains once the port
 phase lands.
@@ -91,33 +95,45 @@ phase lands.
 ### Conformance suite
 
 `tests/conformance/` holds one directory per contract under
-[the rewrite contracts](../planning/rewrite-core.md#contracts), and one
-suite per contract section. Each case names the section it covers:
+[the rewrite contracts](../planning/rewrite-core.md#contracts), each with
+one suite for that contract and at least one case for each of its
+sections. A suite per section would compile about ninety suites, at a
+second or two each on the hosted runner, which the 60 s budget cannot
+hold. Each case names the section it covers:
 
 ```nupp
 local conformance = require("tests.helpers.conformance")
 
-conformance.case("language-core#integer-overflow", "addition past the type's range traps", function()
-    conformance.raises(function()
-        local x: int32 = 2147483647
-        return x + 1
-    end)
-end)
+conformance.case("language-core#arithmetic-and-conversion", "integer overflow traps", function(): nil
+    conformance.traps("local x: i32 = 2147483647\nlocal y: i32 = x + 1\nreturn y\n")
+end, {pending = "core-interpreter"})
+
+return conformance.suite()
 ```
 
 - Cases run in-process in the shared lane. The whole suite's budget is
   60 s on the hosted Linux arm64 runner.
+- A case compiles and runs its programs with the compiler the running core
+  carries, under the rules a project check applies. A refusal is checked
+  against an accepted program one change away, so a program refused for
+  another reason does not count.
 - `conformancecoveragetest` checks that every section heading of every
   contract has at least one case and that every case's anchor exists.
+  Headings that record reasoning rather than a rule, `Rejected
+  alternatives`, `Sources` and `Changes to existing records`, take none.
 - A case the current core cannot pass yet carries the member spec that
-  makes it pass, as `pending = "core-interpreter"`. The pending list only
-  shrinks, and a pending case that passes is reported so its mark is
-  removed.
+  makes it pass, as `pending = "core-interpreter"`. It runs and is
+  reported as skipped with that member spec while it fails. The pending
+  list only shrinks: a pending case that passes fails until its mark is
+  removed, and `conformancecoveragetest` prints the pending count by
+  member spec.
 
 ### Time budgets
 
-Each suite has a CPU-time budget, kept with its group in the runner's
-configuration and measured on the hosted Linux arm64 runner:
+Each suite has a time budget, kept in `tests/budgets.lua` beside the
+runner's configuration. A suite is measured by the time the runner
+records for it on the hosted Linux arm64 runner, loading included, since
+a shared process gives no per-suite CPU time:
 
 | Lane | Default budget |
 | --- | --- |
@@ -125,21 +141,31 @@ configuration and measured on the hosted Linux arm64 runner:
 | Shell and isolated | 10 s |
 | Declared with a reason | Up to 60 s, the compiler checks' limit |
 
-A run reports each suite over budget, `--budgets` prints the table with
-each suite's last time, and on the reference runner a suite more than 25%
-over its budget fails. Splitting a suite into shards does not raise its
+A declared budget is 1.6 times the suite's measured time, rounded up,
+so the slack is not spent on the runner's noise. A run reports each
+suite over budget, `--budgets` prints the table with each suite's last
+time, and a scheduled or dispatched run on the reference runner fails a
+suite the triage record keeps when it is more than 25% over its budget.
+A pull request or merge queue run only reports it: one suite's time on a
+hosted runner varies severalfold from run to run with the compile cache
+it starts from, and a failure there would drop the queue for that noise. A suite marked to port, merge
+or retire is reported but does not fail: it is rewritten or deleted
+rather than held to a budget it was not written for, and it meets its
+budget when the port phase rewrites it. Splitting a suite into shards does not raise its
 budget; the budget is the sum. The target for the whole suite is a fresh
 `--jobs=6` run under 600 s on the M5 Pro, from 2,163 s today.
 
 ### Process starts
 
 `testprocesslinttest` scans every suite for process starts: `io.popen`,
-`os.execute`, the process library's spawn, and the helpers that wrap
-them. A suite may start one only if it is on the CLI allowlist in the
-runner's configuration, each entry naming the boundary it tests:
-argument parsing, exit codes, stdout and stderr, or signals. The lint
-reports a count, and the count outside the allowlist reaches zero in the
-port phase.
+`os.execute`, the process library, and the helpers under `tests/helpers/`
+that reach them. A suite may start one only if it is on the CLI
+allowlist in `tests/groups.lua`, each entry naming the boundary it
+tests: argument parsing, exit codes, stdout and stderr, or signals. The
+lint reports each suite outside the allowlist with its count of starts
+and fails when more suites start one than the ceiling recorded beside
+the allowlist. The ceiling only falls, and reaches zero in the port
+phase.
 
 ### Table and property tests
 
@@ -218,20 +244,20 @@ graph TD
 
 ## Tasks
 
-- [ ] `suite-reset-inventory` Record a disposition and budget for every suite (**PHASE**)
-  - [ ] `suite-reset-triage-record` Write the triage record
+- [x] `suite-reset-inventory` Record a disposition and budget for every suite (**PHASE**)
+  - [x] `suite-reset-triage-record` Write the triage record
     - `tests/triage.nupp` lists every suite under `tests/` with one disposition from [Triage record](#triage-record) and a reason, and every `retire-with` entry names the member spec that deletes its code.
     - `suitetriagetest` fails in-process when a suite on disk is unlisted or a listed suite is missing.
-  - [ ] `suite-reset-budgets` Enforce a time budget for every suite
+  - [x] `suite-reset-budgets` Enforce a time budget for every suite
     - Every suite has a budget from [Time budgets](#time-budgets), and a suite with a declared budget gives its reason.
-    - A run reports each suite over budget, `./bin/nupp test --budgets` prints each suite's budget and last time, and on the hosted Linux arm64 runner a suite more than 25% over its budget fails.
-  - [ ] `suite-reset-process-lint` Report process starts in tests
+    - A run reports each suite over budget, `./bin/nupp test --budgets` prints each suite's budget and last time, and a scheduled or dispatched run on the hosted Linux arm64 runner fails a suite the triage record keeps when it is more than 25% over its budget, where a pull request or merge queue run only reports it.
+  - [x] `suite-reset-process-lint` Report process starts in tests
     - `testprocesslinttest` reports each process start in a suite outside the CLI allowlist, and the allowlist names the boundary each entry tests.
-- [ ] `suite-reset-conformance` Build the conformance suite (**PHASE**)
-  - [ ] `suite-reset-conformance-harness` Add the conformance harness
+- [x] `suite-reset-conformance` Build the conformance suite (**PHASE**)
+  - [x] `suite-reset-conformance-harness` Add the conformance harness
     - `tests/helpers/conformance.nupp` runs cases in-process in the shared lane, each naming a contract section anchor, and supports `pending` with the member spec that makes a case pass.
     - `conformancecoveragetest` fails when a contract section has no case or a case names an anchor that does not exist.
-  - [ ] `suite-reset-conformance-cases` Cover every contract section
+  - [x] `suite-reset-conformance-cases` Cover every contract section
     - Every section of the five rewrite contracts has at least one case under `tests/conformance/`, and the whole suite runs within 60 s on the hosted Linux arm64 runner.
     - Every case the current core fails is `pending`, and the report lists the pending count by member spec.
 - [ ] `suite-reset-port` Retire, port and merge the suites (**PHASE**) (**PARALLEL**)

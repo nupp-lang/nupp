@@ -1,0 +1,20 @@
+module nupp.core.catalogpackedreserve
+
+-- table.reserve and table.capacity on a typed array, which the core packs:
+-- reserving makes room for its elements and keeps it packed.
+local items: {integer} = {}
+table.reserve(items, 64)
+local score: integer = 0
+local slots, _ = table.capacity(items)
+if slots >= 64 then
+    score = score + 1
+end
+for i = 1, 64 do
+    items[#items + 1] = i
+end
+local _, entries = table.capacity(items)
+if #items == 64 and items[64] == 64 and entries == 0 then
+    score = score + 2
+end
+
+export const result = score

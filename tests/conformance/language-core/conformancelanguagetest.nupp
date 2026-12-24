@@ -1,0 +1,572 @@
+-- The language core contract
+-- (specs/design/planning/rewrite-core/language-core.md), a case or more for
+-- each of its sections. Programs are written as the contract writes them.
+local test = require("assert")
+local conformance = require("tests.helpers.conformance")
+
+local EDITIONS = {pending = "editions-and-migration"}
+local INTERPRETER = {pending = "core-interpreter"}
+
+conformance.case(
+    "language-core#scope",
+    "lua input is retired with the old edition",
+    function(): nil
+        -- The reader that gives annotated `.lua` typed facts goes with `.lua` input.
+        conformance.absent("src/nupp/compiler/annotatedlua.nupp")
+    end,
+    EDITIONS
+)
+
+conformance.case(
+    "language-core#numbers",
+    "sized numbers are ordinary values",
+    function(): nil
+        local half = conformance.run(
+            [[
+local count: i32 = 3
+local scale: f32 = 0.5
+local total = count * 4
+local half = f32(count) * scale
+assert(total == 12)
+return half
+]]
+        )
+        test.eq(half, 1.5)
+    end,
+    EDITIONS
+)
+
+conformance.case(
+    "language-core#numbers",
+    "number is not a type",
+    function(): nil
+        conformance.refuses("local n: i64 = 1\nreturn n\n", "local n: number = 1\nreturn n\n")
+    end,
+    EDITIONS
+)
+
+conformance.case(
+    "language-core#untyped-constants",
+    "a constant takes the type it meets",
+    function(): nil
+        test.eq(
+            conformance.run("local small: u8 = 255\nconst MASK = 1 << 40\nlocal wide = MASK\nreturn wide + small\n"),
+            (1 << 40) + 255
+        )
+    end,
+    EDITIONS
+)
+
+conformance.case(
+    "language-core#untyped-constants",
+    "a constant that does not fit is refused",
+    function(): nil
+        conformance.refuses("local fits: u8 = 255\nreturn fits\n", "local tooBig: u8 = 256\nreturn tooBig\n")
+    end,
+    EDITIONS
+)
+
+conformance.case(
+    "language-core#arithmetic-and-conversion",
+    "mixing widths is refused",
+    function(): nil
+        conformance.refuses(
+            "local a: i32 = 1\nlocal b: i64 = 2\nreturn i64(a) + b\n",
+            "local a: i32 = 1\nlocal b: i64 = 2\nreturn a + b\n"
+        )
+    end,
+    EDITIONS
+)
+
+conformance.case(
+    "language-core#arithmetic-and-conversion",
+    "integer overflow traps",
+    function(): nil
+        conformance.traps("local x: i32 = 2147483647\nlocal y: i32 = x + 1\nreturn y\n")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "language-core#arithmetic-and-conversion",
+    "integer division by zero traps",
+    function(): nil
+        conformance.traps("local function divide(a: i64, b: i64): i64\n    return a // b\nend\nreturn divide(1, 0)\n")
+    end,
+    EDITIONS
+)
+
+conformance.case("language-core#floats", "NaN is unequal to itself", function(): nil
+    test.eq(
+        conformance.run("local zero = 0.0\nlocal nan = zero / zero\nreturn nan ~= nan and not (nan == nan)\n"),
+        true
+    )
+end)
+
+conformance.case(
+    "language-core#indexing",
+    "every index starts at zero",
+    function(): nil
+        local last = conformance.run(
+            [[
+local scores: Array<i32> = {10, 20, 30}
+assert(scores[0] == 10)
+return scores[#scores - 1]
+]]
+        )
+        test.eq(last, 30)
+    end,
+    EDITIONS
+)
+
+conformance.case(
+    "language-core#indexing",
+    "an index out of bounds traps",
+    function(): nil
+        conformance.traps("local scores: Array<i32> = {10, 20, 30}\nlocal at: i64 = 3\nreturn scores[at]\n")
+    end,
+    INTERPRETER
+)
+
+conformance.case("language-core#nil-and-optionals", "a type does not include nil", function(): nil
+    conformance.refuses("local name: string? = nil\nreturn name\n", "local name: string = nil\nreturn name\n")
+end)
+
+conformance.case("language-core#nil-and-optionals", "an optional narrows to its type", function(): nil
+    local source = [[
+local function size(text: string?): boolean
+    if text == nil then
+        return false
+    end
+    return #text > 0
+end
+return size("a") and not size(nil)
+]]
+    test.eq(conformance.run(source), true)
+end)
+
+conformance.case("language-core#strings-and-bytes", "a string length counts its bytes", function(): nil
+    test.eq(conformance.run("local name = \"café\"\nreturn #name\n"), 5)
+end)
+
+conformance.case(
+    "language-core#strings-and-bytes",
+    "a literal that is not UTF-8 is refused",
+    function(): nil
+        conformance.refuses("local fine = \"\\x7f\"\nreturn fine\n", "local broken = \"\\xff\"\nreturn broken\n")
+    end,
+    EDITIONS
+)
+
+conformance.case(
+    "language-core#records-structs-and-interfaces",
+    "a struct is copied on assignment",
+    function(): nil
+        local source = [[
+local struct Point
+    x: i64
+end
+local a = Point(x = 1)
+local b = a
+b.x = 2
+return a.x
+]]
+        test.eq(conformance.run(source), 1)
+    end,
+    INTERPRETER
+)
+
+conformance.case("language-core#records-structs-and-interfaces", "a record is shared on assignment", function(): nil
+    local source = [[
+local record Box
+    value: string
+end
+local a = Box(value = "one")
+local b = a
+b.value = "two"
+return a.value
+]]
+    test.eq(conformance.run(source), "two")
+end)
+
+conformance.case(
+    "language-core#declarations-hold-their-bodies",
+    "a record declares its methods inside",
+    function(): nil
+        local source = [[
+local record Vec
+    x: f64
+    y: f64
+
+    function length(self): f64
+        return math.sqrt(self.x * self.x + self.y * self.y)
+    end
+end
+return Vec(x = 3.0, y = 4.0):length()
+]]
+        test.eq(conformance.run(source), 5.0)
+    end,
+    EDITIONS
+)
+
+conformance.case(
+    "language-core#declarations-hold-their-bodies",
+    "a method added outside its declaration is refused",
+    function(): nil
+        conformance.refuses(
+            "local record Box\n    value: string\n\n    function extra(self): string\n        return self.value\n    end\nend\nreturn Box\n",
+            "local record Box\n    value: string\nend\nfunction Box.extra(self: Box): string\n    return self.value\nend\nreturn Box\n"
+        )
+    end,
+    EDITIONS
+)
+
+conformance.case(
+    "language-core#interface-satisfaction",
+    "a record satisfies an interface without an is clause",
+    function(): nil
+        local source = [[
+local interface Named
+    name: function(self): string
+end
+local record Person
+    first: string
+
+    function name(self): string
+        return self.first
+    end
+end
+local function greet(who: Named): string
+    return "hello " .. who:name()
+end
+return greet(Person(first = "ada"))
+]]
+        test.eq(conformance.run(source), "hello ada")
+    end
+)
+
+conformance.case("language-core#generics", "a generic function serves each instantiation", function(): nil
+    local source = [[
+local function pick<T>(first: boolean, a: T, b: T): T
+    if first then
+        return a
+    end
+    return b
+end
+return pick(true, "a", "z") .. tostring(pick(false, true, false))
+]]
+    test.eq(conformance.run(source), "afalse")
+end)
+
+conformance.case("language-core#inference-stops-at-exports", "an export states its type", function(): nil
+    conformance.refuses(
+        "module m\nexport function twice(x: string): string\n    return x .. x\nend\n",
+        "module m\nexport function twice(x)\n    return x .. x\nend\n"
+    )
+end)
+
+conformance.case(
+    "language-core#method-protocol",
+    "an operator is a method of its declaration",
+    function(): nil
+        local source = [[
+local struct Vec2
+    x: f32
+    y: f32
+
+    function __add(self, other: Vec2): Vec2
+        return Vec2(x = self.x + other.x, y = self.y + other.y)
+    end
+end
+local sum = Vec2(x = 1, y = 2) + Vec2(x = 3, y = 4)
+return sum.x + sum.y
+]]
+        test.eq(conformance.run(source), 10.0)
+    end,
+    EDITIONS
+)
+
+conformance.case(
+    "language-core#method-protocol",
+    "metatables do not exist",
+    function(): nil
+        conformance.refuses(
+            "local t: Map<string, string> = {}\nreturn t\n",
+            "local t: Map<string, string> = {}\nsetmetatable(t, {})\nreturn t\n"
+        )
+    end,
+    EDITIONS
+)
+
+conformance.case("language-core#equality-and-hashing", "a record without eq compares by identity", function(): nil
+    local source = [[
+local record Box
+    value: string
+end
+return Box(value = "a") == Box(value = "a")
+]]
+    test.eq(conformance.run(source), false)
+end)
+
+conformance.case(
+    "language-core#equality-and-hashing",
+    "a struct compares field by field",
+    function(): nil
+        local source = [[
+local struct Point
+    x: i64
+    y: i64
+end
+return Point(x = 1, y = 2) == Point(x = 1, y = 2)
+]]
+        test.eq(conformance.run(source), true)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "language-core#collections",
+    "a keyed literal with no expected type is a map",
+    function(): nil
+        local source = [[
+local ages = {["ada"] = 36, ["grace"] = 85}
+local names: Array<string> = {}
+for name, _ in ages do
+    names:push(name)
+end
+return #names
+]]
+        test.eq(conformance.run(source), 2)
+    end,
+    EDITIONS
+)
+
+conformance.case(
+    "language-core#typed-literals",
+    "a literal takes the type its context expects",
+    function(): nil
+        local source = [[
+local names: Set<string> = {"ada", "grace"}
+local ages: Map<string, u8> = {["ada"] = 36}
+return names:contains("ada") and ages["ada"] == 36
+]]
+        test.eq(conformance.run(source), true)
+    end,
+    EDITIONS
+)
+
+conformance.case(
+    "language-core#typed-literals",
+    "an empty literal with no expected type is refused",
+    function(): nil
+        conformance.refuses("local nothing: Array<i64> = {}\nreturn nothing\n", "local nothing = {}\nreturn nothing\n")
+    end,
+    EDITIONS
+)
+
+conformance.case(
+    "language-core#handlers-and-library-code",
+    "array growth is library code over element access",
+    function(): nil
+        local source = [[
+local items: Array<i64> = {}
+for i = 0, 99 do
+    items:push(i)
+end
+return #items + items[99]
+]]
+        test.eq(conformance.run(source), 199)
+    end,
+    EDITIONS
+)
+
+conformance.case("language-core#errors", "a failed assert panics with its message", function(): nil
+    conformance.traps(
+        "local function check(value: boolean): nil\n    assert(value, \"broken invariant\")\nend\ncheck(false)\n",
+        "broken invariant"
+    )
+end)
+
+conformance.case(
+    "language-core#errors",
+    "general pcall is retired",
+    function(): nil
+        conformance.refuses(
+            "local ok = (function(): boolean return true end)()\nreturn ok\n",
+            "local ok = pcall(function(): nil end)\nreturn ok\n"
+        )
+    end,
+    EDITIONS
+)
+
+conformance.case(
+    "language-core#closures-and-module-state",
+    "a closure shares a variable assigned after capture",
+    function(): nil
+        local source = [[
+local count = 0
+local function bump(): nil
+    count = count + 1
+end
+bump()
+bump()
+return count
+]]
+        test.eq(conformance.run(source), 2)
+    end
+)
+
+conformance.case(
+    "language-core#sharing-between-workers",
+    "freeze makes a graph every worker can read",
+    function(): nil
+        local source = [[
+local record Level
+    name: string
+end
+local shared = freeze(Level(name = "one"))
+return shared.name
+]]
+        test.eq(conformance.run(source), "one")
+    end,
+    INTERPRETER
+)
+
+conformance.case("language-core#dynamic-values", "an any narrows before it is used", function(): nil
+    local source = [[
+local boxed: any = "text"
+if type(boxed) == "string" then
+    local text = boxed as string
+    return #text
+end
+return 0
+]]
+    test.eq(conformance.run(source), 4)
+end)
+
+conformance.case("language-core#dynamic-values", "a field of an any is refused", function(): nil
+    conformance.refuses(
+        "local boxed: any = \"text\"\nreturn #(boxed as string)\n",
+        "local boxed: any = \"text\"\nreturn boxed.length\n"
+    )
+end)
+
+conformance.case("language-core#coroutines", "a coroutine suspends and resumes", function(): nil
+    local source = [[
+local co = coroutine.create(function(): string
+    coroutine.yield("first")
+    return "second"
+end)
+local _, a = coroutine.resume(co)
+local _, b = coroutine.resume(co)
+return a .. b
+]]
+    test.eq(conformance.run(source), "firstsecond")
+end)
+
+conformance.case("language-core#effects", "nosuspend refuses a block that may suspend", function(): nil
+    local accepted = "@nosuspend do\n    local step = 1\nend\nreturn 1\n"
+    conformance.refuses(accepted, "@nosuspend do\n    coroutine.yield()\nend\nreturn 1\n")
+end)
+
+conformance.case(
+    "language-core#effects",
+    "nogc refuses an allocation on the collected heap",
+    function(): nil
+        local accepted = [[
+local record Box
+    value: string
+end
+local keep: Array<Box> = {}
+@nogc do
+    local count: i64 = #keep
+end
+return #keep
+]]
+        local refused = [[
+local record Box
+    value: string
+end
+local keep: Array<Box> = {}
+@nogc do
+    keep:push(Box(value = "escapes"))
+end
+return #keep
+]]
+        conformance.refuses(accepted, refused)
+    end,
+    {pending = "collector-and-barrier"}
+)
+
+conformance.case(
+    "language-core#predicate-refinements",
+    "a proved index needs no bounds check",
+    function(): nil
+        local counts = conformance.opcodes(
+            [[
+local function total(items: Array<i64>): i64
+    local sum: i64 = 0
+    for i = 0, #items - 1 do
+        sum = sum + items[i]
+    end
+    return sum
+end
+return total
+]]
+        )
+        test(counts["SPANGET.I64"] ~= nil, "the element read is a typed span read")
+        test(counts["SPANGET.I64.BOUNDS"] == nil, "the loop's index is proved in range")
+    end,
+    INTERPRETER
+)
+
+conformance.case("language-core#compile-time-evaluation", "a comptime block runs at compile time", function(): nil
+    test.eq(
+        conformance.run(
+            "local squares = comptime do\n    local sum = 0\n    for i = 1, 4 do\n        sum = sum + i * i\n    end\n    return sum\nend\nreturn squares\n"
+        ),
+        30
+    )
+end)
+
+conformance.case(
+    "language-core#compile-time-evaluation",
+    "a comptime result may share and cycle",
+    function(): nil
+        local source = [[
+local record Node
+    next: Node?
+end
+local ring = comptime do
+    local node = Node(next = nil)
+    node.next = node
+    return node
+end
+return ring.next == ring
+]]
+        test.eq(conformance.run(source), true)
+    end,
+    INTERPRETER
+)
+
+conformance.case("language-core#run-time-evaluation", "source compiled while running is checked", function(): nil
+    local source = [[
+local chunk = load("return 40 + 2")
+return chunk()
+]]
+    test.eq(conformance.run(source), 42)
+end)
+
+conformance.case(
+    "language-core#deferred-decisions",
+    "integer slash is refused",
+    function(): nil
+        conformance.refuses(
+            "local a: i64 = 7\nlocal b: i64 = 2\nreturn a // b\n",
+            "local a: i64 = 7\nlocal b: i64 = 2\nreturn a / b\n"
+        )
+    end,
+    EDITIONS
+)
+
+return conformance.suite()

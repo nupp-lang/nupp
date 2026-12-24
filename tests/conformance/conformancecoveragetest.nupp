@@ -1,0 +1,121 @@
+-- The conformance suite held to the rewrite contracts, as the test suite
+-- reset's Conformance suite section says: every normative section of every
+-- contract has a case, every case names a section that exists, and every
+-- pending case names a member spec of the core rewrite. It reads the suites'
+-- text rather than loading them, so it costs no compile of theirs.
+local test = require("assert")
+local conformance = require("tests.helpers.conformance")
+local suite = {}
+
+--- Each contract's name, from the files under the contracts directory.
+local function contracts(): {string}
+    local names: {string} = {}
+    for _, path in ipairs(os.glob(conformance.CONTRACTS .. "/*.md") or {}) do
+        names[#names + 1] = tostring(path):match("([^/]+)%.md$") as string
+    end
+    table.sort(names)
+
+    return names
+end
+
+--- Every conformance suite's path and text, this one aside.
+local function suites(): {[string]: string}
+    local found: {[string]: string} = {}
+    for _, path in ipairs(os.glob("tests/conformance/*/*test.nupp") or {}) do
+        found[tostring(path)] = conformance.read(tostring(path))
+    end
+
+    return found
+end
+
+--- Each anchor the suites declare a case for, with how many cases name it.
+local function declared(): {[string]: integer}
+    local anchors: {[string]: integer} = {}
+    for _, text in pairs(suites()) do
+        for anchor in text:gmatch("conformance%.case%(%s*\"([^\"]+)\"") do
+            anchors[anchor] = (anchors[anchor] or 0) + 1
+        end
+    end
+
+    return anchors
+end
+
+--- How many cases each member spec has pending, from the suites' marks.
+local function pendingCounts(): {[string]: integer}
+    local counts: {[string]: integer} = {}
+    for _, text in pairs(suites()) do
+        local marks: {[string]: string} = {}
+        for name, spec in text:gmatch("local ([%u_]+) = {pending = \"([^\"]+)\"}") do
+            marks[name] = spec
+        end
+
+        -- A case's options follow its body, on the line after `end,` as the
+        -- formatter writes a case, or on the same line.
+        local function count(close: string): nil
+            local spec = marks[close] or close:match("^{pending = \"([^\"]+)\"}$")
+            if spec ~= nil then
+                counts[spec] = (counts[spec] or 0) + 1
+            end
+        end
+
+        for close in text:gmatch("\n    end,\n    ([^\n]+)\n%)") do
+            count(close)
+        end
+        for close in text:gmatch("\nend, ([^\n]+)%)\n") do
+            count(close)
+        end
+    end
+
+    return counts
+end
+
+function suite.everyContractHasASuite(): nil
+    local names = contracts()
+    test(#names == 5, "the five rewrite contracts are read")
+    for _, contract in ipairs(names) do
+        conformance.present(("tests/conformance/%s/*test.nupp"):format(contract))
+    end
+end
+
+function suite.everySectionHasACase(): nil
+    local anchors = declared()
+    for _, contract in ipairs(contracts()) do
+        for _, section in ipairs(conformance.sections(contract)) do
+            local anchor = contract .. "#" .. section
+            test(anchors[anchor] ~= nil, anchor .. " has no conformance case")
+        end
+    end
+end
+
+function suite.everyCaseNamesASectionThatExists(): nil
+    local known: {[string]: boolean} = {}
+    for _, contract in ipairs(contracts()) do
+        for _, section in ipairs(conformance.sections(contract)) do
+            known[contract .. "#" .. section] = true
+        end
+    end
+    for anchor in pairs(declared()) do
+        test(known[anchor], anchor .. " names no section of a rewrite contract")
+    end
+end
+
+function suite.everyPendingCaseNamesAMemberSpec(): nil
+    local members = conformance.memberSpecs()
+    test(members["core-interpreter"] and members["collector-and-barrier"], "the member specs were not read")
+    local counts = pendingCounts()
+    local names: {string} = {}
+    for spec, count in pairs(counts) do
+        test(members[spec], spec .. " is not a member spec of the core rewrite")
+        names[#names + 1] = ("%s %d"):format(spec, count)
+    end
+    table.sort(names)
+    print("pending by member spec: " .. table.concat(names, ", "))
+end
+
+function suite.anchorsFollowTheRenderedHeading(): nil
+    test.eq(conformance.anchorOf("Records, structs and interfaces"), "records-structs-and-interfaces")
+    test.eq(conformance.anchorOf("Tier 2"), "tier-2")
+    test.eq(conformance.anchorOf("`assume` and `static`"), "assume-and-static")
+end
+
+return suite

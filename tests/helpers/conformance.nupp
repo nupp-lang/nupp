@@ -1,0 +1,350 @@
+--[[
+The conformance suite's cases, as the test suite reset's
+[Conformance suite](../../specs/todo/testing/test-suite-reset.md#conformance-suite)
+section says.
+
+A case names the contract section it covers as `contract#anchor`, the anchor
+of the heading in `specs/design/planning/rewrite-core/<contract>.md`. A suite
+under `tests/conformance/<contract>/` declares its cases with `case` and
+returns `suite()`, which the runner runs in process in the shared lane.
+
+A case the current core cannot pass yet carries the member spec of the core
+rewrite that makes it pass, as `{pending = "core-interpreter"}`. It still runs:
+while it fails it is reported as skipped with that member spec, and once it
+passes it fails and asks for its mark to be removed, so the pending list only
+shrinks. `conformancecoveragetest` holds every contract section to at least one
+case and every case to a heading that exists.
+
+Programs are compiled and run by the compiler the running core carries,
+reached by name so that checking a suite does not check the compiler.
+]]
+module tests.helpers.conformance
+
+--- What a case may say beside its body.
+export type Options = {
+    --- The member spec of the core rewrite that makes the case pass.
+    pending: string?
+}
+
+--- One declared case.
+export record Case
+    --- `contract#anchor`.
+    anchor: string
+
+    title: string
+    pending: string?
+
+    --- The name the runner reports the case under.
+    name: string
+end
+
+local declared: {Case} = {}
+local bodies: {[string]: function(): nil} = {}
+
+--- `title` as a runner case name: its words run together, each after the
+--- first capitalized.
+local function caseName(title: string): string
+    local words: {string} = {}
+    for word in title:gmatch("[%w]+") do
+        if #words == 0 then
+            words[#words + 1] = word:sub(1, 1):lower() .. word:sub(2)
+        else
+            words[#words + 1] = word:sub(1, 1):upper() .. word:sub(2)
+        end
+    end
+
+    return table.concat(words)
+end
+
+--- The first line of a failure, which is what a skip reason carries.
+local function firstLine(failure: any): string
+    local text = tostring(failure)
+
+    return text:match("^[^\n]*") or text
+end
+
+--- Declares a case covering contract section `anchor`.
+---
+--- @raises string when the anchor is not `contract#section` or the title repeats one
+export function case(anchor: string, title: string, body: function(): nil, options: Options?): nil
+    if anchor:match("^[a-z%-]+#[a-z0-9%-]+$") == nil then
+        error("conformance: anchor " .. anchor .. " is not contract#section", 2)
+    end
+    local name = caseName(title)
+    if bodies[name] ~= nil then
+        error("conformance: two cases are titled " .. title, 2)
+    end
+    local pending = options and options.pending or nil
+    declared[#declared + 1] = Case(anchor = anchor, title = title, pending = pending, name = name)
+    bodies[name] = function(): nil
+        local passed, failure = pcall(body)
+        if pending ~= nil then
+            if passed then
+                error(("%s passes now; remove its pending mark (%s)"):format(anchor, pending), 0)
+            end
+            require("assert").suite.skip(("pending %s: %s"):format(pending, firstLine(failure)))
+        elseif not passed then
+            error(failure, 0)
+        end
+    end
+end
+
+--- The cases declared since the last `suite()`, in declaration order.
+export function cases(): {Case}
+    return declared
+end
+
+--- The cases declared since the last `suite()` as the runner reads a suite: a
+--- function per case name. It starts the next suite's declarations afresh,
+--- since suites in one shared lane share this module.
+export function suite(): {[string]: function(): nil}
+    local out: {[string]: function(): nil} = {}
+    for name, body in pairs(bodies) do
+        out[name] = body
+    end
+    declared, bodies = {}, {}
+
+    return out
+end
+
+---------------------------------------------------------------------------
+-- Programs
+---------------------------------------------------------------------------
+
+local serial: integer = 0
+
+--- A compiler module the running core carries, by name.
+local function carried(name: string): any
+    local loader: any = require
+
+    return loader(name)
+end
+
+local function display(): string
+    serial = serial + 1
+
+    return ("conformance%d.nupp"):format(serial)
+end
+
+--- Compiles `source` as a program, under the rules a project check holds
+--- source to: the chunk, or nil and the compiler's message.
+local function compile(source: string, path: string): (string?, string?)
+    local module = (path:gsub("%.nupp$", ""))
+
+    return carried("nupp.compiler.vm.corechunk").compileProgram(source, path, "@" .. path, module, nil, nil, true)
+end
+
+--- Compiles `source` as a program and runs it, answering what its chunk returns.
+---
+--- @raises string with the compiler's message when the program does not compile
+export function run(source: string): any
+    local path = display()
+    local bytes, problem = compile(source, path)
+    if bytes == nil then
+        error("does not compile: " .. tostring(problem), 0)
+    end
+    local chunk, failure = load(bytes as string, "@" .. path, "b")
+    if failure ~= nil then
+        error(failure, 0)
+    end
+
+    return chunk
+end
+
+--- Raises unless `accepted` compiles and `refused`, the same program with the
+--- one change the contract refuses, does not. The accepted program is what
+--- makes the refusal the contract's rather than any other.
+---
+--- @raises string when the accepted program is refused or the refused one compiles
+export function refuses(accepted: string, refused: string): nil
+    local bytes, problem = compile(accepted, display())
+    if bytes == nil then
+        error("the accepted program does not compile: " .. tostring(problem), 0)
+    end
+    if compile(refused, display()) ~= nil then
+        error("compiles, but the contract refuses it", 0)
+    end
+end
+
+--- Raises unless running `source` raises at run time, with a message holding
+--- `needle` when one is given.
+---
+--- @raises string when the program does not compile or runs to its end
+export function traps(source: string, needle: string?): nil
+    local passed, failure = pcall(run, source)
+    if passed then
+        error("runs to its end, but the contract traps", 0)
+    end
+    local text = tostring(failure)
+    if text:sub(1, 16) == "does not compile" then
+        error(text, 0)
+    end
+    if needle ~= nil and not text:find(needle as string, 1, true) then
+        error("traps for another reason: " .. text, 0)
+    end
+end
+
+--- The listing the core lowering gives `source`: its functions, each with
+--- its instructions.
+---
+--- @raises string when the source does not lower
+local function listing(source: string): any
+    local path = display()
+    local catalog, problem = carried(
+        "nupp.compiler.vm.corechunk"
+    ).describeModule(source, path, "@" .. path, (path:gsub("%.nupp$", "")), nil, nil, nil, true)
+    if catalog == nil then
+        error("does not lower: " .. tostring(problem), 0)
+    end
+    local listed, refused = carried("nupp.compiler.vm.coreinspect").list(catalog, path)
+    if listed == nil then
+        error("does not lower: " .. tostring(refused and refused.message), 0)
+    end
+
+    return listed
+end
+
+--- The opcodes the core lowering gives `source`, by name, with how many of
+--- each it holds across every function.
+---
+--- @raises string when the source does not lower
+export function opcodes(source: string): {[string]: integer}
+    local counts: {[string]: integer} = {}
+    for _, fn in ipairs(listing(source).functions) do
+        for _, instruction in ipairs(fn.instructions) do
+            local op = tostring(instruction.op)
+            counts[op] = (counts[op] or 0) + 1
+        end
+    end
+
+    return counts
+end
+
+--- The source lines the instructions of `source`'s lowering carry.
+---
+--- @raises string when the source does not lower
+export function lines(source: string): {[integer]: boolean}
+    local found: {[integer]: boolean} = {}
+    for _, fn in ipairs(listing(source).functions) do
+        for _, instruction in ipairs(fn.instructions) do
+            if instruction.line ~= nil then
+                found[instruction.line as integer] = true
+            end
+        end
+    end
+
+    return found
+end
+
+---------------------------------------------------------------------------
+-- The tree
+---------------------------------------------------------------------------
+
+--- Raises unless a file matches `pattern` in the repository.
+---
+--- @raises string when nothing matches
+export function present(pattern: string): nil
+    local found = os.glob(pattern) or {}
+    if #found == 0 then
+        error("nothing matches " .. pattern, 0)
+    end
+end
+
+--- Raises when a file matches `pattern` in the repository.
+---
+--- @raises string naming the first match
+export function absent(pattern: string): nil
+    local found = os.glob(pattern) or {}
+    if #found > 0 then
+        error(tostring(found[1]) .. " still exists", 0)
+    end
+end
+
+--- The text of a repository file.
+---
+--- @raises string when it cannot be read
+export function read(path: string): string
+    local file = io.open(path, "rb")
+    if file == nil then
+        error("cannot read " .. path, 0)
+    end
+    local text = file:read("*a") as string
+    file:close()
+
+    return text
+end
+
+--- Raises unless the repository file at `path` holds `needle`.
+---
+--- @raises string when the file cannot be read or does not hold it
+export function holds(path: string, needle: string): nil
+    if read(path):find(needle, 1, true) == nil then
+        error(("%s does not hold %q"):format(path, needle), 0)
+    end
+end
+
+---------------------------------------------------------------------------
+-- Coverage
+---------------------------------------------------------------------------
+
+--- Where the contracts live.
+export const CONTRACTS = "specs/design/planning/rewrite-core"
+
+--- Headings that record a contract's reasoning rather than a rule a program
+--- can observe: what was rejected, what it cites, and what it changes in other
+--- records.
+export const NON_NORMATIVE: {
+    [string]: boolean
+} = {["rejected-alternatives"] = true, sources = true, ["changes-to-existing-records"] = true,}
+
+--- A heading's anchor as the repository's Markdown renders it.
+export function anchorOf(heading: string): string
+    local lowered = heading:lower():gsub("`", "")
+
+    return (lowered:gsub("[^%w%s%-]", ""):gsub("%s", "-"))
+end
+
+--- The anchors of every normative section of `contract`: each heading under its
+--- `## Design`.
+---
+--- @raises string when the contract cannot be read
+export function sections(contract: string): {string}
+    local text = read(("%s/%s.md"):format(CONTRACTS, contract))
+    local found: {string} = {}
+    local inDesign = false
+    local fenced = false
+    for line in text:gmatch("[^\n]*") do
+        if line:match("^```") then
+            fenced = not fenced
+        elseif not fenced then
+            local hashes, heading = line:match("^(#+)%s+(.-)%s*$")
+            if hashes == "##" then
+                inDesign = heading == "Design"
+            elseif hashes ~= nil and #hashes > 2 and inDesign then
+                local anchor = anchorOf(heading as string)
+                if not NON_NORMATIVE[anchor] then
+                    found[#found + 1] = anchor
+                end
+            end
+        end
+    end
+
+    return found
+end
+
+--- The member specs of the core rewrite, from its landing order's first stage.
+---
+--- @raises string when the landing order names none
+export function memberSpecs(): {[string]: boolean}
+    local row = read("specs/todo/planning/rewrite-core.md")
+        :match("\n| 1 | rewrite%-core and its member specs: ([^|]+)|")
+    if row == nil then
+        error("rewrite-core's landing order names no member specs", 0)
+    end
+    local found: {[string]: boolean} = {}
+    for name in (row as string):gmatch("[a-z0-9]+%-[a-z0-9%-]+") do
+        found[name] = true
+    end
+
+    return found
+end

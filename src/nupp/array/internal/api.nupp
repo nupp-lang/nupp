@@ -37,7 +37,7 @@ export const newarray = current.newarray
 export const scalar = current.scalar
 
 --- Allocates a zeroed managed byte array.
-export const bytes = current.bytes
+export const bytes: function(count: integer): current.Array<uint8> = current.bytes
 
 --- Allocates owned storage for a C element type.
 ---

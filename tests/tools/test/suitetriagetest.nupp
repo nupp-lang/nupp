@@ -1,0 +1,121 @@
+-- The triage record (tests/triage.nupp) held to the suites on disk, as the test
+-- suite reset's Triage record says: every suite is listed once, with one
+-- disposition and a reason; a merge folds into a suite that stays; and a
+-- retire-with names the member spec of the core rewrite that deletes its code.
+local test = require("assert")
+local triage = require("tests.triage")
+local suite = {}
+
+local DISPOSITIONS: {
+    [string]: boolean
+} = {keep = true, port = true, merge = true, retire = true, ["retire-with"] = true,}
+
+--- Directories the runner never discovers a suite in (tests/run.lua).
+local EXCLUDED: {
+    [string]: boolean
+} = {
+    fixtures = true,
+    corpus = true,
+    sessions = true,
+    helpers = true,
+    data = true,
+    node_modules = true,
+    [".git"] = true,
+    [".rocks"] = true,
+    build = true,
+}
+
+local function read(path: string): string
+    local file = assert(io.open(path, "rb"), "cannot read " .. path)
+    local text = file:read("*a") as string
+    file:close()
+
+    return text
+end
+
+--- Every suite the runner discovers under tests/, by file stem.
+local function onDisk(): {[string]: boolean}
+    local found: {[string]: boolean} = {}
+    for _, extension in ipairs({"lua", "nupp"}) do
+        for _, path in ipairs(os.glob("tests/**/*test." .. extension) or {}) do
+            local text = tostring(path)
+            local excluded = false
+            for component in text:gmatch("([^/]+)/") do
+                excluded = excluded or EXCLUDED[component] == true
+            end
+            if not excluded then
+                found[text:match("([^/]+)%.[^.]+$") as string] = true
+            end
+        end
+    end
+
+    return found
+end
+
+--- The member specs of the core rewrite, from its landing order's first stage.
+local function members(): {[string]: boolean}
+    local row = read("specs/todo/planning/rewrite-core.md")
+        :match("\n| 1 | rewrite%-core and its member specs: ([^|]+)|")
+    test(row ~= nil, "rewrite-core's landing order names no member specs")
+    local found: {[string]: boolean} = {}
+    for name in (row as string):gmatch("[a-z0-9]+%-[a-z0-9%-]+") do
+        found[name] = true
+    end
+
+    return found
+end
+
+function suite.everySuiteOnDiskIsListedOnce(): nil
+    local disk = onDisk()
+    local listed: {[string]: boolean} = {}
+    for _, entry in ipairs(triage.suites()) do
+        test(not listed[entry.suite], entry.suite .. " is listed twice")
+        listed[entry.suite] = true
+        test(disk[entry.suite], entry.suite .. " is listed but no such suite exists")
+    end
+    for name in pairs(disk) do
+        test(listed[name], name .. " has no disposition in tests/triage.nupp")
+    end
+end
+
+function suite.everyEntryHasOneDispositionAndAReason(): nil
+    for _, entry in ipairs(triage.suites()) do
+        test(
+            DISPOSITIONS[entry.disposition],
+            entry.suite .. " has no disposition the record knows: " .. entry.disposition
+        )
+        test(#entry.reason >= 10, entry.suite .. " gives no reason")
+        local needsTarget = entry.disposition == "merge" or entry.disposition == "retire-with"
+        test(needsTarget == (entry.target ~= nil), entry.suite .. ": only merge and retire-with name a target")
+    end
+end
+
+function suite.aMergeFoldsIntoASuiteThatStays(): nil
+    local by: {[string]: triage.Entry} = {}
+    for _, entry in ipairs(triage.suites()) do
+        by[entry.suite] = entry
+    end
+    for _, entry in ipairs(triage.suites()) do
+        if entry.disposition == "merge" then
+            local into = by[entry.target as string]
+            test(into ~= nil, entry.suite .. " merges into " .. tostring(entry.target) .. ", which is not a suite")
+            local stays = into ~= nil and (into.disposition == "keep" or into.disposition == "port")
+            test(stays, entry.suite .. " merges into " .. tostring(entry.target) .. ", which does not stay")
+        end
+    end
+end
+
+function suite.aRetireWithNamesAMemberSpec(): nil
+    local known = members()
+    test(known["core-interpreter"] and known["collector-and-barrier"], "the member specs were not read")
+    for _, entry in ipairs(triage.suites()) do
+        if entry.disposition == "retire-with" then
+            test(
+                known[entry.target as string],
+                entry.suite .. " waits on " .. tostring(entry.target) .. ", not a member spec"
+            )
+        end
+    end
+end
+
+return suite

@@ -445,7 +445,7 @@ end
 --- @param count the requested byte count, from zero through 1048576
 --- @return the generated raw bytes
 --- @raises string when the count is invalid or the host cannot supply randomness
-export const randombytes = entropy.randombytes
+export const randombytes: function(count: integer): string = entropy.randombytes
 
 --- The original host table with these shared implementations installed.
 --- @internal
