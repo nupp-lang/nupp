@@ -6,7 +6,7 @@ and an empty one bound to a local with no annotation has none to take. The
 checker refuses it, and the fix writes the annotation the local's first use
 implies, read once the whole file has been typed:
 
-- `t[#t + 1] = v` or `table.insert(t, v)` make it an array of `v`'s type;
+- `t[#t] = v` or `table.insert(t, v)` make it an array of `v`'s type;
 - `t[k] = v` makes it a map from `k`'s type to `v`'s;
 - `t.name = v` makes it a map from `string` to `v`'s type.
 
@@ -62,21 +62,10 @@ local function typeName(t: T.Type?): string
     end))
 end
 
---- Whether `key` is `#t + 1`, the append idiom.
+--- Whether `key` is `#t`, edition 2's append idiom: positions count from 0, so
+--- the first free one is the length.
 local function appends(key: any, name: any): boolean
-    return key ~= nil
-        and key.kind == "binop"
-        and key.op ~= nil
-        and key.op.kind == "+"
-        and key.lhs ~= nil
-        and key.lhs.kind == "unop"
-        and key.lhs.op ~= nil
-        and key.lhs.op.kind == "#"
-        and names(key.lhs.operand, name)
-        and key.rhs ~= nil
-        and key.rhs.kind == "number"
-        and key.rhs.token ~= nil
-        and key.rhs.token.text == "1"
+    return key ~= nil and key.kind == "unop" and key.op ~= nil and key.op.kind == "#" and names(key.operand, name)
 end
 
 --- The annotation one statement implies for the local, or nil when it says none.

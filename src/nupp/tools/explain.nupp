@@ -860,8 +860,8 @@ return use
         rule = "Edition 2 has no untyped table: a `{}` takes the type its destination expects, "
         .. "and an empty one bound to a local with no annotation has none. Annotate the local; "
         .. "the fix writes the annotation its first use implies.",
-        wrong = "local names = {}\nnames[#names + 1] = \"ada\"\nreturn names\n",
-        right = "local names: {string} = {}\nnames[#names + 1] = \"ada\"\nreturn names\n",
+        wrong = "local names = {}\nnames[#names] = \"ada\"\nreturn names\n",
+        right = "local names: {string} = {}\nnames[#names] = \"ada\"\nreturn names\n",
         edition = 2,
         related = {"NUPP2152"},
         docs = "docs/learn/projects/build.md#editions",
@@ -874,6 +874,19 @@ return use
         .. "cannot hold is an error at the literal, never a wrap or a rounding.",
         wrong = "local wide = 9223372036854775808\nreturn wide\n",
         right = "local wide: u64 = 9223372036854775808\nreturn wide\n",
+        edition = 2,
+        related = {"NUPP2152"},
+        docs = "docs/learn/projects/build.md#editions",
+    },
+    {
+        code = "NUPP2156",
+        summary = "A library function that reports a 1-based position is called in an edition 2 package",
+        rule = "Edition 2 positions start at 0. The checker shifts the positions passed to the "
+        .. "library's position functions, but a function whose result is a position, such as "
+        .. "`string.find`, `utf8.offset` or `ipairs` outside a loop header, would answer from 1, "
+        .. "so edition 2 refuses it.",
+        wrong = "local at = string.find(\"ab\", \"b\")\nreturn at\n",
+        right = "local last = (\"ab\"):sub(1, 1)\nreturn last\n",
         edition = 2,
         related = {"NUPP2152"},
         docs = "docs/learn/projects/build.md#editions",

@@ -148,7 +148,7 @@ end
 
 function M.anEmptyTableWithNoTypeIsAnnotatedByItsFirstUse()
     local cases = {
-        {"local names = {}\nnames[#names + 1] = \"ada\"\nreturn names\n", "names: {string}"},
+        {"local names = {}\nnames[#names] = \"ada\"\nreturn names\n", "names: {string}"},
         {"local ages = {}\nages[\"ada\"] = 36\nreturn ages\n", "ages: {[string]: i64}"},
         {"local seen = {}\nseen.ada = true\nreturn seen\n", "seen: {[string]: boolean}"},
         {"local list = {}\ntable.insert(list, 0.5)\nreturn list\n", "list: {f64}"},
@@ -178,6 +178,98 @@ function M.aFunctionReturningAnEmptyTableNamesItsResult()
     testAssert.eq(text, "): {any}", "the fix annotates the result")
     testAssert.eq(#withCode(src, 1, "NUPP2154"), 0, "edition 1 returns a table")
     testAssert.eq(#withCode("return {}\n", 2, "NUPP2154"), 0, "a module's own return is not a function's")
+end
+
+-- Run a source as a module of a package of `edition`, through the compiler `nupp
+-- run` uses, which checks it again by that package's edition.
+local function run(src, edition)
+    local dir = tempProject({["nupp.lua"] = 'return {include = {"."}, edition = ' .. edition .. "}\n"})
+    local path = fs.join(dir, "main.nupp")
+    local result = parser.parse(src, path)
+    testAssert.eq(#result.errors, 0, "syntax errors in test source")
+    local env = envMod.new(dir)
+    local errors = {}
+    for _, diag in ipairs(require("helpers.fragment").check(result, path, env, {})) do
+        if diag.severity == "error" then
+            errors[#errors + 1] = diag.code .. " " .. diag.msg
+        end
+    end
+    testAssert.eq(result.edition, edition, "checked by the package's edition")
+    testAssert.eq(#errors, 0, "check: " .. table.concat(errors, "; ") .. "\n" .. src)
+    local results = table.pack(require("program").run(result, "main", path))
+    remove(dir)
+
+    return table.unpack(results, 1, results.n)
+end
+
+function M.editionTwoIndexesFromZero()
+    local first, last, count = run("local a: {i64} = {10, 20, 30}\nreturn a[0], a[2], #a\n", 2)
+    testAssert.eq(first, 10, "a[0] is the first element")
+    testAssert.eq(last, 30, "a[2] the third")
+    testAssert.eq(count, 3, "#a still counts the elements")
+    first, last = run("local a: {int64} = {10, 20, 30}\nreturn a[1], a[3]\n", 1)
+    testAssert.eq(first, 10, "edition 1 counts from 1")
+    testAssert.eq(last, 30, "to #a")
+end
+
+function M.editionTwoWritesAndTuplesIndexFromZero()
+    local values, written = run("local a: {i64} = {1, 2}\na[0] = 5\na[#a] = 7\nreturn a, a[0]\n", 2)
+    testAssert.eq(written, 5, "a[0] = 5 writes the first element")
+    testAssert.deepeq(values, {5, 2, 7}, "into the storage edition 1 reads")
+    local name = run("local pair: {i64, string} = {1, \"ada\"}\nreturn pair[1]\n", 2)
+    testAssert.eq(name, "ada", "a tuple's second element is pair[1]")
+end
+
+function M.anArrayBuiltByEditionOneReadsFromEditionTwo()
+    local firstOf = run("return function(a: {i64}): i64\n    return a[0]\nend\n", 2)
+    testAssert.eq(firstOf({7, 8, 9}), 7, "the same storage, read from 0")
+end
+
+function M.ipairsCountsFromZeroInEditionTwo()
+    local src = "local out: {i64} = {}\nfor i, v in ipairs({5, 6}) do\n    out[#out] = i * 10 + v\nend\n"
+    local a, b = run(src .. "return out[0], out[1]\n", 2)
+    testAssert.eq(a, 5, "the first position is 0")
+    testAssert.eq(b, 16, "and the second 1")
+    a, b = run(src:gsub("i64", "int64"):gsub("#out%]", "#out + 1]") .. "return out[1], out[2]\n", 1)
+    testAssert.eq(a, 15, "edition 1 counts from 1")
+    testAssert.eq(b, 26, "to #a")
+end
+
+function M.libraryPositionsCountFromZeroInEditionTwo()
+    local front, removed, count = run(
+        "local t: {i64} = {1, 2, 3}\ntable.insert(t, 0, 9)\nlocal removed = table.remove(t, 1)\n"
+        .. "return t[0], removed, #t\n",
+        2
+    )
+    testAssert.eq(front, 9, "table.insert at 0 puts it first")
+    testAssert.eq(removed, 1, "table.remove at 1 takes the second")
+    testAssert.eq(count, 3, "leaving three")
+    front, removed = run(
+        "local t: {int64} = {1, 2, 3}\ntable.insert(t, 1, 9)\nlocal removed = table.remove(t, 2)\n"
+        .. "return t[1], removed\n",
+        1
+    )
+    testAssert.eq(front, 9, "edition 1 inserts at 1")
+    testAssert.eq(removed, 1, "and removes at 2")
+    local middle, head, tail = run(
+        "return (\"hello\"):sub(1, 3), string.sub(\"hello\", 0, 0), (\"hello\"):sub(-2)\n",
+        2
+    )
+    testAssert.eq(middle, "ell", "sub(1, 3) is positions 1 to 3 from 0")
+    testAssert.eq(head, "h", "position 0 is the first byte")
+    testAssert.eq(tail, "lo", "a negative constant still counts from the end")
+    testAssert.eq((run("return (\"hello\"):sub(1, 3)\n", 1)), "hel", "edition 1 counts from 1")
+end
+
+function M.aFunctionThatReportsPositionsIsRefusedInEditionTwo()
+    for _, src in ipairs({
+        "local at = string.find(\"ab\", \"b\")\nreturn at\n",
+        "local at = (\"ab\"):find(\"b\")\nreturn at\n",
+        "local step = ipairs({1})\nreturn step\n",
+    }) do
+        testAssert.eq(#withCode(src, 2, "NUPP2156"), 1, "refused\n" .. src)
+        testAssert.eq(#withCode(src, 1, "NUPP2156"), 0, "edition 1 reads 1-based positions\n" .. src)
+    end
 end
 
 -- What the manifest says reaches the checker through the package: one source,

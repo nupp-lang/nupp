@@ -110,6 +110,18 @@ annotation its first use implies, such as `{string}` for a local appended
 strings (`NUPP2154`). So is an empty `{}` a function returns with no declared
 result, whose fix declares one.
 
+Edition 2 counts positions from 0. `a[0]` is an array's or a tuple's first
+element, `a[#a - 1]` its last and `a[#a] = v` appends, while `#a` still counts the elements and the
+storage is the one edition 1 reads, so an array crosses between the editions
+unchanged. `for i, v in ipairs(a)` binds `i` from 0, and the positions passed
+to `table.insert`, `table.remove`, `table.move`, `table.concat`, `select`,
+`string.sub`, `string.byte` and `utf8.codepoint` count from 0, with a negative
+constant still counting from the end. A function whose result is a position,
+`string.find`, `string.index`, `string.rindex`, `utf8.offset`, `utf8.codes`
+or `ipairs` outside a loop header, is refused (`NUPP2156`). A position held as
+an integer does not cross an edition boundary: an edition 1 offset passed to
+edition 2 code is one off.
+
 ## Targets and outputs
 
 A target names its kind, where execution starts, and the inputs it needs:

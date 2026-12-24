@@ -610,6 +610,27 @@ the methods on its exported types.
 | `debug.reload` | Keep | `generation`, `poll` | `ReloadPoll` |
 | `debug.reload.ReloadPoll` | Keep |  | `basegeneration`, `diagnostics`, `generation`, `kind`, `patch`, `reason` |
 
+## Edition 2 positions
+
+Edition 2 counts positions from 0. The checker resolves each library function
+that takes or reports a position by the caller's edition, and a function added
+later that does either declares its edition 2 behavior here. Storage does not
+change, so a binding is the edition 1 function with its positions moved.
+
+| Function | Edition 2 binding |
+| --- | --- |
+| `ipairs` | In a loop header, the loop binds its index from 0; elsewhere refused |
+| `table.insert` | The position, when one is given, is one more |
+| `table.remove` | The position, when one is given, is one more |
+| `table.move` | The source range and the destination are one more |
+| `table.concat` | The range is one more |
+| `select` | A numeric count is one more; `"#"` is unchanged |
+| `string.sub`, `string.byte` | The range is one more; a negative constant counts from the end |
+| `utf8.codepoint` | The range is one more; a negative constant counts from the end |
+| `string.find`, `string.index`, `string.rindex` | Refused: the result is a 1-based position |
+| `utf8.offset`, `utf8.codes` | Refused: the result is a 1-based position |
+| `regex` `test`, `find`, `each`, `replace`, `split` | No binding yet: `init` and match spans stay 1-based |
+
 ## Migration of retired public names
 
 These names are outside the target API. Use this list to find callers
