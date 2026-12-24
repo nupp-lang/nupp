@@ -11,7 +11,7 @@ local OPTIMIZING = {pending = "optimizing-tier"}
 
 --- Whether any handler family file holds `text`.
 local function handlersHold(text: string): boolean
-    for _, path in ipairs(os.glob("src/nupp/core/handlers/*.nupp") or {}) do
+    for _, path in ipairs(os.glob("src/nupp/runtime/typed/handlers/*.nupp") or {}) do
         if conformance.read(tostring(path)):find(text, 1, true) then
             return true
         end
@@ -95,7 +95,7 @@ conformance.case(
     "handlers-and-staging#handler-rules",
     "the handler lint runs over every family",
     function(): nil
-        conformance.present("src/nupp/core/handlers/lint.nupp")
+        conformance.present("src/nupp/runtime/typed/handlers/lint.nupp")
     end,
     INTERPRETER
 )
@@ -104,7 +104,7 @@ conformance.case(
     "handlers-and-staging#source-layout-and-extension",
     "the opcode numbering is a checked in list",
     function(): nil
-        conformance.present("src/nupp/core/handlers/opcodes.list")
+        conformance.present("src/nupp/runtime/typed/handlers/opcodes.list")
         conformance.present("src/nupp/build/declarations/*.nupp")
     end,
     INTERPRETER

@@ -40,7 +40,7 @@ conformance.case(
     "instructions are encoded as fixed words",
     function(): nil
         conformance.present("src/nupp/core/bytecode/*.nupp")
-        conformance.holds("src/nupp/core/handlers/opcodes.list", "EXT")
+        conformance.holds("src/nupp/runtime/typed/handlers/opcodes.list", "EXT")
     end,
     INTERPRETER
 )
