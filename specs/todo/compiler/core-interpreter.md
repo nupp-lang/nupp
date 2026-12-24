@@ -28,8 +28,8 @@ checked module
 - R2. Typed values carry no tags. Only `any` is boxed, and no handler outside
   the dynamic-edge family reads a type tag.
 - R3. An instruction is added by editing its family file, the numbering list
-  and its tests, and nothing else. The generated decoder, verifier table,
-  `nupp bc` names, dispatch and completeness test follow from the
+  and its tests, and nothing else by hand. The generated decoder, verifier
+  table, `nupp bc` names, dispatch and completeness test follow from the
   declaration, and the structure costs nothing at run time.
 - R4. The lowering records each allocation's storage class in its opcode, and
   the interpreter honors it.
@@ -86,16 +86,12 @@ two paths, NaN and the infinities (`NUPP2413`).
 
 | Directory | Holds |
 | --- | --- |
-| `src/nupp/core/bytecode/` | Instruction words, constant pools, frame layout tables, the image encoder, decoder and verifier |
-| `src/nupp/core/handlers/` | One file per opcode family: its declarations and handlers |
+| `src/nupp/runtime/typed/handlers/` | One file per opcode family: its declarations and handlers, and `opcodes.list` |
+| `src/nupp/runtime/typed/` | The loader, the verifier, the typed boundary and comptime's entry: runtime code, built into the runtime as `runtime/core` is |
+| `src/nupp/core/bytecode/` | The compiler's opcode table, which the generator writes and a test holds to it, and later the image encoder, the frame layout tables and the `nupp bc` listing |
 | `src/nupp/core/lower/` | The lowering from checked declarations to typed bytecode |
-| `src/nupp/core/interp/` | Frames, the interpreter entry, calls into and out of the interpreter, and comptime's entry |
-| `build/generated/nupp/core/` | The generator's output, never checked in |
-
-The lowering reads whichever edition a package declares, so the interpreter
-waits on no edition work, and `interp-conformance-run` runs the cases the
-[conformance suite](../testing/test-suite-reset.md#conformance-suite) has when
-it starts.
+| `src/nupp/build/declarations/` | The generator |
+| `build/generated/nupp/` | The typed step function, which the runtime build generates and never checks in |
 
 The old route keeps running beside it. The compiler is built and run by
 today's core until phase 4 of the core rewrite, and `nupp run --core typed`
@@ -104,37 +100,44 @@ removed once the new core builds the compiler.
 
 ### Declarations and handlers
 
-A family file declares each instruction and holds its handler. Handlers are
-ordinary Nupp functions, so they need no syntax the pinned seed lacks:
+A family file declares each instruction and holds its handler. A handler has
+the handler ABI today's step function has, `(pc, regs, ints, floats, ctx,
+frame)`, and ends in `native.dispatch` to the next instruction, so it needs no
+syntax the pinned seed lacks:
 
 ```nupp
-local declare = require("nupp.core.declare")
+module nupp.runtime.typed.handlers.arith
+
+const declare = require("nupp.runtime.typed.declare")
 
 export const ADD = declare.family({
     name = "ADD",
-    form = "ABC",
     types = {"I32", "I64", "U32", "U64", "F32", "F64"},
-    operands = {a = "raw", b = "raw", c = "raw"},
+    operands = {a = "out t", b = "t", c = "t"},
     allocates = false,
     suspends = false,
-    verify = declare.sameKind("a", "b", "c"),
 })
 
-export function add_i64(pc: Static<Pc>, frame: Frame): Pc
-    const sum, overflow = i64.addChecked(frame.raw(pc.b), frame.raw(pc.c))
+export function add_i64(pc: Static<voidptr>, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    local sum, overflow = native.addChecked(machine.int(ints, word.b(pc)), machine.int(ints, word.c(pc)))
     if overflow then
-        runtime.panicOverflow(pc)
+        return machine.panic(ctx, frame, pc, machine.OVERFLOW)
     end
-    frame.setRaw(pc.a, sum)
+    machine.setInt(ints, word.a(pc), sum)
 
-    return next(pc)
+    return native.dispatch(word.next(pc), regs, ints, floats, ctx, frame)
 end
 ```
 
-`Static<T>` is a transparent alias of `T`, so today's checker accepts it and
-the interpreter, which treats every value as dynamic, ignores it. The binding
-time check runs in the generator: it refuses a dynamic value flowing into a
-`Static<T>` position and holds each handler to the
+An operand names its field and what the field holds: `a`, `b` and `c` are
+bytes, `d` is 32 signed bits and `w` 64 bits; a register of class `i`, `f` or
+`v`, or `t` for the class of the opcode's type, with `out` on the one it
+defines; `j` a jump's displacement, `n` a number or `k` a constant's index.
+`flow` says where execution goes after it (`next`, `jump`, `branch` or
+`stop`). A family module is read by the generator and never built itself. `Static<T>`
+is a transparent alias of `T`, so today's checker accepts it, and the
+generator checks it: it refuses a dynamic value flowing into a `Static<T>`
+position and holds each handler to the
 [handler rules](../../design/planning/rewrite-core/handlers-and-staging.md#handler-rules).
 The stencil tier is the first output that reads binding times, and it uses the
 same check. A language-level `static` parameter is a later edition's syntax for
@@ -160,39 +163,79 @@ plus `control` for moves, constants, jumps and returns:
 
 ### The generator
 
-`src/nupp/build/declarations/` reads declaration files and writes closed
-tables and switches into `build/generated/`. For the handlers it writes the
-opcode numbering, the decoder, the verifier table, the `nupp bc` names, the
-interpreter dispatch, the specialized-opcode table and the completeness test's
-inventory. `nupp.lua` lists `build/generated` beside `src` under `include`, a
-key the pinned seed already reads, and `bin/nupp`, `scripts/core-cli` and CI
-run the generator before a build whenever a declaration file is newer than its
-output. The generator is ordinary Nupp under the stage-zero rules, so the seed
-runs it on a fresh checkout.
+`src/nupp/build/declarations/` parses the family files and writes two
+modules. The typed step function holds every handler under its opcode's arm,
+in the shape of
+[`runtime/core/gueststep.nupp`](../../../src/nupp/runtime/core/gueststep.nupp):
+each handler's body is copied into its arm, with the family's helpers beside
+it, so the C compiler and the owned backend see one module and inline across
+it. The runtime build (`core/guestbuild.nupp`) generates it into
+`build/generated/` and adds that root for it alone, so neither `nupp.lua` nor
+the build scripts carry a step for it.
+
+The compiler's table, `src/nupp/core/bytecode/opcodes.nupp`, gives each
+opcode's number, flow and encoded fields. The encoder
+(`vm/corebytecode.nupp`) takes its recipes from it, and admission's shapes
+(`runtime/core/chunkopcodes.nupp`) are generated from the encoder's recipes as
+today's are. It is checked in, formatted as `nupp fmt` writes it, so the
+pinned seed builds the compiler from its sources alone, and
+`declarationstest` fails when it differs from what the generator writes. `nupp
+run src/nupp/build/declarations/main.nupp` rewrites it after a family changes.
 
 The [incremental core](incremental-core.md) declares its query kinds and syntax
 productions through the same generator. Whichever spec's task reaches it first
 builds it, and the other adds its declaration kind.
 
-`src/nupp/core/handlers/opcodes.list` fixes each opcode's number. A new opcode
-appends a line, and the generator refuses to renumber one within an image
-format version.
+`src/nupp/runtime/typed/handlers/opcodes.list` fixes each opcode's number,
+one opcode a line, the primary space first and then the extended space after
+`EXT`. A new opcode appends a line. The list's header names the image format
+version and a digest of the lines that version sealed, and the generator
+refuses a list whose sealed lines changed.
 
 ### Frames and dispatch
 
-A frame is one array of 64-bit slots whose kinds come from the frame layout
-table. The interpreter output compiles each handler with every operand decoded
-at run time and ends it in a tail call through the generated dispatch table,
-which is the shape today's derived handlers already have, so the existing
-native lowering builds it with either backend. Moving from today's 16-byte
-recipes to 32-bit words makes decoding a mask.
+A typed function runs in today's frame (`runtime/core/frames.nupp`), whose
+window plan already splits a frame by kind: `ref.*` and `box` slots are its
+value window, which the collector scans, `raw` integer and float slots are its
+integer and float windows, and `vec` slots its vector window. A slot operand
+indexes the window its opcode's kind names, so the lowering numbers slots per
+kind and the frame layout table is the window plan with its safepoint bitsets.
+
+Each opcode's handler is derived from the typed step function with its opcode
+byte known, by the same evaluation that derives today's handlers
+([`pe/handlers.nupp`](../../../src/nupp/compiler/pe/handlers.nupp)), and lowered
+by either the generated-C or the owned backend into the one 256-entry dispatch
+table today's handlers fill. The typed opcodes take the ids today's opcodes
+leave free: `opcodes.list`'s `reserved` line names today's ids, and the
+numbering skips them. So a function can hold both kinds of instruction, and
+typed coverage grows a function at a time while today's instructions carry
+what has no typed form yet.
+
+While both kinds share a function, a typed instruction takes the 16 bytes
+today's instructions do: the opcode is byte 0, the byte `native.dispatch`
+indexes by, registers are bytes 1 to 3, `d` is the signed word at 4 and `w`
+the 64 bits at 8. Jumps, call sites, resume points and line tables keep
+counting 16-byte instructions. The 32-bit word form follows once today's
+instructions are deleted. A typed function's first instruction, `ENTER`,
+gives its integer and float window sizes, which admission checks every typed
+register against and the catalog plans the frame by.
 
 A call into the interpreter from today's core, and a call out of it, cross at a
 typed boundary: arguments and results are converted once by their declared
-types. The conformance runner and comptime enter through it while the compiler
+types. Until calls have typed forms, the boundary is every call: arguments and
+results travel in value slots, a typed function unboxes its typed parameters
+after `ENTER`, and a typed value is boxed where an instruction without a typed
+form reads it. The conformance runner and comptime enter through it while the compiler
 still runs on today's core.
 
 ### Lowering
+
+While today's route runs, the first lowering is a pass of today's executable
+derivation (`vm/coregraphexecutable.nupp`): `vm/coretyping.nupp` gives each
+value of a function's graph a class from the checked kinds of its parameters
+and its callees' results, its constants and its arithmetic, and the derivation
+emits a typed instruction wherever its operands have one, boxing elsewhere.
+It runs only for a runtime whose dispatch names every typed opcode.
 
 The lowering reads checked declarations and writes typed bytecode. It keeps
 everything the checker proved: slot kinds from types, struct ranges from
@@ -281,9 +324,13 @@ says.
   seed release before the handlers could use them, and the interpreter ignores
   binding times anyway. `Static<T>` and ordinary functions carry the same
   information with no seed.
-- **Checking the generated tables in.** Every new instruction would then edit
-  shared generated files, which [R3](#requirements) forbids, and the tables
-  could drift from the declarations between regenerations.
+- **Generating the compiler's table at build time.** The pinned seed builds
+  the compiler from its sources alone and has no step that runs the
+  generator first, and it could gain one only a release later
+  ([R10](#requirements)). The checked-in table is the generator's output,
+  rewritten by it and held to it by `declarationstest`, so it cannot drift
+  from the declarations and no one edits it by hand. The typed step, which
+  only the runtime build reads, is still generated and never checked in.
 - **An interpreter loop in C.** It would be a second implementation of every
   opcode, and the native lowering already builds tail-calling handlers.
 - **Keeping the comptime worker process.** The interpreter is memory safe and
@@ -361,7 +408,7 @@ graph TD
 
 - [ ] `interp-declarations` Declare the opcodes and generate their tables (**PHASE**)
   - [ ] `interp-generator` Generate closed tables from declaration files (R3, R10)
-    - `src/nupp/build/declarations/` writes the numbering, decoder, verifier table, `nupp bc` names, dispatch and inventory into `build/generated/`, the seed runs it on a fresh checkout, and `bin/nupp` regenerates when a family file is newer than its output.
+    - `src/nupp/build/declarations/` writes the typed step function into `build/generated/` when the runtime builds, and the compiler's opcode table into `src/nupp/core/bytecode/opcodes.nupp`, which `declarationstest` holds to what it writes.
     - Generating twice from the same declarations gives byte-identical output, and renumbering an opcode in `opcodes.list` is a generator error.
   - [ ] `interp-binding-times` Check binding times in the generator (R1)
     - `Static<T>` is a transparent alias, and in-process tests show the generator refusing a dynamic value in a static position and each handler rule broken by a fixture handler.
@@ -390,7 +437,7 @@ graph TD
   - [ ] `interp-dispatch` Generate the interpreter and its typed boundary (R1)
     - `nupp run --core typed` runs a program on the generated interpreter, built by both the generated-C and the owned backends, and a call between today's core and the new one converts each argument once by its declared type.
   - [ ] `interp-new-instruction` Add `POPCNT` through its family file alone (R3)
-    - The diff adds `POPCNT.I32` and `POPCNT.I64` to `arith.nupp`, two lines to `opcodes.list` and their conformance cases, and touches no other file.
+    - The diff adds `POPCNT.I32` and `POPCNT.I64` to `arith.nupp`, two lines to `opcodes.list` and their conformance cases, and touches no other file by hand; the generator rewrites the compiler's table.
 - [ ] `interp-conformance` Pass the conformance suite on the new interpreter (**PHASE**)
   - [ ] `interp-conformance-run` Run every case on the new core (R6)
     - `./bin/nupp test --group=conformance --core typed` compiles each suite with the new lowering and runs it in-process on the new interpreter, and every case passes or is `pending` on a later member spec.
