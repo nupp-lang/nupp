@@ -1,0 +1,142 @@
+module nupp.runtime.typed.handlers.arith
+
+-- Integer and float arithmetic. An integer form traps on overflow.
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const ops = require("nupp.runtime.core.guestops")
+local {fieldA, fieldB, fieldC, nextWord} = require("nupp.runtime.typed.handlers.fields")
+
+--- `a = b op c`, by the operands' type: an integer form traps on overflow.
+export const ADD = declare.family({
+    name = "ADD",
+    form = "ABC",
+    types = {"I64", "F64"},
+    operands = {a = "raw", b = "raw", c = "raw"},
+    allocates = false,
+    suspends = false
+})
+
+export const SUB = declare.family({
+    name = "SUB",
+    form = "ABC",
+    types = {"I64", "F64"},
+    operands = {a = "raw", b = "raw", c = "raw"},
+    allocates = false,
+    suspends = false
+})
+
+export const MUL = declare.family({
+    name = "MUL",
+    form = "ABC",
+    types = {"I64", "F64"},
+    operands = {a = "raw", b = "raw", c = "raw"},
+    allocates = false,
+    suspends = false
+})
+
+--- `a = b / c` over floats.
+export const DIV = declare.family({
+    name = "DIV",
+    form = "ABC",
+    types = {"F64"},
+    operands = {a = "raw", b = "raw", c = "raw"},
+    allocates = false,
+    suspends = false
+})
+
+-- An integer result that overflowed: the trap every integer form raises.
+local function overflowed(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
+    ops.fail(ctx, frame, pc, ops.INVALID)
+
+    return native.fail()
+end
+
+export function addI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    local left = slots.readIntegerBits(frame, ints, fieldB(pc))
+    local right = slots.readIntegerBits(frame, ints, fieldC(pc))
+    local sum = left + right
+    -- Signed overflow: both operands' signs differ from the sum's.
+    if ((left ~ sum) & (right ~ sum)) >> 63ULL ~= 0ULL then
+        return overflowed(ctx, frame, pc)
+    end
+    slots.writeIntegerBits(frame, ints, fieldA(pc), sum)
+
+    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+end
+
+export function subI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    local left = slots.readIntegerBits(frame, ints, fieldB(pc))
+    local right = slots.readIntegerBits(frame, ints, fieldC(pc))
+    local difference = left - right
+    -- Signed overflow: the operands' signs differ and the result's is the right's.
+    if ((left ~ right) & (left ~ difference)) >> 63ULL ~= 0ULL then
+        return overflowed(ctx, frame, pc)
+    end
+    slots.writeIntegerBits(frame, ints, fieldA(pc), difference)
+
+    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+end
+
+export function mulI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    local left = slots.readInteger(frame, ints, fieldB(pc))
+    local right = slots.readInteger(frame, ints, fieldC(pc))
+    local low = native.word(left) * native.word(right)
+    -- The product fits when the high word is the low word's sign extended.
+    local high = native.signedMulHigh(left, right)
+    local sign: uint64 = 0ULL
+    if low >> 63ULL ~= 0ULL then
+        sign = 0xffffffffffffffffULL
+    end
+    if high ~= sign then
+        return overflowed(ctx, frame, pc)
+    end
+    slots.writeIntegerBits(frame, ints, fieldA(pc), low)
+
+    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+end
+
+export function addF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    slots.writeFloat(
+        frame,
+        floats,
+        fieldA(pc),
+        slots.readFloat(frame, floats, fieldB(pc)) + slots.readFloat(frame, floats, fieldC(pc))
+    )
+
+    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+end
+
+export function subF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    slots.writeFloat(
+        frame,
+        floats,
+        fieldA(pc),
+        slots.readFloat(frame, floats, fieldB(pc)) - slots.readFloat(frame, floats, fieldC(pc))
+    )
+
+    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+end
+
+export function mulF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    slots.writeFloat(
+        frame,
+        floats,
+        fieldA(pc),
+        slots.readFloat(frame, floats, fieldB(pc)) * slots.readFloat(frame, floats, fieldC(pc))
+    )
+
+    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+end
+
+export function divF64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    slots.writeFloat(
+        frame,
+        floats,
+        fieldA(pc),
+        slots.readFloat(frame, floats, fieldB(pc)) / slots.readFloat(frame, floats, fieldC(pc))
+    )
+
+    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+end

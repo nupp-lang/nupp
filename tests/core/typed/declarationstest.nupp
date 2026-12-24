@@ -1,0 +1,123 @@
+-- The typed core's generator (nupp.build.declarations): its numbering, its
+-- refusals, and the tables it writes from the repository's own families.
+local test = require("assert")
+
+-- The generator is internal to the `nupp` namespace, so the suite reaches it
+-- by name when it runs.
+local loader: any = require
+local declarations: any = loader("nupp.build.declarations")
+local numbering: any = loader("nupp.build.declarations.numbering")
+local fs: any = loader("nupp.compiler.fs")
+
+local M = {}
+
+local HEADER = "format 1 sealed 0 digest -\n"
+
+local FAMILY = [[
+module nupp.runtime.typed.handlers.sample
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+local {nextWord} = require("nupp.runtime.typed.handlers.fields")
+
+export const NOP = declare.family({
+    name = "NOP",
+    form = "ABC",
+    operands = {},
+    allocates = false,
+    suspends = false
+})
+
+export function nop(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+end
+]]
+
+local FIELDS = [[
+module nupp.runtime.typed.handlers.fields
+
+export function nextWord(pc: voidptr): voidptr
+    return pc
+end
+]]
+
+-- What `generate` raises for `sources`, or nil when it answers.
+local function refusal(sources: any): string?
+    local ok, problem = pcall(declarations.generate, sources)
+    if ok then
+        return nil
+    end
+
+    return tostring(problem)
+end
+
+-- The repository's own family files and list.
+local function repository(): any
+    local directory = declarations.FAMILY_DIRECTORY
+    local sources: any = {list = assert(fs.readFile(directory .. "/" .. declarations.LIST_NAME)), families = {}}
+    for _, path in ipairs(fs.listFiles(directory)) do
+        local name = fs.basename(path)
+        if name:match("%.nupp$") then
+            sources.families[name] = assert(fs.readFile(path))
+        end
+    end
+
+    return sources
+end
+
+function M.numbersSkipReservedIdsAndRestartAfterExt(): nil
+    local list = numbering.read("opcodes.list", HEADER .. "reserved 0-1 3\nA\nB\nEXT\nC\n")
+    test.eq(list.byName.A.number, 2)
+    test.eq(list.byName.B.number, 4)
+    test.eq(list.byName.EXT.number, 5)
+    test.eq(list.byName.C.number, 0)
+    test.eq(list.byName.C.extended, true)
+end
+
+function M.aSealedLineThatChangesIsRefused(): nil
+    local digest = numbering.seal({"A", "B"}, 2)
+    local sealed = ("format 1 sealed 2 digest %s\n"):format(digest)
+    test.eq(numbering.read("opcodes.list", sealed .. "A\nB\nC\n").byName.C.number, 2)
+    local ok, problem = pcall(numbering.read, "opcodes.list", sealed .. "B\nA\nC\n")
+    test.eq(ok, false)
+    test(tostring(problem):find("sealed its first 2 opcodes", 1, true) ~= nil)
+end
+
+function M.generatingTwiceGivesTheSameBytes(): nil
+    local sources: any = {list = HEADER .. "NOP\n", families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = FAMILY}}
+    local first = declarations.generate(sources)
+    local second = declarations.generate(sources)
+    test.eq(first[declarations.STEP_PATH], second[declarations.STEP_PATH])
+    test.eq(first[declarations.TABLE_PATH], second[declarations.TABLE_PATH])
+    local step = first[declarations.STEP_PATH]
+    test(step:find("if opcode == NOP then", 1, true) ~= nil)
+    -- The helper file's function is the step module's own, ahead of the arms.
+    test(step:find("local function nextWord", 1, true) ~= nil)
+end
+
+function M.disagreementsBetweenTheListAndTheFamiliesAreRefused(): nil
+    local families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = FAMILY}
+    test((refusal({list = HEADER, families = families}) or ""):find("NOP has no line", 1, true) ~= nil)
+    test(
+        (refusal({
+            list = HEADER .. "NOP\nGONE\n",
+            families = families
+        }) or ""):find("GONE, which no family declares", 1, true) ~= nil
+    )
+    local unhandled = FAMILY:gsub("export function nop", "export function other")
+    test(
+        (refusal({
+            list = HEADER .. "NOP\n",
+            families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = unhandled}
+        }) or ""):find("NOP has no handler nop", 1, true) ~= nil
+    )
+end
+
+function M.theRepositorysFamiliesGenerate(): nil
+    local outputs = declarations.generate(repository())
+    local step = assert(outputs[declarations.STEP_PATH])
+    test(step:find("export function step", 1, true) ~= nil)
+    test(outputs[declarations.TABLE_PATH]:find("\"ADD.I64\"", 1, true) ~= nil)
+end
+
+return M

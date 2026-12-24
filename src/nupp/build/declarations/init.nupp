@@ -1,0 +1,412 @@
+module nupp.build.declarations
+
+--[[
+The generator of the typed core's closed tables (specs/todo/compiler/
+core-interpreter.md, "The generator"). It reads the family files under
+`src/nupp/runtime/typed/handlers/` and their `opcodes.list`, and writes:
+
+- `nupp/runtime/typed/step.nupp`, the typed step function: every handler's
+  body under its opcode's arm, with its family's helpers beside it, in the
+  shape of nupp.runtime.core.gueststep, which the handler derivation reads;
+- `nupp/core/bytecode/opcodes.nupp`, the compiler's table of every opcode:
+  its number, form, operand kinds and family, which the encoder, the `nupp bc`
+  listing, the verifier table and the completeness test read.
+
+`generate` is pure over the sources it is given, so the same declarations give
+byte-identical output.
+]]
+
+local families = require("nupp.build.declarations.families")
+local numbering = require("nupp.build.declarations.numbering")
+
+local {type Family} = require("nupp.build.declarations.families")
+local {type Numbering} = require("nupp.build.declarations.numbering")
+
+--- Where the family files and their list are, from the repository root.
+export const FAMILY_DIRECTORY = "src/nupp/runtime/typed/handlers"
+
+export const LIST_NAME = "opcodes.list"
+
+--- Where the output goes, from the repository root.
+export const OUTPUT_DIRECTORY = "build/generated"
+
+export const STEP_PATH = "nupp/runtime/typed/step.nupp"
+export const TABLE_PATH = "nupp/core/bytecode/opcodes.nupp"
+
+--- The word forms an instruction takes.
+export const FORMS: {[string]: boolean} = {ABC = true, ABx = true, sJ = true, AsBx = true}
+
+--- One opcode, as the declarations and the list give it.
+export type Opcode = {
+    name: string,
+    number: integer,
+    extended: boolean,
+    family: string,
+    handler: string,
+    form: string,
+    operands: {[string]: string},
+    allocates: boolean,
+    suspends: boolean
+}
+
+local function fail(message: string): never
+    error("declarations: " .. message, 0)
+end
+
+--- The handler an opcode's arm runs: `ADD.I64` is `addI64`.
+export function handlerName(opcode: string): string
+    local parts: {string} = {}
+    for part in opcode:gmatch("[^%.]+") do
+        if #parts == 0 then
+            parts[1] = part:lower()
+        else
+            parts[#parts + 1] = part:sub(1, 1):upper() .. part:sub(2):lower()
+        end
+    end
+
+    return table.concat(parts)
+end
+
+--- The constant the step module numbers `opcode` under: `ADD.I64` is `ADD_I64`.
+export function constantName(opcode: string): string
+    return (opcode:gsub("%.", "_"))
+end
+
+-- The opcodes one declaration names.
+local function expand(fields: {[string]: any}): {string}
+    local name = fields.name
+    if type(name) ~= "string" then
+        fail("a declaration has no name")
+    end
+    local suffix = fields.suffix and ("." .. fields.suffix) or ""
+    local types = fields.types
+    if types == nil then
+        return {name .. suffix}
+    end
+    local out: {string} = {}
+    for _, t in ipairs(types) do
+        out[#out + 1] = name .. "." .. t .. suffix
+    end
+
+    return out
+end
+
+--- Every opcode of `list`, in number order, checked against `declared`: each
+--- declared opcode is numbered, each numbered one declared, and each has its
+--- handler.
+--- @raises string when a declaration, the list and the handlers disagree
+export function opcodes(declared: {Family}, list: Numbering): {Opcode}
+    local byName: {[string]: Opcode} = {}
+    for _, family in ipairs(declared) do
+        for _, declaration in ipairs(family.declarations) do
+            local fields = declaration.fields
+            local form = fields.form
+            if not FORMS[form] then
+                fail(
+                    (
+                        "%s:%d: %s has form %s, not one of ABC, ABx, sJ and AsBx"
+                    ):format(family.path, declaration.line, tostring(fields.name), tostring(form))
+                )
+            end
+            for _, name in ipairs(expand(fields)) do
+                if byName[name] ~= nil then
+                    fail(("%s:%d: %s is declared twice"):format(family.path, declaration.line, name))
+                end
+                local entry = list.byName[name]
+                if entry == nil then
+                    fail(("%s:%d: %s has no line in %s"):format(family.path, declaration.line, name, LIST_NAME))
+                end
+                if entry.extended ~= (fields.extended == true) then
+                    fail(
+                        (
+                            "%s:%d: %s is in the %s space of %s"
+                        ):format(
+                            family.path,
+                            declaration.line,
+                            name,
+                            entry.extended and "extended" or "primary",
+                            LIST_NAME
+                        )
+                    )
+                end
+                local handler = handlerName(name)
+                if family.handlers[handler] == nil then
+                    fail(("%s:%d: %s has no handler %s"):format(family.path, declaration.line, name, handler))
+                end
+                byName[
+                    name
+                ] = {
+                    name = name,
+                    number = entry.number,
+                    extended = entry.extended,
+                    family = family.name,
+                    handler = handler,
+                    form = form,
+                    operands = fields.operands or {},
+                    allocates = fields.allocates == true,
+                    suspends = fields.suspends == true
+                }
+            end
+        end
+        -- Every exported handler is some opcode's.
+        local names: {string} = {}
+        for name in pairs(family.handlers) do
+            names[#names + 1] = name
+        end
+        table.sort(names)
+        for _, name in ipairs(names) do
+            local found = false
+            for _, declaration in ipairs(family.declarations) do
+                for _, opcode in ipairs(expand(declaration.fields)) do
+                    found = found or handlerName(opcode) == name
+                end
+            end
+            if not found then
+                fail(("%s: %s is exported but is no declared opcode's handler"):format(family.path, name))
+            end
+        end
+    end
+    local out: {Opcode} = {}
+    for _, entry in ipairs(list.entries) do
+        local opcode = byName[entry.name]
+        if opcode == nil then
+            fail(("%s numbers %s, which no family declares"):format(LIST_NAME, entry.name))
+        end
+        out[#out + 1] = opcode
+    end
+
+    return out
+end
+
+-- Each body line indented by `extra` more spaces.
+local function indent(text: string, extra: string): string
+    local lines: {string} = {}
+    for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+        lines[#lines + 1] = line == "" and "" or extra .. line
+    end
+
+    return table.concat(lines, "\n")
+end
+
+-- The body of `opcode`'s handler.
+local function bodyOf(byFamily: {[string]: Family}, opcode: Opcode): string
+    local family = byFamily[opcode.family]
+    local handler = family and family.handlers[opcode.handler]
+    if handler == nil then
+        fail("no handler " .. opcode.handler .. " for " .. opcode.name)
+    end
+
+    return handler.body
+end
+
+local STEP_REQUIRES: {
+    [string]: string
+} = {native = "nupp.runtime.vm.intrinsics", program = "nupp.runtime.vm.program", ops = "nupp.runtime.core.guestops"}
+
+-- The step module's text.
+local function step(declared: {Family}, all: {Opcode}): string
+    local requires: {[string]: string} = {}
+    for name, module in pairs(STEP_REQUIRES) do
+        requires[name] = module
+    end
+    for _, family in ipairs(declared) do
+        for name, module in pairs(family.requires) do
+            if name ~= "declare" then
+                if requires[name] ~= nil and requires[name] ~= module then
+                    fail(
+                        (
+                            "%s: `%s` is %s here and %s in another family"
+                        ):format(family.path, name, module, requires[name])
+                    )
+                end
+                requires[name] = module
+            end
+        end
+    end
+    local names: {string} = {}
+    for name in pairs(requires) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    local out: {
+        string
+    } = {
+        "module nupp.runtime.typed.step",
+        "",
+        "-- Generated by nupp.build.declarations from the family files under",
+        "-- " .. FAMILY_DIRECTORY .. ". Edit those, not this.",
+        ""
+    }
+    for _, name in ipairs(names) do
+        out[#out + 1] = ("const %s = require(%q)"):format(name, requires[name])
+    end
+    out[#out + 1] = ""
+    for _, family in ipairs(declared) do
+        for _, helper in ipairs(family.helpers) do
+            out[#out + 1] = helper
+            out[#out + 1] = ""
+        end
+    end
+    out[#out + 1] = "-- The primary opcodes, as opcodes.list numbers them."
+    local byFamily: {[string]: Family} = {}
+    for _, family in ipairs(declared) do
+        byFamily[family.name] = family
+    end
+    local primary: {Opcode} = {}
+    local extended: {Opcode} = {}
+    for _, opcode in ipairs(all) do
+        if opcode.extended then
+            extended[#extended + 1] = opcode
+        else
+            primary[#primary + 1] = opcode
+            out[#out + 1] = ("export const %s = %d"):format(constantName(opcode.name), opcode.number)
+        end
+    end
+    out[#out + 1] = ""
+    out[#out + 1] = "-- A handler for every opcode above, dispatching on the instruction's opcode"
+    out[#out + 1] = "-- byte. Each derived handler is this function with that byte known."
+    out[
+        #out + 1
+    ] = "export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64"
+    out[#out + 1] = "    local opcode = program.readByte(pc, 0)"
+    for index, opcode in ipairs(primary) do
+        out[#out + 1] = ("    %s opcode == %s then"):format(index == 1 and "if" or "elseif", constantName(opcode.name))
+        if opcode.name == numbering.EXT_NAME and #extended > 0 then
+            out[#out + 1] = "        local extension = program.readByte(pc, 1)"
+            for position, inner in ipairs(extended) do
+                out[
+                    #out + 1
+                ] = ("        %s extension == %d then"):format(position == 1 and "if" or "elseif", inner.number)
+                out[#out + 1] = indent(bodyOf(byFamily, inner), "        ")
+            end
+            out[#out + 1] = "        end"
+        end
+        out[#out + 1] = indent(bodyOf(byFamily, opcode), "    ")
+    end
+    out[#out + 1] = "    end"
+    out[#out + 1] = ""
+    out[#out + 1] = "    -- A byte no arm takes: Invalid's handler, which records the invalid"
+    out[#out + 1] = "    -- instruction."
+    out[#out + 1] = "    ops.fail(ctx, frame, pc, ops.INVALID)"
+    out[#out + 1] = ""
+    out[#out + 1] = "    return native.fail()"
+    out[#out + 1] = "end"
+    out[#out + 1] = ""
+
+    return table.concat(out, "\n")
+end
+
+-- A literal table of strings, sorted by key.
+local function stringMap(map: {[string]: string}): string
+    local keys: {string} = {}
+    for key in pairs(map) do
+        keys[#keys + 1] = key
+    end
+    table.sort(keys)
+    local parts: {string} = {}
+    for _, key in ipairs(keys) do
+        parts[#parts + 1] = ("%s = %q"):format(key, map[key])
+    end
+
+    return "{" .. table.concat(parts, ", ") .. "}"
+end
+
+-- The compiler's table module's text.
+local function compilerTable(list: Numbering, all: {Opcode}): string
+    local out: {
+        string
+    } = {
+        "module nupp.core.bytecode.opcodes",
+        "",
+        "-- Generated by nupp.build.declarations from the family files under",
+        "-- " .. FAMILY_DIRECTORY .. ". Edit those, not this.",
+        "",
+        "--- One typed opcode.",
+        "export type Opcode = {",
+        "    name: string,",
+        "    number: integer,",
+        "    extended: boolean,",
+        "    family: string,",
+        "    handler: string,",
+        "    form: string,",
+        "    operands: {[string]: string},",
+        "    allocates: boolean,",
+        "    suspends: boolean",
+        "}",
+        "",
+        "--- The image format version the numbering belongs to.",
+        ("export const FORMAT = %d"):format(list.format),
+        "",
+        "--- Every opcode, in the order opcodes.list numbers them.",
+        "export const LIST: {Opcode} = {"
+    }
+    for index, opcode in ipairs(all) do
+        out[
+            #out + 1
+        ] = (
+            "    {name = %q, number = %d, extended = %s, family = %q, handler = %q, form = %q, operands = %s, allocates = %s, suspends = %s}%s"
+        ):format(
+            opcode.name,
+            opcode.number,
+            tostring(opcode.extended),
+            opcode.family,
+            opcode.handler,
+            opcode.form,
+            stringMap(opcode.operands),
+            tostring(opcode.allocates),
+            tostring(opcode.suspends),
+            index < #all and "," or ""
+        )
+    end
+    out[#out + 1] = "}"
+    out[#out + 1] = ""
+    out[#out + 1] = "--- Each opcode by name."
+    out[#out + 1] = "export const BY_NAME: {[string]: Opcode} = {}"
+    out[#out + 1] = "for _, opcode in ipairs(LIST) do"
+    out[#out + 1] = "    BY_NAME[opcode.name] = opcode"
+    out[#out + 1] = "end"
+    out[#out + 1] = ""
+
+    return table.concat(out, "\n")
+end
+
+--- The sources the generator reads, as file names under the family
+--- directory and their text.
+export type Sources = {
+    list: string,
+    families: {[string]: string}
+}
+
+--- Generates every output from `sources`: each output's path under the
+--- output directory, and its text.
+--- @raises string when the declarations, the list and the handlers disagree
+export function generate(sources: Sources): {[string]: string}
+    local list = numbering.read(FAMILY_DIRECTORY .. "/" .. LIST_NAME, sources.list)
+    local files: {string} = {}
+    for file in pairs(sources.families) do
+        files[#files + 1] = file
+    end
+    table.sort(files)
+    local declared: {Family} = {}
+    for _, file in ipairs(files) do
+        local name = file:gsub("%.nupp$", "")
+        declared[#declared + 1] = families.read(name, FAMILY_DIRECTORY .. "/" .. file, sources.families[file] or "")
+    end
+    -- A file of helpers alone comes first, so every family's helpers and
+    -- handlers can call its functions.
+    local ordered: {Family} = {}
+    for _, family in ipairs(declared) do
+        if #family.declarations == 0 then
+            ordered[#ordered + 1] = family
+        end
+    end
+    for _, family in ipairs(declared) do
+        if #family.declarations > 0 then
+            ordered[#ordered + 1] = family
+        end
+    end
+    declared = ordered
+    local all = opcodes(declared, list)
+
+    return {[STEP_PATH] = step(declared, all), [TABLE_PATH] = compilerTable(list, all)}
+end

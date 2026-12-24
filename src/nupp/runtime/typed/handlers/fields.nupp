@@ -1,0 +1,78 @@
+module nupp.runtime.typed.handlers.fields
+
+--[[
+The fields of a typed instruction word, which every family reads. This file
+declares no instructions: the generator copies its functions into the typed
+step function beside the handlers, where a derived handler evaluates them in
+place. The fields (specs/design/planning/rewrite-core/
+typed-bytecode.md, "Instruction words"): the opcode is the low byte, which is
+the byte `native.dispatch` indexes by, and the operands follow it in the
+word's other three bytes. An extended instruction's operands are in the word
+after it.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const program = require("nupp.runtime.vm.program")
+
+--- The bytes of one instruction word.
+export const WORD_BYTES: uint64 = 4ULL
+
+--- Field `a` of an `ABC`, `ABx` or `AsBx` word.
+export function fieldA(pc: voidptr): int64
+    return program.readByte(pc, 1)
+end
+
+--- Field `b` of an `ABC` word.
+export function fieldB(pc: voidptr): int64
+    return program.readByte(pc, 2)
+end
+
+--- Field `c` of an `ABC` word.
+export function fieldC(pc: voidptr): int64
+    return program.readByte(pc, 3)
+end
+
+--- Field `bx` of an `ABx` word: 16 bits, unsigned.
+export function fieldBx(pc: voidptr): int64
+    return program.readByte(pc, 2) | (program.readByte(pc, 3) << 8)
+end
+
+--- Field `sbx` of an `AsBx` word: 16 bits, signed.
+export function fieldSbx(pc: voidptr): int64
+    local raw = fieldBx(pc)
+    if raw >= 0x8000 then
+        return raw - 0x10000
+    end
+
+    return raw
+end
+
+--- Field `sj` of an `sJ` word: 24 bits, signed, counting words.
+export function fieldSj(pc: voidptr): int64
+    local raw = program.readByte(pc, 1) | (program.readByte(pc, 2) << 8) | (program.readByte(pc, 3) << 16)
+    if raw >= 0x800000 then
+        return raw - 0x1000000
+    end
+
+    return raw
+end
+
+--- The instruction after the one at `pc`.
+export function nextWord(pc: voidptr): voidptr
+    return native.offset(pc, native.index(WORD_BYTES))
+end
+
+--- The instruction `words` words after the one after `pc`: a jump's target.
+export function jumpTarget(pc: voidptr, words: int64): voidptr
+    return native.offset(pc, (words + 1) * native.index(WORD_BYTES))
+end
+
+--- The operand word of an extended instruction at `pc`.
+export function operandWord(pc: voidptr): voidptr
+    return native.offset(pc, native.index(WORD_BYTES))
+end
+
+--- The instruction after an extended instruction and its operand word.
+export function nextExtendedWord(pc: voidptr): voidptr
+    return native.offset(pc, 2 * native.index(WORD_BYTES))
+end

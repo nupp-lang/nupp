@@ -1,0 +1,43 @@
+module nupp.runtime.typed.declare
+
+--[[
+What a family file under `nupp/runtime/typed/handlers/` declares about its
+instructions. The generator (nupp.build.declarations) reads each
+`declare.family` call's table from the file's syntax, so a family module is
+never built itself: its handlers reach the runtime as arms of the generated
+typed step function.
+]]
+
+--- A value fixed for each instruction: its opcode, its operand fields and the
+--- constants they name. A transparent alias, which the generator checks.
+export type Static<T> = T
+
+--- One family of instructions: an opcode for each of `types`, named
+--- `NAME.TYPE` with `suffix` after it, or one opcode `NAME` without types.
+export type Family = {
+    name: string,
+
+    --- The word layout: `ABC`, `ABx`, `sJ` or `AsBx`.
+    form: string,
+
+    types: {string}?,
+    suffix: string?,
+
+    --- Each operand field and the slot kind or immediate it holds.
+    operands: {[string]: string},
+
+    --- Whether the instruction may allocate, and so is a safepoint.
+    allocates: boolean,
+
+    --- Whether it may suspend the running task.
+    suspends: boolean,
+
+    --- Whether its opcodes are in the space `EXT` selects.
+    extended: boolean?
+}
+
+--- Declares a family. The generator reads the table where it is written, so
+--- this answers it unchanged.
+export function family(declaration: Family): Family
+    return declaration
+end

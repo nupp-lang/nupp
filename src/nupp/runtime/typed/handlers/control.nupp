@@ -1,0 +1,81 @@
+module nupp.runtime.typed.handlers.control
+
+-- Moves, constants, jumps and the extension prefix.
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const ops = require("nupp.runtime.core.guestops")
+local {fieldA, fieldB, fieldSbx, fieldSj, nextWord, jumpTarget} = require("nupp.runtime.typed.handlers.fields")
+
+--- A copy between two slots of one kind: `I` integer, `F` float, `V` value.
+export const MOV = declare.family({
+    name = "MOV",
+    form = "ABC",
+    types = {"I", "F", "V"},
+    operands = {a = "same", b = "same"},
+    allocates = false,
+    suspends = false
+})
+
+--- A small integer, the signed 16 bits of `sbx`, into integer slot `a`.
+export const KINT = declare.family({
+    name = "KINT",
+    form = "AsBx",
+    operands = {a = "int", sbx = "immediate"},
+    allocates = false,
+    suspends = false
+})
+
+--- An unconditional jump by `sj` words.
+export const JMP = declare.family({
+    name = "JMP",
+    form = "sJ",
+    operands = {sj = "offset"},
+    allocates = false,
+    suspends = false
+})
+
+--- The prefix whose next byte selects an extended opcode.
+export const EXT = declare.family({
+    name = "EXT",
+    form = "ABC",
+    operands = {a = "extended"},
+    allocates = false,
+    suspends = false
+})
+
+export function movI(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    slots.writeInteger(frame, ints, fieldA(pc), slots.readInteger(frame, ints, fieldB(pc)))
+
+    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+end
+
+export function movF(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    slots.writeFloat(frame, floats, fieldA(pc), slots.readFloat(frame, floats, fieldB(pc)))
+
+    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+end
+
+export function movV(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    slots.writeValue(frame, regs, fieldA(pc), slots.readValue(frame, regs, fieldB(pc)))
+
+    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+end
+
+export function kint(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    slots.writeInteger(frame, ints, fieldA(pc), fieldSbx(pc))
+
+    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+end
+
+export function jmp(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    return native.dispatch(jumpTarget(pc, fieldSj(pc)), regs, ints, floats, ctx, frame)
+end
+
+export function ext(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
+    -- An extended opcode no arm above takes.
+    ops.fail(ctx, frame, pc, ops.INVALID)
+
+    return native.fail()
+end
