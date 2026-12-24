@@ -21,6 +21,16 @@ export const ADD = declare.family({
     suspends = false
 })
 
+--- `a = b + c` over integers, wrapping at 64 bits: a sum its own check
+--- compares (nupp.compiler.vm.coretyping.wrapChecked).
+export const ADDW = declare.family({
+    name = "ADDW",
+    types = {"I64"},
+    operands = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
 export const SUB = declare.family({
     name = "SUB",
     types = {"I64", "F64"},
@@ -83,8 +93,9 @@ local function overflowed(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
 end
 
 -- An integer division or modulo by zero.
-local function dividedByZero(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
-    guesterrors.fault(ctx, guestscope.FAULT_MODZERO, values.NIL, values.NIL)
+-- Raises fault `kind`, `n%0` or `n//0`, for an integer operation by zero.
+local function dividedByZero(ctx: voidptr, frame: voidptr, pc: voidptr, kind: uint64): uint64
+    guesterrors.fault(ctx, kind, values.NIL, values.NIL)
     ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
     return native.fail()
@@ -98,6 +109,20 @@ export function addI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
     if ((left ~ sum) & (right ~ sum)) >> 63ULL ~= 0ULL then
         return overflowed(ctx, frame, pc)
     end
+    slots.writeIntegerBits(frame, ints, fieldA(pc), sum)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function addwI64(
+    pc: voidptr,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local sum = slots.readIntegerBits(frame, ints, fieldB(pc)) + slots.readIntegerBits(frame, ints, fieldC(pc))
     slots.writeIntegerBits(frame, ints, fieldA(pc), sum)
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
@@ -182,7 +207,7 @@ export function modI64(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidpt
     local left = slots.readInteger(frame, ints, fieldB(pc))
     local right = slots.readInteger(frame, ints, fieldC(pc))
     if right == 0 then
-        return dividedByZero(ctx, frame, pc)
+        return dividedByZero(ctx, frame, pc, guestscope.FAULT_MODZERO)
     end
     -- The smallest integer by -1 overflows the machine's remainder; it is 0.
     local remainder: int64 = 0
@@ -205,7 +230,7 @@ export function idivI64(
     local left = slots.readInteger(frame, ints, fieldB(pc))
     local right = slots.readInteger(frame, ints, fieldC(pc))
     if right == 0 then
-        return dividedByZero(ctx, frame, pc)
+        return dividedByZero(ctx, frame, pc, guestscope.FAULT_IDIVZERO)
     end
     if right == -1 then
         if native.word(left) == 0x8000000000000000ULL then

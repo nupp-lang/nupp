@@ -524,6 +524,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
     end
     local typedValues = next(typedClass) ~= nil
+    local wrapping: {[integer]: boolean} = typedValues and coretyping.wrapChecked(g) or {}
     -- One scratch register of each class for parallel copies; the float one
     -- and the next also hold the converted operands of a float operation.
     local intScratch, floatScratch = intCount, floatCount
@@ -843,6 +844,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         if name == nil then
             need(dst == nil or typedClass[dst as integer] == nil, "typed value without a typed operation")
             return false
+        end
+        if name == "ADD.I64" and dst ~= nil and wrapping[dst as integer] then
+            name = "ADDW.I64"
         end
         local operands: {integer} = {}
         local converted: integer = 0

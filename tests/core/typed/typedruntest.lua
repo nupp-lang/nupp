@@ -77,7 +77,7 @@ function M.loopsCarryIntegersAndFloats()
     same(
         [[
 local function sum(n: integer): integer
-    local total = 0
+    local total: integer = 0
     for i = 1, n do
         total = total + i * 2 - 1
     end
@@ -95,6 +95,40 @@ end
 return tostring(sum(1000)) .. " " .. tostring(mean(1000))
 ]],
         "1000000 250.25"
+    )
+end
+
+function M.loopsStopBeforeTheirCounterWraps()
+    same(
+        [[
+local function up(from: integer): integer
+    local count: integer = 0
+    for _ = from, math.maxinteger do
+        count = count + 1
+    end
+    return count
+end
+
+local function down(from: integer): integer
+    local count: integer = 0
+    for _ = from, math.mininteger, -1 do
+        count += 1
+    end
+    return count
+end
+
+local function stepped(from: integer, step: integer): integer
+    local count: integer = 0
+    for _ = from, math.maxinteger, step do
+        count += 1
+    end
+    return count
+end
+
+return tostring(up(math.maxinteger - 2)) .. " " .. tostring(down(math.mininteger + 1))
+    .. " " .. tostring(stepped(math.maxinteger - 10, 4))
+]],
+        "3 2 3"
     )
 end
 
@@ -149,22 +183,19 @@ return grow(1)
     test(tostring(problem):find("integer overflow", 1, true) ~= nil, tostring(problem))
 end
 
-function M.integerDivisionByZeroIsAnError()
+function M.integerDivisionByZeroRaisesWhatUntypedCodeRaises()
     if not runtimeRunsTyped() then
         return
     end
-    local typedOk, problem = run(
-        [[
-local function divide(a: integer, b: integer): integer
-    return a // b
-end
-
-return divide(1, 0)
-]],
-        true
-    )
-    test.eq(typedOk, false)
-    test(tostring(problem):find("n%%0", 1, true) ~= nil, tostring(problem))
+    for _, operator in ipairs({"//", "%"}) do
+        local source = ("local function divide(a: integer, b: integer): integer\n    return a %s b\nend\n\nreturn divide(1, 0)\n"):format(operator)
+        local typedOk, typedProblem = run(source, true)
+        local untypedOk, untypedProblem = run(source, false)
+        test.eq(typedOk, false, operator)
+        test.eq(untypedOk, false, operator)
+        -- Each run names its own chunk; the message after it is the same.
+        test.eq(tostring(typedProblem):match(":%d+: (.*)$"), tostring(untypedProblem):match(":%d+: (.*)$"), operator)
+    end
 end
 
 return M

@@ -100,6 +100,40 @@ export function rule(op: string, args: {integer}, classes: {string?}): (string?,
 end
 
 -- The class of constant `constant` of a graph, if it is a number.
+
+--- The integer sums of `g` that wrap rather than trap: an `Add` whose sum
+--- is compared with one of its own operands is a wrap check, as a numeric
+--- loop's step is (nupp.compiler.vm.taggedstatements), so the check sees the
+--- wrapped sum it asks about.
+export function wrapChecked(g: any): {[integer]: boolean}
+    local sums: {[integer]: {integer}} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local dst = block.dst[at]
+            if op == "Add" and dst ~= nil and dst ~= 0 then
+                sums[dst as integer] = block.args[at]
+            end
+        end
+    end
+    local wrapping: {[integer]: boolean} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "Lt" or op == "Le" then
+                local args = block.args[at]
+                for side = 1, 2 do
+                    local sum, other = args[side], args[3 - side]
+                    local operands = sums[sum]
+                    if operands ~= nil and (operands[1] == other or operands[2] == other) then
+                        wrapping[sum] = true
+                    end
+                end
+            end
+        end
+    end
+
+    return wrapping
+end
+
 local function constantClass(constant: any): string?
     if constant == nil then
         return nil
