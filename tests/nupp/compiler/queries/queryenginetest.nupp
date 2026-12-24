@@ -1,0 +1,283 @@
+-- The query engine: validation, early cutoff, recursive groups and records
+-- that do not depend on how requests were shared among workers
+-- (nupp.compiler.queries.engine, nupp.compiler.queries.session).
+module nupp.compiler.queries.queryenginetest
+
+const engine = require("nupp.compiler.queries.engine")
+const session = require("nupp.compiler.queries.session")
+const {type Engine, type Request} = require("nupp.compiler.queries.engine")
+
+local function text(value: any): string
+    return value as string
+end
+
+local function words(list: string): {string}
+    const out: {string} = {}
+    for word in list:gmatch("[^,]+") do
+        out[#out + 1] = word
+    end
+
+    return out
+end
+
+-- A set of names as its sorted, comma-joined spelling, so plain string
+-- equality is set equality.
+local function spell(set: {[string]: boolean}): string
+    const names: {string} = {}
+    for name in pairs(set) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+
+    return table.concat(names, ",")
+end
+
+-- Kinds over a small module graph: `source` and `imports` are inputs;
+-- `width` is a source's length, `banner` reads only the width, `reach` is
+-- every module an import chain reaches, and `size` counts it.
+local function graphKinds(e: Engine): nil
+    engine.define(e, engine.KindSpec(name = "source"))
+    engine.define(e, engine.KindSpec(name = "imports"))
+    engine.define(
+        e,
+        engine.KindSpec(
+            name = "width",
+            compute = function(q: any, key: string): any
+                return #text(engine.get(q as Engine, "source", key))
+            end,
+            encode = function(value: any): string
+                return tostring(value)
+            end
+        )
+    )
+    engine.define(
+        e,
+        engine.KindSpec(
+            name = "banner",
+            compute = function(q: any, key: string): any
+                return key .. " is " .. tostring(engine.get(q as Engine, "width", key)) .. " wide"
+            end,
+            encode = text
+        )
+    )
+    engine.define(
+        e,
+        engine.KindSpec(
+            name = "reach",
+            compute = function(q: any, key: string): any
+                const set: {[string]: boolean} = {[key] = true}
+                for _, next in ipairs(words(text(engine.get(q as Engine, "imports", key)))) do
+                    for _, name in ipairs(words(text(engine.get(q as Engine, "reach", next)))) do
+                        set[name] = true
+                    end
+                end
+
+                return spell(set)
+            end,
+            initial = function(key: string): any
+                return ""
+            end,
+            encode = text
+        )
+    )
+    engine.define(
+        e,
+        engine.KindSpec(
+            name = "size",
+            compute = function(q: any, key: string): any
+                return #words(text(engine.get(q as Engine, "reach", key)))
+            end,
+            encode = function(value: any): string
+                return tostring(value)
+            end
+        )
+    )
+end
+
+local function ran(e: Engine, name: string): integer
+    const count = engine.counts(e, name)
+
+    return count
+end
+
+local function cutoffs(e: Engine, name: string): integer
+    const _, _unused, count = engine.counts(e, name)
+
+    return count
+end
+
+export function unchangedInputRerunsNothing(): nil
+    const e = engine.new()
+    graphKinds(e)
+    engine.setInput(e, "source", "a", "local x = 1")
+    engine.setInput(e, "source", "b", "x")
+    assert(engine.get(e, "banner", "a") == "a is 11 wide")
+    assert(ran(e, "width") == 1 and ran(e, "banner") == 1)
+
+    -- The same value again is no change at all.
+    const before = engine.revision(e)
+    engine.setInput(e, "source", "a", "local x = 1")
+    assert(engine.revision(e) == before)
+    engine.resetCounts(e)
+    assert(engine.get(e, "banner", "a") == "a is 11 wide")
+    assert(ran(e, "width") == 0 and ran(e, "banner") == 0)
+
+    -- An edit elsewhere moves the revision; validation still runs nothing.
+    engine.setInput(e, "source", "b", "y = 2")
+    assert(engine.revision(e) == before + 1)
+    engine.resetCounts(e)
+    assert(engine.get(e, "banner", "a") == "a is 11 wide")
+    assert(ran(e, "width") == 0 and ran(e, "banner") == 0)
+    const _, reused = engine.counts(e, "banner")
+    assert(reused == 1)
+end
+
+export function equalResultStopsInvalidation(): nil
+    const e = engine.new()
+    graphKinds(e)
+    engine.setInput(e, "source", "a", "abc")
+    assert(engine.get(e, "banner", "a") == "a is 3 wide")
+    engine.resetCounts(e)
+
+    -- The width reruns, lands on the same value, and the banner reading it
+    -- validates without running.
+    engine.setInput(e, "source", "a", "xyz")
+    assert(engine.get(e, "banner", "a") == "a is 3 wide")
+    assert(ran(e, "width") == 1 and cutoffs(e, "width") == 1)
+    assert(ran(e, "banner") == 0)
+
+    -- A width that moves reaches the banner.
+    engine.setInput(e, "source", "a", "abcd")
+    assert(engine.get(e, "banner", "a") == "a is 4 wide")
+    assert(ran(e, "width") == 2 and ran(e, "banner") == 1)
+end
+
+local function cycleGraph(e: Engine): nil
+    graphKinds(e)
+    engine.setInput(e, "imports", "a", "b")
+    engine.setInput(e, "imports", "b", "c")
+    engine.setInput(e, "imports", "c", "a,d")
+    engine.setInput(e, "imports", "d", "")
+    engine.setInput(e, "imports", "e", "")
+end
+
+export function recursiveGroupReachesOneFixedPoint(): nil
+    const e = engine.new()
+    cycleGraph(e)
+    assert(engine.get(e, "size", "b") == 4)
+    for _, name in ipairs({"a", "b", "c"}) do
+        assert(engine.get(e, "reach", name) == "a,b,c,d")
+    end
+    assert(engine.get(e, "reach", "d") == "d")
+
+    -- Whichever member a request reaches first, the group settles the same.
+    for _, first in ipairs({"a", "b", "c", "d"}) do
+        const other = engine.new()
+        cycleGraph(other)
+        engine.get(other, "size", first)
+        for _, name in ipairs({"a", "b", "c", "d"}) do
+            assert(engine.get(other, "reach", name) == engine.get(e, "reach", name))
+        end
+    end
+
+    -- Unchanged, the group validates as one entry and nothing runs.
+    engine.setInput(e, "imports", "e", "d")
+    engine.resetCounts(e)
+    assert(engine.get(e, "size", "b") == 4)
+    assert(ran(e, "reach") == 0 and ran(e, "size") == 0)
+
+    -- An edit that leaves every member's value where it was is cut off for
+    -- the group: the reader of a member does not run.
+    engine.setInput(e, "imports", "c", "d,a")
+    assert(engine.get(e, "size", "b") == 4)
+    assert(ran(e, "reach") > 0 and cutoffs(e, "reach") == 1)
+    assert(ran(e, "size") == 0)
+
+    -- An edit a member's value does move reaches every reader.
+    engine.setInput(e, "imports", "d", "e")
+    engine.resetCounts(e)
+    assert(engine.get(e, "size", "b") == 5)
+    assert(engine.get(e, "reach", "b") == "a,b,c,d,e")
+    assert(ran(e, "size") == 1)
+
+    -- A cycle that is cut stops being a group.
+    engine.setInput(e, "imports", "c", "d")
+    assert(engine.get(e, "reach", "a") == "a,b,c,d,e")
+    assert(engine.get(e, "reach", "c") == "c,d,e")
+end
+
+export function cycleWithoutInitialValueIsAnError(): nil
+    const e = engine.new()
+    engine.define(
+        e,
+        engine.KindSpec(name = "loop", compute = function(q: any, key: string): any
+            return engine.get(q as Engine, "loop", key)
+        end)
+    )
+    const ok, err = pcall(engine.get, e, "loop", "x")
+    assert(not ok)
+    assert(tostring(err):find("depends on itself and has no initial value", 1, true))
+
+    -- The failure leaves nothing on the stack.
+    graphKinds(e)
+    engine.setInput(e, "source", "a", "ok")
+    assert(engine.get(e, "banner", "a") == "a is 2 wide")
+end
+
+-- A larger graph: chains with back edges, so groups of several sizes.
+local function sessionInputs(s: session.Session, edit: integer): nil
+    for i = 1, 48 do
+        const name = "m" .. i
+        local imports = "m" .. (i % 48 + 1)
+        if i % 6 == 0 then
+            imports = imports .. ",m" .. (i - 2)
+        elseif i % 6 == 3 then
+            imports = ""
+        end
+        if edit > 0 and i == 9 then
+            imports = "m8"
+        end
+        if edit > 1 and i == 30 then
+            imports = ""
+        end
+        session.setInput(s, "imports", name, imports)
+        session.setInput(s, "source", name, string.rep("x", i + edit))
+    end
+end
+
+local function sessionRequests(): {Request}
+    const requests: {Request} = {}
+    for i = 48, 1, -1 do
+        requests[#requests + 1] = engine.Request(name = "size", key = "m" .. i)
+        requests[#requests + 1] = engine.Request(name = "banner", key = "m" .. i)
+    end
+
+    return requests
+end
+
+local function sessionRun(workers: integer): {string}
+    const s = session.new(workers, graphKinds)
+    const out: {string} = {}
+    for edit = 0, 2 do
+        sessionInputs(s, edit)
+        session.run(s, sessionRequests())
+        out[#out + 1] = session.records(s)
+    end
+
+    return out
+end
+
+export function recordsMatchAcrossWorkerCounts(): nil
+    const one = sessionRun(1)
+    const sixteen = sessionRun(16)
+    assert(#one == 3 and #sixteen == 3)
+    for i = 1, 3 do
+        assert(one[i] == sixteen[i], "records differ after edit " .. (i - 1))
+        assert(one[i]:sub(1, 15) == "nupp-queries 1\n")
+    end
+    assert(one[1] ~= one[2] and one[2] ~= one[3])
+
+    -- Inputs are read but never written; derived results are.
+    assert(one[1]:find("5:width2:m1", 1, true))
+    assert(not one[1]:find("\n6:source", 1, true))
+end
