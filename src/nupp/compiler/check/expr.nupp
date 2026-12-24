@@ -320,7 +320,9 @@ function expr.install(c: state.Checker): nil
             return T.float
         end
         local digits = lower:gsub("^0+", "")
-        if #digits > 19 or (#digits == 19 and digits > "9223372036854775807") then
+        -- Edition 2 keeps an integer constant an integer however large it is
+        -- written, and refuses it where it meets a type that cannot hold it.
+        if c.edition ~= 2 and (#digits > 19 or (#digits == 19 and digits > "9223372036854775807")) then
             return T.float
         end
 
@@ -2395,6 +2397,12 @@ function expr.install(c: state.Checker): nil
             markCallMutation(node)
         end
         (node as any).inferredType = inferred
+        local constant: any = node
+        if c.edition == 2 and (node.kind == "number" or node.kind == "unop") and not constant.editionConstant then
+            -- Held to the type it meets once the whole file is typed.
+            constant.editionConstant = true
+            c.editionConstants[#c.editionConstants + 1] = node
+        end
         if called and c.ownershipKind(inferred) == "affine" then
             c.own.temporaryProduced(node)
         end

@@ -67,6 +67,61 @@ that every possible computed name is present.
 Every source entry must match at least one compilable file inside the project.
 The normalized set participates in the target cache key.
 
+## Editions
+
+A package names the edition of the language its modules are written in with
+the manifest's `edition` key. A manifest without the key is edition 1, the
+language as it stands, and `edition = 2` opts the package into the next one.
+The manifest refuses any other value.
+
+```lua
+return {
+   include = { "src" },
+   edition = 2,
+}
+```
+
+The edition belongs to the package, not to a file: every module under the
+package's include roots is checked and lowered by it, and a module never
+chooses its own. A dependency, a declaration package and the standard library
+are each checked by their own edition, so a package moves to edition 2 without
+waiting for the code it calls.
+
+Edition 2 has no `number`. A binding is an integer or a float of a named width,
+and the checker refuses `number` with a fix that writes the type its
+initializer implies: `i64` for an integer and `f64` otherwise (`NUPP2152`). The
+sized types take short names, `i8` to `i64`, `u8` to `u64`, `f32` and `f64`,
+and the edition 1 names such as `int32`, `float64`, `integer` and `float` are
+refused with a fix that writes the short one (`NUPP2153`).
+
+A numeric literal is an exact constant that takes the type it meets, and `i64`
+or `f64` when nothing expects one, so `local count = 1` is an `i64` rather than
+a `number`. A constant the type cannot hold is an error at the literal
+(`NUPP2155`), judged on its digits over the whole `i64` and `u64` range:
+
+```text
+local mask: u32 = 4294967295
+local wide: u64 = 18446744073709551615
+```
+
+A `{}` takes the type its destination expects. An empty one bound to a local
+with no annotation has none, and is refused with a fix that writes the
+annotation its first use implies, such as `{string}` for a local appended
+strings (`NUPP2154`). So is an empty `{}` a function returns with no declared
+result, whose fix declares one.
+
+Edition 2 counts positions from 0. `a[0]` is an array's or a tuple's first
+element, `a[#a - 1]` its last and `a[#a] = v` appends, while `#a` still counts the elements and the
+storage is the one edition 1 reads, so an array crosses between the editions
+unchanged. `for i, v in ipairs(a)` binds `i` from 0, and the positions passed
+to `table.insert`, `table.remove`, `table.move`, `table.concat`, `select`,
+`string.sub`, `string.byte` and `utf8.codepoint` count from 0, with a negative
+constant still counting from the end. A function whose result is a position,
+`string.find`, `string.index`, `string.rindex`, `utf8.offset`, `utf8.codes`
+or `ipairs` outside a loop header, is refused (`NUPP2156`). A position held as
+an integer does not cross an edition boundary: an edition 1 offset passed to
+edition 2 code is one off.
+
 ## Targets and outputs
 
 A target names its kind, where execution starts, and the inputs it needs:

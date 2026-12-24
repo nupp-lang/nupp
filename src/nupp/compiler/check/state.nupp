@@ -380,6 +380,22 @@ export record Checker
     --- The caller's options: strict, moduleName, seeded exports, and the rest.
     opts: any
 
+    --- The language edition the file is checked by, its package's: 1 or 2.
+    edition: integer
+
+    --- The `number` annotations an edition 2 file wrote, reported once the
+    --- bindings they annotate have been typed, so the fix can name the type the
+    --- initializer implies.
+    retiredNumbers: {any}
+
+    --- The edition 2 `local t = {}` bindings with no annotation, reported once the
+    --- uses that imply one have been typed.
+    untypedTables: {any}
+
+    --- The numeric literals and negated literals an edition 2 file wrote, held to
+    --- the type each meets once the file is typed.
+    editionConstants: {any}
+
     --- Dependency-sensitive type reductions cached only for this checker revision.
     reducerMemo: any
 

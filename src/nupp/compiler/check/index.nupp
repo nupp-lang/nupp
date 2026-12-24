@@ -27,6 +27,7 @@ local members = require("nupp.compiler.types.members")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local standardSurface = require("nupp.compiler.standardsurface")
 local narrowing = require("nupp.compiler.types.narrowing")
+local editionindex = require("nupp.compiler.check.editionindex")
 
 local isA = relations.isA
 local rawType = T.unwrapOwnership
@@ -1137,6 +1138,11 @@ export function install(c: state.Checker): state.ExprHandlers
                 c.diag("NUPP2009", node, "a const table view is read-only")
             end
             ot = ot.inner
+        end
+        if c.edition == 2 and editionindex.positional(ot) then
+            -- Edition 2 positions start at 0; the tree below reads edition 1's.
+            editionindex.shiftKey(node)
+            key = node.expr as cst.Node
         end
         local it = c.infer(key)
         local view = indexedViews.describe(ot)

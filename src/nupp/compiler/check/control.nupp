@@ -18,6 +18,8 @@ local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
+local editionindex = require("nupp.compiler.check.editionindex")
+local editions = require("nupp.compiler.check.editions")
 
 local isA = relations.isA
 local packIsA = relations.packIsA
@@ -1002,6 +1004,9 @@ export function install(c: state.Checker): state.StatHandlers
                 contextual.expectedResult = expected
             end
         end
+        if c.edition == 2 and not annotatedPack and not constructor then
+            editions.refuseUntypedReturns(c, stat, c.functionBodies[#c.functionBodies])
+        end
         local returnedPack = constructor and T.pack({}) or c.inferListPack(stat.exprs)
         local ts = returnedPack.head
         local observed = c.observedReturnStack[#c.observedReturnStack]
@@ -1916,6 +1921,10 @@ export function install(c: state.Checker): state.StatHandlers
     end
 
     handlers.forinStmt = function(stat: cst.ForinStmt)
+        if c.edition == 2 then
+            -- An edition 2 `ipairs` loop counts from 0.
+            editionindex.rewriteIpairsLoop(c, stat)
+        end
         -- The final header expression expands as a Lua value pack. In particular,
         -- `for ... in factory()` may produce the step, state, and initial control
         -- from one call, whereas earlier expressions contribute only one value.
