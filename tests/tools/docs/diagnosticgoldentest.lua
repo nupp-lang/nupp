@@ -91,19 +91,19 @@ fix: change the type to `number`]]
 -- or not a test happens to exercise that diagnostic.
 local function stringLiteralsMentioningContext()
     local found = {}
-    local list = io.popen("find '" .. ROOT .. "/src/nupp/compiler' -name '*.nupp'")
-    for path in list:lines() do
-        local line = 0
-        for text in io.lines(path) do
-            line = line + 1
-            for literal in text:gmatch('"([^"]*)"') do
-                if literal:find("%f[%w]c%.%a") then
-                    found[#found + 1] = ("%s:%d: %s"):format(path:gsub("^.*/src/nupp/compiler/", ""), line, literal)
+    for _, path in ipairs(require("nupp.compiler.fs").listFiles(ROOT .. "/src/nupp/compiler")) do
+        if path:match("%.nupp$") then
+            local line = 0
+            for text in io.lines(path) do
+                line = line + 1
+                for literal in text:gmatch('"([^"]*)"') do
+                    if literal:find("%f[%w]c%.%a") then
+                        found[#found + 1] = ("%s:%d: %s"):format(path:gsub("^.*/src/nupp/compiler/", ""), line, literal)
+                    end
                 end
             end
         end
     end
-    list:close()
 
     return found
 end

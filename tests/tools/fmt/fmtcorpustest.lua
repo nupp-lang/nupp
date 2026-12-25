@@ -44,20 +44,17 @@ end
 -- case and a new file needs no registration anywhere.
 local function cases()
     local found = {}
-    local listing = assert(io.popen("ls '" .. CORPUS .. "'"), "cannot list the corpus")
-    for entry in listing:lines() do
+    local fs = require("nupp.compiler.fs")
+    for entry in fs.children(CORPUS) do
         if not entry:match("%.") then
-            local files = assert(io.popen("ls '" .. CORPUS .. "/" .. entry .. "' 2>/dev/null"))
-            for name in files:lines() do
+            for name in fs.children(CORPUS .. "/" .. entry) do
                 local case = name:match("^(.*)%.nupp$")
                 if case and not case:match("%.expected$") then
                     found[#found + 1] = {category = entry, case = case}
                 end
             end
-            files:close()
         end
     end
-    listing:close()
     table.sort(found, function(a, b)
         if a.category ~= b.category then
             return a.category < b.category
