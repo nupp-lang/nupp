@@ -35,7 +35,7 @@ export function analyze(format: string): (Analysis?, string?)
                 index = index + 1
             end
             if index - width > 2 then
-                return nil, 'invalid string.format directive starting at "' .. format:sub(directive, width + 2) .. '"'
+                return nil, "invalid string.format directive starting at \"" .. format:sub(directive, width + 2) .. "\""
             end
             if format:sub(index, index) == "." then
                 local precision = index
@@ -44,17 +44,17 @@ export function analyze(format: string): (Analysis?, string?)
                     index = index + 1
                 end
                 if index - precision > 3 then
-                    return nil, 'invalid string.format directive starting at "' .. format:sub(
+                    return nil, "invalid string.format directive starting at \"" .. format:sub(
                         directive,
                         precision + 3
-                    ) .. '"'
+                    ) .. "\""
                 end
             end
             local conversion = format:sub(index, index)
             if not contains(CONVERSIONS, conversion) then
                 local ending = format:find("%", index + 1, true)
                 ending = ending and ending - 1 or #format
-                return nil, 'invalid string.format directive starting at "' .. format:sub(directive, ending) .. '"'
+                return nil, "invalid string.format directive starting at \"" .. format:sub(directive, ending) .. "\""
             end
             local debug = conversion == "?"
             debugArguments[#debugArguments + 1] = debug

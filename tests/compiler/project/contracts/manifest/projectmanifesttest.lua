@@ -669,6 +669,32 @@ function M.fmtManifestKeyIsValidated()
     assert(nameErr and nameErr:find('fmt has no key "methodParen"; did you mean "methodParens"?', 1, true), nameErr)
 end
 
+-- A package names the edition its modules are written in, and one that names
+-- none is edition 1.
+function M.editionManifestKeyIsValidated()
+    local edition = require("nupp.compiler.edition")
+
+    local function load(extra)
+        local dir = tempProject({["nupp.lua"] = 'return {include = {"src"}' .. extra .. '}\n'})
+        local config, err = project.loadManifest(dir)
+        remove(dir)
+        return config, err
+    end
+
+    local absent = assert(load(""))
+    testAssert.eq(absent.edition, nil, "an absent key stays absent")
+    testAssert.eq(edition.of(absent), 1, "and means edition 1")
+    for _, value in ipairs({1, 2}) do
+        local config = assert(load(", edition = " .. value))
+        testAssert.eq(edition.of(config), value, "edition " .. value .. " is accepted")
+    end
+    for _, value in ipairs({"3", "0", '"2"', "2.5"}) do
+        local config, err = load(", edition = " .. value)
+        testAssert.eq(config, nil, "edition = " .. value .. " is refused")
+        assert(err and err:find("edition must be 1 or 2", 1, true), tostring(err))
+    end
+end
+
 -- A docs target is still a build target, so what any target takes belongs on
 -- one too. This project's declares the rocks `nupp doc` renders with.
 function M.aDocsTargetKeepsTheKeysEveryTargetTakes()
@@ -776,6 +802,94 @@ return {build = {kind = "component", entries = {"main"}, reload = true, aot = "r
     testAssert.eq(config, nil, "a patched Lua body is not a rebuilt kernel")
     assert(err:find("reload cannot be combined with aot", 1, true), err)
     remove(compiled)
+end
+
+function M.guestLibrariesWaitForAnImport()
+    local count = 0
+    local root = fixture.tempProject({["scripts/toolchain.pins"] = "OPENSSL_VERSION=1\n"})
+    local config = {_guestLibraryRoot = root}
+    local options = {
+        getenv = function()
+            return nil
+        end,
+        capture = function(command)
+            testAssert.eq(command[2], root .. "/scripts/toolchain")
+            testAssert.eq(command[3], "openssl")
+            count = count + 1
+            return 1, ""
+        end
+    }
+    local bindings = libraries.resolve(root, config, options).bindings
+    assert(not bindings.unknown)
+    local before = libraries.fingerprint(bindings)
+    for _, file in ipairs({
+        "toolchain.pins",
+        "c-libraries/openssl.sh",
+        "c-libraries/opensslmingwarm64.conf",
+        "native-libraries",
+        "toolchain",
+        "host-machine"
+    }) do
+        fixture.write(root .. "/scripts/" .. file, "changed\n")
+        local after = libraries.fingerprint(libraries.resolve(root, config, options).bindings)
+        assert(after ~= before, file)
+        before = after
+    end
+    testAssert.eq(count, 0, "checking a guest without crypto must not build OpenSSL")
+    assert(bindings.nuppssl.error)
+    testAssert.eq(bindings.nuppssl.dependencies[1], "nuppcrypto")
+    assert(bindings.nuppcrypto.error and bindings.nuppcurl.error)
+    testAssert.eq(count, 1, "one lookup supplies the whole dependency group")
+    options.packaged = true
+    assert(rawget(libraries.resolve(root, config, options).bindings, "nuppcrypto"))
+    testAssert.eq(count, 2)
+    options.packaged = false
+    options.getenv = function(name)
+        if name == "NUPP_CRYPTO_LIBRARY" then
+            return "missing"
+        end
+    end
+    local selected = libraries.resolve(root, config, options).bindings
+    assert(selected.nuppcrypto.error:find("NUPP_CRYPTO_LIBRARY=", 1, true))
+    testAssert.eq(count, 2, "explicit crypto never provisions a fallback")
+    fixture.remove(root)
+end
+
+function M.guestSslFindsItsCryptoDependencyInThePinnedLayout()
+    local root = fs.absolute(fixture.tempProject({}))
+    local windows = package.config:sub(1, 1) == "\\"
+    local directory = windows and "bin" or "lib"
+
+    local function shared(base)
+        return windows and "lib" .. base .. "-3-x64.dll" or libraries.filename(base)
+    end
+
+    local function path(base)
+        return fs.join(fs.join(root, directory), shared(base))
+    end
+
+    fixture.write(path("ssl"), "ssl")
+    local options = {
+        getenv = function()
+            return nil
+        end,
+        capture = function()
+            return 0, root .. "\n"
+        end
+    }
+    local config = {_guestLibraryRoot = root}
+    local missing = libraries.resolve(root, config, options).bindings.nuppssl
+    assert(missing.error:find('requires "nuppcrypto"', 1, true), missing.error)
+    fixture.write(path("crypto"), "crypto")
+    local bindings = libraries.resolve(root, config, options).bindings
+    testAssert.eq(bindings.nuppssl.error, nil)
+    testAssert.eq(bindings.nuppcrypto.reference, path("crypto"))
+    testAssert.eq(bindings.nuppssl.reference, path("ssl"))
+    options.packaged = true
+    local packaged = libraries.resolve(root, config, options).bindings
+    testAssert.eq(packaged.nuppcrypto.reference, "@lib/" .. shared("crypto"))
+    testAssert.eq(packaged.nuppssl.reference, "@lib/" .. shared("ssl"))
+    fixture.remove(root)
 end
 
 function M.libraryFilenamesFollowTheSelectedTarget()
@@ -913,7 +1027,7 @@ function M.checkedCdefIdentityUsesTheResolvedLibrary()
             _nativeLibraryBindings = {physics = {name = "physics", reference = "@lib/physical.so", dependencies = {}},}
         }
     })
-    local result = parser.parse([[cdef function step(): int32 from '\112hysics'
+    local result = parser.parse([[cdef function step(): int32 from "\112hysics"
 return step]], "main.nupp")
     local diagnostics = require("helpers.fragment").check(result, "main.nupp", configured)
     testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)

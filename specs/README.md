@@ -18,12 +18,11 @@ it lands.
 
 ## Landing order
 
-The [landing order](todo/planning/rewrite-nupp.md#landing-order) puts each
-spec with tasks in one of three stages and draws the waits between specs.
-Stages are a priority: the core compiler and the work that cuts build and CI
-time come first, but nothing waits for a whole stage. `rewrite-nupp` itself
-holds the release tasks, which have no stage, and neither do the tasks of
-`device-track`.
+The [landing order](todo/planning/rewrite-core.md#landing-order) places
+each spec with tasks in a phase of the core rewrite and draws the waits
+between specs. The order is a priority, not a gate. A spec the rewrite does
+not reach, such as `device-track`, has no phase and is taken whenever
+someone is free for it.
 
 ## Layout
 
@@ -39,11 +38,11 @@ A spec uses the list form that the
 skill reads. Each leaf is one task, its plain bullets are its acceptance,
 and the list order says which task waits on which.
 
-- Each top-level item ends in `(**PHASE**)` and is one phase. One PR
-  builds and lands a whole phase, and phases land in list order. Write a
-  spec as one phase, with no `(**PHASE**)` items, unless a later part must
-  wait on another spec or a person, so that the spec lands as one PR, as
-  [AGENTS.md](../AGENTS.md#work-loop-sessions) says.
+- Each top-level item ends in `(**PHASE**)` and is one phase. Phases
+  land in list order, and one PR builds as many in a row as it can, up to
+  the whole spec, as [AGENTS.md](../AGENTS.md#work-loop-sessions) says.
+  It stops where the work loop's Build the phase step 6 says, such as at
+  a phase that waits on another spec.
 - A task slug never changes. A new task gets a new slug.
 - `(**PARALLEL**)` on a group lets its tasks run side by side.
 - `(**MANUAL**)` marks a task a person does. The phase PR gets `hold` when

@@ -254,9 +254,16 @@ local function place(
     return placed
 end
 
+local profiles: {[any]: {[string]: integer}} = setmetatable({}, {__mode = "k"})
+
+--- The profile's definition labels belong to the linker session.
+export function profileOwners(linked: any): {[string]: integer}?
+    return profiles[linked]
+end
+
 -- The program executable `pieces` make, in program order with the entry
 -- module, `entry`, last.
-export function link(pieces: {any}, entry: string, pathBudget: function(integer)?): any
+export function link(pieces: {any}, entry: string, pathBudget: function(integer)?, keepNames: boolean?): any
     local count = #pieces
     need(count > 0 and count <= bounds.modules, "program module budget exceeded")
     local definition = schema.describe(corepiece.VERSION)
@@ -313,6 +320,7 @@ export function link(pieces: {any}, entry: string, pathBudget: function(integer)
     end
     need(#signatures <= bounds.signatures, "program signature budget exceeded")
     local catalog: {any}, functions: {any}, diagnostics: {any} = {}, {}, {}
+    local ownerNames: {[string]: integer}? = keepNames and {} or nil
     local diagnosed = false
     for _, piece in ipairs(pieces) do
         diagnosed = diagnosed or piece.diagnosed
@@ -331,6 +339,9 @@ export function link(pieces: {any}, entry: string, pathBudget: function(integer)
         }
         if owner.kind == "function" then
             record.parent = places[index][(owner.parent as integer) + 1]
+            if ownerNames ~= nil then
+                ownerNames[piece.module.name .. "\t" .. owner.key] = id - 1
+            end
         end
         catalog[id] = record
         local range = ranges[index][at + 1]
@@ -383,5 +394,10 @@ export function link(pieces: {any}, entry: string, pathBudget: function(integer)
         signatures = signatures
     }
 
-    return executable.fromLinked(tables, functions, diagnosed and diagnostics or nil)
+    local linked = executable.fromLinked(tables, functions, diagnosed and diagnostics or nil)
+    if ownerNames ~= nil then
+        profiles[linked] = ownerNames
+    end
+
+    return linked
 end

@@ -1,0 +1,32 @@
+--[[
+The subset's programs by name, each a function from its size and input to its
+output.
+]]
+module bgame.programs
+
+local binarytrees = require("bgame.binarytrees")
+local fannkuchredux = require("bgame.fannkuchredux")
+local fasta = require("bgame.fasta")
+local knucleotide = require("bgame.knucleotide")
+local mandelbrot = require("bgame.mandelbrot")
+local nbody = require("bgame.nbody")
+local revcomp = require("bgame.revcomp")
+local spectralnorm = require("bgame.spectralnorm")
+
+--- One program: its output for size `n`, reading `input` when it takes one.
+export type Program = function(n: integer, input: string): string
+
+--- The program named `name`, or nothing.
+export function find(name: string): Program?
+    return switch name do
+        case "binary-trees" -> binarytrees.run
+        case "fannkuch-redux" -> fannkuchredux.run
+        case "fasta" -> fasta.run
+        case "k-nucleotide" -> knucleotide.run
+        case "mandelbrot" -> mandelbrot.run
+        case "n-body" -> nbody.run
+        case "reverse-complement" -> revcomp.run
+        case "spectral-norm" -> spectralnorm.run
+        else -> nil
+    end
+end

@@ -1,0 +1,456 @@
+--[[
+Martin Richards's operating-system task scheduler. Ported from Are We Fast
+Yet's Richards, derived from Mario Wolczko's Smalltalk and Java versions (see
+bench/awfy/notices/).
+]]
+module awfy.richards
+
+local benchmark = require("awfy.benchmark")
+
+local IDLER: integer = 1
+local WORKER: integer = 2
+local HANDLER_A: integer = 3
+local HANDLER_B: integer = 4
+local DEVICE_A: integer = 5
+local DEVICE_B: integer = 6
+
+local DEVICE_PACKET_KIND: integer = 0
+local WORK_PACKET_KIND: integer = 1
+local DATA_SIZE: integer = 4
+
+--- A unit of work passed between tasks.
+export record Packet
+    link: Packet?
+
+    identity: integer
+
+    kind: integer
+
+    datum: integer = 1
+
+    data: {integer} = {0, 0, 0, 0}
+end
+
+--- Appends `packet` to the queue `queueHead` starts, answering the queue's head.
+local function append(packet: Packet, queueHead: Packet?): Packet
+    packet.link = nil
+    if queueHead == nil then
+        return packet
+    end
+    local head: Packet = queueHead
+    local mouse = head
+    local link = mouse.link
+    while link ~= nil do
+        mouse = link
+        link = mouse.link
+    end
+    mouse.link = packet
+
+    return head
+end
+
+export record DeviceTaskDataRecord
+    pending: Packet?
+end
+
+export record HandlerTaskDataRecord
+    workIn: Packet?
+
+    deviceIn: Packet?
+
+    function deviceInAdd(self, packet: Packet): nil
+        self.deviceIn = append(packet, self.deviceIn)
+    end
+
+    function workInAdd(self, packet: Packet): nil
+        self.workIn = append(packet, self.workIn)
+    end
+end
+
+export record IdleTaskDataRecord
+    control: integer = 1
+
+    count: integer = 10000
+end
+
+export record WorkerTaskDataRecord
+    destination: integer = 3 -- HANDLER_A
+
+    count: integer = 0
+end
+
+--- The private data a task's function works on.
+export type TaskData = DeviceTaskDataRecord | HandlerTaskDataRecord | IdleTaskDataRecord | WorkerTaskDataRecord
+
+--- Whether a task holds, waits or has a packet pending.
+export interface TaskState
+    packetPending: boolean
+
+    taskWaiting: boolean
+
+    taskHolding: boolean
+
+    function isTaskHoldingOrWaiting(self): boolean
+        return self.taskHolding or (not self.packetPending and self.taskWaiting)
+    end
+
+    function isWaitingWithPacket(self): boolean
+        return self.packetPending and self.taskWaiting and not self.taskHolding
+    end
+
+    function packetIsPending(self): nil
+        self.packetPending = true
+        self.taskWaiting = false
+        self.taskHolding = false
+    end
+
+    function running(self): nil
+        self.packetPending = false
+        self.taskWaiting = false
+        self.taskHolding = false
+    end
+
+    function waiting(self): nil
+        self.packetPending = false
+        self.taskHolding = false
+        self.taskWaiting = true
+    end
+
+    function waitingWithPacket(self): nil
+        self.taskHolding = false
+        self.taskWaiting = true
+        self.packetPending = true
+    end
+end
+
+--- A task's state on its own, before a task takes it.
+export record InitialState is TaskState
+    packetPending: boolean = false
+
+    taskWaiting: boolean = false
+
+    taskHolding: boolean = false
+end
+
+local function createRunning(): InitialState
+    local state = InitialState()
+    state:running()
+
+    return state
+end
+
+local function createWaiting(): InitialState
+    local state = InitialState()
+    state:waiting()
+
+    return state
+end
+
+local function createWaitingWithPacket(): InitialState
+    local state = InitialState()
+    state:waitingWithPacket()
+
+    return state
+end
+
+--- What a task runs: the packet it was given, if any, and its data.
+export type ProcessFunction = function(work: Packet?, data: TaskData): TaskControlBlock?
+
+export record TaskControlBlock is TaskState
+    packetPending: boolean
+
+    taskWaiting: boolean
+
+    taskHolding: boolean
+
+    link: TaskControlBlock?
+
+    identity: integer
+
+    priority: integer
+
+    input: Packet?
+
+    handle: TaskData
+
+    fn: ProcessFunction
+
+    constructor(
+        self,
+        link: TaskControlBlock?,
+        identity: integer,
+        priority: integer,
+        initialWorkQueue: Packet?,
+        initialState: InitialState,
+        privateData: TaskData,
+        fn: ProcessFunction
+    )
+        self.link = link
+        self.identity = identity
+        self.priority = priority
+        self.input = initialWorkQueue
+        self.packetPending = initialState.packetPending
+        self.taskWaiting = initialState.taskWaiting
+        self.taskHolding = initialState.taskHolding
+        self.handle = privateData
+        self.fn = fn
+    end
+
+    function addInputAndCheckPriority(self, packet: Packet, oldTask: TaskControlBlock): TaskControlBlock
+        if self.input == nil then
+            self.input = packet
+            self.packetPending = true
+            if self.priority > oldTask.priority then
+                return self
+            end
+        else
+            self.input = append(packet, self.input)
+        end
+
+        return oldTask
+    end
+
+    function runTask(self): TaskControlBlock?
+        local message: Packet? = nil
+        if self:isWaitingWithPacket() then
+            message = self.input
+            self.input = message?.link
+            if self.input == nil then
+                self:running()
+            else
+                self:packetIsPending()
+            end
+        end
+
+        return self.fn(message, self.handle)
+    end
+end
+
+export record Scheduler
+    taskList: TaskControlBlock?
+
+    currentTask: TaskControlBlock?
+
+    currentTaskIdentity: integer = 0
+
+    taskTable: {TaskControlBlock?} = {}
+
+    queueCount: integer = 0
+
+    holdCount: integer = 0
+
+    function createDevice(self, identity: integer, priority: integer, work: Packet?, state: InitialState): nil
+        self:createTask(identity, priority, work, state, DeviceTaskDataRecord(), function(
+            workArg: Packet?,
+            wordArg: TaskData
+        ): TaskControlBlock?
+            local dataRecord = wordArg as DeviceTaskDataRecord
+            if workArg == nil then
+                local pending = dataRecord.pending
+                if pending == nil then
+                    return self:wait()
+                end
+                dataRecord.pending = nil
+
+                return self:queuePacket(pending)
+            end
+            dataRecord.pending = workArg
+
+            return self:holdSelf()
+        end)
+    end
+
+    function createHandler(self, identity: integer, priority: integer, work: Packet?, state: InitialState): nil
+        self:createTask(identity, priority, work, state, HandlerTaskDataRecord(), function(
+            workArg: Packet?,
+            wordArg: TaskData
+        ): TaskControlBlock?
+            local dataRecord = wordArg as HandlerTaskDataRecord
+            if workArg ~= nil then
+                if workArg.kind == WORK_PACKET_KIND then
+                    dataRecord:workInAdd(workArg)
+                else
+                    dataRecord:deviceInAdd(workArg)
+                end
+            end
+            local workPacket = dataRecord.workIn
+            if workPacket == nil then
+                return self:wait()
+            end
+            local count = workPacket.datum
+            if count > DATA_SIZE then
+                dataRecord.workIn = workPacket.link
+
+                return self:queuePacket(workPacket)
+            end
+            local devicePacket = dataRecord.deviceIn
+            if devicePacket == nil then
+                return self:wait()
+            end
+            dataRecord.deviceIn = devicePacket.link
+            devicePacket.datum = workPacket.data[count]
+            workPacket.datum = count + 1
+
+            return self:queuePacket(devicePacket)
+        end)
+    end
+
+    function createIdler(self, identity: integer, priority: integer, work: Packet?, state: InitialState): nil
+        self:createTask(identity, priority, work, state, IdleTaskDataRecord(), function(
+            workArg: Packet?,
+            wordArg: TaskData
+        ): TaskControlBlock?
+            local dataRecord = wordArg as IdleTaskDataRecord
+            dataRecord.count -= 1
+            if dataRecord.count == 0 then
+                return self:holdSelf()
+            end
+            if (dataRecord.control & 1) == 0 then
+                dataRecord.control = dataRecord.control // 2
+
+                return self:release(DEVICE_A)
+            end
+            dataRecord.control = ((dataRecord.control - 1) // 2) ~ 53256
+
+            return self:release(DEVICE_B)
+        end)
+    end
+
+    function createPacket(self, link: Packet?, identity: integer, kind: integer): Packet
+        return Packet(link = link, identity = identity, kind = kind)
+    end
+
+    function createTask(
+        self,
+        identity: integer,
+        priority: integer,
+        work: Packet?,
+        state: InitialState,
+        data: TaskData,
+        fn: ProcessFunction
+    ): nil
+        local tcb = TaskControlBlock(self.taskList, identity, priority, work, state, data, fn)
+        self.taskList = tcb
+        self.taskTable[identity] = tcb
+    end
+
+    function createWorker(self, identity: integer, priority: integer, work: Packet?, state: InitialState): nil
+        self:createTask(identity, priority, work, state, WorkerTaskDataRecord(), function(
+            workArg: Packet?,
+            wordArg: TaskData
+        ): TaskControlBlock?
+            local dataRecord = wordArg as WorkerTaskDataRecord
+            if workArg == nil then
+                return self:wait()
+            end
+            dataRecord.destination = dataRecord.destination == HANDLER_A ? HANDLER_B : HANDLER_A
+            workArg.identity = dataRecord.destination
+            workArg.datum = 1
+            for i = 1, DATA_SIZE do
+                dataRecord.count += 1
+                if dataRecord.count > 26 then
+                    dataRecord.count = 1
+                end
+                workArg.data[i] = 65 + dataRecord.count - 1
+            end
+
+            return self:queuePacket(workArg)
+        end)
+    end
+
+    function start(self): boolean
+        self:createIdler(IDLER, 0, nil, createRunning())
+        local workQ = self:createPacket(nil, WORKER, WORK_PACKET_KIND)
+        workQ = self:createPacket(workQ, WORKER, WORK_PACKET_KIND)
+        self:createWorker(WORKER, 1000, workQ, createWaitingWithPacket())
+
+        workQ = self:createPacket(nil, DEVICE_A, DEVICE_PACKET_KIND)
+        workQ = self:createPacket(workQ, DEVICE_A, DEVICE_PACKET_KIND)
+        workQ = self:createPacket(workQ, DEVICE_A, DEVICE_PACKET_KIND)
+        self:createHandler(HANDLER_A, 2000, workQ, createWaitingWithPacket())
+
+        workQ = self:createPacket(nil, DEVICE_B, DEVICE_PACKET_KIND)
+        workQ = self:createPacket(workQ, DEVICE_B, DEVICE_PACKET_KIND)
+        workQ = self:createPacket(workQ, DEVICE_B, DEVICE_PACKET_KIND)
+        self:createHandler(HANDLER_B, 3000, workQ, createWaitingWithPacket())
+
+        self:createDevice(DEVICE_A, 4000, nil, createWaiting())
+        self:createDevice(DEVICE_B, 5000, nil, createWaiting())
+
+        self:schedule()
+
+        return self.queueCount == 23246 and self.holdCount == 9297
+    end
+
+    --- @raises string when no task has the identity
+    function findTask(self, identity: integer): TaskControlBlock
+        local task = self.taskTable[identity]
+        if task == nil then
+            error("findTask failed")
+        end
+
+        return task
+    end
+
+    function current(self): TaskControlBlock
+        return self.currentTask as TaskControlBlock
+    end
+
+    function holdSelf(self): TaskControlBlock?
+        self.holdCount += 1
+        local currentTask = self:current()
+        currentTask.taskHolding = true
+
+        return currentTask.link
+    end
+
+    function queuePacket(self, packet: Packet): TaskControlBlock?
+        local task = self:findTask(packet.identity)
+        self.queueCount += 1
+        packet.link = nil
+        packet.identity = self.currentTaskIdentity
+
+        return task:addInputAndCheckPriority(packet, self:current())
+    end
+
+    function release(self, identity: integer): TaskControlBlock?
+        local task = self:findTask(identity)
+        task.taskHolding = false
+        if task.priority > self:current().priority then
+            return task
+        end
+
+        return self:current()
+    end
+
+    function wait(self): TaskControlBlock?
+        local currentTask = self:current()
+        currentTask.taskWaiting = true
+
+        return currentTask
+    end
+
+    function schedule(self): nil
+        self.currentTask = self.taskList
+        local task = self.currentTask
+        while task ~= nil do
+            if task:isTaskHoldingOrWaiting() then
+                self.currentTask = task.link
+            else
+                self.currentTaskIdentity = task.identity
+                self.currentTask = task:runTask()
+            end
+            task = self.currentTask
+        end
+    end
+end
+
+export record Richards is benchmark.Benchmark<boolean>
+    function benchmark(self): boolean
+        return Scheduler():start()
+    end
+
+    function verifyResult(self, result: boolean): boolean
+        return result
+    end
+end

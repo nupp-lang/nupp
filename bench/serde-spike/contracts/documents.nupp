@@ -60,7 +60,7 @@ assert(snapshot:at(10):atom().family == atom.family)
 assert(assert(snapshot:at(9):entry(1).value:context()):get(key) == "retained")
 local jsonValue = documents.tuple({snapshot:at(2), snapshot:at(3), snapshot:at(6), snapshot:at(9), documents.null()})
 local bytes = richJson:encode(documents.adapter():contents(), jsonValue)
-assert(bytes == '[18446744073709551615,-0e-2,"AP9ibG9i",{"7":null},null]')
+assert(bytes == "[18446744073709551615,-0e-2,\"AP9ibG9i\",{\"7\":null},null]")
 assert(
     not pcall(function(): string
         return richJson:encode(documents.adapter():contents(), snapshot)
@@ -72,7 +72,7 @@ local boundary = documents.boundary(documents.boundary(documents.string("nested"
 local copied = readers.snapshot(boundary)
 assert(copied.kind == "document" and copied:document().kind == "document")
 assert(copied:document():document():string() == "nested")
-assert(richJson:encode(documents.adapter():contents(), copied) == '"nested"')
+assert(richJson:encode(documents.adapter():contents(), copied) == "\"nested\"")
 
 local record Mutable is core.Atom
     @readonly family: table

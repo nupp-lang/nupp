@@ -48,12 +48,12 @@ local record User
     name: string
     token: string?
 end
-local publicUser = serde.binding(User, serde.Options(
+local publicuser = serde.binding(User, serde.Options(
     fields = {name = serde.FieldOptions(name = "displayName")},
     unknownmembers = "ignore"
 ))
-assert(json.encode(publicUser, User(name = "Ada")) == '{"displayName":"Ada"}')
-assert(json.decode(publicUser, '{"displayName":"Ada"}').token == nil)
+assert(json.encode(publicuser, User(name = "Ada")) == [[{"displayName":"Ada"}]])
+assert(json.decode(publicuser, [[{"displayName":"Ada"}]]).token == nil)
 ```
 
 Omitted fields must have a default or compatible construction mapping before
@@ -150,11 +150,11 @@ local record Member is serde.Member
     @readonly index: integer?
     @readonly shapeId: string
 end
-local function textBinding(member: Member): serde.Binding<string>
+local function textbinding(member: Member): serde.Binding<string>
     return serde.Bound<string, Member>(adapter = adapters.text(member))
 end
-local binding = textBinding(Member(name = "title", shapeId = "example#Title"))
-assert(json.codec(json.membernamepolicy):encode(binding, "Dune") == '"Dune"')
+local binding = textbinding(Member(name = "title", shapeId = "example#Title"))
+assert(json.codec(json.membernamepolicy):encode(binding, "Dune") == [["Dune"]])
 ```
 
 A new codec implements `serde.Writer` and `serde.Reader`;
@@ -184,7 +184,7 @@ local value = document.object({
     document.Entry(name = "count", value = document.numbertoken("18446744073709551615")),
     document.Entry(name = "payload", value = document.null())
 })
-assert(json.encodedocument(adapter, value) == '{"count":18446744073709551615,"payload":null}')
+assert(json.encodedocument(adapter, value) == [[{"count":18446744073709551615,"payload":null}]])
 ```
 
 The value vocabulary includes exact integers, numeric tokens, decimals,
@@ -217,8 +217,8 @@ local view = document.view(binding, owner)
 local snapshot = view:snapshot()
 owner.count = 2
 local adapter = document.viewadapter(binding)
-assert(json.encodedocument(adapter, view) == '{"count":2}')
-assert(json.encodedocument(adapter, snapshot) == '{"count":1}')
+assert(json.encodedocument(adapter, view) == [[{"count":2}]])
+assert(json.encodedocument(adapter, snapshot) == [[{"count":1}]])
 ```
 
 Views require Copyable values and retain their binding and optional context.

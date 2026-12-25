@@ -24,14 +24,6 @@ on:
     tags:
       - "*"
       - "!v*-*"
-  # The harnesses themselves are source, and source that does not compile is a
-  # defect wherever it lives. Only their own inputs bring this workflow into a
-  # pull request; nothing else waits on a measurement.
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - ".github/workflows/measurements.yml"
-      - "bench/**"
 
 permissions:
   contents: read

@@ -286,14 +286,14 @@ export const answer: integer = 17
 export type Debug = nupp.__Debug
 @comptime
 export function debug(info: types.derive.Info): types.derive.Result<types.Debug>
-    return types.derive.implement{
+    return types.derive.implement({
         methods = {
-            debug = types.derive.forward{
+            debug = types.derive.forward({
                 helper = types.derive.helper(types, "render"),
                 arguments = {types.derive.receiver()},
-            },
+            }),
         },
-    }
+    })
 end
 export function render(value: any): string return "ready" end
 ]],
@@ -612,8 +612,8 @@ end
 function M.formattedLuaDeclarationHelpersCloseImportedNamespaces()
     local bundled = require("nupp.compiler.bundled")
     local cst = require("nupp.compiler.syntax.cst")
-    local source = assert(bundled.source("/decls/lua.d.nupp"))
-    local parsed = parser.parse(source, "lua.d.nupp")
+    local source = assert(bundled.source("/prelude/libraries.nupp"))
+    local parsed = parser.parse(source, "libraries.nupp")
     local wanted = {__NuppPatternClassEnd = true, __NuppPatternCaptures = true, __NuppFindResults = true}
     local pieces = {'const types2 = require("types")'}
 

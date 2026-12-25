@@ -4,14 +4,13 @@ order: 90
 
 # Modules
 
-A declared module is one real source file and one real Lua module. The first
-declaration gives its canonical name, and `export` defines its public surface:
+Every `.nupp` file is a module named by its path. `export` makes a
+declaration available to callers.
 
 ```nupp
 --[[
 Shapes provide points in two dimensions.
 ]]
-module geom.shapes
 
 local type Coordinate = number
 
@@ -20,31 +19,34 @@ export record Point
     y: Coordinate
 end
 
-export const originName: string = "origin"
+export const originname: string = "origin"
 
 export function origin(): Point
     return Point(x = 0, y = 0)
 end
 ```
 
-Module documentation goes above the `module` declaration. See
+Module documentation is the comment that opens the file. See
 [documentation.md](../tooling/documentation.md#doc-comments) for comment forms.
 
 The file has its own private lexical scope. It does not create a global `geom`,
-share locals with another file, or need a companion declaration file. There is
-no final module-value `return`; the compiler creates and returns a stable export
-table.
+share locals with another file, or need a companion declaration file. The
+compiler creates and returns a stable export table, so a file that exports its
+declarations ends without a `return`.
 
 ## Canonical names
 
-The declared name must equal the module name derived from the file's configured
-include root. For example, `src/geom/shapes.nupp` declares `module geom.shapes`.
-A final `/init` is erased. See [build.md](../projects/build.md) for where a
-project's include roots are configured.
+A module's name is its path below the file's configured include root:
+`geom/shapes.nupp` there is `geom.shapes`. A final `/init` is erased. A file may
+open with a `module` line that repeats the name, as `module geom.shapes` does,
+and the line must match the path. A file outside every include root, such as a
+script, can export too, but has no name to import it by. See
+[build.md](../projects/build.md) for where a project's include roots are
+configured.
 
 Only that canonical name may be used by static imports. This prevents one file
-from being initialized twice under different `package.loaded` keys. A `.d.nupp`
-file describes an external interface and cannot declare a source module.
+from being initialized twice under different `package.loaded` keys. Keep the interface
+with the [source that provides it](file-types.md#migrating-a-declaration-file).
 
 One name belongs to one file. When two files derive the same name -- the same
 path under two include roots, or `util.nupp` beside `util/init.nupp` -- neither
@@ -52,7 +54,7 @@ takes precedence: each of them reports `NUPP1002` naming the other, whether or
 not they carry a `module` line.
 
 Module segments use luacase: lowercase words run together, such as
-`nupp.runtime.hotreload` and `nupp.workers.native`.
+`geom.shapes` and `app.imagecodec`.
 
 ## Exports and privacy
 
@@ -83,9 +85,9 @@ Records and structs also export their runtime constructor value. Exported
 functions must write their parameter and result types so a dependent never
 learns a public contract by inspecting its body.
 
-`global` is not allowed inside a declared module. Use `export` for its public
-surface and `local` or `const` for private names. Exporting a nominal does not
-change the visibility of members inside that declaration.
+Use `export` for a module's public surface and `local` or `const` for private
+names. Exporting a nominal does not change the visibility of members inside that
+declaration.
 
 ## Internal modules
 
@@ -105,7 +107,7 @@ module below it. Public modules can use and wrap their own internal modules;
 the implementation types of a public return value do not make the public
 import illegal.
 
-This is a checked API boundary. Dynamic or shadowed Lua `require` remains
+This is a checked API boundary. A dynamic or shadowed `require` remains
 unchecked; it is not an access-control sandbox.
 
 A module with children lives in `name/init.nupp`. Keeping `name.nupp` beside
@@ -114,14 +116,14 @@ in a single named file until it acquires children.
 
 ## Explicit imports
 
-`require` stays the explicit, Lua-shaped import:
+Use `require` to import a module by name.
 
 ```nupp:fragment
 module app.main
 
 const shapes = require("geom.shapes")
 
-export function makePoint(): shapes.Point
+export function makepoint(): shapes.Point
     return shapes.Point(x = 1, y = 2)
 end
 ```
@@ -154,7 +156,7 @@ local answer: number = mathutil.double(21)
 Brace selection imports several values without repetitive field reads:
 
 ```nupp:fragment
-const {origin, originName as label} = require("geom.shapes")
+const {origin, originname as label} = require("geom.shapes")
 ```
 
 `as` changes the local binding name. The syntax is the same generic shallow
@@ -178,7 +180,7 @@ An erased type selection is available for declared modules:
 ```nupp:fragment
 const {
     type Point as ShapePoint,
-    origin as makeOrigin,
+    origin as makeorigin,
 } = require("geom.shapes")
 ```
 
@@ -213,7 +215,7 @@ to `any`. The facility is generic, so dependency roots such as
 A lexical binding wins:
 
 ```nupp:fragment
-local tecs = makeTestDouble()
+local tecs = stub()
 tecs.world.query -- ordinary field access on the test double
 ```
 
@@ -221,27 +223,15 @@ Language intrinsics such as `own.pin`, `own.borrow`, `types.sizeof`, and
 `types` keep their compiler meaning and are reserved against module or
 export collisions.
 
-Qualified access is lazy at the module boundary, not at every field access. Each
-selected module becomes one hidden direct import in the containing Lua chunk,
-and repeated source accesses reuse it:
-
-```lua:norun
-local __nuppModule = require("bytes.span")
-return __nuppModule.fromcarray(pointer, count)
-```
-
-There is no per-call loader, proxy, metatable guard, or injected helper. A
-module removed with dead code is not selected; a live reference loads once when
-its containing module initializes, and Lua's `require` cache owns reuse. Use an
-explicit dynamic `require` when runtime-first-use loading is genuinely needed. A
-qualified type path creates no runtime import when it is used only as a type.
+A qualified reference to a module value creates a direct import. Repeated
+references in the same file share that import. The selected module loads
+when the importing module initializes. A type-only reference requires no
+runtime import.
 
 ## Grouped checking and cycles
 
-The compiler derives the static dependency graph and checks mutually dependent
-modules as a group. This is generic project behavior, not a special standard
-library mode and not a source keyword. Files keep separate lexical scopes,
-generated chunks, caches, and Lua module identities.
+The compiler checks mutually dependent modules as a group. Each file
+keeps its own lexical scope, cache and module identity.
 
 Before checking bodies, the group publishes written exported type and function
 signatures. Mutually referring exported types and functions therefore keep their
@@ -253,8 +243,8 @@ real types instead of degrading to `any`:
 module a
 const b = require("b")
 
-export function fromA(value: integer): integer
-    return b.fromB(value)
+export function froma(value: integer): integer
+    return b.fromb(value)
 end
 ```
 
@@ -262,12 +252,12 @@ end
 module b
 const a = require("a")
 
-export function fromB(value: integer): integer
+export function fromb(value: integer): integer
     return value + 1
 end
 
-export function throughA(value: integer): integer
-    return a.fromA(value)
+export function througha(value: integer): integer
+    return a.froma(value)
 end
 ```
 
@@ -300,8 +290,7 @@ checked together.
 
 ## Migrating a table-shaped module
 
-Existing Lua-shaped modules keep working. A file that builds a table and returns
-it needs no change:
+A module can build a table and return it directly.
 
 ```nupp
 local shapes = {}
@@ -318,12 +307,11 @@ end
 return shapes
 ```
 
-Such a file does not gain declared-module cycle behavior or qualified namespace
-access. Qualified paths resolve only declared modules, so migration stays
-explicit and cannot accidentally reinterpret an arbitrary Lua table as a package
-tree.
+A file that neither exports nor opens with a `module` line does not gain cycle
+behavior or qualified namespace access. Qualified paths resolve only files that
+do, so an arbitrary table is never read as a package tree.
 
-`export = value` adopts a declared identity without an internal rewrite:
+`export = value` says the same thing as a final `return value`:
 
 ```nupp
 module geom.shapes
@@ -344,13 +332,13 @@ export = shapes
 
 The value is evaluated once and becomes the module value itself, preserving
 table identity, mutable fields, and callable metatables. It adds no loader,
-proxy, field copy, or wrapper to exported calls, and it keeps ordinary Lua
-initialization, which leaves it unchecked across an active cycle.
+proxy, field copy, or wrapper to exported calls, and preserves initialization order. Avoid reading the value
+from a module that is still initializing.
 
 The two forms do not mix for anything that carries a runtime value. A module
 either exports its declarations, and the compiler builds the table, or it names
 its value, and that value is the module; an `export record`, `export function`
-or `export const` beside `export =` has no table of the compiler's to land on,
+or `export const` beside a returned value has no table of the compiler's to land on,
 and reports `NUPP2143`. Write it as a member of the value instead, the way
 `record shapes.Point` does above. An `export interface` or `export type` is
 erased and stays legal beside one, because it contributes a type and no value.

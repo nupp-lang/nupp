@@ -1,0 +1,37 @@
+module nupp.generator
+
+export record Generator<T> is own.Closeable
+    thread: thread
+
+    function next(borrows self): (T?, boolean)
+        if coroutine.status(self.thread) == "dead" then
+            return nil, false
+        end
+        local ok, value = coroutine.resume(self.thread)
+        if not ok then
+            error(value)
+        end
+        if coroutine.status(self.thread) == "dead" then
+            return nil, false
+        end
+
+        return value as T, true
+    end
+
+    function close(takes self): nil
+        local ok, reason = coroutine.close(self.thread)
+        if not ok then
+            error(reason)
+        end
+    end
+end
+
+export function create<T>(body: function(emit: function(T): nil): nil): affine(Generator<T>)
+    local thread = coroutine.create(function(): nil
+        body(function(value: T): nil
+            coroutine.yield(value)
+        end)
+    end)
+
+    return Generator<T>(thread = thread)
+end

@@ -198,8 +198,8 @@ local record B end
 local record Value
     text: string
     constructor(self) self.text = "empty" end
-    constructor(self, which: 'first', value: integer) self.text = "first" end
-    constructor(self, which: 'rest', ...: integer) self.text = "rest" end
+    constructor(self, which: "first", value: integer) self.text = "first" end
+    constructor(self, which: "rest", ...: integer) self.text = "rest" end
     constructor(self, value: A) self.text = "A" end
     constructor(self, value: B) self.text = "B" end
 end
@@ -252,7 +252,7 @@ function suite.portableStructHookKeepsRawAllocationSeparate()
 end
 
 function suite.generatedConstructorExposesSignatureHelp()
-    local parsed, errors = compile("local record Point x: integer y: string end return Point(x = 1, y = 's')")
+    local parsed, errors = compile("local record Point x: integer y: string end return Point(x = 1, y = \"s\")")
     assert(#errors == 0, table.concat(errors, "\n"))
     local found
 

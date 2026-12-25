@@ -34,12 +34,12 @@ C to consume.
 For a tiny API, a direct declaration is clearer than importing a large header:
 
 ```nupp
-cdef struct nativePoint
+cdef struct NativePoint
     x: float
     y: float
 end
 
-cdef function point_length(borrows point: nativePoint*): float from"mini"
+cdef function point_length(borrows point: NativePoint*): float from"mini"
 ```
 
 Use Nupp's C-compatible types and preserve the library's exact function name.
@@ -72,7 +72,7 @@ return {
 ```
 
 ```nupp
-cdef function tecsPhysicsStep(world: voidptr?): uint32 from "physics"
+cdef function tecs_physics_step(world: voidptr?): uint32 from "physics"
 ```
 
 `name` is the library's base name. The target platform supplies `lib` and
@@ -89,9 +89,9 @@ build that uses an unresolved library reports its name, expected filename, and
 the paths searched. A configured library that the target does not use needs
 no file.
 
-Runs and tests use the resolved absolute path. Binary builds copy used libraries
-to `outDir/lib` and bind them relative to the executable,
-so the output can move to another directory. The deployed program does not read
+Runs and tests use the resolved absolute path. Binary builds package the
+libraries the program uses. Keep them with the launcher when moving the
+[package](../../../reference/distribution.md). The deployed program does not read
 the build machine's override variable.
 
 A C dependency also declares a logical library under its dependency
@@ -125,17 +125,17 @@ types do:
 
 | Nupp | C |
 | --- | --- |
-| `number` | double |
-| `float` | float |
-| `boolean` | bool |
-| `integer` | int32_t |
-| int8 … int64 | int8_t … int64_t |
-| uint8 … uint64 | uint8_t … uint64_t |
-| `cstring` | const char * |
-| `voidptr` | void * |
-| T (a cdef struct) | struct T |
-| T* | <C type name> * |
-| function(A): R | R (*)(A) |
+| `number` | `double` |
+| `float` | `float` |
+| `boolean` | `bool` |
+| `integer` | `int32_t` |
+| `int8` … `int64` | `int8_t` … `int64_t` |
+| `uint8` … `uint64` | `uint8_t` … `uint64_t` |
+| `cstring` | `const char *` |
+| `voidptr` | `void *` |
+| `T` (a cdef struct) | `struct T` |
+| `T*` | Pointer to the C type for `T` |
+| `function(A): R` | `R (*)(A)` |
 
 `cstring` and `voidptr` are allowed in a `cdef struct` but rejected in a plain
 Nupp `struct`, because a GC-managed struct gives them no anchor.
@@ -153,9 +153,7 @@ Given `native/mini.h`, generate a committed Nupp module:
 nupp import-c native/mini.h --lib mini -o src/native/mini.nupp
 ```
 
-Write it to a `.nupp` file rather than a `.d.nupp` one. A declaration file is
-excluded from runtime module resolution, so the `cdef` statements would never
-execute and no binding would exist. Without `-o`, the output is the header's
+Keep the generated bindings in the source module. Without `-o`, the output is the header's
 basename in lowercase luacase with a `.nupp` extension, in the current directory.
 An output path whose module segments are not luacase is refused, since it would
 name a module no build accepts.
@@ -170,16 +168,15 @@ cannot express.
 Use the generated module like any other:
 
 ```nupp:fragment
-local miniApi = native.mini
+local miniapi = native.mini
 
-local total = miniApi.mini_add(20, 22)
+local total = miniapi.mini_add(20, 22)
 print(total)
 ```
 
-Nupp-written names use camelCase. An imported declaration such as `mini_add`
-keeps the C library's name, because that name identifies an ABI symbol. A
-camelCase local such as `miniApi` marks the boundary without disguising the
-foreign symbol.
+Keep the C library's name for imported functions such as `mini_add`. The
+linker needs that exact symbol. Use a short local name such as `miniapi`
+for the module.
 
 ### Included headers
 
@@ -659,12 +656,12 @@ header-only callable still needs the manifest dependency or the standalone
 Six FFI operations take a type argument, which is what makes them checked:
 
 ```nupp:fragment
-local p = ffi.new<nativePoint>()
-local q = ffi.cast<nativePoint*>(address)
-local t = ffi.typeof<nativePoint>()
-local ok = ffi.istype<nativePoint>(value)
-local size = ffi.sizeof<nativePoint>()
-local align = ffi.alignof<nativePoint>()
+local p = ffi.new<NativePoint>()
+local q = ffi.cast<NativePoint*>(address)
+local t = ffi.typeof<NativePoint>()
+local ok = ffi.istype<NativePoint>(value)
+local size = ffi.sizeof<NativePoint>()
+local align = ffi.alignof<NativePoint>()
 ```
 
 `ffi.new<T>` and `ffi.cast<T>` return `T`, `ffi.typeof<T>` returns `ctype<T>`,
@@ -683,10 +680,10 @@ storage with `carray` or `nupp.heap`, and read sizes with `types.layoutof`.
 ### C arrays
 
 `carray` allocates a zero-based C array, which is `carray<T>` and distinct from
-the one-based Lua array `{T}`:
+the `{T}` array, which starts at 1 in [edition 1](../../projects/build.md#editions):
 
 ```nupp:fragment
-local points = carray(nativePoint, 16)
+local points = carray(NativePoint, 16)
 points[0].x = 1.0
 ```
 
@@ -780,19 +777,19 @@ carries none of this.
 C types do not reveal who frees a returned pointer. Say it in the result type:
 
 ```nupp
-cdef struct nativeBuffer
+cdef struct NativeBuffer
     size: uint64
 end
 
-cdef function buffer_free(takes buffer: nativeBuffer*) from"mini"
+cdef function buffer_free(takes buffer: NativeBuffer*) from"mini"
 
-cdef function buffer_create(size: uint64): affine(nativeBuffer*, buffer_free) from"mini"
+cdef function buffer_create(size: uint64): affine(NativeBuffer*, buffer_free) from"mini"
 
 local buffer = buffer_create(4096)
 print(buffer.size)
 ```
 
-`affine(nativeBuffer*, buffer_free)` says the caller receives one cleanup
+`affine(NativeBuffer*, buffer_free)` says the caller receives one cleanup
 obligation and names what discharges it, and `takes` says `buffer_free`
 consumes it. The lexical owner guarantees cleanup across fallthrough, errors,
 and structured control flow.

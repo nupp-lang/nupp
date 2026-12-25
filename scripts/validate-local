@@ -239,7 +239,7 @@ run_lane() {
 
 # Keep the compiler and timings fixed while the two lanes write independently.
 parallel_lanes() {
-    local other="$tmp/second" first second rc=0
+    local other="$tmp/second" first second rc=0 index
     git clone --quiet --no-local --no-checkout . "$other" || exit 2
     git -C "$other" checkout --quiet --detach "$candidate" || exit 2
     # The core runner stages its launcher here before running any cases.
@@ -248,28 +248,47 @@ parallel_lanes() {
     (
         cd "$other"
         sh scripts/core-cli current || exit 2
-        run_lane_list "$tmp/lane1"
+        run_lane_list 1
         git diff --exit-code HEAD
         [[ $(git rev-parse HEAD) == "$candidate" ]]
     ) > "$tmp/second.log" 2>&1 &
     second=$!
-    run_lane_list "$tmp/lane0" &
+    run_lane_list 0 &
     first=$!
     wait "$first" || rc=$?
     wait "$second" || rc=$?
     cat "$tmp/second.log"
+    if [[ $platform == linux && $rc == 0 ]]; then
+        for ((index=0; index<n; index++)); do
+            [[ -f "$tmp/group-$index/passed" ]] || { echo "missing Linux group $index" >&2; return 2; }
+        done
+    fi
     return "$rc"
 }
 
+# Both Linux checkouts read the same list. Start one group in each,
+# then claim whole groups as a checkout becomes free. Counting shards
+# alone overestimates the cost of groups of individual cases.
 run_lane_list() {
-    local shards batch workers args
+    local lane=$1 list="$tmp/lane$1" index=-1 claim="" shards batch workers args
+    if [[ $platform == linux && $n -gt 1 ]]; then list="$tmp/lane0"; fi
     while IFS=$'\t' read -r shards batch workers args <&3; do
+        if [[ $platform == linux && $n -gt 1 ]]; then
+            index=$((index+1))
+            if (( index < 2 && index != lane )); then continue; fi
+            claim="$tmp/group-$index"
+            if ! mkdir "$claim" 2>/dev/null; then
+                [[ -d $claim ]] || return 2
+                continue
+            fi
+        fi
         run_lane "$shards" "$batch" "$workers" "$args" || return $?
-    done 3< "$1"
+        if [[ -n $claim ]]; then : > "$claim/passed" || return 2; fi
+    done 3< "$list"
 }
 
 run_queued_lanes() {
-    if (( $1 == 1 )); then run_lane_list "$tmp/lane0"
+    if (( $1 == 1 )); then run_lane_list 0
     elif (( $1 > 1 )); then parallel_lanes
     fi
 }
@@ -296,13 +315,19 @@ matrix() {
     fi
     export TIMINGS="$tmp/history.json"
     if [[ -s ${NUPP_LOCAL_HISTORY:-} ]]; then cp "$NUPP_LOCAL_HISTORY" "$TIMINGS"; fi
-    # Collapse complete shard sets only. Keep the order of the first shard
-    # and fail closed if the composer ever emits a partial or mixed set.
-    jq -er --arg os "$platform" '
+    # Keep whole shard sets and Windows gate order. With two Linux
+    # checkouts start the long isolated and shell groups after the gates
+    # so a checkout finishing early can still pick up shorter groups.
+    jq -er --arg os "$platform" --arg lanes "$lanes" '
         .[$os] as $legs |
         ($legs | group_by(.kind,.select,.shards,.batch,.jobs)) as $sets |
         if any($sets[]; (map(.shard)|sort) != [range(1; .[0].shards + 1)])
-        then error("incomplete shard set") else $legs[] end |
+        then error("incomplete shard set")
+        elif $os == "linux" and $lanes == "2" then
+            $legs | sort_by(if .kind == "gates" then 0
+                            elif .id | test("^linux-(isolated|shell)-") then 1
+                            else 2 end) | .[]
+        else $legs[] end |
         select(.shard == 1) | [.kind,.shards,.batch,.jobs,.select]|@tsv' "$planfile" |
         tr -d '\r' > "$tmp/legs"
     [[ -s "$tmp/legs" ]] || exit 2
@@ -357,7 +382,7 @@ matrix() {
                 ;;
             lane|native-core)
                 if [[ $lanes == 2 ]]; then
-                    lane=$((n % 2))
+                    lane=0
                     if [[ $platform == windows ]]; then
                         # Keep the largest shared and isolated groups apart.
                         lane=$((loads[0] > loads[1]))
@@ -435,7 +460,14 @@ worker() {
             export NUPP_LUAROCKS
         fi
     fi
-    export CI=true NUPP_CORE_SECOND_STAGE=1 NUPP_CI_PR_PROFILE=false
+    # Match the merge group for the candidate and the test-strength base.
+    # Fixpoint rebuilds the compiler separately. Windows runs its tests
+    # with the compiler lowered a second time.
+    export CI=true NUPP_CI_PR_PROFILE=false
+    case "$target" in
+        *-pc-windows-*) export NUPP_CORE_SECOND_STAGE=1 ;;
+        *) export NUPP_CORE_SECOND_STAGE=0 ;;
+    esac
     if [[ $target == aarch64-unknown-linux-gnu ]]; then
         # A killed worker may have left a manually installed pair. It
         # cannot prove what sources it came from, even in a clean checkout.

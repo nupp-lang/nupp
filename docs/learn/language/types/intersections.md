@@ -38,7 +38,7 @@ local type HasMessage = {
     @readonly message: string
 }
 local type Timeout = {
-    @readonly timedOut: true
+    @readonly timedout: true
 }
 
 local type Failure = Timeout | HasCode & HasMessage
@@ -113,9 +113,9 @@ incompatible required fields are all proofs:
 ```nupp:refused
 local type Impossible = string & number
 local type ConflictingTags = {
-    kind: 'file'
+    kind: "file"
 } & {
-    kind: 'socket'
+    kind: "socket"
 }
 ```
 

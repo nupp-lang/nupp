@@ -62,7 +62,7 @@ end
 local function targetMarker(preprocessed, headerPath)
     local wanted = normalizedPath(headerPath)
     local fallback = nil
-    for file in preprocessed:gmatch('#%s*%d+%s+"([^"]*)"') do
+    for file in preprocessed:gmatch("#%s*%d+%s+\"([^\"]*)\"") do
         local normalized = normalizedPath(file)
         if normalized == wanted then
             return file
@@ -85,7 +85,7 @@ local function filterToHeader(preprocessed: string, headerPath: string): (string
     local current = ""
     local lineNumber: integer = 0
     for line in (preprocessed .. "\n"):gmatch("(.-)\n") do
-        local number, file = line:match('^#%s*(%d+)%s+"([^"]*)"')
+        local number, file = line:match("^#%s*(%d+)%s+\"([^\"]*)\"")
         if file then
             current = file
             lineNumber = ((tonumber(number) or 1) as integer) - 1
@@ -712,7 +712,7 @@ local function cTokens(text: string): ({CToken}?, string?)
             end
             tokens[#tokens + 1] = {kind = "name", text = word}
             index = index + #word
-        elseif ch == "'" or ch == '"' then
+        elseif ch == "'" or ch == "\"" then
             local stop = index + 1
             while stop <= length and text:sub(stop, stop) ~= ch do
                 if text:sub(stop, stop) == "\\" then
@@ -741,7 +741,7 @@ end
 
 local SIMPLE_ESCAPES: {
     [string]: integer
-} = {n = 10, t = 9, r = 13, a = 7, b = 8, f = 12, v = 11, ["\\"] = 92, ["'"] = 39, ['"'] = 34, ["?"] = 63,}
+} = {n = 10, t = 9, r = 13, a = 7, b = 8, f = 12, v = 11, ["\\"] = 92, ["'"] = 39, ["\""] = 34, ["?"] = 63,}
 
 -- The bytes a C character or string literal body stands for. An octal escape is
 -- octal, which Lua's decimal `\ddd` is not.
@@ -1401,9 +1401,9 @@ end
 -- A Lua string literal holding exactly `bytes`, with every byte that is not plain
 -- printable ASCII written as a decimal escape.
 local function luaString(bytes: string): string
-    return '"' .. bytes:gsub('[%c"\\\128-\255]', function(ch)
+    return "\"" .. bytes:gsub("[%c\"\\\128-\255]", function(ch)
         return ("\\%03d"):format(ch:byte())
-    end) .. '"'
+    end) .. "\""
 end
 
 -- The shortest decimal spelling that reads back as the same double.
@@ -1561,7 +1561,7 @@ local function functionMacroArities(raw)
 end
 
 local function cString(value)
-    return '"' .. value:gsub("\\", "\\\\"):gsub('"', '\\"') .. '"'
+    return "\"" .. value:gsub("\\", "\\\\"):gsub("\"", "\\\"") .. "\""
 end
 
 --- An explicit owning return promises a non-null allocation. C pointers import as
@@ -1988,7 +1988,7 @@ export function import(headerPath: string, opts: Options): string?, {string}, De
         bridgeLines[#bridgeLines + 1] = "#if defined(_WIN32)"
         bridgeLines[#bridgeLines + 1] = "#define NUPP_BRIDGE_EXPORT __declspec(dllexport)"
         bridgeLines[#bridgeLines + 1] = "#else"
-        bridgeLines[#bridgeLines + 1] = '#define NUPP_BRIDGE_EXPORT __attribute__((visibility("default")))'
+        bridgeLines[#bridgeLines + 1] = "#define NUPP_BRIDGE_EXPORT __attribute__((visibility(\"default\")))"
         bridgeLines[#bridgeLines + 1] = "#endif"
         bridgeLines[#bridgeLines + 1] = "#include " .. cString(opts.bridgeInclude or headerPath)
         bridgeLines[#bridgeLines + 1] = ""

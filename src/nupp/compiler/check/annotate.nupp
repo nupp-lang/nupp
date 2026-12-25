@@ -94,7 +94,7 @@ export function install(c: state.Checker): Ops
         end
         local text = expr.token.text
         local quote = text:sub(1, 1)
-        if (quote == '"' or quote == "'") and text:sub(-1) == quote then
+        if (quote == "\"" or quote == "'") and text:sub(-1) == quote then
             return text:sub(2, -2)
         end
 
@@ -140,7 +140,7 @@ export function install(c: state.Checker): Ops
         elseif kind == "falseExpr" then
             return false
         elseif kind == "number" or kind == "string" then
-            local text = expr.token and expr.token.text or (kind == "number" and "0" or '""')
+            local text = expr.token and expr.token.text or (kind == "number" and "0" or "\"\"")
             local chunk = loadstring("return " .. text)
             if chunk then
                 local ok, value = pcall(chunk)
@@ -224,11 +224,11 @@ export function install(c: state.Checker): Ops
 
         local name = names[#names]
         local tok = tokens[#tokens]
-        local t, def, lookupErr
+        local t, def
         if #names == 1 then
             t = T.builtins[name]
             if not t then
-                t, def, lookupErr = c.lookupType(name)
+                t, def = c.lookupType(name)
             end
         else
             local moduleNames = {}
@@ -252,10 +252,7 @@ export function install(c: state.Checker): Ops
             arg.annotationReferenceType = t
             return t, true
         end
-        local message = lookupErr
-            and ("ambiguous type reference %q; use a module-qualified name"):format(table.concat(names, "."))
-            or ("unknown type reference %q"):format(table.concat(names, "."))
-        c.diag("NUPP2115", arg.expr, message)
+        c.diag("NUPP2115", arg.expr, ("unknown type reference %q"):format(table.concat(names, ".")))
 
         return nil, false
     end

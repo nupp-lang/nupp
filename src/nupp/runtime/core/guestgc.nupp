@@ -358,7 +358,7 @@ export function call(ctx: voidptr, frame: voidptr, pc: voidptr, opt: uint64, a: 
     return PENDING
 end
 
--- The collector's calls under `nupp.runtime.luawarn` (gccalls.d.nupp):
+-- The collector's calls under `nupp.runtime.luawarn` (gccalls.nupp):
 -- installing the function finalizers run through, and the __gc of a
 -- table's metatable, read past __metatable as Lua's GCTM reads it.
 export function calls(ctx: voidptr, operation: uint64, a: uint64): uint64

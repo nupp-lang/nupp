@@ -9,10 +9,8 @@ module nupp.compiler.targetprofile
 
 local layouts = require("nupp.compiler.targetlayout")
 
-local targetProfile = {}
-
 --- Records the capabilities of a modeled target.
-record targetProfile.Profile
+export record Profile
     --- The triple this describes.
     target: string
 
@@ -48,7 +46,7 @@ record targetProfile.Profile
 
     --- What it has to be told to publish the retained symbols to the default
     --- namespace the VM resolves through.
-    export: {string}
+    exportSymbols: {string}
 end
 
 --- Returns the retain and export flags for the target's linker.
@@ -63,7 +61,7 @@ local function hostedLinking(system: string): ({string}, {string})
 end
 
 --- Returns the operating-system family of a modeled triple.
-function targetProfile.system(target: string): string
+local function targetSystem(target: string): string
     if target:find("apple", 1, true) ~= nil then
         return "darwin"
     elseif target:find("windows", 1, true) ~= nil then
@@ -80,13 +78,13 @@ end
 --- Wasm is the one that differs, and differs in both directions: Emscripten has
 --- a module loader and working callbacks, and has neither a tracing JIT nor a
 --- native archive for a host to link.
-local function builtin(target: string): targetProfile.Profile?
+local function builtin(target: string): Profile?
     if not layouts.has(target) then
         return nil
     end
-    local system = targetProfile.system(target)
+    local system = targetSystem(target)
     if system == "emscripten" then
-        return targetProfile.Profile(
+        return Profile(
             target = target,
             layoutModel = target,
             os = system,
@@ -95,12 +93,12 @@ local function builtin(target: string): targetProfile.Profile?
             staticSymbolResolver = false,
             staticAot = false,
             forceLoad = {},
-            export = {}
+            exportSymbols = {}
         )
     end
-    local forceLoad, export = hostedLinking(system)
+    local forceLoad, exportSymbols = hostedLinking(system)
 
-    return targetProfile.Profile(
+    return Profile(
         target = target,
         layoutModel = target,
         os = system,
@@ -109,12 +107,12 @@ local function builtin(target: string): targetProfile.Profile?
         staticSymbolResolver = true,
         staticAot = true,
         forceLoad = forceLoad,
-        export = export
+        exportSymbols = exportSymbols
     )
 end
 
 --- Returns the built-in capability profile for a modeled target.
-function targetProfile.resolve(target: string?): (targetProfile.Profile?, string?)
+export function resolve(target: string?): (Profile?, string?)
     if target == nil then
         return nil, "a target profile needs a target triple"
     end
@@ -127,4 +125,4 @@ function targetProfile.resolve(target: string?): (targetProfile.Profile?, string
     return known, nil
 end
 
-export = targetProfile
+export const system = targetSystem

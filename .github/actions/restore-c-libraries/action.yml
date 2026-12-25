@@ -6,16 +6,16 @@ runs:
     # A toolchain hit can contain just the seed. Each installed library has
     # its own input key and file checksums, verified by scripts/native-libraries.
     - name: Restore the pinned C libraries
-      if: runner.os == 'Linux'
+      if: runner.os == 'Linux' && (runner.arch == 'ARM64' || runner.arch == 'X64')
       uses: actions/cache/restore@v4
       continue-on-error: true
       with:
         path: .nupp-c-library-cache
         key: >-
-          c-libraries-aarch64-unknown-linux-gnu-${{
+          c-libraries-${{ runner.arch == 'ARM64' && 'aarch64' || 'x86_64' }}-unknown-linux-gnu-${{
           hashFiles('scripts/toolchain.pins', 'scripts/native-libraries', 'scripts/c-libraries/**', 'native/markdown/**',
           'native/sqlite/**', 'notices/cmark-gfm-LICENSE.txt', 'notices/sqlite-PUBLIC-DOMAIN.txt') }}
-        restore-keys: c-libraries-aarch64-unknown-linux-gnu-
+        restore-keys: c-libraries-${{ runner.arch == 'ARM64' && 'aarch64' || 'x86_64' }}-unknown-linux-gnu-
 
     - name: Restore the pinned Windows ARM64 C libraries
       if: runner.os == 'Windows' && runner.arch == 'ARM64'

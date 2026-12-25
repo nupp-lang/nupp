@@ -37,6 +37,24 @@ function M.aLateDraftCannotCancelReadyChecks()
     end
 end
 
+-- A pull request and the merge queue wait for the short checks alone, and a
+-- nightly run started on a pull request's head cannot answer for them.
+function M.onlyTheShortChecksHoldUpAPullRequestOrTheQueue()
+    local checks = workflowText(".github/workflows/checks.yml")
+    test(checks:find("\n  pull_request:\n", 1, true) and checks:find("\n  merge_group:\n", 1, true))
+    test(checks:find("\n    name: required-ci\n", 1, true))
+    for _, build in ipairs({"actions/prepare", "bin/nupp", "core-cli", "needs:"}) do
+        test(not checks:find(build, 1, true), "the short checks use " .. build)
+    end
+    local triggers = compilerWorkflow():match("\non:\n(.-)\npermissions:")
+    test(triggers:find("schedule:", 1, true) and triggers:find("workflow_dispatch:", 1, true))
+    for _, event in ipairs({"pull_request:", "merge_group:", "push:"}) do
+        test(not triggers:find(event, 1, true), "the nightly run starts on " .. event)
+    end
+    test(not compilerWorkflow():find("name: required-ci\n", 1, true))
+    test(not compilerWorkflow():find("|| 'required-ci'", 1, true))
+end
+
 function M.onlyContendedPullRequestsAndFullBackgroundRunsLimitLinuxShards()
     local workflow = compilerWorkflow()
     local linux = assert(workflow:match("\n  integration%-linux:\n(.-)\n  %S"))
@@ -73,6 +91,13 @@ end
 function M.requiredCiFailsForUnreportedOrUnsuccessfulSelectedJobs()
     if workflowShellAvailable() then
         test.eq(os.execute("bash .github/scripts/test-required-ci.sh"), 0)
+    end
+end
+
+function M.catalogKernelKeyIncludesTheCheckedPreludeAndProviderModules()
+    local inputs = assert(compilerWorkflow():match("env: &catalog%-key%-inputs(.-)run: &catalog%-key%-script"))
+    for _, path in ipairs({"vm/prelude/**", "src/nupp/runtime/vm/**", "tests/core/units/nupp.lua"}) do
+        test(inputs:find("'" .. path .. "'", 1, true), "catalog kernel cache misses " .. path)
     end
 end
 
@@ -323,6 +348,22 @@ function M.windowsChecksReachTrunkAfterAQueueRun()
     test(gate:find("name: *windows-check-key", 1, true))
 end
 
+function M.linuxQueueCanCheckTheProducerBeforeUnpackingThePrCompiler()
+    local action = workflowText(".github/actions/prepare/action.yml")
+    local cache = assert(action:find("id: corecli", 1, true))
+    local start = assert(action:find("Recover the PR compiler", 1, true))
+    local unpack = assert(action:find("Unpack the compiler handoff", 1, true))
+    test(cache < start and start < unpack)
+    local restore = action:sub(start, assert(action:find("\n    - ", start, true)))
+    test(restore:find("github.event_name == 'merge_group'", 1, true))
+    test(restore:find("steps.corecli.outputs.cache-hit != 'true'", 1, true))
+    test(not restore:find("NUPP_CORE_SECOND_STAGE != '0'", 1, true))
+    local ancestor = assert(restore:match("NUPP_QUEUE_ANCESTOR: ([^\n]+)"))
+    test(ancestor:find("steps.keys.outputs.mode == 'ancestor'", 1, true))
+    test(ancestor:find("steps.corecli.outputs.cache-matched-key != '' && '.nupp/core-cli'", 1, true))
+    test(restore:find('"$COMPILER_CACHE_KEY-stage-0"', 1, true))
+end
+
 function M.temporaryRefsPassCompilerPiecesToTrunkWithoutSavingPrivateCopies()
     local action = workflowText(".github/actions/prepare/action.yml")
     local store = assert(action:match("\n    %- name: Save reusable compiler pieces\n(.-)\n    %- "))
@@ -395,6 +436,28 @@ function M.windowsOnlyReusesPiecesForThePinnedSeedBuild()
     test(save:find("github.ref_name == github.event.repository.default_branch", 1, true))
     test(save:find("steps.seed-modules.outputs.cache-hit != 'true'", 1, true))
     test(save:find("key: *windows-seed-key", 1, true))
+end
+
+function M.windowsQueueSeedsTheNextBuildOnTrunk()
+    local job = assert(compilerWorkflow():match("\n  build%-windows%-arm64%-seed:\n(.-)\n  %S"))
+    local send = assert(job:match("id: send%-seed%-modules\n(.-)\n      %- name:"))
+    test(send:find("github.event_name == 'merge_group'", 1, true))
+    test(send:find("steps.build-seed.outcome == 'success'", 1, true))
+    test(send:find("steps.seed-modules.outputs.cache-hit != 'true'", 1, true))
+    test(send:find("name: *windows-seed-key", 1, true))
+    test(send:find("path: *windows-seed-path", 1, true))
+    local collect = assert(job:match("id: collect%-seed%-modules\n(.-)\n      %- name:"))
+    test(collect:find("steps.stage-one-queue.outputs.restored == 'true'", 1, true))
+    test(collect:find("github.ref_name == github.event.repository.default_branch", 1, true))
+    test(collect:find("QUEUE_RUN: ${{ needs.classify.outputs.queue-run }}", 1, true))
+    test(collect:find("SEED_KEY: *windows-seed-key", 1, true))
+    test(collect:find("PIECES: *windows-seed-path", 1, true))
+    test(collect:find('gh run download "$QUEUE_RUN"', 1, true))
+    test(collect:find('--name "$SEED_KEY" --dir "$PIECES"', 1, true))
+    local save = assert(job:match("id: save%-seed%-modules\n(.-)\n      %- name:"))
+    test(save:find("steps.collect-seed-modules.outputs.ready == 'true'", 1, true))
+    test(save:find("hashFiles('.nupp-cache/windows-seed/pieces/*.record') != ''", 1, true))
+    test(save:find("path: *windows-seed-path", 1, true))
 end
 
 function M.aCoveredPushChecksForACurrentWindowsCompilerBeforeBuildingFromTheSeed()
@@ -1582,10 +1645,6 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
     local workflowText = workflowFile:read("*a"):gsub("\r\n", "\n")
     workflowFile:close()
     test(
-        workflowText:find("types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]", 1, true),
-        "a label added to or removed from an open pull request starts a run"
-    )
-    test(
         workflowText:find(
             "NUPP_CI_WINDOWS_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:windows') }}",
             1,
@@ -1626,6 +1685,52 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
     end
     for _, entry in ipairs(subset) do
         test(not entry.name:find("shared", 1, true) and not entry.name:find("isolated", 1, true), entry.name)
+    end
+end
+
+-- The benchmark process suites and the checked guest tier have legs of their
+-- own. Each runs when its surface is selected, also beside a suite-only
+-- change, and in no other leg.
+function M.selectedSurfacesRunInTheirOwnLegs()
+    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    local groups = dofile("tests/groups.lua")
+    local wanted = {
+        linux = {
+            ["tier-up"] = {select = "--case-shards=" .. table.concat(groups["tier-up"], ","), legs = 2},
+            measurement = {select = "--group=measurement", legs = 2},
+        },
+        ["windows-arm64"] = {["tier-up"] = {kind = "win64-tier", select = "", legs = 1}},
+        macos = {},
+    }
+
+    local function owned(legs, surface, plan)
+        local shards = {}
+        for _, leg in ipairs(legs) do
+            if leg.surface == surface then
+                test.eq(leg.kind, plan.kind or "lane")
+                test.eq(leg.select, plan.select)
+                test.eq(leg.shards, plan.legs)
+                test(not shards[leg.shard], leg.id .. " runs once")
+                shards[leg.shard] = true
+            end
+        end
+        test.eq(#shards, plan.legs, surface .. " runs every shard")
+    end
+
+    for _, platform in ipairs(composer.platforms) do
+        for _, leg in ipairs(composer.compose(platform, true, true)) do
+            test(not leg.surface, leg.name .. " runs only when its surface is selected")
+        end
+        for surface, plan in pairs(wanted[platform.key]) do
+            local selected = {[surface] = true}
+            local full = composer.compose(platform, false, false, false, selected)
+            owned(full, surface, plan)
+            test.eq(#full, #composer.compose(platform, false, false) + plan.legs, "no other surface's leg runs")
+            owned(composer.changedSuites(platform, {"filestest"}, groups, selected), surface, plan)
+            if platform.key == "windows-arm64" then
+                owned(composer.compose(platform, false, false, true, selected), surface, plan)
+            end
+        end
     end
 end
 

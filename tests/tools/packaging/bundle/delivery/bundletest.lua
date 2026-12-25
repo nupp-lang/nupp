@@ -120,7 +120,7 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
     -- what it finds. This one arrives after the fact, the way a native build's does.
     assert(os.execute("mkdir -p '" .. dir .. "/build/native/examples'") == 0)
     local intruder = assert(io.open(dir .. "/build/native/examples/tool.lua", "wb"))
-    intruder:write("#!/usr/bin/env lua\nprint('not a module')\n")
+    intruder:write("#!/usr/bin/env lua\nprint(\"not a module\")\n")
     intruder:close()
     local beside, besideOk = run(dir, "'" .. NUPP .. "' build")
     assert(besideOk, "the build still succeeds beside a foreign tree" .. where .. ": " .. beside)

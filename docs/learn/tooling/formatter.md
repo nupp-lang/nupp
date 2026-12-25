@@ -25,7 +25,7 @@ What a run does with its result follows from how it was called.
 - **`--check`, naming no files, or `--json`** lists the files that are not
   formatted, writes nothing, and exits 1 when that list is non-empty.
 
-With no files named, the subject is every `.nupp` and `.d.nupp` under the
+With no files named, the subject is every `.nupp` file under the
 manifest's include roots, minus build output. `--write` and `--check` together
 is a usage error: one fixes the formatting and the other reports it.
 
@@ -241,20 +241,22 @@ of the same character at least as long as their opener.
 ---
 --- @param id the stable account identifier, which the caller reads from the
 ---     account service's own registry
-local function openSession(id: uint64): Session
+local function open(id: uint64): Session
 ```
 
 ### Method parentheses
 
-A method call left in its sugar form gets its parentheses back:
+A `.nupp` file has no call sugar, so every call already carries its
+parentheses. In a `.lua` file a method call left in its sugar form gets them
+back:
 
 ::: code-group
-```nupp:fragment [Written]
+```lua:norun [Written]
 obj:configure{retries = 3}
 obj:log"starting"
 ```
 
-```nupp:fragment [Formatted]
+```lua:norun [Formatted]
 obj:configure({retries = 3})
 obj:log("starting")
 ```

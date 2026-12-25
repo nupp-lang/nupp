@@ -23,7 +23,7 @@ export function modules(code: string): {string}
         if node.kind == "call" and node.obj and node.args then
             local callee = node.obj
             local direct = callee.kind == "name" and callee.token and callee.token.text == "require"
-            local global = callee.kind == "dotIndex"
+            local globalValue = callee.kind == "dotIndex"
                 and callee.obj
                 and callee.obj.kind == "name"
                 and callee.obj.token
@@ -42,7 +42,7 @@ export function modules(code: string): {string}
                 direct = true
                 argument = node.args.exprs[2]
             end
-            if (direct or global) and argument and argument.kind == "string" then
+            if (direct or globalValue) and argument and argument.kind == "string" then
                 local name = lexer.stringValue(argument.token.text)
                 if name ~= nil then
                     found[name] = true

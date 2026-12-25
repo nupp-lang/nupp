@@ -36,6 +36,12 @@ const PROGRAM = "nupp.runtime.vm.program"
 --- The module the step function is in.
 export const STEP_MODULE = "nupp.runtime.core.gueststep"
 
+--- The module the typed step function is in, generated from the opcode
+--- family files (nupp.build.declarations). Its arms take the dispatch
+--- table's ids the step function leaves free, and each is derived the
+--- same way under the name of its opcode's exported constant.
+export const TYPED_STEP_MODULE = "nupp.runtime.typed.step"
+
 -- The pc is the first of the handler ABI's six arguments, graph parameter 1.
 const HANDLER_PC = 1
 
@@ -62,7 +68,7 @@ export type Runtime = {
 -- constant or a primitive, or nil when it is neither.
 local function externals(d: any): any
     return function(e: any): any
-        if e.global then
+        if e["global"] then
             -- `error(message)`: the raise the native lowering makes of it.
             if e.name ~= "error" then
                 return nil
@@ -177,8 +183,9 @@ end
 --- checked) evaluated with the opcode byte known and the six handler arguments
 --- unknown, under the handler profile, issued by the native service as a
 --- graph of `step`. Answers the evaluator's `{graph, calls, stats}`.
-export function derive(m: Module, opcode: integer, runtime: Runtime): any
-    local module = runtime.session.module(STEP_MODULE)
+export function derive(m: Module, opcode: integer, runtime: Runtime, stepModule: string?): any
+    local stepName = stepModule or STEP_MODULE
+    local module = runtime.session.module(stepName)
     local stepOwner = need(module.exports.step, "the step function is not in the runtime")
     need(stepOwner.nativeABI == "handler", "the step function is not a handler of the runtime")
     local owners: {[string]: any} = {}
@@ -199,7 +206,7 @@ export function derive(m: Module, opcode: integer, runtime: Runtime): any
         local out = evaluate.specialize(m, "step", {}, {
             profile = "handler",
             abi = "handler",
-            module = STEP_MODULE,
+            module = stepName,
             graph = g,
             externals = externals(d),
             -- A helper of the step module that calls the runtime is a leaf
@@ -259,15 +266,19 @@ export function covered(tree: any): {integer}
     return out
 end
 
---- The name every runtime selects and emits dispatched handler `name`
---- under: the step function's module, which it is derived from.
-export function qualified(name: string): string
-    return STEP_MODULE .. "." .. name
-end
-
--- Per unit session, the step function's core form and the opcode each
+-- Per unit session, each step module's core form and the opcode each
 -- dispatched handler name derives from.
 local derivations: any = setmetatable({}, {__mode = "k"})
+
+-- The typed step module's opcodes by the name of their exported constant.
+local function typedOpcodes(tree: any): {[string]: integer}
+    local out: {[string]: integer} = {}
+    for name, constant in pairs(coreform.exportedConstants(tree.root)) do
+        out[name] = constant.value
+    end
+
+    return out
+end
 
 local function derivation(runtime: Runtime): any
     local held = derivations[runtime.session]
@@ -291,6 +302,17 @@ local function derivation(runtime: Runtime): any
             opcode[name] = code
         end
     end
+    local typed: {[string]: integer} = {}
+    local typedModule: any = nil
+    if runtime.session.has(TYPED_STEP_MODULE) then
+        local typedTree = runtime.session.tree(TYPED_STEP_MODULE)
+        typedModule = coreform.desugar(typedTree.root, runtime.session.module(TYPED_STEP_MODULE).path)
+        typed = typedOpcodes(typedTree)
+        for _, code in pairs(typed) do
+            need(not named[code], "the typed opcode " .. code .. " takes an id the step function names")
+            named[code] = true
+        end
+    end
     -- Invalid fills every slot no opcode names: the step function with a
     -- byte none of its arms takes.
     for byte = 0, 255 do
@@ -299,17 +321,45 @@ local function derivation(runtime: Runtime): any
             break
         end
     end
-    held = {m = m, opcode = opcode}
+    held = {m = m, opcode = opcode, typed = typed, typedModule = typedModule}
     derivations[runtime.session] = held
 
     return held
 end
 
+--- The typed opcodes `runtime` derives handlers for, by name: the exported
+--- constants of the typed step module, none when it is not in the runtime.
+export function typedDispatch(runtime: Runtime): {[string]: integer}
+    return derivation(runtime).typed
+end
+
+--- The module dispatched handler `name` is derived from. The step
+--- function's handlers are named as its opcodes are, in mixed case (`K`
+--- among them); a typed opcode's is its constant's name, in upper case.
+export function moduleOf(name: string): string
+    if #name > 1 and name:upper() == name then
+        return TYPED_STEP_MODULE
+    end
+
+    return STEP_MODULE
+end
+
+--- The name every runtime selects and emits dispatched handler `name`
+--- under: the step module it is derived from.
+export function qualified(name: string): string
+    return moduleOf(name) .. "." .. name
+end
+
 --- The graph of dispatched handler `name`, an opcode's name or `Invalid`,
---- derived from the step function of `runtime`. Every dispatched handler is
---- one; a name the step function has no arm for is refused.
+--- derived from the step function of `runtime`, or a typed opcode's
+--- constant name, derived from the typed step function. Every dispatched
+--- handler is one; a name neither step function has an arm for is refused.
 export function dispatched(runtime: Runtime, name: string): any
     local held = derivation(runtime)
+    if moduleOf(name) == TYPED_STEP_MODULE then
+        local code = need(held.typed[name], "the typed step function has no arm for " .. name)
+        return derive(held.typedModule, code, runtime, TYPED_STEP_MODULE).graph
+    end
     local opcode = need(held.opcode[name], "the step function has no arm for " .. name)
 
     return derive(held.m, opcode, runtime).graph

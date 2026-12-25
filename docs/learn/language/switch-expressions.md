@@ -19,11 +19,11 @@ end
 
 ## Static cases
 
-Static cases use primitive Lua equality. An allowed value is:
+Static cases use primitive equality. An allowed value is:
 
 - `nil`, `true`, or `false`;
 - a string literal;
-- a finite Lua number literal, optionally preceded by `-`;
+- a finite numeric literal, optionally preceded by `-`;
 - parentheses around an allowed value; or
 - a name whose checked type is one exact scalar value.
 
@@ -128,9 +128,9 @@ An expression arm produces its expression directly:
 
 ```nupp:fragment
 local path = switch mode do
-    case "read" -> inputPath
-    case "write" -> outputPath
-    else -> defaultPath
+    case "read" -> inputpath
+    case "write" -> outputpath
+    else -> defaultpath
 end
 ```
 
@@ -162,18 +162,11 @@ statement after a yield on the same path, is reported.
 
 ### Contextual `yield`
 
-`yield` is line-sensitive. These remain ordinary Lua calls:
+`yield` is line-sensitive, and `yield(value)` remains an ordinary call. To
+supply a parenthesized expression as an arm result, bind it and yield the name:
 
 ```nupp:fragment
-yield(value)
-yield {value}
-yield "value"
-```
-
-To supply one of those forms as an arm result, bind it and yield the name:
-
-```nupp:fragment
-local answer = {value}
+local answer = (value)
 yield answer
 ```
 

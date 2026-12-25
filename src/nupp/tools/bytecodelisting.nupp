@@ -15,7 +15,7 @@ module nupp.tools.bytecodelisting
 --- `exact` is an instruction, at the source line it was lowered from. `source`
 --- is the echoed source line itself. `derived` is a line about a span rather
 --- than a point -- a function header.
-export type Role = 'exact' | 'source' | 'derived'
+export type Role = "exact" | "source" | "derived"
 
 --- A listing line, and the source line it speaks for. Lines the listing writes
 --- for shape alone -- the blank between functions -- have no entry.

@@ -19,6 +19,13 @@ arena loads and stores, frame bytes, and named refusals. Use a small paired
 native run to confirm that better static counts improve the affected workload.
 Keep the full release acceptance of the owned runtime in its current spec.
 
+These phases wait on the [optimizing tier](optimizing-tier.md#design).
+Before they start, its `opt-retarget-specs` task rewrites this spec as the
+allocator release builds use on both x86-64 and ARM64, held to `clang -O2`
+on the same graph as the
+[owned backend](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design)
+requires.
+
 <!-- task-graph -->
 ```mermaid
 graph TD
@@ -34,15 +41,18 @@ graph TD
   subgraph phase_x64_remnant_pressure["x64-remnant-pressure Address measured register pressure on hot paths"]
     x64_remnant_pressure["x64-remnant-pressure Address measured register pressure on hot paths"]
   end
+  spec_optimizing_tier[["spec optimizing-tier"]]
   x64_call_preservation --> x64_spill_slots
   x64_spill_slots --> x64_fixed_register_uses
   x64_fixed_register_uses --> x64_remnant_pressure
+  spec_optimizing_tier --> x64_call_preservation
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
 - [ ] `x64-call-preservation` Keep frequently used values in registers across calls (**PHASE**)
+  - Depends on spec: `optimizing-tier`
   - Separate call preservation from machine IR optimization. Verify the save and reload sequence against live values, argument moves, result moves, and both host conventions.
   - Record deterministic code and frame counts and the scoped workload comparison. Preserve the call-free vector path and ARM64 output.
 - [ ] `x64-spill-slots` Reuse slots whose live ranges are disjoint (**PHASE**)

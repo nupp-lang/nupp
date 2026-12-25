@@ -33,7 +33,7 @@ local record RawAttribute
     @readonly value: string
 end
 
-local entities: {[string]: string} = {amp = "&", lt = "<", gt = ">", quot = '"', apos = "'"}
+local entities: {[string]: string} = {amp = "&", lt = "<", gt = ">", quot = "\"", apos = "'"}
 
 local function unescape(text: string): string
     local parts: {string} = {}
@@ -207,7 +207,7 @@ export record Reader
                     self.position += 1
                     self:space()
                     local quote = self.input:sub(self.position, self.position)
-                    if quote ~= '"' and quote ~= "'" then
+                    if quote ~= "\"" and quote ~= "'" then
                         error("expected quoted XML attribute", 2)
                     end
                     local last = self.input:find(quote, self.position + 1, true)

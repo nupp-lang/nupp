@@ -57,10 +57,11 @@ provide the corresponding static disjoint-borrow contract.
 
 - One CPU budget covers every supported worker path. Measure disjoint
   borrowed views on the current platform runtime.
-- Jobs run the native entries that `guest-aot` in
-  [compiled-tiers](../compiler/compiled-tiers.md#tasks) compiles ahead of
-  time. Effectful
+- Jobs run native entries compiled ahead of time. Effectful
   borrowed helper calls are outside this plan.
+- `partition-worker-lane-jobs` waits on the
+  [optimizing tier](../compiler/optimizing-tier.md#ahead-of-time-code),
+  which compiles those entries ahead of time on the new core.
 - [Allocator policy](../../done/standard-library/allocator.md#design) remains independent. Existing owners and
   preallocated scratch suffice for the first workloads. A borrowed job never
   takes over responsibility for freeing an arena interior pointer.
@@ -250,7 +251,7 @@ graph TD
     partition_load_imbalance["partition-load-imbalance Measure load imbalance, false sharing, nested work, and small-job crossover"]
     partition_contract_docs["partition-contract-docs Document the partitioned execution contract"]
   end
-  spec_compiled_tiers[["spec compiled-tiers"]]
+  spec_optimizing_tier[["spec optimizing-tier"]]
   partition_operation_surface --> partition_dynamic_borrows
   partition_dynamic_borrows --> partition_overlap_refusal
   partition_overlap_refusal --> partition_disjoint_admission
@@ -270,14 +271,14 @@ graph TD
   partition_batch_execution --> partition_execution_comparison
   partition_batch_execution --> partition_load_imbalance
   partition_batch_execution --> partition_contract_docs
-  spec_compiled_tiers --> partition_worker_lane_jobs
+  spec_optimizing_tier --> partition_worker_lane_jobs
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
 - [ ] `partition-runtime-and-checker` Build workload controls and the checker (**PARALLEL**) (**PHASE**)
-  - [ ] `partition-serial-workloads` Retain serial transform/culling and independent component-update workloads
+  - [x] `partition-serial-workloads` Retain serial transform/culling and independent component-update workloads
     - Retain serial transform/culling and independent component-update workloads over existing spans/SoA columns, with explicit read/write sets and results.
     - The same workloads run through current worker copying or owned moves as distinct controls.
   - [ ] `partition-checked-borrows` Specify and check partition borrowing
@@ -297,7 +298,7 @@ graph TD
         - The checker accepts the actual Tecs-shaped borrowing pattern.
 - [ ] `partition-runtime-foundations` Prepare the shared scheduler and descriptor checks (**PHASE**)
   - [ ] `partition-worker-lane-jobs` Run VM-free jobs on the core's worker lane thread pool
-    - Depends on spec: `compiled-tiers`
+    - Depends on spec: `optimizing-tier`
     - A job runs as a native entry on a worker lane thread and counts against the same `NUPP_WORKER_THREADS` budget as instance workers. No second pool is added.
   - [ ] `partition-descriptor-validation` Validate job descriptors and retain what jobs use
     - [ ] `partition-descriptor-checks` Validate job descriptors and join-time memory visibility

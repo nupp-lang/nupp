@@ -7,7 +7,7 @@ projected: true
 
 ## Design
 
-Status: proposed. The native core will implement these operations on the storage the [table and object design](../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md#design) describes. The public fill, reserve and capacity proposals still need their own measurements and coverage.
+Status: proposed. The native core will implement these operations on the storage the [language core](../../design/planning/rewrite-core/language-core.md) describes. The public fill, reserve and capacity proposals still need their own measurements and coverage.
 
 Improve table allocation, copying, and reuse through constant range filling,
 explicit reservation, and capacity inspection. Follow the
@@ -17,7 +17,7 @@ and use one operation per purpose.
 Related plans:
 
 - [Public API admission](../../todo/standard-library/nupp-api-on-main.md#admission-rule).
-- [Core tables and objects](../../design/runtime/nupp-native-runtime/core-design-tables-and-objects.md#design), which owns
+- [Language core](../../design/planning/rewrite-core/language-core.md), which owns
   physical table storage, growth, tracing, and bulk-write enforcement.
 
 ### Agreed scope
@@ -40,7 +40,7 @@ destination replacement has a different contract from allocating a clone.
 
 ### Baseline and adoption
 
-[`lua.d.nupp`](../../../src/nupp/compiler/decls/lua.d.nupp) declares
+[`globals.nupp`](../../../vm/prelude/globals.nupp) declares
 `table.move`, `table.new`, `table.clear` and `table.clone`.
 [`corelibrary.nupp`](../../../src/nupp/compiler/vm/corelibrary.nupp)
 binds the calls to the native implementation in

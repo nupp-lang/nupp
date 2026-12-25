@@ -81,7 +81,9 @@ end
 -- function with no return does: a Nupp function declared to answer nil is
 -- one, whether it ends or returns bare.
 function M.aFunctionAnsweringNilGivesNoValues()
-    local function nothing() end
+    local function nothing()
+    end
+
     test.eq(select("#", nothing()), 0)
     local buffer = require("bytes").Buffer.create("abc")
     local close = buffer.close
@@ -98,14 +100,17 @@ function M.aLibraryFunctionAnsweringNothingGivesNoValues()
     test.eq(select("#", print()), 0, "print")
     test.eq(select("#", warn("@on")), 0, "warn")
     test.eq(#t, 2, "and each call still did its work")
+
     local function relay(...)
         return ...
     end
+
     test.eq(select("#", relay(table.insert(t, "c"))), 0, "a call given what it answers")
 end
 
 function M.aChunkGivenAnEnvironmentReadsAndWritesOnlyIt()
     local env = {marker = "env"}
+
     local function run(source)
         local chunk = assert(load(source, "=sandboxed", "t", env))
 
@@ -119,11 +124,11 @@ function M.aChunkGivenAnEnvironmentReadsAndWritesOnlyIt()
     test.eq(run("return io and io.open"), nil, "a library function through its table")
     test.eq(run("return (function() return os end)()"), nil, "a nested function's read")
     test.eq(run("local function f() return io end return f()"), nil, "a local function's read")
-    test(not pcall(run, "return io.open('/etc/passwd')"), "a library call")
-    test(not pcall(run, "io.stdout:write('escaped')"), "a method call")
-    test(not pcall(run, "return os.getenv('HOME')"), "a call of a library field")
+    test(not pcall(run, "return io.open(\"/etc/passwd\")"), "a library call")
+    test(not pcall(run, "io.stdout:write(\"escaped\")"), "a method call")
+    test(not pcall(run, "return os.getenv(\"HOME\")"), "a call of a library field")
 
-    run("written = 1; io = 'shadowed'")
+    run("written = 1; io = \"shadowed\"")
     test.eq(env.written, 1, "a write lands in the environment")
     test.eq(rawget(_G, "written"), nil, "and not in the program's globals")
     test.eq(env.io, "shadowed")
@@ -131,12 +136,16 @@ function M.aChunkGivenAnEnvironmentReadsAndWritesOnlyIt()
     test.eq(run("return io"), "shadowed", "a library name reads what was written")
 
     local wrote = nil
-    env.io = {stdout = {write = function(self, text)
-        wrote = text
+    env.io = {
+        stdout = {
+            write = function(self, text)
+                wrote = text
 
-        return self
-    end}}
-    run("io.stdout:write('through the environment')")
+                return self
+            end
+        }
+    }
+    run("io.stdout:write(\"through the environment\")")
     test.eq(wrote, "through the environment", "a method call reaches what the environment holds")
 
     -- `_ENV` is the environment itself, as Lua 5.5 names it. The Rust VM's

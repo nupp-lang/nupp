@@ -92,4 +92,8 @@ local checked: contracts.ClockProvider = {
     sleepuntil = time.sleepuntil,
 }
 
-export = checked
+export const wakeat = checked.wakeat
+export const now = checked.now
+export const walltime = checked.walltime
+export const sleep = checked.sleep
+export const sleepuntil = checked.sleepuntil

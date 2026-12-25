@@ -32,6 +32,9 @@ The Wasm route has no task in any spec. The SIMD route ends at
 `simd-native-route`, so this spec's first task waits on
 [vectorization](../compiler/vectorization.md#tasks). Each phase
 starts with a manual task that a person ticks once its route has landed.
+Vectorization itself waits on the
+[optimizing tier](../compiler/optimizing-tier.md#design), so these packs
+wait on it too.
 
 ### The packs
 

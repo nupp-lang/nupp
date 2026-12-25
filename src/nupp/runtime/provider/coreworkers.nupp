@@ -578,7 +578,6 @@ local function ask(task: any, command: any): (any, string?)
     end
 end
 
---- Whether `value` is a worker task this instance started.
 --- Whether any dedicated worker is still running, so a checkpoint has workers
 --- to find and stop.
 export function anyLive(): boolean
@@ -598,6 +597,7 @@ export function taskMetatable(): any
     return Task
 end
 
+--- Whether `value` is a worker task this instance started.
 export function isTask(value: any): boolean
     return type(value) == "table" and getmetatable(value) == Task
 end

@@ -12,7 +12,7 @@ local record Order
 end
 local orders = serde.binding(Order)
 local bytes = json.encode(orders, Order(id = 9, items = {"tea"}))
-assert(bytes == '{"id":9,"items":["tea"],"note":null}')
+assert(bytes == [=[{"id":9,"items":["tea"],"note":null}]=])
 local order = json.decode(orders, bytes)
 assert(order.items[1] == "tea" and order.note == nil)
 ```
@@ -33,7 +33,7 @@ declared width, and nesting and token counts are bounded. Every failure is a
 
 ## Empty containers
 
-A plain empty Lua table has no shape to read, so it encodes as `{}`. Mark it
+An empty table has no shape to read, so it encodes as `{}`. Mark it
 when it must encode as an array, or use the two sentinels:
 
 ```nupp
@@ -78,17 +78,17 @@ unselected fields are omitted:
 ```nupp
 const json = serde.json
 
-local source = '[{"id": 1, "role": "admin", "profile": {"name": "Ada", "age": 36}}]'
+local source = "[{\"id\": 1, \"role\": \"admin\", \"profile\": {\"name\": \"Ada\", \"age\": 36}}]"
 local users, reason = json.pull(source, json.arrayof({id = true, profile = {name = true}}))
 ```
 
 This is the lower-level path for pull deserializers: it validates the complete
-input but constructs only the Lua values the shape asks for.
+input but constructs only the values the shape asks for.
 
 ## Streaming output
 
 The `own.Closeable` writer emits checked JSON into caller-owned storage without first
-building a Lua table or a complete result string. `endarray()` and
+building a table or a complete result string. `endarray()` and
 `endobject()` end containers, `flush()` publishes a bounded staged batch while
 leaving the document open, and consuming `close()` requires one complete root:
 
@@ -105,8 +105,9 @@ that identity closed; untyped stale references therefore cannot affect a later
 document.
 
 A prepared `serde` JSON traversal can write at the current value
-position. Its recursive walk drains completed fields and list members at
-the same threshold, so a large root does not need to exist as one staged string.
+position. It writes the value's syntax and the key bytes it worked out when it
+was prepared straight into one output, and the writer appends that output in
+one batch.
 
 `encoded(value)` performs ordinary encoding once. `verified(text)` instead
 validates an existing immutable JSON string without decoding or re-encoding it.
@@ -150,9 +151,29 @@ local record Write<T, M is core.Member> is WriteOperation<T>
     @readonly factory: plans.PolicyFactory
     @readonly operation: extensions.Operation<T, M>
     @readonly cache: extensions.Scope
+    -- The value's bytes from its selected encoding in one pass, or nil when it
+    -- has none or the pass fails. A failure is reported by the checked path.
+    function bytes(self, borrows value: T): string?
+        local encoding = self.operation.encoding
+        if encoding == nil then
+            return nil
+        end
+        local out = lowering.out()
+        if not pcall(encoding.emit, encoding, value, out, encoding.dynamic and lowering.Budget() or nil) then
+            return nil
+        end
+
+        return out:text()
+    end
+
     function writeValue(self, borrows value: T, exclusive sink: json.Writer): nil
         local operation = self.operation
         local encoding = operation.encoding
+        local bytes = self:bytes(value)
+        if bytes ~= nil then
+            sink:write(json.fragment(bytes))
+            return
+        end
         if encoding ~= nil then
             local ok, problem = pcall(
                 encoding.write,
@@ -179,8 +200,13 @@ local record Write<T, M is core.Member> is WriteOperation<T>
     end
 
     function encode(self, borrows value: T): string
+        local bytes = self:bytes(value)
+        if bytes ~= nil then
+            return bytes
+        end
         local buffer = require("nupp.io.internal.bytes").newBuffer()
         self:append(value, buffer)
+
         return buffer:tostring()
     end
 end
@@ -219,7 +245,10 @@ local record Read<T, M is core.Member> is ReadOperation<T>
         local operation = self.operation
         local native = self.native
         if native ~= nil and native:accepts(bytes) then
-            return native:decode(bytes)
+            local value, decoded = native:attempt(bytes)
+            if decoded then
+                return value as T
+            end
         end
         local cursor = syntax.reader(bytes:sub(1))
         local source = contexts.builder(identity, self.factory as table, context):freeze()
@@ -438,7 +467,7 @@ export const defaultpolicy: plans.PolicyFactory = defaults.factory
 --- )
 --- assert(not pcall(json.encode, title, "Dune"))
 --- local plain = json.codec(json.membernamepolicy)
---- assert(plain:encode(title, "Dune") == '"Dune"')
+--- assert(plain:encode(title, "Dune") == [["Dune"]])
 --- ```
 export const membernamepolicy: plans.PolicyFactory = documentValues.memberNames
 
@@ -499,7 +528,7 @@ local shared = codec()
 ---     left: string
 ---     right: string?
 --- end
---- assert(json.encode(serde.binding(Pair), Pair(left = "a")) == '{"left":"a","right":null}')
+--- assert(json.encode(serde.binding(Pair), Pair(left = "a")) == [[{"left":"a","right":null}]])
 --- ```
 ---
 --- @param binding the value's binding
@@ -533,7 +562,7 @@ end
 ---     low: integer
 ---     high: integer = 100
 --- end
---- local range = json.decode(serde.binding(Range), '{"low":5}')
+--- local range = json.decode(serde.binding(Range), [[{"low":5}]])
 --- assert(range.low == 5 and range.high == 100)
 --- ```
 ---
@@ -571,7 +600,7 @@ end
 --- json.writevalue(serde.binding(Tag), Tag(name = "x"), writer)
 --- writer:endarray()
 --- writer:close()
---- assert(buffer:tostring() == '[{"name":"x"}]')
+--- assert(buffer:tostring() == "[{\"name\":\"x\"}]")
 --- ```
 ---
 --- @param binding the value's binding
@@ -679,7 +708,7 @@ end
 --- ```
 --- @param text the complete JSON document
 --- @param nullValue the value used for JSON null, or nil to drop nulls
---- @return the decoded Lua value, or nil when the text is not one document
+--- @return the decoded value, or nil when the text is not one document
 --- @return why the text is not one JSON document, when it is not
 --- @export
 export const decodevalue = json.decode
@@ -701,7 +730,7 @@ export const decodevalue = json.decode
 --- @param text the complete JSON document
 --- @param shape the fields and array members to materialize
 --- @param nullValue the value used for JSON null, or nil to drop nulls
---- @return the selected Lua value, or nil when the text cannot be pulled
+--- @return the selected value, or nil when the text cannot be pulled
 --- @return why the text cannot be pulled, when it cannot
 --- @export
 export const pull = json.pull
@@ -722,7 +751,7 @@ export const pull = json.pull
 --- @export
 export const arrayof = json.arrayOf
 
---- Marks a Lua table as a JSON array, including while it is empty.
+--- Marks a table as a JSON array, including while it is empty.
 ---
 --- ```nupp
 --- local values = serde.json.asarray({})
@@ -733,7 +762,7 @@ export const arrayof = json.arrayOf
 --- @export
 export const asarray = json.asArray
 
---- Marks a Lua table as a JSON object.
+--- Marks a table as a JSON object.
 ---
 --- ```nupp
 --- const json = serde.json
@@ -764,7 +793,7 @@ export const asobject = json.asObject
 --- @export
 export const isarray = json.isArray
 
---- Serializes one Lua value as JSON.
+--- Serializes one value as JSON.
 ---
 --- ```nupp
 --- local text = serde.json.encodevalue({answer = 42})
@@ -776,7 +805,7 @@ export const isarray = json.isArray
 --- @export
 export const encodevalue = json.encode
 
---- Encodes a Lua value once for trusted raw insertion by a `Writer`.
+--- Encodes a value once for trusted raw insertion by a `Writer`.
 ---
 --- The returned handle retains immutable encoded bytes. Each later write copies
 --- those bytes directly to its destination without walking or validating the value.

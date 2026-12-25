@@ -171,10 +171,10 @@ export const source: suspensionContract.Provider.["source"] = suspension.source
 export const cansuspend: suspensionContract.Provider.["cansuspend"] = suspension.canSuspend
 
 --- Creates a cancellation value shared by suspension, tasks and worker lanes.
-export const newcancellation = cancellation.create
+export const newcancellation: function(operation: string, reason: string?): any = cancellation.create
 
 --- Tests cancellation identity without parsing its message.
-export const iscancellation = cancellation.is
+export const iscancellation: function(value: any): boolean = cancellation.is
 
 --- Creates a coroutine inheriting the handler active at creation.
 ---
@@ -185,7 +185,7 @@ export const create: suspensionContract.Create = constructors.create
 
 --- Returns a callable coroutine inheriting the handler active at creation.
 ---
---- Arguments, yielded values and results retain Lua's value packs. Failures
+--- Arguments, yielded values and results keep their value packs. Failures
 --- raise in the caller, including cancellation from the inherited installation.
 export const wrap = constructors.wrap
 

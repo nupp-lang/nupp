@@ -1,0 +1,6 @@
+@!internal
+module nupp.compiler.nativecdecl
+
+const service = require("nupp.compiler.corecdecl")
+
+export const request = service.request

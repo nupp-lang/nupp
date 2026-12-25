@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: mtdowling/avoozl
-          ref: 4169645673b4cea9e93d491f81c6a2c4f321cd2c
+          ref: 90799962b73cf5f764fadfc8d413242f7a054b32
           path: .avoozl
           sparse-checkout: skill/scripts
           persist-credentials: false

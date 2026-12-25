@@ -802,6 +802,34 @@ export function result(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64)
     return catalog.scalar(native.load64(signature, native.fieldOffset<catalog.Signature>("resultKind")), value)
 end
 
+-- A return whose value `result` refused. A value its signature does not
+-- admit, such as the nil a read past the end of an `{int64}` gives a function
+-- declared to return int64, raises "bad result (number expected, got nil)"
+-- at the return, a guest error a protected call takes; a return that is not
+-- the running frame's ends the entry as invalid.
+export function refuseResult(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64): nil
+    local found = current(ctx, frame, pc)
+    if found == 0ULL then
+        fail(ctx, frame, pc, INVALID)
+        return
+    end
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local id = native.load64(native.pointer(found), native.fieldOffset<catalog.Function>("signature"))
+    local signature = native.offset(
+        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("signatures")),
+        native.index(id * native.sizeOf<catalog.Signature>())
+    )
+    local kind = native.load64(signature, native.fieldOffset<catalog.Signature>("resultKind"))
+    local expected = librarytexts.TEXT_NUMBER
+    if kind == catalog.BOOLEAN then
+        expected = librarytexts.TEXT_BOOLEAN
+    elseif kind == catalog.NIL then
+        expected = librarytexts.TEXT_NIL
+    end
+    guestscope.raise(ctx, texts.checkedResult(ctx, expected, value), 1ULL)
+    fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+end
+
 export function root(ctx: voidptr, frame: voidptr): uint64
     if native.address(frame) ~= native.load64(ctx, context.ORIGINAL_ROOT) then
         return 0ULL

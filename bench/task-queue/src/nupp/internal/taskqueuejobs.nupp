@@ -1,0 +1,24 @@
+module nupp.internal.taskqueuejobs
+
+export record Timing
+    id: integer
+    entered: number
+    finished: number
+    checksum: integer
+end
+
+export function cpu(id: integer, iterations: integer): Timing
+    const entered = os.monotonic()
+    local checksum = id
+    for iteration = 1, iterations do
+        checksum = (checksum * 33 + iteration) & 0xFFFF
+    end
+
+    return Timing(id = id, entered = entered, finished = os.monotonic(), checksum = checksum)
+end
+
+export function hold(id: integer, milliseconds: number): Timing
+    const entered = os.monotonic()
+    coroutine.sleep(milliseconds)
+    return Timing(id = id, entered = entered, finished = os.monotonic(), checksum = 0)
+end

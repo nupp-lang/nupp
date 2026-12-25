@@ -229,13 +229,13 @@ same description. It reports eligibility and each field's identity, ordinal,
 type-graph edge, and C type name, without choosing a target row count.
 
 ```nupp:fragment
-local firstIdentity = comptime do
+local identity = comptime do
     local info = types.reflect(Particle)
     assert(info.soa.eligible)
     return info.soa.fields[1].identity
 end
 
-print(firstIdentity)
+print(identity)
 ```
 
 Use semantic reflection to generate storage and snapshot adapters. Use runtime
@@ -253,21 +253,15 @@ for index = 1, #rows do
 end
 ```
 
-See [ahead-of-time.md](../../performance/ahead-of-time/index.md) for what an `@aot`
-kernel admits.
+### SIMD row views
 
-### Native AOT row views
-
-A native CPU `@aot` kernel accepts `borrows rows: span.Span<T, "columnar">` for reads or
+Use `borrows rows: span.Span<T, "columnar">` for reads or
 `exclusive rows: span.WriteSpan<T, "columnar">` for writes. Indexed scalar
 fields address the original columns, including when the caller passes a slice.
-The private native call receives column pointers and a row count; entry and
-exit copy no row payloads.
 
 ```nupp:fragment
 local array = table.Array
 
-@aot
 local function advance(exclusive rows: span.WriteSpan<Particle, "columnar">, dt: float): nil
     local species = simd.species(array.float)
     for at, active in species:over(#rows) do
@@ -286,13 +280,6 @@ A column load under a full chunk of `over` is the whole-vector load the loop's b
 The field loads address contiguous columns, including slices. Ordinary
 length guards can relate separate views, and shared views may overlap. The
 existing ownership rules still reject incompatible exclusive overlaps.
-
-The initial native form requires a visible local struct with numeric storage
-fields supported by AOT spans. It supports row counts, direct field reads, stores, and compound
-updates under the usual AOT bounds proofs. Whole-row values, dynamic field
-selection, constructing views inside the kernel, and passing views through
-native helpers are not admitted. Wasm and GPU row-view entries are also refused;
-their existing span entry forms remain available.
 
 ## Snapshots and ECS storage
 

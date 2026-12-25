@@ -106,7 +106,7 @@ local LIB = table.concat(
     "\n"
 )
 
-local APP = table.concat({"local lib = require('lib')", "print(lib.double(21))",}, "\n")
+local APP = table.concat({"local lib = require(\"lib\")", "print(lib.double(21))",}, "\n")
 
 function M.buildEmitsTheDependencyClosure()
     local dir = tempProject({["nupp.lua"] = binaryManifest(), ["lib.nupp"] = LIB, ["main.nupp"] = APP,})
@@ -260,11 +260,11 @@ function M.buildReportsErrorsInDependencies()
     os.execute("rm -rf '" .. dir .. "'")
 end
 
-function M.declarationFilesPreservePropertyCapabilities()
+function M.sourceInterfacesPreservePropertyCapabilities()
     local dir = tempProject({
         ["nupp.lua"] = 'return {include = {"."}}\n',
         [
-            "cell.d.nupp"
+            "cell.nupp"
         ] = table.concat(
             {
                 "local cell: {",
@@ -272,7 +272,7 @@ function M.declarationFilesPreservePropertyCapabilities()
                 "    @writeonly value: string | integer,",
                 "    @readonly [string]: string,",
                 "    @writeonly [string]: string | integer",
-                "}",
+                ' } = {value = "ready"}',
                 "return cell",
             },
             "\n"
@@ -281,11 +281,11 @@ function M.declarationFilesPreservePropertyCapabilities()
             "main.nupp"
         ] = table.concat(
             {
-                "local cell = require('cell')",
+                "local cell = require(\"cell\")",
                 "cell.value = 42",
                 "local value: string = cell.value",
-                "cell['answer'] = 42",
-                "local indexed: string? = cell['answer']",
+                "cell[\"answer\"] = 42",
+                "local indexed: string? = cell[\"answer\"]",
                 "local input: {@readonly value: string | integer} = cell",
                 "local output: {@writeonly value: string} = cell",
                 "return {value, indexed, input, output}",
@@ -294,8 +294,12 @@ function M.declarationFilesPreservePropertyCapabilities()
         ),
     })
     local out = nupp(dir, "check main.nupp")
-    testAssert.eq(out, "", "property capabilities survive declaration files: " .. out)
-    os.execute("rm -rf '" .. dir .. "'")
+    testAssert.eq(out, "", "property capabilities survive an import: " .. out)
+    local fs = require("nupp.compiler.fs")
+    assert(fs.writeFile(dir .. "/cell.d.nupp", 'return {value = "stale"}'))
+    local migration = nupp(dir, "check")
+    assert(migration:find("NUPP1002", 1, true) and migration:find("cell.nupp", 1, true), migration)
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.importCWritesAModule()
@@ -529,7 +533,7 @@ return {
       targets = {
          tools = {kind = "modules", entries = {"tools.main"}},
          app = {kind = "modules", description = "Build the application",
-            entries = {"app.main"}, resources = {"src/app/*.d.nupp"}},
+            entries = {"app.main"}, resources = {"src/app/*.json"}},
       },
    },
    test = {build = "app", argv = {"luajit", "tests/run.lua"},
@@ -699,7 +703,7 @@ end
 function M.checksModulesNothingRequires()
     local dir = tempProject({
         ["nupp.lua"] = SOURCE_SET_MANIFEST,
-        ["src/app/main.nupp"] = "print('main')\n",
+        ["src/app/main.nupp"] = "print(\"main\")\n",
         [
             "src/app/orphan.nupp"
         ] = "local orphan = {}\n\nfunction orphan.wrong(): string\n" .. "    return 42\nend\n\nreturn orphan\n",
@@ -722,8 +726,8 @@ return {
    }}},
 }
 ]],
-        ["src/app/main.nupp"] = "return require('shared.answer')\n",
-        ["src/app/plugin.nupp"] = "return {name = 'selected'}\n",
+        ["src/app/main.nupp"] = "return require(\"shared.answer\")\n",
+        ["src/app/plugin.nupp"] = "return {name = \"selected\"}\n",
         -- A static dependency is part of the target even when its file sits outside the
         -- selected directory.
         ["src/shared/answer.nupp"] = "return 42\n",

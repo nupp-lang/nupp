@@ -1,7 +1,7 @@
 module nupp.runtime.core.guesthash
 
 -- The digests a program reaches through the file calls' LibCall (HOST_FILES),
--- from HASH_FIRST to HASH_LAST (librarylayouts): hashcalls.d.nupp's. The
+-- from HASH_FIRST to HASH_LAST (librarylayouts): hashcalls.nupp's. The
 -- compiler's content digest (two XXH64s, nupp.compiler.hash) and SHA-256
 -- (nupp.digest.internal.sha256) run here over a string's bytes, answering
 -- the same lowercase hex digits the program's own Nupp spelling of each does,
@@ -489,6 +489,34 @@ end
 -- SHA-256 of a byte range that stays live during the call, as 64 hex digits.
 export function sha256Bytes(ctx: voidptr, source: voidptr, count: uint64): uint64
     return sha256Text(ctx, source, count, 0ULL, 0ULL, 0ULL)
+end
+
+-- The caller owns the scratch and admits the source and expected ranges.
+-- The digest checks freshness of native code in an admitted bundle.
+export function matchesDigest(
+    scratch: voidptr,
+    scratchBytes: uint64,
+    source: voidptr,
+    count: uint64,
+    expected: voidptr
+): uint64
+    if scratchBytes < XXH_HEX + XXH_WORDS then
+        return 0ULL
+    end
+    local words = native.offset(scratch, native.index(XXH_HEX))
+    digests(source, count, words)
+    hex(scratch, native.load64(words, 0), NIBBLES)
+    hex(native.offset(scratch, native.index(NIBBLES)), native.load64(words, 8), NIBBLES)
+    local at: uint64 = 0ULL
+    while at < XXH_HEX do
+        local offset = native.index(at)
+        if native.load64(scratch, offset) ~= native.load64(expected, offset) then
+            return 0ULL
+        end
+        at = at + SLOT
+    end
+
+    return 1ULL
 end
 
 -- Hashes the original catalog, its admitted chunks and any published routes.

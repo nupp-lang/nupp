@@ -147,7 +147,12 @@ function M.reportsEachPathWithAnImportFix()
         assert(found[1].help == 'add `const files = require("app.files")` and write `files`', found[1].help)
         local edits = found[1].fixes[1].edits
         assert(#edits == 3, "one insertion and a replacement per path, not the whole file: " .. #edits)
-        assert(organized(source, env) == 'const files = require("app.files")\n\nreturn files.read("a"), files.exists("b")\n')
+        assert(
+            organized(
+                source,
+                env
+            ) == 'const files = require("app.files")\n\nreturn files.read("a"), files.exists("b")\n'
+        )
     end)
 end
 
@@ -239,7 +244,10 @@ function M.importsFollowModuleHeaderAndPreserveDocblocks()
     local output = userOrganized(
         'module app.reader -- module comment\n\n--- Read a file.\nexport function read(): string?\nreturn app.files.read("a")\nend\n'
     )
-    assert(output:find('module app.reader -- module comment\n\nconst files = require("app.files")\n\n--- Read', 1, true), output)
+    assert(
+        output:find('module app.reader -- module comment\n\nconst files = require("app.files")\n\n--- Read', 1, true),
+        output
+    )
     assert(output:find('--- Read a file.\nexport function read', 1, true), output)
 end
 
@@ -248,7 +256,7 @@ function M.keepsModuleDocumentationAheadOfImports()
         '--[[A documented module.]]\nmodule format\n\nexport function read(): (string?, string?)\nreturn app.files.read("a")\nend\n'
     )
     assert(output:find('--[[A documented module.]]\nmodule format\n\nconst files', 1, true), output)
-    local documented = require("nupp.tools.doc.extract").extract(output, FILE, "format")
+    local documented = require("nupp.tools.doc.internal.extract").extract(output, FILE, "format")
     assert(documented.text == "A documented module.", documented.text)
 end
 
@@ -273,12 +281,14 @@ function M.theFixWritesFormattedSource()
     end)
 end
 
-function M.skipsPlainLuaDeclarationsAndGeneratedFiles()
+function M.skipsPlainLuaAndGeneratedFiles()
     withUserModules(function(env)
         local source = 'return app.files.read("a")\n'
         assert(#diagnostics(source, env, "example.lua") == 0)
         local declared = 'local read: function(string): (string?, string?) = app.files.read\n'
-        assert(#diagnostics(declared, env, "ambient.d.nupp") == 0)
+        assert(#diagnostics(declared, env, "ambient.nupp") > 0)
+        local retired = parser.parse(declared, "ambient.d.nupp")
+        assert(retired.errors[1].code == "NUPP1002", "an obsolete path cannot opt a source out of linting")
         local result = parser.parse(source, FILE)
         for _, diagnostic in ipairs(check.check(result, FILE, env, {generatedSource = true})) do
             assert(diagnostic.code ~= CODE, "a generated file reports nothing")
@@ -311,7 +321,7 @@ end
 -- written, however the binding was made, so there is no module path to replace.
 function M.leavesPathsThroughALocalBinding()
     for _, source in ipairs({
-        "local pool = require('table')\nlocal record Event\n    id: integer\nend\nreturn pool.Pool(Event, 4)\n",
+        "local pool = require(\"table\")\nlocal record Event\n    id: integer\nend\nreturn pool.Pool(Event, 4)\n",
         "local arena = table\nlocal struct Sample\n    value: float\nend\nreturn arena.Pool(Sample, 8)\n",
     }) do
         local found = diagnostics(source)
@@ -325,8 +335,7 @@ function M.keepsInnerAnnotationsBeforeImports()
 end
 
 function M.keepsDirectBuiltinTypeAliases()
-    local source =
-        'local type Bytes = bytes.span.Span\nlocal function count(values: Bytes<uint8>): integer\nreturn #values\nend\nreturn count\n'
+    local source = 'local type Bytes = bytes.span.Span\nlocal function count(values: Bytes<uint8>): integer\nreturn #values\nend\nreturn count\n'
     assert(#diagnostics(source) == 0)
     compile(source)
 end
@@ -374,7 +383,6 @@ end
 
 function M.ambientDeclarationsKeepTheirQualifiedNamespaces()
     local source = '@comptime local function read(): io.http.FileBody return io.http.file("a") end\n'
-    assert(#diagnostics(source, nil, "prelude.d.nupp") == 0)
     assert(#diagnostics(source) == 0)
     assert(#diagnostics((source:gsub("@comptime ", ""))) == 0)
 end

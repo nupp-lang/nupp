@@ -2259,7 +2259,7 @@ end
 local function guestStore(ev: any, s: any): nil
     local node = s.node
     local prepared: any = {}
-    if s.global and node ~= nil and node.kind == "name" then
+    if s["global"] and node ~= nil and node.kind == "name" then
         -- A global, which the profile's target names and stores.
     elseif node == nil or node.kind ~= "dotIndex" and node.kind ~= "bracketIndex" then
         refuse(ev, s, "store outside its checked target")
@@ -2724,7 +2724,7 @@ local function evalExpression(ev: any, e: any): any
         -- handler's `error`.
         local bound: any = nil
         if not LIBRARIES[e.name] and ev.options.externals then
-            bound = ev.options.externals({global = true, name = e.name}, ev.calleeSite == e)
+            bound = ev.options.externals({["global"] = true, name = e.name}, ev.calleeSite == e)
         end
         if bound ~= nil then
             return bound
@@ -2991,7 +2991,7 @@ local function loopFacts(ev: any, s: any): any
                 end
                 opaque = true
                 expression(st.source)
-            elseif kind == "store" and st.global then
+            elseif kind == "store" and st["global"] then
                 opaque = true
                 expression(st.value)
             elseif kind == "store" then
@@ -4189,7 +4189,7 @@ exec = function(ev: any, stats: {any}, start: integer?, within: boolean?): nil
             end)
         elseif kind == "store"
             and ev.unit ~= nil
-            and not s.global
+            and not s["global"]
             and s.node ~= nil
             and s.node.kind == "dotIndex"
             and ev.unit.fielded(s.node)
@@ -4207,7 +4207,7 @@ exec = function(ev: any, stats: {any}, start: integer?, within: boolean?): nil
                     return unitOperand(ev, s, s.value, kind)
                 end
             )
-        elseif kind == "store" and ev.tagged and s.global then
+        elseif kind == "store" and ev.tagged and s["global"] then
             ev.guestStore(ev, s)
         elseif kind == "store" and ev.tagged and s.member then
             -- `function a.b:c()`: the profile makes the closure and stores it.

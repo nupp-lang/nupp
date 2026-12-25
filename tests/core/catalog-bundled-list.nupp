@@ -20,13 +20,13 @@ end
 package.preload["nupp.embedded"] = function(): any
     return nil
 end
-local listed, found = pcall(resources.list, "/decls")
+local listed, found = pcall(resources.list, "/prelude")
 check(listed)
 local prelude = false
 for _, path in ipairs(listed and found as {string} or {}) do
-    prelude = prelude or path == "/decls/prelude.d.nupp"
+    prelude = prelude or path == "/prelude/namespaces.nupp"
 end
 check(prelude)
-check(prelude and resources.source("/decls/prelude.d.nupp") ~= nil)
+check(prelude and resources.source("/prelude/namespaces.nupp") ~= nil)
 
 export const result = score

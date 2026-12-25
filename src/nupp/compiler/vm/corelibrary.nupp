@@ -564,13 +564,13 @@ local subjectrows: {Subject} = {
             {name = "STORAGE_LOAD", id = 229},
             {name = "STORAGE_STORE", id = 230},
             -- A struct's type id, which names its declaration beside its
-            -- bytes: struct(kind, count, key) allocates as allocate does,
+            -- bytes: structure(kind, count, key) allocates as allocate does,
             -- each element a struct of the declaration `key` names;
             -- typed(storage, key) makes a view one; istype(value, key) tests
             -- one; and declare(key, metatable) gives a declaration's structs
             -- the metatable their fields are read and written through by
             -- name.
-            {name = "STRUCT_NEW", id = 231, call = "storagecalls.struct", min = 3, max = 3},
+            {name = "STRUCT_NEW", id = 231, call = "storagecalls.structure", min = 3, max = 3},
             {name = "STRUCT_TYPED", id = 232, call = "storagecalls.typed", min = 2, max = 2},
             {name = "STRUCT_IS", id = 233},
             {name = "STRUCT_DECLARE", id = 234, call = "storagecalls.declare", min = 2, max = 2}
@@ -1367,10 +1367,18 @@ export function groups(): {Group}
     return result
 end
 
--- The declaration modules whose calls are file operations, by module name,
--- and the name a call of each is spelled with.
+--- Map each checked provider to the prefix of its library operations.
 export function callmodules(): {[string]: string}
-    local result = {}
+    local result: {
+        [string]: string
+    } = {
+        ["nupp.runtime.rawcoroutine"] = "coroutine",
+        ["nupp.runtime.storagecalls"] = "storagecalls",
+        ["nupp.runtime.hostcalls"] = "hostcalls",
+        ["nupp.runtime.buffercalls"] = "buffercalls",
+        ["nupp.runtime.foreigncalls"] = "foreigncalls",
+        ["nupp.runtime.scalarcalls"] = "scalarcalls"
+    }
     for _, group in ipairs(grouprows) do
         for _, name in ipairs(group.modules) do
             result["nupp.runtime." .. name] = name

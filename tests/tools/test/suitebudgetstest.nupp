@@ -1,0 +1,167 @@
+-- The suites' time budgets (tests/budgets.lua), called in process as the runner
+-- calls them, as the test suite reset's Time budgets section says: every suite
+-- has a budget, a declared one gives its reason within the cap, a run reports
+-- each suite over budget, and on the reference runner a kept suite more than a
+-- quarter over fails.
+local test = require("assert")
+local triage = require("tests.triage")
+local suite = {}
+
+local function budgets(): any
+    local chunk = loadfile("tests/budgets.lua")
+    test(chunk ~= nil, "tests/budgets.lua does not load")
+
+    return (chunk as function(): any)()
+end
+
+local function read(path: string): string
+    local file = assert(io.open(path, "rb"), "cannot read " .. path)
+    local text = file:read("*a") as string
+    file:close()
+
+    return text
+end
+
+local function shared(_: string): string
+    return "shared"
+end
+
+local function record(name: string, ms: number, status: string?): {[string]: any}
+    return {suite = name, durationMs = ms, status = status}
+end
+
+function suite.everySuiteHasABudgetInEveryLane(): nil
+    local policy = budgets()
+    for _, entry in ipairs(triage.suites()) do
+        for _, lane in ipairs({"shared", "shell", "isolated"}) do
+            local seconds = policy.budget(entry.suite, lane)
+            test(type(seconds) == "number" and seconds > 0, entry.suite .. " has no budget in the " .. lane .. " lane")
+        end
+    end
+end
+
+function suite.aDeclaredBudgetGivesItsReasonWithinTheCap(): nil
+    local policy = budgets()
+    local listed: {[string]: string} = {}
+    for _, entry in ipairs(triage.suites()) do
+        listed[entry.suite] = entry.disposition
+    end
+    for name, declared in pairs(policy.DECLARED) do
+        local suiteName = name as string
+        test(listed[suiteName] ~= nil, suiteName .. " declares a budget but is not a suite")
+        test(
+            declared.seconds <= policy.CAP,
+            suiteName .. " declares more than the " .. tostring(policy.CAP) .. " s cap"
+        )
+        test(declared.seconds > policy.LANES.shared, suiteName .. " declares no more than the default")
+        test(type(declared.reason) == "string" and #declared.reason >= 10, suiteName .. " gives no reason")
+    end
+end
+
+function suite.aRunReportsEverySuiteOverBudgetFurthestFirst(): nil
+    local policy = budgets()
+    local over = policy.over(
+        {
+            record("fasttest", 500),
+            record("slowtest", 3000),
+            record("slowertest", 9000),
+            record("reusedtest", 9000, "cached"),
+        },
+        shared
+    )
+    test(#over == 2, "two suites are over")
+    test(over[1].suite == "slowertest" and over[1].budgetMs == 1000, "the furthest over comes first")
+    test(over[2].suite == "slowtest" and over[2].ratio == 3, "each carries how far over it is")
+end
+
+function suite.aSuitesSlicesAddUpToItsTime(): nil
+    local policy = budgets()
+    local times = policy.measured({record("slicedtest", 600), record("slicedtest", 600)})
+    test(times.slicedtest == 1200, "slices add up")
+    test(#policy.over({record("slicedtest", 600), record("slicedtest", 600)}, shared) == 1, "the sum is judged")
+end
+
+function suite.onlyAKeptSuitePastTheSlackFails(): nil
+    local policy = budgets()
+    local over = policy.over(
+        {record("keptslowtest", 1200), record("keptslowertest", 1300), record("portedtest", 5000),},
+        shared
+    )
+    local dispositions: {[string]: string} = {keptslowtest = "keep", keptslowertest = "keep", portedtest = "port"}
+    local failing = policy.failing(over, function(name: string): string?
+        return dispositions[name]
+    end)
+    test(#failing == 1 and failing[1].suite == "keptslowertest", "only the kept suite past the slack fails")
+end
+
+function suite.theReferenceRunnerIsTheHostedLinuxArm64Runner(): nil
+    local policy = budgets()
+
+    local function environment(values: {[string]: string}): function(string): string?
+        return function(name: string): string?
+            return values[name]
+        end
+    end
+
+    local hosted = {
+        GITHUB_ACTIONS = "true",
+        RUNNER_ENVIRONMENT = "github-hosted",
+        RUNNER_OS = "Linux",
+        RUNNER_ARCH = "ARM64"
+    }
+    test(policy.onReferenceRunner(environment(hosted)), "the hosted Linux arm64 runner is the reference")
+    local x64 = {
+        GITHUB_ACTIONS = "true",
+        RUNNER_ENVIRONMENT = "github-hosted",
+        RUNNER_OS = "Linux",
+        RUNNER_ARCH = "X64"
+    }
+    test(not policy.onReferenceRunner(environment(x64)), "another architecture is not")
+    local hostedElsewhere = {
+        GITHUB_ACTIONS = "true",
+        RUNNER_ENVIRONMENT = "self-hosted",
+        RUNNER_OS = "Linux",
+        RUNNER_ARCH = "ARM64"
+    }
+    test(not policy.onReferenceRunner(environment(hostedElsewhere)), "a self-hosted runner is not")
+    test(not policy.onReferenceRunner(environment({})), "a local run is not")
+    local scheduled: {[string]: string} = {GITHUB_EVENT_NAME = "schedule"}
+    local queued: {[string]: string} = {GITHUB_EVENT_NAME = "merge_group"}
+    for name, value in pairs(hosted) do
+        scheduled[name], queued[name] = value, value
+    end
+    test(policy.enforced(environment(scheduled)), "a scheduled run on the reference runner fails over-budget suites")
+    test(not policy.enforced(environment(queued)), "a merge queue run only reports them")
+    test(not policy.enforced(environment(hosted)), "a run of no event only reports them")
+end
+
+function suite.theRunnerReadsTheRecordsDispositions(): nil
+    local policy = budgets()
+    local read_, problem = policy.dispositions(read("tests/triage.nupp"))
+    test(read_ ~= nil, "the runner cannot read the record: " .. tostring(problem))
+    local count = 0
+    for _, entry in ipairs(triage.suites()) do
+        count = count + 1
+        test(read_[entry.suite] == entry.disposition, entry.suite .. " reads differently to the runner")
+    end
+    local seen = 0
+    for _ in pairs(read_) do
+        seen = seen + 1
+    end
+    test(seen == count, "the runner reads the same suites")
+end
+
+function suite.theBudgetListingCarriesEachSuitesLastTimeAndReason(): nil
+    local policy = budgets()
+    local declared: string = ""
+    for name in pairs(policy.DECLARED) do
+        declared = name as string
+        break
+    end
+    local rows = policy.rows({"quicktest", declared}, shared, {quicktest = 200, [declared] = 999999})
+    test(rows[1].budget == 1 and rows[1].last == 0.2 and not rows[1].over, "a suite within its budget")
+    test(rows[1].reason == nil, "a default budget has no reason")
+    test(rows[2].over and rows[2].reason ~= nil, "a declared budget carries its reason")
+end
+
+return suite

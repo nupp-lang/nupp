@@ -4,9 +4,8 @@ order: 50
 
 # Nupp syntax
 
-Nupp's grammar has two layers: LuaJIT's Lua dialect, and a typed layer written
-on top of it. Both are implemented, and
-[the ABNF grammar](../../reference/grammar.md) is the normative definition.
+Use `local` to bind a name and `for` to iterate over values. The compiler
+infers the types of `prices` and `total` from their initial values.
 
 ```nupp
 local prices = {10, 20, 30}
@@ -16,14 +15,7 @@ for _, price in ipairs(prices) do
 end
 ```
 
-Everything there is level 0, the untyped base. Level 1 is the annotations,
-declarations, and contracts the checker reads.
-
-## Level 0: untyped base
-
-Level 0 is LuaJIT 3.0's dialect in full. See [the syntax-extension umbrella
-issue](https://github.com/LuaJIT/LuaJIT/issues/1475) for the extensions LuaJIT
-tracks. Nupp implements every one of them and takes nothing away.
+## Expressions and statements
 
 ### Bit and arithmetic operators
 
@@ -47,25 +39,38 @@ total *= 2
 total //= 3
 ```
 
-### Customary operators
+### One spelling per operator
 
-`!`, `&&`, `||`, and `!=` mean `not`, `and`, `or`, and `~=`. The ternary
-`c ? a : b` chooses between two expressions.
+Logic is written `not`, `and` and `or`, and inequality `~=`. The C spellings
+`!`, `&&`, `||` and `!=` are syntax errors in a `.nupp` file, each with the word
+as its fix; `||` still opens a short function with no parameters, `|| -> e`. The
+ternary `c ? a : b` chooses between two expressions. `~=` means inequality
+everywhere, so exclusive-or assignment is written `x = x ~ y`; LuaJIT's
+`x ~= y` statement is `.lua` only.
 
 ```nupp
 local loaded, failed = true, false
-local ready = loaded && !failed
+local ready = loaded and not failed
 local mode = ready ? "run" : "wait"
 ```
 
-Both forms of each operator compile, so the `customary-operator` lint reports
-the customary one to keep a codebase on one of them. Suppress it per statement
-with `@allow("customary-operator")`.
+### Strings and calls
+
+A string is written in double quotes, or as a long bracket `[[...]]`, or as a
+backtick interpolated string. A single-quoted string is a syntax error whose fix
+writes the same bytes in double quotes.
+
+Call arguments are always parenthesized: `f({x = 1})` and `f("text")`, never
+`f{x = 1}` or `f"text"`. The `(` starts on the callee's line. A `(` that begins
+a line starts a new statement rather than calling whatever the line before
+ended with.
 
 ### Optional values
 
 Safe navigation `?.` stops a member chain at the first `nil`, and `??`
-supplies a fallback for one.
+supplies a fallback for one. `obj?.:m()` calls a method on a receiver that may
+be `nil`. A method call never tests whether the method exists: the receiver's
+type says so, and LuaJIT's `obj:m?.()` is `.lua` only.
 
 ```nupp
 local record Profile
@@ -83,8 +88,7 @@ local function describe(user: User?): string
 end
 ```
 
-`??=` assigns only when the target is `nil`, and is Nupp's own addition. The
-other two are LuaJIT's.
+`??=` assigns only when the target is `nil`.
 
 ```nupp:fragment
 local function fill(user: User): nil
@@ -154,7 +158,7 @@ local greeting = `hello ${user}, you have ${1 + 1} messages`
 block of text can be indented with the code around it. An own-line closing
 `]]` supplies the margin; an inline closing delimiter uses the longest
 indentation every nonblank line has in common. Ordinary `[[...]]` strings stay
-exact Lua strings.
+exact strings.
 
 ```nupp
 local function usage(): string
@@ -192,10 +196,10 @@ The checker rejects later writes through those paths. Plain `const M.field`
 remains shallow: inner fields stay mutable unless they are themselves declared
 `const`.
 
-## Level 1: typed layer
+## Types and declarations
 
-Level 1 is what a `.nupp` file adds, and a `.lua` file may not use it. See
-[File extensions](file-types.md#file-extensions) for what each extension holds.
+Write type information alongside the code it describes. The
+[grammar](../../reference/grammar.md) lists the complete syntax.
 
 ### Annotations and aliases
 
@@ -213,7 +217,7 @@ end
 
 ### Declaration kinds
 
-A `record` is a nominal Lua table with named fields.
+A `record` is a nominal table with named fields.
 
 ```nupp
 local record Point
@@ -255,11 +259,11 @@ local record Point
     y: number
 end
 
-local function firstOr<T>(xs: {T}, fallback: T): T
+local function first<T>(xs: {T}, fallback: T): T
     return xs[1] ?? fallback
 end
 
-local function isPoint(v: any): v is Point
+local function ispoint(v: any): v is Point
     return type(v) == "table"
 end
 ```
@@ -287,16 +291,16 @@ local record File
     closed: boolean
 end
 
-local function closeFile(takes file: File): nil
+local function close(takes file: File): nil
     file.closed = true
 end
 
-local function openFile(): affine(File, closeFile)
+local function open(): affine(File, close)
     return File(closed = false)
 end
 
-local function readOnce(): nil
-    local file = openFile()
+local function readonce(): nil
+    local file = open()
     print(file.closed)
 end
 ```
@@ -368,7 +372,7 @@ Types are built from a fixed set of forms.
 | `T*` | pointer to T |
 | `T*?` | pointer that may be NULL |
 | `T[4]`, `T[?]` | C array, zero-based |
-| `{T}` | Lua array, one-based |
+| `{T}` | Array, one-based in [edition 1](../projects/build.md#editions) |
 | `{T, U}` | tuple |
 | `{[K]: V}` | map |
 | `{x: T, y: U}` | inline shape |
@@ -387,37 +391,35 @@ Types are built from a fixed set of forms.
   form on this page
 :::
 
-## Keywords are contextual
+## Reserved words
 
-None of the level-1 introducers is reserved. `type`, `record`, `interface`,
-`struct`, `const`, `cdef`, `from`, `continue`, `module`, `export`,
-`global`, `as`, `is`, `comptime`, `metamethod`, `takes`,
-`borrows`, `exclusive`, `retains`, `releases`, `out`, `switch`, `case`,
-`where`, and `yield` all keep their Lua meaning wherever a declaration cannot
-start.
+Besides Lua's keywords, a `.nupp` file reserves `continue`, `export`, `global`,
+`interface`, `sealed`, `struct` and `switch`. A reserved word is never a name:
+not a variable, a parameter, a field after `.` or `:`, or a table key written
+`word = value`. Write such a key as `["struct"] = value` and read it as
+`t["struct"]`. `global` declarations were removed; a module shares a declaration
+with `export`, and another file reads it through `require`.
+
+The remaining introducers stay contextual: `type`, `record`, `const`, `cdef`,
+`from`, `module`, `as`, `is`, `comptime`, `metamethod`, `takes`, `borrows`,
+`exclusive`, `retains`, `releases`, `out`, `case`, `where` and `yield` are
+ordinary names wherever a declaration cannot start.
 
 ```nupp
-local switch = |n: number| -> n + 1
-
 local record = 5
 print(type(record))
 local with = "ok"
-local called = switch(record)
 ```
 
-The expression form is recognized only as `switch selector do ... end`. The
-required `do` is the unambiguous boundary after an arbitrary selector, and it
-keeps `switch(x)`, `switch {x}`, and `switch "x"` as ordinary Lua calls.
+A `.lua` file keeps Lua's grammar: none of these rules apply to it.
 
-## Compatibility with Lua and LuaJIT
+## Compatibility with Lua
 
-### Plain Lua is valid Nupp
+When migrating a legacy `.lua` file, check for ambiguity. The `.nupp` parser
+recognizes declarations and the checker validates their uses. For runtime
+differences, see [Differences from Lua](lua-differences.md).
 
-Every valid LuaJIT program is a valid Nupp program. The compiler's test suite
-pins this against a large body of real-world Lua: it must parse with no errors,
-round-trip byte for byte, and check with no diagnostics.
-
-There is exactly one deliberate overlap. Lua reads
+Lua reads
 
 ```lua
 local type Alias = 5
@@ -432,15 +434,14 @@ local type
 Alias = 5
 ```
 
-One more thing changes without breaking: `a || b` now parses, as `a or b`,
-where Lua 5.1 rejected it. It raises the `customary-operator` lint, which is a
-house-style judgement a project can turn off.
+Moving a file from `.lua` to `.nupp` also brings in the rules above: double
+quotes, parenthesized call arguments, one spelling per operator and the reserved
+words. Each refusal carries a fix that `nupp check --json` reports.
 
 ### Builtin functions
 
-LuaJIT's `table.new` and `table.clear`, and Nupp's own `table.clone`, are
-available directly in Nupp source, with no `require`. Recognition follows the
-prelude definition, so a local named `table` is left alone.
+`table.new`, `table.clear` and `table.clone` are available directly.
+A local named `table` shadows the standard library.
 
 ```nupp
 local buffer = table.new(64, 0)

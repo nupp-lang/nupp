@@ -5,16 +5,16 @@ title: Differences from Lua
 
 # Differences from Lua
 
-Nupp runs Lua 5.5 source, and its native runtime keeps Lua's behavior
-wherever it can. This page lists the places where a program can still tell
-the difference, each with an example and the reason it stays.
+When porting a Lua program, check its error handling, control flow and
+use of globals. These examples show differences you can encounter when
+running legacy code on the Nupp VM.
 
 ## Error handling
 
 ### A cleanup's failure under a body failure that is no string
 
 When a function that owns affine values fails, its owners are destroyed on
-the way out. If a destructor raises too, the native runtime keeps the body's
+the way out. If a destructor raises too, the Nupp VM keeps the body's
 failure. A string failure carries the cleanup's after it, on a line of its
 own; a failure of any other kind keeps its identity, and the cleanup's
 failure is dropped:
@@ -28,14 +28,14 @@ end)
 ```
 
 Lua 5.5 does the opposite: an error raised by a `__close` method replaces the
-error that was unwinding. The native runtime keeps the failure the program
+error that was unwinding. The Nupp VM keeps the failure the program
 raised, which is the one it is most likely to test for.
 
 ### Messages that do not name the variable
 
 Lua adds the variable a failed operation read to its message, such as
 `attempt to call a nil value (method 'missing')` or `attempt to index a nil
-value (global 'config')`. The native runtime's message stops before the
+value (global 'config')`. The Nupp VM's message stops before the
 parenthesis:
 
 ```lua
@@ -48,7 +48,7 @@ print(ok, problem:match("attempt to call a nil value.*$"))
 ```
 
 Lua finds that name by reading the bytecode around the failed instruction.
-The native runtime keeps no such description of its instructions, so a
+The Nupp VM keeps no such description of its instructions, so a
 message names only the kind of value. Match a message by its prefix rather
 than by the whole text.
 
@@ -90,20 +90,20 @@ local chunk = load("local _ENV = {y = 7}; return y", "=chunk", "t", {y = 1})
 print(chunk())   --> 1 -- Lua prints 7
 ```
 
-The native runtime resolves each global to the chunk's environment when it
+The Nupp VM resolves each global to the chunk's environment when it
 compiles the chunk, not through whichever `_ENV` is in scope where the name
 is read.
 
 ### `pcall` and `xpcall` without an environment entry
 
-A call of `pcall` or `xpcall` in a chunk given an environment is Lua's own,
+A call of `pcall` or `xpcall` in a chunk given an environment uses the built-in function,
 even when that environment holds no such function, where Lua raises
-`attempt to call a nil value`. The native runtime builds a protected call
+`attempt to call a nil value`. The Nupp VM builds a protected call
 around the function it is given while it compiles the chunk.
 
 ## The debug library
 
-The native runtime provides `debug.getinfo` and `debug.traceback`. The rest of
+The Nupp VM provides `debug.getinfo` and `debug.traceback`. The rest of
 Lua's `debug` library (`debug.debug`, `gethook`, `sethook`, `getlocal`,
 `setlocal`, `getupvalue`, `setupvalue`, `upvalueid`, `upvaluejoin`,
 `getmetatable`, `setmetatable`, `getregistry`, `getuservalue` and
@@ -130,9 +130,18 @@ print(debug.traceback(co, "where"))   --> where
 
 ## Garbage collection
 
+Nupp can keep some local arrays off the collected heap. The goal is to
+use the heap only when the compiler cannot prove a shorter lifetime or
+another safe way to release the value. Today, even a local value can
+require collection.
+
+The runtime starts automatic collection when allocations reach a threshold.
+An incremental collection already in progress can advance at a later
+safepoint, even if the current function allocates nothing.
+
 The collector treats every register of a running function as a root, the
 temporaries an expression already finished with included, until the
-function stores something else there or returns. The native runtime gives
+function stores something else there or returns. The Nupp VM gives
 each temporary a register of its own more often than Lua does, so a value
 that only such a temporary still holds can survive a collection that Lua's
 next call would have let it through:
@@ -153,7 +162,7 @@ from a function of its own, whose registers end when it returns.
 
 ## Metatables
 
-A table the native runtime attaches as a metatable is frozen from then on,
+A table the Nupp VM attaches as a metatable is frozen from then on,
 as `table.freeze` would freeze it: a store into it raises "attempt to modify
 a readonly table", where Lua lets a program change a metatable while values
 use it. A record's or class's method table is such a metatable, so its
@@ -198,7 +207,7 @@ at once, with how the process ended.
 ## Structs
 
 A struct is a value in C layout: an instance is its bytes, which is what a C
-function or the GPU is given. Beside the bytes the native runtime keeps a
+function or the GPU is given. Beside the bytes the Nupp VM keeps a
 type id that names the struct's declaration, so a struct that reaches `any`,
 `unknown` or plain Lua still answers `is`, and Lua can call the struct to
 build one and read its fields by name:
@@ -217,8 +226,8 @@ assert(made.x == 3)           -- read by name, through the declaration
 
 Two structs with the same layout in two modules are two types, because the
 id names the declaration, not the layout. Code that knows a struct's static
-type reads its fields at their offsets and never looks at the id. Where a
-struct behaves differently from LuaJIT FFI cdata:
+type reads its fields at their offsets and never looks at the id. Lua code
+can use the declared type in the following ways.
 
 - Lua reads and writes a scalar field by name: a number, an integer or a
   boolean. A nested struct, a fixed array, a vector, a pointer or a bitfield
@@ -228,7 +237,7 @@ struct behaves differently from LuaJIT FFI cdata:
   the same arity are not told apart by their parameter types: the first
   declared runs.
 - `getmetatable` of a struct answers the table its declaration gives its
-  instances, where LuaJIT answers `"ffi"`.
+  instances.
 - Bytes that reach a program without a struct's type, such as storage cast
   from a raw pointer, carry no type id: `is` answers false for them, and Lua
   cannot name their fields.

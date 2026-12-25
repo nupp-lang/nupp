@@ -6,8 +6,8 @@ category: Standard library
 
 Only public APIs belong in these tables. Use them to plan the
 [language migration](../../todo/language/nupp-language-contract.md#design).
-For example, `math.u32.rotateleft` stays, `bit.rol` goes away and the
-generator named after its algorithm becomes `math.Random`.
+Use `math.u32.rotateleft` for rotation and [`math.Random`](../../../docs/learn/runtime/math.md#random-sequences)
+for independent random sequences.
 
 ## Reading the tables
 
@@ -30,11 +30,15 @@ the migration is open, then use the generated reference for the living API.
 
 ## Changes and replacements
 
+- Replace `pcall` and `xpcall` with typed results, task boundaries and
+  `assert.raises`, as [error handling](../../todo/language/error-handling.md)
+  says.
 - Compile text with `compiler.compile<T>` and files with `compiler.load<T>`.
   Both return `unit, nil` or `nil, err`. Evaluate with
   `unit:run(imports)`. Retire binary dumping and loading.
-  Keep `require` for stable imports. Replace environment and `package`
-  mutation with instance configuration. Remove Lua version probes and
+  Replace `require` with `import` statements, as
+  [imports](../../todo/language/imports.md) says. Replace environment and
+  `package` mutation with instance configuration. Remove Lua version probes and
   use explicit host capabilities where needed.
 - Let `getmetatable` observe protected behavior. Freeze the metatable at
   installation with `setmetatable`. Enforce that freeze, ownership and
@@ -48,15 +52,18 @@ the migration is open, then use the generated reference for the living API.
   `step`, `incremental`, `generational` and `param` including `minormul`,
   `majorminor`, `minormajor`, `pause`, `stepmul` and `stepsize`.
   Use owned resources and `defer` in place of proxies and finalizers.
+- Replace `bytes.allocator` and the `allocator` option on arrays and buffers
+  with [`Region<T>`](../../todo/runtime/regions.md#replacing-bytesallocator),
+  once a region can hold their bytes.
 - Use `table.unpack` for `unpack`. Replace `table.maxn` with explicit
   iteration for sparse numeric keys. Sequence length answers a different
   question.
 - Use `math.atan(y, x)` for `math.atan2(y, x)` and `x ^ y` for
   `math.pow(x, y)` after checking the numeric conversions and edge cases.
   Keep `math.random` and `math.randomseed` local to an instance.
-  Move the constructor and all generator methods to
-  [`math.Random`](../../todo/language/nupp-language-contract.md#random-sequences).
-  Checkpoints hide the state layout.
+  To import a saved four-word checkpoint, pass it to
+  [`math.Random:setstate`](../../../docs/learn/runtime/math.md#random-sequences)
+  once. Save the opaque string returned by `state()` for subsequent runs.
 - Replace `bit` calls with typed operators and `math.i32` or `math.u32`.
   Check signed results, rotations, shift counts and variadic folds.
   Migrate byte swaps and hex formatting explicitly with byte operations
@@ -67,30 +74,41 @@ the migration is open, then use the generated reference for the living API.
 
 ## Coverage
 
-At `74a608ea0` the reference model has 60 modules and 2,753 distinct item
-and member paths. Exclude one private namespace backing value and add
-366 public paths from source. The 3,118 resulting names include 1,881
-operations to retain or change, 88 to retire and 1,149
-types, fields and values. Count renamed operations once under the new name.
-The proposed compiler calls and types are additional.
+The inventory covers 3,118 names. Keep or change 1,877 operations and
+1,124 types, fields and values. Retire 92 operations and 25 other names.
+Count each overload set once and count renamed operations under the new
+name. Proposed additions are counted separately.
 
-To reproduce the starting model at that revision, run the following from
-the repository root.
+Generate the public modules with the same source list as the site.
 
 ```sh
-./bin/nupp doc --target docs --kind json -o build/library.json src
+./bin/nupp doc --target docs --kind json -o build/library.json
+./bin/nupp test --case=doctest/everyPublishedModuleSaysWhatItIs
 ```
 
-Walk each module's `items` and recursively visit `members`. Deduplicate by
-`path`. Include globals and `Set` from the prelude, `jit.opt.start`,
-the assigned exports of `io.cli` and `simd`, the `simd.reducer` signatures,
-`debug.bench.FrameSession` methods and the methods on the re-exported
-geometry and generator types. Count callable aliases as operations.
-Follow [public visibility](../../../docs/learn/tooling/documentation.md)
-even when a private implementation ships with an application. Include
-public interfaces that host authors implement. Exclude private modules,
-provider implementations, storage layouts, compiler helpers and language
-annotations.
+The [inventory check](../../../tests/helpers/libraryinventory.lua) walks
+each module's items and members, then adds the globals and ambient types
+from the built-in index. Every retained path must appear in the right
+column, including callable aliases. Every published path needs a decision.
+A retired name can disappear as soon as its callers migrate.
+
+### Migration status
+
+The public reference still includes 22 operations marked for retirement.
+The four [string pattern functions](../../todo/standard-library/nupp-text-patterns.md#tasks)
+remain available during migration. The loaders `dofile`, `load`, `loadfile`
+and `loadstring` and the global `unpack` have
+[callers to migrate](#callers-to-migrate). The other 13 belong to the
+optional `ffi` module. Its `errno`, `metatype`, `offsetof`
+and `typeinfo` declarations are gone. The remaining noncallable names are
+`_G`, `_VERSION`, the three `ffi` values and six `package` fields.
+
+The initial comparison at `74a608ea0` needed a separate source audit
+for exported geometry methods, generator methods, frame measurement,
+the command-line parser and SIMD overloads. These entries now appear
+under their public owners. See
+[public visibility](../../../docs/learn/tooling/documentation.md#public-surface)
+for the rules that keep implementation details private.
 
 ## Proposed public additions
 
@@ -138,13 +156,25 @@ shipped; the rest are proposed.
 | `nupp.snapshot` | `RestoreContext`, `SizeReport` |
 | `nupp.snapshot.RestoreContext` | `mode`, `path` |
 
+The [text patterns spec](../../todo/standard-library/nupp-text-patterns.md#tasks)
+adds the following string helpers and regular expressions. Move each
+entry to the public tables when it ships.
+
+| Owner | Operations | Types, fields and values |
+| --- | --- | --- |
+| `string` | `codes`, `count`, `cutprefix`, `cutsuffix`, `endswith`, `fields`, `fromcodes`, `has`, `index`, `lines`, `replace`, `rindex`, `split`, `startswith`, `trim` |  |
+| `regex` | `compile`, `escape`, `trycompile` | `Error`, `Match`, `Options`, `Regex` |
+| `regex.Regex` | `each`, `find`, `replace`, `split`, `test` | `groups`, `names`, `source` |
+| `regex.Match` | `get`, `span` | `start`, `stop`, `text` |
+
 ## Globals and assertions
 
 | Owner | Decision | Operations | Types, fields and values |
 | --- | --- | --- | --- |
-| Global | Keep | `assert`, `error`, `ipairs`, `next`, `pairs`, `pcall`, `print`, `rawequal`, `rawget`, `rawlen`, `select`, `tonumber`, `tostring`, `type` | `Set` |
-| Global | Keep | `warn`, `xpcall` |  |
-| Global | Change | `collectgarbage`, `getmetatable`, `rawset`, `require`, `setmetatable` |  |
+| Global | Keep | `assert`, `error`, `ipairs`, `next`, `pairs`, `print`, `rawequal`, `rawget`, `rawlen`, `select`, `tonumber`, `tostring`, `type` | `Set` |
+| Global | Keep | `warn` |  |
+| Global | Change | `collectgarbage`, `getmetatable`, `rawset`, `setmetatable` |  |
+| Global | Retire | `pcall`, `require`, `xpcall` |  |
 | `assert` | Keep | `contains`, `deepeq`, `eq`, `fail`, `falsy`, `ge`, `gt`, `isnil`, `istype`, `le`, `lt`, `matches`, `ne`, `near` |  |
 | `assert` | Keep | `notcontains`, `notmatches`, `notnil`, `raises`, `truthy` |  |
 | `assert.suite` | Keep | `cases`, `fact`, `fixture`, `isnotexecuted`, `isskip`, `metric`, `notexecuted`, `notexecutedreason`, `requirecapability`, `skip`, `skipreason`, `work` |  |
@@ -154,7 +184,8 @@ shipped; the rest are proposed.
 
 | Owner | Decision | Operations | Types, fields and values |
 | --- | --- | --- | --- |
-| `string` | Keep | `byte`, `char`, `find`, `format`, `gmatch`, `gsub`, `len`, `lower`, `match`, `rep`, `reverse`, `sub`, `upper` |  |
+| `string` | Keep | `byte`, `char`, `format`, `len`, `lower`, `rep`, `reverse`, `sub`, `upper` |  |
+| `string` | Retire | `find`, `gmatch`, `gsub`, `match` |  |
 | `table` | Keep | `capacity`, `clear`, `clone`, `concat`, `contains`, `createset`, `fill`, `freeze`, `insert`, `isfrozen`, `keyset`, `move`, `new`, `newhashset` | `Array`, `Pool`, `Set` |
 | `table` | Keep | `pack`, `remove`, `reserve`, `setintersect`, `setsubtract`, `setunion`, `sort`, `unpack` |  |
 | `table.Array` | Keep | `alloc`, `bytes`, `destroy`, `layoutof`, `newarray`, `read`, `scalar`, `write` | `count`, `FieldLayout`, `fingerprint`, `float`, `InstanceLayout`, `int16`, `int32`, `int64`, `int8`, `Layout`, `number`, `Scalar`, `SegmentLayout`, `storagekind` |
@@ -164,7 +195,7 @@ shipped; the rest are proposed.
 | `table.Array.Layout` | Keep | `forcount` | `alignment`, `fields`, `fingerprint`, `name` |
 | `table.Array.SegmentLayout` | Keep |  | `bytecount`, `field`, `offset` |
 | `table.Pool` | Keep | `acquire`, `constructor`, `free`, `live`, `pages`, `release`, `reserve`, `reset`, `used` | `capacity` |
-| `utf8` | Keep | `decodeat`, `decodebefore`, `encode`, `isvalid`, `len`, `truncate`, `validprefixlen` |  |
+| `utf8` | Keep | `checked`, `checkedall`, `checkedc`, `checkedlines`, `checkedvalues`, `decodeat`, `decodebefore`, `decoded`, `encode`, `found`, `isvalid`, `len`, `positions`, `truncate`, `validprefixlen` |  |
 
 ## Math and geometry
 
@@ -277,10 +308,10 @@ the methods on its exported types.
 | --- | --- | --- | --- |
 | `bytes` | Keep | `base64decode`, `base64encode`, `checksum`, `compress`, `digest`, `fnv1a64`, `formats`, `hexdecode`, `hexencode`, `mac` | `Bitset`, `Buffer`, `BufferWriteLease`, `Checksum`, `ChecksumFormat`, `CompressionFormat`, `CompressionReaderOptions`, `CompressionWriter`, `CompressionWriterOptions`, `DeflateRawWriterOptions`, `Digest`, `DigestFormat`, `FormatKind`, `GzipReaderOptions` |
 | `bytes` | Keep |  | `GzipWriterOptions`, `Mac`, `MacFormat`, `SharedBytes`, `ZlibWriterOptions` |
-| `bytes.allocator` | Keep | `arena`, `limit` | `Allocator`, `Arena`, `Block`, `system` |
-| `bytes.allocator.Allocator` | Keep | `allocate` |  |
-| `bytes.allocator.Arena` | Keep | `allocate`, `close`, `reset` |  |
-| `bytes.allocator.Block` | Keep | `close`, `read`, `write` | `alignment`, `size` |
+| `bytes.allocator` | Retire | `arena`, `limit` | `Allocator`, `Arena`, `Block`, `system` |
+| `bytes.allocator.Allocator` | Retire | `allocate` |  |
+| `bytes.allocator.Arena` | Retire | `allocate`, `close`, `reset` |  |
+| `bytes.allocator.Block` | Retire | `close`, `read`, `write` | `alignment`, `size` |
 | `bytes.Bitset` | Keep | `andnotwith`, `andwith`, `clear`, `clearall`, `constructor`, `containsall`, `copyfrom`, `count`, `disjoint`, `get`, `isempty`, `nextsetbit`, `orwith`, `overlaps` |  |
 | `bytes.Bitset` | Keep | `positionsinto`, `reserve`, `set`, `setonly`, `setrange`, `wordat`, `wordcount`, `xorwith` |  |
 | `bytes.Buffer` | Keep | `__len`, `__tostring`, `capacity`, `close`, `copy`, `create`, `ensure`, `fill`, `freeze`, `get`, `isreleased`, `len`, `put`, `putf` |  |
@@ -607,6 +638,31 @@ the methods on its exported types.
 | `debug.log.Sink` | Keep | `emit` |  |
 | `debug.reload` | Keep | `generation`, `poll` | `ReloadPoll` |
 | `debug.reload.ReloadPoll` | Keep |  | `basegeneration`, `diagnostics`, `generation`, `kind`, `patch`, `reason` |
+
+## Edition 2 positions
+
+Edition 2 counts positions from 0. The checker resolves each library function
+that takes or reports a position by the caller's edition, and a function added
+later that does either declares its edition 2 behavior here. Storage does not
+change, so a binding is the edition 1 function with its positions moved.
+
+| Function | Edition 2 binding |
+| --- | --- |
+| `ipairs` | In a loop header, the loop binds its index from 0; elsewhere `utf8.positions`, whose iterator yields positions from 0 |
+| `table.insert` | The position, when one is given, is one more |
+| `table.remove` | The position, when one is given, is one more |
+| `table.move` | The source range and the destination are one more |
+| `table.concat` | The range is one more |
+| `table.unpack` | The range is one more |
+| `select` | A numeric count is one more; `"#"` is unchanged |
+| `string.sub`, `string.byte` | The range is one more; a negative constant counts from the end |
+| `string.find` | `init` is one more, and the start and end it reports, through `utf8.found`, one less; a constant pattern with a position capture is refused |
+| `string.match` | `init` is one more |
+| `utf8.codepoint` | The range is one more; a negative constant counts from the end |
+| `utf8.decodeat`, `utf8.decodebefore` | The offset is one more, and the offset reported, through `utf8.decoded`, one less |
+| `string.index`, `string.rindex` | Not in the library yet; refused until each lands with its binding |
+| `utf8.offset`, `utf8.codes` | Not in the library yet; refused until each lands with its binding |
+| `regex` `test`, `find`, `each`, `replace`, `split` | Not in the library yet; `text-regex` declares their `init` and match span bindings when it adds them |
 
 ## Migration of retired public names
 

@@ -440,7 +440,7 @@ function M.aSelfCallIsCheckedThroughItsOwnersSignature()
     end
     local owner, call = checked(
         "local function target(n: integer, ...: integer): (integer, integer) "
-        .. "if n == 0 then return select('#', ...), 0 end return target(n - 1, n, ...) end; return 1",
+        .. "if n == 0 then return select(\"#\", ...), 0 end return target(n - 1, n, ...) end; return 1",
         true
     )
     assert(call.calleeType.tag == "func" and call.calleeType.vararg)

@@ -399,56 +399,28 @@ export function install(c: state.Checker): state.StatHandlers
             end
             return
 
-        elseif written == "aot" then
-            -- `@aot` is a whole-function compilation contract, so it needs a visible
-            -- body it alone owns. A constructor and an inline interface requirement
-            -- both carry bodies the compiler generates around, and neither is a
-            -- function value the AOT wrapper can stand in front of.
-            if valid and (targetKind == "constructorDecl" or targetKind == "inlineMethod") then
-                c.diag(
-                    "NUPP2902",
-                    annotationName,
-                    (
-                        "@aot cannot compile %s"
-                    ):format(targetKind == "constructorDecl" and "a constructor" or "an inline interface requirement")
+        elseif written == "gpu" then
+            -- Kernel discovery walks top-level local declarations and binds
+            -- the compiled specification to the function's name.
+            if valid
+                and (
+                    targetKind == "constructorDecl"
+                    or targetKind == "inlineMethod"
+                    or targetBody and (c.scope ~= c.rootScope or targetKind ~= "localFuncStmt")
                 )
-            elseif valid and targetBody and c.functionDepth > 0 then
-                -- Discovery walks the chunk's own statements, so an annotation
-                -- inside another function's body was never found and the contract
-                -- was silently not applied. A nested function is also a fresh
-                -- value per call of its enclosing function, which is not something
-                -- one wrapper can stand in front of.
-                c.diag("NUPP2902", annotationName, "@aot cannot compile a function nested in another function")
-            elseif valid and targetBody and targetKind ~= "localFuncStmt" then
-                -- Lowering names and replaces one lexical binding. A qualified
-                -- declaration assigns through a table path instead, so accepting it
-                -- here would leave lowering with no entry name and no binding the
-                -- generated wrapper can replace.
-                c.diag("NUPP2902", annotationName, "@aot currently requires a local function declaration")
+            then
+                c.diag("NUPP2902", annotationName, "@gpu requires a top-level local function")
             elseif valid and targetBody then
-                targetBody.aotRequired = true
-                local values = (stat as any).annotationValues
-                local target = values and values.target
-                local requested = target and stringValue(target.expr) or nil
-                if requested ~= nil then
-                    targetBody.aotTarget = requested
-                end
+                targetBody.gpuKernel = true
             end
             if stat.stat then
                 c.checkStat(stat.stat)
             end
-            -- After the body is checked, so the subset walk reports against a tree the
-            -- ordinary rules have already accepted. An `@aot` body that is not valid
-            -- Nupp is not an AOT problem.
-            if valid and targetBody and targetBody.aotRequired then
+            if valid and targetBody and targetBody.gpuKernel then
                 c.aot.body(targetBody)
                 c.nativeOnly.mark(stat.stat, targetBody)
                 local selected = c.env.config and c.env.config._target or nil
-                if targetBody.aotTarget == "gpu"
-                    and targetKind == "localFuncStmt"
-                    and selected ~= nil
-                    and (selected.aot == "require" or selected.gpuBindings == true)
-                then
+                if selected ~= nil and (selected.aot == "require" or selected.gpuBindings == true) then
                     bindGpuSpec(target, targetBody)
                 end
             end

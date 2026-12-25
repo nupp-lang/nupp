@@ -132,6 +132,7 @@ that page:
 | Comptime types | [type-level-computation.md](../learn/language/types/comptime-types.md) | `NUPP2001` |
 | Constrained types | [constrained.md](../learn/language/types/constrained.md) | `NUPP2001`, `NUPP2013`, `NUPP2422` |
 | Derives | [derives.md](derives.md) | `NUPP2810` |
+| Editions | [build.md](../learn/projects/build.md#editions) | `NUPP2152` through `NUPP2157` |
 | Effect contracts | [effects.md](../learn/language/effects.md) | `NUPP2112`, `NUPP2710`, `NUPP2711` |
 | File types | [file-types.md](../learn/language/file-types.md) | `NUPP1006`, `NUPP1008`, `NUPP2105`, `NUPP2106` |
 | Files | [](os.stat) | `NUPP2701` |
@@ -140,7 +141,7 @@ that page:
 | Hot reload | [hot-reload.md](../learn/projects/hot-reload.md) | `NUPP5001` |
 | Interfaces | [interfaces.md](../learn/language/types/interfaces.md) | `NUPP2116`, `NUPP2117`, `NUPP2118`, `NUPP2136`, `NUPP3001` |
 | Intersections and overloads | [intersections.md](../learn/language/types/intersections.md) | `NUPP2124`, `NUPP2125`, `NUPP2126`, `NUPP2208` |
-| Lints | [lints.md](lints.md) | `NUPP2107`, `NUPP2120`, `NUPP2501`, `NUPP2504`, `NUPP2506` through `NUPP2513`, `NUPP2516` through `NUPP2518` |
+| Lints | [lints.md](lints.md) | `NUPP2107`, `NUPP2120`, `NUPP2501`, `NUPP2506` through `NUPP2513`, `NUPP2516` through `NUPP2518` |
 | Logging | [](debug.log) | `NUPP2006` |
 | Math | [](math) | `NUPP2011`, `NUPP2012` |
 | Metamethods | [metamethods.md](../learn/language/metamethods.md) | `NUPP2003`, `NUPP2005`, `NUPP2006`, `NUPP2007`, `NUPP2116`, `NUPP2117`, `NUPP2118` |
@@ -185,7 +186,7 @@ alternatives, each alternative is its own fix rather than a guess between them.
 
 The checker offers fixes for misspelled variables, type names, fields, methods,
 and metamethods; missing module qualifications and `require` statements;
-declaration visibility; a customary operator replaced with Lua's word; explicit
+declaration visibility; explicit
 casts for intended lossy narrowing; and the conversion that establishes a
 fixed-width value.
 
@@ -205,7 +206,6 @@ validates real output against it, so the two cannot drift.
 
 | Command | `--json` reports |
 | --- | --- |
-| `aot` | what every `@aot` function in one file lowered to |
 | `ast` | the lossless syntax tree |
 | `bc` | the bytecode of one file, instruction by instruction |
 | `build` | diagnostics, the target, and every path written |
@@ -297,6 +297,7 @@ different project.
    rather than a wall of progress text.
 7. Read `timing.compiledModules` and `timing.slowest` when a check of an
    unchanged project is slower than expected. `compiledModules = 0` is the
-   authoritative answer that nothing was redone, and `slowest` ranks modules by
-   time actually spent either way, since confirming that a cache entry is still
-   valid costs time too.
+   authoritative answer that nothing was redone, `timing.queries` gives each
+   query kind's reran and reused counts, and `slowest` ranks modules by time
+   actually spent either way, each named by its query's kind and key, since
+   confirming that a cache entry is still valid costs time too.

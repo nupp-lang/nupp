@@ -12,9 +12,7 @@ local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 
-local annotated = {}
-
-record annotated.Warning
+export record Warning
     code: string
     msg: string
     filename: string?
@@ -25,7 +23,7 @@ record annotated.Warning
     length: integer
 end
 
-record annotated.Tag
+export record Tag
     name: string
     value: string
     line: integer
@@ -44,7 +42,7 @@ local function trim(text: string): string
 end
 
 local function appendTag(
-    out: {annotated.Tag},
+    out: {Tag},
     body: string?,
     line: integer,
     col: integer,
@@ -59,7 +57,7 @@ local function appendTag(
     if name then
         out[
             #out + 1
-        ] = annotated.Tag(
+        ] = Tag(
             name = name:lower(),
             value = trim(value),
             line = line,
@@ -73,8 +71,8 @@ end
 
 --- Every annotation-looking comment in a source file. Unknown tags stay in this list:
 --- callers can ignore metadata without mistaking a misspelled type tag for prose.
-function annotated.tags(source: string, parsedTokens: {lexer.Token}?): {annotated.Tag}
-    local out: {annotated.Tag} = {}
+local function readTags(source: string, parsedTokens: {lexer.Token}?): {Tag}
+    local out: {Tag} = {}
     local tokens = parsedTokens
     if not tokens then
         tokens = select(1, lexer.lex(source, nil))
@@ -92,7 +90,7 @@ function annotated.tags(source: string, parsedTokens: {lexer.Token}?): {annotate
                     -- A `---|` line lists one member of the multi-line alias above it.
                     out[
                         #out + 1
-                    ] = annotated.Tag(
+                    ] = Tag(
                         name = "|",
                         value = trim(member),
                         line = line,
@@ -152,7 +150,7 @@ local function declaredName(value: string): string?
     return value:match("^([^%s:]+)")
 end
 
-local function nameMapOf(tags: {annotated.Tag}): {[string]: string}
+local function nameMapOf(tags: {Tag}): {[string]: string}
     local names: {[string]: string} = {}
     for _, tag in ipairs(tags) do
         if tag.name == "alias" or tag.name == "class" or tag.name == "enum" then
@@ -204,7 +202,7 @@ local function translateType(text: string, names: {[string]: string}): string
     return text
 end
 
-local function markSynthetic(node: any, tag: annotated.Tag)
+local function markSynthetic(node: any, tag: Tag)
     if type(node) ~= "table" then
         return
     end
@@ -220,8 +218,8 @@ local function markSynthetic(node: any, tag: annotated.Tag)
     end
 end
 
-local function warning(tag: annotated.Tag, filename: string?, message: string): annotated.Warning
-    return annotated.Warning(
+local function warning(tag: Tag, filename: string?, message: string): Warning
+    return Warning(
         code = "NUPP1008",
         msg = message,
         filename = filename,
@@ -236,7 +234,7 @@ end
 --- Returns the longest leading portion of `written` that is a Nupp type. The remainder
 --- is a LuaCATS description or a named return value. A `#` description delimiter is
 --- honored before probing whitespace boundaries.
-local function parsedType(written: string, names: {[string]: string}, tag: annotated.Tag): cst.Node?, string?
+local function parsedType(written: string, names: {[string]: string}, tag: Tag): cst.Node?, string?
     local hash = written:find("%s+#%s+")
     if hash then
         written = written:sub(1, hash - 1)
@@ -271,7 +269,7 @@ local function parsedType(written: string, names: {[string]: string}, tag: annot
     return nil, nil
 end
 
-local function anyType(tag: annotated.Tag): cst.Node
+local function anyType(tag: Tag): cst.Node
     local result = parser.parse("local __foreign: any = nil\n", "nupp:annotated-lua-type")
     local stat = result.root.blocks[1].stats[1] as any
     local node = stat.types[1]
@@ -293,7 +291,7 @@ local function splitTypes(value: string): {string}
             if char == quote and value:sub(index - 1, index - 1) ~= "\\" then
                 quote = nil
             end
-        elseif char == "'" or char == '"' then
+        elseif char == "'" or char == "\"" then
             quote = char
         elseif char == "(" or char == "{" or char == "[" or char == "<" then
             depth = depth + 1
@@ -333,7 +331,7 @@ local FIELD_SCOPES = {private = true, protected = true, public = true, package =
 
 --- The tags on lines strictly between `previous` and `line`. Tags are in source
 --- order, so the first candidate is found by bisection and the scan stops at `line`.
-local function tagsBefore(all: {annotated.Tag}, line: integer, previous: integer): {annotated.Tag}
+local function tagsBefore(all: {Tag}, line: integer, previous: integer): {Tag}
     local selected = {}
     local low: integer, high: integer = 1, #all + 1
     while low < high do
@@ -356,10 +354,10 @@ local function tagsBefore(all: {annotated.Tag}, line: integer, previous: integer
 end
 
 local function declarationSource(
-    tag: annotated.Tag,
-    following: {annotated.Tag},
+    tag: Tag,
+    following: {Tag},
     names: {[string]: string},
-    warnings: {annotated.Warning},
+    warnings: {Warning},
     filename: string?
 ): string?
     if tag.name == "alias" then
@@ -523,9 +521,9 @@ end
 
 local function decorateFunction(
     body: cst.Funcbody,
-    tags: {annotated.Tag},
+    tags: {Tag},
     names: {[string]: string},
-    warnings: {annotated.Warning},
+    warnings: {Warning},
     filename: string?,
     dialect: string
 )
@@ -536,7 +534,7 @@ local function decorateFunction(
     local params: {[string]: cst.Node} = {}
     local returns: {cst.Node} = {}
     local vararg: cst.Node? = nil
-    local genericTag: annotated.Tag? = nil
+    local genericTag: Tag? = nil
     local overloads: {cst.Node} = {}
     local functionNames: {[string]: string} = {}
     for name, translated in pairs(names) do
@@ -655,9 +653,9 @@ end
 --- `line` is where that statement starts, so only annotations inside it are seen.
 local decorateNested: function(
     node: any,
-    all: {annotated.Tag},
+    all: {Tag},
     names: {[string]: string},
-    warnings: {annotated.Warning},
+    warnings: {Warning},
     filename: string?,
     line: integer,
     dialect: string
@@ -665,9 +663,9 @@ local decorateNested: function(
 
 local function decorateBlock(
     block: cst.Block,
-    all: {annotated.Tag},
+    all: {Tag},
     names: {[string]: string},
-    warnings: {annotated.Warning},
+    warnings: {Warning},
     filename: string?,
     lowerBound: integer?,
     dialect: string
@@ -803,9 +801,9 @@ end
 
 decorateNested = function(
     node: any,
-    all: {annotated.Tag},
+    all: {Tag},
     names: {[string]: string},
-    warnings: {annotated.Warning},
+    warnings: {Warning},
     filename: string?,
     line: integer,
     dialect: string
@@ -831,18 +829,18 @@ end
 
 --- Attaches the comments of a `.lua` parse as semantic typing facts. This operation
 --- is idempotent because incremental checking may reuse a parse result.
-function annotated.decorate(result: any, filename: string?, dialect: string?): {annotated.Warning}
+export function decorate(result: any, filename: string?, dialect: string?): {Warning}
     if result.annotatedLuaDecorated then
         return result.annotationWarnings or {}
     end
     result.annotatedLuaDecorated = true
-    local warnings: {annotated.Warning} = {}
+    local warnings: {Warning} = {}
     result.annotationWarnings = warnings
     local source = result.source
     if type(source) ~= "string" or not filename or not filename:match("%.lua$") then
         return warnings
     end
-    local tags = annotated.tags(source, result.tokens)
+    local tags = readTags(source, result.tokens)
     dialect = dialect or "auto"
     result.annotationTags = tags
     local names = nameMapOf(tags)
@@ -944,4 +942,4 @@ function annotated.decorate(result: any, filename: string?, dialect: string?): {
     return warnings
 end
 
-export = annotated
+export const tags = readTags

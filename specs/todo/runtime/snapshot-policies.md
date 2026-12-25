@@ -38,6 +38,10 @@ local image = assert(nupp.snapshot.capture(game, {drain = 2.0}))
 
 ## Design
 
+`snapshot-dirty-tracking` and `snapshot-delta-capture` build on
+[snapshot cards](snapshot-cards.md), which marks what each store changes.
+They need nothing else from the collector.
+
 The [snapshot design](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design)
 holds the decisions: [capturability](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#capturability),
 [restore policies](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#restore-policies),
@@ -86,6 +90,7 @@ graph TD
     snapshot_size_report["snapshot-size-report Report where a save's bytes go"]
   end
   spec_snapshot_identity[["spec snapshot-identity"]]
+  spec_snapshot_cards[["spec snapshot-cards"]]
   snapshot_policy_declarations --> snapshot_capturability
   snapshot_capturability --> snapshot_prepare_effects
   snapshot_prepare_effects --> snapshot_full_baseline
@@ -104,6 +109,7 @@ graph TD
   snapshot_startup_base --> snapshot_size_report
   spec_snapshot_identity --> snapshot_policy_declarations
   spec_snapshot_identity --> snapshot_dirty_tracking
+  spec_snapshot_cards --> snapshot_dirty_tracking
 ```
 <!-- /task-graph -->
 
@@ -120,13 +126,14 @@ graph TD
   - [x] `snapshot-prepare-effects` Hold preparation to reversible effects
     - A policy whose `prepare` writes a file, sends a request or spawns a process fails its effect contract. A proven non-truncating reopen, reading and allocating pass. Opens in truncating or unknown modes and calls with unknown external effects fail. A host refers to a game by named roots, and a test shows a retired game's objects are unusable after publication.
 - [ ] `snapshot-deltas` Capture each frame as a delta (**PHASE**)
-  - [ ] `snapshot-full-baseline` Measure full captures at 60 Hz
+  - [x] `snapshot-full-baseline` Measure full captures at 60 Hz
     - The 10,000-entity fixture with globals and suspended scripts reports p50, p99 and max pause and bytes per capture for full interpreted captures. The report sets the targets the following tasks are measured against. No running game holds compiled code until guest compilation lands, and files move onto policies in `snapshot-host-resources`, so the compiled tier and resource policies join the fixture then.
   - [ ] `snapshot-runtime-bindings` Keep the runtime's own state out of captures
     - A game with dozens of suspended scripts, or with coroutines that call `os.getenv`, is refused a capture after some frames, because capture reaches the runtime's stdin. A supervised game with 200 suspended scripts that call `os.getenv` captures after each of 600 frames, and the baseline fixture runs with 200 scripts.
   - [ ] `snapshot-dirty-tracking` Track changed objects for deltas
     - Depends on spec: `snapshot-identity`
-    - The write barrier marks changed objects in a side bitmap while history is enabled. Compare numeric columns with the preceding accepted capture on the same branch. A failed capture preserves dirty marks. Large buffers record 4 KiB dirty ranges by page protection, and the collector reports the IDs it frees. A randomized test shows typed, SIMD, native and reference writes all reach the delta on every tier.
+    - Depends on spec: `snapshot-cards`
+    - The write barrier marks changed objects on snapshot cards while history is enabled. Compare numeric columns with the preceding accepted capture on the same branch. A failed capture preserves dirty marks. Large buffers record 4 KiB dirty ranges by page protection, and the collector reports the IDs it frees. A randomized test shows typed, SIMD, native and reference writes all reach the delta on every tier.
   - [ ] `snapshot-delta-capture` Capture deltas and build keyframes off the game thread
     - Door: one-way: history segments become keyframes plus deltas.
     - A delta capture copies only dirty objects, changed roots, task frames and scheduler state on the game thread, and encodes off it. Within an identity epoch, later keyframes are built on a background thread from the previous keyframe and its deltas.

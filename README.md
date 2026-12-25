@@ -2,45 +2,31 @@
 
 # Nupp
 
-Nupp is LuaJIT with checked types, resource contracts, concurrency, and native
-compilation. It keeps ordinary Lua modules and control flow while adding the
-information needed to check, optimize, and package a program.
+Nupp is a statically typed programming language with refinement types,
+[ownership](docs/learn/runtime/ownership/index.md) and a virtual machine
+that can compile hot functions as they run. Nupp also supports
+[ahead-of-time compilation](docs/learn/performance/ahead-of-time/index.md),
+[SIMD](docs/learn/performance/ahead-of-time/simd-programming.md) and
+[GPU compute](docs/learn/performance/ahead-of-time/gpu.md).
 
 ```nupp
-local record Point
-    x: number
-    y: number
+local type Percent = types.range(integer, 0, 100)
+
+local function price(cents: integer, discount: Percent): integer
+    return cents * (100 - discount) // 100
 end
 
-local function scale(point: Point, factor: number): Point
-    return Point(x = point.x * factor, y = point.y * factor)
-end
-
-print(scale(Point(x = 3, y = 4), 2).x)
+print(price(2500, 20))  -- 2000
 ```
 
-## Install
-
-On Apple-silicon macOS:
-
-```bash
-brew install nupp-lang/tap/nupp
-```
-
-On 64-bit Windows:
-
-```powershell
-scoop bucket add nupp https://github.com/nupp-lang/scoop-bucket
-scoop install nupp
-```
-
-Linux archives and manual installation options are in the
-[installation guide](docs/getting-started/installation.md).
+The [range](docs/learn/language/types/constrained.md) is inclusive.
+Change `20` to `101` and the compiler rejects the call.
 
 ## Start a project
 
-The built-in application template includes a manifest, a checked module, a
-test, and the tasks that run them:
+For the language documented on `main`, [build from source](CONTRIBUTING.md)
+and put the checkout's `bin` directory first on `PATH`. The
+[packaged release](docs/getting-started/installation.md) predates this VM.
 
 ```bash
 nupp init app hello
@@ -50,46 +36,20 @@ nupp test
 nupp task start
 ```
 
-See [Getting started](docs/getting-started/index.md) for the daily loop
-and the library and LÖVE templates. Building Nupp itself from a
-source checkout is documented separately in
-[Contributing to Nupp](CONTRIBUTING.md).
-
-## Language and runtime
-
-- Checked `.nupp` source and plain `.lua` files share one module resolver.
-- Records, structs, interfaces, unions, refinements, generics, and narrowing
-  add checked structure. Native LuaJIT targets represent structs as FFI cdata;
-  portable targets select a checked table representation.
-- Affine ownership, borrowing, pinning, and lexical scopes track cleanup and C
-  pointer lifetimes.
-- Suspension, task scopes, and worker pools express waiting and parallel work
-  without changing a function's return type.
-- Comptime evaluation, type computation, reflection, and derives produce
-  checked data and declarations during compilation.
-- The standard library covers files, networking, TLS, HTTP, processes, data
-  formats, hashes, parsing, memory views, GPU storage, and model assets.
-
-The [guides](docs/learn/index.md) cover each area. The complete checking model
-is under [Types](docs/learn/language/types/index.md).
+Edit `hello/src/greeting.nupp` to change the greeting. The
+[tour](docs/getting-started/tour.md) introduces the language and the
+[guides](docs/learn/index.md) cover the standard library and tools.
 
 ## Compilation and deployment
 
-Builds can produce module trees, bundles, self-contained binaries, and embedded
-components.
-
-`@aot` marks CPU functions, including explicit SIMD, that the VM compiles
-natively. `@aot(target = "gpu")` produces checked resident-buffer kernels and
-structured workgroups. See
-[Ahead-of-time compilation](docs/learn/performance/ahead-of-time/index.md) and
-[GPU compute](docs/learn/performance/ahead-of-time/gpu.md).
+A library ships as source. For an application, `nupp build` writes a launcher
+and a matching `.core` directory. Distribute them together with the libraries
+the build writes beside them. See [Distribution](docs/reference/distribution.md).
 
 ## Tooling
 
-One executable provides checking, building, testing, formatting, editor
-services, documentation, profiling, coverage, migration, C import and export,
-ownership audits, and compiler inspection. Diagnostics carry stable codes,
-source spans, related locations, repair help, and structured fixes.
+Run `nupp check` to find errors, `nupp fmt --write` to format source, and
+`nupp explain CODE` to look up a diagnostic.
 
-See [Tooling](docs/learn/tooling/index.md) for the guided command map and the
-[CLI reference](docs/reference/cli.md) for exact options.
+See [Tooling](docs/learn/tooling/index.md) and the
+[CLI reference](docs/reference/cli.md) for command options.

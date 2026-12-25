@@ -1,5 +1,5 @@
 --[[
-Native-only `@aot` entries: those whose signature carries a vector or a mask.
+Native-only `@gpu` entries: those whose signature carries a vector or a mask.
 
 A register holds such a value and Lua has nothing to hand through a parameter
 or receive from a result, so the entry is reached from other native code and
@@ -11,7 +11,7 @@ reference the build resolves statically is admitted -- the member the module
 exports it under, and the binding another module imports it through -- because
 those reach the native symbol without ever reading a Lua value.
 
-The refusal is reported only for a target whose policy compiles `@aot`
+The refusal is reported only for a target whose policy compiles `@gpu`
 functions. Under `aot = "off"` the function is ordinary Nupp and a Lua call to
 it is ordinary too; the first target that compiles it is the one that refuses.
 See
@@ -28,7 +28,7 @@ local targetLayout = require("nupp.compiler.targetlayout")
 
 export type Ops = {
     mark: function(stat: any, body: any),
-    alias: function(target: any, source: any, export: any),
+    alias: function(target: any, source: any, exportRef: any),
     resolve: function(node: any): any,
     sweep: function(root: any)
 }
@@ -102,7 +102,7 @@ end
 export function install(c: state.Checker): Ops
     local ops = {}
 
-    --- Whether the target being checked compiles `@aot` functions, which is
+    --- Whether the target being checked compiles `@gpu` functions, which is
     --- when a Lua use of a native-only entry is a use of something that does
     --- not exist.
     local function compiles(): boolean
@@ -135,25 +135,25 @@ export function install(c: state.Checker): Ops
         if def ~= nil and (def.aotOrigin ~= nil or def.exactCallExport == nil) then
             return def
         end
-        local export = node.exactCallExport or def ~= nil and def.exactCallExport or nil
-        if export ~= nil then
-            return exported(export.module, export.member) or def
+        local exportRef = node.exactCallExport or def ~= nil and def.exactCallExport or nil
+        if exportRef ~= nil then
+            return exported(exportRef.module, exportRef.member) or def
         end
 
         return def
     end
 
-    --- Carries an `@aot` definition's facts to a binding that aliases it: a
+    --- Carries a `@gpu` definition's facts to a binding that aliases it: a
     --- local initialized from the name, or a member imported from the module
     --- that exports it, named by `export` when the member's own definition is
     --- not at hand.
-    function ops.alias(target: any, source: any, export: any)
+    function ops.alias(target: any, source: any, exportRef: any)
         if target == nil then
             return
         end
         local origin = source ~= nil and source.aotOrigin ~= nil and source or nil
-        if origin == nil and export ~= nil then
-            origin = exported(export.module, export.member)
+        if origin == nil and exportRef ~= nil then
+            origin = exported(exportRef.module, exportRef.member)
         end
         if origin == nil or origin.aotOrigin == nil then
             return
@@ -178,14 +178,14 @@ export function install(c: state.Checker): Ops
     local function report(token: any, def: any): nil
         local message = def.aotOrigin ~= nil
             and def.aotOrigin.aggregate == true
-            and "%s is a native-only aggregate: it holds a vector and is constructed and read only inside an @aot function"
-            or "%s is a native-only AOT entry: it takes or answers a vector and is called only from another @aot function"
+            and "%s is a native-only aggregate: it holds a vector and is constructed and read only inside a @gpu function"
+            or "%s is a native-only AOT entry: it takes or answers a vector and is called only from another @gpu function"
         c.diag("NUPP2910", token, message:format(tostring(def.name or token.text)))
     end
 
-    --- Walks `node`, stamping each reference to an `@aot` entry with its origin
+    --- Walks `node`, stamping each reference to a `@gpu` entry with its origin
     --- and refusing each reference to a native-only one that Lua would execute.
-    --- `insideAot` is whether an `@aot` body encloses the node; `allowed` marks
+    --- `insideAot` is whether a `@gpu` body encloses the node; `allowed` marks
     --- a node whose direct reference is a static export or import rather than
     --- a use.
     -- Whether a Lua use is refused on this run: only for a target that compiles.
@@ -217,7 +217,7 @@ export function install(c: state.Checker): Ops
             visit(node.obj, insideAot, allowed, false)
             return
         end
-        local inner = insideAot or kind == "funcbody" and node.aotRequired == true
+        local inner = insideAot or kind == "funcbody" and node.gpuKernel == true
         if topLevel then
             -- A module's own export surface and its imports resolve statically.
             local exported = kind == "returnStmt" and node.exprs
@@ -255,7 +255,7 @@ export function install(c: state.Checker): Ops
         end
     end
 
-    --- Walks the checked module once: every reference to an `@aot` entry is
+    --- Walks the checked module once: every reference to a `@gpu` entry is
     --- stamped with the entry's origin, which a native call from one of this
     --- module's own entries lowers through, and under a target that compiles
     --- every Lua use of a native-only one is refused.

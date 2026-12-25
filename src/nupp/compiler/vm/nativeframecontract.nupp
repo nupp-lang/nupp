@@ -458,7 +458,7 @@ local function assemble(returns: boolean): any
         need(read(path) == snapshot.sources[entry[2]], "staged reviewed module differs")
         requested[index] = {moduleName = entry[1], path = path}
     end
-    for _, path in ipairs({"src/nupp/runtime/vm/intrinsics.d.nupp", "src/nupp/runtime/vm/values.nupp"}) do
+    for _, path in ipairs({"src/nupp/runtime/vm/intrinsics.nupp", "src/nupp/runtime/vm/values.nupp"}) do
         need(snapshot.sources[path] == read(root .. "/" .. path), "runtime source snapshot differs")
     end
     local unit = require("nupp.compiler.vm.nativeunit").session(root, requested, snapshot.target, {

@@ -18,6 +18,8 @@ local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
+local editionindex = require("nupp.compiler.check.editionindex")
+local editions = require("nupp.compiler.check.editions")
 
 local isA = relations.isA
 local packIsA = relations.packIsA
@@ -216,6 +218,7 @@ export function install(c: state.Checker): state.StatHandlers
                         movedFields = movedFields,
                         retained = own.capabilityFacts(state, nil, false).retention ~= nil,
                         inputDependencies = own.capabilityFacts(state, nil, false).inputDependencies,
+                        sourceLoans = own.capabilityFacts(state, nil, false).loans,
                         capability = own.capabilityOf(state.t, state).id,
                         activeBorrows = state.activeBorrows or 0,
                         activeExclusiveBorrows = state.activeExclusiveBorrows or 0,
@@ -236,7 +239,40 @@ export function install(c: state.Checker): state.StatHandlers
     --- What the surviving arms of a branching statement did to the owners it began
     --- with, so the join can tell a move every arm made from one only some did.
     local function ownershipJoin(): any
-        return {arms = 0, kept = {}, fieldMoved = {}, nilAtEnd = {}, fieldEmpty = {}, inputs = {}}
+        return {arms = 0, kept = {}, fieldMoved = {}, nilAtEnd = {}, fieldEmpty = {}, inputs = {}, sourceLoans = {}}
+    end
+
+    local function mergeSourceLoans(prior, found)
+        if not prior or prior == found then
+            return found
+        end
+        if not found then
+            return prior
+        end
+        local merged, seen = {}, {}
+        for _, loans in ipairs({prior, found}) do
+            for _, loan in ipairs(loans) do
+                if not seen[loan] then
+                    merged[#merged + 1] = loan
+                    seen[loan] = true
+                end
+            end
+        end
+
+        return merged
+    end
+
+    local function restoreSourceLoans(state, loans): nil
+        local current = own.capabilityFacts(state, nil, false).loans
+        if current ~= loans then
+            if current then
+                c.releaseBorrowLinks(state)
+            end
+            if loans then
+                local definition = state.definition
+                own.holdSourceLoans(state, definition and (definition.token or definition) or state, loans)
+            end
+        end
     end
 
     --- Called before a surviving arm's scope is popped: a consuming parameter the arm
@@ -290,6 +326,10 @@ export function install(c: state.Checker): state.StatHandlers
                 join.inputs[
                     state
                 ] = mergeInputs(join.inputs[state], own.capabilityFacts(state, nil, false).inputDependencies)
+                local loans = own.capabilityFacts(state, nil, false).loans
+                if loans or item.sourceLoans then
+                    join.sourceLoans[state] = mergeSourceLoans(join.sourceLoans[state], loans) or false
+                end
                 for field in pairs(state.movedFields or {}) do
                     if not (item.movedFields and item.movedFields[field]) then
                         local fields = join.fieldMoved[state] or {}
@@ -300,6 +340,7 @@ export function install(c: state.Checker): state.StatHandlers
                 end
             end
             state.moved, state.movedAt = item.moved, item.movedAt
+            restoreSourceLoans(state, item.sourceLoans)
             own.capabilityFacts(state).inputDependencies = item.inputDependencies
             local movedFields = nil
             for field in pairs(item.movedFields or {}) do
@@ -333,6 +374,9 @@ export function install(c: state.Checker): state.StatHandlers
                 )
             end
             state.moved = true
+        end
+        for state, loans in pairs(join.sourceLoans) do
+            restoreSourceLoans(state, loans or nil)
         end
         for state, fields in pairs(join.fieldMoved) do
             for field, movedOn in pairs(fields) do
@@ -470,6 +514,8 @@ export function install(c: state.Checker): state.StatHandlers
                 and item.activeRegions == ""
                 and regionSignature(state.activeExclusiveRegions) == ""
                 and item.activeExclusiveRegions == ""
+                and not item.sourceLoans
+                and not own.capabilityFacts(state, nil, false).loans
             local capabilityChanged = own.capabilityOf(state.t, state).id ~= item.capability and not loanIdle
                 or (state.activeBorrows or 0) ~= item.activeBorrows
                 or (state.activeExclusiveBorrows or 0) ~= item.activeExclusiveBorrows
@@ -558,6 +604,7 @@ export function install(c: state.Checker): state.StatHandlers
                 end
                 record.present[arm] = true
                 record.inputs = mergeInputs(record.inputs, item.inputDependencies)
+                record.sourceLoans = mergeSourceLoans(record.sourceLoans, item.sourceLoans)
                 if item.moved then
                     record.moved[arm] = true
                     record.movedAt = record.movedAt or item.movedAt
@@ -571,6 +618,7 @@ export function install(c: state.Checker): state.StatHandlers
         for _, state in ipairs(order) do
             local record = records[state]
             own.capabilityFacts(state).inputDependencies = #record.inputs > 0 and record.inputs or nil
+            restoreSourceLoans(state, record.sourceLoans)
             local movedSomewhere, kept = false, false
             for arm, edge in ipairs(edges) do
                 local empty = edge.nilAtEnd[state] and edge.nilAtEnd[state][1] or false
@@ -960,8 +1008,8 @@ export function install(c: state.Checker): state.StatHandlers
     end
 
     handlers.returnStmt = function(stat: cst.ReturnStmt)
-        if c.result.declaredModuleName and #c.retStack == 0 then
-            c.diag("NUPP1002", stat, "a declared module exports declarations and has no top-level return")
+        if c.result.declaredModuleName and #c.retStack == 0 and stat ~= cst.moduleReturn(c.result.root) then
+            c.diag("NUPP1002", stat, "a module returns its value once, at the end of the file")
             return
         end
         local annotatedPack = c.retPackStack[#c.retPackStack]
@@ -1001,6 +1049,9 @@ export function install(c: state.Checker): state.StatHandlers
                 local contextual: any = returned
                 contextual.expectedResult = expected
             end
+        end
+        if c.edition == 2 and not annotatedPack and not constructor then
+            editions.refuseUntypedReturns(c, stat, c.functionBodies[#c.functionBodies])
         end
         local returnedPack = constructor and T.pack({}) or c.inferListPack(stat.exprs)
         local ts = returnedPack.head
@@ -1275,7 +1326,9 @@ export function install(c: state.Checker): state.StatHandlers
             -- table said its own surface and is left alone.
             local returned = stat.exprs and stat.exprs[1]
             local returnedName = returned and returned.kind == "name" and returned.token or nil
-            if c.moduleType == T.table_
+            if c.moduleType and c.moduleType.tag == "array" and cst.arrayExportLocal(c.result.root) then
+                c.moduleTypeFromFields = true
+            elseif c.moduleType == T.table_
                 and not c.moduleLocalAnnotated
                 and returnedName
                 and returnedName.text == c.moduleLocal
@@ -1646,6 +1699,9 @@ export function install(c: state.Checker): state.StatHandlers
             join.arms = join.arms + 1
             for _, item in ipairs(ownershipBefore) do
                 join.inputs[item.state] = mergeInputs(join.inputs[item.state], item.inputDependencies)
+                if item.sourceLoans then
+                    join.sourceLoans[item.state] = mergeSourceLoans(join.sourceLoans[item.state], item.sourceLoans)
+                end
                 local nilHere = join.nilAtEnd[item.state] and join.nilAtEnd[item.state][join.arms] or false
                 if not item.moved and not nilHere then
                     join.kept[item.state] = true
@@ -1916,6 +1972,10 @@ export function install(c: state.Checker): state.StatHandlers
     end
 
     handlers.forinStmt = function(stat: cst.ForinStmt)
+        if c.edition == 2 then
+            -- An edition 2 `ipairs` loop counts from 0.
+            editionindex.rewriteIpairsLoop(c, stat)
+        end
         -- The final header expression expands as a Lua value pack. In particular,
         -- `for ... in factory()` may produce the step, state, and initial control
         -- from one call, whereas earlier expressions contribute only one value.
@@ -2030,7 +2090,7 @@ export function install(c: state.Checker): state.StatHandlers
         local iterator = stat.exprs and stat.exprs[1]
         local callee = iterator and iterator.kind == "call" and iterator.obj or nil
         local calleeTok = callee and callee.kind == "name" and callee.token or nil
-        local global = c.env and c.env.globals and c.env.globals.ipairs or nil
+        local globalValue = c.env and c.env.globals and c.env.globals.ipairs or nil
         local args = nil
         if iterator and iterator.kind == "call" then
             args = iterator.args
@@ -2040,11 +2100,11 @@ export function install(c: state.Checker): state.StatHandlers
         local operandType = operand and c.refType(operand) or nil
         if calleeTok
             and calleeTok.text == "ipairs"
-            and global
-            and calleeTok.definition == global.definition
+            and globalValue
+            and calleeTok.definition == globalValue.definition
             and operand
-            and global.definition
-            and global.definition.constant
+            and globalValue.definition
+            and globalValue.definition.constant
             and operand.kind == "name"
             and operandType
             and operandType.tag == "array"

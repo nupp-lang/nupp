@@ -95,33 +95,43 @@ interface cliModule.Completer
 end
 
 --- An option which consumes no following value.
+--- @export
 cliModule.none = "none" as cliModule.ValueArity
 
 --- An option which consumes its attached value or the following argv word.
+--- @export
 cliModule.required = "required" as cliModule.ValueArity
 
 --- An option whose value is optional and may only be attached with `=`.
+--- @export
 cliModule.optionalattached = "optionalattached" as cliModule.ValueArity
 
 --- An option which requires an attached `=` value.
+--- @export
 cliModule.attachedonly = "attachedonly" as cliModule.ValueArity
 
 --- A short option token.
+--- @export
 cliModule.shortoption = parser.shortOption
 
 --- A long option token.
+--- @export
 cliModule.longoption = parser.longOption
 
 --- A positional or literal argument token.
+--- @export
 cliModule.argument = parser.argument
 
 --- The `--` option terminator token.
+--- @export
 cliModule.terminator = parser.terminator
 
 --- Creates an incremental syntax-only option parser.
+--- @export
 cliModule.optparser = parser.optParser
 
 --- Iterates syntax-only option tokens.
+--- @export
 cliModule.getopt = parser.getopt
 
 --- Returns the descriptor generated for a command type.
@@ -590,7 +600,7 @@ local function recipe(info: types.derive.Info, command: boolean): any
 
     local argv = types.array(types.string)
     local statics: any = {
-        fromcli = types.derive.member{
+        fromcli = types.derive.member({
             signature = types.functiontype(
                 types.pack({
                     argv
@@ -601,27 +611,20 @@ local function recipe(info: types.derive.Info, command: boolean): any
                 })
             ),
             parameters = {"argv"},
-            forward = types.derive.forward{
+            forward = types.derive.forward({
                 helper = types.derive.helper(cliModule, "derivedfromcli"),
                 arguments = {types.derive.argument("argv"), types.derive.entry()},
-            },
-        }
+            }),
+        })
     }
     for index, provider in pairs(completers) do
-        statics[
-            "__cliCompleter" .. index
-        ] = types.derive.member{
-            signature = types.functiontype(
-                types.pack({}),
-                types.pack({
-                    types.any
-                })
-            ),
-            forward = types.derive.forward{
+        statics["__cliCompleter" .. index] = types.derive.member({
+            signature = types.functiontype(types.pack({}), types.pack({types.any})),
+            forward = types.derive.forward({
                 helper = types.derive.helper(cliModule, "derivedcompleter"),
                 arguments = {types.derive.witness(provider)},
-            },
-        }
+            }),
+        })
     end
     local group = command and option(info.annotations, "group") as boolean? == true
     local methods: any = nil
@@ -667,42 +670,42 @@ local function recipe(info: types.derive.Info, command: boolean): any
             commandNames[#commandNames + 1] = alias
         end
         local summary = firstParagraph(info.documentation)
-        statics.cliname = types.derive.member{
+        statics.cliname = types.derive.member({
             signature = types.functiontype(
                 types.pack({}),
                 types.pack({
                     types.string
                 })
             ),
-            forward = types.derive.forward{
+            forward = types.derive.forward({
                 helper = types.derive.helper(cliModule, "derivedtext"),
                 arguments = {types.derive.constant(commandName)},
-            },
-        }
-        statics.clialiases = types.derive.member{
+            }),
+        })
+        statics.clialiases = types.derive.member({
             signature = types.functiontype(
                 types.pack({}),
                 types.pack({
                     argv
                 })
             ),
-            forward = types.derive.forward{
+            forward = types.derive.forward({
                 helper = types.derive.helper(cliModule, "derivedstrings"),
                 arguments = {types.derive.constant(aliases)},
-            },
-        }
-        statics.clisummary = types.derive.member{
+            }),
+        })
+        statics.clisummary = types.derive.member({
             signature = types.functiontype(
                 types.pack({}),
                 types.pack({
                     types.string
                 })
             ),
-            forward = types.derive.forward{
+            forward = types.derive.forward({
                 helper = types.derive.helper(cliModule, "derivedtext"),
                 arguments = {types.derive.constant(summary)},
-            },
-        }
+            }),
+        })
         data.command = {
             name = commandName,
             aliases = aliases,
@@ -713,15 +716,15 @@ local function recipe(info: types.derive.Info, command: boolean): any
         }
         if data.command.group then
             methods = {
-                run = types.derive.forward{
+                run = types.derive.forward({
                     helper = types.derive.helper(cliModule, "derivedgrouprun"),
                     arguments = {types.derive.receiver()},
-                }
+                })
             }
         end
     end
 
-    return types.derive.implement{statics = statics, methods = methods, data = {cli = data}, initializer = true}
+    return types.derive.implement({statics = statics, methods = methods, data = {cli = data}, initializer = true})
 end
 
 --- Derives typed argv decoding for a record.
@@ -752,6 +755,8 @@ function cliModule.schema<T is table>(subject: Type<T>): table?
     return entry and entry.schema.data.cli or nil
 end
 
+local hostArgs = rawget(_G, "arg")
+
 --- The current process arguments, including the program name at index zero.
 ---
 --- This is the host's original argument table. CLI helpers live on `io.cli`,
@@ -760,8 +765,7 @@ end
 --- ```nupp
 --- local options = io.cli.optparser(io.cli.args)
 --- ```
-local hostArgs = rawget(_G, "arg")
-
+--- @export
 cliModule.args = type(hostArgs) == "table" and hostArgs as {string} or {}
 
 const {type ColorMode, type Style} = require("nupp.cli.internal.terminal")

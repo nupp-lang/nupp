@@ -1,10 +1,10 @@
 -- The sharing pilot's disposable local server. Its clients are in sharedclient.lua.
 --
--- specs/todo/compiler/shared-incremental-compiler.md compares one-shot commands
--- with one retained compiler served to several clients at once. This is that
--- server: one language session, the state owner for one project, behind a
--- local socket. It has no discovery, autostart, lifecycle or public protocol;
--- a client connects to the socket it was told about and speaks JSON-RPC.
+-- The sharing pilot compares one-shot commands with one retained compiler
+-- served to several clients at once. This is that server: one language session,
+-- the state owner for one project, behind a local socket. It has no discovery,
+-- autostart, lifecycle or public protocol; a client connects to the socket it
+-- was told about and speaks JSON-RPC.
 --
 -- Framing is the client's: an LSP or CLI client writes `Content-Length`
 -- frames, and an MCP client writes one JSON message per line, as MCP's stdio
@@ -200,8 +200,7 @@ end
 -- spells them by. The environment lists a project once and keeps the list, so
 -- this walks its roots again, as a fresh run's discovery would: dot
 -- directories and the build output are not source. The second set is the files
--- that answer a `require` without being in the environment's list: declarations
--- and Lua modules.
+-- that answer a `require` without being in the environment's list, the Lua modules.
 local function sources(env)
     local envMod = require("nupp.compiler.project.env")
     local outDir = envMod.outDir(env)
@@ -212,7 +211,7 @@ local function sources(env)
         end)
         for _, path in ipairs(listed) do
             local spelled = path:gsub("\\", "/"):gsub("/+", "/"):gsub("^%./", ""):gsub("/%./", "/")
-            if path:match("%.d%.nupp$") or (path:match("%.lua$") and not ("/" .. path):match("/nupp%.lua$")) then
+            if (path:match("%.lua$") and not ("/" .. path):match("/nupp%.lua$")) then
                 unlisted[spelled] = true
             elseif path:match("%.nupp$") then
                 found[spelled] = true

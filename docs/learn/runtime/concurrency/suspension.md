@@ -51,7 +51,7 @@ park without accepting a scheduler parameter:
 ```nupp:fragment [main.nupp]
 local frame = require("scheduler")
 
-local function printCompilerVersion(): nil
+local function printcompilerversion(): nil
     local child = assert(io.popen({"cc", "--version"}))
     print(assert(child:communicate()).output)
     child:close()
@@ -59,7 +59,7 @@ end
 
 local function application(): nil
     local installation = coroutine.host.install(frame.handler)
-    printCompilerVersion()
+    printcompilerversion()
 end
 
 frame.run(application)
@@ -100,21 +100,21 @@ Waiting does not introduce `async function`, `await`, or a future return type.
 An ordinary wrapper returns the value produced after the wait:
 
 ```nupp
-local function compilerVersion(): string
+local function compilerversion(): string
     local child = assert(io.popen({"cc", "--version"}))
     local result = assert(child:communicate())
     child:close()
     return result.output
 end
 
-local function printVersion(): nil
-    print(compilerVersion())
+local function printversion(): nil
+    print(compilerversion())
 end
 
-printVersion()
+printversion()
 ```
 
-The compiler infers that `compilerVersion` and `printVersion` may suspend, and
+The compiler infers that `compilerversion` and `printversion` may suspend, and
 that fact travels separately from their parameter and result types.
 
 ## Suspension propagates through calls
@@ -202,9 +202,11 @@ external I/O, or raise.
 
 An [effect contract](../../language/effects.md) includes suspension in its `suspends` member:
 
-```nupp [transport.d.nupp]
+```nupp:fragment
 @effects(suspends = true, raises = true)
-const receive: function(): string
+function receive(): string
+    return transport.receive()
+end
 ```
 
 Use `@effects` where an API needs a reviewed complete effect summary.
@@ -220,13 +222,13 @@ practice:
 ```nupp:fragment
 local frame = require("scheduler")
 
-local function childWork(): nil
+local function childwork(): nil
     print(coroutine.cansuspend())
 end
 
 local function application(): nil
     local installation = coroutine.host.install(frame.handler)
-    local task = coroutine.create(childWork)
+    local task = coroutine.create(childwork)
     local ok, problem = coroutine.resume(task)
     if not ok then
         error(problem)
@@ -239,8 +241,8 @@ frame.run(application)
 `coroutine.create` captures the handler active when the coroutine is created,
 even if another handler resumes it. `coroutine.wrap` follows the same rule.
 `coroutine.resume` keeps its ordinary behavior. Work created outside a handler
-inherits none; native waits drive readiness sources on the current thread, while
-browser waits require the application's root coroutine or an installed handler.
+inherits none. Without a handler, waits drive readiness sources on the
+current thread.
 `coroutine.cansuspend()` reports whether waiting is permitted here.
 
 Closing an installation cancels outstanding waits inherited from it. A coroutine
@@ -333,7 +335,7 @@ local function enqueue(task: thread): nil
     runnable[#runnable + 1] = task
 end
 
-local function runReady(): nil
+local function runready(): nil
     local pass = runnable
     runnable = {}
     for _, task in ipairs(pass) do
@@ -368,7 +370,7 @@ local scheduler = host.Handler(
     canpark = |_: host.Handler| -> true,
     shutdown = |_: host.Handler| -> do
         while #runnable > 0 do
-            runReady()
+            runready()
         end
     end
 )
@@ -389,7 +391,7 @@ checker holds each member to its declared signature. There is nothing to cast.
 ```nupp:fragment [scheduler.nupp]
 local function tick(): nil
     host.poll()
-    runReady()
+    runready()
 end
 
 local function run(body: function(): nil): nil

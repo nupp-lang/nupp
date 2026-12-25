@@ -12,7 +12,6 @@ local valuebuilder = serde.valuebuilder
 
 --- Decodes the fixed document `{"id": 41}`.
 --- @raises string when the stream is left incomplete
-@aot
 local function decode(source: string, nullValue: any): any
     local builder = valuebuilder.new(nullValue)
 
@@ -28,16 +27,8 @@ end
 Values are reported as the parser reaches them, so there is no intermediate
 representation. Every offset, length, and index here counts from zero, because
 they address the parser's bytes rather than a Lua string. Each is a `uint32`,
-which an `@aot` body establishes with `math.u32.wrap` rather than by
+which you can construct with `math.u32.wrap` instead of
 passing a number literal.
-
-The lowering is why the module exists. Inside an `@aot` function these calls
-become one native construction pass: tables are presized from the capacities the
-parser authored, every unfinished container stays rooted in a Lua stack slot
-across allocations, writes go through the raw-set API so the barriers stay
-correct, and each string is copied once into Lua-owned storage. Outside `@aot`
-the same calls run as plain Lua, which is the `aot = "off"` oracle the lowering
-is checked against -- so one parser is portable across both.
 
 It is the one construction boundary an AOT builder may cross, and a narrow one:
 no `lua_State`, no stack index, and no collector object appears in a signature
@@ -56,8 +47,6 @@ const {type Span} = require("bytes.span")
 ----------------------------------------------------------------------------
 -- Reading encoded values
 ----------------------------------------------------------------------------
-
-local valuebuilder = {}
 
 local function readU32(bytes: string, offset: integer): integer
     local first = bytes:byte(offset + 1)
@@ -105,7 +94,7 @@ local function decodeString(borrows source: any, first: integer, length: integer
     local start: integer = 1
     local position: integer = 1
     local simple = {
-        [34] = '"',
+        [34] = "\"",
         [92] = "\\",
         [47] = "/",
         [98] = "\b",
@@ -192,7 +181,6 @@ end
 ---
 --- --- Builds `[true, null]` without a source document.
 --- --- @raises string when the stream is left incomplete
---- @aot
 --- local function pair(nullValue: any): any
 ---     local builder = valuebuilder.new(nullValue)
 ---
@@ -208,7 +196,7 @@ end
 --- @param nullvalue what [](serde.valuebuilder.null) adds
 --- @return the stream handle, which under AOT is local construction state and
 ---     cannot be returned, reassigned, stored, or passed to an ordinary call
-function valuebuilder.new(nullvalue: any): any
+export function new(nullvalue: any): any
     return {nullValue = nullvalue, stack = {}, result = nil, hasResult = false}
 end
 
@@ -230,7 +218,7 @@ end
 --- @param maxdepth the most containers that may be open at once
 --- @param stringcapacity the most bytes one transformed string may need
 --- @return the stream handle, on the same terms as [](serde.valuebuilder.new)
-function valuebuilder.newSized(
+export function newSized(
     nullvalue: any,
     maxdepth: uint32,
     stringcapacity: uint32,
@@ -256,15 +244,15 @@ end
 --- Publishes an integer magnitude accumulated in native uint64 arithmetic.
 --- Internal to AOT codecs that must avoid a decimal rescan.
 --- @raises string outside an AOT-compiled function
-function valuebuilder.integer64(builder: any, magnitude: uint64, negative: boolean): nil
-    error("integer64 exists only inside an @aot function", 2)
+export function integer64(builder: any, magnitude: uint64, negative: boolean): nil
+    error("integer64 requires native lowering", 2)
 end
 
 --- Publishes a decimal from the uint64 mantissa and base-ten exponent already
 --- accumulated by a codec. The native fast path handles Clinger's exact range;
 --- other inputs fall back to the authored source slice for correct rounding.
 --- @raises string outside an AOT-compiled function or when the source range is invalid
-function valuebuilder.decimal64(
+export function decimal64(
     builder: any,
     borrows source: any,
     start: uint32,
@@ -274,7 +262,7 @@ function valuebuilder.decimal64(
     negative: boolean,
     exact: boolean
 ): nil
-    error("decimal64 exists only inside an @aot function", 2)
+    error("decimal64 requires native lowering", 2)
 end
 
 --- Places one finished value wherever the stream currently is: into the open
@@ -327,10 +315,10 @@ end
 --- This, [](serde.valuebuilder.byte), and [](serde.valuebuilder.word)
 --- are the three readers that let an AOT parser read its input where it already
 --- lies. `#bytes` returns the same in ordinary Lua; going through here is what
---- keeps the read admissible inside `@aot`.
+--- keeps the read admissible inside native code.
 --- @param bytes the rooted string to measure
 --- @return its length in bytes
-function valuebuilder.length(borrows bytes: any): uint32
+local function byteLengthOf(borrows bytes: any): uint32
     return math.u32.wrap(#bytes)
 end
 
@@ -342,7 +330,7 @@ end
 --- span over the bytes the entry already roots, so `species:load` reads the
 --- input where it lies rather than through a byte-specialized counterpart.
 ---
---- Inside `@aot` the span is the parameter's own pointer and length, so the
+--- Inside native code the span is the parameter's own pointer and length, so the
 --- call costs nothing and a `cursor + species.lanes <= len(bytes)` guard
 --- proves a load through it exactly as the same guard proves one through a
 --- span parameter. It must name a parameter directly; a local holding a copy
@@ -357,7 +345,7 @@ end
 --- @param bytes the rooted string or buffer to view
 --- @return the byte view over it
 --- @raises string when the bytes are not a string outside an AOT entry
-function valuebuilder.bytes(borrows bytes: any): Span<uint8> borrows (bytes)
+local function readBytes(borrows bytes: any): Span<uint8> borrows (bytes)
     -- A span is a view, so it has nothing to root a buffer's unread bytes
     -- with: only an entry's own parameter is rooted for the call, and that is
     -- the one place this is admitted. In the compiled path the buffer's bytes
@@ -378,7 +366,7 @@ end
 --- @param offset the zero-based byte offset
 --- @return the byte, 0 through 255
 --- @raises string when offset is outside bytes
-function valuebuilder.byte(borrows bytes: any, offset: uint32): uint32
+export function byte(borrows bytes: any, offset: uint32): uint32
     local value = bytes:byte(offset + 1)
     if value == nil then
         error("value stream byte is out of bounds", 2)
@@ -398,8 +386,8 @@ end
 --- @param offset the proved in-bounds zero-based byte offset
 --- @return the byte, 0 through 255
 --- @raises string when offset is outside bytes outside AOT
-function valuebuilder.byteAt(borrows bytes: any, offset: uint32): uint32
-    return valuebuilder.byte(bytes, offset)
+export function byteAt(borrows bytes: any, offset: uint32): uint32
+    return byte(bytes, offset)
 end
 
 --- Reads a native-endian uint32 at a zero-based word index.
@@ -411,7 +399,7 @@ end
 --- @param index the zero-based word index
 --- @return the word's value
 --- @raises string when the complete word is outside bytes
-function valuebuilder.word(bytes: string, index: uint32): uint32
+export function word(bytes: string, index: uint32): uint32
     local offset = index * 4
     if offset > #bytes - 4 then
         error("value stream word is out of bounds", 2)
@@ -450,11 +438,9 @@ end
 --- discharge the comparison itself in a counted loop. `bench/sha256` measures
 --- `nupp.digest.internal.sha256` at 0.849x the hand-written C before and 0.963x after.
 ---
---- An `@aot` entry requires the capacity to be a literal, since a bound that is
---- not known is not one anything can reason about. Ordinary Nupp takes any.
 --- @param capacity how many words this buffer holds
 --- @return the scratch handle, local to the call that allocated it
-function valuebuilder.newFixedWordScratch(capacity: uint32): any
+export function newFixedWordScratch(capacity: uint32): any
     -- `len` is the capacity from the start, which is what makes every word
     -- readable, and the ordinary table is already zeroed. The accessors below need
     -- no case for this: they compare against `len` either way, and for a
@@ -474,7 +460,7 @@ end
 --- attempted read or write reports the ordinary bounds error.
 --- @param capacity the most words this buffer will ever hold
 --- @return the scratch handle, local to the call that allocated it
-function valuebuilder.newWordScratch(capacity: uint32): any
+export function newWordScratch(capacity: uint32): any
     return {capacity = capacity, length = 0, words = {}}
 end
 
@@ -486,7 +472,7 @@ end
 --- @param index the zero-based word index
 --- @return the word's value
 --- @raises string when the indexed word has not been initialized
-function valuebuilder.scratchWord(scratch: any, index: uint32): uint32
+export function scratchWord(scratch: any, index: uint32): uint32
     if index >= scratch.length then
         error("value stream scratch read is out of bounds", 2)
     end
@@ -501,7 +487,7 @@ end
 --- Returns the initialized word count of a local work buffer.
 --- @param scratch a buffer from [](serde.valuebuilder.newwordscratch)
 --- @return the number of initialized words
-function valuebuilder.scratchLength(scratch: any): uint32
+export function scratchLength(scratch: any): uint32
     return math.u32.wrap(scratch.length as integer)
 end
 
@@ -515,7 +501,7 @@ end
 --- @param index the zero-based word index, at most the current length
 --- @param value the word to store
 --- @raises string when the index leaves a gap or exceeds the capacity
-function valuebuilder.setScratchWord(scratch: any, index: uint32, value: uint32): nil
+export function setScratchWord(scratch: any, index: uint32, value: uint32): nil
     if index > scratch.length or index >= scratch.capacity then
         error("value stream scratch write is out of bounds", 2)
     end
@@ -541,19 +527,14 @@ end
 --- Reach for it where the buffer is a block of a size the source knows -- a
 --- digest's final block, a fixed-width field, a lookup -- and for the appending
 --- one where the size is the input's. The checks are the same and refuse the
---- same indexes; what changes is that the bound is a number rather than a field
---- to load, and that an `@aot` entry can stand the storage on the C stack
---- instead of allocating it. `bench/sha256` measured those two together at
---- about a hundred nanoseconds of a two-hundred-and-ninety nanosecond digest.
+--- same indexes.
 ---
 --- There is no emptying it: [](serde.valuebuilder.resetbytescratch) refuses
 --- a fixed buffer, because a buffer with no fill state has none to discard.
 ---
---- An `@aot` entry requires the capacity to be a literal, since a bound that is
---- not known is not one anything can reason about. Ordinary Nupp takes any.
 --- @param capacity how many bytes this buffer holds
 --- @return the scratch handle, local to the call that allocated it
-function valuebuilder.newFixedByteScratch(capacity: uint32): any
+export function newFixedByteScratch(capacity: uint32): any
     -- `len` is the capacity from the start, which is what makes every byte
     -- readable, and the ordinary table is already zeroed. The accessors need no
     -- case for this: they compare against `len` either way, and for a fixed
@@ -575,7 +556,7 @@ end
 --- read the source in place.
 --- @param capacity the most bytes this buffer will ever hold
 --- @return the scratch handle, local to the call that allocated it
-function valuebuilder.newByteScratch(capacity: uint32): any
+export function newByteScratch(capacity: uint32): any
     return {capacity = capacity, length = 0, bytes = {}}
 end
 
@@ -584,7 +565,7 @@ end
 --- @param index the zero-based byte index
 --- @return the byte, 0 through 255
 --- @raises string when the indexed byte has not been initialized
-function valuebuilder.scratchByte(scratch: any, index: uint32): uint32
+export function scratchByte(scratch: any, index: uint32): uint32
     if index >= scratch.length then
         error("value stream byte scratch read is out of bounds", 2)
     end
@@ -599,7 +580,7 @@ end
 --- @param index the zero-based byte index, at most the current length
 --- @param value the byte to store, 0 through 255
 --- @raises string when the write leaves a gap, exceeds capacity, or is not a byte
-function valuebuilder.setScratchByte(scratch: any, index: uint32, value: uint32): nil
+export function setScratchByte(scratch: any, index: uint32, value: uint32): nil
     if index > scratch.length or index >= scratch.capacity or value > 255 then
         error("value stream byte scratch write is out of bounds", 2)
     end
@@ -629,7 +610,7 @@ end
 --- @param value the four bytes, least significant at `index`
 --- @raises string when the write leaves a gap, straddles the length, or exceeds
 ---     capacity
-function valuebuilder.setScratchBytes4(scratch: any, index: uint32, value: uint32): nil
+export function setScratchBytes4(scratch: any, index: uint32, value: uint32): nil
     if index > scratch.length or index + 4 > scratch.capacity then
         error("value stream byte scratch write is out of bounds", 2)
     end
@@ -653,7 +634,7 @@ end
 --- indexes.
 --- @param scratch a buffer from [](serde.valuebuilder.newbytescratch)
 --- @raises string when the buffer is a fixed one, which has no fill state to discard
-function valuebuilder.resetByteScratch(scratch: any): nil
+export function resetByteScratch(scratch: any): nil
     -- A fixed buffer's length is its capacity and stays there; setting it to
     -- zero would leave a buffer whose every byte the surface promises is
     -- readable and none of which is.
@@ -686,7 +667,7 @@ end
 --- @param len the range's length in bytes
 --- @raises string when the range is not initialized
 --- @raises string when the value would be a second root, or an object value with no key
-function valuebuilder.stringScratch(builder: any, scratch: any, start: uint32, len: uint32): nil
+export function stringScratch(builder: any, scratch: any, start: uint32, len: uint32): nil
     if start > scratch.length or len > scratch.length - start then
         error("value stream byte scratch range is out of bounds", 2)
     end
@@ -703,7 +684,7 @@ end
 --- @param len the range's length in bytes
 --- @raises string when outside an object, when a key is already pending, or when the
 ---     range is not initialized
-function valuebuilder.keyScratch(builder: any, scratch: any, start: uint32, len: uint32): nil
+export function keyScratch(builder: any, scratch: any, start: uint32, len: uint32): nil
     local frame = builder.stack[#builder.stack]
     if frame == nil or frame.kind ~= 6 or frame.key ~= nil then
         error("value stream key is outside an object", 2)
@@ -721,7 +702,7 @@ end
 --- a limit: a wrong guess costs a rehash, never an error.
 --- @param builder the stream
 --- @param capacity how many elements to presize the array part for
-function valuebuilder.openArray(builder: any, capacity: uint32): nil
+export function openArray(builder: any, capacity: uint32): nil
     local stack = builder.stack
     stack[#stack + 1] = {kind = 5, value = {}, next = 1, count = 0}
 end
@@ -734,7 +715,7 @@ end
 --- [](serde.valuebuilder.openarray).
 --- @param builder the stream
 --- @param capacity how many entries to presize the hash part for
-function valuebuilder.openObject(builder: any, capacity: uint32): nil
+export function openObject(builder: any, capacity: uint32): nil
     local stack = builder.stack
     stack[#stack + 1] = {kind = 6, value = {}, count = 0}
 end
@@ -746,7 +727,7 @@ end
 --- of a container it has already been added to.
 --- @param builder the stream
 --- @return the number of open containers, 0 at the top level
-function valuebuilder.depth(builder: any): uint32
+export function depth(builder: any): uint32
     return math.u32.wrap(#builder.stack)
 end
 
@@ -758,7 +739,7 @@ end
 --- @param builder the stream
 --- @return the innermost open container's tag
 --- @raises string when the stream has no current container
-function valuebuilder.kind(builder: any): uint32
+export function kind(builder: any): uint32
     local frame = builder.stack[#builder.stack]
     if frame == nil then
         error("value stream has no current container", 2)
@@ -775,7 +756,7 @@ end
 --- @param builder the stream
 --- @return how many values the innermost open container holds
 --- @raises string when the stream has no current container
-function valuebuilder.count(builder: any): uint32
+export function count(builder: any): uint32
     local frame = builder.stack[#builder.stack]
     if frame == nil then
         error("value stream has no current container", 2)
@@ -795,7 +776,7 @@ end
 --- container.
 --- @param builder the stream
 --- @return the packed current state
-function valuebuilder.state(builder: any): uint32
+export function state(builder: any): uint32
     local frame = builder.stack[#builder.stack]
     if frame == nil then
         return math.u32.wrap(0)
@@ -824,7 +805,7 @@ end
 --- @raises string when the source range is out of bounds
 --- @raises string when an escape in the range is malformed
 --- @raises string when the object already has a member of this name
-function valuebuilder.key(builder: any, borrows source: any, start: uint32, len: uint32, escaped: boolean): nil
+export function key(builder: any, borrows source: any, start: uint32, len: uint32, escaped: boolean): nil
     local frame = builder.stack[#builder.stack]
     if frame == nil or frame.kind ~= 6 or frame.key ~= nil then
         error("value stream key is outside an object", 2)
@@ -850,7 +831,7 @@ end
 --- @raises string when the source range is out of bounds
 --- @raises string when an escape in the range is malformed
 --- @raises string when the value would be a second root, or an object value with no key
-function valuebuilder.string(builder: any, borrows source: any, start: uint32, len: uint32, escaped: boolean): nil
+export function string(builder: any, borrows source: any, start: uint32, len: uint32, escaped: boolean): nil
     put(builder, decodeString(source, start, len, escaped))
 end
 
@@ -862,7 +843,7 @@ end
 --- @param builder the stream
 --- @param value the number to add
 --- @raises string when the value would be a second root, or an object value with no key
-function valuebuilder.number(builder: any, value: number): nil
+export function number(builder: any, value: number): nil
     put(builder, value)
 end
 
@@ -878,7 +859,7 @@ end
 --- @raises string when the source range is out of bounds
 --- @raises string when the source range is not a number token
 --- @raises string when the value would be a second root, or an object value with no key
-function valuebuilder.numberSlice(builder: any, borrows source: any, start: uint32, len: uint32): nil
+export function numberSlice(builder: any, borrows source: any, start: uint32, len: uint32): nil
     local value = tonumber(sourceSlice(source, start, len, "number"))
     if value == nil then
         error("value stream number is invalid", 2)
@@ -899,7 +880,7 @@ end
 --- @raises string when the source range is out of bounds
 --- @raises string when the source range is not an integer token
 --- @raises string when the value would be a second root, or an object value with no key
-function valuebuilder.integerSlice(builder: any, borrows source: any, start: uint32, len: uint32): nil
+export function integerSlice(builder: any, borrows source: any, start: uint32, len: uint32): nil
     local bytes = sourceSlice(source, start, len, "integer")
     if bytes:match("^%-?%d+$") == nil then
         error("value stream integer is invalid", 2)
@@ -915,7 +896,7 @@ end
 --- @param builder the stream
 --- @param value the boolean to add
 --- @raises string when the value would be a second root, or an object value with no key
-function valuebuilder.boolean(builder: any, value: boolean): nil
+export function boolean(builder: any, value: boolean): nil
     put(builder, value)
 end
 
@@ -923,7 +904,7 @@ end
 --- [](serde.valuebuilder.new) or [](serde.valuebuilder.newsized).
 --- @param builder the stream
 --- @raises string when the value would be a second root, or an object value with no key
-function valuebuilder.null(builder: any): nil
+export function null(builder: any): nil
     put(builder, builder.nullValue)
 end
 
@@ -936,7 +917,7 @@ end
 --- @param builder the stream
 --- @raises string when no container is open, or when an object key has no value
 --- @raises string when the closed container would be a second root
-function valuebuilder.close(builder: any): nil
+export function close(builder: any): nil
     local stack = builder.stack
     local frame = stack[#stack]
     if frame == nil then
@@ -965,7 +946,7 @@ end
 --- @param builder the stream
 --- @return the one value the stream published
 --- @raises string when a container is still open, or when no root was published
-function valuebuilder.finish(builder: any): any
+export function finish(builder: any): any
     if #builder.stack ~= 0 then
         error("value stream has an unclosed container", 2)
     end
@@ -976,4 +957,6 @@ function valuebuilder.finish(builder: any): any
     return builder.result
 end
 
-export = valuebuilder
+export const length = byteLengthOf
+
+export const bytes = readBytes

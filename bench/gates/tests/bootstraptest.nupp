@@ -1,0 +1,51 @@
+-- The bootstrapped geometric mean against cases whose answer is known in
+-- closed form.
+local test = require("assert")
+local bootstrap = require("gates.bootstrap")
+local suite = {}
+
+local function close(actual: number, expected: number): nil
+    test(
+        math.abs(actual - expected) <= 1e-12 * math.abs(expected),
+        tostring(actual) .. " is not " .. tostring(expected)
+    )
+end
+
+function suite.identicalProcessesGiveAPointInterval(): nil
+    local estimate = bootstrap.geometricMean(
+        {
+            bootstrap.Pair(name = "a", candidate = {2.0, 2.0, 2.0}, reference = {1.0, 1.0}),
+            bootstrap.Pair(name = "b", candidate = {1.0, 1.0}, reference = {2.0, 2.0, 2.0}),
+        },
+        1000
+    )
+    close(estimate.point, 1.0)
+    close(estimate.low, 1.0)
+    close(estimate.upper, 1.0)
+end
+
+-- Two processes `a` and `b` resample to a mean of `a` a quarter of the time,
+-- `(a + b) / 2` half the time and `b` a quarter of the time, so the 2.5% and
+-- 97.5% points of the draws are `a` and `b` themselves.
+function suite.twoProcessesBoundTheIntervalByThemselves(): nil
+    local estimate = bootstrap.geometricMean({
+        bootstrap.Pair(name = "a", candidate = {3.0, 5.0}, reference = {2.0, 2.0}),
+    })
+    close(estimate.point, 2.0)
+    close(estimate.low, 1.5)
+    close(estimate.upper, 2.5)
+end
+
+function suite.aSeedGivesTheSameIntervalTwice(): nil
+    local pairs = {
+        bootstrap.Pair(name = "a", candidate = {1.0, 1.2, 0.9, 1.1}, reference = {1.0, 0.95, 1.05}),
+        bootstrap.Pair(name = "b", candidate = {2.1, 1.9, 2.0}, reference = {1.0, 1.1, 0.9, 1.0}),
+    }
+    local first = bootstrap.geometricMean(pairs, 2000, 9)
+    local second = bootstrap.geometricMean(pairs, 2000, 9)
+    test.eq(first.low, second.low)
+    test.eq(first.upper, second.upper)
+    test(first.low < first.point and first.point < first.upper)
+end
+
+return suite

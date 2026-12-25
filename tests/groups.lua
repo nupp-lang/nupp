@@ -54,6 +54,11 @@ local groups = {
         "referencetest",
     },
 
+    -- The rewrite contracts' conformance suite, which the core interpreter's lowering
+    -- runs on the new interpreter
+    -- (specs/todo/testing/test-suite-reset.md#conformance-suite).
+    conformance = {"conformance*test"},
+
     ["fmt"] = {"fmt*test"},
     ["tree-format"] = {"fmttreetest", "fmttree2test", "fmttree3test", "fmttree4test"},
 
@@ -173,7 +178,8 @@ allocatorcontracttest aotinstructionstest aotrelationstest aotsimdindicestest ao
 aotverifytest aotvisittest allowtest apishortnamestest argumentplucktest
 associatedcompletetest associatedcomposetest associatedconformancetest associatedcycletest associateddecltest
 associatedgradualtest associatedlookuptest associatedmetadatatest associatedprojectiontest associatedsyntaxtest
-bindingpatterntest callableconstructiontest checktest declarationwitnessestest discardtest
+bindingpatterntest callableconstructiontest checktest declarationwitnessestest discardtest editiontest
+editionmigratetest
 doexpressiontest channelcontracttest nosuspendlooptest nosuspendtest raisestest
 sendabletest exhausttest indexedassignmenttest inlinemethodtest memberstest
 methodtest orexittest automaticdestructiontest ownershipflowtest ownershipregiontest
@@ -193,7 +199,7 @@ quaterniontest geometrycontrolstest geometryapitest soatest standardostest spiin
 stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelistingtest
 docheadingstest doclinkstest overloaddoctest duplicatestest fmtfuzztest
 fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest authorcheckstest
-toollayeringtest testrunnertest
+toollayeringtest testrunnertest declarationstest typedruntest bytecodeformattest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "component"
@@ -254,9 +260,16 @@ for name in (
     scopes[name] = "component"
 end
 scopes.xmlconformancetest = "integration"
+scopes.jsonfastpathtest = "component"
 scopes.tracebacktest = "component"
+-- The test suite reset's inventory: the triage record, the budgets and the
+-- process-start lint, each read from the tree in process.
+scopes.suitetriagetest = "component"
+scopes.suitebudgetstest = "component"
+scopes.testprocesslinttest = "component"
 scopes.resultliststest = "integration"
 scopes.handlerordertest = "integration"
+scopes.partitionworkloadtest = "integration"
 scopes.luaparitytest = "integration"
 scopes.snapshotresourcetest = "integration"
 scopes.snapshotrecordtest = "integration"
@@ -326,6 +339,9 @@ scopes.nativecodecabittest = "integration"
 for name in ("s0allocationtest s0arm64test s0framepairtest s0oracletest s0readertest s0selectiontest"):gmatch("%S+") do
     scopes[name] = "component"
 end
+
+-- The query engine the incremental core is built on (nupp.compiler.queries).
+scopes.queryenginetest = "unit"
 
 -- Independent packages retain the original suite obligations.
 scopes.derivemanifesttest = "component"
@@ -483,7 +499,7 @@ scopes.serdedebugcontracttest = "integration"
 -- suite in one of these areas needs no entry here. A glob matching no suite is
 -- an error, as a group's is. A suite named above keeps its own scope, which is
 -- how `perfbudgettest` stays an integration suite.
-local scopeGlobs = {["pe*test"] = "component"}
+local scopeGlobs = {["pe*test"] = "component", ["conformance*test"] = "component"}
 
 -- Closed repository contracts cover generated modules and ordinary child CLI
 -- checks. Git supplies source membership, including untracked source files but
@@ -581,17 +597,19 @@ local profiles = {
         "tests/compiler/syntax",
         "tests/run.lua"
     }),
-    documentation = contract({
-        "docs",
-        "evals"
-    }),
-    runner = contract({
-        "tests"
-    }),
-    benchmark = contract({
+    documentation = contract({"docs", "evals"}),
+    runner = contract({"tests"}),
+    benchmark = contract({"bench"}),
+    evaluations = contract({"evals"}),
+    -- The conformance suite reads the rewrite contracts, the rewrite plan's
+    -- member specs and the tree whose files the pending cases look for.
+    conformance = contract({
+        "tests/conformance",
+        "tests/helpers/conformance.nupp",
+        "specs/design/planning/rewrite-core",
+        "specs/todo/planning/rewrite-core.md",
         "bench"
     }),
-    evaluations = contract({"evals"}),
 }
 local packages = {}
 
@@ -648,6 +666,7 @@ compiler/project/contracts/syntax
 compiler/project/contracts/tasks
 compiler/project/contracts/test
 compiler/types
+core/typed
 integration/providers
 integration/stdlib
 integration/templates/contracts/app
@@ -722,6 +741,17 @@ tools/docs
 enable("runner", [[
 tools/test
 ]])
+enable(
+    "conformance",
+    [[
+conformance
+conformance/handlers-and-staging
+conformance/incremental-compiler
+conformance/language-core
+conformance/placement-and-collector
+conformance/typed-bytecode
+]]
+)
 enable(
     "benchmark",
     [[
@@ -837,6 +867,7 @@ packages[
 ] = {cache = false, reason = "Local generator rocks also read external LuaRocks configuration."}
 
 enable("repository", [[
+nupp/compiler/queries
 nupp/compiler/s0
 nupp/test
 ]])
@@ -889,13 +920,56 @@ luaparitytest/tableUnpackGivesItsRange
 unsignedtexttest
 ]]
 )
-requires("core", "worker threads in the core's C bridge (native/corebridge/worker.h)", [[
+requires(
+    "core",
+    "worker threads in the core's C bridge (native/corebridge/worker.h)",
+    [[
 bundlethreadtest
-]])
+partitionworkloadtest
+]]
+)
 requires("core", "the core storage adapter", "snapshotstoragetest")
 requires("core", "the core's native checkpoint walk", "checkpointencodertest")
 requires("core", "serde.yaml's libyaml codec, which writes through the core's C bridge", [[
 yamlbindingtest
 ]])
 
-return groups, {scopes = scopes, scopeGlobs = scopeGlobs, packages = packages, runtimes = runtimes}
+-- The suites that may start a process, each naming the boundary it tests, as the
+-- test suite reset's Process starts section says
+-- (specs/todo/testing/test-suite-reset.md#process-starts). `testprocesslinttest`
+-- reports every other suite that starts one, and fails when more do than
+-- `ceiling`, which the reset's port phase brings to zero.
+local processes = {
+    boundaries = {
+        absoluteentrytest = "argument parsing",
+        clitest = "argument parsing",
+        fmtclitest = "argument parsing",
+        fmtoptionclitest = "argument parsing",
+        publicclitest = "argument parsing",
+        benchrunnertest = "exit codes",
+        bootstraptest = "exit codes",
+        fmtcacheclitest = "exit codes",
+        processtest = "exit codes",
+        projecttestcommandtest = "exit codes",
+        runnertest = "exit codes",
+        serdecontracttest = "exit codes",
+        worktreetest = "exit codes",
+        buildprogressclitest = "stdout and stderr",
+        clidoctest = "stdout and stderr",
+        duplicateclitest = "stdout and stderr",
+        jsonschematest = "stdout and stderr",
+        lspclitest = "stdout and stderr",
+        lsptest = "stdout and stderr",
+        workerreporttest = "stdout and stderr",
+        processnativetest = "signals",
+    },
+    ceiling = 171,
+}
+
+return groups, {
+    scopes = scopes,
+    scopeGlobs = scopeGlobs,
+    packages = packages,
+    runtimes = runtimes,
+    processes = processes,
+}

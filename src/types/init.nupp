@@ -22,23 +22,22 @@ module types
 
 local store = require("nupp.util.internal.store")
 local runtime = require("nupp.derive")
-local api = {}
 
 --- The interface implemented by the Debug provider.
-type api.Debug = nupp.__Debug
+export type Debug = nupp.__Debug
 
 --- The C memory layout of a reified struct, with fields of type `Layout.Field`.
-type api.Layout = types.Layout
+export type Layout = types.Layout
 
 --- A typed identity for a value in a [](Store).
-type api.Key<T> = store.Key<T>
+export type Key<T> = store.Key<T>
 
-const api.Key = store.Key
+export const Key = store.Key
 
 --- An independent typed bag indexed by keys.
-type api.Store = store.Store
+export type Store = store.Store
 
-const api.Store = store.Store
+export const Store = store.Store
 
 @comptime
 local function option(items, annotationName: string, name: string): any
@@ -150,7 +149,7 @@ end
 --- @param info the declaration the provider inspects
 --- @return the checked forwarding recipe
 @comptime
-function api.debug(info: types.derive.Info): types.derive.Result<types.Debug>
+export function debug(info: types.derive.Info): types.derive.Result<types.Debug>
     if info.kind ~= "record" and info.kind ~= "struct" then
         return types.derive.error("Debug can be derived only for records or structs", info.reference, "NUPP2803")
     end
@@ -169,14 +168,12 @@ function api.debug(info: types.derive.Info): types.derive.Result<types.Debug>
         end
     end
 
-    return types.derive.implement{
+    return types.derive.implement({
         methods = {
-            debug = types.derive.forward{
+            debug = types.derive.forward({
                 helper = types.derive.helper(runtime, "debug"),
                 arguments = {types.derive.witness(info.ownertype), types.derive.receiver()},
-            }
+            })
         },
-    }
+    })
 end
-
-export = api

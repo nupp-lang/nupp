@@ -1,0 +1,219 @@
+-- The handlers and staging contract
+-- (specs/design/planning/rewrite-core/handlers-and-staging.md), a case or more
+-- for each of its sections, read from the programs the core runs and from the
+-- handler sources the core interpreter and later tiers add.
+local test = require("assert")
+local conformance = require("tests.helpers.conformance")
+
+local INTERPRETER = {pending = "core-interpreter"}
+local STENCILS = {pending = "stencil-tier"}
+local OPTIMIZING = {pending = "optimizing-tier"}
+
+--- Whether any handler family file holds `text`.
+local function handlersHold(text: string): boolean
+    for _, path in ipairs(os.glob("src/nupp/runtime/typed/handlers/*.nupp") or {}) do
+        if conformance.read(tostring(path)):find(text, 1, true) then
+            return true
+        end
+    end
+
+    return false
+end
+
+conformance.case(
+    "handlers-and-staging#decisions-kept-and-changed",
+    "no core form evaluator exists",
+    function(): nil
+        conformance.absent("src/nupp/compiler/pe/coreform.nupp")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "handlers-and-staging#handlers-define-the-language",
+    "a handler executes each opcode",
+    function(): nil
+        test(handlersHold("handler ADD"), "ADD has a handler")
+        conformance.absent("src/nupp/runtime/core/gueststep.nupp")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "handlers-and-staging#handlers-define-the-language",
+    "the core runs a typed program",
+    function(): nil
+        test.eq(
+            conformance.run("local function add(a: i64, b: i64): i64\n    return a + b\nend\nreturn add(40, 2)\n"),
+            42
+        )
+    end,
+    {pending = "editions-and-migration"}
+)
+
+conformance.case(
+    "handlers-and-staging#static-and-dynamic-values",
+    "assume is the one way a runtime value becomes static",
+    function(): nil
+        test(handlersHold("assume("), "a handler assumes on a profiled operand")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "handlers-and-staging#specialization-keys-and-termination",
+    "a position takes a bounded number of fact sets",
+    function(): nil
+        conformance.present("src/nupp/core/tier2/*.nupp")
+    end,
+    OPTIMIZING
+)
+
+conformance.case(
+    "handlers-and-staging#devirtualization",
+    "a call through an interface one constructed type reaches is direct",
+    function(): nil
+        conformance.present("src/nupp/core/tier2/devirtualize.nupp")
+    end,
+    OPTIMIZING
+)
+
+conformance.case(
+    "handlers-and-staging#frames-virtualize-by-construction",
+    "handlers index slots by static operands",
+    function(): nil
+        test(handlersHold("frame.raw(pc."), "slots are read by static operand")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "handlers-and-staging#builder-functions",
+    "each handler has a builder function",
+    function(): nil
+        conformance.present("build/generated/nupp/core/builders*.nupp")
+    end,
+    OPTIMIZING
+)
+
+conformance.case("handlers-and-staging#slow-paths", "a panic leaves through the runtime", function(): nil
+    conformance.traps("local function fail(): nil\n    error(\"slow path\")\nend\nfail()\n", "slow path")
+end)
+
+conformance.case(
+    "handlers-and-staging#handler-rules",
+    "the handler lint runs over every family",
+    function(): nil
+        conformance.present("src/nupp/runtime/typed/handlers/lint.nupp")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "handlers-and-staging#source-layout-and-extension",
+    "the opcode numbering is a checked in list",
+    function(): nil
+        conformance.present("src/nupp/runtime/typed/handlers/opcodes.list")
+        conformance.present("src/nupp/build/declarations/*.nupp")
+    end
+)
+
+conformance.case(
+    "handlers-and-staging#outputs",
+    "the interpreter is generated from the handlers",
+    function(): nil
+        conformance.present("build/generated/nupp/core/*.nupp")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "handlers-and-staging#specialized-opcodes",
+    "a site rewrites to a specialized opcode",
+    function(): nil
+        test(handlersHold("specialize"), "a family declares its specialized opcodes")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "handlers-and-staging#stencils",
+    "stencils are built from the handlers",
+    function(): nil
+        conformance.present("src/nupp/core/stencils/*.nupp")
+    end,
+    STENCILS
+)
+
+conformance.case(
+    "handlers-and-staging#tier-2",
+    "tier 2 builds graphs by running builders",
+    function(): nil
+        conformance.present("src/nupp/core/tier2/*.nupp")
+        conformance.present("src/nupp/compiler/vm/graph.nupp")
+    end,
+    OPTIMIZING
+)
+
+conformance.case(
+    "handlers-and-staging#ahead-of-time-code",
+    "release builds compile with types as the only facts",
+    function(): nil
+        conformance.present("src/nupp/core/tier2/aot.nupp")
+    end,
+    OPTIMIZING
+)
+
+conformance.case(
+    "handlers-and-staging#comptime",
+    "comptime shares the interpreter",
+    function(): nil
+        test.eq(conformance.run("local value = comptime do\n    return 6 * 7\nend\nreturn value\n"), 42)
+        conformance.absent("src/nupp/compiler/pe/interpret.nupp")
+    end,
+    INTERPRETER
+)
+
+conformance.case("handlers-and-staging#tiers-by-platform", "code loaded at run time starts in the interpreter", function(): nil
+    test.eq(conformance.run("local chunk = load(\"return 1 + 1\")\nreturn chunk()\n"), 2)
+end)
+
+conformance.case(
+    "handlers-and-staging#tier-up",
+    "a hot function is compiled in the background",
+    function(): nil
+        conformance.present("src/nupp/core/tier2/tierup.nupp")
+    end,
+    OPTIMIZING
+)
+
+conformance.case(
+    "handlers-and-staging#deopt-and-recovery",
+    "a failed guard resumes in a lower tier",
+    function(): nil
+        conformance.present("src/nupp/core/tier2/deopt.nupp")
+    end,
+    OPTIMIZING
+)
+
+conformance.case("handlers-and-staging#debugging-and-profiling", "a failure reports its source line", function(): nil
+    conformance.traps("local x = 1\nerror(\"line two\")\n", ":2:")
+end)
+
+conformance.case(
+    "handlers-and-staging#deleted",
+    "the evaluator, core form and generated C are gone",
+    function(): nil
+        for _, path in ipairs({
+            "src/nupp/compiler/pe/interpret.nupp",
+            "src/nupp/compiler/pe/coreform.nupp",
+            "src/nupp/compiler/pe/coreformtypes.nupp",
+            "src/nupp/compiler/cemit/*.nupp",
+        }) do
+            conformance.absent(path)
+        end
+    end,
+    OPTIMIZING
+)
+
+return conformance.suite()

@@ -182,6 +182,9 @@ export type Generator = {
 --- the options a command was given into the config before it is hashed, so changing one
 --- invalidates the artifacts built under the old value.
 export type Config = {
+    --- The language edition every module of the package is written in: 1 when
+    --- absent, or 2. See `nupp.compiler.edition`.
+    edition: integer?,
     include: {string}?,
     fmt: {methodParens: boolean?}?,
     lints: {[string]: string}?,
@@ -387,6 +390,7 @@ local GENERATOR_KEYS = {"description", "using", "inputs", "options"}
 -- can say.
 local CONFIG_KEYS = {
     "name",
+    "edition",
     "include",
     "fmt",
     "lints",
@@ -654,7 +658,7 @@ local function validateTarget(target, label, dependencies)
         if kind ~= "component" then
             return nil, label .. ".reload is only valid for a component target"
         end
-        -- An `@aot` policy rewrites a body into a call to compiled machine code,
+        -- An AOT policy rewrites a body into a call to compiled machine code,
         -- and reload replaces Lua bodies. Patching the wrapper would report a
         -- committed generation the kernel behind it knows nothing about, so the
         -- two are refused together rather than one quietly doing nothing.
@@ -779,7 +783,7 @@ local function validateTarget(target, label, dependencies)
         end
     end
     if target.aot ~= nil then
-        -- One policy per artifact, chosen before any `@aot` body is looked at.
+        -- One policy per artifact, chosen before any kernel is looked at.
         local valid, err = validateString(target.aot, label .. ".aot")
         if not valid then
             return nil, err
@@ -873,14 +877,14 @@ local function validateTarget(target, label, dependencies)
         return nil, label .. ".exports is only valid for a component target"
     end
     local seenExports = {}
-    for index, export in ipairs(target.exports or {}) do
-        if not export:match("^[%a_][%w_%.]*%.[%a_][%w_]*$") then
+    for index, exported in ipairs(target.exports or {}) do
+        if not exported:match("^[%a_][%w_%.]*%.[%a_][%w_]*$") then
             return nil, label .. ".exports[" .. index .. "] must name a dotted module function"
         end
-        if seenExports[export] then
-            return nil, label .. ".exports[" .. index .. "] duplicates " .. export
+        if seenExports[exported] then
+            return nil, label .. ".exports[" .. index .. "] duplicates " .. exported
         end
-        seenExports[export] = true
+        seenExports[exported] = true
     end
     valid, err = validateArray(target.sources, label .. ".sources", "string", kind == "docs")
     if not valid then
@@ -1032,6 +1036,9 @@ local function validateManifest(config: Config): boolean?, string?
     valid, err = validateKeys(config, CONFIG_KEYS, "nupp.lua")
     if not valid then
         return nil, err
+    end
+    if config.edition ~= nil and not require("nupp.compiler.edition").valid(config.edition) then
+        return nil, "edition must be 1 or 2, not " .. tostring(config.edition)
     end
 
     if config.fmt ~= nil then

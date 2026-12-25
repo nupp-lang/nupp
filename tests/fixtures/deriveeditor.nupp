@@ -15,27 +15,30 @@ end
 function provider.derive(info: types.derive.Info): types.derive.Result<provider.Inspect>
     local signature = types2.functiontype(types2.pack({}), types2.pack({types2.string}))
 
-    return derive.implement{
+    return derive.implement({
         methods = {
-            inspect = derive.forward{helper = derive.helper(provider, "text"), arguments = {derive.constant(info.name)}}
+            inspect = derive.forward({
+                helper = derive.helper(provider, "text"),
+                arguments = {derive.constant(info.name)}
+            })
         },
         statics = {
-            kind = derive.member{
+            kind = derive.member({
                 signature = signature,
-                forward = derive.forward{
+                forward = derive.forward({
                     helper = derive.helper(provider, "text"),
                     arguments = {derive.constant(info.kind)}
-                }
-            },
-            fields = derive.member{
+                })
+            }),
+            fields = derive.member({
                 signature = signature,
-                forward = derive.forward{
+                forward = derive.forward({
                     helper = derive.helper(provider, "text"),
                     arguments = {derive.constant(tostring(#info.fields))}
-                }
-            },
+                })
+            }),
         },
-    }
+    })
 end
 
 return provider

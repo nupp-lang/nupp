@@ -67,6 +67,105 @@ that every possible computed name is present.
 Every source entry must match at least one compilable file inside the project.
 The normalized set participates in the target cache key.
 
+## Editions
+
+The `edition` key in `nupp.lua` selects a package's language rules.
+The default is edition 1. Set `edition = 2` to opt into the numeric and
+indexing changes below.
+
+```lua
+return {
+   include = { "src" },
+   edition = 2,
+}
+```
+
+The edition belongs to the package, not to a file: every module under the
+package's include roots is checked and lowered by it, and a module never
+chooses its own. Dependencies and the standard library
+use their own editions, so a package moves to edition 2 without
+waiting for the code it calls.
+
+Edition 2 has no `number`. A binding is an integer or a float of a named width,
+and the checker refuses `number` with a fix that writes the type its
+initializer implies: `i64` for an integer and `f64` otherwise (`NUPP2152`). The
+sized types take short names, `i8` to `i64`, `u8` to `u64`, `f32` and `f64`,
+and the edition 1 names such as `int32`, `float64`, `integer` and `float` are
+refused with a fix that writes the short one (`NUPP2153`).
+
+A numeric literal is an exact constant that takes the type it meets, and `i64`
+or `f64` when nothing expects one, so `local count = 1` is an `i64` rather than
+a `number`. A constant the type cannot hold is an error at the literal
+(`NUPP2155`), judged on its digits over the whole `i64` and `u64` range:
+
+```text
+local mask: u32 = 4294967295
+local wide: u64 = 18446744073709551615
+```
+
+A `{}` takes the type its destination expects. An empty one bound to a local
+with no annotation has none, and is refused with a fix that writes the
+annotation its first use implies, such as `{string}` for a local appended
+strings (`NUPP2154`). So is an empty `{}` a function returns with no declared
+result, whose fix declares one.
+
+Edition 2 counts positions from 0. `a[0]` is an array's or a tuple's first
+element, `a[#a - 1]` its last and `a[#a] = v` appends, while `#a` still counts the elements and the
+storage is the one edition 1 reads, so an array crosses between the editions
+unchanged. `for i, v in ipairs(a)` binds `i` from 0, as does the iterator
+`ipairs(a)` returns elsewhere, and the positions passed to `table.insert`,
+`table.remove`, `table.move`, `table.concat`, `table.unpack`, `select`,
+`string.sub`, `string.byte`, `string.find`, `string.match`, `utf8.codepoint`,
+`utf8.decodeat` and `utf8.decodebefore` count from 0, with a negative constant
+still counting from the end. What `string.find`, `utf8.decodeat` and
+`utf8.decodebefore` report counts from 0 too, so a match `string.find` reports
+is the range `string.sub` reads. A constant pattern with a position capture,
+`()`, whose answer would count from 1, is refused (`NUPP2156`), as are
+`string.index`, `string.rindex`, `utf8.offset` and `utf8.codes` until the
+library has them. A position held as
+an integer does not cross an edition boundary: an edition 1 offset passed to
+edition 2 code is one off.
+
+Edition 2 strings are text: valid UTF-8. A string an edition 2 module makes
+from bytes, with `string.char` or a bytes value's `tostring()`, reads from a
+file, with `io.read`, `io.lines` or an open file's `read` and `lines`, or
+receives from a C function as a `cstring`, is checked where it is made, and one
+that is not UTF-8 raises an error there that names `bytes`, where binary data
+belongs. A literal, and a string made from other strings, is text already.
+Edition 1 strings hold any bytes.
+
+### Migrating to edition 2
+
+`nupp migrate --edition 2 [PACKAGE]` rewrites a package, the current directory
+by default, from edition 1 to edition 2. It checks each module by edition 1 and
+rewrites, from the checked types:
+
+- `for i = 1, #t do` to `for i = 0, #t - 1 do`, when every use of `i` in the
+  body is an index of `t`, plus or minus a constant;
+- `t[#t + 1] = v` to the append `t[#t] = v`;
+- a constant position, `#t` and `k + n` or `k - n` used as a position, as an
+  index or as an argument to a library position function, one less;
+- `number` to the type its initializer implies, the long sized names to the
+  short ones, and an empty `{}` to the annotation its use implies, as edition
+  2's fixes for `NUPP2152`, `NUPP2153` and `NUPP2154` write them;
+- a local made with `string.char` or `string.rep(string.char(b), n)` whose every
+  use reads a byte, its length or a byte slice to a `bytes.Buffer` holding the
+  same bytes, with `s:byte(i)` read as `s:readu8(i - 1)` and `s:sub(i, j)` as
+  `s:readstring(i - 1, j - i + 1)`, since a buffer's offsets count from 0.
+
+The positions `string.find`, `utf8.decodeat` and `utf8.decodebefore` report
+are left alone where every use of them is a library position or a test of
+whether there was one, since both sides move together. Every other site that
+edition 2 reads differently is reported as a `NUPP2157` warning with its rule
+(`loop`, `position`, `bytes`, `sized`, `constant` or `manifest`) and its reason, and is
+left as it was: a position held in a name the tool cannot follow, a numeric key
+into a table with no declared type, a string made from bytes, a file read or C
+that is used as more than bytes, a long sized name the package declares as a
+type of its own, which edition 1 read as the builtin, and a constant no edition
+2 type holds. The manifest takes `edition = 2`, so
+the tool run on its own output finds an edition 2 package and changes nothing.
+`--dry-run` reports the same plan without writing.
+
 ## Targets and outputs
 
 A target names its kind, where execution starts, and the inputs it needs:
@@ -82,19 +181,19 @@ build = {
          entries = { "app.main" },
          stub = "nupp",
          output = "build/app",
-         resources = { "src/app/*.d.nupp" },
+         resources = { "src/app/*.json" },
          dependencies = { "fast", "codec" }
       }
    }
 }
 ```
 
-There are three kinds of target:
+Choose the output your project needs.
 
 | Kind | Builds |
 | --- | --- |
 | none | A library: its modules are checked and recorded, and nothing is written beside them |
-| `binary` | A program: its image stamped onto the VM runtime, as one executable for the machine building it |
+| `binary` | A launcher, a matching `.core` directory and any required libraries for the build host |
 | `docs` | A documentation site; see [Documentation targets](#documentation-targets) |
 
 Entries are optional for a library and required for a binary, whose first entry
@@ -102,12 +201,9 @@ is the module it starts in. They may be module names or `.nupp` paths. A
 binary's `stub` must be `"nupp"`, and `output` names the executable, by default
 `<outDir>/<target>` with the platform's executable suffix.
 
-`modules`, `bundle` and `component` targets produced Lua, which Nupp no longer
-generates, and are refused when built:
-
-```text
-nupp: a bundle target produced Lua, which Nupp no longer generates; a library needs no build target, and a program is kind = "binary" with stub = "nupp"
-```
+For an existing `modules`, `bundle` or `component` target, remove the target
+if the project is a library. For an application, use `kind = "binary"` and
+`stub = "nupp"`.
 
 ### Browser host
 
@@ -209,30 +305,9 @@ traversal, and the project root before removing anything.
 
 ## Native facilities
 
-Compiler-provided native APIs do not appear in `dependencies`. A binary is its
-program image stamped onto a VM runtime, and that runtime links only the
-optional native facilities the image reaches -- compression, networking, HTTP
-and URI parsing, Markdown, and C header parsing -- and none
-it does not. A program that reaches none of them is stamped onto the plain
-runtime. A program with vector code gets a runtime of its own instead, with its
-image compiled ahead of time into it.
-
-Those runtimes are built by `scripts/toolchain`, so building a binary needs a
-Nupp source checkout. A compiler with no checkout behind it refuses:
-
-```text
-nupp: the VM program runtime needs compiler source; use a source checkout
-```
-
-`NUPP_COMPILER_ROOT` names the checkout when the compiler is not running from
-one.
-
-Built-in message digests are written in Nupp and need no native facility.
-The build binds builtin services to the selected target implementation;
-package descriptors do not replace them.
-
-What decides is the modules the image carries, so a facility reached only
-through a computed `require` is not linked.
+The compiler supplies the runtime for a `binary` target. Standard library
+facilities do not need entries in `dependencies`. Declare the C libraries
+your own bindings need under [C dependencies](#c-dependencies).
 
 ### Output and signing
 
@@ -240,11 +315,9 @@ through a computed `require` is not linked.
 binary and the libraries built beside it move together; an explicitly
 configured `output` path keeps its file name and lands in the new directory.
 
-On macOS a binary is ad-hoc signed as it is written, with a fixed identifier
-and no timestamp, so it runs where it was built and two builds of one tree stay
-byte-identical. The release workflow signs with a Developer ID and notarizes
-when its optional Apple credentials are configured; otherwise its macOS archive
-remains unsigned and says so.
+Keep the launcher and its matching `.core` directory together. On Windows,
+keep the DLLs the build places beside the executable as well. See
+[Distribution](../../reference/distribution.md) for the package layout.
 
 A binary builds for the machine building it, and a target's `platforms` list or
 `--platform` is refused:
@@ -273,11 +346,9 @@ one. A target nothing describes refuses nothing.
 
 ### Native artifacts
 
-A C dependency's shared library is built under `outDir/lib`, and a
-binary that uses one gets a copy beside it, since the binding names the library
-relative to what loads it. Ship those files with the binary. See
-[distribution.md](../../reference/distribution.md#limits) for what a stamped
-binary can and cannot carry.
+Ship the shared libraries that the build places in the program package
+or beside the launcher. See [Distribution](../../reference/distribution.md#limits)
+for the files a package needs.
 
 ## Documentation targets
 
@@ -432,9 +503,8 @@ declarations invalidate the project index, while body-only edits preserve it.
 Deleting the state file, changing compiler or configuration inputs, or
 modifying an emitted artifact safely falls back to the required cold work.
 
-A binary's image is kept beside it, under a key covering its modules' sources,
-its resources and the compiler that lowered it, so rebuilding an unchanged
-binary stamps the image it already has rather than lowering it again.
+A binary's launcher selects the generation the build wrote. The generation
+name depends on the program bundle and the files that run it.
 
 ### Compiler identity
 
@@ -494,7 +564,7 @@ Time is accounted as a timeline: one activity is current at any moment, so
 switching closes the one before it and the activities add up to the run rather
 than overlapping it. They are `scan`, which is deciding what can be reused,
 `check`, `resolve`, `generate`, `write`, `persist`, `dependencies`, `bundle`,
-which is lowering a binary's image and stamping it, and `other` for what is
+which covers preparing the program bundle, and `other` for what is
 left over. A warm build that compiles nothing still
 reports `check`: deciding a module can be reused consults the exported call
 guarantees of the modules it depends on, and answering that is a check.
@@ -794,14 +864,9 @@ boundary, not an unpinned-install mode.
 | `luarocks` | The LuaRocks executable, `NUPP_LUAROCKS` or `luarocks` by default |
 | `rockDependencies` | `false` installs the rock without its declared dependencies |
 
-Rocks install into `.rocks` in the project root, a tree the project owns rather
-than the one the user's account owns, so two checkouts can hold different
-versions of a library without either able to break the other's build by
-upgrading something. LuaRocks runs on a Lua 5.1 interpreter, which is what
-`luaVersion` pins; `luaDir`, or the `NUPP_LUA_DIR` environment variable, names
-where that interpreter's headers and libraries live. Run from a source
-checkout, `bin/nupp` points `NUPP_LUAROCKS` at the LuaRocks `scripts/toolchain`
-builds on the pinned LuaJIT, provisioned the first time a build installs a rock.
+Rocks install into the project's `.rocks` directory. `luaVersion` configures
+LuaRocks. Use `luaDir` or `NUPP_LUA_DIR` to locate the interpreter's headers
+and libraries.
 
 What a Nupp program uses from a rock is its Lua modules, which are compiled
 with the program. The VM has no Lua C API, so a rock's C modules do not load in
@@ -820,9 +885,8 @@ An installed rock may also carry typed module declarations in its versioned
 
 ### Carrying a rock into a binary
 
-A binary is one file, and one file cannot bring a rock tree along. `bundle`
-names the modules that go in with it, as globs over the tree the rock installs
-into:
+The `bundle` field selects modules to include in the program. Its globs
+match paths in the installed rock tree.
 
 ```lua
 penlight = {
@@ -835,7 +899,7 @@ penlight = {
 Each selected file is carried under the name `require` would have found it by
 in the tree, so `pl/stringx.lua` becomes `pl.stringx`, and a `foo/init.lua`
 becomes `foo`. The same `require` therefore resolves in a checkout and in a
-stamped binary. A project module of the same name stays the one the program
+packaged program. A project module of the same name stays the one the program
 runs.
 
 Named rather than swept, because a rock tree also holds test scripts,

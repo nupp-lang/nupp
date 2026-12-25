@@ -525,13 +525,21 @@ end
 end
 
 function M.aHelperThatPrepareCallsIsWalked()
-    local source = prepareWith("", [[
+    local source = prepareWith(
+        "",
+        [[
 
 local function reopen(path: string): nil
     local file = assert(io.open(path, "w"))
     file:close()
 end
-]]):gsub("prepare = function%(state: LogState, _: snapshot.RestoreContext%): Log\n", "%0        reopen(state.path)\n", 1)
+]]
+    )
+        :gsub(
+            "prepare = function%(state: LogState, _: snapshot.RestoreContext%): Log\n",
+            "%0        reopen(state.path)\n",
+            1
+        )
     local found
     project({["game/log.nupp"] = source}, function(dir)
         local _, diags = checked(dir, "game/log.nupp", "NUPP2836")
@@ -542,10 +550,12 @@ end
 end
 
 function M.preparationMayNotPassALastingFunctionOrAppend()
-    local found = prepareDiags([[
+    local found = prepareDiags(
+        [[
         pcall(os.execute, "touch restored")
         local file = assert(io.open(state.path, "a"))
-        file:close()]])
+        file:close()]]
+    )
     local messages = {}
     for index, diag in ipairs(found) do
         messages[index] = diag.msg
@@ -577,10 +587,20 @@ end
 function M.aFunctionPassedThroughAnotherNameIsRefused()
     local found
     local helpers = WIPE .. "\nlocal alias = wipe\nlocal box = {f = wipe}\n"
-    project({["game/log.nupp"] = prepareWith("        pcall(alias, state.path)\n        pcall(box.f, state.path)\n        xpcall(function(): nil error(\"x\") end, alias)", helpers)}, function(dir)
-        local _, diags = checked(dir, "game/log.nupp", "NUPP2836")
-        found = diags
-    end)
+    project(
+        {
+            [
+                "game/log.nupp"
+            ] = prepareWith(
+                "        pcall(alias, state.path)\n        pcall(box.f, state.path)\n        xpcall(function(): nil error(\"x\") end, alias)",
+                helpers
+            )
+        },
+        function(dir)
+            local _, diags = checked(dir, "game/log.nupp", "NUPP2836")
+            found = diags
+        end
+    )
     testAssert.eq(#found, 3, "values pcall and xpcall run that nothing proves")
     for _, diag in ipairs(found) do
         assert(diag.msg:find("passes a function whose effects nothing proves", 1, true), diag.msg)
@@ -588,11 +608,14 @@ function M.aFunctionPassedThroughAnotherNameIsRefused()
 end
 
 local function namedPrepare(helpers, name)
-    return (prepareWith("", helpers):gsub(
-        "prepare = function%(state: LogState, _: snapshot.RestoreContext%): Log\n\n        return Log%(path = state.path, offset = state.offset%)\n    end,",
-        "prepare = " .. name .. ",",
-        1
-    ))
+    return (
+        prepareWith("", helpers)
+            :gsub(
+                "prepare = function%(state: LogState, _: snapshot.RestoreContext%): Log\n\n        return Log%(path = state.path, offset = state.offset%)\n    end,",
+                "prepare = " .. name .. ",",
+                1
+            )
+    )
 end
 
 function M.aPrepareNamedByReferenceIsWalked()
@@ -622,19 +645,28 @@ local helpers = require("game.helpers")
 ]]
     local source = namedPrepare(helpers, "helpers.rebuild")
     local found
-    project({
-        ["game/log.nupp"] = source,
-        ["game/helpers.nupp"] = "module game.helpers\n\nexport function rebuild(state: any, _: any): any\n    return state\nend\n",
-    }, function(dir)
-        local _, diags = checked(dir, "game/log.nupp", "NUPP2836")
-        found = diags
-    end)
+    project(
+        {
+            ["game/log.nupp"] = source,
+            [
+                "game/helpers.nupp"
+            ] = "module game.helpers\n\nexport function rebuild(state: any, _: any): any\n    return state\nend\n",
+        },
+        function(dir)
+            local _, diags = checked(dir, "game/log.nupp", "NUPP2836")
+            found = diags
+        end
+    )
     testAssert.eq(#found, 1, "a prepare named from another module")
     assert(found[1].msg:find("names a function whose body the checker cannot see", 1, true), found[1].msg)
 end
 
 function M.aPolicySpelledThroughAnotherNameIsRefused()
-    local aliased = RESTORE:gsub("export const handle = snapshot.policy<", "const declare = snapshot.policy\nexport const handle = declare<", 1)
+    local aliased = RESTORE:gsub(
+        "export const handle = snapshot.policy<",
+        "const declare = snapshot.policy\nexport const handle = declare<",
+        1
+    )
     project({["game/world.nupp"] = WORLD, ["game/restore.nupp"] = aliased}, function(dir)
         local env = envMod.new(dir, {config = {include = {"."}}, cache = false})
         local path = dir .. "/game/restore.nupp"

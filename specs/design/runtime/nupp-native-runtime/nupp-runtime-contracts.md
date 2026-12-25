@@ -224,16 +224,12 @@ copying and serialization. Existing VM pointer-field ephemeron rooting
 stays until a replacement is proven; it does not make raw C pointers
 managed references.
 
-(Amended 2026-10-18 by [struct references](struct-references.md#design): ordinary
-record slots retain Lua reference semantics; only physical inline stores
-copy. The earlier assertion that record slots contain struct bytes is
-withdrawn. Managed nullable fields and rooted views are adopted design,
-with backend implementation and migration still open. Amended 2026-10-19:
-struct raw identity and ordinary table keys now use owner and offset; the
-earlier box/view-wrapper key rule is withdrawn. No custom Map or per-type
-hash protocol is added. The 2026-10-13 and
-2026-10-14 reversals of `@layout record` and copying on local assignment
-still stand: the `struct` keyword stays and the baseline is LuaJIT.)
+Ordinary record slots keep Lua reference semantics; only physical inline
+stores copy. Managed nullable fields and rooted views are adopted design,
+with backend implementation and migration still open. Struct raw identity
+and ordinary table keys use owner and offset. There is no custom Map or
+per-type hash protocol, no `@layout record`, and no copying on local
+assignment: the `struct` keyword stays and the baseline is LuaJIT.
 
 2.10 Structural object types. A table constructor the checker types as a
 closed set of named fields is an object with a shape keyed by that field

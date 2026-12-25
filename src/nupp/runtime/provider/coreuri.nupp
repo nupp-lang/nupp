@@ -17,9 +17,10 @@ local function asciiDomain(domain: string): (string?, string?)
     return nil, "international domain conversion failed"
 end
 
-local function parse(text: string): (contracts.UriParts?, string?)
+local function parseUri(text: string): (contracts.UriParts?, string?)
     return whatwg.parse(text, nil, false, asciiDomain)
 end
 
-local checked: contracts.UriProvider = {parse = parse}
-export = checked
+local checked: contracts.UriProvider = {parse = parseUri}
+
+export const parse = checked.parse

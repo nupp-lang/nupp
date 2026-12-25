@@ -5,7 +5,7 @@ order: 637
 # GPU compute
 
 A native binary target with `aot = "require"` compiles
-`@aot(target = "gpu")` map functions to WGSL. The compiled module exports a
+`@gpu` map functions to WGSL. The compiled module exports a
 typed kernel specification that dispatches through `io.gpu`.
 
 ```nupp
@@ -13,7 +13,7 @@ module kernels
 
 local span = bytes.span
 
-@aot(target = "gpu")
+@gpu
 local function offset(exclusive output: span.WriteSpan<uint32>, borrows input: span.Span<uint32>, extra: uint32): nil
     assert(#output == #input)
     for index = 1, #output do

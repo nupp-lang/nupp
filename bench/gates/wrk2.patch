@@ -1,0 +1,88 @@
+diff -ruN a/Makefile b/Makefile
+--- a/Makefile
++++ b/Makefile
+@@ -1,5 +1,5 @@
+ CFLAGS  := -std=c99 -Wall -O2 -D_REENTRANT
+-LIBS    := -lpthread -lm -lcrypto -lssl
++LIBS    := -lpthread -lm
+ 
+ TARGET  := $(shell uname -s | tr '[A-Z]' '[a-z]' 2>/dev/null || echo unknown)
+ 
+@@ -10,9 +10,6 @@
+ 	# Per https://luajit.org/install.html: If MACOSX_DEPLOYMENT_TARGET
+ 	# is not set then it's forced to 10.4, which breaks compile on Mojave.
+ 	export MACOSX_DEPLOYMENT_TARGET = $(shell sw_vers -productVersion)
+-	LDFLAGS += -pagezero_size 10000 -image_base 100000000
+-	LIBS += -L/usr/local/opt/openssl/lib
+-	CFLAGS += -I/usr/local/include -I/usr/local/opt/openssl/include
+ else ifeq ($(TARGET), linux)
+         CFLAGS  += -D_POSIX_C_SOURCE=200809L -D_BSD_SOURCE
+ 	LIBS    += -ldl
+@@ -29,38 +26,32 @@
+ ODIR := obj
+ OBJ  := $(patsubst %.c,$(ODIR)/%.o,$(SRC)) $(ODIR)/bytecode.o
+ 
+-LDIR     = deps/luajit/src
+-LIBS    := -lluajit $(LIBS)
+-CFLAGS  += -I$(LDIR)
+-LDFLAGS += -L$(LDIR)
++# The pinned LuaJIT, OpenSSL and zlib, named by bench/gates/toolchain.
++LIBS    := $(LUAJIT)/lib/libluajit-5.1.a $(OPENSSL)/lib/libssl.a $(OPENSSL)/lib/libcrypto.a -L$(ZLIB)/lib -lz -Wl,-rpath,$(ZLIB)/lib $(LIBS)
++CFLAGS  += -I$(LUAJIT)/include/luajit-2.1 -I$(OPENSSL)/include -I$(ZLIB)/include -DluaL_reg=luaL_Reg
+ 
+ all: $(BIN)
+ 
+ clean:
+ 	$(RM) $(BIN) obj/*
+-	@$(MAKE) -C deps/luajit clean
+ 
+ $(BIN): $(OBJ)
+ 	@echo LINK $(BIN)
+ 	@$(CC) $(LDFLAGS) -o $@ $^ $(LIBS)
+ 
+-$(OBJ): config.h Makefile $(LDIR)/libluajit.a | $(ODIR)
++$(OBJ): config.h Makefile | $(ODIR)
+ 
+ $(ODIR):
+ 	@mkdir -p $@
+ 
+ $(ODIR)/bytecode.o: src/wrk.lua
+ 	@echo LUAJIT $<
+-	@$(SHELL) -c 'cd $(LDIR) && ./luajit -b $(CURDIR)/$< $(CURDIR)/$@'
++	@$(LUAJIT)/bin/luajit -b $(CURDIR)/$< $(CURDIR)/$@
+ 
+ $(ODIR)/%.o : %.c
+ 	@echo CC $<
+ 	@$(CC) $(CFLAGS) -c -o $@ $<
+ 
+-$(LDIR)/libluajit.a:
+-	@echo Building LuaJIT...
+-	@$(MAKE) -C $(LDIR) BUILDMODE=static
+-
+ .PHONY: all clean
+ .SUFFIXES:
+ .SUFFIXES: .c .o .lua
+diff -ruN a/src/hdr_histogram.c b/src/hdr_histogram.c
+--- a/src/hdr_histogram.c
++++ b/src/hdr_histogram.c
+@@ -7,7 +7,6 @@
+ #include <stdlib.h>
+ #include <stdbool.h>
+ #include <math.h>
+-#include <x86intrin.h>
+ #include <assert.h>
+ #include <stdio.h>
+ #include <string.h>
+diff -ruN a/src/wrk.c b/src/wrk.c
+--- a/src/wrk.c
++++ b/src/wrk.c
+@@ -708,7 +708,8 @@
+ };
+ 
+ static int parse_args(struct config *cfg, char **url, struct http_parser_url *parts, char **headers, int argc, char **argv) {
+-    char c, **header = headers;
++    int c;
++    char **header = headers;
+ 
+     memset(cfg, 0, sizeof(struct config));
+     cfg->threads     = 2;

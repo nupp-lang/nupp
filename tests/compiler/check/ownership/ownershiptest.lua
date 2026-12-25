@@ -428,7 +428,7 @@ function M.fixedPackPreservationCarriesTheExactResultSlot()
             {
                 RESOURCE,
                 "local function label<T>(takes value: T): (string, T preserves value)",
-                "   return 'resource', value",
+                "   return \"resource\", value",
                 "end",
                 "local name, forwarded = label(resource_new())",
                 "print(name)",
@@ -763,7 +763,7 @@ function M.aMoveBeforeAnExitEdgeReachesWhereTheEdgeLands()
         run({
             "for i = 1, 2 do",
             "   if flag then own.drop(value) end",
-            "   local n = tonumber(flag and 'x' or '1') or break",
+            "   local n = tonumber(flag and \"x\" or \"1\") or break",
             "   print(n)",
             "   break",
             "end",
@@ -899,7 +899,7 @@ function M.earlyExitMovesDoNotPoisonFallthrough()
                 "   local value = resource_new()",
                 "   if stop then",
                 "      own.drop(value)",
-                "      error('stop')",
+                "      error(\"stop\")",
                 "   end",
                 "   print(value.value)",
                 "   own.drop(value)",
@@ -972,7 +972,7 @@ function M.assertPreservesAndNarrowsAnOptionalOwner()
             {
                 declaration,
                 "local value = maybe_resource()",
-                "local present = assert(value, 'resource is required')",
+                "local present = assert(value, \"resource is required\")",
                 "own.drop(present)",
             },
             "\n"
@@ -995,7 +995,7 @@ function M.aPreservesBodyMustReturnTheNamedParameter()
 end
 
 function M.stringPointerProvenanceRejectsAnUnanchoredExpression()
-    testAssert.eq(codes(table.concat({"local pointer = ffi.cast<cstring>('a' .. 'b')",}, "\n")), "NUPP2501")
+    testAssert.eq(codes(table.concat({"local pointer = ffi.cast<cstring>(\"a\" .. \"b\")",}, "\n")), "NUPP2501")
 end
 
 function M.stringPointerProvenanceFollowsBindingsAndPreservation()
@@ -1005,7 +1005,7 @@ function M.stringPointerProvenanceFollowsBindingsAndPreservation()
                 "local function id<T>(takes value: T): T preserves value",
                 "   return value",
                 "end",
-                "local text = 'a' .. 'b'",
+                "local text = \"a\" .. \"b\"",
                 "local direct = ffi.cast<cstring>(text)",
                 "local forwarded = ffi.cast<cstring>(id(text))",
                 "print(direct ~= nil, forwarded ~= nil)",
@@ -1096,7 +1096,7 @@ function M.nominalRecordsCanRetainDeclaredBorrowedFields()
                 "end",
                 "local function closeBuffer(takes value: Buffer): nil end",
                 "local function openBuffer(): affine(Buffer, closeBuffer)",
-                "   return Buffer(value = 'bytes')",
+                "   return Buffer(value = \"bytes\")",
                 "end",
                 "local function view(borrows source: Buffer): Buffer borrows (source)",
                 "   return source",
@@ -1132,8 +1132,8 @@ function M.aBorrowedFieldMustMatchItsDeclaredSiblingRoot()
                     "   source: Buffer",
                     "   bytes: Buffer borrows (source)",
                     "end",
-                    "local left = Buffer(value = 'left')",
-                    "local right = Buffer(value = 'right')",
+                    "local left = Buffer(value = \"left\")",
+                    "local right = Buffer(value = \"right\")",
                     "local cursor = Cursor(source = left, bytes = view(right))",
                 },
                 "\n"
@@ -1308,13 +1308,13 @@ function M.managedCellsEnforceCustodyAtRuntime()
             "local erased: any = handle",
             "local recoveredAlias, recoveryProblem = own.recoveralias(erased)",
             "assert(recoveryProblem == nil)",
-            "if not recoveredAlias then error('recovery failed') end",
+            "if not recoveredAlias then error(\"recovery failed\") end",
             "local recovered, policyProblem = recoveredAlias:downcast<affine(FileState, closeFile)>()",
             "assert(policyProblem == nil)",
-            "if not recovered then error('downcast failed') end",
+            "if not recovered then error(\"downcast failed\") end",
             "local file, takeProblem = recovered:take()",
             "assert(takeProblem == nil)",
-            "if not file then error('take failed') end",
+            "if not file then error(\"take failed\") end",
             "own.drop(file)",
             "local _, staleProblem = stale:with(function(borrows value) return value.value end)",
             "assert(staleProblem ~= nil)",
@@ -1525,7 +1525,7 @@ function M.managedCallbackBorrowsReleaseOnErrorsAndRejectConflicts()
             "end)",
             "assert(outerProblem == nil)",
             "local raised = pcall(function(): nil",
-            "   handle:with(function(borrows value): nil error('callback failed') end)",
+            "   handle:with(function(borrows value): nil error(\"callback failed\") end)",
             "end)",
             "local answer, finalProblem = handle:withexclusive(function(exclusive value)",
             "   value.value = value.value + 1",
@@ -1551,12 +1551,12 @@ function M.spansCarryBoundsRootsAndAnAffineWriteExtent()
         table.concat(
             {
                 "local spans = require(\"bytes.span\")",
-                "local text = 'bytes'",
+                "local text = \"bytes\"",
                 "local whole = spans.fromstring(text)",
                 "local part = whole:slice(2, 4)",
                 "local byte: uint32 = part[1]",
                 "print(byte)",
-                "local storage: uint8[?] = ffi.new('uint8_t[4]') as any",
+                "local storage: uint8[?] = ffi.new(\"uint8_t[4]\") as any",
                 "do",
                 "   local writable = spans.writecarray(storage, 4)",
                 "   writable[1] = 65",
@@ -1993,7 +1993,7 @@ function M.heapArraysPreserveCountsAndCleanUpAtRuntime()
             "   local values = heap.alloc(ffi.typeof<int32>(), 2)",
             "   local writable = values:write()",
             "   writable[1] = 1 as int32",
-            "   error('unwind')",
+            "   error(\"unwind\")",
             "end)",
             "return zero, one, value, negative, overflow, fractional, unwound",
         },
@@ -2212,7 +2212,11 @@ function M.borrowedCArrayIndexingStillNeedsABound()
     testAssert.eq(
         codes(
             table.concat(
-                {"local text = 'bytes'", "local pointer = ffi.cast<const uint8[?]>(text)", "local byte = pointer[0]",},
+                {
+                    "local text = \"bytes\"",
+                    "local pointer = ffi.cast<const uint8[?]>(text)",
+                    "local byte = pointer[0]",
+                },
                 "\n"
             )
         ),
@@ -2261,8 +2265,8 @@ local ITERATOR_BORROWS = table.concat(
         "   return types.pack({T}, nil, {mode})",
         "end",
         "local record Cursor",
-        "   next: function(): unpackof IterationResult(Iterated, 'borrowed')",
-        "   nextExclusive: function(): unpackof IterationResult(Iterated, 'exclusive')",
+        "   next: function(): unpackof IterationResult(Iterated, \"borrowed\")",
+        "   nextExclusive: function(): unpackof IterationResult(Iterated, \"exclusive\")",
         "end",
         "local function closeCursor(takes cursor: Cursor): nil end",
         "local function openCursor(): affine(Cursor, closeCursor)",
@@ -2996,16 +3000,16 @@ end
 function M.affineUsesItsExactCleanupFunction()
     local source = table.concat(
         {
-            "local calls = ''",
+            "local calls = \"\"",
             "local record File",
             "   closed: boolean",
             "   function drop(takes self): nil",
-            "      calls = calls .. 'close'",
+            "      calls = calls .. \"close\"",
             "      self.closed = true",
             "   end",
             "end",
             "local function closeFile(takes file: File): nil",
-            "   calls = calls .. 'close'",
+            "   calls = calls .. \"close\"",
             "   file.closed = true",
             "   @unsafe do local _raw = @unsafe own.release(file) end",
             "end",
@@ -3028,14 +3032,14 @@ end
 function M.anExplicitDropAfterACallIsASeparateStatement()
     local source = table.concat(
         {
-            "local calls = ''",
+            "local calls = \"\"",
             "local record File",
-            "   function drop(takes self): nil calls = calls .. 'stop' end",
+            "   function drop(takes self): nil calls = calls .. \"stop\" end",
             "end",
             "local function closeFile(takes file: File): nil @unsafe do local _raw = @unsafe own.release(file) end end",
             "local function openFile(): affine(File, closeFile) return File() end",
             "local file = openFile()",
-            "print('before')",
+            "print(\"before\")",
             "file:drop()",
             "return calls",
         },
@@ -3082,7 +3086,7 @@ function M.ownedFieldsApplyToEveryOverload()
                 "   open: function(name: string): affine(File, closeFile) & function(id: integer): affine(File, closeFile)",
                 "end",
                 "local library = nil as any as Library",
-                "do local named = library.open('name') end",
+                "do local named = library.open(\"name\") end",
                 "do local numbered = library.open(1) end",
             },
             "\n"
@@ -3239,7 +3243,7 @@ function M.aCallbackOnlyInvokedIsInferredScoped()
                 "   cb()",
                 "end",
                 "local function body(): nil",
-                "   local r = open('a')",
+                "   local r = open(\"a\")",
                 "   run(function(): nil borrows (r) print(r.name) end)",
                 "   own.drop(r)",
                 "end",
@@ -3260,7 +3264,7 @@ function M.aCallbackOnlyInvokedIsInferredScoped()
                     "   cb()",
                     "end",
                     "local function body(): nil",
-                    "   local r = open('a')",
+                    "   local r = open(\"a\")",
                     "   keep(function(): nil borrows (r) print(r.name) end)",
                     "   own.drop(r)",
                     "end",
@@ -3326,11 +3330,11 @@ function M.aDeclaredScopedCallbackCannotEscapeThroughANestedClosure()
             {
                 "",
                 "local function run(scoped cb: function(): nil): nil",
-                "   stash = function(): nil print('later') end",
+                "   stash = function(): nil print(\"later\") end",
                 "   cb()",
                 "end",
                 "local function body(): nil",
-                "   local r = open('a')",
+                "   local r = open(\"a\")",
                 "   run(function(): nil borrows (r) print(r.name) end)",
                 "   own.drop(r)",
                 "end",
@@ -3864,7 +3868,7 @@ end
 function M.affineRecordsDropOwnedFieldsInReverseOrder()
     local source = table.concat(
         {
-            "local calls = ''",
+            "local calls = \"\"",
             "local record Res",
             "   name: string",
             "end",
@@ -3878,7 +3882,7 @@ function M.affineRecordsDropOwnedFieldsInReverseOrder()
             "   first: affine(Res, closeRes)",
             "   second: affine(Res, closeRes)",
             "end",
-            "local bundle = Bundle(first = openRes('a'), second = openRes('b'))",
+            "local bundle = Bundle(first = openRes(\"a\"), second = openRes(\"b\"))",
             "own.drop(bundle)",
             "return calls",
         },
@@ -3980,7 +3984,7 @@ end
 function M.contextualCleanupUsesExplicitOwnerFields()
     local source = table.concat(
         {
-            "local released = ''",
+            "local released = \"\"",
             "local record Arena",
             "   name: string",
             "end",
@@ -3988,18 +3992,18 @@ function M.contextualCleanupUsesExplicitOwnerFields()
             "   arena: Arena",
             "   value: string",
             "   function drop(takes self): nil",
-            "      released = self.arena.name .. ':' .. self.value",
+            "      released = self.arena.name .. \":\" .. self.value",
             "   end",
             "end",
             "local function releaseAllocation(takes allocation: Allocation): nil",
-            "   released = allocation.arena.name .. ':' .. allocation.value",
+            "   released = allocation.arena.name .. \":\" .. allocation.value",
             "   @unsafe do local _raw = @unsafe own.release(allocation) end",
             "end",
             "local function allocate(arena: Arena, value: string): affine(Allocation, releaseAllocation)",
             "   return Allocation(arena = arena, value = value)",
             "end",
-            "local arena = Arena(name = 'frame')",
-            "local allocation = allocate(arena, 'buffer')",
+            "local arena = Arena(name = \"frame\")",
+            "local allocation = allocate(arena, \"buffer\")",
             "own.drop(allocation)",
             "return released",
         },
@@ -4112,7 +4116,7 @@ function M.aHandledSuspensionThroughAHelperIsAllowed()
                 "",
                 'local suspension = coroutine',
                 "local function pause()",
-                "   coroutine.suspend('test', function(resume: function(any), _: any): (function()?)",
+                "   coroutine.suspend(\"test\", function(resume: function(any), _: any): (function()?)",
                 "      resume(true)",
                 "      return nil",
                 "   end)",
@@ -4355,13 +4359,13 @@ function M.attemptAllRunsEveryStepAfterAFailure()
         local source = table.concat(
             {
                 "local record Resource id: integer end",
-                "local calls = ''",
+                "local calls = \"\"",
                 "local function stop(value: Resource): nil",
-                "   calls = calls .. 'stop'",
-                "   error('stop failed')",
+                "   calls = calls .. \"stop\"",
+                "   error(\"stop failed\")",
                 "end",
                 "local function release(value: Resource): nil",
-                "   calls = calls .. ',release'",
+                "   calls = calls .. \",release\"",
                 "end",
                 "local function finish(takes value: Resource): nil",
                 invocation,
@@ -4518,20 +4522,20 @@ end
 function M.stringDerivedPointersCannotEscape()
     testAssert.eq(
         codes(
-            table.concat({"local text = 'hello'", "local pointer = ffi.cast<cstring>(text)", "return pointer",}, "\n")
+            table.concat({"local text = \"hello\"", "local pointer = ffi.cast<cstring>(text)", "return pointer",}, "\n")
         ),
         "NUPP2608"
     )
     assertClean(
-        table.concat({"cdef function strlen(value: cstring): uint64", "local text = 'hello'", "strlen(text)",}, "\n")
+        table.concat({"cdef function strlen(value: cstring): uint64", "local text = \"hello\"", "strlen(text)",}, "\n")
     )
     testAssert.eq(
         codes(
             table.concat(
                 {
-                    "local text = 'hello'",
+                    "local text = \"hello\"",
                     "local pointer = ffi.cast<cstring>(text)",
-                    "text = 'other'",
+                    "text = \"other\"",
                     "print(pointer ~= nil)",
                 },
                 "\n"
@@ -4608,7 +4612,7 @@ function M.pinsProveAndAnchorManagedPointers()
             {
                 "cdef function remember(retains value: cstring)",
                 "cdef function forget(releases value: cstring)",
-                "local text = 'hello'",
+                "local text = \"hello\"",
                 "local pointer = ffi.cast<cstring>(text)",
                 "local handle: pinned(cstring) = own.pin(pointer, text)",
                 "remember(handle)",
@@ -4635,24 +4639,24 @@ function M.pinsProveAndAnchorManagedPointers()
             {
                 "cdef function strlen(retains value: cstring): integer",
                 "cdef function atoi(releases value: cstring): integer",
-                "local order, closed = '', 0",
+                "local order, closed = \"\", 0",
                 "local function close(takes value: integer): nil closed = closed + value end",
                 "local function open(): affine(integer, close) return 7 end",
                 "local function measure(text: string): (integer, integer)",
                 "   local owner = open()",
                 "   local function point(): string",
-                "      order = order .. 'pointer '",
+                "      order = order .. \"pointer \"",
                 "      return text",
                 "   end",
                 "   local function anchor(): string",
-                "      order = order .. 'anchor '",
-                "      return '99'",
+                "      order = order .. \"anchor \"",
+                "      return \"99\"",
                 "   end",
                 "   local handle: pinned(cstring) = @unsafe own.pin(point() as cstring, anchor())",
                 "   local length = strlen(handle)",
                 "   return length, atoi(handle)",
                 "end",
-                "local length, number = measure('4217')",
+                "local length, number = measure(\"4217\")",
                 "return length, number, order, closed",
             },
             "\n"
@@ -4672,9 +4676,9 @@ function M.pinsProveAndAnchorManagedPointers()
                 table.concat(
                     {
                         "cdef function snprintf(buffer: voidptr?, size: integer, format: cstring, ...): integer",
-                        "local text = 'abcd'",
+                        "local text = \"abcd\"",
                         "local handle: pinned(cstring) = @unsafe own.pin(text as cstring, {})",
-                        "return snprintf(nil, 0, '%s!', handle)",
+                        "return snprintf(nil, 0, \"%s!\", handle)",
                     },
                     "\n"
                 ),
@@ -4710,8 +4714,8 @@ function M.pinsProveAndAnchorManagedPointers()
         codes(
             table.concat(
                 {
-                    "local first = 'first'",
-                    "local second = 'second'",
+                    "local first = \"first\"",
+                    "local second = \"second\"",
                     "local pointer = ffi.cast<cstring>(first)",
                     "local handle = own.pin(pointer, second)",
                 },
@@ -4727,7 +4731,7 @@ function M.retainedPinsMustFollowReleaseContracts()
         {
             "cdef function remember(retains value: cstring)",
             "cdef function forget(releases value: cstring)",
-            "local text = 'hello'",
+            "local text = \"hello\"",
             "local pointer = ffi.cast<cstring>(text)",
             "local handle = own.pin(pointer, text)",
         },
@@ -4744,7 +4748,7 @@ function M.retainedPinsMustFollowReleaseContracts()
             table.concat(
                 {
                     "cdef function remember(retains value: cstring)",
-                    "local text = 'hello'",
+                    "local text = \"hello\"",
                     "local pointer = ffi.cast<cstring>(text)",
                     "remember(pointer)",
                 },
@@ -4784,16 +4788,16 @@ end
 function M.sameSpelledCleanupBindingsKeepDistinctReferences()
     local source = table.concat(
         {
-            "local calls = ''",
+            "local calls = \"\"",
             "local record Resource end",
             "do",
-            "   local function close(takes value: Resource): nil calls = calls .. 'a' end",
+            "   local function close(takes value: Resource): nil calls = calls .. \"a\" end",
             "   local function open(): affine(Resource, close) return Resource() end",
             "   local value = open()",
             "   own.drop(value)",
             "end",
             "do",
-            "   local function close(takes value: Resource): nil calls = calls .. 'b' end",
+            "   local function close(takes value: Resource): nil calls = calls .. \"b\" end",
             "   local function open(): affine(Resource, close) return Resource() end",
             "   local value = open()",
             "   own.drop(value)",
@@ -4848,7 +4852,7 @@ function M.aQualifiedFunctionCarriesAnAutomaticallyDischargedOwnedContract()
                     "   local file = io.stdin",
                     "   return file",
                     "end",
-                    "local handle = m.open('x')",
+                    "local handle = m.open(\"x\")",
                 },
                 "\n"
             )
@@ -4940,7 +4944,7 @@ function M.aQualifiedFunctionAcquiresIntoAnAutomaticLocal()
                 "function m.slurp(path: string): string",
                 "   do",
                 "      local file = m.open(path)",
-                "      return file:read('*a')",
+                "      return file:read(\"*a\")",
                 "   end",
                 "end",
             },
@@ -5500,16 +5504,16 @@ function M.aTaskScopeClosesThroughItsScopeAndThroughDrop()
                 "local tasks = require(\"coroutine\")",
                 "local order: {string} = {}",
                 "do local scope = tasks.scope() ;",
-                "   scope:spawn(function(): nil order[#order + 1] = 'child' end)",
+                "   scope:spawn(function(): nil order[#order + 1] = \"child\" end)",
                 "end",
-                "order[#order + 1] = 'after block'",
+                "order[#order + 1] = \"after block\"",
                 "do",
                 "   local scope = tasks.scope()",
-                "   scope:spawn(function(): nil order[#order + 1] = 'early child' end)",
+                "   scope:spawn(function(): nil order[#order + 1] = \"early child\" end)",
                 "   own.drop(scope)",
-                "   order[#order + 1] = 'after drop'",
+                "   order[#order + 1] = \"after drop\"",
                 "end",
-                "return table.concat(order, ',')",
+                "return table.concat(order, \",\")",
             },
             "\n"
         ),
@@ -6053,7 +6057,7 @@ end
 function M.aggregatesOwnTheAffineMemberActuallyStoredInAUnionField()
     local source = table.concat(
         {
-            "local calls = ''",
+            "local calls = \"\"",
             "local record Resource is own.Closeable",
             "   name: string",
             "   function close(takes self): nil calls = calls .. self.name end",
@@ -6063,11 +6067,11 @@ function M.aggregatesOwnTheAffineMemberActuallyStoredInAUnionField()
             "   item: Item",
             "end",
             "do",
-            "   local box = Box(item = Resource(name = 'r'))",
+            "   local box = Box(item = Resource(name = \"r\"))",
             "   print(box.item)",
             "end",
             "do",
-            "   local box = Box(item = 'plain')",
+            "   local box = Box(item = \"plain\")",
             "   print(box.item)",
             "end",
             "return calls",
@@ -6199,10 +6203,10 @@ function M.aChildBodyMayBorrowTheScopeThatStartsIt()
                 "      end)",
                 "   end",
                 "   local function body(): nil",
-                "      scope:cancel('done')",
+                "      scope:cancel(\"done\")",
                 "   end",
                 "   scope:spawn(body)",
-                "   scope:spawn('canceller', function(): nil scope:cancel('named') end)",
+                "   scope:spawn(\"canceller\", function(): nil scope:cancel(\"named\") end)",
                 "end",
                 "return seen",
             },
@@ -6556,7 +6560,7 @@ function M.anOptionalAggregateOwnerClosesItsFields()
             "end",
             "local function make(ok: boolean): (P?, string?)",
             "   if ok then return P(w = W(), o = W()), nil end",
-            "   return nil, 'no'",
+            "   return nil, \"no\"",
             "end",
             "local function consume(takes w: W?): nil if w ~= nil then w:close() end end",
             "local function held(): nil local p = make(true) end",
@@ -6825,24 +6829,24 @@ function M.aSpreadOwnerPassesToTheResultThatReturnsIt()
     local source = table.concat(
         {
             ("local path = %q"):format(path),
-            "local file = assert(io.open(path, 'rb'))",
-            "local text: string = assert(file:read('a'))",
+            "local file = assert(io.open(path, \"rb\"))",
+            "local text: string = assert(file:read(\"a\"))",
             "file:close()",
-            "local calls = ''",
+            "local calls = \"\"",
             "local record Res is own.Closeable",
             "   name: string",
             "   function close(takes self): nil calls = calls .. self.name end",
             "end",
-            "local function openPair(name: string): (Res, string) return Res(name = name), 'p' end",
+            "local function openPair(name: string): (Res, string) return Res(name = name), \"p\" end",
             "local function same(takes value: Res, label: string): Res",
             "   calls = calls .. label",
             "   return value",
             "end",
-            "local kept = same(openPair('a'))",
-            "calls = calls .. '|'",
+            "local kept = same(openPair(\"a\"))",
+            "calls = calls .. \"|\"",
             "kept:close()",
-            "local asserted = assert(openPair('b'))",
-            "calls = calls .. '|'",
+            "local asserted = assert(openPair(\"b\"))",
+            "calls = calls .. \"|\"",
             "asserted:close()",
             "return text, calls",
         },
@@ -6861,30 +6865,30 @@ end
 function M.statementOwnedTemporariesRunTheirTerminalsAtCompletion()
     local source = table.concat(
         {
-            "local calls = ''",
+            "local calls = \"\"",
             "local record Res is own.Closeable",
             "   name: string",
             "   function flush(exclusive self): nil end",
             "   function close(takes self): nil calls = calls .. self.name end",
             "end",
             "local function open(name: string): Res return Res(name = name) end",
-            "local function openPair(name: string): (Res, string) return Res(name = name), 'p' end",
+            "local function openPair(name: string): (Res, string) return Res(name = name), \"p\" end",
             "local function inspect(borrows first: Res, exclusive second: Res): nil",
-            "   calls = calls .. 'u' .. first.name .. second.name",
+            "   calls = calls .. \"u\" .. first.name .. second.name",
             "end",
             "local function inspectPair(borrows value: Res, label: string): nil calls = calls .. label end",
             "local function view(borrows value: Res): string",
-            "   calls = calls .. 'v'",
+            "   calls = calls .. \"v\"",
             "   return value.name",
             "end",
             "local function inspectLabel(borrows value: Res, label: string): nil",
             "   calls = calls .. value.name .. label",
             "end",
-            "local function returning(): string return view(open('r')) end",
-            "local function raising(): nil inspectLabel(open('e'), error('boom')) end",
-            "inspect(open('a'), open('b'))",
-            "inspectPair(openPair('q'))",
-            "open('m'):flush()",
+            "local function returning(): string return view(open(\"r\")) end",
+            "local function raising(): nil inspectLabel(open(\"e\"), error(\"boom\")) end",
+            "inspect(open(\"a\"), open(\"b\"))",
+            "inspectPair(openPair(\"q\"))",
+            "open(\"m\"):flush()",
             "local answer = returning()",
             "local ok = pcall(raising)",
             "return answer, ok, calls",
@@ -6908,19 +6912,19 @@ end
 function M.aLocalInitializedThroughAStatementOwnedTemporaryIsBound()
     local source = table.concat(
         {
-            "local calls = ''",
+            "local calls = \"\"",
             "local record Res is own.Closeable",
             "   name: string",
             "   function close(takes self): nil calls = calls .. self.name end",
             "end",
             "local function open(name: string): Res return Res(name = name) end",
             "local function view(borrows value: Res): string",
-            "   calls = calls .. 'v'",
+            "   calls = calls .. \"v\"",
             "   return value.name",
             "end",
             "local function both(borrows value: Res): (string, integer) return value.name, #value.name end",
-            "local top = view(open('t'))",
-            "local name, size = both(open('pq'))",
+            "local top = view(open(\"t\"))",
+            "local name, size = both(open(\"pq\"))",
             "local kept: {function(): string} = {}",
             "for i = 1, 3 do",
             "   local each = view(open(tostring(i)))",
@@ -6955,7 +6959,7 @@ end
 function M.anOwnedTemporaryWithoutANonRetainingLoanIsReported()
     local header = CONSUMABLE .. "\nlocal function use(borrows r: Res): nil print(r.id) end\n"
     testAssert.eq(codes(header .. "print(open(2).id)"), "NUPP2603")
-    testAssert.eq(codes(header .. "if open(3) then print('made') end"), "NUPP2603")
+    testAssert.eq(codes(header .. "if open(3) then print(\"made\") end"), "NUPP2603")
 end
 
 function M.aBorrowFromAStatementOwnedTemporaryCannotEscapeTheStatement()
@@ -7972,32 +7976,32 @@ end
 
 function M.unsafeAnnotationsPreserveCleanupAcrossTransfersAndExits()
     local source = [[
-local log = ''
+local log = ""
 local record Resource id: string end
 local function close(takes value: Resource): nil log = log .. value.id end
 local function open(id: string): affine(Resource, close) return Resource(id = id) end
-local raw = @unsafe own.release(open('a'))
+local raw = @unsafe own.release(open("a"))
 local owner = @unsafe own.adopt<affine(Resource, close)>(raw)
 own.drop(owner)
 local function run(): integer
     return @unsafe do
-        local held = open('y')
+        local held = open("y")
         yield 7
     end
 end
 local answer = run()
 @unsafe for i = 1, 3 do
-    local held = open('b')
+    local held = open("b")
     break
 end
 local function returning(): integer
     @unsafe do
-        local held = open('r')
+        local held = open("r")
         return 8
     end
 end
 local returned = returning()
-@unsafe do local held = open('d') end
+@unsafe do local held = open("d") end
 return answer, returned, log
 ]]
     local result, diags = checked(source)
@@ -8284,7 +8288,10 @@ events[#events + 1] = ok and "missed" or "caught"
         },
     }
     for _, case in ipairs(cases) do
-        local got = runGenerated(prelude .. case.body .. "return table.concat(events, ',')", "for-header-" .. case.name)
+        local got = runGenerated(
+            prelude .. case.body .. "return table.concat(events, \",\")",
+            "for-header-" .. case.name
+        )
         testAssert.eq(got, case.want, case.name)
     end
 end

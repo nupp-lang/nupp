@@ -1,0 +1,104 @@
+--[[
+Writes one gate's report from its fixtures' results.
+
+    main --gate NAME --results DIR [--machine FILE] [--budgets FILE] OUT
+    main --fixtures NAME
+    main --schema
+
+Each fixture's result is `DIR/FIXTURE.json`. `report.json` and `report.md`
+go under OUT. `bench/gates/run` is the command to use: it checks the machine,
+runs the fixtures and then calls this.
+]]
+local json = require("serde.json")
+local report = require("gates.report")
+local rules = require("gates.rules")
+
+const args = io.cli.args
+
+local function fail(message: string): nil
+    io.stderr:write("gates: ", message, "\n")
+    os.exit(2)
+end
+
+local function read(path: string): string?
+    local file = io.open(path, "rb")
+    if file == nil then
+        return nil
+    end
+    local contents = file:read("*a")
+    file:close()
+
+    return contents
+end
+
+local function write(path: string, contents: string): nil
+    local file = io.open(path, "wb")
+    if file == nil then
+        fail("cannot write " .. path)
+        return
+    end
+    file:write(contents)
+    file:close()
+end
+
+local options: {[string]: string} = {}
+local positional: {string} = {}
+local index: integer = 1
+while index <= #args do
+    local argument = args[index]
+    if argument == "--schema" then
+        io.stdout:write(report.SCHEMA)
+        os.exit(0)
+    elseif argument == "--fixtures" then
+        local listed = rules.find(args[index + 1] or "")
+        if listed == nil then
+            fail("no gate named " .. tostring(args[index + 1]))
+            return
+        end
+        io.stdout:write(table.concat(listed.fixtures, "\n"), "\n")
+        os.exit(0)
+    elseif argument:sub(1, 2) == "--" then
+        local value = args[index + 1]
+        if value == nil then
+            fail(argument .. " needs a value")
+        end
+        options[argument:sub(3)] = value
+        index = index + 2
+    else
+        positional[#positional + 1] = argument
+        index = index + 1
+    end
+end
+
+local name = options.gate
+local out = positional[1]
+if name == nil or out == nil or options.results == nil or #positional ~= 1 then
+    fail("usage: main --gate NAME --results DIR [--machine FILE] [--budgets FILE] OUT")
+    return
+end
+local gate = rules.find(name)
+if gate == nil then
+    fail("no gate named " .. name)
+    return
+end
+
+local results: {[string]: any} = {}
+for _, fixture in ipairs(gate.fixtures) do
+    local text = read(options.results .. "/" .. fixture .. ".json")
+    if text ~= nil then
+        results[fixture] = json.decodevalue(text)
+    end
+end
+local budgets: any = nil
+if options.budgets ~= nil then
+    local text = read(options.budgets)
+    if text ~= nil then
+        budgets = json.decodevalue(text)
+    end
+end
+local machine = options.machine and read(options.machine) or nil
+
+local verdict = rules.evaluate(gate, results, budgets)
+write(out .. "/report.json", report.json(verdict, machine and machine:gsub("%s+$", "") or "null"))
+write(out .. "/report.md", report.markdown(verdict, gate.description))
+io.stdout:write(gate.name, ": ", verdict.status, verdict.reason ~= "" and " (" .. verdict.reason .. ")" or "", "\n")

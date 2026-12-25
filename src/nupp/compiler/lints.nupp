@@ -12,10 +12,8 @@ A lint's level lives here and nowhere else, so changing a default is one edit an
 ]]
 module nupp.compiler.lints
 
-local lints = {}
-
 --- A lint: what to call it, what it is about, and how loud it is by default.
-record lints.Lint
+export record Lint
     --- What a person writes in an `@allow`.
     name: string
 
@@ -33,127 +31,120 @@ record lints.Lint
 end
 
 --- Every lint, in the order `nupp lints` reports them.
-lints.all = {
-    lints.Lint(
+export const all = {
+    Lint(
         name = "missing-require",
         code = "NUPP2120",
         category = "correctness",
         level = "error",
         summary = "a project module is used without being required"
     ),
-    lints.Lint(
+    Lint(
         name = "exhaustiveness",
         code = "NUPP2107",
         category = "correctness",
         level = "warning",
         summary = "a dispatch leaves members of a closed set unhandled"
     ),
-    lints.Lint(
+    Lint(
         name = "string-pointer",
         code = "NUPP2501",
         category = "suspicious",
         level = "warning",
         summary = "a pointer taken from a Lua string"
     ),
-    lints.Lint(
-        name = "customary-operator",
-        code = "NUPP2504",
-        category = "style",
-        level = "warning",
-        summary = "a customary operator where Lua has a word"
-    ),
-    lints.Lint(
+    Lint(
         name = "undocumented-raise",
         code = "NUPP2506",
         category = "suspicious",
         level = "warning",
         summary = "a documented function raises without saying so"
     ),
-    lints.Lint(
+    Lint(
         name = "unused-binding",
         code = "NUPP2507",
         category = "suspicious",
         level = "warning",
         summary = "a local is declared and nothing reads it"
     ),
-    lints.Lint(
+    Lint(
         name = "discarded-result",
         code = "NUPP2508",
         category = "suspicious",
         level = "warning",
         summary = "a call with nothing to do but return has its result dropped"
     ),
-    lints.Lint(
+    Lint(
         name = "reifiable-record",
         code = "NUPP2509",
         category = "performance",
         level = "off",
         summary = "a record whose fields would all live in C memory"
     ),
-    lints.Lint(
+    Lint(
         name = "erased-projection",
         code = "NUPP2511",
         category = "suspicious",
         level = "warning",
         summary = "an associated type was erased because inference did not reach its head"
     ),
-    lints.Lint(
+    Lint(
         name = "exit-suffix-binding",
         code = "NUPP2517",
         category = "suspicious",
         level = "warning",
         summary = "a binding list takes more than one value from an exit suffix"
     ),
-    lints.Lint(
+    Lint(
         name = "else-if",
         code = "NUPP2510",
         category = "style",
         level = "warning",
         summary = "a conditional chain written as separate ifs"
     ),
-    lints.Lint(
+    Lint(
         name = "positional-record-construction",
         code = "NUPP2512",
         category = "style",
         level = "warning",
         summary = "a record built by field order rather than by naming its fields"
     ),
-    lints.Lint(
+    Lint(
         name = "deprecated",
         code = "NUPP2513",
         category = "suspicious",
         level = "warning",
         summary = "use of an API marked deprecated"
     ),
-    lints.Lint(
+    Lint(
         name = "private-export-type",
         code = "NUPP2516",
         category = "suspicious",
         level = "warning",
         summary = "an export exposes a private nominal type"
     ),
-    lints.Lint(
+    Lint(
         name = "prefer-comptime",
         code = "NUPP2518",
         category = "performance",
         level = "off",
         summary = "a closed no-input function repeats work that comptime can erase"
     ),
-    lints.Lint(
+    Lint(
         name = "one-growable-arena",
         code = "NUPP2519",
         category = "suspicious",
         level = "warning",
         summary = "a function opens more than one growable arena"
     ),
-    lints.Lint(
+    Lint(
         name = "inline-module-path",
         code = "NUPP2520",
         category = "style",
         level = "warning",
         summary = "a project module reached by its full path instead of an import"
     ),
-    lints.Lint(
+    Lint(
         name = "snapshot-field-override",
         code = "NUPP2521",
         category = "style",
@@ -164,8 +155,8 @@ lints.all = {
 
 -- Both spellings reach the same lint: a name is what a person writes, a code is what
 -- survives the name being reconsidered.
-local byKey: {[string]: lints.Lint} = {}
-for _, lint in ipairs(lints.all) do
+local byKey: {[string]: Lint} = {}
+for _, lint in ipairs(all) do
     byKey[lint.name] = lint
     byKey[lint.code] = lint
 end
@@ -202,18 +193,18 @@ local LEVELS: {[string]: boolean} = {off = true, note = true, warning = true, er
 local OPT_IN: {[string]: boolean} = {performance = true}
 
 --- What each category is for, keyed by its name.
-lints.categories = CATEGORIES
+export const categories = CATEGORIES
 
 --- The levels a lint may be configured to.
-lints.levels = LEVELS
+export const levels = LEVELS
 
 --- The categories whose members may default to `off`, keyed by name.
-lints.optIn = OPT_IN
+export const optIn = OPT_IN
 
 --- The lint a name or a code refers to, or nil.
 ---
 --- @param key the lint's name or its code
-function lints.get(key: string): lints.Lint?
+export function get(key: string): Lint?
     return byKey[key]
 end
 
@@ -223,7 +214,7 @@ end
 --- @param lint the registry entry
 --- @param config the project's lints table, or nil
 --- @return "off", "note", "warning" or "error"
-function lints.level(lint: lints.Lint, config: {[string]: string}?): string
+export function level(lint: Lint, config: {[string]: string}?): string
     local level = lint.level
     if config then
         local byCategory = config[lint.category]
@@ -249,7 +240,7 @@ end
 --- @param diagnostics what a check reported
 --- @param denied lint names, codes or categories, or nil
 --- @return the diagnostics, with each denied lint's severity raised to error
-function lints.deny(diagnostics: {any}, denied: {string}?): {any}
+export function deny(diagnostics: {any}, denied: {string}?): {any}
     if not denied or #denied == 0 then
         return diagnostics
     end
@@ -277,5 +268,3 @@ function lints.deny(diagnostics: {any}, denied: {string}?): {any}
 
     return out
 end
-
-export = lints

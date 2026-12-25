@@ -1,0 +1,194 @@
+--[[
+Edition 2's valid UTF-8 strings, checked where a string is made.
+
+Edition 2 strings are text. A string an edition 2 module builds from bytes,
+reads from a file or receives from C is passed through the `utf8` module's
+`checked` where it is made, which raises an error naming `bytes`, the type
+binary data belongs in, when it is not well-formed UTF-8. A string a module
+writes as a literal, or makes from other strings, is text already.
+
+The checker rewrites the call that makes one before it is typed, as it rewrites
+edition 2's positions (`nupp.compiler.check.editionindex`), so every lowering
+reads an ordinary call:
+
+- `string.char(...)`, which builds a string from byte values, and a bytes
+  value's `tostring()`, become `require("utf8").checked(call)`;
+- `io.read(...)` and an open file's `read(...)` become
+  `require("utf8").checkedall(call)`, which checks each string a read with
+  several formats gives;
+- `io.lines(...)` becomes `require("utf8").checkedlines(call)`, and an open
+  file's `lines(...)` `require("utf8").checkedvalues(call)`: iterators that
+  check each line;
+- a call of a C function whose result is a `cstring` becomes
+  `require("utf8").checkedc(call)`, which passes a NULL one, nil.
+]]
+module nupp.compiler.check.editionutf8
+
+local T = require("nupp.compiler.types")
+local state = require("nupp.compiler.check.state")
+local members = require("nupp.compiler.types.members")
+
+--- The module whose functions check a made string.
+const MODULE = "\"utf8\""
+
+--- Each library call that makes a string, by library and name: the `utf8`
+--- function that checks what it makes.
+const CALLS: {
+    [string]: {[string]: string}
+} = {string = {char = "checked"}, io = {read = "checkedall", lines = "checkedlines"}}
+
+--- Each method of an open file that reads from it, and its check.
+const FILE_METHODS: {[string]: string} = {read = "checkedall", lines = "checkedvalues"}
+
+--- The runtime name of an open file's type.
+const FILE = "io.File"
+
+--- The module whose types' `tostring()` makes a string of their bytes, with
+--- the modules under it.
+const BYTES = "bytes"
+
+--- The module `bytes.Buffer` is declared in.
+const BUFFER_MODULE = "nupp.io.internal.bytes"
+
+local syntax = require("nupp.compiler.check.editionsyntax")
+
+local globalNamed = syntax.globalNamed
+
+--- Make `node` the call `require("utf8").check(made)`, where `made` is the call
+--- `node` was, typed as it would have been.
+local function wrap(node: any, check: string): nil
+    syntax.wrap(node, MODULE, check, "editionUtf8")
+end
+
+--- Whether every value of `t` is a C string or nil.
+local function cString(t: T.Type?): boolean
+    if t == nil then
+        return false
+    end
+    local raw = T.unwrapOwnership(t as T.Type)
+    if raw == T.cstring then
+        return true
+    end
+    if raw.tag ~= "union" then
+        return false
+    end
+    local found = false
+    for _, member in ipairs((raw as any).members) do
+        local inner = T.unwrapOwnership(member)
+        if inner == T.cstring then
+            found = true
+        elseif inner ~= T.nil_ then
+            return false
+        end
+    end
+
+    return found
+end
+
+--- Whether a value of type `t` is a C function whose one result is a C string.
+local function returnsCString(t: T.Type?): boolean
+    if t == nil then
+        return false
+    end
+    local raw = T.unwrapOwnership(t)
+    if raw.tag ~= "func" then
+        return false
+    end
+    local rets = (raw as any).rets or {}
+
+    return #rets == 1 and cString(rets[1])
+end
+
+--- The type a callee's binding already holds: a name's, or a field of a bound
+--- name's. It reads bindings rather than inferring the callee, which the call
+--- handler goes on to do, so an unknown name is reported once.
+local function boundType(c: state.Checker, callee: any): T.Type?
+    if callee.kind == "name" then
+        local entry = callee.token and c.lookupEntry(callee.token.text)
+        return entry and entry.t or nil
+    end
+    if callee.kind ~= "dotIndex" or not callee.name then
+        return nil
+    end
+    local base = callee.obj
+    local entry = base and base.kind == "name" and base.token and c.lookupEntry(base.token.text)
+    if not entry or not entry.t then
+        return nil
+    end
+    local member = members.lookup(T.unwrapOwnership(entry.t), callee.name.text)
+
+    return member and member.readType or nil
+end
+
+--- Rewrite an edition 2 call that makes a string, before it is typed. Its callee
+--- is read from its binding when it is no library function, to see whether it
+--- is C.
+export function rewriteCall(c: state.Checker, node: any): nil
+    if node.editionUtf8 then
+        return
+    end
+    node.editionUtf8 = true
+    local callee = node.obj
+    if not callee then
+        return
+    end
+    if callee.kind == "dotIndex" and callee.name then
+        local library = globalNamed(c, callee.obj)
+        local calls = library and CALLS[library as string]
+        local check = calls and calls[callee.name.text]
+        if check ~= nil then
+            wrap(node, check as string)
+            return
+        end
+    end
+    if returnsCString(boundType(c, callee)) then
+        wrap(node, "checkedc")
+    end
+end
+
+--- The nominal type `t` is, through ownership and an optional: an open file
+--- arrives as `affine(io.File, ...)?`.
+local function nominalOf(t: T.Type): any
+    local raw: any = T.unwrapOwnership(t)
+    if raw.tag == "union" then
+        for _, member in ipairs(raw.members) do
+            local inner = T.unwrapOwnership(member)
+            if inner ~= T.nil_ then
+                return nominalOf(inner)
+            end
+        end
+        return nil
+    end
+
+    return raw.tag == "nominal" and raw or nil
+end
+
+--- Rewrite an edition 2 method call that makes a string, once its receiver of
+--- type `receiver` is typed: what it answers is checked where it is made.
+--- Answers whether it rewrote `node`, which is then a call to be typed as one.
+export function rewriteMethod(c: state.Checker, node: any, receiver: T.Type): boolean
+    if node.editionUtf8 or not node.name then
+        return false
+    end
+    node.editionUtf8 = true
+    local nominal = nominalOf(receiver)
+    if nominal == nil then
+        return false
+    end
+    local method = node.name.text
+    local module = tostring(nominal.moduleName or "")
+    local check: string? = nil
+    if nominal.runtimePath == FILE then
+        check = FILE_METHODS[method]
+    elseif method == "tostring"
+        and (module == BYTES or module:sub(1, #BYTES + 1) == BYTES .. "." or module == BUFFER_MODULE)
+    then
+        check = "checked"
+    end
+    if check == nil then
+        return false
+    end
+    wrap(node, check as string)
+
+    return true
+end

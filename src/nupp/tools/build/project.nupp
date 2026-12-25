@@ -29,13 +29,11 @@ local materializeObserve = require("nupp.compiler.comptime.materialize.observe")
 local progressMod = require("nupp.tools.build.progress")
 local workspaceinterfaces = require("nupp.tools.build.workspaceinterfaces")
 
-local project = {}
-
 --- What a build was asked for, over and above what the manifest says.
 ---
 --- The last three are collectors rather than settings: a caller that passes one is
 --- reporting what it finds itself, so the build fills it in and says nothing.
-type project.BuildOptions = {
+export type BuildOptions = {
     --- Which target to build; the manifest's default when absent.
     target: string?,
 
@@ -58,7 +56,7 @@ type project.BuildOptions = {
     --- check narrows: a build compiles the whole source set whatever it was asked
     --- about.
     ---
-    --- A named file the project does not reach -- a declaration file, a `.lua`, a file
+    --- A named file the project does not reach -- a `.lua` or a file
     --- from outside -- is appended to `unchecked` rather than refused, for the caller
     --- to check on its own.
     paths: {string}?,
@@ -95,7 +93,7 @@ type project.BuildOptions = {
 --- What `test` was asked for, over and above the manifest's `test` table. The coverage
 --- fields are the caller's, not the manifest's: a coverage run is asked for per
 --- invocation rather than configured once.
-type project.TestOptions = {
+export type TestOptions = {
     --- Where the built target went, when it is not the target's own directory.
     outDir: string?,
 
@@ -111,7 +109,7 @@ type project.TestOptions = {
 }
 
 --- What `clean` was asked for.
-type project.CleanOptions = {
+export type CleanOptions = {
     --- A target's output directory rather than every target's.
     target: string?,
 
@@ -129,7 +127,7 @@ type project.CleanOptions = {
 }
 
 --- What a fixpoint run was asked for.
-type project.FixpointOptions = {
+export type FixpointOptions = {
     --- What happened, instead of the human line saying so.
     result: {[string]: any}?,
 
@@ -165,9 +163,7 @@ local loadBuildTool: function(string): any = require
 
 local function mentionsGpuTarget(path: string): boolean
     local source = fs.readFile(path)
-    return source ~= nil
-        and (source as string):find("@aot", 1, true) ~= nil
-        and (source as string):match("target%s*=%s*[\"']gpu[\"']") ~= nil
+    return source ~= nil and (source as string):find("@gpu%f[^%w_]") ~= nil
 end
 
 --- A check does not enter the AOT phase that normally stages this runtime before
@@ -197,12 +193,12 @@ end
 --- when it emits no unit itself, changing its imports changes which include-
 --- root units `targetScope` admits. Hash those selectors without paying for the
 --- Reads and validates a project's manifest. See nupp.tools.build.manifest.
-project.loadManifest = manifest.load
+export const loadManifest = manifest.load
 
 --- The tasks a manifest defines. See nupp.tools.build.tasks.
-project.describeTasks = tasks.describe
+export const describeTasks = tasks.describe
 
-project.encode = tasks.encode
+export const encode = tasks.encode
 
 --- Says why a build or check stopped: as a coded diagnostic when the caller is
 --- gathering them for `--json`, and as the line of text it always was otherwise.
@@ -221,6 +217,25 @@ local function say(opts: {diagnostics: {any}?}?, code: string, text: string): ni
     ] = require("nupp.tools.cli.report").runDiagnostic(code, message, nil, code == "NUPP0002" and "nupp.lua" or nil)
 end
 
+--- Removes the `previous` outputs of a target that `outputs` no longer has,
+--- except those under `retainedPrefix`. On Windows, differently cased paths
+--- name one file, so retiring a case alias keeps an output the target still
+--- owns through another spelling.
+export function retireOutputs(previous: {string}, outputs: {[string]: boolean}, retainedPrefix: string?): nil
+    local caseOwnedOutputs: {[string]: boolean} = {}
+    if package.config:sub(1, 1) == "\\" then
+        for output in pairs(outputs) do
+            caseOwnedOutputs[fs.absolute(output):lower()] = true
+        end
+    end
+    for _, output in ipairs(previous) do
+        local retained = retainedPrefix ~= nil and output:sub(1, #retainedPrefix) == retainedPrefix
+        if not retained and not outputs[output] and not caseOwnedOutputs[fs.absolute(output):lower()] then
+            os.remove(output)
+        end
+    end
+end
+
 local function sayManifest(opts: {diagnostics: {any}?}, reason: string?, problem: ProjectFailure?): nil
     local diagnostics = opts.diagnostics
     if problem ~= nil and diagnostics ~= nil then
@@ -230,15 +245,15 @@ local function sayManifest(opts: {diagnostics: {any}?}, reason: string?, problem
     end
 end
 
-local buildWorkspace: function(root: string, opts: project.BuildOptions, graph: ProjectGraph<manifest.Config>): integer
+local buildWorkspace: function(root: string, opts: BuildOptions, graph: ProjectGraph<manifest.Config>): integer
 
 local function buildOne(
     root: string?,
-    opts: project.BuildOptions?,
+    opts: BuildOptions?,
     knownConfig: manifest.Config?,
     workspace: workspaceinterfaces.Context?
 ): (integer, workspaceinterfaces.Snapshot?, Inc?)
-    root, opts = root or ".", (opts or {}) as project.BuildOptions
+    root, opts = root or ".", (opts or {}) as BuildOptions
     -- Started before the manifest is read, because a build takes as long as it takes
     -- from where the caller asked for one, and a reader timing it with a wristwatch is
     -- not going to exclude the parts this one thought were setup.
@@ -250,7 +265,7 @@ local function buildOne(
     local report = progressMod.new(opts.progress)
     local config = knownConfig
     if config == nil then
-        local loaded, loadErr, problem, graph = project.loadManifest(root)
+        local loaded, loadErr, problem, graph = loadManifest(root)
         if loaded == nil then
             sayManifest(opts, loadErr, problem)
             return 1
@@ -463,7 +478,7 @@ local function buildOne(
     -- edit to a command, to the language server, or to anything else the module build
     -- does not call now leaves the last build's artifacts reusable, where before it
     -- rebuilt the project. The carried declarations are part of it: a module is
-    -- checked against `lua.d.nupp` as much as against the checker.
+    -- checked against `globals.nupp` as much as against the checker.
     newState.moduleCompilerHash = cache.moduleCompilerFingerprint(
         fingerprint.sharedCacheDir(join(root, join(outDir, "cache"))),
         contentDigest
@@ -750,7 +765,7 @@ local function buildOne(
     -- A launcher or a running program can still be opening an older core
     -- generation's sidecars. Keep them until the output directory is cleaned.
     local coreSidecars = coreBinary and primaryArtifact and primaryArtifact .. ".core/" or nil
-    project.retireOutputs(oldState.targets[targetKey] or {}, newState.outputs, coreSidecars)
+    retireOutputs(oldState.targets[targetKey] or {}, newState.outputs, coreSidecars)
     newState.targets[targetKey] = mine
     -- What the build produced, for a caller that has to report it rather than leave it
     -- on disk to be discovered. Same shape of favour as opts.diagnostics.
@@ -824,11 +839,14 @@ local function buildOne(
     return 0
 end
 
-buildWorkspace = function(root: string, opts: project.BuildOptions, graph: ProjectGraph<manifest.Config>): integer
+buildWorkspace = function(root: string, opts: BuildOptions, graph: ProjectGraph<manifest.Config>): integer
     local exported: {[string]: workspaceinterfaces.Snapshot} = {}
     local reached: {[string]: workspaceinterfaces.Owners} = {}
     local producers: {[string]: Inc} = {}
     local compiled, reused = 0, 0
+    -- Each kind's counts summed over the members, in the order kinds first appear.
+    local queryCounts: {any} = {}
+    local queryIndex: {[string]: any} = {}
     for _, member in ipairs(graph.order) do
         local label = member.config.name or fs.basename(member.root)
         local context, conflict = workspaceinterfaces.plan(
@@ -844,7 +862,7 @@ buildWorkspace = function(root: string, opts: project.BuildOptions, graph: Proje
             sayManifest(opts, projectgraph.format(problem), problem)
             return 1
         end
-        local request: project.BuildOptions = opts
+        local request: BuildOptions = opts
         if context.publish then
             context.link = not opts.checkOnly
             request = {
@@ -874,8 +892,22 @@ buildWorkspace = function(root: string, opts: project.BuildOptions, graph: Proje
         if timing ~= nil then
             compiled = compiled + timing.compiledModules
             reused = reused + timing.reusedModules
+            for _, count in ipairs(timing.queries or {}) do
+                local sum = queryIndex[count.kind]
+                if sum == nil then
+                    sum = {kind = count.kind, reran = 0, reused = 0}
+                    queryIndex[count.kind] = sum
+                    queryCounts[#queryCounts + 1] = sum
+                end
+                sum.reran, sum.reused = sum.reran + count.reran, sum.reused + count.reused
+            end
             if not context.publish then
                 timing.compiledModules, timing.reusedModules = compiled, reused
+                local summed: {any} = {}
+                for index, sum in ipairs(queryCounts) do
+                    summed[index] = {kind = sum.kind, reran = sum.reran, reused = sum.reused}
+                end
+                timing.queries = summed
             end
         end
     end
@@ -883,34 +915,15 @@ buildWorkspace = function(root: string, opts: project.BuildOptions, graph: Proje
     return 0
 end
 
---- Removes the `previous` outputs of a target that `outputs` no longer has,
---- except those under `retainedPrefix`. On Windows, differently cased paths
---- name one file, so retiring a case alias keeps an output the target still
---- owns through another spelling.
-function project.retireOutputs(previous: {string}, outputs: {[string]: boolean}, retainedPrefix: string?): nil
-    local caseOwnedOutputs: {[string]: boolean} = {}
-    if package.config:sub(1, 1) == "\\" then
-        for output in pairs(outputs) do
-            caseOwnedOutputs[fs.absolute(output):lower()] = true
-        end
-    end
-    for _, output in ipairs(previous) do
-        local retained = retainedPrefix ~= nil and output:sub(1, #retainedPrefix) == retainedPrefix
-        if not retained and not outputs[output] and not caseOwnedOutputs[fs.absolute(output):lower()] then
-            os.remove(output)
-        end
-    end
-end
-
 --- Builds one selected platform or every configured platform. The per-platform loop
 --- lives above `buildOne` so each result commits its own state and a later failure does
 --- not invalidate an earlier output.
-function project.build(root: string?, opts: project.BuildOptions?): integer
-    root, opts = root or ".", (opts or {}) as project.BuildOptions
+export function build(root: string?, opts: BuildOptions?): integer
+    root, opts = root or ".", (opts or {}) as BuildOptions
     if opts.platform ~= "all" then
         return (buildOne(root, opts))
     end
-    local config, loadErr, problem = project.loadManifest(root)
+    local config, loadErr, problem = loadManifest(root)
     if not config then
         sayManifest(opts, loadErr, problem)
         return 1
@@ -965,18 +978,18 @@ function project.build(root: string?, opts: project.BuildOptions?): integer
     return failed and 1 or 0
 end
 
-function project.check(root: string?, opts: project.BuildOptions?): integer
-    opts = (opts or {}) as project.BuildOptions;
+export function check(root: string?, opts: BuildOptions?): integer
+    opts = (opts or {}) as BuildOptions;
     opts.checkOnly = true
-    return project.build(root, opts)
+    return build(root, opts)
 end
 
 --- @return the test command's exit status, or 1 when it never ran
 --- @return what stopped it before it ran: `manifest` or `build`, absent once it did
-function project.test(root: string?, args: {string}?, opts: project.TestOptions?): (integer, string?)
+export function test(root: string?, args: {string}?, opts: TestOptions?): (integer, string?)
     root = root or "."
-    local asked: project.TestOptions = opts or {}
-    local config, err, problem = project.loadManifest(root)
+    local asked: TestOptions = opts or {}
+    local config, err, problem = loadManifest(root)
     if not config then
         sayManifest(asked, err, problem)
         return 1, "manifest"
@@ -1000,7 +1013,7 @@ function project.test(root: string?, args: {string}?, opts: project.TestOptions?
             end
             test = {argv = runnerArgv, env = test.env, build = test.build} as manifest.Test
         end
-    elseif project.build(root, {
+    elseif build(root, {
         target = test.build,
         testBuild = true,
         outDir = asked.outDir,
@@ -1071,9 +1084,9 @@ end
 --- always builds (there is exactly one test command and it is nothing without the code
 --- under test), a custom task only builds when it says to, and most won't name a build
 --- target at all.
-function project.runTask(root: string?, name: string, args: {string}?): integer
+export function runTask(root: string?, name: string, args: {string}?): integer
     root = root or "."
-    local config, err = project.loadManifest(root)
+    local config, err = loadManifest(root)
     if not config then
         io.stderr:write(tostring(err) .. "\n");
         return 1
@@ -1087,7 +1100,7 @@ function project.runTask(root: string?, name: string, args: {string}?): integer
         return 1
     end
     if task.build then
-        if project.build(root, {target = task.build}) ~= 0 then
+        if build(root, {target = task.build}) ~= 0 then
             return 1
         end
     end
@@ -1146,10 +1159,10 @@ local function safeCleanPath(path)
     return path
 end
 
-function project.clean(root: string?, opts: project.CleanOptions?): integer
-    root, opts = root or ".", (opts or {}) as project.CleanOptions
+export function clean(root: string?, opts: CleanOptions?): integer
+    root, opts = root or ".", (opts or {}) as CleanOptions
     if opts.target then
-        local config, loadErr = project.loadManifest(root)
+        local config, loadErr = loadManifest(root)
         if not config then
             say(opts, "NUPP0002", tostring(loadErr) .. "\n")
             return 1
@@ -1234,7 +1247,7 @@ function project.clean(root: string?, opts: project.CleanOptions?): integer
             return 1
         end
     end
-    local described, err = project.describeTasks(root, opts.target, {buildOnly = true})
+    local described, err = describeTasks(root, opts.target, {buildOnly = true})
     if not described then
         say(opts, "NUPP0002", tostring(err) .. "\n");
         return 1
@@ -1299,9 +1312,9 @@ end
 --- Stage one is stamped by whatever compiler is running now. Stage two is stamped by
 --- stage one, from the same sources, which is the part that would catch a payload that
 --- quietly depends on the machine that wrote it.
-function project.binaryFixpoint(root: string?, opts: project.FixpointOptions?): integer
+export function binaryFixpoint(root: string?, opts: FixpointOptions?): integer
     root = root or "."
-    local config, err = project.loadManifest(root)
+    local config, err = loadManifest(root)
     if not config then
         say(opts, "NUPP0002", tostring(err) .. "\n");
         return 1
@@ -1326,7 +1339,7 @@ function project.binaryFixpoint(root: string?, opts: project.FixpointOptions?): 
     end
 
     local built: {[string]: any} = {}
-    if project.build(root, {target = targetName, produced = built}) ~= 0 then
+    if build(root, {target = targetName, produced = built}) ~= 0 then
         return 1
     end
     local produced = built.artifact
@@ -1387,5 +1400,3 @@ function project.binaryFixpoint(root: string?, opts: project.FixpointOptions?): 
 
     return 0
 end
-
-export = project

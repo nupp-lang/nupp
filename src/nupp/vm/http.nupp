@@ -1,0 +1,4 @@
+@!internal
+module nupp.vm.http
+
+export = require("nupp.runtime.provider.corehttp")

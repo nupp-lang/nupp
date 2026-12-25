@@ -1,0 +1,1052 @@
+-- These fields supply the initial global bindings.
+module nupp.globals
+
+----------------------------------------------------------------------------
+-- The globals a chunk starts with
+----------------------------------------------------------------------------
+
+--- A collection of distinct elements with membership, size, and iteration.
+local interface Set<T>
+    metamethod __len: function(self): integer
+end
+
+--- Names the contract inside the table declaration's own scope.
+--- @internal
+type nupp.__SetContract<T> = Set<T>
+
+--- Callable assertions and test-suite operations.
+--- @internal
+interface assert.Assertion
+    eq: function(any, any, string?): any
+    ne: function(any, any, string?): any
+    deepeq: function(any, any, string?): any
+    lt: function(any, any, string?): any
+    le: function(any, any, string?): any
+    gt: function(any, any, string?): any
+    ge: function(any, any, string?): any
+    near: function(number, number, number, string?): number
+    isnil: function(any, string?): any
+    notnil: function(any, string?): any
+    truthy: function(any, string?): any
+    falsy: function(any, string?): any
+    istype: function(any, string, string?): any
+    contains: function(any, string, string?): string
+    notcontains: function(any, string, string?): string
+    matches: function(any, string, string?): string
+    notmatches: function(any, string, string?): string
+    fail: function(string): never
+    raises: function(function(...: any): any, string?): any
+    suite: {
+        skip: function(string): never,
+        isskip: function(any): boolean,
+        skipreason: function(any): string?,
+        cases: function({any}, function(any, integer): string, function(any, integer): any): any,
+        notexecuted: function(string): never,
+        isnotexecuted: function(any): boolean,
+        notexecutedreason: function(any): string?,
+        requirecapability: function(string, boolean, any?): nil,
+        fact: function(string, any): nil,
+        metric: function(string, number, string?): nil,
+        work: function(string, integer): nil,
+        fixture: function(string, function(string): any): (string, any, boolean)
+    }
+    metamethod __call: function<A...>(self, A...): A...
+end
+
+--- Values with deterministic compiler-generated debug formatting.
+interface types.Debug
+    debug: function(self): string
+end
+
+--- The Debug contract re-exported by the public types facade.
+--- @internal
+type nupp.__Debug = types.Debug
+
+----------------------------------------------------------------------------
+-- table
+----------------------------------------------------------------------------
+
+--- Stores members as keys with the value `true`.
+---
+--- `#s` returns the number of members. Assign `nil` at a key to remove it.
+record table.Set<T> is nupp.__SetContract<T>
+    @readonly [T]: true
+    @writeonly [T]: true?
+end
+
+--- The fields `os.date("*t")` returns.
+---
+--- Every one is present, which is what separates this from the table `os.time` accepts:
+--- there a partial civil time is completed for you, and here the platform has already
+--- done it. `wday` counts from Sunday and `yday` from January 1st, both from 1.
+interface os.DateFields
+    --- The full year, not an offset from 1900.
+    year: integer
+
+    --- The month, 1 through 12.
+    month: integer
+
+    --- The day of the month, 1 through 31.
+    day: integer
+
+    --- The hour, 0 through 23.
+    hour: integer
+
+    --- The minute, 0 through 59.
+    min: integer
+
+    --- The second, 0 through 60, the last of which is a leap second.
+    sec: integer
+
+    --- The day of the week, 1 for Sunday.
+    wday: integer
+
+    --- The day of the year, 1 for January 1st.
+    yday: integer
+
+    --- Whether daylight saving time is in effect where the time was interpreted.
+    isdst: boolean
+end
+
+----------------------------------------------------------------------------
+-- Layouts and file handles
+----------------------------------------------------------------------------
+
+--- How a reified `struct` is laid out, as `types.layoutof` returns it.
+---
+--- Every number here is this platform's: sizes and offsets come from the FFI at load
+--- rather than being baked in, because padding depends on the target. The fingerprint
+--- therefore describes one platform's layout, which is what makes it usable for
+--- detecting that saved data no longer matches.
+interface types.Layout
+    --- A field of a reified `struct`, as it is actually laid out in C memory.
+    ---
+    --- `size` is the field's own, from its C type. `padding` follows it before
+    --- the next field starts, or before the struct ends. A reader wants the size;
+    --- a writer walking bytes also needs the gap. An `int8` before a `number`
+    --- has size 1 and padding 7.
+    interface Field
+        --- The field's name, as the declaration spells it.
+        name: string
+
+        --- Its C type, as the generated `ffi.typeof` spells it.
+        ctype: string
+
+        --- Bytes from the start of the struct.
+        offset: integer
+
+        --- Bytes the field itself occupies.
+        size: integer
+
+        --- Required byte alignment of the field's C type.
+        alignment: integer
+
+        --- Bytes of alignment padding after it.
+        padding: integer
+    end
+
+    --- The declaration's name.
+    name: string
+
+    --- Bytes one instance occupies, padding included.
+    size: integer
+
+    --- Required byte alignment of the complete struct.
+    alignment: integer
+
+    --- A canonical description of the fields and the size, for detecting drift between
+    --- the layout that wrote data and the layout reading it.
+    fingerprint: string
+
+    --- The fields, in declaration order.
+    fields: {Field}
+end
+
+--- A file handle with file methods and borrowed byte-stream views.
+---
+--- Ownership is attached by producers rather than this interface, so standard
+--- streams and borrowed handles use the same type.
+interface io.File
+    close: @nosuspend function(exclusive self: io.File): (boolean?, string?, integer?)
+    flush: function(exclusive self: io.File): (boolean?, string?)
+    lines: function(exclusive self: io.File, ...: any): function(): ...any
+    read: function(exclusive self: io.File, ...: any): any
+    seek: function(exclusive self: io.File, whence: string?, offset: number?): (number?, string?)
+    setvbuf: function(exclusive self: io.File, mode: string, size: number?): (boolean?, string?)
+    write: function(exclusive self: io.File, ...: any): (io.File?, string?)
+end
+
+----------------------------------------------------------------------------
+-- debug
+----------------------------------------------------------------------------
+
+--- Cooperative hot reload installed only while `nupp run --watch` is active.
+--- @internal
+record debug.reload
+    --- Describes the outcome of a cooperative reload poll.
+    ---
+    --- The four answers are `"prepared"`, when a patch was staged and committed and
+    --- `generation` is now the live one; `"no-change"`, when no watched input moved;
+    --- `"diagnostics"`, when the change did not check and the running generation
+    --- stands; and `"restart-required"`, when the change is well-typed but outside what
+    --- a live process can take.
+    ---
+    --- The fields past `kind` are the ones that answer carries, so read them after
+    --- branching on it rather than before.
+    record ReloadPoll
+        kind: string
+
+        --- Present on `"prepared"` and `"no-change"`. On the first it is the generation
+        --- now running; on the second, the one that stayed.
+        generation: integer?
+
+        --- Optional transaction metadata. The watch poll leaves this nil; a
+        --- `"prepared"` result reports the committed `generation` instead.
+        patch: string?
+
+        --- Optional transaction metadata. The watch poll leaves this nil.
+        basegeneration: integer?
+
+        --- Why the change was refused, on `"diagnostics"` and `"restart-required"`.
+        diagnostics: {any}?
+
+        --- Which boundary refused it, where a restart answer could name one.
+        reason: any
+    end
+
+    --- Returns the currently committed implementation generation.
+    generation: @nosuspend function(): integer
+
+    --- Detects source edits and commits a compatible patch at this host boundary.
+    ---
+    --- Branch on `kind`: a poll that published reports `"prepared"`, one that found
+    --- nothing reports `"no-change"`, and the two refusals are told apart by whether
+    --- restarting is what it would take.
+    poll: function(): ReloadPoll
+end
+
+--- @internal
+local record FileCleanup
+    close: @nosuspend function(takes handle: io.File): nil
+end
+
+--- @internal
+local __nuppCloseFile = FileCleanup.close
+
+--- The standard I/O adapter shares the file terminal without exposing
+--- the private cleanup function as a global.
+--- @internal
+type io.__OwnedFile = affine(io.File, __nuppCloseFile)
+
+local record Globals
+    --- Writes every argument to standard output, converted with `tostring`, separated
+    --- by tabs and followed by a newline.
+    ---
+    --- @param ... the values to write
+    print: @nosuspend function(borrows ...: any)
+
+    --- Returns the type name of a value: "nil", "boolean", "number", "string", "table",
+    --- "function", "thread" or "userdata", plus "cdata" for FFI values.
+    ---
+    --- The result is the closed set of those names rather than `string`, so a
+    --- comparison against one of them narrows, a chain over all of them is exhaustive,
+    --- and a comparison against a name `type` never returns is caught where it is
+    --- written.
+    ---
+    --- @param v the value to classify
+    --- @return the type name
+    type: @nosuspend function(borrows v: any): ("nil"
+        | "boolean"
+        | "number"
+        | "string"
+        | "table"
+        | "function"
+        | "thread"
+        | "userdata"
+        | "cdata")
+
+    --- Converts a value to a string, honoring a `__tostring` metamethod.
+    ---
+    --- @param v the value to convert
+    --- @return the string form of `v`
+    tostring: @nosuspend function(borrows v: any): string
+
+    --- Converts a value to a number, or nil when it has no numeric meaning. With
+    --- `base`, `v` is read as an unsigned integer numeral in that base.
+    ---
+    --- @param v the value to convert
+    --- @param base the numeral base, 2 through 36; decimal when omitted
+    --- @return the number, or nil when `v` does not denote one
+    tonumber: @nosuspend function(v: any, base: number?): number?
+
+    --- Returns an iterator over every key/value pair of `t`, in unspecified order. New
+    --- keys must not be added to `t` during the traversal.
+    ---
+    --- @typearg K the key type
+    --- @typearg V the value type
+    --- @param t the table to traverse
+    --- @return an iterator yielding each key and its value, or nil when done
+    pairs: @nosuspend function<K, V>(borrows t: {@readonly [K]: V}): @nosuspend function(): ((K, V) | (nil)) borrows (t)
+
+    --- Returns an iterator over the array part of `t`, from index 1 up to the first
+    --- missing element.
+    ---
+    --- @typearg V the element type
+    --- @param t the array to traverse
+    --- @return an iterator yielding each index and the element stored there, or nil
+    --- when done
+    @readonly ipairs: @nosuspend function<V>(
+        borrows t: const{V}
+    ): @nosuspend function(): ((integer, V) | (nil)) borrows (t)
+
+    --- Returns the pair that follows key `k` in `t`. Passing nil, or omitting `k`,
+    --- returns the first pair; the traversal order is unspecified.
+    ---
+    --- @param t the table to step through
+    --- @param k the key to step past, or nil to start the traversal
+    --- @return the next key, or nil once the traversal is done
+    --- @return the value stored at that key
+    next: @nosuspend function(t: table, k: any?): (any, any)
+
+    --- Selects from a vararg list. With a number, returns every argument from the nth
+    --- onwards, counting from the end when `n` is negative; with "#", returns how many
+    --- arguments follow.
+    ---
+    --- @param n the 1-based index to select from, or the string "#"
+    --- @param ... the arguments to select from
+    --- @return the selected arguments, or their count
+    select: function<A...>(n: "#", A...): integer & function<A...>(n: number, A...): A...
+
+    --- Reads `t[k]` without consulting an `__index` metamethod.
+    ---
+    --- @param t the table to read
+    --- @param k the key to read
+    --- @return the stored value, or nil when the key is absent
+    rawget: @nosuspend function(t: table, k: any): any
+
+    --- Assigns `t[k] = v` without consulting a `__newindex` metamethod.
+    ---
+    --- @param t the table to write to
+    --- @param k the key to write
+    --- @param v the value to store
+    --- @return `t`
+    rawset: @nosuspend function(t: table, k: any, v: any): table
+
+    --- Compares two values for primitive equality, without an `__eq` metamethod.
+    ---
+    --- @param a the left value
+    --- @param b the right value
+    --- @return whether the values are primitively equal
+    rawequal: @nosuspend function(borrows a: any, borrows b: any): boolean
+
+    --- Returns the length of a table or string without consulting a `__len` metamethod.
+    ---
+    --- @param v the table or string to measure
+    --- @return the length
+    rawlen: @nosuspend function(borrows v: any): integer
+
+    --- Sets `t`'s metatable, or removes it when `mt` is nil. Raises when the current
+    --- metatable has a `__metatable` field.
+    ---
+    --- @typearg T the table type
+    --- @param t the table to change
+    --- @param mt the new metatable, or nil to remove the current one
+    --- @return `t`
+    setmetatable: function<T>(takes t: T, mt: metatable<T>?): T preserves t
+
+    --- Returns the metatable of `v`, or the value of its `__metatable` field when it
+    --- has one, or nil when there is no metatable.
+    ---
+    --- @param v the value to inspect
+    --- @return the metatable, its `__metatable` stand-in, or nil
+    getmetatable: function<T>(v: T): metatable<T>?
+
+    --- Returns every argument when the first is truthy; otherwise raises the second.
+    --- The error is "assertion failed!" when the second argument is omitted.
+    assert: assert.Assertion
+
+    --- Raises `msg` as an error, unwinding to the nearest `pcall`. A string message is
+    --- prefixed with a source position chosen by `level`: 1, the default, blames the
+    --- caller of `error`, 2 blames its caller in turn, and 0 adds no position at all.
+    ---
+    --- @param msg the error value to raise
+    --- @param level whose position to blame, or 0 for none
+    error: @nosuspend function(msg: any, level: number?): never
+
+    --- Calls `f` with the given arguments, trapping any error it raises.
+    ---
+    --- @param f the function to call
+    --- @param ... the arguments to pass to `f`
+    --- @return true when the call finished, false when it raised
+    --- @return the call's results, or the error value, which is whatever was raised and
+    --- so has to be narrowed or cast before it is used as anything in particular
+    pcall: function<A..., R...>(scoped f: function(A...): R..., A...): ((true, R...) | (false, unknown))
+        & function<A..., R...>(takes f: function(A...): R..., A...): ((true, R...) | (false, unknown))
+
+    --- Like `pcall`, but runs `handler` on the error before the stack unwinds, so it
+    --- can still collect a traceback.
+    ---
+    --- @param f the function to call
+    --- @param handler called with the error value at the point of the failure
+    --- @param ... the arguments to pass to `f`
+    --- @return true when the call finished, false when it raised
+    --- @return the call's results, or the handler's result
+    xpcall: function<E, A..., R...>(
+        scoped f: function(A...): R...,
+        scoped handler: function(any): E,
+        A...
+    ): ((true, R...) | (false, E))
+        & function<E, A..., R...>(
+            takes f: function(A...): R...,
+            scoped handler: function(any): E,
+            A...
+        ): ((true, R...) | (false, E))
+
+    --- Returns the elements of `t` from index `i` through `j` as separate values.
+    ---
+    --- @param t the array to expand
+    --- @param i the first index, 1 by default
+    --- @param j the last index, `#t` by default
+    --- @return the selected elements
+    unpack: function<T>(t: const{T}, i: number?, j: number?): ...T
+
+    --- Loads module `name` the first time it is asked for and returns its value. Later
+    --- calls hand back the value cached in `package.loaded`.
+    ---
+    --- A call through the unshadowed builtin with a literal name is resolved by the
+    --- checker to the module's declared type, and one with a computed name returns
+    --- `unknown` in a Nupp file. The `any` declared here is what a legacy `.lua` file
+    --- gets for a computed name, and what any call through a shadowing binding
+    --- gets.
+    ---
+    --- @param name the module name, with `.` separating path components
+    --- @return the value the module returned
+    require: function(name: string): any
+
+    --- Controls the garbage collector. `opt` is "collect" for a full
+    --- cycle, the default, or "stop", "restart", "count", "step", "isrunning",
+    --- "incremental", "generational" or "param".
+    ---
+    --- @param opt the operation to perform
+    --- @param arg the step size, or the parameter "param" reads and may set
+    --- @param value the value "param" sets
+    --- @return what the operation reports: "count" gives the kilobytes in use, "step"
+    ---     and
+    ---     "isrunning" answer a boolean, "incremental" and "generational" the mode before,
+    ---     and "param" the parameter's value before
+    collectgarbage: function(): number
+        & function(
+            opt: "collect" | "stop" | "restart" | "count",
+            arg: number?
+        ): number
+        & function(
+            opt: "step" | "isrunning",
+            arg: number?
+        ): boolean
+        & function(
+            opt: "incremental" | "generational"
+        ): string
+        & function(
+            opt: "param",
+            name: "minormul" | "majorminor" | "minormajor" | "pause" | "stepmul" | "stepsize",
+            value: integer?
+        ): integer
+
+    --- Compiles a chunk read piecewise from `chunk`, a function returning successive
+    --- pieces of source, without running it.
+    ---
+    --- @param chunk the reader function, or the source string
+    --- @param name the chunk name to use in error messages
+    --- @param mode "b", "t" or "bt", limiting binary or text sources
+    --- @param env the environment the chunk sees as its globals
+    --- @return the compiled chunk, or nil when it does not compile
+    --- @return the compile error, when there was one
+    load: function(chunk: any, name: string?, mode: string?, env: table?): (any, string?)
+
+    --- Compiles the string `s` as a chunk, without running it.
+    ---
+    --- @param s the source to compile
+    --- @param name the chunk name to use in error messages
+    --- @return the compiled chunk, or nil when it does not compile
+    --- @return the compile error, when there was one
+    loadstring: function(s: string, name: string?): (any, string?)
+
+    --- Compiles the file at `path`, or standard input when it is omitted, without
+    --- running it.
+    ---
+    --- @param path the file to compile, or nil for standard input
+    --- @param mode "b", "t" or "bt", limiting binary or text sources
+    --- @param env the environment the chunk sees as its globals
+    --- @return the compiled chunk, or nil when it does not load
+    --- @return the load error, when there was one
+    loadfile: function(path: string?, mode: string?, env: table?): (any, string?)
+
+    --- Loads and runs the file at `path`, or standard input when it is omitted. Errors
+    --- from the chunk propagate to the caller.
+    ---
+    --- @param path the file to run, or nil for standard input
+    --- @return whatever the chunk returns
+    dofile: function(path: string?): any
+
+    --- The global environment table, in which `_G._G` is `_G` itself.
+    _G: table
+
+    --- The Lua compatibility version reported by the runtime, "Lua 5.5".
+    _VERSION: string
+
+    --- Manipulates tables and their sequences.
+    @readonly table: {
+        --- Joins the elements `t[i]` through `t[j]`, each of which must be a string or
+        --- a number, into a single string.
+        ---
+        --- @param t the array to join
+        --- @param sep what to place between elements, nothing by default
+        --- @param i the first index, 1 by default
+        --- @param j the last index, `#t` by default
+        --- @return the joined string
+        concat: @nosuspend function(t: table, sep: string?, i: number?, j: number?): string,
+
+        --- Inserts `value` at position `pos`, shifting later elements up. Called with
+        --- two arguments, appends that value to the end instead.
+        ---
+        --- @param t the array to insert into
+        --- @param pos the position to insert at, when using three arguments
+        --- @param value the value to insert or append
+        insert: (@nosuspend function<V>(t: {V}, value: V): nil)
+        & (@nosuspend function<V>(t: {V}, pos: integer, value: V): nil),
+
+        --- Copies the inclusive range `source[first]` through `source[last]` to
+        --- `destination`, starting at `target`.
+        ---
+        --- The destination defaults to `source`. Overlapping ranges preserve the
+        --- original values. An empty range, where `last < first`, copies nothing;
+        --- integer keys can lie outside `1` through `#source`.
+        ---
+        --- @typearg V the element type
+        --- @param source the table to read from
+        --- @param first the first source key
+        --- @param last the last source key, inclusive
+        --- @param target the first destination key
+        --- @param destination the table to write into, `source` by default
+        --- @return the destination table
+        move: (
+            @nosuspend function<V>(
+                source: const{V},
+                first: integer,
+                last: integer,
+                target: integer,
+                destination: {V}
+            ): {V}
+        )
+        & (
+            @nosuspend function<V>(source: {V}, first: integer, last: integer, target: integer, destination: nil?): {V}
+        ),
+
+        --- Removes the element at `pos`, shifting later elements down.
+        ---
+        --- @param t the array to remove from
+        --- @param pos the position to remove, `#t` by default
+        --- @return the element that was removed
+        remove: @nosuspend function(t: table, pos: number?): any,
+
+        --- Sorts `t` in place, between indices 1 and `#t`. The sort is not stable, and
+        --- `cmp` must be a strict order or it may raise.
+        ---
+        --- @typearg V the element type
+        --- @param t the array to sort
+        --- @param cmp returns true when its first argument must come first; `<`
+        ---     is used when it is omitted
+        sort: function<V>(t: {V}, scoped cmp: (function(V, V): boolean)?),
+
+        --- Returns the elements of `t` from index `i` through `j` as separate values.
+        ---
+        --- @typearg T the element type
+        --- @param t the array to expand
+        --- @param i the first index, 1 by default
+        --- @param j the last index, `#t` by default
+        --- @return the selected elements
+        unpack: @nosuspend function<T>(t: const{T}, i: number?, j: number?): ...T,
+
+        --- Returns a new table holding its arguments at keys 1 through `n`, with their
+        --- count, nils included, in the field `n`.
+        ---
+        --- @param ... the values to pack
+        --- @return the table of values and their count
+        pack: @nosuspend function(...: any): {
+            n: integer,
+            [integer]: any
+        },
+
+        -- Table helpers
+
+        --- Creates a table preallocated for `narray` array slots and `nhash` hash
+        --- slots, so filling it in does not have to rehash.
+        ---
+        --- @param narray how many array slots to reserve
+        --- @param nhash how many hash slots to reserve
+        --- @return the new table
+        @readonly new: function(narray: number, nhash: number): table,
+
+        --- Creates a set from its arguments and stores each distinct element once.
+        ---
+        --- @typearg T the element type
+        --- @param ... the elements to add
+        --- @return the new set
+        --- @raises string when an element is `nil` or NaN
+        @readonly createset: @nosuspend function<T = any>(...: T): table.Set<T>,
+
+        --- Adds the members of `source` to `destination` and returns `destination`.
+        @readonly setunion: function<T>(destination: table.Set<T>, source: nupp.__SetContract<T>): table.Set<T>,
+
+        --- Keeps the members common to both sets in `destination` and returns it.
+        @readonly setintersect: function<T>(destination: table.Set<T>, source: nupp.__SetContract<T>): table.Set<T>,
+
+        --- Removes the members of `source` from `destination` and returns
+        --- `destination`.
+        @readonly setsubtract: function<T>(destination: table.Set<T>, source: nupp.__SetContract<T>): table.Set<T>,
+
+        --- Removes every key from `t` while keeping the space it has already allocated,
+        --- so it can be refilled without reallocating.
+        ---
+        --- @param t the table to empty
+        @readonly clear: function(t: table),
+
+        -- Nupp extensions
+
+        --- Assigns `value` to the inclusive range of integer keys from `first` to
+        --- `last`. The bounds default to 1 and the table's raw length at entry. Passing
+        --- nil removes keys in the range. The fill uses the table's raw entries.
+        ---
+        --- @typearg V the element type
+        --- @param t the general table to write
+        --- @param value the value to store, or nil to remove the keys
+        --- @param first the first positive integer key
+        --- @param last the last positive integer key
+        @readonly fill: @nosuspend function<V>(t: {[integer]: V}, value: V?, first: integer?, last: integer?),
+
+        --- Reserves minimum sequence slots and hash-entry room in `t`. An omitted count
+        --- leaves that region's requirement unchanged. Entries stay in `t`.
+        ---
+        --- @typearg V the element type
+        --- @param t the table or typed array to reserve space in
+        --- @param nseq the requested sequence capacity
+        --- @param nrec the requested hash-entry capacity
+        @readonly reserve: @nosuspend function<V>(t: {[integer]: V}, nseq: integer?, nrec: integer?),
+
+        --- Reports allocated sequence slots and allocated room for hash entries.
+        ---
+        --- @typearg V the element type
+        --- @param t the table or typed array to inspect
+        --- @return the sequence capacity and hash-entry capacity
+        @readonly capacity: @nosuspend function<V>(t: const{[integer]: V}): (integer, integer),
+
+        --- Copies `t` one level deep: every key it holds directly, and its metatable,
+        --- are carried over, while a value that is itself a table stays shared between
+        --- the two. Neither `__index` nor `__pairs` is consulted, so what comes back is
+        --- what `next` would have walked.
+        ---
+        --- @typearg T the table type
+        --- @param t the table to copy
+        --- @return a new table holding the same keys, values and metatable
+        @readonly clone: @nosuspend function<T is table>(t: T): T,
+
+        --- Tests whether `element` belongs to `set`.
+        ---
+        --- @typearg T the element type
+        --- @param set the set to search
+        --- @param element the element to find
+        --- @return whether the set contains the element
+        @readonly contains: function<T>(set: Set<T>, element: T): boolean,
+
+        -- From Luau
+
+        --- Freezes `t` for good: writing to it afterwards, by assignment, `rawset`,
+        --- `setmetatable` or the table library, raises "attempt to modify a readonly
+        --- table". The freeze is shallow, so the tables `t` holds stay writable.
+        --- `setmetatable` freezes a metatable this way as it attaches it. Freezing a
+        --- frozen table answers it unchanged.
+        ---
+        --- @typearg T the table type
+        --- @param t the table to freeze
+        --- @return `t`, frozen
+        --- @raises string when `t`'s metatable has a `__metatable` field
+        @readonly freeze: @nosuspend function<T is table>(t: T): T,
+
+        --- Returns whether `t` is frozen, by `table.freeze` or by being attached as a
+        --- metatable.
+        ---
+        --- @param t the table to ask about
+        --- @return true when writing to `t` raises
+        @readonly isfrozen: @nosuspend function(t: table): boolean
+    }
+
+    ----------------------------------------------------------------------------
+    -- math
+    ----------------------------------------------------------------------------
+
+    --- Mathematical functions and constants for integer and floating-point values.
+    math: {
+        --- Returns the absolute value of `x`.
+        ---
+        --- @param x the number to take the magnitude of
+        --- @return the absolute value
+        abs: @nosuspend function(x: number): number,
+
+        --- Returns the smallest integer that is not less than `x`. NaN and the
+        --- infinities pass through unchanged. A finite result outside the integer
+        --- range stays a float.
+        ---
+        --- @param x the number to round up
+        --- @return the rounded value
+        ceil: @nosuspend function(x: number): number,
+
+        --- Returns the largest integer that is not greater than `x`. NaN and the
+        --- infinities pass through unchanged. A finite result outside the integer
+        --- range stays a float.
+        ---
+        --- @param x the number to round down
+        --- @return the rounded value
+        floor: @nosuspend function(x: number): number,
+
+        --- Returns the square root of `x`.
+        ---
+        --- @param x the number to take the root of
+        --- @return the square root
+        sqrt: @nosuspend function(x: number): float,
+
+        --- Returns e raised to the power `x`.
+        ---
+        --- @param x the exponent
+        --- @return the result
+        exp: @nosuspend function(x: number): float,
+
+        --- Returns the natural logarithm of `x`, or its logarithm in `base`.
+        ---
+        --- @param x the number to take the logarithm of
+        --- @param base the base to use, e by default
+        --- @return the logarithm
+        log: @nosuspend function(x: number, base: number?): float,
+
+        --- Returns the remainder of `x / y`, keeping the sign of `x`.
+        ---
+        --- @param x the dividend
+        --- @param y the divisor
+        --- @return the remainder
+        fmod: @nosuspend function(x: number, y: number): number,
+
+        --- Returns the sine of `x`, which is in radians.
+        ---
+        --- @param x the angle in radians
+        --- @return the sine
+        sin: @nosuspend function(x: number): float,
+
+        --- Returns the cosine of `x`, which is in radians.
+        ---
+        --- @param x the angle in radians
+        --- @return the cosine
+        cos: @nosuspend function(x: number): float,
+
+        --- Returns the tangent of `x`, which is in radians.
+        ---
+        --- @param x the angle in radians
+        --- @return the tangent
+        tan: @nosuspend function(x: number): float,
+
+        --- Returns the arc sine of `x`, in radians.
+        ---
+        --- @param x the sine to invert, -1 through 1
+        --- @return the angle in radians
+        asin: @nosuspend function(x: number): float,
+
+        --- Returns the arc cosine of `x`, in radians.
+        ---
+        --- @param x the cosine to invert, -1 through 1
+        --- @return the angle in radians
+        acos: @nosuspend function(x: number): float,
+
+        --- Returns the arc tangent in radians.
+        ---
+        --- With one argument, returns the angle whose tangent is `x`. With two,
+        --- uses both signs to place the angle of the vector `(x, y)` in the
+        --- correct quadrant, including when either coordinate is signed zero.
+        atan: (@nosuspend function(x: number): float) & (@nosuspend function(y: number, x: number): float),
+
+        --- Returns the smallest of its arguments. Comparing integers gives an integer
+        --- back, so a bound taken this way stays usable as an index.
+        ---
+        --- @param ... the numbers to compare, at least one
+        --- @return the smallest of them
+        min: function<N is number>(...: N): N,
+
+        --- Returns the largest of its arguments. Comparing integers gives an integer
+        --- back, so a bound taken this way stays usable as an index.
+        ---
+        --- @param ... the numbers to compare, at least one
+        --- @return the largest of them
+        max: function<N is number>(...: N): N,
+
+        --- Returns a pseudo-random float in [0, 1) without bounds or an integer
+        --- within the given inclusive integer bounds.
+        ---
+        --- One bound selects an integer from 1 through `m`. Two bounds select one
+        --- from `m` through `n`.
+        ---
+        --- @param m the integer upper bound, or lower bound when `n` is given
+        --- @param n the integer upper bound
+        --- @return the generated float or integer
+        random: (@nosuspend function(): float)
+        & (@nosuspend function(m: integer): integer)
+        & (@nosuspend function(m: integer, n: integer): integer),
+
+        --- Seeds the pseudo-random generator, which starts from a fixed state.
+        ---
+        --- @param seed the seed to start from
+        randomseed: @nosuspend function(seed: number),
+
+        --- The ratio of a circle's circumference to its diameter.
+        pi: float,
+
+        --- Positive infinity, which compares greater than any other number.
+        huge: float,
+
+        --- The smallest and largest signed 64-bit integers.
+        mininteger: integer,
+        maxinteger: integer,
+
+        --- Converts an exact, in-range numeric value to an integer.
+        tointeger: @nosuspend function(value: any): integer?,
+
+        --- Returns the numeric subtype, or nil for a nonnumeric value.
+        type: @nosuspend function(value: any): ("integer" | "float" | nil)
+    }
+
+    ----------------------------------------------------------------------------
+    -- package
+    ----------------------------------------------------------------------------
+
+    --- Module search paths and loaded modules.
+    package: {
+        --- Platform path separators and template markers.
+        config: string,
+
+        --- Search templates used by `require` for source modules.
+        path: string,
+
+        --- Search templates used by `require` for C modules.
+        cpath: string,
+
+        --- Modules made available without consulting the filesystem.
+        preload: {[string]: function(...: any): any},
+
+        --- Every module `require` has already returned, by the name it was asked for.
+        --- Writing an entry makes that name resolve without a search.
+        loaded: {[string]: any},
+
+        --- Module loaders on hosts that provide a loader chain.
+        loaders: {function(string): any}
+    }
+
+    --- File input and output.
+
+    ----------------------------------------------------------------------------
+    -- io
+    ----------------------------------------------------------------------------
+
+    io: {
+        --- Opens the file at `path`. Modes are "r", "w" and "a", with "+" added for
+        --- update and a trailing "b" for binary.
+        ---
+        --- @param path the file to open
+        --- @param mode the mode to open it in, "r" by default
+        --- @return the file handle, or nil when it cannot be opened
+        --- @return the reason it could not be opened
+        open: function(path: string, mode: string?): (affine(io.File, __nuppCloseFile)?, string?),
+
+        --- Returns an iterator over the lines of the file at `path`, closing it once
+        --- the iterator runs out, or over the default input file when `path` is
+        --- omitted.
+        ---
+        --- @param path the file to read, or nil for the default input file
+        --- @return an iterator yielding one line at a time, and nil once the file is
+        ---     read
+        lines: (function(path: string?): function(): string?)
+        & (function(path: string?, format: string | number, ...: any): function(): ...any),
+
+        --- Reads the default input file according to the given formats: "*l" for a
+        --- line, "*n" for a number, "*a" for the rest, or a byte count.
+        ---
+        --- @param ... the formats to read, "*l" by default
+        --- @return one value per format, or nil where the read came up short
+        read: function(...: any): any,
+
+        --- Writes each argument, which must be a string or a number, to the default
+        --- output file.
+        ---
+        --- @param ... the values to write
+        --- @return the file that was written to
+        write: function(...: any): any,
+
+        --- Closes `f`, or the default output file when it is omitted.
+        ---
+        --- @param f the file to close
+        --- @return whether the file closed cleanly
+        close: function(f: io.File?): (boolean?, string?, integer?),
+
+        --- Classifies an open or closed file handle.
+        --- @param value the value to inspect
+        --- @return "file", "closed file", or nil for another value
+        type: @nosuspend function(value: any): ("file" | "closed file" | nil),
+
+        --- Sets the default input file, opening `f` first when it is a name. With no
+        --- argument it returns the current one instead.
+        ---
+        --- @param f the file handle or name to switch to
+        --- @return the default input file
+        input: function(f: (io.File | string)?): io.File,
+
+        --- Sets the default output file, opening `f` first when it is a name. With no
+        --- argument it returns the current one instead.
+        ---
+        --- @param f the file handle or name to switch to
+        --- @return the default output file
+        output: function(f: (io.File | string)?): io.File,
+
+        --- Runs `cmd` in a separate process and returns a handle on one of its streams:
+        --- its standard output for "r", its standard input for "w".
+        ---
+        --- @param cmd the command line to run
+        --- @param mode which stream to connect, "r" by default
+        --- @return the file handle, or nil when the process cannot start
+        --- @return the reason it could not start
+        popen: function(cmd: string, mode: string?): (affine(io.File, __nuppCloseFile)?, string?),
+
+        --- Opens a temporary file in update mode, removed when the program ends.
+        --- See [](os.mktemp) for an owned temporary path.
+        ---
+        --- @return the file handle
+        tmpfile: function(): affine(io.File, __nuppCloseFile)?,
+
+        --- The standard output stream.
+        stdout: io.File,
+
+        --- The standard error stream.
+        stderr: io.File,
+
+        --- The standard input stream.
+        stdin: io.File
+    }
+
+    --- Cooperative multitasking. A callback with typed start, yield, resume, and return
+    --- packs produces a protocol-bearing thread; bare `thread` erases that protocol.
+
+    ----------------------------------------------------------------------------
+    -- coroutine
+    ----------------------------------------------------------------------------
+
+    coroutine: {
+        --- Creates a coroutine with `f` as its body. The body does not start running
+        --- until the first `resume`. Arguments after `f` are bound: the body starts
+        --- with them, as `spawn` starts a task, and every `resume`, the first included,
+        --- passes the values its `yield` answers; the first one's are dropped, with no
+        --- `yield` yet to take them.
+        ---
+        --- @param f the function to run inside the coroutine
+        --- @param ... the arguments it starts with, bound now
+        --- @return the new coroutine
+        create: function(f: any, ...: any): thread,
+
+        --- Starts or continues `co`. The extra arguments go to its body on the first
+        --- call, and become the results of the `yield` that suspended it on later ones.
+        ---
+        --- @param co the coroutine to run
+        --- @param ... the values to pass into it
+        --- @return true when it yielded or returned, false when it raised
+        --- @return the values it yielded or returned, or the error it raised
+        resume: function<A...>(co: thread, A...): ...any,
+
+        --- Suspends the running coroutine. The arguments become the results of the
+        --- `resume` that started it.
+        ---
+        --- @param ... the values to hand back to the resumer
+        --- @return the values passed to the next `resume`
+        yield: function<Y...>(Y...): ...any,
+
+        --- Returns the state of `co`: "running", "suspended", "normal" for one that
+        --- resumed another coroutine, "parked" for a task waiting on its scheduler and
+        --- the coroutines it resumed, or "dead".
+        ---
+        --- @param co the coroutine to inspect
+        --- @return the state name
+        status: function(co: thread): string,
+
+        --- Creates a coroutine and returns a function that resumes it, passing along
+        --- its own arguments. Errors propagate to the caller instead of being returned
+        --- as a status.
+        ---
+        --- @param f the function to run inside the coroutine
+        --- @return a function that resumes the coroutine
+        wrap: function(f: any): any,
+
+        --- Returns the coroutine that is running.
+        ---
+        --- @return the running coroutine
+        --- @return whether that is the main coroutine
+        running: function(): (thread?, boolean),
+
+        --- Whether the running coroutine is allowed to yield, which is false on the
+        --- main coroutine.
+        ---
+        --- @return whether a `yield` would succeed here
+        isyieldable: function(): boolean,
+
+        --- Closes `co`, a suspended or dead coroutine: a suspended one's pending
+        --- cleanups run, as an error unwinding it would run them, and it is dead.
+        ---
+        --- @param co the coroutine to close
+        --- @return true, or false when a cleanup or the coroutine's last run raised
+        --- @return that error
+        close: function(co: thread): (boolean, any)
+    }
+
+    -- The base functions below say `@nosuspend`: calling one cannot suspend the caller.
+    --
+    -- Two of them are a stated trust rather than a proof, in the same category as a
+    -- metamethod contract (`docs/learn/language/metamethods.md`). `tostring` reaches
+    -- `__tostring` and `pairs` reaches `__pairs`, and on this baseline an ordinary
+    -- metamethod may yield, so a pathological one could. The trade is deliberate:
+    -- without it a `table.sort` comparator cannot call `tostring`, which is most
+    -- comparators, and a check nobody can leave on protects nothing. A metamethod that
+    -- does yield still fails loudly, because the C frame underneath raises.
+
+    --- Source information, stack traces and cooperative reload.
+    debug: {
+        --- Cooperatively reloads compatible source changes in watch mode.
+        ---
+        --- Installed only while `nupp run --watch` is active.
+        --- @namespace debug.reload
+        reload: debug.reload,
+
+        --- Describes a function, or the activation record at a stack level.
+        ---
+        --- @param f the function to describe, or a stack level counted from here
+        --- @param what which fields to fill in, all of them by default
+        --- @return the description table, or nil when the level is out of range
+        getinfo: function(f: any, what: string?): any,
+
+        --- Returns a traceback of the call stack, with `msg` at the front.
+        ---
+        --- @param msg the message to prepend, returned as-is when not a string
+        --- @param level the stack level to start at, 1 by default
+        --- @return the traceback text
+        traceback: function(msg: any?, level: number?): string
+    }
+
+    --- Joins its messages and routes a warning through the shared log sink.
+    ---
+    --- A single `"@off"` disables warnings, and `"@on"` enables them again.
+    --- @param message the first part of the warning or a control string
+    --- @param ... additional parts, concatenated without formatting
+    warn: function(message: string, ...: string): nil
+end
+
+export = Globals

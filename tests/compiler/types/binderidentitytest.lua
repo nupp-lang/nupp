@@ -3,6 +3,19 @@ local modules = require("nupp.tools.build.modules")
 
 local M = {}
 
+-- base-passes: existing primitive aliases and interned constructors share one arena.
+function M.exportedConstructorsShareTheBuiltinTypes()
+    assert(types.integer == types.int64 and types.integer == types.builtins.integer)
+    assert(types.float == types.float64 and types.float == types.builtins.float)
+    assert(types.string == types.builtins.string)
+    local array = types.array(types.string)
+    assert(array == types.array(types.builtins.string))
+    local pack = types.pack({array, types.integer})
+    assert(types.packAt(pack, 1) == array)
+    assert(types.packAt(pack, 2) == types.int64)
+    assert(types.pack({types.array(types.string), types.int64}) == pack)
+end
+
 -- Annotation constants retain the declared union's domain while their value keeps
 -- its own primitive kind. A diagnostic must render that mismatch rather than crash
 -- while trying to count a boolean as string bytes.

@@ -157,7 +157,7 @@ local function escaped(value: string): string
         value:gsub("&", "&amp;")
             :gsub("<", "&lt;")
             :gsub(">", "&gt;")
-            :gsub('"', "&quot;")
+            :gsub("\"", "&quot;")
             :gsub("\r", "&#13;")
             :gsub("\n", "&#10;")
             :gsub("\t", "&#9;")
@@ -184,7 +184,7 @@ local function emit(node: Node, parts: {string}, depth: integer): nil
     end
     parts[#parts + 1] = "<" .. qualified
     if node.field.namespaceUri ~= "" and qualified:sub(1, 2) == "n:" then
-        parts[#parts + 1] = ' xmlns:n="' .. escaped(node.field.namespaceUri) .. '"'
+        parts[#parts + 1] = " xmlns:n=\"" .. escaped(node.field.namespaceUri) .. "\""
     end
     local seen: {[string]: boolean} = {}
     for index, attribute in ipairs(node.attributes) do
@@ -198,10 +198,10 @@ local function emit(node: Node, parts: {string}, depth: integer): nil
             attributeName = "xml:" .. attributeName
         elseif attribute.field.namespaceUri ~= "" then
             local prefix = "a" .. index
-            parts[#parts + 1] = ' xmlns:' .. prefix .. '="' .. escaped(attribute.field.namespaceUri) .. '"'
+            parts[#parts + 1] = " xmlns:" .. prefix .. "=\"" .. escaped(attribute.field.namespaceUri) .. "\""
             attributeName = prefix .. ":" .. attributeName
         end
-        parts[#parts + 1] = " " .. attributeName .. '="' .. escaped(attribute.value) .. '"'
+        parts[#parts + 1] = " " .. attributeName .. "=\"" .. escaped(attribute.value) .. "\""
     end
     parts[#parts + 1] = ">"
     for _, value in ipairs(node.content) do

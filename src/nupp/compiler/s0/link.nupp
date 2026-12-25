@@ -5,9 +5,8 @@ local reader = require("nupp.compiler.s0.reader")
 local allocate = require("nupp.compiler.s0.allocate")
 local selector = require("nupp.compiler.s0.select")
 local arm = require("nupp.compiler.s0.arm64")
-local link = {}
 
-record link.Image
+export record Image
     words: {integer}
     imports: {string}
     entry: integer
@@ -16,7 +15,7 @@ end
 
 -- E1 uses one checked mapping per C entry. The full runtime provider supplies
 -- reusable thread arenas separately; this transport is not its timing path.
-function link.build(functions: {ir.Function}, entry: string, spill: boolean, binding: string?): link.Image
+export function build(functions: {ir.Function}, entry: string, spill: boolean, binding: string?): Image
     local codes: {selector.Code} = {}
     local named: {[string]: integer} = {}
     local offsets: {integer} = {}
@@ -269,10 +268,10 @@ function link.build(functions: {ir.Function}, entry: string, spill: boolean, bin
         end
     end
 
-    return link.Image(words = words, imports = imports, entry = 0, arenaBytes = arenaBytes)
+    return Image(words = words, imports = imports, entry = 0, arenaBytes = arenaBytes)
 end
 
-function link.bundle(
+export function bundle(
     corpus: string,
     entry: string,
     directory: string,
@@ -282,7 +281,7 @@ function link.bundle(
 ): string
     assert(digest:match("^[%da-f]+$") and #digest == 64, "S0 link: invalid layout digest")
     local input = assert(io.open(corpus, "rb"))
-    local image = link.build(reader.read(assert(input:read("*a"))), entry, mode == "spill", binding)
+    local image = build(reader.read(assert(input:read("*a"))), entry, mode == "spill", binding)
     input:close()
     local bytes: {string} = {}
     for _, word in ipairs(image.words) do
@@ -296,21 +295,19 @@ function link.bundle(
     local names: {string} = {}
     for _, name in ipairs(image.imports) do
         assert(name:match("^[%w_]+$"), "S0 link: invalid import name")
-        names[#names + 1] = '"' .. name .. '"'
+        names[#names + 1] = "\"" .. name .. "\""
     end
     local manifest = assert(io.open(directory .. "/bundle.json", "wb"))
     manifest:write(
-        '{"version":1,"architecture":"aarch64","layoutDigest":"'
+        "{\"version\":1,\"architecture\":\"aarch64\",\"layoutDigest\":\""
         .. digest
-        .. '","entry":0,"code":"code.bin","data":"data.bin","imports":['
+        .. "\",\"entry\":0,\"code\":\"code.bin\",\"data\":\"data.bin\",\"imports\":["
         .. table.concat(
             names,
             ","
-        ) .. '],"outputWords":3}\n'
+        ) .. "],\"outputWords\":3}\n"
     )
     manifest:close()
 
     return ("%d words; %d arena bytes"):format(#image.words, image.arenaBytes)
 end
-
-export = link

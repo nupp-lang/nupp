@@ -186,7 +186,8 @@ local texts: {Text} = {
     {name = "TEXT_UPVALUE", id = 157, text = "upvalue"},
     {name = "TEXT_ITERATOR", id = 158, text = "for iterator"},
     {name = "TEXT_BOOLEAN", id = 159, text = "boolean"},
-    {name = "TEXT_NIL", id = 160, text = "nil"}
+    {name = "TEXT_NIL", id = 160, text = "nil"},
+    {name = "TEXT_BAD_RESULT", id = 166, text = "bad result ("}
 }
 
 local byName: {[string]: Text} = {}

@@ -1,0 +1,157 @@
+-- Each gate held to its bar on recorded inputs at it, just under it and just
+-- over it, and reported unavailable when a fixture result is missing.
+local test = require("assert")
+local rules = require("gates.rules")
+local suite = {}
+
+--- A process whose every iteration takes `time`, so it classifies flat and its
+--- steady time is exactly `time`.
+local function flat(time: number): {number}
+    local series: {number} = {}
+    for iteration = 1, 40 do
+        series[iteration] = time
+    end
+
+    return series
+end
+
+local function processes(time: number): {{number}}
+    return {flat(time), flat(time), flat(time)}
+end
+
+local function awfy(nupp: number, references: {[string]: number}): any
+    local runs: {[string]: any} = {nupp = processes(nupp)}
+    for name, time in pairs(references) do
+        runs[name] = processes(time)
+    end
+
+    return {benchmarks = {{name = "richards", runs = runs}}}
+end
+
+--- One latency run in which every sample took `value`.
+local function latencyRuns(value: integer): any
+    return {{{value, 1000}}, {{value, 1000}}}
+end
+
+local function latencyFixture(nupp: integer, rust: integer): any
+    return {
+        configurations = {
+            {name = "steady", runs = {nupp = latencyRuns(nupp), rust = latencyRuns(rust)}},
+            {name = "warmup", gated = false, runs = {nupp = latencyRuns(nupp * 10)}},
+        },
+    }
+end
+
+local function status(name: string, results: {[string]: any}, budgets: any): string
+    local gate = rules.find(name)
+    test(gate ~= nil, "no gate " .. name)
+
+    return rules.evaluate(gate as rules.Gate, results, budgets).status
+end
+
+local function expect(actual: string, expected: string, label: string): nil
+    test(actual == expected, label .. ": " .. actual .. ", not " .. expected)
+end
+
+function suite.everyGateIsUnavailableWithoutItsFixtures(): nil
+    for _, gate in ipairs(rules.GATES) do
+        local verdict = rules.evaluate(gate, {}, {})
+        expect(verdict.status, "unavailable", gate.name)
+        test(verdict.reason:find(gate.fixtures[1], 1, true) ~= nil, verdict.reason)
+    end
+end
+
+function suite.theCheckpointHoldsNuppToTheBaselineCompiler(): nil
+    expect(status("throughput-checkpoint", {awfy = awfy(10.0, {["hotspot-c1"] = 10.0})}, nil), "passed", "at")
+    expect(status("throughput-checkpoint", {awfy = awfy(9.9, {["hotspot-c1"] = 10.0})}, nil), "passed", "under")
+    expect(status("throughput-checkpoint", {awfy = awfy(10.1, {["hotspot-c1"] = 10.0})}, nil), "failed", "over")
+    expect(status("throughput-checkpoint", {awfy = awfy(10.0, {hotspot = 10.0})}, nil), "unavailable", "no reference")
+end
+
+function suite.throughputTakesTheFasterManagedRuntime(): nil
+    local references = {hotspot = 10.0, graalvm = 8.0}
+    expect(status("throughput", {awfy = awfy(8.0, references)}, nil), "passed", "at")
+    expect(status("throughput", {awfy = awfy(7.9, references)}, nil), "passed", "under")
+    expect(status("throughput", {awfy = awfy(8.1, references)}, nil), "failed", "over")
+
+    local verdict = rules.evaluate(rules.find("throughput") as rules.Gate, {awfy = awfy(8.0, references)}, nil)
+    expect(verdict.benchmarks[1].reference, "graalvm", "reference")
+    test(verdict.benchmarks[1].flat == 6, "every process is flat")
+    test(verdict.measures[1].low == 1.0 and verdict.measures[1].upper == 1.0, "a point interval")
+end
+
+function suite.nativeThroughputAllowsAFifthOverTheNativeReference(): nil
+    local benchmarks = function(nupp: number): {[string]: any}
+        return {["benchmarks-game"] = awfy(nupp, {rust = 10.0})}
+    end
+    expect(status("native-throughput", benchmarks(12.0), nil), "passed", "at")
+    expect(status("native-throughput", benchmarks(11.9), nil), "passed", "under")
+    expect(status("native-throughput", benchmarks(12.1), nil), "failed", "over")
+end
+
+function suite.tailLatencyHoldsEachGatedPercentile(): nil
+    local fixtures = function(frame: integer): {[string]: any}
+        return {frame = latencyFixture(frame, 1000), server = latencyFixture(1000, 1000)}
+    end
+    expect(status("tail-latency", fixtures(1100), nil), "passed", "at")
+    expect(status("tail-latency", fixtures(1090), nil), "passed", "under")
+    expect(status("tail-latency", fixtures(1110), nil), "failed", "over")
+
+    local verdict = rules.evaluate(rules.find("tail-latency") as rules.Gate, fixtures(1100), nil)
+    test(#verdict.measures == 4, "p99 and p999 of each gated configuration")
+    expect(verdict.measures[1].name, "frame steady p99", "first measure")
+    expect(status("tail-latency", {frame = latencyFixture(1000, 1000), server = {}}, nil), "unavailable", "empty")
+end
+
+--- A recorded report: one fallback in a function with half the samples and
+--- one in a function with a tenth of a percent of them.
+local function recorded(hotReason: string?): any
+    local fallbacks = {{["function"] = "cold.setup", site = "world.nupp:12", reason = "stored into a global"}}
+    if hotReason ~= nil then
+        fallbacks[2] = {["function"] = "frame.update", site = "frame.nupp:40", reason = hotReason}
+    end
+
+    return {
+        fixtures = {
+            {
+                name = "frame",
+                report = {fallbacks = fallbacks},
+                profile = {samples = {["frame.update"] = 500, ["cold.setup"] = 1, other = 499}},
+            },
+        },
+    }
+end
+
+function suite.noHotPathMayFallBackToTheCollector(): nil
+    expect(status("collector-fallbacks", {fallbacks = recorded(nil)}, nil), "passed", "a cold fallback")
+
+    local verdict = rules.evaluate(
+        rules.find("collector-fallbacks") as rules.Gate,
+        {fallbacks = recorded("captured by a suspended closure")},
+        nil
+    )
+    expect(verdict.status, "failed", "a hot fallback")
+    expect(verdict.reason, "frame frame.update at frame.nupp:40: captured by a suspended closure", "reason")
+    test(verdict.measures[1].point == 1, "one hot fallback")
+
+    expect(status("collector-fallbacks", {fallbacks = {fixtures = {}}}, nil), "unavailable", "no compiler report")
+    expect(
+        status("collector-fallbacks", {fallbacks = {fixtures = {{name = "frame"}}}}, nil),
+        "unavailable",
+        "no report"
+    )
+end
+
+function suite.rebuildsHoldToTheOwnersBudgets(): nil
+    local compile = function(seconds: number): {[string]: any}
+        return {compile = {measures = {{name = "edit-body", value = seconds, unit = "s"}}}}
+    end
+    local budgets = {["edit-body"] = 0.5}
+    expect(status("rebuild", compile(0.5), budgets), "passed", "at")
+    expect(status("rebuild", compile(0.49), budgets), "passed", "under")
+    expect(status("rebuild", compile(0.51), budgets), "failed", "over")
+    expect(status("rebuild", compile(0.5), nil), "unavailable", "no budgets")
+    expect(status("rebuild", compile(0.5), {}), "unavailable", "no budget for the measure")
+end
+
+return suite

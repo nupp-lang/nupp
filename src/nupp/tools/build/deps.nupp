@@ -28,8 +28,6 @@ local stable = require("nupp.compiler.stable")
 local ccompiler = require("nupp.compiler.cinterop.ccompiler")
 local hashFiles = fingerprint.hashFiles
 
-local deps = {}
-
 -- Named by module path rather than required: the manifest's shape is all this needs
 -- from it, and a type costs nothing at run time where a require would have loaded the
 -- validator into every process that builds a dependency.
@@ -42,23 +40,24 @@ local windows = package.config:sub(1, 1) == "\\"
 local absolute, rockTree = projectconfig.absolute, projectconfig.rockTree
 local treePaths, rockTypeRoot = projectconfig.treePaths, projectconfig.rockTypeRoot
 local rockIdentity, declaredVersion = projectconfig.rockIdentity, projectconfig.declaredVersion
-local scopeKey, dependencyRecord = projectconfig.scopeKey, projectconfig.record
+export const scopeKey = projectconfig.scopeKey
+local dependencyRecord = projectconfig.record
 
 --- Explicit dependency edges retain the target role throughout their closure.
-deps.targetNames = projectconfig.targetNames
+export const targetNames = projectconfig.targetNames
 
 --- A rockspec's literal string field. The rock publisher reads rockspecs through
 --- this, so the two cannot disagree on what a declaration is.
-deps.rockspecField = projectconfig.rockspecField
+export const rockspecField = projectconfig.rockspecField
 
 --- A rock module a bundle carries: the name `require` reaches it by, and the file it
 --- was installed as.
-type deps.RockModule = {
+export type RockModule = {
     name: string,
     path: string
 }
 
-local function expandGlob(root: string, glob: string): {string}
+export function expandGlob(root: string, glob: string): {string}
     glob = normalize(glob)
     if not glob:find("[*?]") then
         local path = join(root, glob)
@@ -84,7 +83,7 @@ local function hostOsName(): string
     return system == "darwin" and "osx" or system
 end
 
-local function sharedLibraryName(name)
+export function sharedLibraryName(name: string): string
     name = name:gsub("%-", "_")
     local osName = hostOsName()
     if osName == "windows" then
@@ -97,8 +96,6 @@ local function sharedLibraryName(name)
     return "lib" .. name .. ".so"
 end
 
-deps.sharedLibraryName = sharedLibraryName
-
 local function staticLibraryName(name)
     return "lib" .. name:gsub("%-", "_") .. ".a"
 end
@@ -110,7 +107,7 @@ end
 --- it to the platform loader. That is what makes the output tree relocatable:
 --- the path the build wrote is either absolute, which ships a program that runs
 --- on one machine, or relative to where the build ran, which ships one that runs
---- from one directory. `@aot` code has been named this way since it existed; the
+--- from one directory. Native code has been named this way since it existed; the
 --- mechanism was always general and a C dependency's library is the other thing
 --- a build produces and ships.
 ---
@@ -930,7 +927,7 @@ end
 --- Identifies the selected target dependency that installs one exact runtime
 --- module. This is artifact accounting, not provider discovery: the backend has
 --- already selected the module by name.
-local function runtimeModuleOwner(
+export function runtimeModuleOwner(
     root: string,
     config: Config,
     target: Target?,
@@ -938,7 +935,7 @@ local function runtimeModuleOwner(
     moduleName: string
 ): any?
     local relative = moduleName:gsub("%.", "/")
-    for _, name in ipairs(deps.targetNames(config, target)) do
+    for _, name in ipairs(targetNames(config, target)) do
         local dep = (config.dependencies or {})[name] as manifest.Dependency
         local record = records and records[name] or nil
         if type(dep) == "table" and dep.kind == "luarocks" then
@@ -975,9 +972,9 @@ end
 ---
 --- Only what a target names. A rock tree holds test scripts, examples and data files
 --- nobody asked for, and a bundle that swept the tree would carry all of it.
-local function rockModules(root: string, config: Config, target: Target?): {deps.RockModule}
+export function rockModules(root: string, config: Config, target: Target?): {RockModule}
     local selected, seen = {}, {}
-    for _, name in ipairs(deps.targetNames(config, target)) do
+    for _, name in ipairs(targetNames(config, target)) do
         local dep = (config.dependencies or {})[name] as manifest.Dependency
         if type(dep) == "table" and dep.kind == "luarocks" and dep.bundle then
             local tree, luaVersion = rockTree(root, dep)
@@ -1071,12 +1068,12 @@ local function buildDependencies(
         end
         table.sort(compileDeps)
     end
-    local targetNames = {}
+    local targetSet = {}
     for _, name in ipairs(targetDeps) do
-        targetNames[name] = true
+        targetSet[name] = true
     end
     for _, name in ipairs(compileDeps) do
-        if not targetNames[name] then
+        if not targetSet[name] then
             local _, err = buildOne(name, "compile")
             if err then
                 return nil, err
@@ -1109,13 +1106,7 @@ local function buildDependencies(
     return results
 end
 
-deps.expandGlob = expandGlob
-deps.build = buildDependencies
-deps.rockPaths = projectconfig.rockPaths
-deps.typeRoots = projectconfig.typeRoots
-deps.record = dependencyRecord
-deps.scopeKey = scopeKey
-deps.runtimeModuleOwner = runtimeModuleOwner
-deps.rockModules = rockModules
-
-export = deps
+export const build = buildDependencies
+export const rockPaths = projectconfig.rockPaths
+export const typeRoots = projectconfig.typeRoots
+export const record = dependencyRecord

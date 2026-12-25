@@ -2,7 +2,7 @@ local m = {}
 
 function m.pair(source: {[string]: string}): (string?, string?)
     local left  =  source.left   or   return
-    local right = source.right ||return
+    local right = source.right or return
 
     return left .. "/" .. right, nil
 end

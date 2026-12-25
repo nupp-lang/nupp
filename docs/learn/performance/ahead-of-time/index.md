@@ -4,72 +4,22 @@ order: 630
 
 # Ahead-of-time compilation
 
-`@aot` marks a checked top-level local function as one that must stay inside
-the subset ahead-of-time lowering can represent: no closures, dynamic or
-optional calls, varargs, `goto`, constructor calls, owned scopes or `@unsafe`
-constructs.
-`target = "gpu"` makes it a typed resident-buffer kernel.
+A [GPU map kernel](gpu.md) applies the same operation to each element of a
+span. Mark the function with `@gpu` and build a native binary with
+`aot = "require"` and `nativeFeatures = {gpu = true}`. The build emits WGSL
+and exports a kernel specification. Compile it against an `io.gpu` context,
+bind the buffers, then dispatch it.
 
-```nupp
-@aot
-local function clamp(value: number, low: number, high: number): number
-    if value < low then return low end
-    if value > high then return high end
-    return value
-end
-
-print(clamp(5, 1, 3))
-```
-
-`nupp check` validates the target and the structural subset, so `@aot` on
-something outside it is an error where it is written. A target's `aot` policy is
-`off` by default; `require` also binds every `@aot(target = "gpu")` kernel. On
-the VM a CPU `@aot` function is lowered with the rest of the program, so it runs
-on the same runtime as its callers.
-
-A native binary target with `aot = "require"` emits WGSL for GPU map entries
-and gives them a checked `compile`, `bind`, and `dispatch` surface. A
-loop that runs in CPU vector lanes states its species, masks, and tail through
-`simd`.
-
-## Const-specialized families
-
-An `@aot` function may use scalar `const` binders when checked direct calls
-close their carrier parameters:
-
-```nupp
-@aot
-local function doubled<const N: integer>(value: number, count: N): number
-    local answer = value
-    for _ = 1, count as integer do answer = answer * 2.0 end
-    return answer
-end
-
-local result = doubled(5.0, 3)
-```
-
-The checker admits such a body as it admits any other `@aot` function. No
-per-constant bodies are produced: the lowering that specialized them was
-retired, and [NUPP2908](../../../reference/diagnostics.md), which capped them,
-is no longer reported.
+With `aot = "off"`, the default, the same function runs on the CPU.
+Ordinary CPU functions need no annotation, including functions that use
+[SIMD](simd-programming.md).
 
 ## Annotation guarantees
 
-`@aot` promises stable numeric meaning.
+Put `@gpu` on a top-level local function. The checker rejects nested
+functions, constructor calls and unsafe operations in its body, even when
+you run it on the CPU. The GPU build also checks the element types, loop
+bounds and span accesses. Each invocation reads and writes its own index.
 
-The body's numeric meaning is pinned. Ordinary binary64 Nupp arithmetic is
-neither contracted nor reassociated, so an AOT function's results are a property
-of what was written rather than of the target that compiled it. Explicit
-wrapping integer operations may be reassociated because their modular answer
-does not depend on grouping. Ask for a relaxation per function with
-[`@relax`](../../../api.md#annotation-relax).
-
-## Next pages
-
-See these pages for each part of the AOT pipeline.
-
-- [SIMD programming](simd-programming.md) for lanes, masks, reducers, native
-  helpers, and feature tiers, with runnable examples.
-- [Numeric semantics](numeric-semantics.md) for arithmetic guarantees and
-  verification.
-- [GPU compute](gpu.md) for resident buffers and map kernels.
+See [GPU compute](gpu.md) for a complete map and [numeric semantics](numeric-semantics.md)
+for the arithmetic rules.

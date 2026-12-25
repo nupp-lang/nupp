@@ -60,7 +60,7 @@ function M.scalarFusedDecodingAndSpeciesWitnessesDoNotLoadStorage()
             assert(simd.vectors(array[name]) == nil)
         end
         local fused = require("nupp.codec.json.internal.decoder.fused")
-        local value, status = fused.decodeEager('[1,"hello",true]', nil, {}, {})
+        local value, status = fused.decodeEager("[1,\"hello\",true]", nil, {}, {})
         assert(status == 0 and value[1] == 1 and value[2] == "hello" and value[3] == true)
         print("done")
     ]]

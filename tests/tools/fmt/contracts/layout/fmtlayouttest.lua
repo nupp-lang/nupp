@@ -11,7 +11,7 @@ end
 
 function M.shortFunctionsAndIstrings()
     testAssert.eq(fmt1("local f = | a , b | -> a + b"), "local f = |a, b| -> a + b\n")
-    testAssert.eq(fmt1("local g = x->x*2"), "local g = x -> x * 2\n")
+    testAssert.eq(fmt1("local g = |x|->x*2"), "local g = |x| -> x * 2\n")
     testAssert.eq(fmt1("local h = ||->true"), "local h = || -> true\n")
     testAssert.eq(fmt1("local n = |...args|->args.n"), "local n = |...args| -> args.n\n")
     testAssert.eq(fmt1("local s = `v: ${ 1+2 } done`"), "local s = `v: ${1 + 2} done`\n")
@@ -82,9 +82,9 @@ function M.contextualOperatorsAreNotCallees()
     testAssert.eq(fmt1("local a = t as {p: number, q: string}"), "local a = t as {\n    p: number,\n    q: string\n}\n")
     testAssert.eq(fmt1('local b = v is "red"'), 'local b = v is "red"\n')
     testAssert.eq(fmt1("local c = v is {string}"), "local c = v is {string}\n")
-    -- and the sugar still hugs a real callee
-    testAssert.eq(fmt1("f{1}"), "f{1}\n")
-    testAssert.eq(fmt1('f"lit"'), 'f"lit"\n')
+    -- and in a .lua file the sugar still hugs a real callee
+    testAssert.eq(fmt1("f{1}", "plain.lua"), "f{1}\n")
+    testAssert.eq(fmt1('f"lit"', "plain.lua"), 'f"lit"\n')
 end
 
 function M.continuationLines()

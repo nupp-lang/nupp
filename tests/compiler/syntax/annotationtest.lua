@@ -297,11 +297,16 @@ function M.numericRelaxationsRemainExplicitPerFunctionGrants()
     testAssert.eq(declaration.relaxedGuarantees["fp-transcendentals"], true)
 end
 
-function M.constMarksBodylessDeclarationBindings()
-    local source = table.concat({"const service: function(): integer", "return {service = service}",}, "\n")
-    local result = parser.parse(source, "service.d.nupp")
+function M.constMarksTypedFunctionBindings()
+    local source = table.concat(
+        {"const service: function(): integer = function(): integer return 42 end", "return {service = service}",},
+        "\n"
+    )
+    local retired = parser.parse("const service: function(): integer", "service.d.nupp")
+    testAssert.eq(retired.errors[1].code, "NUPP1002")
+    local result = parser.parse(source, "service.nupp")
     testAssert.eq(#result.errors, 0, "syntax")
-    local diags = check.check(result, "service.d.nupp", envMod.new(HERE .. "/.."))
+    local diags = check.check(result, "service.nupp", envMod.new(HERE .. "/.."))
     testAssert.eq(#diags, 0, "diagnostics")
     local declaration = result.root.blocks[1].stats[1]
     testAssert.eq(declaration.isConst, true)
@@ -310,12 +315,12 @@ end
 
 function M.effectContractsAttachToDeclarationBindings()
     local source = table.concat(
-        {'@effects(raises = true)', "const fail: function(message: string): never", "return {fail = fail}",},
+        {'@effects(raises = true)', "const fail: function(message: string): never = error", "return {fail = fail}",},
         "\n"
     )
-    local result = parser.parse(source, "failure.d.nupp")
+    local result = parser.parse(source, "failure.nupp")
     testAssert.eq(#result.errors, 0, "syntax")
-    local diags = check.check(result, "failure.d.nupp", envMod.new(HERE .. "/.."))
+    local diags = check.check(result, "failure.nupp", envMod.new(HERE .. "/.."))
     testAssert.eq(#diags, 0, "diagnostics")
     local declaration = result.root.blocks[1].stats[1].stat
     testAssert.eq(declaration.names[1].definition.effectContract.raises, true)
@@ -332,11 +337,10 @@ function M.unknownAnnotationsAreErrors()
     -- Names the language once defined, or whose meaning moved into syntax, are
     -- ordinary unknown names now.
     for _, source in ipairs({
-        "@sealed\nlocal interface Token end",
         "@affine\nlocal interface Owner end",
         "local record Owner\n@terminal close: function(takes self: Owner): nil\nend",
         "@stable\nlocal service = 1",
-        "@spanabi(read = { values = 'count' })\ncdef function old(borrows values: const int32*, count: uint64)",
+        "@spanabi(read = { values = \"count\" })\ncdef function old(borrows values: const int32*, count: uint64)",
     }) do
         testAssert.eq(diagsOf(source), "NUPP2111", source)
     end
@@ -396,8 +400,18 @@ function M.reservedAnnotationsAreNotSilentlyErased()
     testAssert.eq(diagsOf("@comptime const function f() end"), "")
 end
 
+function M.gpuIsTheOnlyKernelAnnotation()
+    testAssert.eq(diagsOf("@aot local function f() end"), "NUPP2111")
+    testAssert.eq(diagsOf('@aot(target = "gpu") local function f() end'), "NUPP2111")
+    testAssert.eq(diagsOf('@gpu(target = "gpu") local function f() end'), "NUPP2112")
+    testAssert.eq(checked("local function outer() @gpu local function f() end end"), "NUPP2902")
+    testAssert.eq(checked("do @gpu local function f() end end"), "NUPP2902")
+    testAssert.eq(checked("local function f() local function g() end end"), "")
+    testAssert.eq(checked("@gpu local function f() local function g() end end"), "NUPP2903")
+end
+
 function M.attachmentTargetsAreChecked()
-    testAssert.eq(diagsOf("@aot local x = 1"), "NUPP2112")
+    testAssert.eq(diagsOf("@gpu local x = 1"), "NUPP2112")
     -- Named functions are a valid attachment target because exported helpers use
     -- `function M.f()`. A bare global is rejected by the comptime declaration rule.
     testAssert.eq(diagsOf("@comptime function f() end"), "NUPP2411")
@@ -498,7 +512,7 @@ function M.deprecatedAnnotationsEmitNoRuntimeBehavior()
 end
 
 function M.stackedAnnotationsUseTheUnderlyingStatementAsTheirTarget()
-    testAssert.eq(diagsOf("@allow @aot local function f() end"), "")
+    testAssert.eq(diagsOf("@allow @gpu local function f() end"), "")
 end
 
 function M.annotationRecordsDefineTypedMetadata()
@@ -656,7 +670,7 @@ function M.annotationValuesAreCompileTimeConstants()
             "    @annotationvalue",
             "    text: string",
             "end",
-            "local runtime = 'no'",
+            "local runtime = \"no\"",
             "@documentation(runtime)",
             "local record User end",
         },
@@ -998,7 +1012,7 @@ end
 function M.unsafePreservesOtherRegionRestrictionsAndExits()
     testAssert.eq(checked('@nosuspend do @unsafe coroutine.yield() end'), 'NUPP2701')
     testAssert.eq(checked('@noalloc do @unsafe local value = {} end'), 'NUPP2710')
-    testAssert.eq(checked("@noraise do @unsafe error('failed') end"), 'NUPP2711')
+    testAssert.eq(checked("@noraise do @unsafe error(\"failed\") end"), 'NUPP2711')
     for _, body in ipairs({
         '@unsafe do return 1 end',
         '@unsafe if true then return 1 else return 2 end',
@@ -1009,12 +1023,12 @@ function M.unsafePreservesOtherRegionRestrictionsAndExits()
     end
 end
 
-function M.unsafeCannotBypassAotOrComptimeAdmission()
+function M.unsafeCannotBypassGpuOrComptimeAdmission()
     for _, body in ipairs({"@unsafe do end", "return @unsafe 1", "@unsafe local value = 1"}) do
-        local codes_ = checked("@aot local function f(): number " .. body .. " end")
+        local codes_ = checked("@gpu local function f(): number " .. body .. " end")
         assert(codes_:find("NUPP2903", 1, true), codes_)
     end
-    local codes_ = checked("local x = comptime do return @unsafe ffi.new('int[1]') end")
+    local codes_ = checked("local x = comptime do return @unsafe ffi.new(\"int[1]\") end")
     assert(codes_:find("NUPP2410", 1, true), codes_)
 end
 
@@ -1061,7 +1075,7 @@ local function forward(): integer, integer
     return @unsafe pair()
 end
 local c, d = forward()
-return a, b, values[1], values[2], chosen, c, d, table.concat(log, ',')
+return a, b, values[1], values[2], chosen, c, d, table.concat(log, ",")
 ]]
     local codes_, result = checked(source)
     testAssert.eq(codes_, "")

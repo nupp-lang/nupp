@@ -99,18 +99,18 @@ function M.manifestBuildDiscoversModulesAndPreservesPaths()
 return {
    include = {"src"},
    build = {outDir = "out", entries = {"app.main"},
-      resources = {"src/app/*.d.nupp",
+      resources = {"src/app/*.json",
          {source = "src/schema.nupp", output = "app/data/schema.nupp"}}},
 }
 ]],
-        ["src/app/main.nupp"] = "local lib = require('lib.util')\nreturn lib\n",
+        ["src/app/main.nupp"] = "local lib = require(\"lib.util\")\nreturn lib\n",
         ["src/lib/util.nupp"] = "return { answer = 42 }\n",
-        ["src/app/data.d.nupp"] = "return { ok: boolean }\n",
+        ["src/app/data.json"] = "{}\n",
         ["src/schema.nupp"] = "return { version = 1 }\n",
     })
     testAssert.eq(project.build(dir), 0)
     -- A library is its source, so its build writes nothing beside the record.
-    assert(not exists(dir .. "/out/app/data.d.nupp"), "a library build copies no resources")
+    assert(not exists(dir .. "/out/app/data.json"), "a library build copies no resources")
     assert(exists(dir .. "/out/.nupp-state.json"), "persistent state is written")
     assert(exists(dir .. "/out/.nupp-complete"), "the completion marker is published")
     assert(
@@ -148,10 +148,10 @@ return {
             "src/app/main.nupp"
         ] = table.concat(
             {
-                "local type Color = 'red' | 'green' | 'blue'",
+                "local type Color = \"red\" | \"green\" | \"blue\"",
                 "local function name(c: Color): string",
-                "    if c == 'red' then",
-                "        return 'r'",
+                "    if c == \"red\" then",
+                "        return \"r\"",
                 "    end",
                 "end",
                 "return { name = name }",
@@ -211,7 +211,7 @@ return {
 ]],
         [
             "src/main.nupp"
-        ] = table.concat({"local lib = require('lib')", "local value: number = lib.answer()", "return value",}, "\n"),
+        ] = table.concat({"local lib = require(\"lib\")", "local value: number = lib.answer()", "return value",}, "\n"),
         ["src/lib.nupp"] = depV1,
     })
 
@@ -245,7 +245,7 @@ return {
             },
             "\n"
         )
-            :gsub("return { answer = answer }", "return { answer = answer, label = 'answer' }")
+            :gsub("return { answer = answer }", "return { answer = answer, label = \"answer\" }")
     )
     local interfaceEdit = {}
     testAssert.eq(project.build(dir, {stats = interfaceEdit}), 0)
@@ -267,7 +267,7 @@ return {
    build = {outDir = "out", entries = {"main"}},
 }
 ]],
-        ["src/main.nupp"] = table.concat({"local lib = require('lib')", "return lib.answer()",}, "\n"),
+        ["src/main.nupp"] = table.concat({"local lib = require(\"lib\")", "return lib.answer()",}, "\n"),
         ["src/lib.nupp"] = lib,
     })
 
@@ -291,8 +291,14 @@ return {
 end
 
 function M.warmBuildInvalidatesOnlyReadersOfAChangedProjectType()
-    local model = table.concat({"global record ReflectedModel", "   name: string", "end", "return {}",}, "\n")
-    local unrelated = table.concat({"global record UnrelatedModel", "   value: number", "end", "return {}",}, "\n")
+    local model = table.concat(
+        {"local model = {}", "record model.ReflectedModel", "   name: string", "end", "return model",},
+        "\n"
+    )
+    local unrelated = table.concat(
+        {"local unrelated = {}", "record unrelated.UnrelatedModel", "   value: number", "end", "return unrelated",},
+        "\n"
+    )
     local dir = tempProject({
         ["nupp.lua"] = [[
 return {
@@ -306,8 +312,9 @@ return {
             "src/main.nupp"
         ] = table.concat(
             {
+                "local model = require(\"model\")",
                 "const SUMMARY = comptime do",
-                "   local info = types.reflect(ReflectedModel)",
+                "   local info = types.reflect(model.ReflectedModel)",
                 "   return info.fields[1].name",
                 "end",
                 "return SUMMARY",

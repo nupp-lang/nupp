@@ -20,14 +20,12 @@ local fs = require("nupp.compiler.fs")
 local normalize, join = fs.normalize, fs.join
 local readFile, exists = fs.readFile, fs.exists
 
-local projectconfig = {}
-
 local type Config = any
 local type Target = any
 local type Dependency = any
 local type DependencyRecord = any
 
-local function targetConfig(config: Config, requested: string?): Target?, string?
+export function targetConfig(config: Config, requested: string?): Target?, string?
     local build = (config.build or {}) as any
     if build.targets then
         local name = requested or build.default
@@ -66,7 +64,7 @@ local function targetConfig(config: Config, requested: string?): Target?, string
 end
 
 --- Explicit dependency edges retain the target role throughout their closure.
-function projectconfig.targetNames(config: Config, target: Target?): {string}
+export function targetNames(config: Config, target: Target?): {string}
     local selected: {[string]: boolean} = {}
 
     local function visit(name: string): nil
@@ -93,11 +91,11 @@ function projectconfig.targetNames(config: Config, target: Target?): {string}
 end
 
 --- The search-path entries one rock tree adds.
-type projectconfig.RockPaths = {
+export type RockPaths = {
     path: string,
     cpath: string,
 
-    --- Installed package directories containing module-shaped `.d.nupp` files.
+    --- Installed package directories containing checked modules.
     typeRoots: {string}
 }
 
@@ -108,7 +106,7 @@ local windows = package.config:sub(1, 1) == "\\"
 
 local currentDirectory = nil
 
-local function absolute(path)
+export function absolute(path: string?): string
     path = normalize(path or "")
     if path:sub(1, 1) == "/" or path:match("^%a:") then
         return path
@@ -123,7 +121,10 @@ local function absolute(path)
     return join(currentDirectory, path)
 end
 
-local function treePaths(tree, luaVersion)
+export function treePaths(tree: string, luaVersion: string): {
+    path: string,
+    cpath: string
+}
     local share = tree .. "/share/lua/" .. luaVersion
     return {
         path = share .. "/?.lua;" .. share .. "/?/init.lua",
@@ -131,47 +132,52 @@ local function treePaths(tree, luaVersion)
     }
 end
 
-local function rockTypeRoot(tree, luaVersion, rock, version)
+export function rockTypeRoot(tree: string, luaVersion: string, rock: string, version: string?): string?
     if not version or version == "installed" then
         return nil
     end
     return join(tree, "lib/luarocks/rocks-" .. luaVersion .. "/" .. rock .. "/" .. version .. "/nupp")
 end
 
-local function rockTree(root, dep)
+export function rockTree(root: string, dep: Dependency): string, string
     return absolute(join(root, dep.tree or ROCK_TREE)), dep.luaVersion or ROCK_LUA_VERSION
 end
 
 --- A rockspec's literal string field -- `package = "name"` on a line of its own --
 --- or nil when it is not declared as one. The rock publisher reads rockspecs the
 --- same way, through this, so the two cannot disagree on what a declaration is.
-function projectconfig.rockspecField(text: string, field: string): string?
+export function rockspecField(text: string, field: string): string?
     return text:match("[\r\n]" .. field .. "%s*=%s*[\"']([^\"']+)[\"']")
         or text:match("^" .. field .. "%s*=%s*[\"']([^\"']+)[\"']")
 end
 
-local function declaredVersion(rockspec)
+export function declaredVersion(rockspec: string?): string?
     local text = rockspec and readFile(rockspec)
     if not text then
         return nil
     end
 
-    return projectconfig.rockspecField(text, "version")
+    return rockspecField(text, "version")
 end
 
-local function declaredPackage(rockspec): string?
+export function declaredPackage(rockspec: string?): string?
     local text = rockspec and readFile(rockspec)
     if not text then
         return nil
     end
 
-    return projectconfig.rockspecField(text, "package")
+    return rockspecField(text, "package")
 end
 
 -- The rock a dependency is, and its version: the completed record is
 -- authoritative, then the manifest, then what the rockspec declares, and the
 -- dependency's own name is the last word on the package.
-local function rockIdentity(record, dep, rockspec, name): (string, string?)
+export function rockIdentity(
+    record: DependencyRecord?,
+    dep: Dependency,
+    rockspec: string?,
+    name: string
+): (string, string?)
     return record and record.rock
         or dep.rock
         or declaredPackage(rockspec)
@@ -186,14 +192,14 @@ end
 --- starts afterwards -- the project test command above all -- has to be told where
 --- that tree is; inside this process the provider has already said so. Returns nil when
 --- the target depends on no rocks.
-local function rockPaths(
+export function rockPaths(
     root: string,
     config: Config,
     target: Target?,
     records: {[string]: DependencyRecord}?
-): projectconfig.RockPaths?
+): RockPaths?
     local paths, cpaths, typeRoots, seen = {}, {}, {}, {}
-    for _, name in ipairs(projectconfig.targetNames(config, target)) do
+    for _, name in ipairs(targetNames(config, target)) do
         local dep = (config.dependencies or {})[name] as Dependency
         if type(dep) == "table" and dep.kind == "luarocks" then
             local tree, luaVersion = rockTree(root, dep)
@@ -224,21 +230,21 @@ local function rockPaths(
     return {path = table.concat(paths, ";"), cpath = table.concat(cpaths, ";"), typeRoots = typeRoots,}
 end
 
-local function scopeKey(name: string, usage: string): string
+export function scopeKey(name: string, usage: string): string
     if usage == "target" then
         return name
     end
     return usage .. ":" .. name
 end
 
-local function dependencyRecord(records, name, usage)
+local function dependencyRecord(records: {[string]: DependencyRecord}?, name: string, usage: string?): DependencyRecord?
     return records and records[scopeKey(name, usage or "target")] or nil
 end
 
 --- The checked-only declaration roots configured by the project. This lookup never
 --- fetches: editors can use a previous checkout immediately, while build/check resolve
 --- the pinned revision through `buildDependencies` first.
-local function typeRoots(root: string, config: Config, records: {[string]: DependencyRecord}?): {string}
+export function typeRoots(root: string, config: Config, records: {[string]: DependencyRecord}?): {string}
     local roots = {}
     local target = config._target or {}
     local names = target.compileDependencies
@@ -254,7 +260,7 @@ local function typeRoots(root: string, config: Config, records: {[string]: Depen
     for _, name in ipairs(names) do
         selected[name] = true
     end
-    for _, name in ipairs(projectconfig.targetNames(config, target)) do
+    for _, name in ipairs(targetNames(config, target)) do
         selected[name] = true
     end
     for name in pairs(selected) do
@@ -275,17 +281,4 @@ local function typeRoots(root: string, config: Config, records: {[string]: Depen
     return roots
 end
 
-projectconfig.targetConfig = targetConfig
-projectconfig.absolute = absolute
-projectconfig.treePaths = treePaths
-projectconfig.rockTypeRoot = rockTypeRoot
-projectconfig.rockTree = rockTree
-projectconfig.rockIdentity = rockIdentity
-projectconfig.declaredVersion = declaredVersion
-projectconfig.declaredPackage = declaredPackage
-projectconfig.rockPaths = rockPaths
-projectconfig.scopeKey = scopeKey
-projectconfig.record = dependencyRecord
-projectconfig.typeRoots = typeRoots
-
-export = projectconfig
+export const record = dependencyRecord

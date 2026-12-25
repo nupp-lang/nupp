@@ -339,7 +339,7 @@ record tasks.Scope is own.Closeable
 
     --- Starts a dedicated child: `scope:worker(arguments..., entry)`.
     ---
-    --- Reserves a thread or Web Worker until the entry returns. Use bounded
+    --- Reserves a worker thread until the entry returns. Use bounded
     --- channels to exchange messages while it runs. Close its input or request
     --- cancellation before leaving a scope that owns a persistent service.
     --- See [workers.md](docs/learn/runtime/concurrency/workers.md#dedicated-workers)

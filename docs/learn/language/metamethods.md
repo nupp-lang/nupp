@@ -6,7 +6,7 @@ title: Metamethods
 # Metamethod contracts
 
 A `metamethod` declaration is a static contract: it tells the checker how an
-operation behaves on a type, while ordinary Lua code installs the function that
+operation behaves on a type, while the program installs the function that
 performs it. Reach for one when a record's callable, indexable, or comparable
 surface is put in place by `setmetatable`, a registrar, or a foreign runtime.
 
@@ -24,7 +24,7 @@ name, and a function type:
 
 ```nupp
 local interface Component
-    componentName: string
+    componentname: string
     metamethod __call: function(self, ...: any): self
 end
 
@@ -73,7 +73,7 @@ assert(handler("hello") == "Received: hello")
 
 For a record `R`, construction belongs to the metatable of the declaration;
 `R.__call` belongs to its instances. The declaration metatable is protected at
-runtime, including when Lua holds the declaration. Debug APIs that bypass Lua's
+runtime. Debug APIs that bypass
 metatable protection are outside this contract.
 
 ### Factory registrars
@@ -82,7 +82,7 @@ A registrar that used to replace a declaration's `__call` can return a factory:
 
 ```nupp
 local interface Event
-    eventId: integer
+    eventid: integer
     init: function(instance: self, ...: any)
 end
 
@@ -96,9 +96,9 @@ end
 
 local function register<E is Event>(event: Type<E>): function(...: any): E
     local id = 1
-    local instanceMt = {__index = event}
+    local instancemt = {__index = event}
     return function(...: any): E
-        local instance = setmetatable({eventId = id}, instanceMt) as E
+        local instance = setmetatable({eventid = id}, instancemt) as E
         event.init(instance, ...)
         return instance
     end
@@ -155,7 +155,7 @@ All of this is reported against the declaration, and the misspelling is reported
 against the name.
 
 Only literals are checked. Nothing here can see what a function returns, so
-`setmetatable(t, buildIt())` stays unchecked.
+`setmetatable(t, buildit())` stays unchecked.
 
 ## Supported contracts
 
@@ -177,10 +177,8 @@ The checker dispatches these contracts:
 | `__bor`, `__band`, `__bxor` | set union, intersection, symmetric difference | left, right |
 
 `__eq` and `__tostring` may also be declared as protocol surface. Equality is
-always a valid Lua operation and always returns `boolean`, so the checker does
-not need a contract to type the expression. Lua additionally requires both
-operands to share the same `__eq` handler identity, which a function type
-cannot express. `__tostring` participates in interface conformance but does not
+always a valid operation and returns `boolean`. The checker can type the
+expression without a contract. `__tostring` participates in interface conformance but does not
 change the static result of `tostring`, which is always `string`.
 
 The `Set<T>` contract adds set membership and iteration and supplies default
@@ -195,7 +193,7 @@ are errors rather than being accepted unconditionally.
 ### Fallback to the right operand
 
 If the left operand has no binary contract, the checker consults the right
-operand, matching Lua's fallback direction. The declared parameters still
+operand. The declared parameters still
 describe the actual left and right values, so a right-hand-only contract types
 both positions rather than treating its receiver as the first parameter
 automatically.
@@ -226,10 +224,10 @@ local record Store
 end
 
 local store: Store
-local nameKey: Key<string>
+local namekey: Key<string>
 
-local name: string = store[nameKey]
-store[nameKey] = "saved"
+local name: string = store[namekey]
+store[namekey] = "saved"
 ```
 
 The checker infers `T` from `Key<T>` for both reads and writes. A bounded
@@ -314,7 +312,7 @@ runtime implementation explicitly.
 
 ## `metatable<T>`
 
-`metatable<T>` is a compiler-known type that erases to an ordinary Lua table.
+`metatable<T>` is a compiler-known type that erases to a table.
 It connects the standard metatable functions to their receiver:
 
 ```nupp:fragment
@@ -329,7 +327,7 @@ local current: metatable<Task>? = getmetatable(task)
 
 It is not the type a record name holds: a record name is `Type<Task>`. A record
 does use that runtime table as the metatable of its instances, but crossing
-into the explicit Lua metatable API takes an explicit assertion:
+into the metatable API takes an explicit assertion:
 
 ```nupp
 local record Task
@@ -353,8 +351,7 @@ contracts; the rest are jobs another part of the language already does.
 
 ### Bit operators
 
-LuaJIT 3.0 gives the bit operators metamethods. Nupp does not accept them as
-contracts, so `__band`, `__bor`, `__bxor`, `__bnot`, `__shl`, `__shr` and
+Nupp rejects bit operator contracts. `__band`, `__bor`, `__bxor`, `__bnot`, `__shl`, `__shr` and
 `__sar` are rejected.
 
 ```nupp:refused
@@ -372,10 +369,8 @@ error: NUPP2118: metamethod __band is not one a declaration can contract for
 
 ### In-place arithmetic
 
-`a += b` where `a` holds a value with an `__add` contract calls `__add(a, b)`,
-not the `__add(a, b, true)` LuaJIT 3.0 specifies. Nothing depends on the
-in-place third argument: a metamethod that ignores it behaves identically under
-both.
+If `a` has an `__add` contract, `a += b` calls `__add(a, b)` and assigns the
+result to `a`.
 
 ### Cleanup and iteration
 

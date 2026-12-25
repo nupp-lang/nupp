@@ -27,7 +27,7 @@ local function maxDepth(depth)
     local lines = {
         "module gputestdepth",
         'local span = require("bytes.span")',
-        '@aot(target = "gpu")',
+        '@gpu',
         "local function run(exclusive output: span.WriteSpan<uint32>, borrows input: span.Span<uint32>, last: int32): nil",
         "    assert(#output == #input)",
         "    for index = 1, #output do",
@@ -77,7 +77,7 @@ function M.refusals()
     local kernels = require("nupp.compiler.gpu.kernels")
     local template = [[module gputestrefusal
 local span = require("bytes.span")
-@aot(target = "gpu")
+@gpu
 local function run(exclusive output: span.WriteSpan<uint32>%s): nil
     for index = 1, #output do
         %s
@@ -186,7 +186,7 @@ function M.elements(open, check, upload, readdownload, dispatch)
 local simd = require("simd")
 local span = require("bytes.span")
 local type Element = %s
-@aot(target = "gpu")
+@gpu
 local function run(exclusive output: span.WriteSpan<Element>, borrows input: span.Span<Element>): nil
     assert(#output == #input)
     for index = 1, #output do
@@ -248,11 +248,115 @@ export const run = run
     check(device.close(context))
 end
 
+function M.geometryProjection(open, check, upload, readdownload, dispatch)
+    -- One affine transform row over signed coordinates in separate, packed spans.
+    -- The GPU profile supports i32 arithmetic. These values fit in i32 and are
+    -- also exact in the scalar binary32 reference.
+    local source = [[module gpugeometry
+local span = require("bytes.span")
+@gpu
+local function project(exclusive output: span.WriteSpan<int32>, borrows x: span.Span<int32>,
+    borrows y: span.Span<int32>, borrows z: span.Span<int32>): nil
+    assert(#output == #x)
+    assert(#output == #y)
+    assert(#output == #z)
+    for i = 1, #output do
+        output[i] = 2 * x[i] - 3 * y[i] + 5 * z[i] + 7
+    end
+end
+export const project = project
+]]
+    local path = "gpugeometry.nupp"
+    local _, root = checked(source, path, "gpugeometry")
+    local kernels = require("nupp.compiler.gpu.kernels")
+    local artifacts, diagnostics = kernels.checked(root, path)
+    assert(#artifacts == 1 and #diagnostics == 0, diagnostics[1] and diagnostics[1].msg)
+    local artifact = artifacts[1]
+    local layout = artifact.layout
+    assert(layout.countBinding == 1 and #layout.readonly == 3 and #layout.writable == 1)
+    for slot, input in ipairs(layout.readonly) do
+        assert(input.index == slot + 1 and input.element.kind == "int32")
+        assert(input.element.size == 4 and input.element.alignment == 4)
+    end
+    local outputElement = layout.writable[1].element
+    assert(outputElement.kind == "int32" and outputElement.size == 4 and outputElement.alignment == 4)
+    assert(layout.uniformBytes == 36)
+
+    local count = limits.PORTABLE_WORKGROUP_THREADS + 1
+    local words = count + 2
+    local bytes = words * outputElement.size
+    local points = {
+        function(i)
+            return i - 100
+        end,
+        function(i)
+            return i % 13 - 6
+        end,
+        function(i)
+            return 99 - i % 201
+        end,
+    }
+    local ctx = open()
+    local kernel = check(
+        device.creategenerated(ctx, artifact.wgsl, artifact.entrypoint, 3, 1, layout.uniformBytes, {
+            artifact.threads,
+            1,
+            1,
+        })
+    )
+    local bindings = check(device.createbindings(ctx, kernel))
+    local inputs = {}
+    for slot, coordinate in ipairs(points) do
+        local data = memory.new("uint32_t[?]", words)
+        for i = 1, count do
+            data[i] = coordinate(i) & 0xffffffff
+        end
+        local buffer = check(device.createbuffer(ctx, bytes))
+        inputs[slot] = buffer
+        check(upload(ctx, buffer, 0, data, bytes))
+        check(device.setbuffer(ctx, bindings, false, slot - 1, buffer, 0, bytes))
+    end
+    local result = check(device.createbuffer(ctx, bytes))
+    local values = memory.new("uint32_t[?]", words)
+    local sentinel = 0x7fffffff
+    values[0], values[words - 1] = sentinel, sentinel
+    check(upload(ctx, result, 0, values, bytes))
+    check(device.setbuffer(ctx, bindings, true, 0, result, 0, bytes))
+    local uniforms = memory.new("uint32_t[9]", {count, count, count, count, count, 1, 1, 1, 1})
+    check(dispatch(ctx, bindings, {count, 1, 1}, uniforms, layout.uniformBytes))
+    check(device.queuedownload(ctx, result, 0, bytes))
+    check(device.synchronize(ctx))
+    check(readdownload(ctx, result, 0, bytes, values))
+
+    local reference = cpuModule(
+        [[module gpugeometryreference
+const Vec3 = require("math.geometry.f32").Vec3
+export function project(x: number, y: number, z: number): number
+    return Vec3.dot(Vec3(x, y, z), Vec3(2, -3, 5)) + 7
+end
+]],
+        "gpugeometryreference.nupp",
+        "gpugeometryreference"
+    )
+    assert(values[0] == sentinel and values[words - 1] == sentinel, "projection changed an outside element")
+    for i = 1, count do
+        local expected = reference.project(points[1](i), points[2](i), points[3](i))
+        assert(values[i] == (expected & 0xffffffff), ("projection differs at point %d"):format(i))
+    end
+    check(device.releasebindings(ctx, bindings))
+    check(device.releasekernel(ctx, kernel))
+    check(device.releasebuffer(ctx, result))
+    for _, buffer in ipairs(inputs) do
+        check(device.releasebuffer(ctx, buffer))
+    end
+    check(device.close(ctx))
+end
+
 local function publicSpec(element, extra, value, uniforms)
     local internal = require("nupp.gpu.internal")
     local template = [[module gputestspec
 local span = require("bytes.span")
-@aot(target = "gpu")
+@gpu
 local function run(exclusive output: span.WriteSpan<%s>, borrows input: span.Span<%s>%s): nil
     assert(#output == #input)
     for index = 1, #output do

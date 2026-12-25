@@ -83,8 +83,7 @@ export type BufferWriteLease = WriteLease
 
 --- Growable byte storage.
 ---
---- Its pointer and logical length never escape separately. A buffer uses a
---- native array on LuaJIT or a rooted allocation in a Wasm application.
+--- Its pointer and logical length never escape separately.
 ---
 --- `Buffer.create()` creates an empty growable buffer. A string supplies initial
 --- bytes; an integer reserves capacity without changing the length.
@@ -96,7 +95,7 @@ export type BufferWriteLease = WriteLease
 --- ```
 ---
 --- Buffer offsets are zero-based, as they are wherever a count is an offset
---- into storage rather than a position in a Lua string. See [Byte
+--- into storage rather than a position in a string. See [Byte
 --- positions](docs/learn/runtime/data/standard-library.md#byte-positions) for
 --- the rule and where the other convention applies.
 ---
@@ -122,7 +121,7 @@ local immutable = require("bytes.internal.bytestypes")
 --- Immutable bytes shared across workers without copying.
 ---
 --- Slices retain the same allocation. Positions are zero-based byte offsets; `view` and
---- `viewas` borrow storage, while `tostring` copies it into a Lua string. `copy`
+--- `viewas` borrow storage, while `tostring` copies it into a string. `copy`
 --- creates bytes from a string and `readfile` reads directly into storage.
 --- `Buffer:freeze()` consumes a buffer and copies its unread bytes into a region.
 --- These operations require the engine host supplied by a stamped binary.

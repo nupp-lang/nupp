@@ -45,8 +45,8 @@ Quick fixes come from the checker, so the lightbulb offers exactly what the
 diagnostic means, and each way out a message names is its own entry rather than
 a choice made on your behalf:
 
-- **NUPP2119** — a declaration with no visibility: mark it `local`, mark it
-  `global`, or attach it to the table the file returns.
+- **NUPP2119** — a declaration with no visibility: mark it `local`, or attach
+  it to the table the file returns.
 - **NUPP2120** — a project module used without requiring it: add the require,
   written where the file already keeps them.
 - **NUPP2101** — a type name some module exports: spell it through that module,

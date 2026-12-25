@@ -38,8 +38,6 @@ local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local predicate = require("nupp.compiler.types.predicate")
 
-local expr = {}
-
 local isA = relations.isA
 local rawType = T.unwrapOwnership
 local subtract = narrowing.subtract
@@ -59,15 +57,13 @@ local type Token = lexer.Token
 --- while `local a, b = g` takes g and nothing. Inferring anything else may still have
 --- run a call, though a function expression whose body calls something does, so the
 --- expansion asks what the expression is rather than what ran last.
-local EXPANDS: {[string]: boolean} = {call = true, methodCall = true, safeCall = true, vararg = true}
-
-expr.EXPANDS = EXPANDS
+export const EXPANDS: {[string]: boolean} = {call = true, methodCall = true, safeCall = true, vararg = true}
 
 --- Installs the expression walk on a run. It answers through `c.infer`, which is what
 --- every other pass already asks, so there is nothing for it to hand back.
 ---
 --- @param c the run's state
-function expr.install(c: state.Checker): nil
+export function install(c: state.Checker): nil
     local function retainInputs(node: any, inputs: {any}, result: integer?): nil
         if #inputs == 0 then
             return
@@ -95,11 +91,19 @@ function expr.install(c: state.Checker): nil
         end
         local facts = c.own.capabilityFacts(node)
         local roots, seen = {}, {}
+        local loans: {T.Loan}? = nil
         for _, root in ipairs(facts.roots or {}) do
             roots[#roots + 1], seen[root] = root, true
         end
         for _, capture in ipairs(body and body.takenCaptures or {}) do
             retainInputs(node, capture.facts and capture.facts.inputDependencies or {})
+            if capture.facts and capture.facts.loans then
+                local held = loans or {}
+                for _, loan in ipairs(capture.facts.loans) do
+                    held[#held + 1] = loan
+                end
+                loans = held
+            end
             for _, root in ipairs(capture.facts and capture.facts.roots or {}) do
                 if not seen[root] then
                     roots[#roots + 1], seen[root] = root, true
@@ -108,6 +112,9 @@ function expr.install(c: state.Checker): nil
         end
         if #roots > 0 then
             facts.roots = roots
+        end
+        if loans then
+            c.own.extendSourceLoans(facts, loans)
         end
     end
 
@@ -320,7 +327,9 @@ function expr.install(c: state.Checker): nil
             return T.float
         end
         local digits = lower:gsub("^0+", "")
-        if #digits > 19 or (#digits == 19 and digits > "9223372036854775807") then
+        -- Edition 2 keeps an integer constant an integer however large it is
+        -- written, and refuses it where it meets a type that cannot hold it.
+        if c.edition ~= 2 and (#digits > 19 or (#digits == 19 and digits > "9223372036854775807")) then
             return T.float
         end
 
@@ -752,7 +761,7 @@ function expr.install(c: state.Checker): nil
         local at: any = node.exitToken or node
         local dynamic: any = node
         if c.result.declaredModuleName and #c.retStack == 0 then
-            c.diag("NUPP1002", at, "a declared module exports declarations and has no top-level return")
+            c.diag("NUPP1002", at, "a module returns its value once, at the end of the file")
             return
         end
         if c.constructorFieldStack[#c.constructorFieldStack] then
@@ -1471,56 +1480,6 @@ function expr.install(c: state.Checker): nil
                     end
                 end
             end
-            if entry and entry.globalModule and entry.globalModule ~= c.result.moduleName then
-                c.result.implicitSideEffects[entry.globalModule] = true
-            end
-            if not entry and c.env and c.env.resolveProjectValue then
-                local valueType, valueDef, valueErr, sideEffectModule, conflicts = c.env.resolveProjectValue(
-                    c.env,
-                    c.filename,
-                    nameText
-                )
-                if valueType then
-                    -- A global struct's ctype is created by the module that declares
-                    -- it, so reaching the name means that module has to have been
-                    -- loaded.
-                    if sideEffectModule then
-                        c.result.implicitSideEffects[sideEffectModule] = true
-                    end
-                    c.markToken(nameTok, valueDef, valueType, valueDef and valueDef.kind or "variable")
-                    return valueType
-                elseif valueErr then
-                    local related, seen = {}, {}
-                    for _, conflict in ipairs(conflicts or {}) do
-                        local definition = conflict.definition
-                        local key = definition
-                            and (
-                                tostring(
-                                    definition.filename
-                                ) .. ":" .. tostring(definition.token and definition.token.offset)
-                            )
-                            or tostring(conflict)
-                        if not seen[key] then
-                            seen[key] = true
-                            local item = c.related(definition, "conflicting global value declared here")
-                            if item then
-                                related[#related + 1] = item
-                            end
-                        end
-                    end
-                    c.diag(
-                        "NUPP2104",
-                        node,
-                        ("ambiguous global %q; a project global must be unique"):format(nameText),
-                        nil,
-                        {
-                            related = related,
-                            help = "make all but one declaration local or attach " .. "them to their module tables"
-                        }
-                    )
-                    return T.any
-                end
-            end
             c.markToken(
                 nameTok,
                 entry and entry.definition,
@@ -1983,6 +1942,7 @@ function expr.install(c: state.Checker): nil
             local elems: {Type} = {}
             local expanded = false
             local aggregateMoves, aggregateRoots = {}, {}
+            local aggregateSourceLoans: {T.Loan}? = nil
             local ownsElements = false
             local computedKey = false
             local rootSeen = {}
@@ -2042,6 +2002,14 @@ function expr.install(c: state.Checker): nil
                 node.affineAggregate = true
                 if c.ownershipKind(valueT) == "affine" then
                     ownsElements = true
+                    local loans = c.own.sourceLoansOf(value, result)
+                    if loans then
+                        local held = aggregateSourceLoans or {}
+                        for _, loan in ipairs(loans) do
+                            held[#held + 1] = loan
+                        end
+                        aggregateSourceLoans = held
+                    end
                     c.moveExpression(value, valueT, "affine aggregate element", "affine")
                     if value.automaticOwnerMove then
                         aggregateMoves[#aggregateMoves + 1] = value.automaticOwnerMove
@@ -2061,6 +2029,9 @@ function expr.install(c: state.Checker): nil
 
             local function aggregateType(valueT: Type): Type
                 if ownsElements then
+                    if aggregateSourceLoans then
+                        c.own.extendSourceLoans(c.own.capabilityFacts(node), aggregateSourceLoans)
+                    end
                     return T.affine(valueT, {}, true)
                 elseif #aggregateRoots > 0 then
                     c.own.capabilityFacts(node).roots = aggregateRoots
@@ -2395,6 +2366,12 @@ function expr.install(c: state.Checker): nil
             markCallMutation(node)
         end
         (node as any).inferredType = inferred
+        local constant: any = node
+        if c.edition == 2 and (node.kind == "number" or node.kind == "unop") and not constant.editionConstant then
+            -- Held to the type it meets once the whole file is typed.
+            constant.editionConstant = true
+            c.editionConstants[#c.editionConstants + 1] = node
+        end
         if called and c.ownershipKind(inferred) == "affine" then
             c.own.temporaryProduced(node)
         end
@@ -2568,5 +2545,3 @@ function expr.install(c: state.Checker): nil
         return c.infer(node)
     end
 end
-
-export = expr

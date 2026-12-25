@@ -219,8 +219,6 @@ export record Binding
     --- The module a `require` result names, so `x.f` reaches its exports.
     requiredModule: string?
 
-    globalModule: string?
-
     --- Results of one call that narrow together, and which of them this is.
     packCorrelation: any
 
@@ -380,6 +378,22 @@ export record Checker
     --- The caller's options: strict, moduleName, seeded exports, and the rest.
     opts: any
 
+    --- The language edition the file is checked by, its package's: 1 or 2.
+    edition: integer
+
+    --- The `number` annotations an edition 2 file wrote, reported once the
+    --- bindings they annotate have been typed, so the fix can name the type the
+    --- initializer implies.
+    retiredNumbers: {any}
+
+    --- The edition 2 `local t = {}` bindings with no annotation, reported once the
+    --- uses that imply one have been typed.
+    untypedTables: {any}
+
+    --- The numeric literals and negated literals an edition 2 file wrote, held to
+    --- the type each meets once the file is typed.
+    editionConstants: {any}
+
     --- Dependency-sensitive type reductions cached only for this checker revision.
     reducerMemo: any
 
@@ -480,10 +494,10 @@ export record Checker
     --- The `@nosuspend` region check, which judges after inference settles.
     nosuspend: any
 
-    --- The `@aot` source subset walk, run on a body once it has been checked.
+    --- The `@gpu` source subset walk, run on a body once it has been checked.
     aot: any
 
-    --- Native-only `@aot` entries: marked at the annotation, refused where Lua
+    --- Native-only `@gpu` entries: marked at the annotation, refused where Lua
     --- would use one.
     nativeOnly: any
 

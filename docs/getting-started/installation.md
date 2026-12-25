@@ -5,11 +5,39 @@ redirects: learn/getting-started/installation
 
 # Installation
 
-Nupp releases are self-contained: the compiler, runtime, standard library, and
-documentation tools travel in one platform archive. Checking, running and
-documenting a project need nothing else.
+These guides describe `main`. The packaged
+[v0.0.14 release](https://github.com/nupp-lang/nupp/releases/tag/v0.0.14)
+predates the current virtual machine. To follow the guides with the
+current compiler, [build from source](#build-from-source).
+
+## Build from source
+
+To build the compiler, follow the
+[contributing guide](https://github.com/nupp-lang/nupp/blob/main/CONTRIBUTING.md).
+It covers the C toolchain and the compiler used for the first build.
+From a checkout on macOS or Linux, put its `bin` directory first on
+`PATH` so project tasks use the same compiler as the shell.
+
+```bash
+export PATH="$PWD/bin:$PATH"
+nupp --version
+```
+
+## Start a project
+
+```bash
+nupp init app hello
+cd hello
+nupp check
+nupp test
+nupp task start
+```
+
+Continue with [Getting started](index.md) for the project loop and templates.
 
 ## Homebrew on macOS
+
+Use Homebrew, Scoop or an archive for the released compiler.
 
 The Homebrew tap supports Apple-silicon macOS:
 
@@ -49,14 +77,14 @@ scoop update nupp
 
 ## Direct downloads
 
-The [latest GitHub release](https://github.com/nupp-lang/nupp/releases/latest)
-provides these complete distributions:
+The [v0.0.14 release](https://github.com/nupp-lang/nupp/releases/tag/v0.0.14)
+includes these archives.
 
 | Platform | Archive |
 | --- | --- |
 | Linux x86-64 | `nupp-linux-x86_64.tar.gz` |
 | Apple-silicon macOS | `nupp-macos-arm64.tar.gz` |
-| Windows x86-64 | `nupp-windows-x86_64.tar.gz` |
+| Windows x86-64 | `nupp-windows-x86_64.zip` |
 
 Extract the archive, put `nupp` or `nupp.exe` on `PATH`, and verify it:
 
@@ -66,29 +94,3 @@ nupp --version
 
 That prints one line, `nupp` and the release, which is the release you
 downloaded. `nupp --help` lists what it can do.
-
-Each archive includes its third-party notices, signing status, and a
-`SHA256SUMS` file for the executable. Building a C dependency from source needs
-a C compiler on the machine. Building a `binary` target builds the VM runtime it
-is stamped onto from Nupp's Rust sources, so it needs a Nupp source checkout and
-a Rust toolchain; see [project builds](../learn/projects/build.md#native-facilities).
-
-## Build from source
-
-Clone the repository only when you want to contribute to Nupp or work on the
-compiler itself. The
-[contributing guide](https://github.com/nupp-lang/nupp/blob/main/CONTRIBUTING.md)
-covers the pinned Rust and C toolchains, the bootstrap, and worktree
-requirements without making them prerequisites for ordinary users.
-
-## Start a project
-
-```bash
-nupp init app hello
-cd hello
-nupp check
-nupp test
-nupp task start
-```
-
-Continue with [Getting started](index.md) for the project loop and templates.

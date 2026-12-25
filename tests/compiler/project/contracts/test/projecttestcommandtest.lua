@@ -197,7 +197,7 @@ function M.testBuildReuseSurvivesSeparateCliProcessesAndToolCallIds()
             "nupp.lua"
         ] = [[return {include={"src"}, build={kind="binary", stub="nupp", outDir="out",
             output="out/tests", entries={"main"}}, test={argv={"out/tests"}}}]],
-        ["src/main.lua"] = "print('ok')\n",
+        ["src/main.lua"] = "print(\"ok\")\n",
     })
     local nupp = require("helpers.paths").root .. "/bin/nupp"
 

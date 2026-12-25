@@ -4,9 +4,9 @@ order: 165
 
 # Bytes
 
-Strings hold immutable bytes, arrays hold mutable typed elements, spans borrow
-windows over storage, and readers and writers move bytes between sources.
-Use `bytes.Buffer` when bytes arrive or are built a chunk at a time.
+Use `bytes.Buffer` to read or build binary data a chunk at a time.
+Strings can hold arbitrary bytes in edition 1. [Edition 2](../../projects/build.md#editions)
+checks UTF-8 when constructing strings from bytes, files or C.
 
 ```nupp
 local buffer = bytes.Buffer.create()
@@ -18,7 +18,7 @@ assert(buffer:tostring() == "world")
 
 ## Storage and streams
 
-A string can contain any byte, including zero. Text encodings such as UTF-8
+An edition 1 string can contain any byte, including zero. Text encodings such as UTF-8
 interpret those bytes; the string itself carries no encoding.
 
 `table.Array<T>` holds elements with one physical type. Its managed factories
@@ -150,10 +150,10 @@ Use `readinto(buffer, offset, count)` to read at a storage offset instead.
 
 ## Copies
 
-On LuaJIT, strings are interned, so producing a string copies bytes.
+Converting a buffer to a string copies its unread bytes.
 Borrowing a view does not make a string snapshot.
 
-| Operation | Copies bytes on LuaJIT | Retains storage |
+| Operation | Copies bytes | Retains storage |
 | --- | --- | --- |
 | `buffer:tostring()` and `buffer:get(n)` | Yes | Result is an independent string |
 | `buffer:span()` and `array:read()` | No | Span retains its source |
@@ -172,7 +172,7 @@ pass span pointers to their native ABI; `read` still returns a string.
 
 `bytes.SharedBytes` holds an immutable region of reference-counted engine storage.
 It crosses [worker boundaries](../concurrency/workers.md) without copying its
-payload and requires the engine host supplied by a stamped binary.
+payload.
 
 ```nupp
 local buffer = bytes.Buffer.create()

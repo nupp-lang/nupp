@@ -78,7 +78,7 @@ local function defaultValue(node: any): any, boolean
     elseif kind == "trueExpr" or kind == "falseExpr" then
         return kind == "trueExpr", true
     elseif kind == "string" then
-        local value = lexer.stringValue(node.token and node.token.text or '""')
+        local value = lexer.stringValue(node.token and node.token.text or "\"\"")
         if value then
             return value, true
         end
@@ -423,19 +423,19 @@ export function install(
     -- metamethod, a nested declaration), and a record holding one is not a candidate.
     local STRUCT_ENTRY = {fieldDecl = true, inlineMethod = true, constructorDecl = true,}
 
-    --- Refuses `@aot` on a record member.
+    --- Refuses `@gpu` on a record member.
     ---
     --- A member's annotations never reach the pragma statement handler, so the rule
-    --- that `@aot` needs a whole function it alone owns is stated here as well. A
+    --- that `@gpu` needs a whole function it alone owns is stated here as well. A
     --- constructor and an inline requirement both carry a body the compiler generates
     --- around, and neither is a function value a wrapper can stand in front of.
     ---
     --- @param entry the record member
     --- @param what the member, named as the diagnostic will say it
-    local function refuseAot(entry: any, what: string): nil
+    local function refuseGpu(entry: any, what: string): nil
         for _, application in ipairs(entry.annotations or {}) do
-            if application.name and application.name.text == "aot" then
-                c.diag("NUPP2902", application.name, ("@aot cannot compile %s"):format(what))
+            if application.name and application.name.text == "gpu" then
+                c.diag("NUPP2902", application.name, ("@gpu cannot compile %s"):format(what))
             end
         end
     end
@@ -1761,10 +1761,9 @@ export function install(
         if stat.qualifiers and #stat.qualifiers > 1 then
             c.diag("NUPP2119", stat.name, ("declaration %q may attach to one table, not a path"):format(name))
         end
-        -- A qualified name has already said where the declaration lives, and a modifier
-        -- would say something else: `global record m.X` would promise a global whose
-        -- runtime value is a field of m.
-        if stat.qualifiers and (stat.visibility == "local" or stat.visibility == "global") then
+        -- A qualified name has already said where the declaration lives, and `local`
+        -- would contradict it.
+        if stat.qualifiers and stat.visibility == "local" then
             -- Dropping the modifier is the fix that keeps the name written as it reads.
             -- Dropping the table instead would move the declaration, which is a
             -- different program, so it is not offered as an edit.
@@ -1798,8 +1797,8 @@ export function install(
             if attachTo == name or attachTo and not c.lookupEntry(attachTo) then
                 attachTo = nil
             end
-            local suggestion = attachTo and ("write it as %s.%s, or mark it local or global"):format(attachTo, name)
-                or "mark it local or global, or attach it to a table"
+            local suggestion = attachTo and ("write it as %s.%s, or mark it local"):format(attachTo, name)
+                or "mark it local, or attach it to a table"
             local fixes = {}
             if stat.keyword then
                 if attachTo then
@@ -1809,7 +1808,6 @@ export function install(
                 end
                 local firstKeyword = stat.sealedTok or stat.keyword
                 fixes[#fixes + 1] = fix("mark it local", insertBefore(firstKeyword, "local "))
-                fixes[#fixes + 1] = fix("mark it global", insertBefore(firstKeyword, "global "))
             end
             c.diag("NUPP2119", stat.name, ("declaration %q has no visibility; %s"):format(name, suggestion), fixes)
         end
@@ -1827,25 +1825,6 @@ export function install(
                 -- An exported interface exposes its declaration namespace, never
                 -- an instance satisfying its own contract.
                 c.moduleExports.values[name] = T.metatable(t)
-            end
-        elseif visibility == "global" and c.env then
-            -- Project globals live in the reactive project index. Only
-            -- declaration/prelude checks without an indexed project entry publish into
-            -- the ambient maps, which must not retain removed overlay declarations.
-            if not projectEntry then
-                c.env.globalTypes[name] = t
-                c.env.globalTypeDefs[name] = def
-            end
-            if not projectEntry
-                and not stat.isAnnotationDefinition
-                and t.tag == "nominal"
-                and t.declKind == "struct"
-            then
-                local entry = c.rootScope.vars[name]
-                if entry then
-                    entry.globalModule = c.result.moduleName
-                    c.env.globals[name] = entry
-                end
             end
         end
     end
@@ -2016,7 +1995,7 @@ export function install(
             stat.resolvedType = n
             n.deriveDeclaration = stat
             n.moduleName = c.result.moduleName
-            if c.filename == "nupp:lua.d.nupp" and n.name == "Set" and n.declKind == "interface" then
+            if c.filename == "nupp:globals.nupp" and n.name == "Set" and n.declKind == "interface" then
                 -- The pinned checker also reads the prelude. Install the new
                 -- contracts here until that checker recognizes their names.
                 local element = assert(n.typeParams and n.typeParams[1])
@@ -2029,13 +2008,13 @@ export function install(
             if n.declKind == "interface" and stat.sealedTok then
                 n.sealedModule = n.moduleName or c.filename
             end
-            if (c.filename == "nupp:prelude.d.nupp" or c.result.moduleName == "own")
+            if (c.filename == "nupp:namespaces.nupp" or c.result.moduleName == "own")
                 and n.name == "Affine"
                 and n.declKind == "interface"
             then
                 n.intrinsicAffine = true
             end
-            if (c.filename == "nupp:prelude.d.nupp" or c.result.moduleName == "own")
+            if (c.filename == "nupp:namespaces.nupp" or c.result.moduleName == "own")
                 and n.name == "Copyable"
                 and n.declKind == "interface"
             then
@@ -2693,10 +2672,10 @@ export function install(
                         c.markToken(e.name, c.definition(e.name, "method"), mt, "method")
                     end
                 elseif e.kind == "constructorDecl" then
-                    refuseAot(e, "a constructor")
+                    refuseGpu(e, "a constructor")
                     checkConstructor(e, n, stat)
                 elseif e.kind == "inlineMethod" then
-                    refuseAot(e, "an inline interface requirement")
+                    refuseGpu(e, "an inline interface requirement")
                     local isOverride = false
                     for _, application in ipairs(e.annotations or {}) do
                         local definition2, valid = validateAnnotation(application, e, stat)

@@ -41,7 +41,7 @@ function M.rejectsAnUndeclaredLocal()
 end
 
 function M.rejectsRawSourceAndUnknownOperations()
-    local _, failure = ir.render({tag = "source", text = "os.execute('no')"})
+    local _, failure = ir.render({tag = "source", text = "os.execute(\"no\")"})
     assert(failure and failure.message:find("unknown", 1, true), failure and failure.message)
 end
 

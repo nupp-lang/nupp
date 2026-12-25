@@ -11,22 +11,22 @@ documentation, and is rendered as markdown.
 module nupp.tools.doc
 
 const {type LexError} = require("nupp.compiler.syntax.lexer")
-const {type Module} = require("nupp.tools.doc.extract")
+const {type Module} = require("nupp.tools.doc.internal.extract")
 const {type Page as Page2} = require("nupp.tools.doc.urls")
-const {type Param} = require("nupp.tools.doc.extract")
-const {type Result} = require("nupp.tools.doc.extract")
+const {type Param} = require("nupp.tools.doc.internal.extract")
+const {type Result} = require("nupp.tools.doc.internal.extract")
 const {type Raise} = require("nupp.compiler.syntax.docblock")
-const {type Member} = require("nupp.tools.doc.extract")
+const {type Member} = require("nupp.tools.doc.internal.extract")
 const {type Links} = require("nupp.tools.doc.urls")
 const {type Config as Config2} = require("nupp.tools.build.manifest")
 const {type Target} = require("nupp.tools.build.manifest")
 
 local stringsMod = require("nupp.tools.doc.strings")
 local filesMod = require("nupp.tools.doc.files")
-local extractMod = require("nupp.tools.doc.extract")
+local extractMod = require("nupp.tools.doc.internal.extract")
 local lexerMod = require("nupp.compiler.syntax.lexer")
-local markdownMod = require("nupp.tools.doc.markdown")
-local highlightMod = require("nupp.tools.doc.highlight")
+local markdownMod = require("nupp.tools.doc.internal.markdown")
+local highlightMod = require("nupp.tools.doc.internal.highlight")
 local htmlMod = require("nupp.tools.doc.html")
 local markdownhost = require("nupp.tools.doc.markdownhost")
 local assetsMod = require("nupp.tools.doc.assets")
@@ -39,7 +39,7 @@ local homeMod = require("nupp.tools.doc.home")
 local frontmatterMod = require("nupp.tools.doc.frontmatter")
 local diagnosticsMod = require("nupp.tools.doc.diagnostics")
 local stdlibMod = require("nupp.tools.doc.stdlib")
-local json = require("serde.json")
+local jsonCodec = require("serde.json")
 local sortedJson = require("nupp.tools.internal.sortedjson").encode
 
 local trim, htmlEscape = stringsMod.trim, stringsMod.htmlEscape
@@ -60,8 +60,6 @@ local rewriteConfiguredPageLinks = urlsMod.rewriteConfiguredPageLinks
 local itemGroups = apiMod.itemGroups
 local renderPage, homeHero, homeFeatures = pageMod.render, pageMod.homeHero, pageMod.homeFeatures
 
-local doc = {}
-
 ----------------------------------------------------------------------------
 -- What a site is built from
 ----------------------------------------------------------------------------
@@ -79,7 +77,7 @@ local doc = {}
 --- then stands for every document in it plus a generated index at `path`. A collection
 --- grows by writing a file, which is the point, and so does a tree: a manifest that had
 --- to name each document would fail silently the first time someone forgot.
-type doc.Page = {
+export type Page = {
     base: string?,
     directory: string?,
     exclude: {string}?,
@@ -133,7 +131,7 @@ local type SearchEntry = {
 
 --- What a manifest configured documentation to do. A build target of kind `docs` is
 --- read as one of these too, which is why `kind` and `targetName` are here.
-type doc.Settings = {
+export type Settings = {
     customCss: string?,
     description: string?,
     diagnostics: diagnosticsMod.Settings?,
@@ -145,7 +143,7 @@ type doc.Settings = {
     logo: string?,
     name: string?,
     outDir: string?,
-    pages: {doc.Page}?,
+    pages: {Page}?,
     public: string?,
     sources: {string}?,
     stdlib: stdlibMod.Settings?,
@@ -159,7 +157,7 @@ type doc.Settings = {
 --- configured by nothing but where it should live. `source` names the
 --- handwritten file a generated page opens with, so a link written against that
 --- path still resolves.
-type doc.Generated = {
+export type Generated = {
     markdown: string,
     path: string,
     redirects: {string}?,
@@ -169,21 +167,21 @@ type doc.Generated = {
 }
 
 --- The manifest, as much of it as documentation reads.
-type doc.Config = {
+export type Config = {
     build: {
         --- Which target the build runs by default, which is also which docs target
         --- `nupp doc` renders when a manifest declares more than one.
         default: string?,
-        targets: {[string]: doc.Settings}?
+        targets: {[string]: Settings}?
     }?,
-    docs: doc.Settings?,
+    docs: Settings?,
     include: {string}?,
     name: string?
 }
 
 --- What a
 --- counterpart in the settings, and `written` collects the paths the run wrote.
-type doc.BuildOptions = {
+export type BuildOptions = {
     checkOnly: boolean?,
     format: string?,
     output: string?,
@@ -202,7 +200,7 @@ type doc.BuildOptions = {
 --- Reads a source file as its documented declarations. Returns the module, or nil and
 --- the parse errors that stopped it. A third result carries the modules an `@namespace`
 --- declaration implied, empty when the file held none.
-function doc.extract(
+export function extract(
     source: string,
     path: string?,
     name: string,
@@ -215,7 +213,7 @@ end
 --- run documented, which is what says which modules are nested under the ones being
 --- rendered; it defaults to the modules themselves. `overview` is handwritten prose to
 --- open with, which only a single module's page has.
-function doc.markdown(
+local function renderMarkdown(
     modules: {extractMod.Module},
     title: string?,
     all: {extractMod.Module}?,
@@ -235,9 +233,9 @@ end
 --- Renders the parse-only documentation model for external generators. The envelope
 --- carries a version so consumers can reject a shape they do not understand rather
 --- than silently misreading it.
-function doc.json(modules: {extractMod.Module}, annotationItems: {extractMod.Item}?): string
+export function json(modules: {extractMod.Module}, annotationItems: {extractMod.Item}?): string
     local function array(items, convert)
-        local out = json.asarray({})
+        local out = jsonCodec.asarray({})
         for _, item in ipairs(items or {}) do
             out[#out + 1] = convert and convert(item) or item
         end
@@ -402,7 +400,7 @@ local function loadModules(root, config, settings, requested)
             errors[#errors + 1] = {filename = path, line = 1, col = 1, msg = tostring(readErr)}
         else
             local name = moduleName(path, root, config.include or {})
-            local module, parseErrors, extraModules = doc.extract(source, path, name, {
+            local module, parseErrors, extraModules = extract(source, path, name, {
                 includePrivate = settings.includePrivate
             })
             if module then
@@ -941,12 +939,12 @@ local function loadModules(root, config, settings, requested)
         comptime = true,
         const = true,
         ["function"] = true,
-        global = true,
-        interface = true,
+        ["global"] = true,
+        ["interface"] = true,
         ["local"] = true,
         record = true,
-        sealed = true,
-        struct = true,
+        ["sealed"] = true,
+        ["struct"] = true,
         ["type"] = true,
     }
 
@@ -988,16 +986,33 @@ local function loadModules(root, config, settings, requested)
 
     local projectedAliases = {}
 
-    local function needsProjection(value: any): boolean
-        -- Plain contracts also carry imported types in their fields and methods.
-        -- Resolve those names even when no alias or base needs expansion.
-        return value.isAlias or value.supertypes ~= nil or #(value.members or {}) > 0
+    local function needsProjection(value: any, module: any): boolean
+        if value.isAlias or value.supertypes ~= nil or #(value.members or {}) > 0 then
+            return true
+        end
+        -- A table and its functions can share a private name for an
+        -- imported type. Resolve it in the shape and every overload.
+        if (value.kind == "function" or value.kind == "variable") and not hiddenModule(module) then
+            for name in pairs(module.importedMembers or {}) do
+                local origin = byName[module.imports[name]]
+                if origin and hiddenModule(origin) and value.signature:find(name, 1, true) then
+                    return true
+                end
+            end
+        end
+
+        return false
     end
 
     local function projected(item: any, module: any): any
         local candidate = original(item, {})
-        if candidate == item and not needsProjection(candidate) then
+        if candidate == item and not needsProjection(candidate, module) then
             return item
+        end
+        -- A provider value may have no written type of its own. Keep the
+        -- facade's checked call signature while inheriting the provider's prose.
+        if item.kind == "function" and candidate.kind == "variable" then
+            candidate = item
         end
         local context = declaringModule[candidate]
         local localNames = {}
@@ -1017,6 +1032,11 @@ local function loadModules(root, config, settings, requested)
         -- Rename the declaration before resolving its references so a public name
         -- cannot be mistaken for an unrelated declaration in the origin module.
         local signature, declarationOffset = renamed(expanded.signature, candidate.name:match("([%w_]+)$"), item.name)
+        -- Only a re-export changes the declaration name. A function
+        -- defined on a public table keeps its qualified receiver.
+        if candidate == item then
+            signature = expanded.signature
+        end
         expanded.signature = displayReferences(signature, context, module, binders, declarationOffset)
         local documented, seen = item, {}
         while documented and not seen[documented] do
@@ -1593,7 +1613,7 @@ local function configuredPages(root, settings, title, standardLibrary: stdlibMod
     -- compiler's own, so a manifest carrying either would be a copy that goes stale the
     -- first time the compiler changed.
     local function addGenerated(
-        generated: doc.Generated?,
+        generated: Generated?,
         what: string,
         api: boolean?,
         navigationTitle: string?,
@@ -1683,11 +1703,11 @@ end
 ----------------------------------------------------------------------------
 
 local function redirectHtml(target)
-    return '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=' .. htmlEscape(
+    return "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0; url=" .. htmlEscape(
         target
-    ) .. '"><link rel="canonical" href="' .. htmlEscape(
+    ) .. "\"><link rel=\"canonical\" href=\"" .. htmlEscape(
         target
-    ) .. '"><a href="' .. htmlEscape(target) .. '">Documentation moved</a>\n'
+    ) .. "\"><a href=\"" .. htmlEscape(target) .. "\">Documentation moved</a>\n"
 end
 
 local function searchIndexJs(entries)
@@ -1695,9 +1715,9 @@ local function searchIndexJs(entries)
     for _, entry in ipairs(entries) do
         out[
             #out + 1
-        ] = '  {title:"' .. escapeJs(
+        ] = "  {title:\"" .. escapeJs(
             entry.title
-        ) .. '",url:"' .. escapeJs(entry.url) .. '",text:"' .. escapeJs(entry.text) .. '"},\n'
+        ) .. "\",url:\"" .. escapeJs(entry.url) .. "\",text:\"" .. escapeJs(entry.text) .. "\"},\n"
     end
     out[#out + 1] = "];\n"
 
@@ -1933,7 +1953,7 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
                 end
             end
             local links = symbolLinks(linkIndex, module, relativePrefix(file))
-            markdown = doc.markdown({module}, nil, modules, overview, nil, relativePrefix(file), links)
+            markdown = renderMarkdown({module}, nil, modules, overview, nil, relativePrefix(file), links)
             body[
                 #body + 1
             ] = markdownHtml(rewriteConfiguredPageLinks(markdown, linkCandidate, linkPages, file), links, 0)
@@ -2092,7 +2112,7 @@ end
 ---
 --- @param format site, markdown, json, or both
 --- @return the path, relative to the project root
-function doc.defaultOutDir(format: string?): string
+export function defaultOutDir(format: string?): string
     if format == "markdown" then
         return "docs/api.md"
     elseif format == "json" then
@@ -2143,7 +2163,7 @@ local function reconcileSiteFiles(output: string, written: {string}): boolean?, 
     local previous: {any} = {}
     local encoded = readFile(statePath)
     if encoded then
-        local decoded = json.decodevalue(encoded, json.NULL)
+        local decoded = jsonCodec.decodevalue(encoded, jsonCodec.NULL)
         if type(decoded) == "table" then
             previous = decoded
         end
@@ -2169,7 +2189,7 @@ local function reconcileSiteFiles(output: string, written: {string}): boolean?, 
     end
     table.sort(written)
 
-    return filesMod.writeFile(statePath, json.encodevalue(written) .. "\n")
+    return filesMod.writeFile(statePath, jsonCodec.encodevalue(written) .. "\n")
 end
 
 --- Generates the documentation a target asked for. Returns the exit code, and the
@@ -2182,11 +2202,11 @@ end
 --- whatever it validated, and a docs target is an ordinary build target with the
 --- generator's keys on it. They arrive as those types and are read as the richer ones
 --- declared above, which describe the same tables in the detail this module needs.
-function doc.build(root: string?, config: Config2, settings: Target?, opts: table?): integer, string?, string?
+export function build(root: string?, config: Config2, settings: Target?, opts: table?): integer, string?, string?
     root = root or "."
-    local config = config as doc.Config
-    local settings = (settings or {}) as doc.Settings
-    local opts = opts as doc.BuildOptions or {} as doc.BuildOptions
+    local config = config as Config
+    local settings = (settings or {}) as Settings
+    local opts = opts as BuildOptions or {} as BuildOptions
     local modules, errors = loadModules(root, config or {}, settings, opts.sources)
     local standardLibrary = stdlibMod.page(settings.stdlib)
     stdlibMod.merge(modules, standardLibrary)
@@ -2209,7 +2229,7 @@ function doc.build(root: string?, config: Config2, settings: Target?, opts: tabl
     -- The manifest's outDir is where its own format goes. Another format asked for
     -- on the command line writes to that format's default rather than over it.
     local configuredOutDir = format == (settings.format or "site") and settings.outDir or nil
-    local output = normalize(opts.output or configuredOutDir or doc.defaultOutDir(format))
+    local output = normalize(opts.output or configuredOutDir or defaultOutDir(format))
     output = join(root, output)
     -- Recording is on for the writes below and off again before returning, so a later
     -- caller without a collector cannot inherit this one's.
@@ -2222,7 +2242,7 @@ function doc.build(root: string?, config: Config2, settings: Target?, opts: tabl
     elseif format == "markdown" then
         local ok, err = writeFile(
             output,
-            doc.markdown(modules, title, nil, nil, standardLibrary and standardLibrary.annotationItems)
+            renderMarkdown(modules, title, nil, nil, standardLibrary and standardLibrary.annotationItems)
         )
         if not ok then
             code, message = 1, tostring(err)
@@ -2237,14 +2257,14 @@ function doc.build(root: string?, config: Config2, settings: Target?, opts: tabl
         if ok then
             ok, err = writeFile(
                 join(output, "api.md"),
-                doc.markdown(modules, title, nil, nil, standardLibrary and standardLibrary.annotationItems)
+                renderMarkdown(modules, title, nil, nil, standardLibrary and standardLibrary.annotationItems)
             )
         end
         if not ok then
             code, message = 1, tostring(err)
         end
     elseif format == "json" then
-        local ok, err = writeFile(output, doc.json(modules, standardLibrary and standardLibrary.annotationItems))
+        local ok, err = writeFile(output, json(modules, standardLibrary and standardLibrary.annotationItems))
         if not ok then
             code, message = 1, tostring(err)
         end
@@ -2275,14 +2295,14 @@ end
 
 -- A target's own table, plus the name it was declared under. The copy is what keeps a
 -- run's overrides off the manifest the caller is still holding.
-local function withName(target: doc.Settings, name: string): doc.Settings
+local function withName(target: Settings, name: string): Settings
     local copy: {[string]: any} = {}
     for key, value in pairs(target as {[string]: any}) do
         copy[key] = value
     end
     copy.targetName = name
 
-    return copy as doc.Settings
+    return copy as Settings
 end
 
 --- The documentation settings a manifest configured, either as its own `docs` table or
@@ -2296,8 +2316,8 @@ end
 ---
 --- @param requested the target `--target` named, if it named one
 --- @return the settings, or nil and why no single target answers
-function doc.manifestSettings(config: doc.Config, requested: string?): doc.Settings?, string?
-    local targets: {[string]: doc.Settings} = config.build and config.build.targets or {}
+export function manifestSettings(config: Config, requested: string?): Settings?, string?
+    local targets: {[string]: Settings} = config.build and config.build.targets or {}
     if requested then
         local target = targets[requested]
         if not target then
@@ -2312,11 +2332,11 @@ function doc.manifestSettings(config: doc.Config, requested: string?): doc.Setti
         return withName(target, requested)
     end
     if type(config.docs) == "table" then
-        return config.docs as doc.Settings
+        return config.docs as Settings
     end
     local found: {{
         name: string,
-        target: doc.Settings
+        target: Settings
     }} = {}
     for name, target in pairs(targets) do
         if type(target) == "table" and target.kind == "docs" then
@@ -2349,7 +2369,6 @@ function doc.manifestSettings(config: doc.Config, requested: string?): doc.Setti
     return withName(first.target, first.name)
 end
 
-doc.theme = THEME
-doc.highlight = highlightMod.nuppSource
-
-export = doc
+export const theme = THEME
+export const highlight = highlightMod.nuppSource
+export const markdown = renderMarkdown

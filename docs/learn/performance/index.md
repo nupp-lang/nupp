@@ -47,13 +47,15 @@ The listing is the same on every machine and needs no warm-up, so it answers
 what a construct lowers to. `nupp bc --json` returns the same listing by
 function, with `backend` set to `"core"`.
 
-## Optimization passes
+## Native execution
 
-There are none. The optimizer rewrote the Lua the compiler used to generate,
-and went with it, along with the options that drove it: `-O0`, `-O1` and `-O2`,
-`--remarks`, `--remarks-for`, `--remarks-out` and `-Zno-opt` are unknown options
-now, a manifest target takes no `optimize` key, and no `OPT` remark is
-reported.
+The VM can use just-in-time (JIT) compilation for hot functions. The
+bytecode listing shows what the VM starts with. Use a benchmark to measure
+the cost of executing it, including any warm-up.
+
+Use ordinary functions for CPU code, including [SIMD loops](ahead-of-time/simd-programming.md).
+To compile a [GPU kernel](ahead-of-time/gpu.md), mark the function with `@gpu`
+and enable GPU support on the binary target.
 
 ## Measuring
 
@@ -62,5 +64,5 @@ costs:
 
 - [Benchmarks](benchmarks.md) runs each case in its own process, replicates
   across processes, and says when a difference is not yet a difference.
-- [Ahead-of-time compilation](ahead-of-time/index.md) covers `@aot` and vector
-  code through `simd`.
+- [Ahead-of-time compilation](ahead-of-time/index.md) covers the build settings
+  for GPU kernels.

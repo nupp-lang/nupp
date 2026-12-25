@@ -118,7 +118,7 @@ function M.theCNamespaceHoldsWhatThisFileDeclared()
             table.concat(
                 {
                     'local ffi = require("ffi")',
-                    'ffi.cdef[[int nuppProbeDeclared(int);]]',
+                    'ffi.cdef([[int nuppProbeDeclared(int);]])',
                     "local n: integer = ffi.C.nuppProbeDeclared(1)",
                 },
                 "\n"
@@ -145,7 +145,7 @@ function M.anotherProgramsDeclarationsAreNotVisible()
             table.concat(
                 {
                     'local ffi = require("ffi")',
-                    'ffi.cdef[[int nuppLeakProbe(int);]]',
+                    'ffi.cdef([[int nuppLeakProbe(int);]])',
                     "local n: integer = ffi.C.nuppLeakProbe(1)",
                 },
                 "\n"
@@ -168,7 +168,7 @@ function M.checkingTheSameSourceTwiceKeepsItsDeclarations()
     local source = table.concat(
         {
             'local ffi = require("ffi")',
-            'ffi.cdef[[int nuppRepeatProbe(int);]]',
+            'ffi.cdef([[int nuppRepeatProbe(int);]])',
             "local n: integer = ffi.C.nuppRepeatProbe(1)",
         },
         "\n"
@@ -202,7 +202,7 @@ function M.ffiLoadCarriesTheSameNamespace()
             table.concat(
                 {
                     'local ffi = require("ffi")',
-                    'ffi.cdef[[int nuppLoadProbe(int);]]',
+                    'ffi.cdef([[int nuppLoadProbe(int);]])',
                     'local lib = ffi.load("probe")',
                     "local n: integer = lib.nuppLoadProbe(1)",
                 },
@@ -231,13 +231,13 @@ end
 
 function M.unsignedBytePointerCastsAreIndexableUnderUnsafe()
     -- "unsigned char *" and "uint8_t *" name the bytes of a value, not text
-    local V = P .. "\nlocal ffi = require('ffi')\nlocal v = P(1.0, 2.0)\n"
+    local V = P .. "\nlocal ffi = require(\"ffi\")\nlocal v = P(1.0, 2.0)\n"
     testAssert.eq(
         diagsOf(
             V .. table.concat(
                 {
-                    "local raw = ffi.cast('unsigned char*', v)",
-                    "local raw2 = ffi.cast('uint8_t*', v)",
+                    "local raw = ffi.cast(\"unsigned char*\", v)",
+                    "local raw2 = ffi.cast(\"uint8_t*\", v)",
                     "@unsafe do",
                     "   local a: uint32 = raw[0]",
                     "   local b: uint32 = raw2[4]",
@@ -249,13 +249,13 @@ function M.unsignedBytePointerCastsAreIndexableUnderUnsafe()
         ),
         ""
     )
-    testAssert.eq(diagsOf(V .. "local raw = ffi.cast('unsigned char*', v)\nlocal a = raw[0]"), "NUPP2604")
+    testAssert.eq(diagsOf(V .. "local raw = ffi.cast(\"unsigned char*\", v)\nlocal a = raw[0]"), "NUPP2604")
     testAssert.eq(
-        diagsOf(V .. "local raw = ffi.cast('unsigned char*', v)\n@unsafe do\n   raw[0] = 300\nend"),
+        diagsOf(V .. "local raw = ffi.cast(\"unsigned char*\", v)\n@unsafe do\n   raw[0] = 300\nend"),
         "NUPP2001"
     )
     -- a plain char pointer is still text
-    testAssert.eq(diagsOf(V .. "local text = ffi.cast('const char*', v)\nlocal s: cstring = text"), "")
+    testAssert.eq(diagsOf(V .. "local text = ffi.cast(\"const char*\", v)\nlocal s: cstring = text"), "")
 end
 
 return M

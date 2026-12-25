@@ -27,8 +27,6 @@ local protocol = require("nupp.tools.build.parallelcheckprotocol")
 
 local join = fs.join
 
-local parallelcheck = {}
-
 const MIN_MODULES = 64
 const MIN_BYTES = 262144
 const MAX_AUTOMATIC_WORKERS = 6
@@ -42,7 +40,7 @@ const CORE_BATCH_BYTES = 262144
 
 -- Both passes over a lane keep module order and count a large module as
 -- one request. Give each bounded amount of work its own worker deadline.
-function parallelcheck.coreBatch(names: {string}, at: integer, records: any, sources: any): ({string}, integer)
+export function coreBatch(names: {string}, at: integer, records: any, sources: any): ({string}, integer)
     local batch: {string} = {}
     local bytes: integer = 0
     while at <= #names and #batch < CORE_BATCH_FILES and bytes < CORE_BATCH_BYTES do
@@ -59,7 +57,7 @@ end
 ---
 --- An explicit count bypasses the workload floor. One worker selects the ordinary
 --- serial checker, which keeps `NUPP_CHECK_JOBS=1` as the recovery control.
-function parallelcheck.plan(
+local function planLanes(
     moduleCount: integer,
     sourceBytes: integer,
     available: integer,
@@ -98,7 +96,7 @@ local MOVED_COST = 1.5
 --- checks it again there and so pays `MOVED_COST` times its `cost`. A move is
 --- made only when it lowers the busiest lane's load. `modules` holds
 --- `{name, owner, cost, movable}`; the answer maps each name to its lane.
-function parallelcheck.balanceLowering(modules: {any}, lanes: integer): {[string]: integer}
+export function balanceLowering(modules: {any}, lanes: integer): {[string]: integer}
     local place: {[string]: integer} = {}
     local loads: {number} = {}
     for lane = 1, lanes do
@@ -185,7 +183,7 @@ end
 --- interface digests or reads is left out, for the coordinator to check. Their
 --- image keys may differ: each lane mints its own type identities, which the
 --- image carries and the digest does not.
-function parallelcheck.readFacts(
+export function readFacts(
     modules: {any},
     records: {[string]: any},
     owners: {[string]: integer},
@@ -236,7 +234,7 @@ function parallelcheck.readFacts(
                 local seen = found[name]
                 if seen == nil then
                     found[name] = facts
-                elseif seen.interface ~= facts.interface or not sameNames(seen.reads, facts.reads) then
+                elseif seen["interface"] ~= facts["interface"] or not sameNames(seen.reads, facts.reads) then
                     refused[name] = true
                 end
                 for _, read in ipairs(facts.reads or {}) do
@@ -433,7 +431,7 @@ end
 --- by module name and, for a build, the Lua each generated -- or nil and why
 --- this process should do the work instead. Either way the reporter is told how
 --- the run used its workers.
-function parallelcheck.run(input: any): (any?, string?)
+export function run(input: any): (any?, string?)
     local report = input.reporter
     local inc = input.inc
     local target = input.target or {}
@@ -494,7 +492,7 @@ function parallelcheck.run(input: any): (any?, string?)
     if onlyHeaders and #ordered == 0 then
         return {headers = 0, cached = cacheHits, workers = 0}
     end
-    local plan = parallelcheck.plan(
+    local plan = planLanes(
         #ordered,
         totalBytes,
         os.info().parallelism,
@@ -714,32 +712,7 @@ function parallelcheck.run(input: any): (any?, string?)
     local objects: {any} = {}
     local declarations: {[string]: boolean} = {}
     local scanBatchLimit = math.min(SCAN_BATCH_FILES, math.ceil(#ordered / jobCount))
-    for _, filename in ipairs(onlyHeaders and {} or envMod.listSourceFiles(inc.env, true)) do
-        local path = fs.normalize(filename)
-        if sources[path] == nil and path:match("%.d%.nupp$") then
-            local name = envMod.moduleNameInRoots(inc.env.roots, (path:gsub("%.d%.nupp$", ".nupp")))
-            if name ~= nil and moduleTargets.supports(name, target.host) then
-                local _, bytes = os.stat(path, true)
-                if bytes ~= nil then
-                    declaredModules[name], supportedModules[name] = true, true
-                    declarations[path] = true
-                    ordered[
-                        #ordered + 1
-                    ] = {
-                        name = name,
-                        path = path,
-                        headerModule = envMod.moduleNameForPath(inc.env, path),
-                        bytes = bytes,
-                    }
-                end
-            end
-        end
-    end
     table.sort(ordered, function(left, right)
-        local leftDeclaration, rightDeclaration = declarations[left.path] == true, declarations[right.path] == true
-        if leftDeclaration ~= rightDeclaration then
-            return not leftDeclaration
-        end
         if left.bytes ~= right.bytes then
             return left.bytes > right.bytes
         end
@@ -753,19 +726,12 @@ function parallelcheck.run(input: any): (any?, string?)
         while nextSource <= #ordered do
             local batch: {any} = {}
             local bytes: integer = 0
-            -- Let lanes retain the trees they will check before scanning the
-            -- declaration files that only supply dependency edges.
-            local declarationBatch = declarations[ordered[nextSource].path] == true
-            local limit = declarationBatch and SCAN_BATCH_FILES or scanBatchLimit
             repeat
                 local source = ordered[nextSource]
                 batch[#batch + 1] = source
                 bytes += source.bytes as integer
                 nextSource += 1
-            until nextSource > #ordered
-                or #batch >= limit
-                or bytes >= SCAN_BATCH_BYTES
-                or (declarations[ordered[nextSource].path] == true) ~= declarationBatch
+            until nextSource > #ordered or #batch >= scanBatchLimit or bytes >= SCAN_BATCH_BYTES
             local answer = requestWorker(index, {
                 kind = "scan",
                 sources = batch,
@@ -781,10 +747,7 @@ function parallelcheck.run(input: any): (any?, string?)
             end
             for _, object in ipairs(answer.objects or {}) do
                 local path = object.path
-                if type(path) ~= "string"
-                    or scannedBy[path] ~= nil
-                    or (sources[path] == nil and not declarations[path])
-                then
+                if type(path) ~= "string" or scannedBy[path] ~= nil or sources[path] == nil then
                     error("parallel scan returned an unexpected source", 0)
                 end
                 objects[#objects + 1] = object
@@ -1442,7 +1405,7 @@ function parallelcheck.run(input: any): (any?, string?)
         elseif coreProgram ~= nil then
             acceptCorePieces(request, answer)
         end
-        local produced = answer.interface
+        local produced = answer["interface"]
         if produced ~= nil then
             completedBundles = completedBundles + 1
             produced.order = completedBundles
@@ -1456,7 +1419,7 @@ function parallelcheck.run(input: any): (any?, string?)
                 local name = sources[path].name
                 local found = answer.coreChanges and answer.coreChanges[name]
                 factsChanged[name] = found == nil or found.facts
-                changed = changed or found == nil or found.interface
+                changed = changed or found == nil or found["interface"]
             end
             for _, path in ipairs(components[component]) do
                 tainted[sources[path].name] = changed
@@ -1710,7 +1673,7 @@ function parallelcheck.run(input: any): (any?, string?)
         local names = request.lowered
         local at: integer = 1
         repeat
-            local batch, nextAt = parallelcheck.coreBatch(names, at, coreRecords, sources)
+            local batch, nextAt = coreBatch(names, at, coreRecords, sources)
             local last = nextAt > #names
             local answer = requestWorker(lane, {
                 kind = "prepare-core",
@@ -1758,7 +1721,7 @@ function parallelcheck.run(input: any): (any?, string?)
             local at: integer = 1
             while at <= #names do
                 local first = at == 1
-                local batch, nextAt = parallelcheck.coreBatch(names, at, coreRecords, sources)
+                local batch, nextAt = coreBatch(names, at, coreRecords, sources)
                 at = nextAt
                 local answer = requestWorker(lane, {kind = "emit-core", names = batch, kinds = first and kinds or nil,})
                 assert(answer.ok, "cold catalog emit-core failed: " .. tostring(answer.problem))
@@ -1840,13 +1803,7 @@ function parallelcheck.run(input: any): (any?, string?)
             local kept: {[string]: string} = {}
             if input.keptCorePieces ~= nil then
                 -- Without them the coordinator checks what they cover.
-                local asked, read = pcall(
-                    parallelcheck.readFacts,
-                    ordered.modules,
-                    coreRecords,
-                    coreOwners,
-                    requestLanes
-                )
+                local asked, read = pcall(readFacts, ordered.modules, coreRecords, coreOwners, requestLanes)
                 kept = input.keptCorePieces(ordered, asked and read or {})
             end
             -- A one-module component may be lowered on a lane that holds the
@@ -1880,7 +1837,7 @@ function parallelcheck.run(input: any): (any?, string?)
                     movable = movable,
                 }
             end
-            local place = parallelcheck.balanceLowering(balance, jobCount)
+            local place = balanceLowering(balance, jobCount)
             lowerColdProgram(ordered, coreOwners, requestLanes, emitColdPieces, kept, place)
 
             return ordered
@@ -1953,7 +1910,7 @@ function parallelcheck.run(input: any): (any?, string?)
 end
 
 -- Fills the same header store for a build that needs its checked trees locally.
-function parallelcheck.scanHeaders(inc: any, root: string, jobs: number): (any?, string?)
+export function scanHeaders(inc: any, root: string, jobs: number): (any?, string?)
     local queue: {any} = {}
     for _, path in ipairs(inc.projectFiles()) do
         local name = envMod.moduleNameForPath(inc.env, path)
@@ -1961,14 +1918,7 @@ function parallelcheck.scanHeaders(inc: any, root: string, jobs: number): (any?,
     end
     local report = require("nupp.tools.build.progress").new("never")
 
-    return parallelcheck.run({
-        onlyHeaders = true,
-        inc = inc,
-        root = root,
-        queue = queue,
-        jobs = jobs,
-        reporter = report
-    })
+    return run({onlyHeaders = true, inc = inc, root = root, queue = queue, jobs = jobs, reporter = report})
 end
 
-export = parallelcheck
+export const plan = planLanes

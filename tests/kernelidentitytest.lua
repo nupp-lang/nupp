@@ -22,13 +22,13 @@ end
 function M.checkedInputsIgnoreUnreadBodiesAndTrackSemanticReads()
     fixture(function(root, write)
         local lexer = "module nupp.compiler.syntax.lexer\nexport function scan(): integer return 1 end\n"
-        local dependency = "module dep\nexport type Scalar = integer\nexport type Indexed = Shared\n"
+        local dependency = "module dep\nlocal shared = require(\"shared\")\nexport type Scalar = integer\nexport type Indexed = shared.Shared\n"
         local generator = [[
 local gen = {}
 @comptime function gen.Shape(T: type): type return types.optional(T) end
 return gen
 ]]
-        local declaration = "global record Shared\n    value: integer\nend\n"
+        local declaration = "module shared\nexport record Shared\n    value: integer\nend\n"
         write("src/nupp/compiler/syntax/lexer.nupp", lexer)
         write("src/dep.nupp", dependency)
         write("src/gen.nupp", generator)
@@ -36,8 +36,8 @@ return gen
         write(
             "src/main.nupp",
             [[
-local dep = require('dep')
-local gen = require('gen')
+local dep = require("dep")
+local gen = require("gen")
 local value: gen.Shape(integer) = nil
 local dependency: dep.Scalar? = nil
 local shared: dep.Indexed? = nil
@@ -59,9 +59,9 @@ return value, dependency, shared
             for _, dependency in ipairs(project.projectDependencies(root .. "/src/dep.nupp")) do
                 indexed = indexed or dependency.name == "projectEntries" and dependency.key == "Shared"
             end
-            assert(indexed, "the imported module must observe the global declaration")
+            assert(indexed, "the imported module must observe the declaration it names")
             for _, dependency in ipairs(project.projectDependencies(path)) do
-                assert(dependency.key ~= "Shared", "the root must not directly observe the global declaration")
+                assert(dependency.key ~= "Shared", "the root must not directly observe that declaration")
             end
 
             return assert(inputs.digest(project, {path}, stable({target = "aarch64-apple-darwin", config = config})))
@@ -116,8 +116,8 @@ end
 
 function M.checkedExternalInputsIncludeAbsentCandidates()
     fixture(function(root, write)
-        write("src/imported.nupp", "local header = cheader('observed.h')\nreturn header\n")
-        write("src/main.nupp", "local imported = require('imported')\nreturn imported\n")
+        write("src/imported.nupp", "local header = cheader(\"observed.h\")\nreturn header\n")
+        write("src/main.nupp", "local imported = require(\"imported\")\nreturn imported\n")
         local path = root .. "/src/main.nupp"
 
         local function key()
@@ -235,13 +235,7 @@ end
 
 function M.unverifiablePrivateInputsDisableKernelReuse()
     fixture(function(root, write)
-        for _, path in ipairs({
-            "src/nupp/core",
-            "src/nupp/runtime/vm",
-            "src/nupp/compiler/decls",
-            "vm/decls",
-            "tests/core/units"
-        }) do
+        for _, path in ipairs({"src/nupp/core", "src/nupp/runtime/vm", "vm/prelude", "tests/core/units"}) do
             assert(fs.mkdir(root .. "/" .. path))
         end
         assert(fs.mkdir(root .. "/src/test"))
@@ -326,12 +320,12 @@ function M.unverifiablePrivateInputsDisableKernelReuse()
             end) ~= narrow,
             "checked observations remain key inputs"
         )
-        write("src/nupp/runtime/vm/observed.d.nupp", "declare function observed(): nil\n")
+        write("src/nupp/runtime/vm/slots.nupp", "module nupp.runtime.vm.slots\n")
         assert(
             kernel.keyed(root, function()
                 return "checked-data"
             end) ~= narrow,
-            "explicit declaration data remains a key input"
+            "a changed VM operation module remains a key input"
         )
         authorized = false
         assert(
@@ -381,7 +375,12 @@ function M.theKernelKeyLeavesOutOnlyTheGuestProgramsLowering()
         "src/nupp/compiler/vm/coregraphexecutable.nupp",
         "src/nupp/compiler/check/init.nupp",
         "src/nupp/compiler/s0/select.nupp",
-        "src/nupp/runtime/vm/intrinsics.d.nupp"
+        "src/nupp/runtime/vm/atomic.nupp",
+        "src/nupp/runtime/vm/frames.nupp",
+        "src/nupp/runtime/vm/intrinsics.nupp",
+        "src/nupp/runtime/vm/os.nupp",
+        "src/nupp/runtime/vm/program.nupp",
+        "src/nupp/runtime/vm/slots.nupp"
     }) do
         assert(covered[path], path .. " is no input")
         assert(not outside[path], path .. " is left out")

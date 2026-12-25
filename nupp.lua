@@ -46,6 +46,10 @@ local RESOURCES = {
         output = "nupp/compiler/nupp/codec/json/internal/writerprotocol.nupp"
     },
     {source = "src/nupp/codec/json/number.nupp", output = "nupp/compiler/nupp/codec/json/number.nupp"},
+    {
+        source = "src/nupp/codec/json/internal/recipe.nupp",
+        output = "nupp/compiler/nupp/codec/json/internal/recipe.nupp"
+    },
     {source = "src/io/internal/contracts.nupp", output = "nupp/compiler/io/internal/contracts.nupp"},
     {source = "src/nupp/compiler/targetbindings.nupp", output = "nupp/compiler/nupp/compiler/targetbindings.nupp"},
     {source = "src/nupp/runtime/bindings/files.nupp", output = "nupp/compiler/nupp/runtime/bindings/files.nupp"},
@@ -159,7 +163,10 @@ local RESOURCES = {
     {source = "src/nupp/gpu/api.nupp", output = "nupp/compiler/nupp/gpu/api.nupp"},
     {source = "src/nupp/gpu/types.nupp", output = "nupp/compiler/nupp/gpu/types.nupp"},
     {source = "src/nupp/gpu/operations.nupp", output = "nupp/compiler/nupp/gpu/operations.nupp"},
-    "src/nupp/compiler/decls/*.d.nupp",
+    {source = "vm/prelude/globals.nupp", output = "nupp/compiler/prelude/globals.nupp"},
+    {source = "vm/prelude/libraries.nupp", output = "nupp/compiler/prelude/libraries.nupp"},
+    {source = "vm/prelude/namespaces.nupp", output = "nupp/compiler/prelude/namespaces.nupp"},
+    {source = "src/nupp/runtime/vm/atomic.nupp", output = "nupp/compiler/nupp/runtime/vm/atomic.nupp"},
     {source = "tests/run.lua", output = "nupp/compiler/nupp/test/runner.lua"},
     {source = "tests/cache.lua", output = "nupp/compiler/nupp/test/cache.lua"},
     {source = "tests/deal.lua", output = "nupp/compiler/nupp/test/deal.lua"},
@@ -505,7 +512,6 @@ local RESOURCES = {
     {source = "src/io/internal/files/init.nupp", output = "nupp/compiler/io/internal/files/init.nupp"},
     {source = "src/nupp/io.nupp", output = "nupp/compiler/nupp/io.nupp"},
     {source = "src/debug/log.nupp", output = "nupp/compiler/debug/log.nupp"},
-    {source = "src/nupp/foreign.nupp", output = "nupp/compiler/nupp/foreign.nupp"},
     {source = "src/nupp/suspension/init.nupp", output = "nupp/compiler/nupp/suspension/init.nupp"},
     {source = "src/nupp/suspension/host.nupp", output = "nupp/compiler/nupp/suspension/host.nupp"},
     {source = "src/nupp/time.nupp", output = "nupp/compiler/nupp/time.nupp"},
@@ -520,7 +526,7 @@ local RESOURCES = {
     {source = "src/nupp/workers/init.nupp", output = "nupp/compiler/nupp/workers/init.nupp"},
     {source = "src/nupp/tasks.nupp", output = "nupp/compiler/nupp/tasks.nupp"},
     {source = "src/nupp/io/http/init.nupp", output = "nupp/compiler/nupp/io/http/init.nupp"},
-    {source = "src/nupp/workers/native.d.nupp", output = "nupp/compiler/nupp/workers/native.d.nupp"},
+    {source = "src/nupp/workers/native.nupp", output = "nupp/compiler/nupp/workers/native.nupp"},
 
     {source = "src/bytes/span.nupp", output = "nupp/compiler/bytes/span.nupp"},
     {source = "src/coroutine/host.nupp", output = "nupp/compiler/coroutine/host.nupp"},
@@ -571,6 +577,7 @@ for _, resource in ipairs({
     "src/nupp/vm/storagebinding.nupp",
     "src/nupp/vm/systembinding.nupp",
     "src/nupp/runtime/browser/effects.nupp",
+    "src/nupp/host/internal/ffi.nupp",
     "src/nupp/host/internal/values.nupp",
     "src/nupp/runtime/browser/host.nupp",
     "src/nupp/runtime/browser/hostwire.nupp",
@@ -590,14 +597,72 @@ for _, resource in ipairs({
     "src/nupp/runtime/fileglob.nupp",
     "src/nupp/runtime/filepaths.nupp",
     "src/nupp/runtime/temporaryhooks.nupp",
+    "src/nupp/compiler/corecdecl.nupp",
+    "src/nupp/compiler/nativecdecl.nupp",
+    "src/nupp/generator.nupp",
+    "src/nupp/runtime/files.nupp",
+    "src/nupp/runtime/processes.nupp",
+    "src/nupp/runtime/provider/coreclock.nupp",
+    "src/nupp/runtime/provider/corehttp.nupp",
+    "src/nupp/runtime/provider/corenethost.nupp",
+    "src/nupp/runtime/provider/coreprocesshost.nupp",
+    "src/nupp/runtime/provider/coresystem.nupp",
+    "src/nupp/runtime/provider/heapstorage.nupp",
+    "src/nupp/runtime/reactor.nupp",
+    "src/nupp/vm/clock.nupp",
+    "src/nupp/vm/files.nupp",
+    "src/nupp/vm/http.nupp",
+    "src/nupp/vm/net.nupp",
+    "src/nupp/vm/process.nupp",
+    "src/nupp/runtime/provider/coreuri.nupp",
+    "src/nupp/vm/uri.nupp",
+    "src/nupp/runtime/provider/corechannels.nupp",
+    "src/nupp/runtime/provider/corewakes.nupp",
+    "src/nupp/runtime/provider/coreworkers.nupp",
+    "src/nupp/runtime/provider/coreworkersnative.nupp",
+    "src/nupp/runtime/scheduler.nupp",
+    "src/nupp/runtime/taskownership.nupp",
+    "src/nupp/suspension/internal/coroutines.nupp",
+    "src/nupp/suspension/internal/provider.nupp",
+    "src/nupp/compiler/floatparts.nupp",
+    "src/nupp/compiler/project/plaincodec.nupp",
+    "src/nupp/compiler/vm/imagebytes.nupp",
+    "src/nupp/runtime/coderecipe.nupp",
+    "src/nupp/runtime/coroutineconstructors.nupp",
+    "src/nupp/runtime/libraryvalues.nupp",
+    "src/nupp/runtime/luaargs.nupp",
+    "src/nupp/runtime/luaio.nupp",
+    "src/nupp/runtime/luaprocess.nupp",
+    "src/nupp/runtime/luastreams.nupp",
+    "src/nupp/runtime/provider/corereflection.nupp",
+    "src/nupp/vm.nupp",
+    "src/nupp/vm/snapshot.nupp",
+    "src/nupp/runtime/buffercalls.nupp",
+    "src/nupp/runtime/clockcalls.nupp",
+    "src/nupp/runtime/debugcalls.nupp",
+    "src/nupp/runtime/filecalls.nupp",
+    "src/nupp/runtime/filesystemcalls.nupp",
+    "src/nupp/runtime/foreigncalls.nupp",
+    "src/nupp/runtime/gccalls.nupp",
+    "src/nupp/runtime/hashcalls.nupp",
+    "src/nupp/runtime/hostcalls.nupp",
+    "src/nupp/runtime/httpcalls.nupp",
+    "src/nupp/runtime/netcalls.nupp",
+    "src/nupp/runtime/pollcalls.nupp",
+    "src/nupp/runtime/poolcalls.nupp",
+    "src/nupp/runtime/processcalls.nupp",
+    "src/nupp/runtime/scalarcalls.nupp",
+    "src/nupp/runtime/storagecalls.nupp",
+    "src/nupp/runtime/taskcalls.nupp",
+    "src/nupp/runtime/timecalls.nupp",
+    "src/nupp/runtime/uricalls.nupp",
     "src/nupp/runtime/provider/corefiles.nupp",
     "src/nupp/runtime/provider/coresnapshot.nupp",
+    "src/nupp/runtime/provider/checkpointencoder.nupp",
     "src/nupp/runtime/provider/coregames.nupp",
     "src/nupp/runtime/provider/coretemporary.nupp",
     "src/nupp/runtime/provider/coretaskownership.nupp",
-    "src/nupp/runtime/filesystemcalls.d.nupp",
     "src/nupp/runtime/hashset.nupp",
-    "src/nupp/runtime/hostcalls.d.nupp",
     "src/nupp/runtime/setoperations.nupp",
     "src/nupp/runtime/setoperators.nupp",
     "src/nupp/runtime/snapshotobjects.nupp",
@@ -612,29 +677,6 @@ end
 for _, relative in ipairs(TEMPLATE_FILES) do
     RESOURCES[#RESOURCES + 1] = {source = "templates/" .. relative, output = "nupp/compiler/templates/" .. relative,}
 end
--- What the VM supplies natively, declared beside its crate: a compiler with no
--- checkout behind it types `nupp.vm.*` from these copies.
-for _, relative in ipairs({
-    "nupp/compiler/nativecdecl.d.nupp",
-    "nupp/generator.d.nupp",
-    "nupp/tasks.d.nupp",
-    "nupp/vm.d.nupp",
-    "nupp/vm/clock.d.nupp",
-    "nupp/vm/coroutine.d.nupp",
-    "nupp/vm/files.d.nupp",
-    "nupp/vm/foreign.d.nupp",
-    "nupp/vm/http.d.nupp",
-    "nupp/vm/net.d.nupp",
-    "nupp/vm/persist.d.nupp",
-    "nupp/vm/process.d.nupp",
-    "nupp/vm/snapshot.d.nupp",
-    "nupp/vm/taskScope.d.nupp",
-    "nupp/vm/tasks.d.nupp",
-    "nupp/vm/uri.d.nupp",
-}) do
-    RESOURCES[#RESOURCES + 1] = {source = "vm/decls/" .. relative, output = "nupp/compiler/vmdecls/" .. relative,}
-end
-
 -- The test runner's source set: all of src but the native core. The core's
 -- runtime (src/nupp/runtime/core) is compiled for the core, not for the VM
 -- the runner is, but for the C codecs both runtimes bind, and no suite loads
@@ -663,6 +705,7 @@ for _, tree in ipairs({
     "src/types",
     "src/nupp/array",
     "src/nupp/bench",
+    "src/nupp/build",
     "src/nupp/checksum",
     "src/nupp/cli",
     "src/nupp/codec",
@@ -713,12 +756,9 @@ return {
                 stub = "nupp",
                 output = "build/nupp-test",
             },
-            -- The compiler as one self-contained executable: its image stamped
-            -- onto the VM runtime. A packager that cannot package itself has no
-            -- business claiming it packages anything.
             dist = {
                 kind = "binary",
-                description = "Stamp the compiler into a self-contained binary",
+                description = "Build the compiler launcher and runtime",
                 entries = {"nupp.tools.main"},
                 nativeFeatures = {gpu = true, workers = false},
                 resources = RESOURCES,
@@ -729,7 +769,9 @@ return {
                 kind = "docs",
                 sources = {
                     "src/nupp",
+                    "vm/prelude/namespaces.nupp",
                     "src/serde",
+                    "src/sqlite",
                     "src/bytes",
                     "src/types",
                     "src/own.nupp",
@@ -741,6 +783,7 @@ return {
                     "src/debug",
                     "src/utf8.nupp",
                     "src/assert.nupp",
+                    "src/warn.nupp",
                     "src/simd.nupp",
                     "src/events.nupp"
                 },
@@ -748,7 +791,7 @@ return {
                 outDir = "build/docs",
                 title = "Nupp API",
                 name = "Nupp",
-                description = "A statically typed Lua dialect with its own VM.",
+                description = "A statically typed language with refinement types, JIT and AOT compilation, SIMD and GPU compute.",
                 github = "https://github.com/nupp-lang/nupp",
                 logo = "images/nupp.svg",
                 favicon = "images/nupp-icon-32.png",
@@ -763,19 +806,24 @@ return {
                     title = "Diagnostics",
                     source = "docs/reference/diagnostics.md",
                 },
-                -- The LuaJIT surface on one page, read from the declarations the
+                -- The standard library on one page, read from the declarations the
                 -- checker itself loads. The prelude is public API written in a
                 -- private tree, so without this the one library every program uses
                 -- is the one the site never shows. It sits in the API reference
                 -- under the standard module that owns each declaration.
                 stdlib = {path = "api", title = "API reference",},
-                -- The site is the docs tree: a page is published by being written
-                -- to `docs/`, at the route its path gives, under the title its
-                -- heading gives. What a path cannot say, a page says in its own
-                -- front matter, so nothing here repeats a directory listing back
-                -- at itself.
+                -- Publish the home page and the reader guides. Keep engineering
+                -- notes and CI reports out of navigation, search and page output.
                 pages = {
-                    {glob = "docs/**.md"},
+                    {
+                        base = "docs",
+                        glob = {
+                            "docs/index.md",
+                            "docs/getting-started/**.md",
+                            "docs/learn/**.md",
+                            "docs/reference/**.md",
+                        },
+                    },
                     -- What deriving adds to a declaration reads as one page
                     -- whether a reader arrives from the reference or from the
                     -- module route, so the reference page is also the overview

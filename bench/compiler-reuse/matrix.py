@@ -4,6 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import edits
+
 root = Path.cwd()
 base = root / "build/reuse"
 peer = Path(os.environ["NUPP_BENCH_PEER"])
@@ -37,16 +39,10 @@ pkg = root / ".nupp/core-cli" / (root / ".nupp/core-cli/current").read_text().st
 archive_dir(root / "build/core-guest-programs", base / "seed-guest-state")
 archive_dir(root / "build/cache", base / "helper-project-cache")
 archive_dir(peer / "build/cache", base / "peer-helper-project-cache")
-file = root / "src/nupp/cli/internal/terminal.nupp"
+file = root / edits.TARGET
 original = file.read_text()
-body = original.replace(
-    'value ~= "" and value ~= "0"', 'value ~= "" and value ~= "0" and value ~= "false"'
-)
-layout = original.replace(
-    "    strong: function(string): string\n    faint: function(string): string",
-    "    faint: function(string): string\n    strong: function(string): string",
-)
-assert body != original and layout != original
+body = edits.body(original)
+layout = edits.layout(original)
 try:
     measure("cold")
 

@@ -32,16 +32,17 @@ end
 local function fixture(body, callback)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "/src/nupp/runtime/vm' '" .. dir .. "/src/nupp/test'") == 0)
+    assert(fs.mkdir(dir .. "/src/nupp/runtime/vm"))
+    assert(fs.mkdir(dir .. "/src/nupp/test"))
     -- The real declaration's annotations are discovered from their real source.
     -- Keep both files unchanged; do not replace effects with fixture metadata.
-    for _, name in ipairs({"effects.nupp", "os.d.nupp"}) do
+    for _, name in ipairs({"effects.nupp", "os.nupp"}) do
         local relative = "/src/nupp/runtime/vm/" .. name
         write(dir .. relative, read(ROOT .. relative))
     end
     write(
         dir .. "/src/nupp/test/ospagefixture.nupp",
-        "module nupp.test.ospagefixture\nconst os = require('nupp.runtime.vm.os')\n" .. body
+        "module nupp.test.ospagefixture\nconst os = require(\"nupp.runtime.vm.os\")\n" .. body
     )
     local ok, result = pcall(function()
         local session = unit.session(
@@ -52,7 +53,7 @@ local function fixture(body, callback)
         )
         callback(session, session.module("nupp.test.ospagefixture").functions, dir)
     end)
-    os.execute("rm -rf '" .. dir .. "'")
+    os.remove(dir, true)
     if not ok then
         error(result, 0)
     end
@@ -285,7 +286,7 @@ export function take(dummy: uint64): int64
 end
 ]], function(_, functions, dir)
         local declaration = nativeos.call(functions.take, callOf(functions.take))
-        local path = dir .. "/src/nupp/runtime/vm/os.d.nupp"
+        local path = dir .. "/src/nupp/runtime/vm/os.nupp"
         write(path, read(path) .. "\n-- changed after issue\n")
         refuses(
             function()

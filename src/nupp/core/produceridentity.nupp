@@ -13,7 +13,7 @@ end
 
 export function inventory(root: string): string
     local status, text = process.capture(
-        {"git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "src", "vm/lib", "vm/decls"},
+        {"git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "src", "vm/lib"},
         {cwd = root}
     )
     assert(status == 0, "cannot list producer sources")
@@ -29,7 +29,7 @@ end
 -- Every identity field, including the complete executable input list, is
 -- sealed so damaged metadata cannot accidentally remove a dependency.
 export function identitySeal(identity: any): string?
-    local sealed = {
+    local sealedValue = {
         identity.format,
         identity.root,
         identity.base,
@@ -42,18 +42,18 @@ export function identitySeal(identity: any): string?
         if type(input) ~= "table" or type(input.path) ~= "string" or type(input.sha256) ~= "string" then
             return nil
         end
-        sealed[#sealed + 1], sealed[#sealed + 2] = input.path, input.sha256
+        sealedValue[#sealedValue + 1], sealedValue[#sealedValue + 2] = input.path, input.sha256
     end
-    for _, value in ipairs(sealed) do
+    for _, value in ipairs(sealedValue) do
         if type(value) ~= "string" then
             return nil
         end
     end
-    if #sealed ~= 7 + 2 * #identity.inputs then
+    if #sealedValue ~= 7 + 2 * #identity.inputs then
         return nil
     end
 
-    return hash.sha256(table.concat(sealed, "\0"))
+    return hash.sha256(table.concat(sealedValue, "\0"))
 end
 
 -- A corrupt or missing record is a miss. Program source already carried by

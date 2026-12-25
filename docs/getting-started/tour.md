@@ -5,9 +5,8 @@ redirects: learn/getting-started/tour
 
 # Tour of Nupp
 
-Nupp adds a type system, ownership, and checked C interop to LuaJIT's Lua
-dialect without changing what the syntax underneath means. Each section below is the short
-version of one construct, with a link to the page that owns the long one.
+Nupp checks types, ownership and C calls before a program runs.
+This function takes a point and returns a new point with scaled coordinates.
 
 ```nupp
 local record Point
@@ -20,39 +19,26 @@ local function scale(p: Point, k: number): Point
 end
 ```
 
-## Plain Lua is valid Nupp
+## Functions and types
 
-Every valid LuaJIT program is valid Nupp syntax. A `.lua` file runs as written;
-renaming it to `.nupp` enables the typed syntax and the checks that come with
-it, such as unknown-variable errors.
+Save this example in `greet.nupp` and run it with `nupp run greet.nupp`.
+The first `string` describes the argument and the second describes the result.
 
 ```nupp
-local function greet(name)
+local function greet(name: string): string
     return "Hello, " .. name .. "!"
 end
 
 print(greet("world"))
 ```
 
-Unannotated code is `any` and checks silently. Annotations are what turn
-checking on, one declaration at a time.
-
-```nupp
-local function greet(name: string): string
-    return "Hello, " .. name .. "!"
-end
-```
-
-There is one place the two dialects disagree, and it is documented rather than
-discovered: Lua reads `local type Alias = 5` as two statements, and Nupp reads
-it as a type alias. A newline or semicolon after `type` picks the Lua meaning.
-See [plain Lua is valid
-Nupp](../learn/language/syntax.md#plain-lua-is-valid-nupp) for the compatibility
-guarantee the test suite pins.
+The compiler can [infer](../learn/language/types/index.md#inference) a
+local variable's type from its initial value. Give exported functions explicit
+parameter and result types so callers can check their use of the module.
 
 ## Records are tables
 
-A `record` is a Lua table with a known shape and a nominal name. Methods go
+A `record` is a table with a known shape and a nominal name. Methods go
 inline, beside the fields they use.
 
 ```nupp
@@ -172,7 +158,7 @@ relates to `string`.
 `string`.
 
 ```nupp
-local function widthOf(s: string?): integer
+local function width(s: string?): integer
     if s then
         return #s
     end
@@ -237,7 +223,7 @@ the whole matched value with `as` and direct fields with a brace list, so the
 `Figure` above dispatches without reading a tag:
 
 ```nupp:fragment
-local function areaOf(shape: Figure): number
+local function measure(shape: Figure): number
     return switch shape do
         case is Circle as circle -> math.pi * circle.radius * circle.radius
         case is Square {side} -> side * side
@@ -256,14 +242,14 @@ Type arguments are inferred from the call, and constraints are written with
 `is`, as `<T is Callable>`.
 
 ```nupp
-local function firstOr<T>(items: {T}, fallback: T): T
+local function first<T>(items: {T}, fallback: T): T
     if #items > 0 then
         return items[1]
     end
     return fallback
 end
 
-print(firstOr({1, 2, 3}, 0))
+print(first({1, 2, 3}, 0))
 ```
 
 Write an explicit type argument when the values and destination do not supply
@@ -294,22 +280,22 @@ local record Session
     closed: boolean
 end
 
-local function closeSession(takes session: Session): nil
+local function close(takes session: Session): nil
     session.closed = true
 end
 
-local function openSession(): affine(Session, closeSession)
+local function open(): affine(Session, close)
     return Session(closed = false)
 end
 ```
 
-The exact `closeSession` identity is carried statically, so a value produced by
+The exact `close` identity is carried statically, so a value produced by
 one policy cannot be discharged by another. An ordinary local is destroyed
 automatically at its lexical boundary:
 
 ```nupp:fragment
 do
-    local session = openSession()
+    local session = open()
     print(session.closed)
 end
 ```
@@ -353,12 +339,12 @@ contract, coroutine inheritance, and concurrent combinators.
 A `cdef` block declares a C type and a C function against a named library.
 
 ```nupp
-cdef struct nativePoint
+cdef struct NativePoint
     x: float64
     y: float64
 end
 
-cdef function point_length(borrows point: nativePoint*): float64 from"mini"
+cdef function point_length(borrows point: NativePoint*): float64 from"mini"
 ```
 
 The VM calls it through libffi, loading the `mini` library by name. The
@@ -382,10 +368,9 @@ function-like macros.
 - [](bytes.span) for bounds-checked views over C storage
 :::
 
-## Tooling in one binary
+## Project tools
 
-The checker, formatter, documentation generator, language server, build system,
-profiler, and C importer are the same executable, built from the same parse.
+The `nupp` command checks, builds, formats and tests your project.
 
 ```bash
 nupp check          # type-check the project

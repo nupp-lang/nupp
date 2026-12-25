@@ -83,7 +83,7 @@ somewhere else: `[ownership](docs/learn/runtime/ownership/borrowing.md)`.
 --- @param id the stable account identifier
 --- @return the open session
 --- @raises string when the service refuses the connection
-local function openSession(id: uint64): affine(Session, closeSession)
+local function open(id: uint64): affine(Session, close)
 ```
 
 Only the final adjacent run counts. An ordinary `--` comment or a blank line is
@@ -111,7 +111,7 @@ A tag's description continues onto any following indented line. Any other
 `@name` is kept as a tag with its value.
 
 Tags are read wherever a function is declared, including the typed bindings and
-function-typed record fields that declaration files are written with, so
+function-typed record fields used in the prelude. For example,
 `local ipairs: function<V>(t: {V}): ...` documents its arguments like any other
 function. The checker reports an `@param` name that does not match a real
 parameter.
@@ -154,8 +154,7 @@ The JSON model exposes the same groups in `forms`.
 ### Raised errors
 
 `@raises <Type> [text]` says what a function raises and what brings it about,
-one line per raise. Lua has no signature to find that out from, so it is written
-down:
+one line per raise. The function signature omits this information.
 
 ```nupp:fragment
 --- Reads the whole file at `path`.
@@ -165,7 +164,7 @@ down:
 local function slurp(path: string): string
 ```
 
-The type is the value `error` is called with. An ordinary Lua message is a
+The type is the value `error` is called with. An ordinary error message is a
 `string`; a raise that carries a declaration names it, and the generated page
 links the name to that declaration's own documentation:
 
@@ -271,6 +270,16 @@ types, and anything marked `@export`. Private by default:
   whatever it is, field, method, property or nested type, and anything tagged
   `@internal`.
 
+The reference lists methods defined outside an exported record or struct
+under the type. A public alias carries those methods to the page where
+callers find the type. A private field stays hidden when a separate
+function supplies its body.
+
+For a module that exports a table, mark a mutable assignment with
+`@export` to document it. On a nested table, the declared field type
+supplies the signature and [overloads](#callable-forms). A cast on the
+assigned value supplies them when the table has no field declaration.
+
 A hidden member leaves the rendered declaration too, not only the member
 table: the signature block a page shows for a record is the record's public
 surface, so a reader never sees a name the documentation refuses to describe.
@@ -278,7 +287,7 @@ surface, so a reader never sees a name the documentation refuses to describe.
 every one of them.
 
 Metamethods are the one exception to the `_` rule. A metamethod is named for
-the Lua operation it implements, so `__index` says which operator this is
+the operation it implements, so `__index` says which operator this is
 rather than that it is private, and a declared `metamethod` is documented like
 any other member. `@internal` still opts one out. See
 [metamethods.md](../language/metamethods.md) for declaring them.
@@ -297,9 +306,8 @@ package namespace. See [internal modules](../language/modules.md#internal-module
 `--include-private` changes documentation visibility only; it does not grant
 import access.
 
-A `.d.nupp` declaration file documents in full without `--include-private`,
-because `local` there is not privacy. Its bindings are the interface it
-describes. Mark one `@local` to keep it out.
+Export a binding to include it in the public module reference. Use
+`@local` to omit a binding from the public page.
 
 ### Cleanup names
 
@@ -639,8 +647,8 @@ Globals. Types appear on their owning module pages, including `types.Layout`
 and `types.Layout.Field` on the `types` page. The API navigation starts with
 each library collapsed.
 
-The builtin declarations come from the compiler's prelude and its library
-declaration files, so the reference uses the signatures the checker enforces.
+The API reference reads the signatures the checker uses from the compiler's
+prelude and the source modules that provide the libraries.
 The generated examples are static code blocks.
 
 ## Cross-references

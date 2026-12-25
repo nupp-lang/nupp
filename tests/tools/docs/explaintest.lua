@@ -26,10 +26,13 @@ local M = {}
 -- a module says nothing about its neighbours.
 --
 -- A second holds what AOT lowering refuses. Only a target whose `aot` policy
--- compiles `@aot` functions lowers them, so that project declares one, pinned to
+-- compiles `@gpu` functions lowers them, so that project declares one, pinned to
 -- aarch64 so a feature tier has the same lanes wherever the suite runs. It is
 -- asked through `check`, which is the promise being kept: what a build of that
 -- target would refuse, a check of it reports.
+--
+-- A third is an edition 2 package, for the rules only that edition has: an
+-- edition 1 package checks their `wrong` clean.
 --
 -- The projects outlive the suite. Removing them would take an `afterAll`, and a
 -- suite carrying lifecycle hooks is never sliced across shards -- which this
@@ -46,8 +49,8 @@ end
 --- Through `build` rather than `check`, because the generator reports too — the
 --- NUPP3 family is what a program that checks cleanly cannot be lowered to, so
 --- checking it would report nothing and the example would look wrong.
-local function reportedFor(aot)
-    local key = aot and "aot" or "plain"
+local function reportedFor(aot, edition)
+    local key = (aot and "aot" or "plain") .. edition
     if reported[key] then
         return reported[key]
     end
@@ -60,6 +63,8 @@ local function reportedFor(aot)
             'return {include = {"."}, build = {targets = {aot = {kind = "modules", '
             .. 'aot = "require", aotTarget = "aarch64-apple-darwin"}}}}\n'
         )
+    elseif edition == 2 then
+        manifest:write('return {include = {"."}, edition = 2}\n')
     else
         manifest:write('return {include = {"."}}\n')
     end
@@ -82,7 +87,7 @@ local function reportedFor(aot)
 
     local names = {}
     for index, entry in ipairs(explain.entries) do
-        if entry.code ~= "NUPP2103" and (entry.aot and true or false) == aot then
+        if entry.code ~= "NUPP2103" and (entry.aot and true or false) == aot and (entry.edition or 1) == edition then
             for _, which in ipairs({"wrong", "right"}) do
                 if entry[which] then
                     local name = fileFor(index, which)
@@ -156,7 +161,7 @@ local function codesFor(entry, index, which)
     if entry.code == "NUPP2103" then
         return workspaceCodes(entry, which)
     end
-    return reportedFor(entry.aot and true or false)[fileFor(index, which)] or {}
+    return reportedFor(entry.aot and true or false, entry.edition or 1)[fileFor(index, which)] or {}
 end
 
 -- Both catalogues read the same two bulk compiler reports. Keep them in one
@@ -182,7 +187,7 @@ function M.everyWorkedExampleMatchesItsDiagnosticEntry()
     assert(#problems == 0, table.concat(problems, "\n"))
 end
 
--- What the checker refuses in an `@aot` body under a target that compiles one is
+-- What the checker refuses in a `@gpu` body under a target that compiles one is
 -- reported by a check of that target, so each such code has a worked pair checked
 -- above under one. NUPP2909 is one a check never reports, and the lowering
 -- refusals the structured AOT lowering published are retired with it: no program
@@ -338,7 +343,7 @@ function M.everyAnnotationHoverLinkLeadsToASection()
     table.sort(unresolved)
     assert(#unresolved == 0, "hover links that lead nowhere:\n  " .. table.concat(unresolved, "\n  "))
     local lsp = require("nupp.tools.lsp")
-    assert(lsp.siteUrl("docs/api.md#annotation-aot") == "https://nupp.org/api#annotation-aot")
+    assert(lsp.siteUrl("docs/api.md#annotation-gpu") == "https://nupp.org/api#annotation-gpu")
     assert(
         lsp.siteUrl(
             "docs/learn/performance/ahead-of-time/index.md#annotation-guarantees"

@@ -486,6 +486,10 @@ local CASES = {
     -- A module instance's record taking a default from an interface in a
     -- module its chunk does not carry, through the instance's require.
     {"instancedefaults", 0x7FFF000000000003},
+    -- An interface default method calling through an associated type.
+    {"associateddefaults", 0x7FFF000000000003},
+    {"packedreserve", 0x7FFF000000000003},
+    {"typeimportdefaults", 0x7FFF000000000003},
     -- The bench harness's own entry (bench/vm/workloads.bench.nupp under
     -- debug.bench), measuring fib: its record is checked (OUTPUT); the
     -- entry exports nothing.
@@ -1561,9 +1565,9 @@ local function oracle(lua, fixture)
         "local ok, v = pcall(function() "
         .. source
         .. "\nend)\n"
-        .. "if not ok then io.write('E', tostring(v))\n"
-        .. "elseif math.type(v) == 'integer' then io.write('I', string.format('%d', v))\n"
-        .. "else io.write('F', string.format('%016x', string.unpack('<I8', string.pack('<d', v)))) end\n"
+        .. "if not ok then io.write(\"E\", tostring(v))\n"
+        .. "elseif math.type(v) == \"integer\" then io.write(\"I\", string.format(\"%d\", v))\n"
+        .. "else io.write(\"F\", string.format(\"%016x\", string.unpack(\"<I8\", string.pack(\"<d\", v)))) end\n"
     )
     local status, output = shell(GUEST_ENV .. quote(lua) .. " " .. quote(program))
     assert(status == 0, output)

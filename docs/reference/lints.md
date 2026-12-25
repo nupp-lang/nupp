@@ -46,7 +46,6 @@ Every lint has a name and a stable code.
 | `missing-require` | `NUPP2120` | correctness | error |
 | `exhaustiveness` | `NUPP2107` | correctness | warning |
 | `string-pointer` | `NUPP2501` | suspicious | warning |
-| `customary-operator` | `NUPP2504` | style | warning |
 | `undocumented-raise` | `NUPP2506` | suspicious | warning |
 | `unused-binding` | `NUPP2507` | suspicious | warning |
 | `discarded-result` | `NUPP2508` | suspicious | warning |
@@ -122,7 +121,7 @@ in the first place.
 
 ### `string-pointer`
 
-A pointer into a temporary Lua string cannot be kept after the cast.
+A pointer into a temporary string cannot be kept after the cast.
 
 ::: code-group
 ```nupp [src/string-pointer.nupp]
@@ -137,25 +136,7 @@ src/string-pointer.nupp:1:17: warning: NUPP2501 string-pointer: a pointer taken 
 :::
 
 See [c-interop.md](../learn/runtime/c-interop/index.md) for the lifetimes a C boundary
-gives a Lua value.
-
-### `customary-operator`
-
-C-style operators work, but the lint prefers Lua's words.
-
-::: code-group
-```nupp [src/customary-operator.nupp]
-local ready = true
-local pending = !ready
-```
-
-```text [nupp check output]
-src/customary-operator.nupp:2:17: warning: NUPP2504 customary-operator: ! is the customary spelling of not
- 2 | local pending = !ready
-   |                 ^
-help: write not
-```
-:::
+gives a value.
 
 ### `else-if`
 
@@ -166,10 +147,10 @@ different literals, where the first body does not assign that name.
 ::: code-group
 ```nupp:fragment [src/else-if.nupp]
 if primary then
-    usePrimary()
+    useprimary()
 else
     if fallback then
-        useFallback()
+        usefallback()
     end
 end
 ```
@@ -366,7 +347,7 @@ note: an instance is cdata, not a table: `pairs` needs a `__pairs` metamethod, a
 :::
 
 A record is a candidate only when every entry is one a struct also accepts: a
-field whose type reifies, a constructor, or a method. An indexer, a Lua array
+field whose type reifies, a constructor, or a method. An indexer, an array
 part, a declaration-only metamethod, a nested declaration, a property
 capability, generics, and a declared supertype each end the question. The test
 asks what a struct accepts rather than listing what it refuses, so a suggestion
@@ -640,7 +621,7 @@ Only a path the checker resolved to a module is reported. Builtin namespaces and
 the public modules the compiler carries keep their qualified spelling, as do
 ordinary table fields, shadowed package roots, unresolved references, compiler
 intrinsics and compile-time code. A path with a comment inside it is left as
-written. Plain Lua, declaration files and generated source are not linted, and
+written. Legacy `.lua` files and generated source are not linted, and
 a file that assigns the global `require` gets no fix, since the import could not
 be trusted to call the builtin.
 

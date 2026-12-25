@@ -5,9 +5,8 @@ redirects: learn/language/gradual-typing
 
 # File types
 
-A file's extension says what it holds: Nupp source, an interface somebody else
-implements, or plain Lua the toolchain runs unchanged. One project mixes all
-three, and a module's name never includes the extension.
+Write new modules in `.nupp` files. Define the public types and the code
+that uses them in the same file.
 
 ```nupp
 module models
@@ -27,15 +26,13 @@ end
 | Extension | Holds |
 | --- | --- |
 | `.nupp` | Nupp source; unknown variables and untyped exports are errors |
-| `.d.nupp` | declarations for an interface somebody else implements |
-| `.lua` | plain Lua syntax; recognized type comments are imported |
+| `.lua` | Legacy input with optional type comments |
 
 ## Unknown variables and untyped exports
 
-Every `.nupp` file is held to two rules beyond ordinary checking. An unknown
-variable is reported instead of typing as `any`, and an exported declaration
-without an annotation is reported too, so nothing untyped crosses a module
-boundary.
+In a `.nupp` file, the checker reports unknown variables and missing types
+on public declarations. Here `double` needs a parameter type and a result
+type, and the name `factr` has no definition.
 
 ```nupp:fragment
 module models
@@ -55,10 +52,11 @@ Inside the file nothing more is asked. An unannotated local takes the type its
 initializer settles and an unannotated parameter is `any`, as
 [Inference](types/index.md#inference) describes.
 
-## Plain Lua files
+## Legacy Lua files
 
-The toolchain requires, builds, and runs a `.lua` file unchanged. Nupp syntax is
-refused there because the runtime file must remain Lua:
+The compiler accepts `.lua` files for migration. Nupp makes no guarantee
+of [Lua compatibility](lua-differences.md). Put Nupp declarations and type
+annotations in `.nupp` files. In a `.lua` file this annotation is an error.
 
 ```lua:refused
 local function double(n: integer): integer
@@ -70,9 +68,7 @@ end
 error: NUPP1006: a type annotation is not plain Lua
 ```
 
-LuaCATS, EmmyLua, and typed LuaDoc comments are always imported as checker
-facts, so a Lua file can state the same contract without changing its runtime
-syntax:
+LuaCATS, EmmyLua, and typed LuaDoc comments can describe types in legacy files.
 
 ```lua
 ---@param n integer
@@ -88,20 +84,62 @@ may be a global the program sets at run time. See
 [LuaCATS](../projects/integrations/luacats.md) for the comment forms and how
 `nupp migrate` turns them into Nupp.
 
-## Declaration files
+## Migrating a declaration file
 
-A `.d.nupp` file describes an interface somebody else implements, and may
-write `any` where that is the type the interface actually has. A foreign
-`encode(v: any): string` does take any Lua value, and no
-annotation written here changes what that implementation accepts. A declaration
-file cannot declare a source module.
+Nupp reports `NUPP1002` for a retired `.d.nupp` file, even when the
+matching source exists. Move the contract into the module that supplies
+the value. Remove the companion file and run `nupp check` over the project.
+Callers keep the same module name.
+
+For a source module, write the public signature on the implementation.
+A caller of `require("widget")` now gets the type of this function directly.
+
+```nupp [widget.nupp]
+module widget
+
+export function label(id: integer): string
+    return "widget " .. tostring(id)
+end
+```
+
+For a C symbol, declare the foreign signature in the module. Export just
+the operations callers need. See [C interop](../runtime/c-interop/index.md)
+for library selection and header imports.
+
+```nupp [distance.nupp]
+module distance
+
+cdef function abs(value: int32): int32
+
+export function magnitude(value: int32): int32
+    return abs(value)
+end
+```
+
+For a dynamic provider, validate each value before returning it across a
+typed boundary. For example, an adapter can reject a missing or malformed
+label when reading a dynamically supplied table.
+
+```nupp [labels.nupp]
+module labels
+
+local function checkedlabel(value: any): string
+    if type(value) ~= "string" then
+        error("expected a string label")
+    end
+    return value
+end
+
+export function read(values: {[string]: string}, id: string): string
+    return checkedlabel(values[id])
+end
+```
 
 ## Constructs that aren't erased
 
 A `struct` has a checked fixed C layout, and the program keeps that layout at
 run time. A C header imports as checked declarations that load native symbols.
-Annotations, generics, interfaces, affine policies, and `as` leave nothing in
-the compiled program.
+A type assertion with `as` performs no runtime conversion.
 
 ```nupp
 local struct Vec2

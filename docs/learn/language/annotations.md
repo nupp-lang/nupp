@@ -78,8 +78,8 @@ why it is written without a visibility: applications name an unqualified
 to reach it through. It is the one declaration exempt from `NUPP2119`; see
 [modules.md](modules.md#exports-and-privacy) for the visibility rule
 every other declaration holds to. Definitions and applications may live in
-different files, no runtime import is required, and the definition record itself
-and every application are erased from generated Lua.
+different files, no runtime import is required, and the compiler erases both the
+definition record and its applications.
 
 ## Single-value applications
 
@@ -120,7 +120,7 @@ rather than an ordinary compile-time constant:
 
 ```nupp
 @annotation(targets = {"record"})
-record relatesTo
+record related
     @annotationvalue @ref target: any
 end
 ```
@@ -131,7 +131,7 @@ An application then writes the type's name where a literal would go:
 local record User
 end
 
-@relatesTo(User)
+@related(User)
 local record UserEvent
 end
 ```
@@ -189,7 +189,7 @@ bodies. An annotated binding keeps its ordinary scope.
 These helpers assume the caller supplies the elements they access.
 
 ```nupp
-local function readAndClear(exclusive pointer: int32*): integer
+local function take(exclusive pointer: int32*): integer
     @unsafe local first = pointer[0]
     @unsafe if first > 0 then
         pointer[0] = 0
@@ -229,7 +229,7 @@ function body, including an immediately called literal. Function and type
 declarations, function literals, fields, foreign declarations and whole files
 are unsupported targets. Annotate operations inside functions; write
 `return @unsafe expression` or `yield @unsafe expression` for terminal values.
-`@aot` continues to reject unsafe constructs, and comptime gains no operations.
+GPU kernels reject unsafe operations.
 
 Ownership transfers remain explicit: `@unsafe own.release(owner)` consumes an
 affine obligation without cleanup, and `@unsafe own.adopt<Owner>(raw)` creates
@@ -274,9 +274,9 @@ arguments follow the annotation definition's member order:
 ```nupp:fragment
 return comptime do
     local info = types.reflect(User)
-    local recordMetadata = info.annotations
-    local fieldMetadata = info.fields[1].annotations
-    return {recordMetadata = #recordMetadata, fieldMetadata = #fieldMetadata}
+    local recordmetadata = info.annotations
+    local fieldmetadata = info.fields[1].annotations
+    return {recordmetadata = #recordmetadata, fieldmetadata = #fieldmetadata}
 end
 ```
 
@@ -291,9 +291,8 @@ the `Info` surface.
 Annotation names, argument values, and referenced types participate in the
 descriptor fingerprint and comptime cache key, so changing serialization
 metadata invalidates a reflected materialization even when no field type
-changes. Reflection remains read-only, and annotations remain absent from
-generated runtime Lua unless a comptime result or materializer deliberately
-turns them into a runtime value.
+changes. Reflection remains read-only, and annotations appear at runtime
+only when a comptime result or materializer turns them into a value.
 
 See the [annotation declarations](../../api.md#annotations) for builtin arguments,
 targets, and contracts.
@@ -336,7 +335,7 @@ cdef function lookup(borrows key: const char*,
 ```
 
 Both forms allocate and position the C output holder while presenting an
-ordinary Lua multiple return.
+ordinary multiple return.
 
 A declaration that never comes back, because it raises, exits, or loops forever,
 says so with `never` as its return type rather than with an annotation.
@@ -381,22 +380,16 @@ complete examples.
 
 ## Const declaration bindings
 
-`const` on a bodyless declaration says that the binding keeps the same runtime
-value. It is a shallow identity promise, not deep immutability: a const module
-binding does not freeze the module's fields.
+A `const` binding keeps the same value. Reassigning the binding is an error.
+The fields of a table it refers to can still change.
 
-```nupp [clock.d.nupp]
--- clock.d.nupp: a declaration for an implementation outside this source
-const monotonicNow: function(): number
-
-return {monotonicNow = monotonicNow}
+```nupp
+const now = os.clock
+print(now())
 ```
 
-In visible Nupp, `const` is checked from the binding itself. In `.d.nupp` files
-and similar bodyless declaration surfaces, it is the trusted statement that the
-host implementation will not replace the binding. Reassigning a const binding is
-an error. The standard declaration of `ipairs` is const, and that identity fact
-is one part of the proof for numeric array-loop lowering.
+The prelude also records which builtin bindings are stable. The compiler
+uses the identity of `ipairs` when lowering numeric array loops.
 
 ## Compiler-registered definitions
 

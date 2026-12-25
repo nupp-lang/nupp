@@ -11,18 +11,18 @@ end
 
 @comptime
 export function deriveGreeting(info: types.derive.Info): types.derive.Result<Greeting>
-    return derive2.implement{
+    return derive2.implement({
         initializer = true,
         data = {label = "pal"},
         methods = {
-            greet = derive2.forward{
+            greet = derive2.forward({
                 helper = derive2.helper(helpers, "greetWith"),
                 arguments = {derive2.field(info.fields[1]), derive2.argument("other")},
-            },
-            describe = derive2.forward{
+            }),
+            describe = derive2.forward({
                 helper = derive2.helper(helpers, "describe"),
                 arguments = {derive2.entry(), derive2.constant("pal"), derive2.constant({"a"})},
-            },
+            }),
         },
-    }
+    })
 end

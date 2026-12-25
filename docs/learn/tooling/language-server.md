@@ -228,12 +228,12 @@ token carrying the diagnostic rather than only at its first byte.
 | ``convert with `math.f32.narrow` `` | establishing a binary32 value |
 | ``convert with `math.i32.wrap` `` | establishing a signed 32-bit integer |
 | ``convert with `math.u32.wrap` `` | establishing an unsigned 32-bit integer |
-| ``change the type to `number` `` | preserving an unestablished Lua value |
+| ``change the type to `number` `` | preserving a value without a fixed-width guarantee |
 | `require("module")` | an unbound module, one fix per candidate module |
 | `use bound.name` | the module is already bound in this file |
 | `require("m") and use m.name` | the module is not bound yet |
 | ``drop `local` `` | a qualified name that also states visibility |
-| `mark it local`, `mark it global` | a declaration with no visibility |
+| `mark it local` | a declaration with no visibility |
 | `attach it to <moduleLocal>` | a declaration where the module returns a table |
 | `import module paths` | a project module or its type written as a full path |
 

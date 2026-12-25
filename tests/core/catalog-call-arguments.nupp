@@ -11,65 +11,65 @@ end
 
 local function fails(action: function(): any, suffix: string): nil
     local ok, message = pcall(action)
-    check(not ok and type(message) == 'string' and message:sub(-#suffix) == suffix)
+    check(not ok and type(message) == "string" and message:sub(-#suffix) == suffix)
 end
 
 local tmp: any = io.tmpfile
 local f = assert(tmp())
 fails(
     function(): any
-        return f:read('x')
+        return f:read("x")
     end,
     "bad argument #1 to 'read' (invalid format)"
 )
 fails(
     function(): any
-        return f.read(f, 'x')
+        return f.read(f, "x")
     end,
     "bad argument #2 to 'read' (invalid format)"
 )
 local reader = f.read
 fails(
     function(): any
-        return reader(f, 'x')
+        return reader(f, "x")
     end,
     "bad argument #2 to 'reader' (invalid format)"
 )
-local ok, message = pcall(reader, f, 'x')
+local ok, message = pcall(reader, f, "x")
 check(not ok and message == "bad argument #2 to '?' (invalid format)")
 fails(
     function(): any
-        return f:seek('bogus')
+        return f:seek("bogus")
     end,
     "bad argument #1 to 'seek' (invalid option 'bogus')"
 )
 fails(
     function(): any
-        return f.seek(f, 'bogus')
+        return f.seek(f, "bogus")
     end,
     "bad argument #2 to 'seek' (invalid option 'bogus')"
 )
 fails(
     function(): any
-        return f:seek('set', {})
+        return f:seek("set", {})
     end,
     "bad argument #2 to 'seek' (number expected, got table)"
 )
 fails(
     function(): any
-        return f.seek(f, 'set', {})
+        return f.seek(f, "set", {})
     end,
     "bad argument #3 to 'seek' (number expected, got table)"
 )
 fails(
     function(): any
-        return f:setvbuf('bogus')
+        return f:setvbuf("bogus")
     end,
     "bad argument #1 to 'setvbuf' (invalid option 'bogus')"
 )
 fails(
     function(): any
-        return f.setvbuf(f, 'bogus')
+        return f.setvbuf(f, "bogus")
     end,
     "bad argument #2 to 'setvbuf' (invalid option 'bogus')"
 )
@@ -88,24 +88,24 @@ fails(
 local bad: any = {read = reader}
 fails(
     function(): any
-        return bad:read('x')
+        return bad:read("x")
     end,
     "calling 'read' on bad self (FILE* expected, got table)"
 )
 fails(
     function(): any
-        return bad.read(bad, 'x')
+        return bad.read(bad, "x")
     end,
     "bad argument #1 to 'read' (FILE* expected, got table)"
 )
 -- Runtime argument validation crosses an intentionally dynamic callable.
 local protectedOpen: any = io.open
-ok, message = pcall(protectedOpen, false, 'r')
+ok, message = pcall(protectedOpen, false, "r")
 check(not ok and message == "bad argument #1 to 'io.open' (string expected, got boolean)")
 local opener: any = io.open
 fails(
     function(): any
-        return opener(false, 'r')
+        return opener(false, "r")
     end,
     "bad argument #1 to 'opener' (string expected, got boolean)"
 )
@@ -113,18 +113,18 @@ local before = io.input()
 io.input(f)
 fails(
     function(): any
-        return io.read('x')
+        return io.read("x")
     end,
     "bad argument #1 to 'read' (invalid format)"
 )
 local globalReader: any = io.read
 fails(
     function(): any
-        return globalReader('x')
+        return globalReader("x")
     end,
     "bad argument #1 to 'globalReader' (invalid format)"
 )
-local globalOk, globalMessage = pcall(globalReader, 'x')
+local globalOk, globalMessage = pcall(globalReader, "x")
 check(not globalOk and globalMessage == "bad argument #1 to 'io.read' (invalid format)")
 
 local function readFile(value: any): any
@@ -133,14 +133,14 @@ end
 
 fails(
     function(): any
-        return readFile('x')
+        return readFile("x")
     end,
     "bad argument #1 to 'globalReader' (invalid format)"
 )
 io.input(before)
 fails(
     function(): any
-        local value = f:read('x');
+        local value = f:read("x");
         return value
     end,
     "bad argument #1 to 'read' (invalid format)"
@@ -150,24 +150,24 @@ local function identity(value: any): any
     return value
 end
 
-ok, message = xpcall(reader, identity, f, 'x')
+ok, message = xpcall(reader, identity, f, "x")
 check(not ok and message == "bad argument #2 to '?' (invalid format)")
 ok, message = xpcall(
     function(): any
-        return f:read('x')
+        return f:read("x")
     end,
     identity
 )
 check(
     not ok
-    and type(message) == 'string'
+    and type(message) == "string"
     and message:sub(-#"bad argument #1 to 'read' (invalid format)") == "bad argument #1 to 'read' (invalid format)"
 )
-ok, message = pcall(opener, false, 'r')
+ok, message = pcall(opener, false, "r")
 check(not ok and message == "bad argument #1 to 'io.open' (string expected, got boolean)")
 fails(
     function(): any
-        for value in f:lines('x') do
+        for value in f:lines("x") do
         end
         return nil
     end,
@@ -175,28 +175,28 @@ fails(
 )
 f:close()
 local popen: any = io.popen
-local child = assert(popen('printf x', 'r'))
+local child = assert(popen("printf x", "r"))
 fails(
     function(): any
-        return child:seek('bogus')
+        return child:seek("bogus")
     end,
     "bad argument #1 to 'seek' (invalid option 'bogus')"
 )
 fails(
     function(): any
-        return child.seek(child, 'bogus')
+        return child.seek(child, "bogus")
     end,
     "bad argument #2 to 'seek' (invalid option 'bogus')"
 )
 fails(
     function(): any
-        return child:setvbuf('bogus')
+        return child:setvbuf("bogus")
     end,
     "bad argument #1 to 'setvbuf' (invalid option 'bogus')"
 )
 fails(
     function(): any
-        return child.setvbuf(child, 'bogus')
+        return child.setvbuf(child, "bogus")
     end,
     "bad argument #2 to 'setvbuf' (invalid option 'bogus')"
 )

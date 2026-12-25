@@ -8,9 +8,8 @@ local lower = require("nupp.compiler.gpu.lower")
 local wgsl = require("nupp.compiler.gpu.wgsl")
 local schema = require("nupp.compiler.vm.coregraphschema")
 
-local function declarations(root: any): ({any}, {any})
+local function declarations(root: any): {any}
     local found = {}
-    local cpu = {}
     for _, block in ipairs(root.blocks) do
         for _, stat in ipairs(block.stats) do
             local item = stat
@@ -18,14 +17,13 @@ local function declarations(root: any): ({any}, {any})
                 and (item.kind == "exportStmt" or item.kind == "pragmaStmt" or item.kind == "annotationApply") do
                 item = item.stat
             end
-            if item ~= nil and item.kind == "localFuncStmt" and item.body.aotRequired then
-                local list = item.body.aotTarget == "gpu" and found or cpu
-                list[#list + 1] = item
+            if item ~= nil and item.kind == "localFuncStmt" and item.body.gpuKernel then
+                found[#found + 1] = item
             end
         end
     end
 
-    return found, cpu
+    return found
 end
 
 local function refusal(filename: string, token: any, problem: any): any
@@ -57,16 +55,8 @@ end
 
 --- Lowers each annotated declaration from its checked module, before graph passes.
 export function checked(root: any, filename: string): ({any}, {any})
-    local written, cpu = declarations(root)
+    local written = declarations(root)
     local diagnostics: {any} = {}
-    for _, item in ipairs(cpu) do
-        local token = item.name
-        diagnostics[#diagnostics + 1] = refusal(filename, token, {
-            line = token.line,
-            column = token.col,
-            message = "CPU AOT is unavailable for this target"
-        })
-    end
     if #written == 0 then
         return {}, diagnostics
     end
@@ -141,7 +131,7 @@ local function bindingExpression(kernel: any): string
     end
 
     return (
-        'require("nupp.gpu.internal").generated(%s,%q,%s,%s,%d,%d,%d,{%s})'
+        "require(\"nupp.gpu.internal\").generated(%s,%q,%s,%s,%d,%d,%d,{%s})"
     ):format(
         shaderLiteral(kernel.wgsl),
         kernel.entrypoint,

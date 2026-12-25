@@ -21,13 +21,12 @@ construct cannot quietly stop working the way this says it does.
 ]]
 module nupp.tools.reference
 
+local bundled = require("nupp.compiler.bundled")
 local lints = require("nupp.compiler.lints")
 local explain = require("nupp.tools.explain")
 
-local reference = {}
-
 --- A section: a construct, what it is for, and what catches it being misused.
-record reference.Section
+export record Section
     --- The heading, which is also the anchor a `docs` pointer can name.
     title: string
 
@@ -55,7 +54,7 @@ record reference.Section
 end
 
 --- A chapter groups related reference sections under a stable top-level heading.
-record reference.Chapter
+export record Chapter
     --- The word accepted by `nupp reference <chapter>`.
     name: string
 
@@ -69,48 +68,38 @@ record reference.Chapter
     skillDescription: string?
 
     --- The sections inside this chapter, in their intended reading order.
-    sections: {reference.Section}
+    sections: {Section}
 end
 
 -- Everything the reader needs, in the order it is worth reading.
-local SECTIONS: {reference.Section} = {
+local SECTIONS: {Section} = {
 
-    reference.Section(
-        title = "Nupp and Lua",
+    Section(
+        title = "Source files",
         codes = {"NUPP1006", "NUPP2105", "NUPP2106"},
         body = [=[
-A statically typed language whose untyped base is LuaJIT's Lua dialect, and
-which works beside plain `.lua` files. Programs are lowered to images the Nupp VM
-runs. A `.lua` file is required, built, and run as written, and the typed layer
-is refused in one (`NUPP1006`).
+Nupp is a statically typed language with its own virtual machine.
+Write new modules in `.nupp` files. Declare the types of exported functions
+and values in the module that defines them. An unknown variable is an error
+(`NUPP2105`), as is a missing public type (`NUPP2106`).
 
-| Extension | Meaning |
-| --- | --- |
-| `.nupp` | Nupp source, checked |
-| `.d.nupp` | declares an interface somebody else implements |
-| `.lua` | plain Lua; the typed layer is refused |
+Examples use the default language edition. The project manifest, `nupp.lua`,
+selects the edition.
 
-Every `.nupp` file holds two rules beyond ordinary checking: an unknown variable
-is an error (`NUPP2105`), and an exported declaration must write its types
-(`NUPP2106`), so nothing untyped crosses a module boundary. A `.lua` file
-reports neither, since an unknown name there may be a Lua global, and a
-`.d.nupp` file may use `any` at the boundary it describes. LuaCATS and EmmyLua
-comments in a `.lua` file are imported as checker facts.
-
-A `struct` has a fixed C layout, and C headers import as checked declarations.
+The compiler accepts legacy `.lua` files with no guarantee of Lua compatibility.
+It reads LuaCATS and EmmyLua type comments there and allows unknown globals.
+Nupp declarations and annotations in these files produce `NUPP1006`.
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Declaring things",
         codes = {"NUPP2119"},
         body = [=[
 A typed declaration says where it lives. `local` keeps it to the file, a
 qualified name puts it on that table in a return-table module,
 `global` publishes it project-wide, and `export` publishes it from a declared
-module. Saying none of these is refused rather than defaulted, because plain Lua
-would have made the name a global and Nupp does not reuse that silence for a
-different meaning.
+module. Omitting the scope is an error (`NUPP2119`).
 
 Inside its own body a declaration answers to its simple name, so a recursive
 field reads `User?` rather than `models.User?`. A generic one answers to it
@@ -121,7 +110,7 @@ applied to its own parameters, so `Node?` inside `record Node<T>` is the
 local models = {}
 
 local type UserId = uint32
-global type AppId = uint64
+local type AppId = uint64
 
 record models.User
     id: UserId
@@ -133,12 +122,12 @@ return models
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Types",
         codes = {"NUPP2101", "NUPP2001"},
         body = [=[
 Primitives: `any`, `unknown`, `never`, `nil`, `boolean`, `string`, `number`,
-`integer`, `table`, `thread`, `userdata`. The C numeric tower: `float`,
+`integer`, `table`, `thread`, `userdata`. Numeric types include `float`, `float32`, `float64`,
 `int8`…`int64`, `uint8`…`uint64`, plus `cdata`, `cstring` (`const char *`) and
 `voidptr`.
 
@@ -192,7 +181,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Functions",
         codes = {"NUPP2002", "NUPP2106"},
         body = [=[
@@ -243,7 +232,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Binding patterns",
         codes = {"NUPP2001", "NUPP2004", "NUPP2006", "NUPP2603"},
         body = [=[
@@ -274,7 +263,7 @@ return x, vertical, fixedX
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Named and plucked arguments",
         codes = {"NUPP2004", "NUPP2006", "NUPP2125"},
         body = [=[
@@ -339,7 +328,7 @@ return position
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Generics and bounds",
         codes = {"NUPP2101", "NUPP2131", "NUPP2145", "NUPP2146", "NUPP2148"},
         body = [=[
@@ -386,7 +375,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Type-level computation",
         codes = {"NUPP2130", "NUPP2132", "NUPP2133", "NUPP2421"},
         body = [=[
@@ -454,7 +443,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Type packs and variadic generics",
         codes = {"NUPP2010", "NUPP2121", "NUPP2605"},
         body = [=[
@@ -466,7 +455,7 @@ tuple a fixed tail, or a computed array a homogeneous tail, after generic
 inference and type reduction. `{T,}` is a one-slot tuple; `{T}` remains an
 array.
 
-Lua's value adjustment is unchanged: only a final unparenthesized call or a bare
+Only a final unparenthesized call or a bare
 `...` expands in an argument, assignment, or return list, and parentheses
 project one value. An undecidable computed type stays `any`, and any other
 unresolved result is rejected.
@@ -531,7 +520,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Property capabilities",
         codes = {"NUPP2001", "NUPP2009"},
         body = [=[
@@ -573,7 +562,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Intersections and overloads",
         codes = {"NUPP2124", "NUPP2125", "NUPP2126", "NUPP2208"},
         body = [=[
@@ -598,7 +587,7 @@ while another returns `affine(T, T.destroy)`.
 Repeated method names likewise form an overload set without an annotation, and
 each body remains a separate method entry. A colon call selects exactly one and
 emits a direct call to its hidden runtime member; reading the overloaded method
-as a field is `NUPP2126`, because there is no single Lua value to return.
+as a field is `NUPP2126`, because there is no single value to return.
 Parameter packs must differ, because return types cannot select an entry.
 `@override` replaces the exact matching interface-default entry and leaves other
 overloads inherited.
@@ -640,7 +629,7 @@ return decimal, hexadecimal, text, number
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Records",
         codes = {"NUPP2004", "NUPP2118", "NUPP2202", "NUPP2207", "NUPP2208"},
         body = [=[
@@ -680,7 +669,7 @@ record. Invalid constructor declarations are `NUPP2208`.
 Method and constructor bodies are checked once every declaration written beside
 their record is filled, so a body may read a field written below it, or build a
 nested record or a table-qualified one declared after it. A later `local`
-declaration stays out of an earlier body's scope, as it does in Lua.
+declaration stays out of an earlier body's scope, just like a local function.
 
 A stored field may be written `name: T = value`, where the value is a closed
 scalar or table constant fitting `T`. Omitted construction fields and
@@ -693,7 +682,7 @@ defaulted (`NUPP2208`); prototype methods do not need per-instance values.
 The declaration name is its visible `Type<Point>` witness rather than a `Point`
 instance, so a function that wants the declaration takes `Type<P>`. It may
 receive a metamethod; an instance may not. The explicit `metatable<P>` type
-remains for tables passed to Lua's metatable functions.
+remains for tables passed to the metatable functions.
 
 One explicit type per field: grouped names are rejected.
 ]=],
@@ -751,7 +740,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Interfaces",
         codes = {"NUPP2001", "NUPP2117", "NUPP2136"},
         body = [=[
@@ -782,7 +771,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Default implementations",
         codes = {"NUPP2118"},
         body = [=[
@@ -828,7 +817,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Associated types",
         codes = {"NUPP2127", "NUPP2128", "NUPP2129", "NUPP2134", "NUPP2135", "NUPP2150", "NUPP2151"},
         body = [=[
@@ -903,7 +892,7 @@ return m, raw, held
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Refinements",
         codes = {"NUPP2122"},
         body = [=[
@@ -953,7 +942,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Structs",
         codes = {"NUPP2203"},
         body = [=[
@@ -1015,7 +1004,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Tagged struct unions",
         codes = {"NUPP2201", "NUPP2004"},
         body = [=[
@@ -1070,7 +1059,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Function pointers",
         codes = {"NUPP2005", "NUPP2001"},
         body = [=[
@@ -1125,7 +1114,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Arenas over pages",
         codes = {"NUPP2519", "NUPP2607", "NUPP2608", "NUPP2619"},
         body = [=[
@@ -1152,28 +1141,8 @@ growable arena, following Goose: the `one-growable-arena` lint reports a second.
 
 The runtime's modules are not part of the library a project sees: only a module
 of the runtime's own `nupp` package may require them, which is what the example
-is. It checks against a declaration of the surface it uses, as the companion
-beside it does.
+is. The example uses the runtime's own checked arena module.
 ]=],
-        context = {
-            [
-                "nupp/runtime/vm/arena.d.nupp"
-            ] = [=[
--- The surface of the runtime's arena module, declared for a project that
--- checks against it without compiling the runtime.
-local struct Arena
-    cursor: uint64
-    limit: uint64
-end
-local close: function(takes a: Arena*): nil
-local open: function(bytes: uint64): affine(Arena*, close)
-local openGrowable: function(bytes: uint64): affine(Arena*, close)
-local alloc: function(borrows a: Arena*, bytes: uint64, alignment: uint64): voidptr? borrows (a)
-local reset: function(exclusive a: Arena*): nil
-local used: function(a: Arena*): uint64
-return {close = close, open = open, openGrowable = openGrowable, alloc = alloc, reset = reset, used = used}
-]=]
-        },
         example = [=[
 module nupp.runtime.vm.items
 
@@ -1203,7 +1172,7 @@ end
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Struct values and arrays in native code",
         codes = {"NUPP2202", "NUPP2604", "NUPP2619"},
         body = [=[
@@ -1257,7 +1226,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Atomics and fences",
         codes = {"NUPP2006"},
         body = [=[
@@ -1274,59 +1243,10 @@ read-modify-write operations answer the word before the change.
 A marking flag, a worker handoff and a scheduler queue are written with these
 and nothing else; the declaration has no guest implementation, so a program the
 VM runs does not reach it. Only a module of the runtime's own `nupp` package
-may require it, as the example is, and it checks against the declaration
-itself, as the companion beside the example does.
+may require it, as the example is, and it checks against the same source module
+that accompanies this example.
 ]=],
-        context = {
-            [
-                "nupp/runtime/vm/atomic.d.nupp"
-            ] = [=[
--- The atomic operations native code is written against: loads, stores,
--- exchanges and a fence on words at a byte offset from a base, and the same on
--- the thirty-two bit halves. The native compiler consumes every call here as
--- Cranelift's sequentially consistent atomic instructions, the strongest
--- ordering, so an acquire or a release is what each promises at least; nothing
--- here has a guest implementation.
-local record Atomic
-    --- The word at `base + offset`.
-    load: function(base: voidptr, offset: int64): uint64
-
-    --- Stores `value` at `base + offset`.
-    store: function(base: voidptr, offset: int64, value: uint64): nil
-
-    --- Replaces the word with `replacement` when it holds `expected`; answers
-    --- what the word held, which is `expected` when the swap happened.
-    compareAndSwap: function(base: voidptr, offset: int64, expected: uint64, replacement: uint64): uint64
-
-    --- Adds to the word, answering what it held before.
-    add: function(base: voidptr, offset: int64, value: uint64): uint64
-
-    --- Subtracts from the word, answering what it held before.
-    sub: function(base: voidptr, offset: int64, value: uint64): uint64
-
-    --- Replaces the word, answering what it held before.
-    exchange: function(base: voidptr, offset: int64, value: uint64): uint64
-
-    bitAnd: function(base: voidptr, offset: int64, value: uint64): uint64
-    bitOr: function(base: voidptr, offset: int64, value: uint64): uint64
-    bitXor: function(base: voidptr, offset: int64, value: uint64): uint64
-
-    --- The same operations on a thirty-two bit half at `base + offset`.
-    load32: function(base: voidptr, offset: int64): uint32
-
-    store32: function(base: voidptr, offset: int64, value: uint32): nil
-    compareAndSwap32: function(base: voidptr, offset: int64, expected: uint32, replacement: uint32): uint32
-    add32: function(base: voidptr, offset: int64, value: uint32): uint32
-    sub32: function(base: voidptr, offset: int64, value: uint32): uint32
-    exchange32: function(base: voidptr, offset: int64, value: uint32): uint32
-
-    --- A full barrier: every load and store before it completes before any
-    --- after it.
-    fence: function(): nil
-end
-return Atomic
-]=]
-        },
+        context = {["nupp/runtime/vm/atomic.nupp"] = assert(bundled.source("/nupp/runtime/vm/atomic.nupp"))},
         example = [=[
 module nupp.runtime.vm.counter
 
@@ -1343,7 +1263,7 @@ end
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Unsafe regions",
         codes = {"NUPP2604", "NUPP2603", "NUPP2608"},
         body = [=[
@@ -1382,7 +1302,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Literal and tagged unions",
         codes = {"NUPP2107"},
         body = [=[
@@ -1435,7 +1355,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Do expressions",
         codes = {"NUPP2141", "NUPP2142"},
         body = [=[
@@ -1457,13 +1377,12 @@ enclosing function; `break` and `continue` retain their enclosing loop targets.
 Cleanup runs when an exit leaves its region. A function boundary stops yield.
 
 Lazy operands and branches evaluate a block only when selected. Eager operands
-keep their order. Each do expression produces exactly one value. Lua lowering
-uses locals, branches and loop exits without introducing a closure. Comptime
-supports do expressions, as does native AOT for its admitted types and operations.
+keep their order. Each do expression produces exactly one value. Comptime
+supports do expressions.
 
 `yield` is contextual. Its operand must begin on the same line, and
-`yield(...)`, `yield {...}`, and `yield "text"` remain calls. Bind such an
-operand to a local first, then yield the name. A switch arm `-> do ... end`
+`yield(...)` remains a call. Bind a parenthesized operand to a local first, then
+yield the name. A switch arm `-> do ... end`
 uses this same do expression.
 ]=],
         example = [=[
@@ -1482,7 +1401,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Exit suffixes",
         codes = {"NUPP1005", "NUPP2002", "NUPP2149", "NUPP2208", "NUPP2517", "NUPP2605"},
         body = [=[
@@ -1530,18 +1449,13 @@ failed read, which is the conflation an explicit `if` over a safe call has too.
 The suffix sits at the `or` tier, so `x + f() or return` groups as
 `(x + f()) or return` and `cond ? a : b or return` puts the suffix on `b`.
 Parentheses say when it applies to a whole ternary. The exit word begins on the
-`or`'s own line, takes no operand and does not chain, and `||` is accepted
-wherever `or` is.
+`or`'s own line, takes no operand and does not chain.
 
 `break` and `continue` target the nearest enclosing loop and never cross a
 function boundary. A loop condition is lexically outside its own loop, so a
 suffix written in one targets the loop around it; `or continue` in a `repeat`
 condition is refused, because that condition is what `continue` jumps to.
 Cleanup runs on every exit exactly as it does for the written statement.
-
-`continue` is a soft keyword everywhere else. Only the exact `or continue` pair
-reads it as the exit word, so a program holding a variable named `continue` and
-writing `a or continue` now means the suffix.
 ]=],
         example = [=[
 local m = {}
@@ -1587,7 +1501,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Switch expressions",
         codes = {"NUPP2137", "NUPP2138", "NUPP2139", "NUPP2140", "NUPP2141", "NUPP2142", "NUPP3001"},
         body = [=[
@@ -1606,10 +1520,10 @@ end
 
 ### Static cases
 
-A static case is `nil`, a boolean, a string, a finite Lua number literal with an
+A static case is `nil`, a boolean, a string, a finite numeric literal with an
 optional minus, parentheses around one of those, or a name whose checked type is
 one exact scalar. It is equality dispatch, with no user-overloadable case
-protocol. A numeric literal denotes its Lua value, so `1`, `1.0`, and `1e0` are
+protocol. A numeric literal denotes its numeric value, so `1`, `1.0`, and `1e0` are
 duplicate cases, as are `0` and `-0`. Operators, calls, indexing, table
 constructors, cdata literals, and non-finite numbers are `NUPP2137`. A repeated
 value is `NUPP2138`. A case outside the selector's type, or one reached after
@@ -1672,8 +1586,7 @@ its own have covered `Measurement` had that arm been absent.
 Guards cost the map plans. A dense integer, sparse integer, or string switch
 answers from the key alone, and a guard needs somewhere to put a predicate and a
 way to reach the next arm after declining, so a guarded switch is always lowered
-to ordered branches. Native `@aot` switches refuse a guard outright rather than
-lower one whose predicate they cannot evaluate.
+to ordered branches.
 
 The word is `where` rather than `and` because case values are read as ordinary
 expressions, and `and` is an expression operator: `case "foo" and ready -> ...`
@@ -1728,10 +1641,9 @@ end
 ```
 
 `yield` remains a contextual name. The block-result reading requires an operand
-on the same line and is available only in a do expression, and Lua's call sugar is
-preserved: `yield(...)`, `yield {...}`, and `yield "text"` are calls. Bind a
-value to a local first to yield an expression that would otherwise start with
-one of those forms.
+on the same line and is available only in a do expression, and `yield(...)` is
+a call. Bind a value to a local first to yield an expression that starts with
+`(`.
 
 ### Evaluation
 
@@ -1828,7 +1740,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Narrowing",
         codes = {"NUPP2001", "NUPP2147"},
         body = [=[
@@ -1863,12 +1775,12 @@ the name meant outside.
         example = [=[
 local m = {}
 
-local function isString(v: any): v is string
+local function isstring(v: any): v is string
     return type(v) == "string"
 end
 
 function m.describe(value: string | integer): string
-    if isString(value) then
+    if isstring(value) then
         return "text of " .. #value .. " bytes"
     end
     return "number " .. value
@@ -1888,7 +1800,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Affine resources",
         codes = {
             "NUPP2603",
@@ -1985,11 +1897,11 @@ local record File
     end
 end
 
-local function closeFile(takes file: File): nil
+local function close(takes file: File): nil
     file.closed = true
 end
 
-function m.open(): affine(File, closeFile)
+function m.open(): affine(File, close)
     return File(closed = false)
 end
 
@@ -2002,7 +1914,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "C interop",
         codes = {"NUPP2203", "NUPP2101", "NUPP2602", "NUPP2619", "NUPP2912"},
         body = [=[
@@ -2057,11 +1969,11 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Fixed-width scalar arithmetic",
         codes = {"NUPP2001", "NUPP2003", "NUPP2004", "NUPP2011", "NUPP2012"},
         body = [=[
-`float`, `int32`, and `uint32` are unboxed refinements of Lua numbers. They
+`float32`, `int32`, and `uint32` are unboxed refinements of `number`. They
 widen to `number` without code, while entering one requires evidence: an exact
 literal, a reified load, an explicit conversion, or another established
 fixed-width value. The erased assertion `as` changes a static claim but does
@@ -2081,7 +1993,7 @@ produce the operand width: a `uint32` beside a `uint32` or a literal is a
 operand must already have that width. Two bare literals use ordinary
 `integer` arithmetic: `1 << 64` is zero, `1 << 32` is 4294967296, and a
 negative shift count shifts the other way. `int64` is an alias of `integer`
-and keeps these Lua 5.5 semantics.
+and follows the same rules.
 
 A constant shift count at or beyond an explicit fixed width is a compile
 error: `value << 32` fails when `value` is an established `int32` or
@@ -2091,20 +2003,20 @@ or either with a `number`, is ordinary arithmetic, and `/`, `//`, `%`, and `^`
 leave the width.
 
 What has no operator keeps a name. `math.i32` and `math.u32` carry
-the establishing `wrap`, `rotateLeft` and `rotateRight`; `u32` adds `popcount`,
-`trailingZeros`, `leadingZeros`, and `div` and `mod`, which answer zero for a
+the establishing `wrap`, `rotateleft` and `rotateright`; `u32` adds `popcount`,
+`trailingzeros`, `leadingzeros`, and `div` and `mod`, which answer zero for a
 zero divisor; `math.u64` carries the 64-bit rotations, bit counts, and
-`prefixXor`. Their fixed-width inputs must already be established.
+`prefixxor`. Their fixed-width inputs must already be established.
 
 The binary32 namespace rounds every input and result to nearest, ties to even,
-because `float` arithmetic through the operators answers `number`. It
+because `float32` arithmetic through the operators answers `number`. It
 preserves signed zero, subnormals, and infinities, canonicalizes every NaN,
 and makes `fma` one fused operation. `exp` clamps to `[-104, 88]`, evaluates
 one specified degree-12 binary32 polynomial, and squares seven times; it never
-delegates to host or device transcendental libraries. `fromBits` and `toBits`
+delegates to host or device transcendental libraries. `frombits` and `tobits`
 expose the canonical bit contract.
 
-Calls use Lua numbers in canonical ranges rather than allocating boxed values.
+Calls use numbers in canonical ranges rather than allocating boxed values.
 Aliasing a standard member preserves its intrinsic identity; shadowing the name
 makes it an ordinary call.
 
@@ -2112,8 +2024,8 @@ The native profile keeps the same semantics in a machine word: an `int32` or
 `uint32` is the low thirty-two bits sign- or zero-extended, every operator ends
 by wrapping to the width. Dynamic shift counts are masked by 31, comparisons
 are signed or unsigned by the width, and widening to `number` is one conversion.
-The `wrap`, `rotateLeft`, `rotateRight`, `popcount`, `trailingZeros`,
-`leadingZeros`, `div` and `mod` identities lower to the corresponding
+The `wrap`, `rotateleft`, `rotateright`, `popcount`, `trailingzeros`,
+`leadingzeros`, `div` and `mod` identities lower to the corresponding
 instructions, `div` and `mod` answering zero for a zero divisor. A narrow struct
 field loads as the width its signedness says, `int8` and `int16` as `int32`,
 `uint8` and `uint16` as `uint32`, and a store to one narrows a wider source.
@@ -2145,7 +2057,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Constrained scalar types",
         codes = {"NUPP2001", "NUPP2013", "NUPP2422"},
         body = [=[
@@ -2227,11 +2139,11 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Checked span views",
         codes = {"NUPP2001", "NUPP2004", "NUPP2602", "NUPP2604"},
         body = [=[
-`nupp.mem.span` wraps rooted C arrays in sealed, bounds-checked shared and
+`bytes.span` wraps rooted C arrays in sealed, bounds-checked shared and
 writable views. `WriteSpan.slice(first, last)` returns one affine child writer,
 and its parent stays blocked until that child is committed or dropped. Empty
 slices use the inclusive `first, first - 1` convention.
@@ -2275,7 +2187,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Annotations",
         codes = {"NUPP2119"},
         body = [=[
@@ -2290,46 +2202,17 @@ project-wide and is the one declaration exempt from the visibility rule. Neither
 the definition nor any application leaves anything in the compiled program.
 
 Built-in contracts use the same surface. `@effects` is a complete effect
-summary: visible bodies are checked against it and bodyless declarations are
-trusted. `const` is the shallow identity promise for a bodyless binding in a
-`.d.nupp`, and it does not freeze a table's fields. `@relax` records a closed
+summary. The checker verifies visible bodies and trusts foreign declarations.
+`const` keeps a binding stable without freezing the table it refers to. `@relax` records a closed
 set of observable guarantees an optimization may change, locally to one
 function. `@deprecated(reason = "...", replacement = "...")` marks an API for
 tooling: uses report the suppressible `deprecated` lint, editors strike it
 through and show the migration detail, and generated documentation retains the
 annotation. It changes no runtime behavior.
 
-### Ahead-of-time compilation
+### GPU kernels
 
-`@aot` reserves a required whole-function ahead-of-time compilation contract on
-a top-level local function declaration. The VM lowers an `@aot` body itself,
-and a GPU kernel through the typed graph; the structured lowering a target's
-`aot = "require"` policy once ran, and the refusals it published, are retired.
-
-A closure, interpolated string, vararg, `goto`, dynamic call, or unsafe
-operation inside one reports `NUPP2903` at the construct. A constructor,
-qualified declaration or inline requirement is not a replaceable local function
-declaration, so annotating one reports `NUPP2902`.
-
-`NUPP2905` through `NUPP2908` were that lowering's refusals and are retired:
-nothing reports them. A native-only entry reached from Lua still reports
-`NUPP2910`, and a write to a native-only aggregate's field `NUPP2911`.
-
-A block kernel may use independently sized spans, structured scalar control
-flow, and multiple numeric or boolean results. A loop from one through
-`#input` authorizes access to that input, and a zero-based `uint32` append
-cursor authorizes `output[cursor + 1] = value` only inside a dominating
-`cursor < #output` branch, or a bound on a span the leading guards hold no
-longer than `output`, such as `#input` after `assert(#output == #input)`.
-These proofs remain in checked AOT IR, so omitting a
-guard is a compile-time refusal rather than an unchecked native access.
-
-An algorithm that runs in vector lanes imports `simd` inside a block
-kernel and writes the species loop, masks, and tail explicitly; a loop without
-those operations is scalar. Its vector and mask values cannot escape the kernel
-and have no boxed Lua representation.
-
-`@aot(target = "gpu")` marks a complete-span map. A native binary target with
+`@gpu` on a top-level local function marks a complete-span map. A native binary target with
 `aot = "require"` emits WGSL and exports a typed kernel specification.
 `compile(context)` creates a kernel, `bind(...)` takes the resident buffers in
 span-parameter order, and `dispatch(...)` takes the scalar parameters. A
@@ -2366,7 +2249,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Declaration derives",
         codes = {
             "NUPP2801",
@@ -2403,7 +2286,7 @@ package provider contract.
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Docblocks",
         codes = {"NUPP1007", "NUPP1010", "NUPP2506", "NUPP2144"},
         body = [=[
@@ -2425,16 +2308,15 @@ does not accept.
 `@raises Type the condition` says what a function raises and what brings it
 about, one line per raise, so several lines are how a function that raises more
 than one thing says so. The type is the value `error` is called with, which for
-an ordinary Lua message is `string`; a raise that carries a declaration names it,
+an ordinary error message is `string`; a raise that carries a declaration names it,
 and the page links to it. It is a name rather than a type expression -- `string`,
-`any`, `never`, or a qualified `tasks.Cancellation` -- because the word after the
+`any`, `never`, or a qualified `coroutine.Cancellation` -- because the word after the
 tag ends where the condition begins. One that names nothing this file can resolve
 is `NUPP1010`, the same promise `NUPP1007` holds an `@param` to.
 
 `@raises` is the other docblock tag the checker reads as well as renders: a
 documented function that calls `error` without one is `undocumented-raise`.
-Raising is part of how a function is called, and Lua has no signature to find it
-out from.
+A function signature alone does not list the errors a call can raise.
 ]=],
         example = [=[
 local m = {}
@@ -2457,7 +2339,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Modules",
         codes = {"NUPP1002", "NUPP2004", "NUPP2101"},
         body = [=[
@@ -2471,7 +2353,7 @@ One module name belongs to one file: two files that derive the same name, under
 two include roots or as `util.nupp` beside `util/init.nupp`, each report
 NUPP1002.
 
-`require("models")` remains the explicit Lua-shaped import. A brace pattern may
+`require("models")` remains the explicit import. A brace pattern may
 select several values, with `as` for a local alias, and `type Name` selects an
 erased exported type.
 
@@ -2499,11 +2381,10 @@ valid -- every test suite is one, because the runner reads the table a suite
 returns -- but it does not gain declared-module cycle or qualified-namespace
 behavior.
 
-A `.d.nupp` file describes a module implemented elsewhere and cannot declare
-`module`. It declares the module's members and returns a value of the module's
-type, such as `local greet: function(name: string): string` followed by
-`return {greet = greet}`; `require` returns that type. A declaration file that
-returns nothing declares only globals.
+A module exports its own checked interface. Move signatures from retired
+`.d.nupp` files to the definitions in the ordinary source module, then remove
+the companion. Declare foreign symbols with `cdef function`. A dynamic
+dependency needs a checked adapter at its boundary.
 ]=],
         context = {
             [
@@ -2530,16 +2411,14 @@ return user
 ]=]
     ),
 
-    reference.Section(
-        title = "LuaJIT 3.0 syntax",
-        codes = {"NUPP2504"},
+    Section(
+        title = "Syntax extensions",
+        codes = {},
         body = [=[
-Nupp implements every LuaJIT 3.0 syntax extension and adds to them.
-
-Available: `continue`; compound assignment (`+= -= *= /= //= %= &= |=`); the
+Nupp supports `continue`; compound assignment (`+= -= *= /= //= %= &= |=`); the
 ternary `c ? a : b`; `??` for nil-coalescing; safe navigation `?.`; short
 functions `|x| -> e`; `const` bindings including `const function` and immutable
-named table fields; and the customary forms `!`, `&&`, `||`, `!=`.
+named table fields.
 
 `const M.field = value` initializes an immutable field. Inside a fresh table
 constructor, `const name = value` does the same for a named slot. `const...`
@@ -2556,9 +2435,9 @@ The checker rejects later writes through those paths. Plain `const M.field`
 remains shallow: ordinary inner fields stay mutable unless they are themselves
 declared `const`.
 
-The customary forms are legal but linted: `not`, `and`, `or` and `~=` are the
-ones Lua already has, and two forms of one thing drift apart across a codebase.
-Suppress per statement with `@allow("customary-operator")`.
+Each operator has one spelling: `not`, `and`, `or` and `~=`. The C forms `!`,
+`&&`, `||` and `!=` are syntax errors, with the word as their fix; `||` still
+opens a short function with no parameters, `|| -> e`.
 ]=],
         example = [=[
 local m = {}
@@ -2583,7 +2462,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Lints and suppression",
         codes = {"NUPP2108"},
         body = [=[
@@ -2603,17 +2482,23 @@ registry default → category → name → `@allow`.
         example = [=[
 local m = {}
 
-function m.toggle(flag: boolean): boolean
-    @allow("customary-operator")
-    local inverted = !flag
-    return inverted
+function m.sign(n: integer): integer
+    @allow("else-if")
+    if n > 0 then
+        return 1
+    else
+        if n < 0 then
+            return -1
+        end
+    end
+    return 0
 end
 
 return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Waiting and concurrency",
         codes = {},
         body = [=[
@@ -2632,27 +2517,20 @@ host's scheduling policy until the installation leaves scope, per coroutine
 rather than per process. `handler` is an ordinary value satisfying
 `coroutine.host.Handler`. Where none is installed a wait drives the
 registered readiness sources on the current thread, which is what a
-command-line program wants. In a browser application only the root coroutine
-can wait on the page; anywhere else a wait with no handler raises "cannot
-suspend here".
+command-line program wants.
 
 Libraries wait for callbacks through `coroutine.suspend` and register readiness
 sources through `coroutine.source`. `coroutine.create` and `coroutine.wrap`
 inherit the handler active at creation. An embedding host drives readiness
 sources through `coroutine.host.poll`.
 
-`nupp.tasks` runs several bodies concurrently, each in its own coroutine, and
-one body parking is what lets the next one run. A scope opened with
-`nupp.tasks.open` owns children started over time, bounds them with `limit`,
-and settles them when its local owner leaves scope. Two whole-family calls
-take a complete family instead:
+Open a scope with `coroutine.scope()`. Each `scope:spawn` starts a child
+coroutine in the same VM. The children take turns when they suspend. The
+scope waits for them when it closes. Use `limit` to bound concurrency.
 
-- `gather` returns values and errors side by side, for a caller handling each.
-- `race` returns the first settled value and its index, then cancels the rest.
-
-These share one VM and run one at a time between suspensions, so they
-are concurrency and not CPU parallelism. Cores are `work`, which runs a child on
-a `nupp.workers` lane.
+- `coroutine.gather` returns values and errors side by side.
+- `coroutine.race` returns the first settled value and its index, then cancels the rest.
+- `scope:work` runs a job in a separate VM on a worker thread for CPU parallelism.
 
 A closure that captures an owner directly cannot be stored, so a body that
 shares one client calls a function holding it rather than closing over it. The
@@ -2693,7 +2571,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Suspension regions",
         codes = {"NUPP2701", "NUPP2702"},
         body = [=[
@@ -2755,11 +2633,11 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Sendable callables",
         codes = {"NUPP2116"},
         body = [=[
-`@sendable function(...)` is a callable another isolated Lua state can
+`@sendable function(...)` is a callable another worker VM can
 reproduce. A member of a loaded module is sendable with no captures. A function
 literal expected to be sendable is outlined into its declared module and carries
 a snapshot of its activation-local captures.
@@ -2775,7 +2653,7 @@ slot, but not conversely, and a choice between a sendable and a local-only readi
 promises only what both did.
 
 An activation-local capture must be initialized before the literal is created,
-must never be reassigned, and must be copyable into another Lua state. The lane
+must never be reassigned, and must be copyable into another worker VM. The lane
 receives an independent copy, not the parent's binding or table identity. Module
 locals are reconstructed when the declared module loads in that lane.
 
@@ -2784,7 +2662,7 @@ table, a record, or an `any` actually holds is not a fact of the type, so it is
 verified when the message is built: a closure, a foreign metatable, or a cycle
 found inside one is refused at the spawn, naming the position it was found at.
 
-`work` on a `nupp.tasks` scope is what asks for this today. Its source form puts
+`work` on a `coroutine.Scope` requires a sendable function. Pass
 the callable last: `scope:work(arguments..., callable)`. See
 [workers.md](docs/learn/runtime/concurrency/workers.md).
 ]=],
@@ -2823,13 +2701,13 @@ end
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Allocation and raising regions",
         codes = {"NUPP2710", "NUPP2711", "NUPP2112"},
         body = [=[
 `@noalloc do ... end` requires every reachable modeled operation to avoid
-Nupp/Lua-managed allocation. `@noraise do ... end` independently requires that
-no modeled path raises a catchable Nupp/Lua error. Both are lexical static
+VM-managed allocation. `@noraise do ... end` independently requires that
+no modeled path raises a catchable error. Both are lexical static
 checks and erase to ordinary `do` blocks without guards or protected calls.
 
 Visible functions are inferred to a pessimistic fixed point, including
@@ -2864,7 +2742,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Comptime",
         codes = {
             "NUPP2410",
@@ -2963,7 +2841,7 @@ return m
 ]=]
     ),
 
-    reference.Section(
+    Section(
         title = "Reflection and field codecs",
         codes = {"NUPP2414", "NUPP2415", "NUPP2416", "NUPP2418"},
         body = [=[
@@ -3027,12 +2905,10 @@ return m
 }
 
 --- Everything the reader needs, in the order it is worth reading.
-reference.sections = SECTIONS
-
 --- The toolchain, for a reader that will be running it rather than reading it. Kept
 --- beside the language because knowing `check --json` carries applicable fixes is worth
 --- more to a caller than another paragraph of syntax.
-reference.tooling = [=[
+export const tooling = [=[
 Positions are 1-based byte line and column numbers everywhere, matching the
 compiler's own diagnostics. Color is off whenever output is not a terminal, so
 piped output never carries escapes.
@@ -3143,29 +3019,23 @@ end
 
 --- Generated tables belong to the language chapter as hand-written syntax
 --- sections do, but their source of truth remains the compiler registries.
-local function languageSections(): {reference.Section}
-    local sections: {reference.Section} = {}
-    for _, section in ipairs(reference.sections) do
+local function languageSections(): {Section}
+    local sections: {Section} = {}
+    for _, section in ipairs(SECTIONS) do
         sections[#sections + 1] = section
     end
+    sections[#sections + 1] = Section(title = "Built-in lints", codes = {}, body = table.concat(lintRows(), "\n"))
     sections[
         #sections + 1
-    ] = reference.Section(title = "Built-in lints", codes = {}, body = table.concat(lintRows(), "\n"))
-    sections[
-        #sections + 1
-    ] = reference.Section(
-        title = "Diagnostic codes with a worked example",
-        codes = {},
-        body = table.concat(codeRows(), "\n")
-    )
+    ] = Section(title = "Diagnostic codes with a worked example", codes = {}, body = table.concat(codeRows(), "\n"))
 
     return sections
 end
 
 local TOOLCHAIN_SECTIONS: {
-    reference.Section
+    Section
 } = {
-    reference.Section(
+    Section(
         title = "CLI commands",
         codes = {},
         body = [=[
@@ -3186,8 +3056,8 @@ JSON contract. Use the schema before automating against a command rather than
 inferring fields from an example. The CLI uses 1-based byte lines and columns.
 ]=]
     ),
-    reference.Section(title = "Working with the toolchain", codes = {}, body = reference.tooling),
-    reference.Section(
+    Section(title = "Working with the toolchain", codes = {}, body = tooling),
+    Section(
         title = "Improving test coverage",
         codes = {},
         body = [=[
@@ -3215,9 +3085,9 @@ context helps.
 }
 
 local PERFORMANCE_SECTIONS: {
-    reference.Section
+    Section
 } = {
-    reference.Section(
+    Section(
         title = "Use the least expensive evidence first",
         codes = {},
         body = [=[
@@ -3239,7 +3109,7 @@ A listing explains where to experiment. It does not prove the code runs,
 becomes hot, or is fast.
 ]=]
     ),
-    reference.Section(
+    Section(
         title = "Measure with benchmarks",
         codes = {},
         body = [=[
@@ -3255,7 +3125,7 @@ Every fork of a case counts the same work, so their scores compare. A baseline
 reports durations against a margin rather than failing on them.
 ]=]
     ),
-    reference.Section(
+    Section(
         title = "Prove a change helped",
         codes = {},
         body = [=[
@@ -3272,20 +3142,20 @@ survives review.
 
 --- Chapters make the document scannable in a prompt and allow structured consumers to
 --- distinguish language rules from workflows for using the compiler.
-reference.chapters = {
-    reference.Chapter(
+export const chapters = {
+    Chapter(
         name = "language",
         title = "Language",
         summary = "Nupp syntax, types, runtime constructs, lints, and diagnostics.",
         sections = languageSections()
     ),
-    reference.Chapter(
+    Chapter(
         name = "cli",
         title = "CLI",
         summary = "Nupp commands, JSON contracts, testing, and coverage workflows.",
         sections = TOOLCHAIN_SECTIONS
     ),
-    reference.Chapter(
+    Chapter(
         name = "performance",
         title = "Performance",
         summary = "Nupp compiler evidence, benchmarks, and the performance workflow.",
@@ -3294,10 +3164,8 @@ reference.chapters = {
     ),
 }
 
---- Finds the chapter named by the CLI, without making callers know how the chapters are
---- stored or what their display headings are.
-function reference.chapter(name: string): reference.Chapter?
-    for _, chapter in ipairs(reference.chapters) do
+local function findChapter(name: string): Chapter?
+    for _, chapter in ipairs(chapters) do
         if chapter.name == name then
             return chapter
         end
@@ -3311,7 +3179,7 @@ end
 ---
 --- The same rule GitHub and the documentation site slugify headings with, so a pointer
 --- copied out of a diagnostic, a doc page or this reference all name the same section.
-function reference.slug(title: string): string
+export function slug(title: string): string
     local text = title:lower():gsub("[^%w]+", "-")
 
     return (text:gsub("^%-+", ""):gsub("%-+$", ""))
@@ -3324,11 +3192,11 @@ end
 --- `#anchor`, or the heading written out. Everything before a `#` is a file name this
 --- reference does not have and does not need, since the anchor is what identifies
 --- the section.
-function reference.findSection(name: string): (reference.Section?, reference.Chapter?)
-    local wanted = reference.slug((name:match("#(.*)$") or name))
-    for _, chapter in ipairs(reference.chapters) do
+export function findSection(name: string): (Section?, Chapter?)
+    local wanted = slug((name:match("#(.*)$") or name))
+    for _, chapter in ipairs(chapters) do
         for _, section in ipairs(chapter.sections) do
-            if reference.slug(section.title) == wanted then
+            if slug(section.title) == wanted then
                 return section, chapter
             end
         end
@@ -3369,7 +3237,7 @@ local function pageSection(source: string, anchor: string): (string?, string?)
             body[#body + 1] = line
         elseif hashes and text and (named or anchor == "" or headingId(text) == anchor) then
             title, level = text:gsub("`", ""), anchor == "" and 0 or #hashes
-        elseif not fence and anchor ~= "" and line:find('<a id="' .. anchor .. '"', 1, true) then
+        elseif not fence and anchor ~= "" and line:find("<a id=\"" .. anchor .. "\"", 1, true) then
             named = true
         end
     end
@@ -3396,6 +3264,34 @@ local function indexEntry(entry: explain.Entry): string
     return table.concat(out, "\n")
 end
 
+--- Every section that says what one diagnostic code means, with its chapter.
+---
+--- This is the loop a diagnostic already half-closes: every one carries the code that
+--- reports it, and every section records the codes it covers, so holding a code is
+--- enough to reach the prose about it without reading the chapter it sits in.
+export function sectionsFor(code: string): {{
+    section: Section,
+    chapter: Chapter
+}}
+    local found: {{
+        section: Section,
+        chapter: Chapter
+    }} = {}
+    local wanted = code:upper()
+    for _, chapter in ipairs(chapters) do
+        for _, section in ipairs(chapter.sections) do
+            for _, listed in ipairs(section.codes) do
+                if listed:upper() == wanted then
+                    found[#found + 1] = {section = section, chapter = chapter}
+                    break
+                end
+            end
+        end
+    end
+
+    return found
+end
+
 --- What a `docs` pointer names when no section of this reference has its anchor.
 ---
 --- A diagnostic's pointer names the documentation, which is a larger thing than this
@@ -3408,23 +3304,23 @@ end
 --- @param pointer a `docs` pointer, `path#anchor` or a module name
 --- @param root the directory the documentation pages are under, if any
 --- @return the sections it names, empty when nothing answers it
-function reference.pointerSections(pointer: string, root: string?): {{
-    section: reference.Section,
-    chapter: reference.Chapter
+export function pointerSections(pointer: string, root: string?): {{
+    section: Section,
+    chapter: Chapter
 }}
     local found: {{
-        section: reference.Section,
-        chapter: reference.Chapter
+        section: Section,
+        chapter: Chapter
     }} = {}
     local path, anchor = pointer:match("^([^#]*)#?(.*)$")
     path, anchor = path or pointer, anchor or ""
-    local chapter = reference.chapters[1]
+    local chapter = chapters[1]
     if path == "docs/api.md" and (anchor == "annotations" or anchor:match("^annotation%-")) then
         local items = require("nupp.tools.doc.annotationapi").items()
         for _, item in ipairs(items) do
             if item.path == anchor or anchor == "annotations" then
-                local body = require("nupp.tools.doc.markdown").itemBody(item)
-                local section = reference.Section(title = item.name, body = body, codes = {}, origin = path)
+                local body = require("nupp.tools.doc.internal.markdown").itemBody(item)
+                local section = Section(title = item.name, body = body, codes = {}, origin = path)
                 found[#found + 1] = {section = section, chapter = chapter}
             end
         end
@@ -3434,7 +3330,7 @@ function reference.pointerSections(pointer: string, root: string?): {{
     if path == "docs/reference/diagnostics.md" and code:match("^NUPP%d+$") then
         local entry = explain.lookup(code)
         if entry and not entry.family then
-            local section = reference.Section(
+            local section = Section(
                 title = code,
                 body = indexEntry(entry),
                 codes = {code},
@@ -3449,7 +3345,7 @@ function reference.pointerSections(pointer: string, root: string?): {{
     if source then
         local title, body = pageSection(source, anchor)
         if title and body then
-            local section = reference.Section(title = title, body = body, codes = {}, origin = path)
+            local section = Section(title = title, body = body, codes = {}, origin = path)
             found[1] = {section = section, chapter = chapter}
             return found
         end
@@ -3457,7 +3353,7 @@ function reference.pointerSections(pointer: string, root: string?): {{
     local seen: {[string]: boolean} = {}
     for _, entry in ipairs(explain.entries) do
         if entry.docs == pointer then
-            for _, covering in ipairs(reference.sectionsFor(entry.code)) do
+            for _, covering in ipairs(sectionsFor(entry.code)) do
                 if not seen[covering.section.title] then
                     seen[covering.section.title] = true
                     found[#found + 1] = covering
@@ -3469,55 +3365,27 @@ function reference.pointerSections(pointer: string, root: string?): {{
     return found
 end
 
---- Every section that says what one diagnostic code means, with its chapter.
----
---- This is the loop a diagnostic already half-closes: every one carries the code that
---- reports it, and every section records the codes it covers, so holding a code is
---- enough to reach the prose about it without reading the chapter it sits in.
-function reference.sectionsFor(code: string): {{
-    section: reference.Section,
-    chapter: reference.Chapter
-}}
-    local found: {{
-        section: reference.Section,
-        chapter: reference.Chapter
-    }} = {}
-    local wanted = code:upper()
-    for _, chapter in ipairs(reference.chapters) do
-        for _, section in ipairs(chapter.sections) do
-            for _, listed in ipairs(section.codes) do
-                if listed:upper() == wanted then
-                    found[#found + 1] = {section = section, chapter = chapter}
-                    break
-                end
-            end
-        end
-    end
-
-    return found
-end
-
 --- The short discovery response for `nupp reference`: enough to choose a focused
 --- chapter without having to pay for the complete reference first.
-function reference.catalog(): string
+export function catalog(): string
     local out: {string} = {"Nupp reference chapters", ""}
     local widest: integer = 0
-    for _, chapter in ipairs(reference.chapters) do
+    for _, chapter in ipairs(chapters) do
         if #chapter.name > widest then
             widest = #chapter.name
         end
     end
-    for _, chapter in ipairs(reference.chapters) do
+    for _, chapter in ipairs(chapters) do
         out[#out + 1] = ("  %s %s"):format(pad(chapter.name, widest), chapter.summary)
     end
     out[#out + 1] = ""
     -- The sections, not only the chapters. A reader who cannot see what the slices
     -- are guesses at them, and a guess that misses costs a whole chapter: the
     -- language reference is over thirteen thousand words.
-    for _, chapter in ipairs(reference.chapters) do
+    for _, chapter in ipairs(chapters) do
         out[#out + 1] = chapter.title .. " sections"
         for _, section in ipairs(chapter.sections) do
-            out[#out + 1] = "  " .. reference.slug(section.title)
+            out[#out + 1] = "  " .. slug(section.title)
         end
         out[#out + 1] = ""
     end
@@ -3532,7 +3400,7 @@ end
 
 --- Renders a section at a caller-chosen heading depth. Both a whole reference and a
 --- focused chapter use this, keeping the examples and diagnostic links identical.
-local function renderSection(out: {string}, section: reference.Section, level: integer, includeHeading: boolean?)
+local function renderSection(out: {string}, section: Section, level: integer, includeHeading: boolean?)
     if includeHeading ~= false then
         out[#out + 1] = heading(level, section.title)
         out[#out + 1] = ""
@@ -3573,7 +3441,7 @@ local function renderSection(out: {string}, section: reference.Section, level: i
     end
 end
 
-local function renderChapter(out: {string}, chapter: reference.Chapter, level: integer)
+local function renderChapter(out: {string}, chapter: Chapter, level: integer)
     for _, section in ipairs(chapter.sections) do
         renderSection(out, section, level)
     end
@@ -3583,7 +3451,7 @@ end
 ---
 --- @param opts `level` shifts every heading, for embedding under a page title
 --- @return the whole document
-function reference.markdown(opts: {level: integer?}?): string
+export function markdown(opts: {level: integer?}?): string
     local base = opts and opts.level or 1
     local out: {string} = {}
     out[#out + 1] = heading(base, "Nupp reference")
@@ -3598,7 +3466,7 @@ function reference.markdown(opts: {level: integer?}?): string
         out[#out + 1] = line
     end
     out[#out + 1] = ""
-    for _, chapter in ipairs(reference.chapters) do
+    for _, chapter in ipairs(chapters) do
         out[#out + 1] = heading(base + 1, chapter.title)
         out[#out + 1] = ""
         renderChapter(out, chapter, base + 2)
@@ -3616,7 +3484,7 @@ end
 --- @param section the section to render
 --- @param chapter the chapter that gives the section its context
 --- @return standalone Markdown for the section
-function reference.sectionMarkdown(section: reference.Section, chapter: reference.Chapter): string
+export function sectionMarkdown(section: Section, chapter: Chapter): string
     local from = section.origin and "From " .. section.origin .. "."
         or "From the Nupp " .. chapter.title .. " reference."
     local out: {string} = {"# " .. section.title, "", from, ""}
@@ -3629,7 +3497,7 @@ end
 ---
 --- @param chapter the chapter to render
 --- @return standalone Markdown for the chapter
-function reference.chapterMarkdown(chapter: reference.Chapter): string
+export function chapterMarkdown(chapter: Chapter): string
     local out: {string} = {"# Nupp " .. chapter.title .. " reference", "", chapter.summary, ""}
     renderChapter(out, chapter, 2)
     return (table.concat(out, "\n"):gsub("\n+$", ""))
@@ -3641,7 +3509,7 @@ end
 ---
 --- @param chapter a focused chapter, or nil for the complete language skill
 --- @return SKILL.md, ready to write into a skills directory
-function reference.skill(chapter: reference.Chapter?): string
+export function skill(chapter: Chapter?): string
     local out: {string} = {}
     out[#out + 1] = "---"
     out[#out + 1] = "name: " .. (chapter and "nupp-" .. chapter.name or "nupp")
@@ -3662,23 +3530,23 @@ function reference.skill(chapter: reference.Chapter?): string
     end
     out[#out + 1] = "---"
     out[#out + 1] = ""
-    out[#out + 1] = chapter and reference.chapterMarkdown(chapter) or reference.markdown()
+    out[#out + 1] = chapter and chapterMarkdown(chapter) or markdown()
 
     return table.concat(out, "\n")
 end
 
 --- One or more sections as an agent skill, the way `reference.skill` wraps a chapter:
 --- frontmatter naming the skill after the first section, then the sections themselves.
-function reference.sectionSkill(found: {{
-    section: reference.Section,
-    chapter: reference.Chapter
+export function sectionSkill(found: {{
+    section: Section,
+    chapter: Chapter
 }}): string
     local titles: {string} = {}
     for _, one in ipairs(found) do
         titles[#titles + 1] = one.section.title
     end
-    local slug = titles[1]:lower():gsub("[^%w]+", "-"):gsub("^%-+", ""):gsub("%-+$", "")
-    local out: {string} = {"---", "name: nupp-" .. slug, "description: >-"}
+    local anchor = slug(titles[1])
+    local out: {string} = {"---", "name: nupp-" .. anchor, "description: >-"}
     local description = "The Nupp reference on " .. table.concat(
         titles,
         ", "
@@ -3690,11 +3558,16 @@ function reference.sectionSkill(found: {{
     out[#out + 1] = ""
     local parts: {string} = {}
     for _, one in ipairs(found) do
-        parts[#parts + 1] = reference.sectionMarkdown(one.section, one.chapter)
+        parts[#parts + 1] = sectionMarkdown(one.section, one.chapter)
     end
     out[#out + 1] = table.concat(parts, "\n\n")
 
     return table.concat(out, "\n")
 end
 
-export = reference
+--- Everything the reader needs, in the order it is worth reading.
+export const sections = SECTIONS
+
+--- Finds the chapter named by the CLI, without making callers know how the chapters are
+--- stored or what their display headings are.
+export const chapter = findChapter

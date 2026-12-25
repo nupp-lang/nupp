@@ -121,8 +121,8 @@ function M.windowsShellRemainsAvailableWhenASuiteReplacesPopen()
     end
     args.execute = processIo.popen
 
-    local pipe = popen("printf 'piece report'", "r")
-    test.eq(read(temporary .. ".sh"), "printf 'piece report'\n")
+    local pipe = popen("printf \"piece report\"", "r")
+    test.eq(read(temporary .. ".sh"), "printf \"piece report\"\n")
     test.eq(pipe:read("*a"), "piece report")
     pipe:_drop()
     test.eq(pipe:close(), true)
@@ -131,7 +131,7 @@ function M.windowsShellRemainsAvailableWhenASuiteReplacesPopen()
     test.eq(received[1][2], temporary .. ".sh")
     test.eq(received[2], "r")
     test.eq(io.open(temporary .. ".sh", "rb"), nil)
-    test.eq(execute("printf 'piece report'"), 0)
+    test.eq(execute("printf \"piece report\""), 0)
     test(executed:find("C:/Program Files/Git/bin/bash.exe", 1, true))
 end
 
@@ -313,7 +313,7 @@ function M.classifiesNestedSuitesFromTheirActualSources()
     local deeper = dir .. "/tests/nested/deeper"
     assert(fs.mkdir(deeper))
     write(deeper .. "/puretest.lua", "return {passes = function() end}\n")
-    write(deeper .. "/shelltest.lua", "return {passes = function() os.execute('exit 0') end}\n")
+    write(deeper .. "/shelltest.lua", "return {passes = function() os.execute(\"exit 0\") end}\n")
     write(deeper .. "/isolatedtest.lua", "return {passes = function() package.loaded.sentinel = nil end}\n")
     test.eq(run(dir, "--lane=shared --list-suites"), "puretest\n")
     test.eq(run(dir, "--lane=shell --list-suites"), "shelltest\n")
@@ -2351,7 +2351,7 @@ function M.runtimeRequirementsHoldBackWhatTheEngineCannotRun()
     )
     write(
         dir .. "/tests/groups.lua",
-        "return {}, {scopes = {vmonlytest = 'unit', coreonlytest = 'unit', mixedtest = 'unit'}, runtimes = {"
+        "return {}, {scopes = {vmonlytest = \"unit\", coreonlytest = \"unit\", mixedtest = \"unit\"}, runtimes = {"
         .. "vmonlytest = {runtime = 'vm', reason = 'vm reason'}, "
         .. "coreonlytest = {runtime = 'core', reason = 'core reason'}, "
         .. "['mixedtest/vmcase'] = {runtime = 'vm', reason = 'vm case'}, "
@@ -2377,7 +2377,7 @@ function M.runtimeRequirementsHoldBackWhatTheEngineCannotRun()
     test.eq(byId[other .. "onlytest/<load>"].status, "failed")
     write(
         dir .. "/tests/groups.lua",
-        "return {}, {scopes = {vmonlytest = 'unit', coreonlytest = 'unit', mixedtest = 'unit'}, runtimes = {"
+        "return {}, {scopes = {vmonlytest = \"unit\", coreonlytest = \"unit\", mixedtest = \"unit\"}, runtimes = {"
         .. "gonetest = {runtime = 'vm', reason = 'stale'}}}\n"
     )
     test.matches(run(dir, "--list-suites"), "gonetest, which names no suite")

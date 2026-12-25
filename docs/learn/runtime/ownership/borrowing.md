@@ -77,11 +77,11 @@ local record SocketHandle
     descriptor: integer
 end
 
-local function closeSocket(takes socket: SocketHandle): nil
+local function close(takes socket: SocketHandle): nil
     close(socket.descriptor)
 end
 
-global type Socket = affine(SocketHandle, closeSocket)
+local type Socket = affine(SocketHandle, close)
 ```
 
 There is no structural `Drop` inference. A foreign pointer or type with several
@@ -164,11 +164,11 @@ local record File
     end
 
     function destroy(takes self): nil
-        nativeClose(self.descriptor)
+        nativeclose(self.descriptor)
     end
 end
 
-local file = File(nativeOpen("notes.txt"))
+local file = File(nativeopen("notes.txt"))
 ```
 
 The constructor still builds and returns `File`; its result annotation adds the
@@ -185,7 +185,7 @@ result, or moving into another affine location transfers the obligation instead:
 
 ```nupp:fragment
 local function peek(path: string): string
-    local file = File(nativeOpen(path))
+    local file = File(nativeopen(path))
     local head = file:read(16)
     own.drop(file)
     return head
@@ -202,8 +202,8 @@ exactly once:
 
 ```nupp:fragment
 local function copy(from: string, to: string): nil
-    local source = File(nativeOpen(from))
-    local sink = File(nativeOpen(to))
+    local source = File(nativeopen(from))
+    local sink = File(nativeopen(to))
     sink:write(source:read(4096))
 end -- destroys `sink`, then `source`
 ```
@@ -263,7 +263,7 @@ discharge every affine field on every path.
 A closure with `takes (capture)` is an affine, single-shot callable:
 
 ```nupp:fragment
-local file = File(nativeOpen("notes.txt"))
+local file = File(nativeopen("notes.txt"))
 local finish = function(): nil takes (file)
     print(file:read(16))
     own.drop(file)
@@ -294,7 +294,7 @@ local function checksum(borrows file: File): integer
     return hash(file:read(4096))
 end
 
-local file = File(nativeOpen("notes.txt"))
+local file = File(nativeopen("notes.txt"))
 print(checksum(file)) -- `file` is still live and still owed a close
 own.drop(file)
 ```
@@ -522,9 +522,9 @@ interval to a child view:
 
 ```nupp:fragment
 @unsafe do
-    local left = own.region(storage, leftView, 1, 8)
-    local right = own.region(storage, rightView, 9, 16)
-    writeBoth(left, right)
+    local left = own.region(storage, leftview, 1, 8)
+    local right = own.region(storage, rightview, 9, 16)
+    writeboth(left, right)
 end
 ```
 
@@ -542,7 +542,7 @@ reported:
 
 ```nupp:fragment
 local function run(again: boolean): nil
-    local value = File(nativeOpen("notes.txt"))
+    local value = File(nativeopen("notes.txt"))
     while again do
         own.drop(value) -- NUPP2609: the second iteration has nothing to drop
     end

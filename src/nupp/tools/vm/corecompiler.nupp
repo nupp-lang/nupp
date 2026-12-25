@@ -99,6 +99,23 @@ local function fail(message: string, status: integer): integer
     return status
 end
 
+local function aotOwners(configured: string?): {integer}?
+    if configured == nil or configured == "" then
+        return nil
+    end
+    local owners: {integer} = {}
+    local previous = -1
+    for field in configured:gmatch("[^,]+") do
+        local owner = assert(math.tointeger(tonumber(field)), "invalid ahead-of-time owner ordinal")
+        assert(owner > previous, "ahead-of-time owner ordinals must be distinct and ascending")
+        owners[#owners + 1] = owner
+        previous = owner
+    end
+    assert(table.concat(owners, ",") == configured, "ahead-of-time owners must be comma-separated ordinals")
+
+    return owners
+end
+
 --- Runs the command with `argv`, the arguments after its name.
 ---
 --- @return the process exit status
@@ -136,7 +153,15 @@ export function main(argv: {string}): integer
             local base = fs.basename(fixture)
             caseName, name = guestbuild.declareProgram(fixture), base .. ".bundle"
         end
-        local bytes = producer.bundle(caseName, SCRATCH)
+        local mode = os.getenv("NUPP_CORE_CATALOG") or ""
+        local selection = mode:match("^bundled:(.*)$")
+        local profile = selection and selection:match("^@(.+)$") or nil
+        local bytes = producer.bundle(
+            caseName,
+            SCRATCH,
+            not profile and aotOwners(selection) or nil,
+            profile and assert(fs.readFile(profile)) or nil
+        )
         assert(fs.exists(output as string) or fs.mkdir(output as string), "cannot create " .. output)
         local path = fs.join(output, name)
         local written, why = fs.writeFile(path, bytes)

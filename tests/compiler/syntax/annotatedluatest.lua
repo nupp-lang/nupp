@@ -452,15 +452,15 @@ local record User
     @json(omit = true)
     secret: string = "default"
 end
-local user, problem = User.fromJSON('{"user_name":"Ada","extra":true}')
+local user, problem = User.fromJSON("{\"user_name\":\"Ada\",\"extra\":true}")
 assert(user ~= nil and problem == nil and user.name == "Ada")
-local absent, failure = User.fromJSON('{"user_name":false}')
+local absent, failure = User.fromJSON("{\"user_name\":false}")
 assert(absent == nil and type(failure) == "string")
 local buffer = bytes.Buffer.create()
 local writer = syntax.Writer.of(buffer)
 assert(user):writeJSON(writer)
 writer:close()
-assert(buffer:tostring() == '{"user_name":"Ada"}')
+assert(buffer:tostring() == "{\"user_name\":\"Ada\"}")
 assert(user:debug():find("Ada", 1, true))
 ]]
     local plan, problem = migrate.plan(source, "serialization-migration.nupp", nil, sharedEnv())
@@ -519,7 +519,7 @@ local record Child
 end
 @derive(nupp.derive.JSON)
 local record Parent child: Child end
-return Parent.fromJSON('{"child":{"wire":"value"}}')
+return Parent.fromJSON("{\"child\":{\"wire\":\"value\"}}")
 ]]
     local plan, problem = migrate.plan(source, "nested-policy.nupp", nil, sharedEnv())
     assert(plan == nil and problem:find("nested JSON policies", 1, true), tostring(problem))
@@ -544,7 +544,7 @@ function M.serializationMigrationDefersForwardMappingsUntilUse()
 local record Parent child: Child end
 @derive(nupp.derive.JSON)
 local record Child value: string end
-local restored, problem = Parent.fromJSON('{"child":{"value":"forward"}}')
+local restored, problem = Parent.fromJSON("{\"child\":{\"value\":\"forward\"}}")
 assert(restored ~= nil and problem == nil and restored.child.value == "forward")
 ]]
     local plan, problem = migrate.plan(source, "forward-policy.nupp", nil, sharedEnv())
@@ -572,7 +572,7 @@ end
 local record Envelope
     value: First | Second
 end
-local value = Envelope.fromJSON('{}')
+local value = Envelope.fromJSON("{}")
 ]]
     local plan, problem = migrate.plan(source, "record-union.nupp", nil, sharedEnv())
     assert(plan == nil and tostring(problem):find("explicit union adapter", 1, true), tostring(problem))

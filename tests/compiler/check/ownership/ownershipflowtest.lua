@@ -205,4 +205,169 @@ function M.emptyFactsPreserveOwnershipQualifiers()
     assert(owner ~= empty and owner.obligation)
 end
 
+local BATCH_LOANS = [[
+local spans = require("bytes.span")
+
+local interface Ticket
+    join: function(takes self: Ticket): integer
+end
+
+local function close(takes _ticket: Ticket): nil
+end
+
+local interface Batch
+    submit: function<T, I, const Out: string, const In: string>(
+        borrows self: Batch,
+        exclusive output: spans.WriteSpan<T, Out>,
+        borrows input: spans.Span<I, In>
+    ): affine(Ticket, close) borrows (self, output, input)
+    cancel: function(borrows self: Batch): nil
+end
+
+local batch: Batch = nil as any
+]]
+
+local PARTITION_LOANS = BATCH_LOANS
+    .. [[
+local source = ffi.new<int32[1]>()
+local input = spans.fromcarray(source, 1)
+local storage = ffi.new<int32[8]>()
+local output = spans.writecarray(storage, 8)
+local split = output:splitat(4)
+]]
+
+local function checkPartitionLoans(body, rejected, setup)
+    local found = diagnostics((setup or PARTITION_LOANS) .. body)
+    if rejected then
+        assert(#found > 0, "expected a partition loan conflict")
+        for _, issue in ipairs(found) do
+            assert(issue.code == rejected, issue.msg)
+        end
+    else
+        assert(#found == 0, found[1] and found[1].msg)
+    end
+end
+
+function M.partitionTicketsKeepSeparateWritersAndShareReaders()
+    checkPartitionLoans(
+        [[
+local first = batch:submit(split.left, input)
+local second = batch:submit(split.right, input)
+batch:cancel()
+local _first = first:join()
+split.left[1] = 1 as int32
+local _second = second:join()
+split.right[1] = 2 as int32
+]]
+    )
+    checkPartitionLoans(
+        [[
+local first = batch:submit(split.left, input)
+local second = batch:submit(split.left, input)
+local _first = first:join()
+local _second = second:join()
+]],
+        "NUPP2607"
+    )
+end
+
+function M.columnarPartitionsLendDisjointRowsAndKeepTheirLoansUntilJoin()
+    local setup = BATCH_LOANS .. [[
+local struct Position
+    x: float32
+    velocity: float32
+end
+
+]]
+    local body = [[
+local function update(
+    borrows batch: Batch,
+    exclusive whole: spans.WriteSpan<Position, "columnar">,
+    borrows input: spans.Span<float32>
+): nil
+    local offset = whole:splitat(2)
+    local split = offset.right:splitat(4)
+    local first = batch:submit(split.left, input)
+    local second = batch:submit(split.right, input)
+    batch:cancel()
+    offset.left[1].x = 7.0
+    local _first = first:join()
+    split.left[1].x = 1.0
+    local _second = second:join()
+    split.right[1].velocity = 2.0
+end
+]]
+    checkPartitionLoans(body, nil, setup)
+    checkPartitionLoans((body:gsub("offset%.left", "split.left")), "NUPP2607", setup)
+end
+
+function M.partitionTicketLoansEndAtJoinAndSurviveAConditionalJoin()
+    checkPartitionLoans(
+        [[
+local first = batch:submit(split.left, input)
+batch:cancel()
+split.left[1] = 1 as int32
+local _result = first:join()
+]],
+        "NUPP2607"
+    )
+    checkPartitionLoans(
+        [[
+local first = batch:submit(split.left, input)
+if math.random() > 0.5 then
+    local _result = first:join()
+end
+split.left[1] = 1 as int32
+]],
+        "NUPP2607"
+    )
+    checkPartitionLoans(
+        [[
+local first = batch:submit(split.left, input)
+if math.random() > 0.5 then
+    local _result = first:join()
+else
+    local _result = first:join()
+end
+split.left[1] = 1 as int32
+]]
+    )
+end
+
+function M.partitionTicketLoansCheckNativeIndexingAndSameStatementSubmission()
+    checkPartitionLoans(
+        [[
+local first = batch:submit(split.left, input)
+batch:cancel()
+source[0] = 9 as int32
+local _result = first:join()
+]],
+        "NUPP2607"
+    )
+    checkPartitionLoans(
+        [[
+local first = batch:submit(split.left, input)
+local _value = storage[0]
+local _result = first:join()
+]],
+        "NUPP2607"
+    )
+    checkPartitionLoans(
+        [[
+local first = batch:submit(split.left, input)
+local _input = source[0]
+local _result = first:join()
+source[0] = 1 as int32
+]]
+    )
+    checkPartitionLoans(
+        [[
+local first, second = batch:submit(split.left, input), batch:submit(split.left, input)
+local _first = first:join()
+local _second = second:join()
+]],
+        "NUPP2607"
+    )
+end
+
 return M

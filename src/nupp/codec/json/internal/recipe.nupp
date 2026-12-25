@@ -1,0 +1,521 @@
+@!internal
+module nupp.codec.json.internal.recipe
+
+--[[
+A schema decoder for the portable JSON provider: the `compileserde` and
+`decodeserde` hooks of `serde.json.internal.contracts`, written in Nupp.
+
+A serde recipe is compiled once into one reader function per node. A structure
+looks its members up by wire name in a table built at compile time and fills
+its values by index, so decoding builds no key strings beyond the token, no
+intermediate document and no visitor per member. Whitespace, strings and
+numbers are each found with one pattern search instead of a step per byte.
+
+The decoder only answers inputs it reads in full. Anything else, from a syntax
+error to an unknown member or a model constructor that raises, gives up and
+reports `FALLBACK`, so the checked reader decodes that input again and reports
+it exactly as it would have without this decoder.
+]]
+-- The string library's functions, called directly: a method call on a string
+-- costs several times what the function it reaches does.
+local sbyte, sfind, ssub = string.byte, string.find, string.sub
+
+-- Up to this many bytes are checked one at a time; a longer run takes one
+-- pattern search, which costs about as much as a dozen byte reads.
+const SHORT = 12
+
+--- Whether bytes `first` to `last` of `text` are printable ASCII with no quote
+--- and no backslash: bytes that are valid UTF-8 and mean themselves inside a
+--- JSON string.
+export function plain(text: string, first: integer, last: integer): boolean
+    if last - first >= SHORT then
+        local found = sfind(text, "[%z\1-\31\"\\\128-\255]", first)
+        return found == nil or found > last
+    end
+    for at = first, last do
+        local byte = sbyte(text, at) as integer
+        if byte < 32 or byte == 34 or byte == 92 or byte >= 128 then
+            return false
+        end
+    end
+
+    return true
+end
+
+--- What `decode` reports when the checked reader must take the input instead.
+export const FALLBACK = "nupp.json.recipe: fallback"
+
+local GIVE_UP: table = {}
+
+-- What an optional member reads for JSON null. Only a structure member may
+-- hold it, which records the member as seen and stores nothing.
+local NULL: table = {}
+
+local text: string = ""
+local position: integer = 1
+
+local function giveUp(): never
+    error(GIVE_UP, 0)
+end
+
+local function space(): nil
+    local byte = sbyte(text, position)
+    while byte == 32 or byte == 9 or byte == 10 or byte == 13 do
+        position += 1
+        byte = sbyte(text, position)
+    end
+end
+
+local function expect(byte: integer): nil
+    space()
+    if sbyte(text, position) ~= byte then
+        giveUp()
+    end
+    position += 1
+end
+
+-- The next string token's value. A string with an escape is handed to the
+-- general decoder for its token alone.
+local escaped: function(token: string): string? = function(_: string): string?
+    return nil
+end
+
+local function readString(): string
+    space()
+    local start = position
+    if sbyte(text, start) ~= 34 then
+        giveUp()
+    end
+    local stop = sfind(text, "\"", start + 1, true)
+    if stop == nil then
+        giveUp()
+    end
+    if plain(text, start + 1, stop - 1) then
+        position = stop + 1
+        return ssub(text, start + 1, stop - 1)
+    end
+    -- Not plain: find the real closing quote past any escapes, and decode the
+    -- token as the general decoder does, which also checks its UTF-8.
+    local at = start + 1
+    while true do
+        local byte = sbyte(text, at)
+        if byte == nil then
+            giveUp()
+        elseif byte == 92 then
+            at += 2
+        elseif byte == 34 then
+            break
+        else
+            at += 1
+        end
+    end
+    local value = escaped(ssub(text, start, at))
+    if value == nil then
+        giveUp()
+    end
+    position = at + 1
+
+    return value
+end
+
+-- A member name, when its bytes up to the next quote are a known wire name.
+-- A wire name holds no backslash, so such bytes spell exactly that name and
+-- need no check of their own. Any other name is read as a string.
+local function readKey(indexes: {[string]: integer}): integer?
+    space()
+    local start = position
+    if sbyte(text, start) ~= 34 then
+        giveUp()
+    end
+    local stop = sfind(text, "\"", start + 1, true)
+    if stop ~= nil then
+        local index = indexes[ssub(text, start + 1, stop - 1)]
+        if index ~= nil then
+            position = stop + 1
+            return index
+        end
+    end
+
+    return nil
+end
+
+local function digits(at: integer): integer
+    local byte = sbyte(text, at)
+    while byte ~= nil and byte >= 48 and byte <= 57 do
+        at += 1
+        byte = sbyte(text, at)
+    end
+
+    return at
+end
+
+-- Whether the number `readNumber` last read had no fraction and no exponent.
+local integral = false
+
+local function readNumber(): string
+    space()
+    local start = position
+    local first = sbyte(text, start) == 45 and start + 1 or start
+    local at = digits(first)
+    if at == first or sbyte(text, first) == 48 and at > first + 1 then
+        giveUp()
+    end
+    local whole = true
+    local byte = sbyte(text, at)
+    if byte == 46 then
+        whole = false
+        local fraction = digits(at + 1)
+        if fraction == at + 1 then
+            giveUp()
+        end
+        at = fraction
+        byte = sbyte(text, at)
+    end
+    if byte == 101 or byte == 69 then
+        whole = false
+        local sign = sbyte(text, at + 1)
+        local from = (sign == 43 or sign == 45) and at + 2 or at + 1
+        local exponent = digits(from)
+        if exponent == from then
+            giveUp()
+        end
+        at = exponent
+    end
+    integral = whole
+    position = at
+
+    return ssub(text, start, at - 1)
+end
+
+local function readBoolean(): boolean
+    space()
+    local byte = sbyte(text, position)
+    if byte == 116 and ssub(text, position, position + 3) == "true" then
+        position += 4
+        return true
+    elseif byte == 102 and ssub(text, position, position + 4) == "false" then
+        position += 5
+        return false
+    end
+    giveUp()
+end
+
+-- Whether the container that is open continues, after one of its values.
+local function more(close: integer): boolean
+    space()
+    local byte = sbyte(text, position)
+    position += 1
+    if byte == 44 then
+        return true
+    elseif byte ~= close then
+        giveUp()
+    end
+
+    return false
+end
+
+-- Whether a container opened with `open` holds anything, consuming it when empty.
+local function begin(open: integer, close: integer): boolean
+    expect(open)
+    space()
+    if sbyte(text, position) == close then
+        position += 1
+        return false
+    end
+
+    return true
+end
+
+local type Read = function(): any
+
+local compileNode: function(recipe: any, compiled: {[any]: Read}): Read?
+
+local function integerReader(recipe: any): Read
+    local minimum: number? = recipe.minimum
+    local maximum: number? = recipe.maximum
+
+    return function(): any
+        local token = readNumber()
+        -- A token with a fraction or an exponent is the checked reader's:
+        -- a sized integer refuses it, and an unsized one keeps the float
+        -- it spells, which narrowing here would turn into an integer.
+        if not integral then
+            giveUp()
+        end
+        local number = tonumber(token)
+        local value = number ~= nil and math.tointeger(number) or nil
+        if value == nil then
+            giveUp()
+        end
+        if minimum ~= nil and value < minimum or maximum ~= nil and value > maximum then
+            giveUp()
+        end
+
+        return value
+    end
+end
+
+local function numberReader(): any
+    local value = tonumber(readNumber())
+    if value == nil or value ~= value or value == math.huge or value == -math.huge then
+        giveUp()
+    end
+
+    return value
+end
+
+-- A container member's value; a null there is left to the checked reader.
+local function present(value: any): any
+    if value == NULL then
+        giveUp()
+    end
+
+    return value
+end
+
+local function optionalReader(element: Read): Read
+    return function(): any
+        space()
+        if sbyte(text, position) == 110 and ssub(text, position, position + 3) == "null" then
+            position += 4
+            return NULL
+        end
+
+        return element()
+    end
+end
+
+local function literalReader(target: Read, values: {[any]: boolean}): Read
+    return function(): any
+        local value = target()
+        if not values[value] then
+            giveUp()
+        end
+
+        return value
+    end
+end
+
+local function listReader(element: Read): Read
+    return function(): any
+        local values: {any} = {}
+        if begin(91, 93) then
+            local count: integer = 0
+            repeat
+                count += 1
+                values[count] = present(element())
+            until not more(93)
+        end
+
+        return values
+    end
+end
+
+local function tupleReader(items: {Read}): Read
+    return function(): any
+        local values: {any} = {}
+        local count: integer = 0
+        if begin(91, 93) then
+            repeat
+                count += 1
+                local item = items[count]
+                if item == nil then
+                    giveUp()
+                end
+                values[count] = present(item())
+            until not more(93)
+        end
+        if count ~= #items then
+            giveUp()
+        end
+
+        return values
+    end
+end
+
+local function mapReader(value: Read): Read
+    return function(): any
+        local values: {[string]: any} = {}
+        if begin(123, 125) then
+            repeat
+                local key = readString()
+                if values[key] ~= nil then
+                    giveUp()
+                end
+                expect(58)
+                values[key] = present(value())
+            until not more(125)
+        end
+
+        return values
+    end
+end
+
+local function structureReader(recipe: any, compiled: {[any]: Read}): Read?
+    local fields: {any} = recipe.fields
+    local indexes: {[string]: integer} = {}
+    local rawIndexes: {[string]: integer} = {}
+    local readers: {Read} = {}
+    local names: {string} = {}
+    local required: {integer} = {}
+    local defaulted: {boolean} = {}
+    local isRecord = recipe.access == "record"
+    if not isRecord and (recipe.access ~= "dynamic" or recipe.factory == nil) then
+        return nil
+    end
+    local reader: Read = function(): any
+        return nil
+    end
+    compiled[recipe] = function(): any
+        return reader()
+    end
+    for index, field in ipairs(fields) do
+        local child = compileNode(field.target, compiled)
+        if child == nil then
+            return nil
+        end
+        indexes[field.wire] = index
+        defaulted[index] = field.hasDefault == true
+        if plain(field.wire, 1, #field.wire) then
+            rawIndexes[field.wire] = index
+        end
+        readers[index] = child
+        names[index] = field.name
+        if field.required then
+            required[#required + 1] = index
+        end
+    end
+    local factory: (function(values: {any}): any)? = recipe.factory
+    local typeObject: any = recipe.typeObject
+
+    reader = function(): any
+        local values: {any} = {}
+        if begin(123, 125) then
+            repeat
+                local index = readKey(rawIndexes) or indexes[readString()]
+                if index == nil or values[index] ~= nil then
+                    giveUp()
+                end
+                expect(58)
+                values[index] = readers[index]()
+            until not more(125)
+        end
+        for _, index in ipairs(required) do
+            if values[index] == nil or values[index] == NULL then
+                giveUp()
+            end
+        end
+        for index in pairs(values) do
+            if values[index] == NULL then
+                -- An explicit null beside a default takes the general path.
+                if defaulted[index] then
+                    giveUp()
+                end
+                values[index] = nil
+            end
+        end
+        if not isRecord then
+            return (factory as function(values: {any}): any)(values)
+        end
+        local result: {[string]: any} = {}
+        for index, field in ipairs(fields) do
+            local value = values[index]
+            if value == nil and field.hasDefault then
+                value = field.defaultValue
+            end
+            result[names[index]] = value
+        end
+
+        return setmetatable(result, typeObject)
+    end
+
+    return reader
+end
+
+compileNode = function(recipe: any, compiled: {[any]: Read}): Read?
+    local prior = compiled[recipe]
+    if prior ~= nil then
+        return prior
+    end
+    local kind = recipe.kind
+    local reader: Read? = nil
+    if kind == "string" then
+        reader = readString
+    elseif kind == "boolean" then
+        reader = readBoolean
+    elseif kind == "number" then
+        reader = numberReader
+    elseif kind == "integer" or kind == "unsigned" then
+        reader = integerReader(recipe)
+    elseif kind == "optional" then
+        local element = compileNode(recipe.element, compiled)
+        reader = element ~= nil and optionalReader(element) or nil
+    elseif kind == "literals" then
+        local target = compileNode(recipe.target, compiled)
+        reader = target ~= nil and literalReader(target, recipe.values) or nil
+    elseif kind == "list" then
+        local element = compileNode(recipe.element, compiled)
+        reader = element ~= nil and listReader(element) or nil
+    elseif kind == "map" then
+        local value = compileNode(recipe.value, compiled)
+        reader = value ~= nil and mapReader(value) or nil
+    elseif kind == "tuple" then
+        local items: {Read} = {}
+        for index, item in ipairs(recipe.items) do
+            local child = compileNode(item, compiled)
+            if child == nil then
+                return nil
+            end
+            items[index] = child
+        end
+        reader = tupleReader(items)
+    elseif kind == "structure" then
+        return structureReader(recipe, compiled)
+    end
+    if reader ~= nil then
+        compiled[recipe] = reader
+    end
+
+    return reader
+end
+
+--- Compiles a serde recipe. The schema is complete when every node is one this
+--- decoder reads; an incomplete one is never used.
+--- @param recipe the recipe `serde.json` lowered
+--- @param unknownmembers the unknown-member policy, which must be "reject"
+--- @param decodeString decodes one escaped JSON string token
+--- @return the schema
+export function compile(recipe: any, unknownmembers: string, decodeString: function(token: string): string?): any
+    local root: Read? = nil
+    if unknownmembers == "reject" then
+        root = compileNode(recipe, {})
+    end
+
+    return {complete = root ~= nil, fallback = true, root = root, escaped = decodeString}
+end
+
+local function run(schema: any): any
+    local value = (schema.root as Read)()
+    space()
+    if position <= #text then
+        giveUp()
+    end
+
+    return value
+end
+
+--- Decodes `input` with a compiled schema: the value and nil, or nil and
+--- `FALLBACK` when the checked reader must take the input instead.
+--- @param schema a complete schema from `compile`
+--- @param input the JSON text
+export function decode(schema: any, input: string): (any?, string?)
+    local outerText, outerPosition, outerEscaped = text, position, escaped
+    text, position, escaped = input, 1, schema.escaped
+    local ok, value = pcall(run, schema)
+    text, position, escaped = outerText, outerPosition, outerEscaped
+    if not ok then
+        return nil, FALLBACK
+    end
+
+    return value, nil
+end

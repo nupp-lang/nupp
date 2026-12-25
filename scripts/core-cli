@@ -42,7 +42,7 @@ scripts/c-libraries scripts/toolchain scripts/toolchain.pins scripts/host-machin
 # What decides how a module lowers, the compiler's lowering of the image's own
 # modules included: a builder whose sources differ here lowers the image
 # differently from the compiler it builds.
-LOWERING='src/nupp/compiler src/nupp/core'
+LOWERING='src/nupp/compiler src/nupp/core vm/prelude'
 # Store generations beside the other per-user build caches. A native target
 # has its own directory even when architectures share a network home.
 # Only commands taking the build lock consult the store. A command with
@@ -149,11 +149,11 @@ $paths
 EOF
 }
 
-# Installs RUNTIME and COMPILER as a generation and selects it, with the
+# Installs RUNTIME and COMPILER as a generation, with the
 # libraries the compiler loads relative to itself (`lib` beside it). SOURCE and
 # BUILDER say what it was built from; a pair installed by hand says neither.
 install_pair() (
-    runtime=$1 compiler=$2 source=${3:-} builder=${4:-} lowering=${5:-}
+    runtime=$1 compiler=$2 source=${3:-} builder=${4:-} lowering=${5:-} mode=${6:-select}
     libraries=$(dirname "$compiler")/lib
     runtime_dir=$(dirname "$runtime")
     # A Windows bridge is an .exe whose DLLs sit beside it; it is installed
@@ -207,8 +207,10 @@ install_pair() (
             || die "$runtime could not load from its installed location"
         printf '%s\n' "$FORMAT" > "$destination/format" || return 1
     fi
-    printf '%s\n' "$key" > "$CLI/current.$$" \
-        && mv -f "$CLI/current.$$" "$CLI/current" || return 1
+    if [ "$mode" = select ]; then
+        printf '%s\n' "$key" > "$CLI/current.$$" \
+            && mv -f "$CLI/current.$$" "$CLI/current" || return 1
+    fi
     printf '%s\n' "$destination"
 )
 
@@ -355,6 +357,8 @@ prune() {
         read -r ignored_pin kept_builder < "$CLI/builder" || kept_builder=
     fi
     for directory in "$CLI"/* "$CLI"/chunks/*; do
+        # A repair keeps its producer before the caller records the new pin.
+        [ "$directory" != "${repair_builder:-}" ] || continue
         name=$(basename "$directory")
         case "$name" in *[!0-9a-f]*) continue ;; esac
         [ "${#name}" -eq 64 ] && [ "$name" != "$1" ] && [ "$name" != "$2" ] && [ "$name" != "$kept_builder" ] || continue
@@ -388,13 +392,11 @@ build_with() {
     runtime=$1 compiler=$2
     mkdir -p "$CLI"
     output="$CLI/.build.$$"
-    private="$CLI/.contract-builder.$$"
-    rm -rf "$output" "$private"
+    rm -rf "$output"
     : > "$CLI/.started.$$"
     source=$(source_fingerprint)
     lowering=$(lowering_fingerprint)
     builder="core $(cat "$runtime" "$compiler" | digest_stdin)"
-    first_builder=$builder
     repaired_contract=no
     repair_builder=
     status=0
@@ -404,11 +406,16 @@ build_with() {
     if [ "$status" -eq 0 ] && [ -f "$output/.catalog-facts-incompatible" ] && [ "${3:-}" != external ]; then
         note "the compiler and its runtime disagree; rebuilding with the new compiler"
         cat "$output/.catalog-facts-incompatible" >> "$CLI/build.log"
-        mv "$output" "$private" || status=$?
+        # The piece store keys a producer by its installed generation.
+        # Use that path for the repair and the next edit. Never select
+        # the incompatible generation, even while the repair runs.
+        repair_builder=$(install_pair "$output/runtime" "$output/compiler.bundle" \
+            "$source" "$builder" "$lowering" unselected 2>> "$CLI/build.log") || status=$?
         if [ "$status" -eq 0 ]; then
-            runtime="$private/runtime"
+            rm -rf "$output"
+            runtime="$repair_builder/runtime"
             [ ! -f "$runtime.exe" ] || runtime="$runtime.exe"
-            compiler="$private/compiler.bundle"
+            compiler="$repair_builder/compiler.bundle"
             builder="core $(cat "$runtime" "$compiler" | digest_stdin)"
             build_core_stage "$runtime" "$compiler" "$output" >> "$CLI/build.log" 2>&1 || status=$?
         fi
@@ -425,7 +432,7 @@ build_with() {
     report_stage
     if [ "$status" -ne 0 ]; then
         mv -f "$CLI/.started.$$" "$CLI/failed"
-        rm -rf "$output" "$private"
+        rm -rf "$output"
         return 1
     fi
     # A cold build whose compiler workers fail still succeeds, on the serial
@@ -443,35 +450,33 @@ build_with() {
     if [ "$source" != "$(source_fingerprint)" ]; then
         note "sources changed during the build; discarding this generation" >> "$CLI/build.log"
         mv -f "$CLI/.started.$$" "$CLI/failed"
-        rm -rf "$output" "$private"
+        rm -rf "$output"
         return 1
     fi
     if ! install_built "$output" "$source" "$builder" "$lowering" >> "$CLI/build.log" 2>&1; then
         mv -f "$CLI/.started.$$" "$CLI/failed"
-        rm -rf "$output" "$private"
+        rm -rf "$output"
         return 1
     fi
-    # The repair's pieces are the private compiler's: it is the one builder
-    # whose next build reuses them, where the repaired generation made none.
-    # Keep it, unselected, for the caller to remember as the builder.
-    if [ "$repaired_contract" = yes ]; then
-        repaired=$(cat "$CLI/current")
-        repair_builder=$(install_pair "$private/runtime" "$private/compiler.bundle" \
-            "$source" "$first_builder" "$lowering" 2>> "$CLI/build.log") || repair_builder=
-        printf '%s\n' "$repaired" > "$CLI/current.$$" && mv -f "$CLI/current.$$" "$CLI/current"
-    fi
-    rm -rf "$private"
     mv -f "$CLI/.started.$$" "$CLI/stamp"
     rm -f "$CLI/failed"
     rm -rf "$output"
 }
 
-# Name the host's pinned seed by its digest, without fetching it on an edit.
-seed_pin() {
+# The builder emits library calls using its own operation table. A sibling
+# checkout can add a call while keeping the same seed. Its builder would
+# lower the whole compiler before discovering the missing runtime operation.
+# Partition builders only. Finished generations still require exact sources.
+builder_pin() {
     host_key=$(sh "$ROOT/scripts/stage0-runtime" --host | tr '[:lower:]-' '[:upper:]_')
     pinned=$(sed -n "s/^STAGE0_CORE_SHA256_${host_key}=//p" "$ROOT/scripts/toolchain.pins" 2>/dev/null)
     [ -n "$pinned" ] || return 1
-    printf '%s\n' "$pinned" | digest_stdin
+    operations="$ROOT/src/nupp/compiler/vm/corelibrary.nupp"
+    table=
+    if [ -f "$operations" ]; then
+        table=$(digest_stdin < "$operations") || return 1
+    fi
+    printf '%s\n%s\n' "$pinned" "$table" | digest_stdin
 }
 
 remember_builder() {
@@ -484,6 +489,9 @@ remember_builder() {
     [ -d "$STORE/${2##*/}" ] || return 0
     # Publishing prunes by last use. An active anchor can predate many edits.
     touch "$STORE/${2##*/}" 2>/dev/null || return 0
+    # Only newly built anchors can publish a mapping. On reuse the local
+    # fallback can be an older generation with a different operation table.
+    [ "${3:-}" != reuse ] || return 0
     mkdir -p "$STORE/builders" 2>/dev/null || return 0
     printf '%s\n' "${2##*/}" > "$STORE/builders/$1.$$" && mv -f "$STORE/builders/$1.$$" "$STORE/builders/$1" || return 0
 }
@@ -506,9 +514,9 @@ stored_builder() (
 )
 
 build_from_store() (
-    pin=$(seed_pin) || return 1
+    pin=$(builder_pin) || return 1
     anchor=$(stored_builder "$pin") || return 1
-    remember_builder "$pin" "$anchor"
+    remember_builder "$pin" "$anchor" reuse
     note "building changed compiler sources with the stored builder"
     anchored_build "$anchor" "$pin"
 )
@@ -612,7 +620,7 @@ seed_build() {
 # over multiple edits. A new seed pin bootstraps a new builder on its first edit,
 # and a lowering change a new one (anchored_build).
 rebuild() {
-    if ! anchor_pin=$(seed_pin); then
+    if ! anchor_pin=$(builder_pin); then
         if "$1/runtime" --catalog-runtime > /dev/null 2>&1; then
             anchored_build "$1" ""
             return
@@ -638,7 +646,7 @@ rebuild() {
         # lazily on the first edit so a warm start copies nothing extra.
         anchor_package=$(stored_builder "$anchor_pin" "$1") || anchor_package=$1
     fi
-    remember_builder "$anchor_pin" "$anchor_package"
+    remember_builder "$anchor_pin" "$anchor_package" reuse
     anchored_build "$anchor_package" "$anchor_pin" "$1" && return 0
     # A builder carries the list of sources it bundles into a compiler, so
     # one built before a bundled source was deleted cannot build these
@@ -686,7 +694,7 @@ bootstrap() {
     # entirely by these sources, and is the one installed. The first stays
     # the builder later edits rebuild with, as in anchored_build.
     stage=$(selected)
-    pin=$(seed_pin) || die "the host's core seed digest is unavailable"
+    pin=$(builder_pin) || die "the host's core seed digest is unavailable"
     remember_builder "$pin" "${repair_builder:-$stage}"
     [ "$repaired_contract" = no ] || return 0
     note "building the core compiler again with itself, so these sources lower all it carries"

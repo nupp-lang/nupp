@@ -8,7 +8,7 @@ local kinds = fixture.kinds
 local M = {}
 
 function M.protocolsAfterResultsRemainRefusedByFormatting()
-    local source = "local function worker(): string yields(number) resumes(boolean) return 'done' end"
+    local source = "local function worker(): string yields(number) resumes(boolean) return \"done\" end"
     local formatted, errors = formatter:format(source, "test.nupp")
     testAssert.eq(formatted, source)
     testAssert.eq(errors[1] and errors[1].code, "NUPP1005")
@@ -19,7 +19,7 @@ function M.switchExpressionIndentation()
     local source = table.concat(
         {
             "local result=switch shape do",
-            "case 1->'one'",
+            "case 1->\"one\"",
             "case is Circle as circle {radius,name as label}->do",
             "local doubled=radius*2",
             "yield doubled",
@@ -32,7 +32,7 @@ function M.switchExpressionIndentation()
     local expected = table.concat(
         {
             "local result = switch shape do",
-            "    case 1 -> 'one'",
+            "    case 1 -> \"one\"",
             "    case is Circle as circle {radius, name as label} -> do",
             "        local doubled = radius * 2",
             "        yield doubled",
@@ -55,18 +55,18 @@ function M.spacingBasics()
     testAssert.eq(fmt1("local f = function () return nil end"), "local f = function()\n    return nil\nend\n")
     testAssert.eq(fmt1("local f: function (number): string"), "local f: function(number): string\n")
     testAssert.eq(fmt1("t . a [ 1 ] : m ( )"), "t.a[1]:m()\n")
-    testAssert.eq(fmt1('f"lit"'), 'f"lit"\n')
-    testAssert.eq(fmt1("f{1,2}"), "f{1, 2}\n")
+    testAssert.eq(fmt1('f"lit"', "plain.lua"), 'f"lit"\n')
+    testAssert.eq(fmt1("f{1,2}", "plain.lua"), "f{1, 2}\n")
 end
 
 function M.declaredModulesAndExports()
     local source = "module sample.api\nexport record Thing\nvalue:integer\nend\n"
         .. "export function make(value:integer):Thing\nreturn Thing(value=value)\nend\n"
-        .. "const {type External as LocalExternal,value as result}=require('other')\n"
+        .. "const {type External as LocalExternal,value as result}=require(\"other\")\n"
         .. "export=setmetatable(result,{__call=make})"
     local expected = "module sample.api\n\nexport record Thing\n    value: integer\nend\n"
         .. "export function make(value: integer): Thing\n    return Thing(value = value)\nend\n"
-        .. "\nconst {type External as LocalExternal, value as result} = require('other')\n"
+        .. "\nconst {type External as LocalExternal, value as result} = require(\"other\")\n"
         .. "export = setmetatable(result, {__call = make})\n"
     local formatted = fmt1(source)
     testAssert.eq(formatted, expected)
@@ -229,7 +229,7 @@ function M.constructionUsesOrdinaryCallFormatting()
     testAssert.eq(fmt1("local a = R(n = 1)"), "local a = R(n = 1)\n")
     testAssert.eq(fmt1("local a = m.Point(x = 1)"), "local a = m.Point(x = 1)\n")
     testAssert.eq(fmt1("local a = V2 (1, 2)"), "local a = V2(1, 2)\n")
-    testAssert.eq(fmt1("f{a = 1}"), "f{a = 1}\n")
+    testAssert.eq(fmt1("f({a = 1})"), "f({a = 1})\n")
 end
 
 function M.constructorResultPoliciesFormatAsFunctionResults()
@@ -261,24 +261,24 @@ function M.constructorResultPoliciesFormatAsFunctionResults()
 end
 
 function M.methodCallParensDefaultOn()
-    testAssert.eq(fmt1("obj:m{a = 1}"), "obj:m({a = 1})\n")
-    testAssert.eq(fmt1('obj:m"lit"'), 'obj:m("lit")\n')
-    testAssert.eq(fmt1("obj?.:m{a = 1}"), "obj?.:m({a = 1})\n")
-    testAssert.eq(fmt1("obj:m?.{a = 1}"), "obj:m?.({a = 1})\n")
+    testAssert.eq(fmt1("obj:m({a = 1})"), "obj:m({a = 1})\n")
+    testAssert.eq(fmt1('obj:m("lit")'), 'obj:m("lit")\n')
+    testAssert.eq(fmt1("obj?.:m({a = 1})"), "obj?.:m({a = 1})\n")
+    testAssert.eq(fmt1("obj:m?.{a = 1}", "plain.lua"), "obj:m?.({a = 1})\n")
     -- already parenthesized, and a plain (non-method) call: untouched
     testAssert.eq(fmt1("obj:m({a = 1})"), "obj:m({a = 1})\n")
-    testAssert.eq(fmt1("f{a = 1}"), "f{a = 1}\n")
-    testAssert.eq(fmt1('f"lit"'), 'f"lit"\n')
+    testAssert.eq(fmt1("f({a = 1})"), "f({a = 1})\n")
+    testAssert.eq(fmt1('f"lit"', "plain.lua"), 'f"lit"\n')
 end
 
 function M.methodCallParensCanBeTurnedOff()
     local off = {methodParens = false}
-    testAssert.eq((fmt.format("obj:m{a = 1}", nil, off)), "obj:m{a = 1}\n")
-    testAssert.eq((fmt.format('obj:m"lit"', nil, off)), 'obj:m"lit"\n')
+    testAssert.eq((fmt.format("obj:m({a = 1})", nil, off)), "obj:m({a = 1})\n")
+    testAssert.eq((fmt.format('obj:m("lit")', nil, off)), 'obj:m("lit")\n')
 end
 
 function M.methodCallParensIdempotent()
-    local once = fmt1("obj:m{a = 1}")
+    local once = fmt1("obj:m({a = 1})")
     testAssert.eq(fmt1(once), once)
     testAssert.eq(kinds(once), "name : name ( { name = number } ) eof")
 end
@@ -309,8 +309,8 @@ end
 function M.protocolClauseOrdersAndTrailingFunctionsAreIdempotent()
     for _, source in ipairs({
         "local type F=function(number)yields(number,string)resumes(boolean):string",
-        "local function f(x:number)yields(number)resumes(boolean):string return 'done' end",
-        "invoke(name='load',function(value:string):string return value end)",
+        "local function f(x:number)yields(number)resumes(boolean):string return \"done\" end",
+        "invoke(name=\"load\",function(value:string):string return value end)",
     }) do
         local formatted = fmt1(source)
         testAssert.eq(fmt1(formatted), formatted, "formatting is idempotent")

@@ -26,7 +26,7 @@ local T = require("nupp.compiler.types")
 local annotationMod = require("nupp.compiler.annotations")
 
 --- Where a documentation pointer is published: a repository path and anchor, such as
---- `docs/api.md#annotation-aot`, as the route the site gives that page.
+--- `docs/api.md#annotation-gpu`, as the route the site gives that page.
 --- `index.md` names the directory holding it. Nil for anything not under `docs/`.
 export function siteUrl(pointer: string): string?
     local path, anchor = pointer:match("^docs/([^#]+)%.md(#?[^#]*)$")
@@ -1010,7 +1010,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
 
         local function add(path, source)
             path = fs.canonical(path)
-            if path:match("%.nupp$") and not path:match("%.d%.nupp$") and not byPath[path] then
+            if path:match("%.nupp$") and not byPath[path] then
                 local entry = {file = path, text = source}
                 sources[#sources + 1], byPath[path] = entry, entry
             end

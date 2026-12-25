@@ -49,10 +49,10 @@ end
 function M.orDropsAFalseLeftOperand()
     -- `cond and nil or x` is the Lua spelling of a conditional; its left side can
     -- only be nil or false, neither of which `or` yields.
-    assertClean("local i = 2\nlocal v: string = i == 2 and nil or 's'")
-    assertClean("local i = 2\nlocal w: string = (i == 2 and false) or 's'")
-    assertClean("local f: false | nil = nil\nlocal s: string = f or 's'")
-    testAssert.eq((diagsOf("local b: boolean = true\nlocal s: string = b or 's'")), "NUPP2001:2")
+    assertClean("local i = 2\nlocal v: string = i == 2 and nil or \"s\"")
+    assertClean("local i = 2\nlocal w: string = (i == 2 and false) or \"s\"")
+    assertClean("local f: false | nil = nil\nlocal s: string = f or \"s\"")
+    testAssert.eq((diagsOf("local b: boolean = true\nlocal s: string = b or \"s\"")), "NUPP2001:2")
 end
 
 function M.isNarrowing()
@@ -92,13 +92,13 @@ end
 function M.guardClauseNarrowing()
     assertClean(
         table.concat(
-            {"local function f(s: string?): string", "   if not s then return 'default' end", "   return s", "end",},
+            {"local function f(s: string?): string", "   if not s then return \"default\" end", "   return s", "end",},
             "\n"
         )
     )
     assertClean(
         table.concat(
-            {"local function f(s: string?): string", "   if s == nil then error('nope') end", "   return s", "end",},
+            {"local function f(s: string?): string", "   if s == nil then error(\"nope\") end", "   return s", "end",},
             "\n"
         )
     )
@@ -106,7 +106,7 @@ end
 
 function M.andOrRhsNarrowing()
     -- the previously-deferred idiom now checks
-    assertClean("local s: string?\nlocal t: string = s and s .. '!' or 'none'")
+    assertClean("local s: string?\nlocal t: string = s and s .. \"!\" or \"none\"")
     assertClean("local n: number?\nlocal m: number = n and n + 1 or 0")
 end
 
@@ -136,7 +136,7 @@ function M.whileNarrowing()
 end
 
 function M.ternaryNarrowing()
-    assertClean("local s: string?\nlocal t: string = s ~= nil ? s : 'd'")
+    assertClean("local s: string?\nlocal t: string = s ~= nil ? s : \"d\"")
 end
 
 -- Every caller of analyzeCond infers the condition first, so a condition the
@@ -288,9 +288,9 @@ function M.aConjunctionThatCannotBeFalsyOnTheRightNarrowsItsFallback()
                 "local record Wrapped",
                 "   text: string",
                 "end",
-                "local value: Wrapped | string = 'plain'",
+                "local value: Wrapped | string = \"plain\"",
                 "local through: string = value is Wrapped and value.text or value",
-                "local literal: string = value is Wrapped and 'wrapped' or value",
+                "local literal: string = value is Wrapped and \"wrapped\" or value",
                 "local built: string = value is Wrapped and `w:${value.text}` or value",
             },
             "\n"
@@ -309,7 +309,7 @@ function M.aConjunctionWithAFalsyRightSideLeavesItsFallbackAlone()
                         "local record Wrapped",
                         "   text: string?",
                         "end",
-                        "local value: Wrapped | string = 'plain'",
+                        "local value: Wrapped | string = \"plain\"",
                         "local through: string = value is Wrapped and value.text or value",
                     },
                     "\n"

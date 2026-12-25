@@ -4,8 +4,8 @@ order: 200
 
 # Tooling
 
-One executable holds the checker, formatter, build system, documentation
-generator, language server, profiler, and interop tools. The checker, editor,
+The `nupp` command runs the checker, formatter, build system, documentation
+generator, language server, profiler and interop tools. The checker, editor,
 and build share the type system and incremental engine; documentation uses the
 same lossless parser without invoking the checker.
 
@@ -19,12 +19,13 @@ Every command takes `-h`, and `nupp help <command>` prints the same reference.
 
 | Command | Purpose | More |
 | --- | --- | --- |
+| `init` | Create an application or library | [Getting started](../../getting-started/index.md#project-templates) |
 | `check` | Type-check the project | [cli.md](../../reference/cli.md) |
 | `build` | Check a library, or build a VM program binary or documentation site | [build.md](../projects/build.md) |
 | `run` | Compile and run | [cli.md](../../reference/cli.md#run) |
 | `test` | Build, then run the bundled or configured suite | [testing.md](../projects/testing.md) |
 | `fmt` | Format; fixed style | [fmt.md](formatter.md) |
-| `doc` | Generate an API site from the parse | [doc.md](documentation.md) |
+| `doc` | Generate API documentation from source | [doc.md](documentation.md) |
 | `lsp` | Language server, and CLI equivalents | [lsp.md](language-server.md) |
 | `explain` | Describe a diagnostic code | [diagnostics.md](../../reference/diagnostics.md) |
 | `lints` | List the lints and their levels | [lints.md](../../reference/lints.md) |
@@ -37,7 +38,7 @@ Every command takes `-h`, and `nupp help <command>` prints the same reference.
 | `ownership-audit` | Report resource obligations and transfers | [ownership.md](../runtime/ownership/index.md) |
 | `test --coverage` | Aggregate Nupp coverage data | [testing.md](../projects/testing.md) |
 | `completions` | Generate shell completion definitions | [cli.md](../../reference/cli.md) |
-| `task` | List targets, or run a configured project task | [project-tasks.md](../projects/project-tasks.md) |
+| `task` | List or run project tasks | [project-tasks.md](../projects/project-tasks.md) |
 | `clean` | Remove configured build outputs | [build.md](../projects/build.md) |
 | `fixpoint` | Verify the self-hosting rebuild | [distribution.md](../../reference/distribution.md) |
 | `ast` | Dump a parsed syntax tree | [cli.md](../../reference/cli.md) |
@@ -131,7 +132,7 @@ nupp fmt src/x.nupp   # format one file to stdout
 ```
 
 The formatting rules are fixed. `--width` controls the code wrap column, while
-`--no-method-parens` and `fmt.methodParens = false` preserve Lua's unparenthesized
+`--no-method-parens` and `fmt.methodParens = false` preserve unparenthesized
 method-call sugar. The formatter guarantees the output re-lexes to an identical
 token sequence, so it cannot change a quote style, numeric literal, or trailing
 comma. See

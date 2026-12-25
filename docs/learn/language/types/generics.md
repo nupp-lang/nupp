@@ -10,7 +10,7 @@ types, and declarations. Builtin type names keep their primitive meaning and
 cannot be used as type parameter names.
 
 ```nupp
-local function firstOr<T>(items: {T}, fallback: T): T
+local function first<T>(items: {T}, fallback: T): T
     if #items > 0 then
         return items[1]
     end
@@ -98,8 +98,8 @@ local function apply<Kind is string>(kind: Kind, ...: unpackof Arguments(Kind)):
     return kind
 end
 
-apply('pair', 'x', 1)
-apply('flag', true)
+apply("pair", "x", 1)
+apply("flag", true)
 ```
 
 Expansion happens after inference and finite type reduction. A tuple
@@ -187,7 +187,7 @@ turn one owner into several.
 Type arguments come from the arguments:
 
 ```nupp:fragment
-print(firstOr({1, 2, 3}, 0)) -- T = integer
+print(first({1, 2, 3}, 0)) -- T = integer
 ```
 
 Inference is structural unification over parameters against argument types. It
@@ -220,7 +220,7 @@ residue binds. That is how `assert` is typed:
 
 ```nupp:fragment
 -- assert: function<T>(v: T?, msg: any?): T
-local name: string? = maybeName()
+local name: string? = maybe()
 local sure = assert(name) -- sure is string
 ```
 
@@ -236,8 +236,7 @@ local value = make<string>()
 local selected = holder:pick<integer>()
 ```
 
-The parser commits to call type arguments only when the closing `>` is followed
-immediately by `(`. The ordinary comparison keeps its Lua reading:
+Without a following argument list, `<` and `>` are comparison operators.
 
 ```nupp:fragment
 a < b > c
@@ -308,10 +307,10 @@ local record Store
 end
 
 local store: Store
-local nameKey: Key<string>
+local namekey: Key<string>
 
-local name: string = store[nameKey]
-store[nameKey] = "saved"
+local name: string = store[namekey]
+store[namekey] = "saved"
 ```
 
 `T` is inferred from `Key<T>` for both the read and the write.

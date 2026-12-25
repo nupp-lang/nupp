@@ -97,8 +97,8 @@ end
 
 What that declaration is trusted for is exactly the members the record does not
 write. A record declaring `is Component` satisfies `Component` even if a runtime
-registrar has not installed the members yet. It is the same trust boundary as a
-declaration file or an FFI signature. If nothing ever installs them, the program
+registrar has not installed the members yet. The checker trusts that promise as it
+would a foreign function signature. If nothing ever installs them, the program
 still fails at run time.
 
 Every member the record does write is held to the parent's, at the declaration,
@@ -299,7 +299,7 @@ An interface or record may declare how an operator behaves on it:
 
 ```nupp
 local interface Component
-    componentName: string
+    componentname: string
     metamethod __call: function(self, ...: any): self
 end
 
@@ -316,8 +316,8 @@ rebinds `self`, so that instance call returns `Position`. Calling the
 
 `__eq` and `__tostring` participate in conformance but do not change a result
 type: `==` is always `boolean` and `tostring` is always `string`. When the left
-operand has no contract, the checker consults the right one, matching Lua's
-fallback direction, and the declared parameters still describe the actual left
+operand has no contract, the checker consults the right one. The declared
+parameters still describe the actual left
 and right values, so a right-hand-only contract has to type both positions. See
 [metamethods.md](../metamethods.md#supported-contracts) for the
 declarable set and the parameters each one takes.

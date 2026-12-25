@@ -1,0 +1,49 @@
+# The reference toolchains the performance gates measure Nupp against
+# (specs/todo/performance/performance-gates.md#toolchains).
+#
+# Each is a vendor's binary release, pinned by the SHA-256 of the archive for
+# every host a gate runs on. They live apart from scripts/toolchain.pins
+# because CI keys its caches on that file, and nothing CI builds uses these.
+# bench/gates/toolchain installs one after checking its digest.
+GATE_HOSTS='aarch64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu'
+
+# HotSpot: Eclipse Temurin, the newest JDK LTS release.
+GATE_JAVA_VERSION=25.0.5.1+2
+GATE_JAVA_BASE='https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2'
+GATE_JAVA_FILE_AARCH64_APPLE_DARWIN=OpenJDK25U-jdk_aarch64_mac_hotspot_25.0.5.1_2.tar.gz
+GATE_JAVA_SHA256_AARCH64_APPLE_DARWIN=248353ea41be39d5d2c1c67c7ce0ae4d1668966aacd0c5308464bc1be42f677b
+GATE_JAVA_FILE_AARCH64_UNKNOWN_LINUX_GNU=OpenJDK25U-jdk_aarch64_linux_hotspot_25.0.5.1_2.tar.gz
+GATE_JAVA_SHA256_AARCH64_UNKNOWN_LINUX_GNU=c37879e0d08eeb1baa69fcbb7758cd455b7b1c0ceab1e2a136ccb1713c530984
+GATE_JAVA_FILE_X86_64_UNKNOWN_LINUX_GNU=OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz
+GATE_JAVA_SHA256_X86_64_UNKNOWN_LINUX_GNU=760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0
+
+# GraalVM Community for the same JDK, run with its JIT on the JVM.
+GATE_GRAALVM_VERSION=25.0.5.1
+GATE_GRAALVM_BASE='https://github.com/graalvm/graalvm-ce-builds/releases/download/graal-25.6.5.1'
+GATE_GRAALVM_FILE_AARCH64_APPLE_DARWIN=graalvm-community-jdk-25i6-25.0.5.1_macos-aarch64_bin.tar.gz
+GATE_GRAALVM_SHA256_AARCH64_APPLE_DARWIN=19ef5175f18fe2a957a5ec4cc3dd263a164e88ae621cf80ee1c715ede72469f0
+GATE_GRAALVM_FILE_AARCH64_UNKNOWN_LINUX_GNU=graalvm-community-jdk-25i6-25.0.5.1_linux-aarch64_bin.tar.gz
+GATE_GRAALVM_SHA256_AARCH64_UNKNOWN_LINUX_GNU=d8e6edf0009bb5d70c6a670eb030d36aa804795427306434c0f7f63c01435307
+GATE_GRAALVM_FILE_X86_64_UNKNOWN_LINUX_GNU=graalvm-community-jdk-25i6-25.0.5.1_linux-x64_bin.tar.gz
+GATE_GRAALVM_SHA256_X86_64_UNKNOWN_LINUX_GNU=d792848db26f1602f0a5cf2cd9279d9a652d32ab450d891ce616c9ca67e359d0
+
+# Rust: the newest stable release, as its rustc, cargo and standard library.
+GATE_RUST_VERSION=1.100.1
+GATE_RUST_BASE='https://static.rust-lang.org/dist/2026-11-27'
+GATE_RUST_RUSTC_SHA256_AARCH64_APPLE_DARWIN=48a4996564c1abca4cc127fb6c4a074fa3f30a5a4e28541352410507dd994201
+GATE_RUST_CARGO_SHA256_AARCH64_APPLE_DARWIN=cac3f5071773bce283547d7077c6503762d416f30eaf6cfdb0fca7664bd1887f
+GATE_RUST_STD_SHA256_AARCH64_APPLE_DARWIN=8095a1b29a4ea8cc9233515a47aacc7708c2ff79a5b9b914242ce4dff1627b84
+GATE_RUST_RUSTC_SHA256_AARCH64_UNKNOWN_LINUX_GNU=1c195c642704e29d908f784e4df6b3fd90bc792f8ac8a1b222b1dfa36c8f9e40
+GATE_RUST_CARGO_SHA256_AARCH64_UNKNOWN_LINUX_GNU=c1996df187de68a3b637a211424ad17988c78eed483199067333081f38989ee9
+GATE_RUST_STD_SHA256_AARCH64_UNKNOWN_LINUX_GNU=0d3133492cb063e54073458f05dc59d7ec05a944f6942f47854b6aef74b6ec26
+GATE_RUST_RUSTC_SHA256_X86_64_UNKNOWN_LINUX_GNU=e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e
+GATE_RUST_CARGO_SHA256_X86_64_UNKNOWN_LINUX_GNU=f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638
+GATE_RUST_STD_SHA256_X86_64_UNKNOWN_LINUX_GNU=27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1
+
+# The load generator: wrk2, an open-loop HTTP generator that records
+# HdrHistogram output corrected for coordinated omission. It is built from
+# source against the LuaJIT scripts/toolchain pins and the OpenSSL
+# scripts/native-libraries pins, with bench/gates/wrk2.patch applied.
+GATE_WRK2_REV=44a94c17d8e6a0bac8559b53da76848e430cb7a7
+GATE_WRK2_URL='https://github.com/giltene/wrk2/archive/44a94c17d8e6a0bac8559b53da76848e430cb7a7.tar.gz'
+GATE_WRK2_SHA256=40fb577303ae83bfc211855880696b6e14daf1eaea2a684fe8cf2252c735b47e

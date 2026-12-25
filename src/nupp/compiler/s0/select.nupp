@@ -3,8 +3,7 @@ module nupp.compiler.s0.select
 local ir = require("nupp.compiler.s0.ir")
 local allocate = require("nupp.compiler.s0.allocate")
 local arm = require("nupp.compiler.s0.arm64")
-local target = require("nupp.compiler.s0.arm64target")
-local selector = {}
+local arm64Target = require("nupp.compiler.s0.arm64target")
 
 const BORROW_ICMP: 20 = ir.OP_ICMP as 20
 const BORROW_FCMP: 21 = ir.OP_FCMP as 21
@@ -23,9 +22,11 @@ local SIGNED_LT, SIGNED_GE = ir.condition("slt"), ir.condition("sge")
 local EQUAL, NOT_EQUAL = ir.condition("eq"), ir.condition("ne")
 local UNORDERED_EQ, ORDERED_NE, LESS_GREATER = ir.condition("ueq"), ir.condition("one"), ir.condition("ltgt")
 
-selector.B26, selector.BL26, selector.IMPORT_LOAD = 1, 2, 3
+export const B26 = 1
+export const BL26 = 2
+export const IMPORT_LOAD = 3
 -- A foreign symbol's table word: the linker adds the slot to the scaled offset.
-selector.FOREIGN_CELL = 4
+export const FOREIGN_CELL = 4
 -- An import naming a foreign symbol to resolve, which the sink spells as
 -- "foreign", the table, dlopen and dlsym slots, the library and the symbol.
 const FOREIGN_PREFIX: string = "foreign\0"
@@ -81,7 +82,7 @@ const LINK: integer = 30
 -- Below the stack words, the block's address is kept across the call.
 const CALL_SAVED: integer = 16
 
-record selector.Code
+export record Code
     words: {integer}
     fixupWord: {integer}
     fixupKind: {integer}
@@ -94,32 +95,32 @@ record selector.Code
     opCounts: {integer}
 end
 
-function selector.target(): allocate.Target
+export function target(): allocate.Target
     local internal: {boolean} = {}
     local c: {boolean} = {}
     for p = 1, 96 do
         internal[p], c[p] = false, false
     end
-    for _, p in ipairs(target.cIntegerPreserved) do
+    for _, p in ipairs(arm64Target.cIntegerPreserved) do
         c[p] = true
     end
-    for _, p in ipairs(target.cFloatPreserved) do
+    for _, p in ipairs(arm64Target.cFloatPreserved) do
         c[p] = true
     end
-    for _, p in ipairs(target.internalIntegerPreserved) do
+    for _, p in ipairs(arm64Target.internalIntegerPreserved) do
         internal[p] = true
     end
 
     return allocate.Target(
-        integerRegisters = target.integerRegisters,
-        floatRegisters = target.floatRegisters,
+        integerRegisters = arm64Target.integerRegisters,
+        floatRegisters = arm64Target.floatRegisters,
         preservedInternal = internal,
         preservedC = c,
         scratchInt = 17,
         scratchFloat = 96,
         saveAcrossCalls = true,
-        integerArguments = target.cIntegerArguments,
-        floatArguments = target.cFloatArguments
+        integerArguments = arm64Target.cIntegerArguments,
+        floatArguments = arm64Target.cFloatArguments
     )
 end
 
@@ -710,10 +711,10 @@ function helpers.emittedBlocks(f: ir.Function, a: allocate.Allocation): ({intege
         local b = table.remove(pending) as integer
         for i = f.blockStart[b], f.blockEnd[b] do
             for e = f.firstEdge[i], f.firstEdge[i] + f.nedges[i] - 1 do
-                local target = f.edgeTarget[e]
-                if not reached[target] then
-                    reached[target] = true
-                    pending[#pending + 1] = target
+                local destination = f.edgeTarget[e]
+                if not reached[destination] then
+                    reached[destination] = true
+                    pending[#pending + 1] = destination
                 end
             end
         end
@@ -923,8 +924,8 @@ local abiOffsets: {integer}, abiSizes: {integer}, stagedRegisters: {integer} = {
 -- The fast path's argument kinds, past its function, by signature.
 local registerParams: {[any]: {integer}} = setmetatable({}, {__mode = "k"})
 
-function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: boolean?): selector.Code
-    local code = selector.Code(
+export function run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: boolean?): Code
+    local code = Code(
         words = {},
         fixupWord = {},
         fixupKind = {},
@@ -946,7 +947,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
     -- After the staging words, a word for each register the internal
     -- convention preserves.
     local preservedBase = stageBase + 17 * 8
-    code.frameBytes = align(preservedBase + #target.internalIntegerPreserved * 8, 16)
+    code.frameBytes = align(preservedBase + #arm64Target.internalIntegerPreserved * 8, 16)
     assert(code.frameBytes < 16777216, "S0 select: arena frame exceeds address increment range")
     for op = 1, #ir.opNames do
         code.opWords[op], code.opCounts[op] = 0, 0
@@ -964,7 +965,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
     local occupiedStamp: integer = 0
     local usedStamp: integer = 0
     local borrowedCount: integer = 0
-    local moveTarget = selector.target()
+    local moveTarget = target()
     local moveWorkspace = allocate.workspace()
 
     local track = {
@@ -1194,7 +1195,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
                     borrowedCount = borrowedCount + 1
                     borrowed[borrowedCount] = p
                 end
-                return target.register(p)
+                return arm64Target.register(p)
             end
         end
         error("S0 select: no scratch register")
@@ -1205,7 +1206,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
         assert(location ~= 0, "S0 select: unallocated source")
         if location > 0 then
             hold(value, false)
-            return target.register(location)
+            return arm64Target.register(location)
         end
         local reg = temporary(ir.isFloat(kind))
         local remat = a.rematerialize[value]
@@ -1223,7 +1224,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
     local function destination(value: integer): integer
         local location = a.location[value]
         assert(location ~= 0, "S0 select: unallocated result")
-        return location > 0 and target.register(location) or temporary(ir.isFloat(f.valueKinds[value]))
+        return location > 0 and arm64Target.register(location) or temporary(ir.isFloat(f.valueKinds[value]))
     end
 
     -- `extended`: the instruction already left a narrow result zero-extended.
@@ -1252,7 +1253,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
         if kind == ir.V128 then
             -- All 128 bits: fmov would clear the upper half.
             assert(sourceLoc >= 65 and destinationLoc >= 65, "S0 select: a vector move through a slot")
-            emit(arm.mov_16b(target.register(destinationLoc), target.register(sourceLoc)))
+            emit(arm.mov_16b(arm64Target.register(destinationLoc), arm64Target.register(sourceLoc)))
         elseif sourceLoc < 0 and destinationLoc < 0 then
             restore(18, spillOffset(sourceLoc))
             save(18, spillOffset(destinationLoc))
@@ -1261,9 +1262,9 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
         elseif destinationLoc < 0 then
             save(sourceLoc, spillOffset(destinationLoc))
         elseif ir.isFloat(kind) then
-            emit(arm.fmov(bits(kind), target.register(destinationLoc), target.register(sourceLoc)))
+            emit(arm.fmov(bits(kind), arm64Target.register(destinationLoc), arm64Target.register(sourceLoc)))
         else
-            emit(arm.mov_reg(machine(kind), target.register(destinationLoc), target.register(sourceLoc)))
+            emit(arm.mov_reg(machine(kind), arm64Target.register(destinationLoc), arm64Target.register(sourceLoc)))
         end
     end
 
@@ -1310,7 +1311,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
             elseif source == 0 then
                 -- A literal the edge passes, made where its parameter is: in
                 -- its register, or through the scratch the moves are done with.
-                local reg = destination > 0 and target.register(destination) or 16
+                local reg = destination > 0 and arm64Target.register(destination) or 16
                 constant(reg, f.imm[a.moveLiteral[p]], machine(a.moveKind[p]))
                 if destination < 0 then
                     save(17, spillOffset(destination))
@@ -1330,14 +1331,12 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
     local function symbolic(kind: integer, name: string): nil
         code.fixupWord[#code.fixupWord + 1], code.fixupKind[#code.fixupKind + 1] = #code.words + 1, kind
         code.fixupName[#code.fixupName + 1], code.fixupAddend[#code.fixupAddend + 1] = name, 0
-        emit(kind == selector.B26 and arm.b(0) or kind == selector.BL26 and arm.bl(0) or arm.ldr(8, 16, 22, 0))
+        emit(kind == B26 and arm.b(0) or kind == BL26 and arm.bl(0) or arm.ldr(8, 16, 22, 0))
     end
 
     -- A foreign symbol's cached address, at its table slot (`nupp.core.link`).
     local function cell(word: integer, key: string): nil
-        code.fixupWord[
-            #code.fixupWord + 1
-        ], code.fixupKind[#code.fixupKind + 1] = #code.words + 1, selector.FOREIGN_CELL
+        code.fixupWord[#code.fixupWord + 1], code.fixupKind[#code.fixupKind + 1] = #code.words + 1, FOREIGN_CELL
         code.fixupName[#code.fixupName + 1], code.fixupAddend[#code.fixupAddend + 1] = key, 0
         emit(word)
     end
@@ -1427,7 +1426,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
         loaderError(tableAt, openSlot, symbolSlot)
         emit(arm.cmp_imm(64, 0, 0, 0))
         emit(arm.ldr(8, 0, 31, 0))
-        emit(arm.csel(64, 0, 0, 31, target.EQ))
+        emit(arm.csel(64, 0, 0, 31, arm64Target.EQ))
         popStack(16)
     end
 
@@ -1698,7 +1697,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
     local preservedUsed: {integer} = {}
     do
         local saves: {[integer]: boolean} = {}
-        for _, reg in ipairs(target.internalIntegerPreserved) do
+        for _, reg in ipairs(arm64Target.internalIntegerPreserved) do
             saves[reg] = true
         end
         local used: {[integer]: boolean} = {}
@@ -1714,7 +1713,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
                 used[location] = true
             end
         end
-        for at, reg in ipairs(target.internalIntegerPreserved) do
+        for at, reg in ipairs(arm64Target.internalIntegerPreserved) do
             if used[reg] and not f.chained then
                 preservedUsed[#preservedUsed + 1] = at
             end
@@ -1725,7 +1724,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
         for _, at in ipairs(preservedUsed) do
             -- Their words lie past the spill slots and the stack slots, so
             -- beyond what a load or store reaches in a large frame.
-            memory(target.internalIntegerPreserved[at], preservedBase + (at - 1) * 8, store)
+            memory(arm64Target.internalIntegerPreserved[at], preservedBase + (at - 1) * 8, store)
         end
     end
 
@@ -1842,7 +1841,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
                 and transportSources[1] > 0
                 and transportSources[1] <= 32
                 and track.uses[callee] == 1
-                and word & 31 == target.register(transportSources[1])
+                and word & 31 == arm64Target.register(transportSources[1])
                 and ((word >> 22) == 0x3e5 or (word & 0xffe00c00) == 0xf8600800)
             then
                 code.words[#code.words] = (word & -32) | 16
@@ -1855,7 +1854,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
             moveTarget.scratchInt = 17
             for _, p in ipairs(late) do
                 local remat = a.rematerialize[args[firstArg + p - 1]]
-                local reg = target.register(p <= shift and 17 or registers[p - shift])
+                local reg = arm64Target.register(p <= shift and 17 or registers[p - shift])
                 if colOp[remat] == ICONST then
                     constant(reg, colImm[remat], machine(colValueKinds[args[firstArg + p - 1]]))
                 else
@@ -1899,7 +1898,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
             if indirect then
                 emit(tail and arm.br(16) or arm.blr(16))
             else
-                symbolic(tail and selector.B26 or selector.BL26, name)
+                symbolic(tail and B26 or BL26, name)
             end
             if not tail then
                 local high, low = code.frameBytes >> 12, code.frameBytes & 4095
@@ -1949,7 +1948,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
             emit(arm.ldr(8, 0, 22, (tonumber(name:sub(#ROUTINE_CELLS + 1)) as integer) * 8))
         else
             if not indirect then
-                symbolic(selector.IMPORT_LOAD, name)
+                symbolic(IMPORT_LOAD, name)
             end
             emit(tail and arm.br(16) or arm.blr(16))
         end
@@ -2132,7 +2131,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
                     if condition < 0 then
                         local value = source(colArgs[firstArg])
                         emit(arm.cmp_imm(32, value, 0, 0))
-                        condition = target.NE
+                        condition = arm64Target.NE
                         finish(0, 0)
                     end
                     -- Only loads restore borrowed scratch after CMP; flags survive.
@@ -2377,12 +2376,12 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
                                 end
                                 emit(arm.cmp_reg(width, x, t));
                                 local skip = #code.words + 1;
-                                emit(arm.b_cond(target.NE, 0))
+                                emit(arm.b_cond(arm64Target.NE, 0))
                                 constant(t, -1, width);
                                 emit(arm.cmp_reg(width, y, t));
-                                emit(arm.b_cond(target.NE, 8));
+                                emit(arm.b_cond(arm64Target.NE, 8));
                                 emit(arm.brk(2))
-                                code.words[skip] = arm.b_cond(target.NE, (#code.words + 1 - skip) * 4)
+                                code.words[skip] = arm.b_cond(arm64Target.NE, (#code.words + 1 - skip) * 4)
                             end
                             local quotient = (op == UREM or op == SREM) and temporary(false) or rd
                             emit(signed and arm.sdiv(width, quotient, x, y) or arm.udiv(width, quotient, x, y))
@@ -2461,7 +2460,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
                                 if fused
                                     and immediate == 0
                                     and bits(operandKind) >= 32
-                                    and (cc == target.EQ or cc == target.NE)
+                                    and (cc == arm64Target.EQ or cc == arm64Target.NE)
                                 then
                                     local previous = at - 1
                                     local start = f.blockStart[block]
@@ -2505,12 +2504,12 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
                                 emit(arm.cset(32, rd, cc))
                             elseif condition == UNORDERED_EQ then
                                 local t = temporary(false)
-                                emit(arm.cset(32, t, target.VS));
-                                emit(arm.cset(32, rd, target.EQ));
+                                emit(arm.cset(32, t, arm64Target.VS));
+                                emit(arm.cset(32, rd, arm64Target.EQ));
                                 emit(arm.orr_reg(32, rd, rd, t))
                             elseif condition == ORDERED_NE or condition == LESS_GREATER then
-                                emit(arm.cset(32, rd, target.NE));
-                                emit(arm.csel(32, rd, rd, 31, target.VC))
+                                emit(arm.cset(32, rd, arm64Target.NE));
+                                emit(arm.csel(32, rd, rd, 31, arm64Target.VC))
                             else
                                 error("S0 select: float comparison")
                             end
@@ -2520,7 +2519,7 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
                             local condition = fusedCondition
                             if condition < 0 then
                                 emit(arm.cmp_imm(32, x, 0, 0))
-                                condition = target.NE
+                                condition = arm64Target.NE
                             end
                             fusedReaders = fusedReaders - 1
                             if fusedReaders <= 0 then
@@ -2703,5 +2702,3 @@ function selector.run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bo
 
     return code
 end
-
-export = selector

@@ -22,12 +22,10 @@ local type ProcessHost = {spawn: function({string}, ChildOptions): (affine(Nativ
 const _DYNAMIC_REQUIRES = "@requires-dynamically io.internal.process"
 local loadProcess: function(string): ProcessHost = require
 
-local process = {}
-
 --- Where launching a child reads the environment. A test standing in an environment
 --- replaces `getenv` here: the core calls `os.getenv` itself wherever a module names
 --- it, so replacing that global reaches no compiled module.
-process.environment = {getenv = os.getenv} as {getenv: function(string): string?}
+export const environment = {getenv = os.getenv} as {getenv: function(string): string?}
 
 --- Where a command runs and what it runs with.
 ---
@@ -37,7 +35,7 @@ process.environment = {getenv = os.getenv} as {getenv: function(string): string?
 --- options `run` and `capture` honor. The rest describe an isolated child.
 --- `captureIsolated` services and cancels a child while it waits; a caller using
 --- `startIsolated` owns those session policies after the child starts.
-type process.Options = {
+export type Options = {
     cwd: string?,
     env: {[string]: string}?,
 
@@ -60,7 +58,7 @@ type process.Options = {
     cancelled: (function(): boolean)?
 }
 
-type process.IsolatedProcess = {
+export type IsolatedProcess = {
     stdin: any,
     stdout: any,
     stderr: any,
@@ -81,16 +79,16 @@ local function nativePath(path)
     return path
 end
 
-local function quote(arg)
+local function quoteArgument(arg)
     arg = tostring(arg)
     if windows then
         if arg == "" then
-            return '""'
+            return "\"\""
         end
-        if not arg:find('[%s"]') then
+        if not arg:find("[%s\"]") then
             return arg
         end
-        return '"' .. arg:gsub('(\\*)"', '%1%1\\"'):gsub('(\\+)$', '%1%1') .. '"'
+        return "\"" .. arg:gsub("(\\*)\"", "%1%1\\\""):gsub("(\\+)$", "%1%1") .. "\""
     end
 
     return "'" .. arg:gsub("'", "'\\''") .. "'"
@@ -116,9 +114,7 @@ end
 -- Any other `bin/nupp` -- a stand-in a test writes, or an installed
 -- launcher -- is a program of its own, and runs as it is.
 local function coreArgs(argv: {string}): {string}?
-    local runtime, compiler = process.environment.getenv(
-        "NUPP_CORE_RUNTIME"
-    ), process.environment.getenv("NUPP_CORE_COMPILER")
+    local runtime, compiler = environment.getenv("NUPP_CORE_RUNTIME"), environment.getenv("NUPP_CORE_COMPILER")
     if runtime == nil or runtime == "" or compiler == nil or compiler == "" then
         return nil
     end
@@ -151,9 +147,9 @@ local function launchArgs(argv: {string}, inheritCompiler: boolean?): {string}
     if not windows or launcherCheckout(argv[1]) == nil then
         return argv
     end
-    local shell = rawget(_G, "__NUPP_TEST_BASH") or process.environment.getenv("NUPP_TEST_BASH")
+    local shell = rawget(_G, "__NUPP_TEST_BASH") or environment.getenv("NUPP_TEST_BASH")
     if not shell or shell == "" then
-        shell = process.environment.getenv("NUPP_CORE_SHELL")
+        shell = environment.getenv("NUPP_CORE_SHELL")
     end
     if not shell or shell == "" then
         return argv
@@ -175,10 +171,8 @@ end
 -- launcher like any other command.
 local function isolatedArgs(argv: {string}, inheritCompiler: boolean?): {string}
     if inheritCompiler ~= false and windows and launcherCheckout(argv[1]) ~= nil then
-        local runtime, image = process.environment.getenv(
-            "NUPP_VM_BINARY"
-        ), process.environment.getenv("NUPP_VM_CLI_IMAGE")
-        local entry = process.environment.getenv("NUPP_VM_CLI_ENTRY")
+        local runtime, image = environment.getenv("NUPP_VM_BINARY"), environment.getenv("NUPP_VM_CLI_IMAGE")
+        local entry = environment.getenv("NUPP_VM_CLI_ENTRY")
         if runtime and runtime ~= "" and image and image ~= "" and entry and entry ~= "" then
             local launched = {runtime, "exec", image, entry}
             for index = 2, #argv do
@@ -198,22 +192,22 @@ end
 --- image it selected, so the native provider can start them on every platform.
 --- Pass false when the command names another installation's launcher and that
 --- launcher should select its own compiler.
-function process.isolatedArguments(argv: {string}, inheritCompiler: boolean?): {string}
+export function isolatedArguments(argv: {string}, inheritCompiler: boolean?): {string}
     return isolatedArgs(argv, inheritCompiler)
 end
 
 -- The shell-string entry points can only say `cd` and assignments; a bound they
 -- cannot honor is a caller that wanted `captureIsolated`.
-local function assertUnbounded(opts: process.Options, entry: string): nil
+local function assertUnbounded(opts: Options, entry: string): nil
     assert2(
         opts.timeoutMs == nil and opts.memoryMb == nil and opts.pump == nil and opts.cancelled == nil,
         "process." .. entry .. " honors only cwd and env; use captureIsolated for a bounded child"
     )
 end
 
-function process.command(argv: {string}, opts: process.Options?): string
+export function command(argv: {string}, opts: Options?): string
     assert2(type(argv) == "table" and #argv > 0, "argv must not be empty")
-    opts = (opts or {}) as process.Options
+    opts = (opts or {}) as Options
     assertUnbounded(opts, "command")
     argv = launchArgs(argv)
     local parts = {}
@@ -228,10 +222,10 @@ function process.command(argv: {string}, opts: process.Options?): string
             if windows then
                 -- The closing quote, rather than whitespace before `&&`, ends
                 -- the value. `set NAME=value &&` stores that space in NAME.
-                parts[#parts + 1] = 'set "' .. name .. "=" .. tostring(opts.env[name]) .. '"'
+                parts[#parts + 1] = "set \"" .. name .. "=" .. tostring(opts.env[name]) .. "\""
                 parts[#parts + 1] = "&&"
             else
-                parts[#parts + 1] = name .. "=" .. quote(opts.env[name])
+                parts[#parts + 1] = name .. "=" .. quoteArgument(opts.env[name])
             end
         end
     end
@@ -247,25 +241,25 @@ function process.command(argv: {string}, opts: process.Options?): string
         -- arguments are the launched program's to parse, and where `launchArgs`
         -- put a shell in front, that shell reads the rest and wants them as they
         -- were written.
-        parts[#parts + 1] = quote(windows and index == 1 and (arg:gsub("/", "\\")) or arg)
+        parts[#parts + 1] = quoteArgument(windows and index == 1 and (arg:gsub("/", "\\")) or arg)
     end
-    local command = table.concat(parts, " ")
+    local line = table.concat(parts, " ")
     -- An empty directory is the current one. `cd ""` keeps it in a POSIX shell,
     -- but `cmd` refuses `cd /d ""`, and `nupp task` from a project root asks for
     -- exactly that: the root is `.`, and joining a task with no `cwd` onto it
     -- gives "".
     if opts.cwd and opts.cwd ~= "" then
-        command = windows and ("cd /d " .. quote(opts.cwd) .. " && " .. command)
-            or ("cd " .. quote(opts.cwd) .. " && " .. command)
+        line = windows and ("cd /d " .. quoteArgument(opts.cwd) .. " && " .. line)
+            or ("cd " .. quoteArgument(opts.cwd) .. " && " .. line)
     end
 
     -- The Windows test runner keeps legacy handwritten shell tests in Bash,
     -- but argv-based product commands must retain cmd.exe semantics. The
-    -- runner strips this out-of-band marker before handing this command to the
+    -- runner strips this out-of-band marker before handing this line to the
     -- native shell.
     local testMarker = windows and rawget(_G, "__NUPP_TEST_CMD_MARKER") or nil
 
-    return testMarker and (testMarker .. command) or command
+    return testMarker and (testMarker .. line) or line
 end
 
 --- An argument, spelled so the shell that will read it sees exactly it.
@@ -273,11 +267,11 @@ end
 --- Exposed because a caller composing several commands into one shell script --
 --- has to quote the
 --- redirection targets it writes around them with the same rules.
-function process.quote(argument: string): string
-    return quote(argument)
+export function quote(argument: string): string
+    return quoteArgument(argument)
 end
 
-function process.mkdirCommand(path: string, forWindows: boolean?): {string}
+export function mkdirCommand(path: string, forWindows: boolean?): {string}
     path = tostring(path)
     if forWindows == nil then
         forWindows = windows
@@ -306,15 +300,15 @@ local function exitCode(status)
     return status
 end
 
-function process.run(argv: {string}, opts: process.Options?): integer
-    return exitCode(os.execute(process.command(argv, opts)))
+export function run(argv: {string}, opts: Options?): integer
+    return exitCode(os.execute(command(argv, opts)))
 end
 
-function process.capture(argv: {string}, opts: process.Options?): integer, string
-    opts = (opts or {}) as process.Options
+export function capture(argv: {string}, opts: Options?): integer, string
+    opts = (opts or {}) as Options
     local tmp = nativePath(os.tmpname())
-    local command = process.command(argv, opts) .. " >" .. quote(tmp) .. " 2>&1"
-    local code = exitCode(os.execute(command))
+    local line = command(argv, opts) .. " >" .. quoteArgument(tmp) .. " 2>&1"
+    local code = exitCode(os.execute(line))
     local f = io.open(tmp, "rb")
     local output = ""
     if f then
@@ -329,7 +323,7 @@ end
 --- Runs each of `commands` as `capture` does, all at once, and answers each
 --- one's status and output in the same order. `cmd` has no background jobs,
 --- so Windows runs them one after another.
-function process.captureAll(commands: {{string}}, opts: process.Options?): {{
+export function captureAll(commands: {{string}}, opts: Options?): {{
     code: integer,
     output: string
 }}
@@ -339,7 +333,7 @@ function process.captureAll(commands: {{string}}, opts: process.Options?): {{
     }} = {}
     if windows or #commands < 2 then
         for index, argv in ipairs(commands) do
-            local code, output = process.capture(argv, opts)
+            local code, output = capture(argv, opts)
             answers[index] = {code = code, output = output}
         end
 
@@ -352,10 +346,10 @@ function process.captureAll(commands: {{string}}, opts: process.Options?): {{
         outputs[index] = tmp
         jobs[
             index
-        ] = "(" .. process.command(
+        ] = "(" .. command(
             argv,
             opts
-        ) .. " >" .. quote(tmp) .. " 2>&1; echo $? >" .. quote(tmp .. ".status") .. ") &"
+        ) .. " >" .. quoteArgument(tmp) .. " 2>&1; echo $? >" .. quoteArgument(tmp .. ".status") .. ") &"
     end
     jobs[#jobs + 1] = "wait"
     os.execute(table.concat(jobs, " "))
@@ -381,15 +375,11 @@ end
 
 -- The argv an isolated child is started with: the worker itself, or a shell that
 -- lowers its address-space ceiling first where the platform has one.
-local function boundedArgs(argv: {string}, opts: process.Options): {string}
-    local args = process.isolatedArguments(argv)
+local function boundedArgs(argv: {string}, opts: Options): {string}
+    local args = isolatedArguments(argv)
     if opts.memoryMb and not windows then
         local kilobytes = math.max(1, math.floor(opts.memoryMb * 1024))
-        args = {
-            "/bin/sh",
-            "-c",
-            "ulimit -v " .. tostring(kilobytes) .. " 2>/dev/null || true; exec " .. process.command(argv),
-        }
+        args = {"/bin/sh", "-c", "ulimit -v " .. tostring(kilobytes) .. " 2>/dev/null || true; exec " .. command(argv),}
     end
 
     return args
@@ -399,8 +389,8 @@ end
 --- drained through the portable process provider, leaving the caller free to service
 --- protocol input and cancel the child on every quiet wait.
 --- @raises string when the command cannot be started
-function process.captureIsolated(argv: {string}, opts: process.Options?): integer, string
-    opts = (opts or {}) as process.Options
+export function captureIsolated(argv: {string}, opts: Options?): integer, string
+    opts = (opts or {}) as Options
     local args = boundedArgs(argv, opts)
     local native = loadProcess("io.internal.process")
     local nativeOptions: ChildOptions = {
@@ -473,8 +463,8 @@ end
 --- read as one. Whether anything says such a thing depends on the machine, so
 --- merging them makes the protocol answer differently on different hosts. The
 --- caller must drain the second pipe; nothing else empties it.
-function process.startIsolated(argv: {string}, opts: process.Options?): (affine(NativeProcess)?, string?, integer?)
-    opts = (opts or {}) as process.Options
+export function startIsolated(argv: {string}, opts: Options?): (affine(NativeProcess)?, string?, integer?)
+    opts = (opts or {}) as Options
     assert2(
         opts.timeoutMs == nil and opts.pump == nil and opts.cancelled == nil,
         "process.startIsolated leaves deadlines and cancellation to the session caller"
@@ -491,5 +481,3 @@ function process.startIsolated(argv: {string}, opts: process.Options?): (affine(
 
     return native.spawn(args, nativeOptions)
 end
-
-export = process

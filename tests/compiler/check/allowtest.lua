@@ -60,9 +60,9 @@ local function applyFix(source, fix)
     return source
 end
 
-local COLOR = "local type Color = 'red' | 'green' | 'blue'"
+local COLOR = "local type Color = \"red\" | \"green\" | \"blue\""
 local CHAIN = table.concat(
-    {"local function name(c: Color): string", "    if c == 'red' then", "        return 'r'", "    end", "end",},
+    {"local function name(c: Color): string", "    if c == \"red\" then", "        return \"r\"", "    end", "end",},
     "\n"
 )
 
@@ -75,34 +75,32 @@ end
 -- code makes an added lint incomplete until both sides of its boundary exist.
 local lintFixtures = {
     NUPP2120 = {
-        reports = "return lints.get('NUPP2107')",
-        quiet = source("local lints = require('nupp.compiler.lints')", "return lints.get('NUPP2107')"),
+        reports = "return lints.get(\"NUPP2107\")",
+        quiet = source("local lints = require(\"nupp.compiler.lints\")", "return lints.get(\"NUPP2107\")"),
     },
     NUPP2107 = {
         reports = COLOR .. "\n" .. CHAIN,
         quiet = COLOR .. "\n" .. source(
             "local function name(c: Color): string",
-            "    if c == 'red' then",
-            "        return 'r'",
+            "    if c == \"red\" then",
+            "        return \"r\"",
             "    else",
-            "        return '?'",
+            "        return \"?\"",
             "    end",
             "end"
         ),
     },
     NUPP2501 = {
-        reports = "return ffi.cast<cstring>('a' .. 'b')",
-        quiet = source("local text = 'a' .. 'b'", "return ffi.cast<cstring>(text)"),
+        reports = "return ffi.cast<cstring>(\"a\" .. \"b\")",
+        quiet = source("local text = \"a\" .. \"b\"", "return ffi.cast<cstring>(text)"),
     },
 
-    NUPP2504 = {reports = "local value = true\nreturn !value", quiet = "local value = true\nreturn not value",},
-
     NUPP2506 = {
-        reports = source("--- Loads a value.", "local function load() error('missing') end", "return load"),
+        reports = source("--- Loads a value.", "local function load() error(\"missing\") end", "return load"),
         quiet = source(
             "--- Loads a value.",
             "--- @raises string when the value is missing",
-            "local function load() error('missing') end",
+            "local function load() error(\"missing\") end",
             "return load"
         ),
     },
@@ -236,17 +234,17 @@ local lintFixtures = {
     -- `harness` is a declared module of this project that the compiler does not
     -- carry, so a path to it is the file's own dependency.
     NUPP2520 = {
-        reports = "return harness.parent('a/b')",
-        quiet = source("const harness = require('harness')", "return harness.parent('a/b')"),
+        reports = "return harness.parent(\"a/b\")",
+        quiet = source("const harness = require(\"harness\")", "return harness.parent(\"a/b\")"),
     },
     NUPP2521 = {
         reports = source(
-            "local snapshot = require('nupp.snapshot')",
-            "return snapshot.save({}, {policies = {{shape = 'Cache', transient = {'scratch'}}}})"
+            [[local snapshot = require("nupp.snapshot")]],
+            [[return snapshot.save({}, {policies = {{shape = "Cache", transient = {"scratch"}}}})]]
         ),
         quiet = source(
-            "local snapshot = require('nupp.snapshot')",
-            "return snapshot.save({}, {policies = {{shape = 'Cache'}}})"
+            [[local snapshot = require("nupp.snapshot")]],
+            [[return snapshot.save({}, {policies = {{shape = "Cache"}}})]]
         ),
     },
 }
@@ -265,7 +263,7 @@ local function environmentWithPreludeDiagnostic(severity)
                 code = "TEST",
                 severity = severity == "warning" and "warning" or "error",
                 msg = "injected prelude diagnostic",
-                filename = "prelude.d.nupp",
+                filename = "nupp:globals.nupp",
                 line = 1,
                 col = 1,
                 offset = 1,
@@ -393,19 +391,20 @@ function M.aNameBeatsItsCategory()
     testAssert.eq(d and d.severity or "none", "note", "the name is more specific")
 end
 
--- The style category exists so a project that prefers `&&` can say so once.
-function M.aProjectTurnsOffTheCustomaryOperatorLint()
-    local src = "local a = true\nlocal b = a && a"
+-- The style category exists so a project that disagrees with its lints can say so once.
+-- base-passes: replaces the case on the removed customary-operator lint.
+function M.aProjectTurnsOffAStyleLint()
+    local src = "local a, b = true, false\nif a then\n   print(1)\nelse\n   if b then print(2) end\nend"
 
     local function levelOf(lints)
         local d = checkOf(src, {lints = lints})[1]
         return d and (d.severity .. " " .. d.code) or "none"
     end
 
-    testAssert.eq(levelOf(nil), "warning NUPP2504", "the registry default")
-    testAssert.eq(levelOf({["customary-operator"] = "off"}), "none", "by name")
+    testAssert.eq(levelOf(nil), "warning NUPP2510", "the registry default")
+    testAssert.eq(levelOf({["else-if"] = "off"}), "none", "by name")
     testAssert.eq(levelOf({style = "off"}), "none", "and by category")
-    testAssert.eq(levelOf({style = "note"}), "note NUPP2504", "or moved wholesale")
+    testAssert.eq(levelOf({style = "note"}), "note NUPP2510", "or moved wholesale")
 end
 
 -- A lint carries the name a person writes alongside the code tooling keys on.
@@ -448,11 +447,18 @@ end
 
 function M.severalCodesAtOnce()
     local src = table.concat(
-        {COLOR, "@allow(NUPP2107, NUPP2504)", "do", CHAIN, "    local both = true && true", "end",},
+        {
+            COLOR,
+            "@allow(NUPP2107, NUPP2510)",
+            "do",
+            CHAIN,
+            "    if true then print(1) else if false then print(2) end end",
+            "end",
+        },
         "\n"
     )
     testAssert.eq(diagsOf(src, {strict = true}), "")
-    testAssert.eq(diagsOf((src:gsub("@allow%(NUPP2107, NUPP2504%)", "@allow(NUPP2107)")), {strict = true}), "NUPP2504")
+    testAssert.eq(diagsOf((src:gsub("@allow%(NUPP2107, NUPP2510%)", "@allow(NUPP2107)")), {strict = true}), "NUPP2510")
 end
 
 function M.itReachesNestedStatements()
@@ -465,13 +471,11 @@ end
 
 function M.strictLintsAreWarnings()
     local strict = {strict = true}
-    local d = checkOf("local a = true\nlocal both = a && a", strict)
-    testAssert.eq(d[1].code, "NUPP2504")
+    local chain = "if a then print(1) else if not a then print(2) end end"
+    local d = checkOf("local a = true\n" .. chain, strict)
+    testAssert.eq(d[1].code, "NUPP2510")
     testAssert.eq(d[1].severity, "warning")
-    testAssert.eq(
-        diagsOf(table.concat({"local a = true", "@allow(NUPP2504)", "local both = a && a",}, "\n"), strict),
-        ""
-    )
+    testAssert.eq(diagsOf(table.concat({"local a = true", "@allow(NUPP2510)", chain,}, "\n"), strict), "")
 end
 
 function M.fixedWidthMigrationFixesAreComplete()

@@ -91,7 +91,7 @@ local value = api.Value(
 local result = parameters:encode(binding, value)
 assert(routes.query(result) == "display%20name=Ada%20%26%20Bob")
 assert(result[2].location == "header" and result[2].name == "X-Token" and result[2].value == "token")
-assert(body:encode(binding, value) == '{"payload":"body"}')
+assert(body:encode(binding, value) == "{\"payload\":\"body\"}")
 local calls = factory.calls
 parameters:encode(binding, value)
 body:encode(binding, value)

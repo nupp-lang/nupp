@@ -21,9 +21,9 @@ end
 local type Decode = function(string): Ast & function({Token}): Ast
 
 local decode: Decode = nil as any
-local fromText: Ast = decode("name")
-local fromTokens: Ast = decode({Token(kind = "name")})
-return fromText, fromTokens
+local fromtext: Ast = decode("name")
+local fromtokens: Ast = decode({Token(kind = "name")})
+return fromtext, fromtokens
 ```
 
 Selection is exact: the call is an error unless exactly one entry accepts it.
@@ -98,34 +98,34 @@ local record Ast
     source: string
 end
 
-local function parseText(text: string): Ast
+local function parsetext(text: string): Ast
     return Ast(source = text)
 end
 
-local function parseTokens(tokens: {Token}): Ast
+local function parsetokens(tokens: {Token}): Ast
     return Ast(source = tokens[1].kind)
 end
 
 local record Decoder
     function decode(self, text: string): Ast
-        return parseText(text)
+        return parsetext(text)
     end
 
     function decode(self, tokens: {Token}): Ast
-        return parseTokens(tokens)
+        return parsetokens(tokens)
     end
 end
 
 local decoder = Decoder()
-local textAst = decoder:decode("name")
-local tokenAst = decoder:decode({Token(kind = "name")})
-return textAst, tokenAst
+local textast = decoder:decode("name")
+local tokenast = decoder:decode({Token(kind = "name")})
+return textast, tokenast
 ```
 
 The visible type of `decode` is an intersection of its callable signatures. The
 compiler also retains two method entries: each entry has its own body, effects,
 source definition, and stable hidden runtime slot. Once the checker selects an
-entry, code generation calls that slot directly with ordinary Lua colon
+entry, code generation calls that slot directly with ordinary colon
 semantics. The receiver is evaluated once and no dispatcher runs.
 
 ### Method groups are not field values
@@ -163,14 +163,14 @@ local record Decoder
 end
 
 local decoder = Decoder()
-local fromText: function(string): string = function(text: string): string
+local fromtext: function(string): string = function(text: string): string
     return decoder:decode(text)
 end
-return fromText("ready")
+return fromtext("ready")
 ```
 
 The adapter is explicit about which parameter pack it exposes and remains an
-ordinary first-class Lua function.
+ordinary first-class function.
 
 ### Ambiguity from `any`
 
@@ -431,9 +431,9 @@ local record Value
     end
 end
 
-local fromNumber = Value(42)
-local fromText = Value("ready")
-return fromNumber.text, fromText.text
+local fromnumber = Value(42)
+local fromtext = Value("ready")
+return fromnumber.text, fromtext.text
 ```
 
 `Value(...)` applies the same exact-one rule and directly invokes the
@@ -450,8 +450,8 @@ entry first, and that entry's result becomes the type of `File(...)`.
 
 ## Facades for untyped callers
 
-The hidden method slots are compiler ABI, not source-level Lua member names.
-Untyped Lua therefore cannot call `decoder:decode(value)` on an overloaded
+The hidden method slots are compiler ABI, not source-level member names.
+A caller without type information therefore cannot call `decoder:decode(value)` on an overloaded
 record. Export an ordinary function that makes an explicit runtime decision
 where a dynamic boundary needs one:
 
@@ -476,14 +476,14 @@ end
 
 local decoder = Decoder()
 
-local function decodeDynamic(input: any): Ast
+local function decodedynamic(input: any): Ast
     if type(input) == "string" then
         return decoder:decode(input as string)
     end
     return decoder:decode(input as {Token})
 end
 
-return decodeDynamic("ready")
+return decodedynamic("ready")
 ```
 
 That dispatcher exists because the program asked for a dynamic facade. Typed

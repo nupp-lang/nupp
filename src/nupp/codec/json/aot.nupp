@@ -150,7 +150,15 @@ local function classify(value: any): (string, integer)
     return kind, size
 end
 
-local simpleEscapes = {[8] = "\\b", [9] = "\\t", [10] = "\\n", [12] = "\\f", [13] = "\\r", [34] = '\\"', [92] = "\\\\",}
+local simpleEscapes = {
+    [8] = "\\b",
+    [9] = "\\t",
+    [10] = "\\n",
+    [12] = "\\f",
+    [13] = "\\r",
+    [34] = "\\\"",
+    [92] = "\\\\",
+}
 
 local hex = "0123456789abcdef"
 
@@ -174,7 +182,7 @@ end
 -- a value past the maximum.
 local function quote(value: string): string
     local out = newBuffer()
-    out:put('"')
+    out:put("\"")
     local first, at, length = 1, 1, #value
     while at <= length do
         local byte = value:byte(at) as integer
@@ -237,7 +245,7 @@ local function quote(value: string): string
     if first <= length then
         out:put(value:sub(first))
     end
-    out:put('"')
+    out:put("\"")
 
     return out:tostring()
 end
@@ -416,7 +424,7 @@ local function compiledKeys(
     local offset = 0
     local requiredLow, requiredHigh = 0, 0
     for index, key in ipairs(keys) do
-        local packed = (key .. '"' .. string.rep("\0", 8)):sub(1, 8)
+        local packed = (key .. "\"" .. string.rep("\0", 8)):sub(1, 8)
         local target = targets[index]
         local scalar = type(target) == "number" and target or 0
         headers[index] = word32(#key) .. word32(keyHash(key)) .. packed .. word32(offset) .. word32(scalar)
@@ -704,6 +712,10 @@ function json.encodedString(value: string): any
     return result
 end
 
+function json.fragment(bytes: string): any
+    return setmetatable({bytes = bytes,}, ENCODED_VALUE)
+end
+
 function json.verified(text: string): any
     json.decode(text, json.NULL)
     return setmetatable({bytes = text}, ENCODED_VALUE)
@@ -868,6 +880,7 @@ local checked: contracts.Provider = {
     pull = json.pull,
     verified = json.verified,
     verifiedstring = json.verifiedString,
+    fragment = json.fragment,
     newwriter = json.newWriter,
     NULL = json.NULL,
     EMPTY_ARRAY = json.EMPTY_ARRAY,
@@ -876,4 +889,22 @@ local checked: contracts.Provider = {
     decodeserde = json.decodeSerde,
 }
 
-export = checked
+export const arrayof = checked.arrayof
+export const asarray = checked.asarray
+export const asobject = checked.asobject
+export const fragment = checked.fragment
+export const isarray = checked.isarray
+export const decode = checked.decode
+export const encode = checked.encode
+export const encoded = checked.encoded
+export const encodedstring = checked.encodedstring
+export const numbertoken = checked.numbertoken
+export const pull = checked.pull
+export const verified = checked.verified
+export const verifiedstring = checked.verifiedstring
+export const newwriter = checked.newwriter
+export const NULL = checked.NULL
+export const EMPTY_ARRAY = checked.EMPTY_ARRAY
+export const EMPTY_OBJECT = checked.EMPTY_OBJECT
+export const compileserde = checked.compileserde
+export const decodeserde = checked.decodeserde

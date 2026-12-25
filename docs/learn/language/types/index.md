@@ -5,9 +5,9 @@ title: Type system
 
 # Type system
 
-Nupp checks what an initializer settles and what an annotation states. An
-unannotated parameter or result is `any` and checks silently, so an annotation
-is what turns checking on for a function, one declaration at a time.
+Nupp infers local types from initializers and checks assignments against
+declared types. In the default edition, `/` produces a `number`, so the
+second assignment to `count` fails.
 
 ```nupp:refused
 local total = 1
@@ -19,7 +19,7 @@ count = count / 2 -- NUPP2001: number is not a integer
 
 ## Inference
 
-The checker infers a type where an initializer settles it, and nowhere else.
+The following rules apply to local bindings and functions. Exported functions need explicit parameter and result types.
 
 | Position | Inferred |
 | --- | --- |
@@ -72,7 +72,7 @@ local build: function(): string = function() return 1 end -- NUPP2001
 
 ## Mutable locals widen
 
-An unannotated mutable binding loosens, so that ordinary Lua keeps checking:
+An unannotated mutable binding can widen to accommodate later assignments.
 
 ```nupp
 local i = 1
@@ -126,9 +126,7 @@ for:
   module boundary.
 
 A `.lua` file is held to neither, since an unknown name there may be a global
-the program sets at run time. A `.d.nupp` file may write `any` where the
-interface it describes has it: a foreign `encode(v: any): string`
-really does take any Lua value. See [File types](../file-types.md) for what
+the program sets at run time. See [File types](../file-types.md) for what
 each extension holds.
 
 ## Escape hatches
@@ -211,7 +209,7 @@ One page per idea, in the order they build on each other:
 - [Generics](generics.md): type parameters, inference, and bounds.
 - [Comptime types](comptime-types.md): member transforms, const
   parameters, matching, template literal types, and guarded recursion.
-- [Type packs](packs.md): heterogeneous variadics, Lua value-list adjustment,
+- [Type packs](packs.md): heterogeneous variadics, value-list adjustment,
   protected calls, and coroutine protocols.
 - [Associated types](associated-types.md): the types an interface leaves for
   its implementors to name.

@@ -6,8 +6,7 @@ order: 60
 
 Inside a parenthesized call, `name = value` fills that parameter by name, and
 `{name} = value` fills it from the field of `value` that the parameter names.
-Both erase to ordinary positional Lua arguments, so neither costs anything at
-run time.
+The compiler puts the arguments in parameter order before the call.
 
 ```nupp
 local record Vec3
@@ -190,7 +189,7 @@ end
 
 local point = Point(x = 1, y = 2)
 local {x, y as vertical} = point
-const {x as fixedX: number} = point
+const {x as fixedx: number} = point
 ```
 
 `as` names the local; it does not rename the source field. These are shallow

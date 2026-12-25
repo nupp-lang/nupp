@@ -50,7 +50,7 @@ local function requireTarget(e: any): string?
         and e.args.exprs[1] ~= nil
         and e.args.exprs[1].kind == "string"
     then
-        return ((e.args.exprs[1].token.text as string):gsub('^"', ""):gsub('"$', ""))
+        return ((e.args.exprs[1].token.text as string):gsub("^\"", ""):gsub("\"$", ""))
     end
 
     return nil
@@ -290,8 +290,8 @@ export function header(state: any, m: any): {string}
             body[#body + 1] = functions.signature(state, fn) .. ";"
         end
     end
-    if m.name == handlers.STEP_MODULE then
-        for _, handler in ipairs(state.derived) do
+    for _, handler in ipairs(state.derived) do
+        if handler.module == m.name then
             body[
                 #body + 1
             ] = "NUPP_HANDLER uint64_t "
@@ -303,14 +303,14 @@ export function header(state: any, m: any): {string}
     lines[#lines + 1] = "#ifndef " .. guard
     lines[#lines + 1] = "#define " .. guard
     lines[#lines + 1] = ""
-    lines[#lines + 1] = '#include "nuppcore.h"'
+    lines[#lines + 1] = "#include \"nuppcore.h\""
     local sortedIncludes: {string} = {}
     for name in pairs(includes) do
         sortedIncludes[#sortedIncludes + 1] = name
     end
     table.sort(sortedIncludes)
     for _, name in ipairs(sortedIncludes) do
-        lines[#lines + 1] = '#include "' .. state.prefixes[name] .. '.h"'
+        lines[#lines + 1] = "#include \"" .. state.prefixes[name] .. ".h\""
     end
     lines[#lines + 1] = ""
     local forward = forwardDeclarations(state, body)
@@ -345,9 +345,10 @@ export function source(state: any, m: any): {string}
         end
         bodies[#bodies + 1] = ""
     end
-    if m.name == handlers.STEP_MODULE then
-        -- The dispatched handlers the step function derives: their graphs, as C.
-        for _, handler in ipairs(state.derived) do
+    -- The dispatched handlers this module's step function derives: their
+    -- graphs, as C.
+    for _, handler in ipairs(state.derived) do
+        if handler.module == m.name then
             local text = handlergraph.emit(
                 handler.graph,
                 handler.cname,
@@ -391,12 +392,12 @@ export function source(state: any, m: any): {string}
     end
     table.sort(sorted)
     local lines = moduleComment(m)
-    lines[#lines + 1] = '#include "' .. m.prefix .. '.h"'
+    lines[#lines + 1] = "#include \"" .. m.prefix .. ".h\""
     lines[#lines + 1] = ""
     for _, name in ipairs(sorted) do
-        lines[#lines + 1] = '#include "' .. state.prefixes[name] .. '.h"'
+        lines[#lines + 1] = "#include \"" .. state.prefixes[name] .. ".h\""
     end
-    lines[#lines + 1] = '#include "nuppedges.h"'
+    lines[#lines + 1] = "#include \"nuppedges.h\""
     lines[#lines + 1] = ""
     if #statics > 0 then
         for _, textLine in ipairs(statics) do
@@ -418,12 +419,16 @@ export function dispatch(state: any): {string}
     } = {
         "/* The handler each of the 256 opcodes dispatches to, as the guest shim's",
         "   table has it (nupp.core.guestshim). Emitted by nupp.compiler.cemit. */",
-        '#include "' .. state.prefixes[handlers.STEP_MODULE] .. '.h"',
-        "",
-        "const nupp_handler nupp_dispatch[256] = {"
+        "#include \"" .. state.prefixes[handlers.STEP_MODULE] .. ".h\""
     }
+    if state.prefixes[handlers.TYPED_STEP_MODULE] ~= nil then
+        lines[#lines + 1] = "#include \"" .. state.prefixes[handlers.TYPED_STEP_MODULE] .. ".h\""
+    end
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "const nupp_handler nupp_dispatch[256] = {"
     for index = 1, 256 do
-        lines[#lines + 1] = "    " .. state.prefixes[handlers.STEP_MODULE] .. "_" .. state.dispatch[index] .. ","
+        local name = state.dispatch[index]
+        lines[#lines + 1] = "    " .. state.prefixes[handlers.moduleOf(name)] .. "_" .. name .. ","
     end
     lines[#lines + 1] = "};"
 

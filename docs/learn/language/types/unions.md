@@ -99,7 +99,7 @@ end
 Construction fills the tag like any other field:
 
 ```nupp:fragment
-local s: Shape = Circle{kind = "circle", radius = 2}
+local s: Shape = Circle({kind = "circle", radius = 2})
 ```
 
 The tag is an ordinary field, so it survives to run time and a `print` of the
@@ -108,7 +108,7 @@ value shows it.
 A tag copied into a local is still a tag:
 
 ```nupp:fragment
-local function areaVia(shape: Shape): number
+local function measure(shape: Shape): number
     local kind = shape.kind
     if kind == "circle" then
         -- shape is Circle here too
@@ -245,7 +245,7 @@ and the checker does not count the arms.
 Comparing against a member narrows in both directions:
 
 ```nupp:fragment
-local function widthOf(c: Color): integer
+local function width(c: Color): integer
     if c == "red" then
         -- c is "red" here
         return 3

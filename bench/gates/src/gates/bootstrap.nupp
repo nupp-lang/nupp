@@ -1,0 +1,117 @@
+--[[
+The geometric mean of per-benchmark ratios, with a bootstrapped interval.
+
+Each benchmark contributes one ratio: the mean steady time of Nupp's
+processes over the mean of the reference's. The point estimate is the
+geometric mean of those ratios. Its interval resamples processes, not
+iterations, as Kalibera and Jones, "Rigorous Benchmarking in Reasonable
+Time" (ISMM 2013), require: iterations inside one process share its heap,
+its compiled code and its machine state, so they are not independent draws.
+Both sides of every benchmark are resampled on each draw.
+
+The generator is seeded, so a report computed twice from one record gives
+the same interval.
+]]
+module gates.bootstrap
+
+--- The draws an interval is computed from.
+export const DEFAULT_RESAMPLES: integer = 10000
+
+--- The seed a report uses unless it names another.
+export const DEFAULT_SEED: integer = 20131
+
+--- The coverage of the reported interval.
+local COVERAGE = 0.95
+
+--- One benchmark's steady times, one per process.
+export record Pair
+    --- The benchmark's name, for the report.
+    name: string
+
+    --- Nupp's processes.
+    candidate: {number}
+
+    --- The reference's processes.
+    reference: {number}
+end
+
+--- A point estimate and its interval.
+export record Estimate
+    point: number
+
+    low: number
+
+    upper: number
+end
+
+local function mean(values: {number}): number
+    local total = 0.0
+    for _, value in ipairs(values) do
+        total = total + value
+    end
+
+    return total / #values
+end
+
+local function resampledMean(values: {number}, random: math.Random): number
+    local total = 0.0
+    local count = #values
+    for _ = 1, count do
+        total = total + values[random:integer(count)]
+    end
+
+    return total / count
+end
+
+--- The value at `fraction` of a sorted list, interpolating between order
+--- statistics.
+local function quantile(sorted: {number}, fraction: number): number
+    local position = fraction * (#sorted - 1) + 1
+    local below = math.floor(position) as integer
+    local above: integer = math.min(below + 1, #sorted) as integer
+    local weight = position - below
+
+    return sorted[below] * (1.0 - weight) + sorted[above] * weight
+end
+
+--- The ratio of one benchmark's means, candidate over reference.
+export function ratio(pair: Pair): number
+    return mean(pair.candidate) / mean(pair.reference)
+end
+
+--- The geometric mean of the benchmarks' ratios and its 95% interval.
+---
+--- @param pairs one entry per benchmark, each side with at least one process
+--- @param resamples how many bootstrap draws to take
+--- @param seed the generator's seed
+--- @raises string when there is no benchmark or a side has no process
+export function geometricMean(pairs: {Pair}, resamples: integer?, seed: integer?): Estimate
+    if #pairs == 0 then
+        error("gates.bootstrap.geometricMean needs at least one benchmark", 2)
+    end
+    for _, pair in ipairs(pairs) do
+        if #pair.candidate == 0 or #pair.reference == 0 then
+            error("gates.bootstrap.geometricMean: " .. pair.name .. " has a side with no process", 2)
+        end
+    end
+
+    local logs = 0.0
+    for _, pair in ipairs(pairs) do
+        logs = logs + math.log(ratio(pair))
+    end
+    local point = math.exp(logs / #pairs)
+
+    local random = math.Random(seed or DEFAULT_SEED)
+    local draws: {number} = {}
+    for draw = 1, resamples or DEFAULT_RESAMPLES do
+        local total = 0.0
+        for _, pair in ipairs(pairs) do
+            total = total + math.log(resampledMean(pair.candidate, random) / resampledMean(pair.reference, random))
+        end
+        draws[draw] = math.exp(total / #pairs)
+    end
+    table.sort(draws)
+    local tail = (1.0 - COVERAGE) / 2.0
+
+    return Estimate(point = point, low = quantile(draws, tail), upper = quantile(draws, 1.0 - tail))
+end

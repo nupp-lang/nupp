@@ -1,0 +1,44 @@
+--[[
+A tree of arrays, for allocation. Ported from Are We Fast Yet's Storage (MIT,
+see bench/awfy/notices/).
+]]
+module awfy.storage
+
+local benchmark = require("awfy.benchmark")
+local som = require("awfy.som")
+
+export record Storage is benchmark.Benchmark<integer>
+    count: integer = 0
+
+    leafSum: integer = 0
+
+    function benchmark(self): integer
+        local random = som.Random()
+        self.count = 0
+        self.leafSum = 0
+        self:buildTreeDepth(7, random)
+
+        return self.leafSum
+    end
+
+    function buildTreeDepth(self, depth: integer, random: som.Random): {unknown}
+        self.count += 1
+        if depth == 1 then
+            local size = random:next() % 10 + 1
+            local leaf: {unknown} = table.new(size, 0)
+            self.leafSum += size
+
+            return leaf
+        end
+        local arr: {unknown} = table.new(4, 0)
+        for i = 1, 4 do
+            arr[i] = self:buildTreeDepth(depth - 1, random)
+        end
+
+        return arr
+    end
+
+    function verifyResult(self, result: integer): boolean
+        return result == 22420 and self.count == 5461
+    end
+end

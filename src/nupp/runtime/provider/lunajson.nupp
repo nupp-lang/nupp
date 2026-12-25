@@ -3,6 +3,7 @@
 module nupp.runtime.provider.lunajson
 
 local writerprotocol = require("nupp.codec.json.internal.writerprotocol")
+local recipes = require("nupp.codec.json.internal.recipe")
 
 local utf8 = require("utf8")
 
@@ -151,6 +152,36 @@ local function vendorProblem(problem: any): string
     return text
 end
 
+-- A string as a JSON string token. Plain ASCII with nothing to escape, which
+-- most strings are, is wrapped in quotes as it stands.
+local function quote(text: string): string
+    if recipes.plain(text, 1, #text) then
+        return "\"" .. text .. "\""
+    end
+    if not utf8.isvalid(text) then
+        error("cannot encode invalid UTF-8 as JSON", 0)
+    end
+    if string.find(text, "[%z\1-\31\"\\]") then
+        return core.encode(text)
+    end
+
+    return "\"" .. text .. "\""
+end
+
+-- A scalar's JSON token, or nil for a value that takes the general encoder.
+local function scalarToken(value: any): string?
+    local kind = type(value)
+    if kind == "string" then
+        return quote(value as string)
+    elseif kind == "boolean" then
+        return value and "true" or "false"
+    elseif math.type(value) == "integer" then
+        return tostring(value)
+    end
+
+    return nil
+end
+
 local function encodeValue(value: any, nullValue: any?, visiting: {[any]: boolean}, depth: integer): string
     local marker = getmetatable(value)
     if marker == ENCODED_VALUE or marker == ENCODED_STRING then
@@ -160,8 +191,9 @@ local function encodeValue(value: any, nullValue: any?, visiting: {[any]: boolea
         return "null"
     end
     if type(value) ~= "table" then
-        if type(value) == "string" and not utf8.isvalid(value) then
-            error("cannot encode invalid UTF-8 as JSON", 0)
+        local token = scalarToken(value)
+        if token ~= nil then
+            return token
         end
         return core.encode(value, json.NULL)
     end
@@ -183,10 +215,7 @@ local function encodeValue(value: any, nullValue: any?, visiting: {[any]: boolea
             if type(key) ~= "string" then
                 error("JSON object keys must be strings", 0)
             end
-            if not utf8.isvalid(key) then
-                error("cannot encode invalid UTF-8 as JSON", 0)
-            end
-            parts[#parts + 1] = core.encode(key) .. ":" .. encodeValue(child, nullValue, visiting, depth + 1)
+            parts[#parts + 1] = quote(key) .. ":" .. encodeValue(child, nullValue, visiting, depth + 1)
         end
     end
     visiting[value] = nil
@@ -296,6 +325,10 @@ function json.encodedString(value: string): any
     return encoded
 end
 
+function json.fragment(bytes: string): any
+    return setmetatable({bytes = bytes,}, ENCODED_VALUE)
+end
+
 function json.verified(text: string): any
     json.decode(text, json.NULL)
 
@@ -361,10 +394,7 @@ function json.newWriter(exclusive out: Buffer, nullvalue: any?): any
             if type(name) ~= "string" then
                 error("JSON object keys must be strings", 2)
             end
-            if not utf8.isvalid(name) then
-                error("cannot encode invalid UTF-8 as JSON", 0)
-            end
-            encoded = core.encode(name)
+            encoded = quote(name)
         end
         if not frame.first then
             add(",")
@@ -378,11 +408,14 @@ function json.newWriter(exclusive out: Buffer, nullvalue: any?): any
     end
 
     function writer:write(value: any): any
-        local marker = getmetatable(value)
-        local encoded = (marker == ENCODED_VALUE or marker == ENCODED_STRING) and value.bytes
-            or json.encode(value, nullvalue)
+        local encoded = (nullvalue == nil or value ~= nullvalue) and scalarToken(value) or nil
+        if encoded == nil then
+            local marker = getmetatable(value)
+            encoded = (marker == ENCODED_VALUE or marker == ENCODED_STRING) and value.bytes
+                or json.encode(value, nullvalue)
+        end
         root = writerprotocol.prepare(stack, root, closed, add)
-        add(encoded)
+        add(encoded as string)
 
         return self
     end
@@ -457,6 +490,21 @@ function json.newWriter(exclusive out: Buffer, nullvalue: any?): any
     return writer
 end
 
+-- One escaped string token, for the schema decoder: its value, or nil when the
+-- token is not one valid JSON string.
+local function decodeStringToken(token: string): string?
+    local ok, value = pcall(json.decode, token)
+    if ok and type(value) == "string" then
+        return value as string
+    end
+
+    return nil
+end
+
+function json.compileSerde(recipe: any, unknownmembers: string): any
+    return recipes.compile(recipe, unknownmembers, decodeStringToken)
+end
+
 -- Check every member against the canonical JSON provider contract.
 local checked: contracts.Provider = {
     arrayof = json.arrayOf,
@@ -477,10 +525,31 @@ local checked: contracts.Provider = {
     pull = json.pull,
     verified = json.verified,
     verifiedstring = json.verifiedString,
+    fragment = json.fragment,
+    compileserde = json.compileSerde,
+    decodeserde = recipes.decode,
     newwriter = json.newWriter,
     NULL = json.NULL,
     EMPTY_ARRAY = json.EMPTY_ARRAY,
     EMPTY_OBJECT = json.EMPTY_OBJECT,
 }
 
-export = checked
+export const arrayof = checked.arrayof
+export const asarray = checked.asarray
+export const asobject = checked.asobject
+export const fragment = checked.fragment
+export const isarray = checked.isarray
+export const decode = checked.decode
+export const encode = checked.encode
+export const encoded = checked.encoded
+export const encodedstring = checked.encodedstring
+export const numbertoken = checked.numbertoken
+export const pull = checked.pull
+export const verified = checked.verified
+export const verifiedstring = checked.verifiedstring
+export const newwriter = checked.newwriter
+export const compileserde = checked.compileserde
+export const decodeserde = checked.decodeserde
+export const NULL = checked.NULL
+export const EMPTY_ARRAY = checked.EMPTY_ARRAY
+export const EMPTY_OBJECT = checked.EMPTY_OBJECT

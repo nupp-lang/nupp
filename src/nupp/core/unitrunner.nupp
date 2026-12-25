@@ -39,7 +39,7 @@ local function moduleDigests(sources: {[string]: string}): {[string]: string}
     local requires = {}
     for name, source in pairs(sources) do
         local list = {}
-        for required in source:gmatch('require%("([%w%.]+)"%)') do
+        for required in source:gmatch("require%(\"([%w%.]+)\"%)") do
             if sources[required] then
                 list[#list + 1] = required
             end
@@ -104,13 +104,33 @@ local function selectCode(result: any, mode: string): any
     return code
 end
 
-local function selectHandler(item: any, name: string, resolved: any, context: any, mode: string, decisions: any): any
-    local inlined = sink.compilerGraph(item.graph, name, item.owner, resolved, context, nil, function(g, resolve)
-        graphstage.inlineUnit(g, resolve, decisions)
-    end)
+local function selectHandler(
+    item: any,
+    name: string,
+    resolved: any,
+    context: any,
+    mode: string,
+    decisions: any,
+    frameDispatchOffset: integer?
+): any
+    local inlined = sink.compilerGraph(
+        item.graph,
+        name,
+        item.owner,
+        resolved,
+        context,
+        nil,
+        function(g, resolve)
+            graphstage.inlineUnit(g, resolve, decisions)
+        end,
+        frameDispatchOffset
+    )
     local direct = selectCode(inlined, mode)
     graphstage.foldUnit(item.graph)
-    local folded = selectCode(sink.compilerGraph(item.graph, name, item.owner, resolved, context), mode)
+    local folded = selectCode(
+        sink.compilerGraph(item.graph, name, item.owner, resolved, context, nil, nil, frameDispatchOffset),
+        mode
+    )
 
     return #folded.words < #direct.words and folded or direct
 end
@@ -162,7 +182,8 @@ export function select(
     handlers: {[string]: boolean}?,
     phase: function(string): nil,
     context: any?,
-    dispatched: {string}?
+    dispatched: {string}?,
+    frameDispatchOffset: integer?
 ): any
     local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
     local scoped = cleanup.profile(base)
@@ -229,7 +250,9 @@ export function select(
             ] = digestOf(
                 "derived\0" .. mode .. "\0" .. compiler .. "\0" .. (
                     modules[stepHandlers.STEP_MODULE] or ""
-                ) .. "\0" .. name .. (ids[stepName] and "\0owner " .. tostring(ids[stepName]) or "")
+                ) .. "\0" .. name .. (
+                    ids[stepName] and "\0owner " .. tostring(ids[stepName]) or ""
+                ) .. (frameDispatchOffset and "\0frame dispatch " .. tostring(frameDispatchOffset) or "")
             )
             local cached = cacheDirectory and sharedcache.get(cacheDirectory, keys[name] .. ".json")
             if cached then
@@ -311,7 +334,7 @@ export function select(
         local handler = derived[name]
         local canFold = service.isTestGraph(item.graph) and not service.recordsLayout(item.graph)
         if handler ~= nil and canFold then
-            codes[name] = selectHandler(item, handler, resolved, bound, mode, decisions)
+            codes[name] = selectHandler(item, handler, resolved, bound, mode, decisions, frameDispatchOffset)
         else
             local specialize = canFold and function(g: any, resolve: any): nil
                 graphstage.inlineUnit(g, resolve, decisions)
@@ -324,7 +347,8 @@ export function select(
                 resolved,
                 bound,
                 nil,
-                specialize
+                specialize,
+                handler and frameDispatchOffset or nil
             )
             codes[name] = selectCode(result, mode)
         end

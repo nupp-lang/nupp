@@ -590,9 +590,11 @@ export function describeModule(
             name = name .. "_"
         end
         arguments = name
+        -- Spliced into the module, so it is checked by the module's edition: it
+        -- names no type and indexes no array, which every edition reads alike.
         opening = opening .. (
-            'local %s: {[integer]: any} = {} do local argv = rawget(_G, "arg") as {string} '
-            .. '%s[0] = #argv for i, value in ipairs(argv) do %s[i] = value end end '
+            "local %s: {[any]: any} = {} do local argv = rawget(_G, \"arg\") as {[any]: any} "
+            .. "local count = #(argv as {any}) %s[0] = count for i = 1, count do %s[i] = rawget(argv, i) end end "
         ):format(name, name, name)
     end
     local openingBytes = #opening
@@ -877,7 +879,10 @@ local function cacheStamp(target: coretarget.Snapshot): string?
     end
     local digest = cache().edges.contentDigest
 
-    return digest((stampMemo as string) .. "\0" .. coretarget.cacheInput(digest, target))
+    -- A chunk built for the typed interpreter is kept apart from one that is not.
+    local typed = executable.typedRequested() and "\0typed" or ""
+
+    return digest((stampMemo as string) .. "\0" .. coretarget.cacheInput(digest, target) .. typed)
 end
 
 -- The per-user key, made on first use, or nil where it cannot be read or made.
@@ -935,7 +940,7 @@ local function mac(key: string, message: string): string
     end))
 end
 
-local function sealed(key: string, entry: string, record: any, chunk: string): string
+local function sealedValue(key: string, entry: string, record: any, chunk: string): string
     return mac(key, table.concat({entry, cache().edges.contentDigest(cache().stable(record)), chunk}, "\0"))
 end
 
@@ -1068,7 +1073,7 @@ export function keptModule(
         trace(path, "no chunk is kept for this text and these settings")
         return nil
     end
-    if value.mac ~= sealed(key as string, entry, value.record, value.chunk) then
+    if value.mac ~= sealedValue(key as string, entry, value.record, value.chunk) then
         trace(path, "the kept chunk is not sealed with this user's key")
         return nil
     end
@@ -1124,7 +1129,7 @@ export function keepModule(directory: string, path: string, entry: string, text:
     cache().edges.keepChecked(records, session, done.paths)
     local file = chunkFile(directory, path, entry)
     local kept = cache().store.openValue(file, stamp as string)
-    kept.set({entry = entry, record = record, chunk = chunk, mac = sealed(key as string, entry, record, chunk)})
+    kept.set({entry = entry, record = record, chunk = chunk, mac = sealedValue(key as string, entry, record, chunk)})
     kept.save()
     prune(directory, path, file)
     session.persist()

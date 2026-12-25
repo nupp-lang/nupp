@@ -1008,7 +1008,7 @@ local function probeOutput(probe)
     -- Only Lua children inherit the generated module path of the test harness.
     file:write(
         "for name in pairs(package.loaded) do\n"
-        .. "   if name:match('^nupp%.') and not name:match('^nupp%.runtime%.provider%.native') then\n"
+        .. "   if name:match(\"^nupp%.\") and not name:match(\"^nupp%.runtime%.provider%.native\") then\n"
         .. "      package.loaded[name] = nil\n"
         .. "   end\n"
         .. "end\n"
@@ -1140,6 +1140,52 @@ print("done")
 ]]
     local out = probeOutput(probe)
     assert(out == "done\n", "project checking loads code generation:\n" .. out)
+end
+
+function M.textAndJsonResolveByteOffsetsInEachSource()
+    local report = require("nupp.tools.cli.report")
+    local diagnostics = require("nupp.compiler.diagnostics")
+    local dir = scratchdir.holding({["first.nupp"] = "one\r\nπ = x\r\n", ["other.nupp"] = "a\n\tdef"})
+    local first, other = dir .. "/first.nupp", dir .. "/other.nupp"
+    local note = {
+        filename = first,
+        offset = 11,
+        length = 1,
+        code = "NUPP2107",
+        lint = "exhaustiveness",
+        msg = "missing branch",
+        severity = "note",
+        related = {{filename = other, offset = 4, length = 3, message = "defined here"}}
+    }
+    local text, failed
+    terminal.withcolormode("never", function()
+        text, failed = diagnostics.render({note}, terminal.style(io.stderr))
+    end)
+    local jsonNote = report.diagnosticValues({note})[1]
+    scratchdir.remove(dir)
+    assert(not failed and jsonNote.severity == "note")
+    assert(jsonNote.range.start.line == 2 and jsonNote.range.start.column == 6)
+    local related = jsonNote.related[1].range.start
+    assert(related.line == 2 and related.column == 2)
+    local expected = first
+        .. ":2:6: note: NUPP2107 exhaustiveness: missing branch\n"
+        .. " 2 | π = x\n   |      ^\n"
+        .. other
+        .. ":2:2: note: defined here\n 2 | \tdef\n   | \t^~~\n"
+    assert(text == expected, text)
+    assert(note.line == nil and note.related[1].line == nil)
+end
+
+function M.rangelessDiagnosticsKeepTheErrorWithoutInventingALocation()
+    local report = require("nupp.tools.cli.report")
+    local diagnostics = require("nupp.compiler.diagnostics")
+    local errors = {{offset = 0, msg = "no input"}}
+    local text, failed
+    terminal.withcolormode("never", function()
+        text, failed = diagnostics.render(errors, terminal.style(io.stderr))
+    end)
+    assert(failed and text == "?:0:0: error: no input\n", text)
+    assert(report.diagnosticValues(errors)[1].range == nil)
 end
 
 -- `--json` positions come from an index of where each line starts; a diagnostic
@@ -1339,9 +1385,9 @@ function M.ownershipAuditEnumeratesForeignContractsAndUnsafeSites()
                 "   out value: voidptr* borrows (key)): int32",
                 "cdef function visit(borrows values: const int32* countedBy(count), count: uint64)",
                 "@unsafe do",
-                "   local _, raw = lookup('key')",
+                "   local _, raw = lookup(\"key\")",
                 "   print(raw)",
-                "   local text = 'key'",
+                "   local text = \"key\"",
                 "   local bytes = ffi.cast<const uint8[?]>(text)",
                 "   print(bytes[0])",
                 "end",
@@ -1353,7 +1399,7 @@ function M.ownershipAuditEnumeratesForeignContractsAndUnsafeSites()
                 "local record Resource name: string end",
                 "local function close_resource(value: Resource) end",
                 "local function open_resource(): affine(Resource, close_resource)",
-                "   return Resource(name = 'audit')",
+                "   return Resource(name = \"audit\")",
                 "end",
                 "local function use_resource()",
                 "   local value = open_resource()",
@@ -1514,7 +1560,7 @@ function M.aChildForkingOnItsOwnScopeChecksInAProject()
                 "end",
                 "",
                 "export function probe(mirror: string): string?",
-                "    return mirror ~= '' and mirror or nil",
+                "    return mirror ~= \"\" and mirror or nil",
                 "end",
                 "",
             },

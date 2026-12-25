@@ -5,23 +5,23 @@ local model = require("example.richmodel")
 local schema = model.newModel()
 local binding, profile = model.binding(schema), model.policy(true)
 local profileJson = codec.codec(profile)
-local input = '{"identifier":42,"created":0}'
+local input = "{\"identifier\":42,\"created\":0}"
 local ok, problem = pcall(function(): unknown
     return profileJson:decode(binding, input)
 end)
 assert(not ok and getmetatable(problem) == errors.Error)
 local diagnostic = problem as errors.Error
 assert(diagnostic.code == "syntax")
-assert(diagnostic.path == '$["id"]')
+assert(diagnostic.path == "$[\"id\"]")
 assert(diagnostic.byte == input:find("42", 1, true))
 
-local validSyntax = '{"identifier":"ok","created":"not an epoch"}'
+local validSyntax = "{\"identifier\":\"ok\",\"created\":\"not an epoch\"}"
 local success, failure = pcall(function(): unknown
     return profileJson:decode(binding, validSyntax)
 end)
 assert(not success and getmetatable(failure) == errors.Error)
 local conversion = failure as errors.Error
-assert(conversion.code == "model" and conversion.path == '$["created"]')
+assert(conversion.code == "model" and conversion.path == "$[\"created\"]")
 assert(conversion.cause ~= nil and conversion.byte ~= nil)
 
 print("codec errors retain logical member paths, byte offsets, causes, and explicit limits")

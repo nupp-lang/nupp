@@ -33,15 +33,12 @@ end
 ```
 
 `jobs.hash` is still an ordinary function. Calling `jobs.hash(bytes)` runs it
-in the current Lua state; passing it to `scope:work` runs it on the worker
+in the current VM state; passing it to `scope:work` runs it on the worker
 scheduler. There is no worker declaration or parallel version of the function.
 
-::: note Workers need a compiler-owned binary, or a browser package
-Natively, workers run only in a `binary` target whose `stub` is `"nupp"`. The
-host supplies the pinned LuaJIT, stamped payload, native scheduler primitives,
-and early machine-code address-space reservation. Builds refuse workers in
-module and bundle targets and with third-party binary stubs. See
-[Compiler-native features](../../projects/build.md#compiler-native-features).
+::: note Building a program with workers
+Use a [binary target](../../projects/build.md#native-facilities) with the
+Nupp runtime. Each worker runs in its own VM state.
 
 ```lua
 -- nupp.lua
@@ -55,9 +52,9 @@ return {
 }
 ```
 
-Browser packages use [the browser backend](#browser-lanes), where a lane is a
-Web Worker rather than a thread. The build binds that implementation for a
-browser target.
+The browser target checks which host services the program uses. It does
+not produce a runnable browser package. See
+[Browser host](../../projects/build.md#browser-host) for the build options.
 :::
 
 ## Structured scopes
@@ -69,8 +66,8 @@ awaited and every path out by return or error.
 ```nupp:fragment
 do
     local scope = tasks.scope()
-    scope:work(snapshot, jobs.rebuildIndex)
-end -- rebuildIndex has settled here
+    scope:work(snapshot, jobs.rebuildindex)
+end -- rebuildindex has settled here
 ```
 
 `Task:await()` returns exactly the values the function returns. The argument
@@ -109,17 +106,17 @@ waits for it, and the children wait together, so every item is on a lane at
 once.
 
 ```nupp:fragment
-export function hashEach(inputs: {string}): {string}
+export function hasheach(inputs: {string}): {string}
     local hashed: {string} = {}
 
-    local function hashInto(index: integer, bytes: string): nil
+    local function hashinto(index: integer, bytes: string): nil
         local lane = tasks.scope()
         hashed[index] = lane:work(bytes, jobs.hash):await()
     end
 
     local scope = tasks.scope()
     for index, bytes in ipairs(inputs) do
-        scope:spawn(index, bytes, hashInto)
+        scope:spawn(index, bytes, hashinto)
     end
 
     return hashed
@@ -140,7 +137,7 @@ The calling thread has nothing to do while lanes run. Give it a share when the
 work divides:
 
 ```nupp:fragment
-export function bothHashes(left: string, right: string): (string, string)
+export function bothhashes(left: string, right: string): (string, string)
     local scope = tasks.scope()
     const task = scope:work(right, jobs.hash)
     const mine = jobs.hash(left)
@@ -156,12 +153,12 @@ message spends longer being sent than being run. Submit chunks of a list rather
 than its elements when the work per element is small:
 
 ```nupp:fragment
-export function hashChunks(inputs: {string}, size: integer): {string}
+export function hashchunks(inputs: {string}, size: integer): {string}
     local chunks: {{string}} = {}
 
-    local function hashChunk(at: integer, chunk: {string}): nil
+    local function hashchunk(at: integer, chunk: {string}): nil
         local lane = tasks.scope()
-        chunks[at] = lane:work(chunk, jobs.hashAll):await()
+        chunks[at] = lane:work(chunk, jobs.hashall):await()
     end
 
     do
@@ -173,7 +170,7 @@ export function hashChunks(inputs: {string}, size: integer): {string}
                 chunk[#chunk + 1] = inputs[offset]
             end
             count = count + 1
-            scope:spawn(count, chunk, hashChunk)
+            scope:spawn(count, chunk, hashchunk)
         end
     end
 
@@ -188,7 +185,7 @@ export function hashChunks(inputs: {string}, size: integer): {string}
 end
 ```
 
-`jobs.hashAll` is the ordinary loop over `jobs.hash`, exported like anything
+`jobs.hashall` is the ordinary loop over `jobs.hash`, exported like anything
 else. Lanes are bounded by the host's processor count, so a chunk count near
 that number is the useful knob; ten thousand one-element tasks queue behind the
 same lanes and pay ten thousand copies to do it.
@@ -202,9 +199,9 @@ anything. Later and concurrent scopes reuse the same lanes rather than creating
 a pool or a thread per task.
 
 Submission chooses the lane with the fewest unsettled tasks. Each lane runs
-one task at a time in its own Lua state, while different lanes run in parallel.
+one task at a time in its own VM state, while different lanes run in parallel.
 The lanes remain alive until process exit so repeated short scopes do not pay
-Lua-state startup for every task.
+VM startup for every task.
 
 The scheduler also owns one suspension readiness source. A poll pass drains
 available replies from every lane and wakes the tasks that settled. Awaiting
@@ -222,7 +219,7 @@ const tasks = coroutine
 
 -- Submitting this raises at the work call: a worker task cannot open another
 -- worker scope.
-export function countAll(shards: {{string}}): integer
+export function countall(shards: {{string}}): integer
     local total: integer = 0
     local scope = tasks.scope()
     for _, paths in ipairs(shards) do
@@ -243,20 +240,20 @@ operation to the shared scheduler. A tree of work becomes a flat submission of
 its leaves:
 
 ```nupp:fragment
-const indexJobs = jobs.index
+const indexjobs = jobs.index
 
-export function countAll(shards: {{string}}): number
+export function countall(shards: {{string}}): number
     local total: number = 0
 
-    local function countShard(paths: {string}): nil
+    local function countshard(paths: {string}): nil
         local lane = tasks.scope()
-        total = total + lane:work(paths, indexJobs.count):await()
+        total = total + lane:work(paths, indexjobs.count):await()
     end
 
     do
         local scope = tasks.scope()
         for _, paths in ipairs(shards) do
-            scope:spawn(paths, countShard)
+            scope:spawn(paths, countshard)
         end
     end
 
@@ -266,7 +263,7 @@ end
 
 ## Dedicated workers
 
-`scope:worker(arguments..., entry)` starts a dedicated thread or Web Worker.
+`scope:worker(arguments..., entry)` starts a dedicated thread.
 It uses the same sendable functions, result packs, task methods, and scope
 limits as `work`, with a separate host limit of 64 dedicated workers. Admission
 never queues behind pooled jobs; exhausting the dedicated limit raises an
@@ -353,8 +350,7 @@ a nil message from an empty or closed queue. Both try operations are
 Closing the sender lets the receiver drain accepted messages before reporting
 closure. Closing the receiver discards queued messages and wakes blocked
 senders with closure. Cancellation wakes both capacity and receive waits.
-An idle native state sleeps in the host wait; a browser state yields to its
-worker event loop.
+An idle state sleeps while the host waits for work.
 
 Endpoints are affine owners. Passing one as a direct `takes` worker argument
 moves it; subsequent use of the old binding is a compile error. Each endpoint
@@ -365,23 +361,8 @@ They cannot be cloned, and their payload types cannot be widened through
 
 Mutable messages cross as independent copies. Native channels also support
 published `bytes.SharedBytes` and moved fixed-width arrays under the storage rules
-below. Browser channels carry copied values and refuse native storage
-attachments. A channel typed `any` accepts copied values; declare an explicit
+below. A channel typed `any` accepts copied values; declare an explicit
 owning payload type when moving storage, so failed sends preserve its type.
-
-## Browser channels
-
-Browser endpoints use direct `MessagePort` connections established at startup.
-Worker-to-worker messages continue when the page is busy; neither the page nor
-the main Nupp state relays each message. Credits count accepted messages and
-bytes in transit as well as queued messages, and return on consumption or
-discard. General channels require neither `SharedArrayBuffer` nor cross-origin
-isolation. The browser adapter caps one encoded channel message at 512 KiB,
-including its copied value envelope; a smaller channel byte limit still applies.
-
-Channels carry application messages. Device adapters can use their own
-preallocated sample buffers or rings; this API does not promise audio callback
-deadlines or uninterrupted device playback.
 
 ## Functions that can be submitted
 
@@ -392,13 +373,13 @@ from a loaded module is sendable with no captures:
 module image.jobs
 
 export function resize(input: string, width: integer): string
-    return resizeBytes(input, width)
+    return resizebytes(input, width)
 end
 ```
 
 ```nupp:fragment
-const imageJobs = image.jobs
-const task = scope:work(bytes, 320, imageJobs.resize)
+const imagejobs = image.jobs
+const task = scope:work(bytes, 320, imagejobs.resize)
 ```
 
 The function reference is also the build dependency. The binary automatically
@@ -408,17 +389,17 @@ An eligible function literal is sendable too. Its activation-local captures are
 snapshotted when the literal is created and copied with the explicit arguments:
 
 ```nupp:fragment
-scope:work(bytes, |input: string| -> imageJobs.resize(input, requestedWidth))
+scope:work(bytes, |input: string| -> imagejobs.resize(input, requestedwidth))
 ```
 
-The binding `requestedWidth` must be initialized and never reassigned. Its value
+The binding `requestedwidth` must be initialized and never reassigned. Its value
 must be copyable, just like an explicit argument. The source file must declare a
 module so a worker state has a stable place to load the outlined body. The local
 value is still an ordinary closure when called directly; outlining is additional
 worker metadata, not a different local calling convention.
 
 Module locals are reconstructed independently when that module loads in a lane.
-Activation locals are copied as captures. In neither case does a Lua upvalue or
+Activation locals are copied as captures. In neither case does an upvalue or
 heap identity cross between states.
 
 A callable held as a value keeps the guarantee only where the type says so, so a
@@ -457,7 +438,7 @@ names the path to it rather than the argument:
 
 ```
 main.nupp:9:9: error: NUPP2006: argument 1.hook is a function, which cannot
-  cross into another Lua state
+  cross into another VM state
 ```
 
 Refused this way: functions, threads, userdata, cdata, C pointers, and any
@@ -489,7 +470,7 @@ local scope = tasks.scope()
 const row = jobs.Row(name = "a")
 
 -- The lane receives its own jobs.Row metatable, so its methods work there.
-scope:work(row, jobs.displayRow)
+scope:work(row, jobs.displayrow)
 
 const plain = {name = "a"}
 
@@ -528,8 +509,8 @@ running, and so do tasks whose values use records it already carries.
 
 One exception to the ownership refusal is deliberate. A worker parameter may
 take a [](table.Array) array of a fixed-width element, and an affine result
-may return one; neither is a copy. The array's storage lives in neither Lua
-heap, so the message hands its pointer across and the receiving lane becomes
+may return one; neither is a copy. The array's storage lives outside both VM
+heaps, so the message hands its pointer across and the receiving lane becomes
 the one owner. The submission consumes the sender's binding, so touching it
 afterwards is a compile error at the send site, and an affine result moves
 ownership back to whichever lane awaits the task.
@@ -578,9 +559,9 @@ ownership mode and element shape keeps the refusal above.
 
 [](bytes.SharedBytes) shares immutable engine storage with any number of readers; a move
 hands exclusive mutable storage to one lane. Build shared bytes with
-`bytes.Buffer` and consume its unread bytes with `buffer:freeze()`. On LuaJIT,
-freezing copies through a string into engine storage; later worker transfers
-share that storage.
+`bytes.Buffer` and consume its unread bytes with `buffer:freeze()`. Freezing
+copies the unread bytes once through a string. Later worker transfers
+share the immutable region.
 
 ## Failure and termination
 
@@ -617,15 +598,14 @@ end
 A worker failure carries its message and the worker's traceback back to the
 caller. The stack is captured before the worker call unwinds, so it identifies
 where the worker failed. Cancellation keeps its separate identity and does not
-become a failure with a traceback. A bytecode payload stripped of debug
-information retains stack frames but cannot recover stripped names or lines.
+become a failure with a traceback.
 
 Both raise. A scope is fail-fast rather than a supervisor, so a failure is
 handled where the scope is left, not by awaiting the task that carries it. Where
 each item should keep its own outcome, give each one a scope of its own, as the
 [fan-out](#fanning-out-over-a-list) children do, and catch there.
 
-A running task is not preempted. Lua and foreign code have no safe general
+A running task is not preempted. Nupp and foreign code have no safe general
 interruption point, so leaving a scope waits for a task that is already running.
 A bounded function can cooperate by calling `tasks.checkpoint()`:
 
@@ -656,42 +636,3 @@ The same rule applies to nontermination: an infinite worker task makes its
 scope infinite. Use `work` for bounded CPU jobs and `worker` for a service that shuts down
 within its scope. Durable work, retries across process failure, and jobs that
 outlive the caller belong to a broker or [](io.Process).
-
-## Browser lanes
-
-The [browser
-implementation](../../performance/ahead-of-time/wasm.md#browser-package)
-uses the same worker API. A lane is a module Web Worker holding its own LuaJIT
-guest, booted from the same verified application package the page loaded. The
-packaging step ships the lane entry point beside the content-addressed runtime.
-A lane
-checks that the manifest it fetches has the digest of the one the page verified,
-so a deploy between page load and a lane's start fails that lane's tasks with
-"the application manifest changed after the page loaded it" rather than pairing
-two builds. Nothing is shared between lanes, so no Wasm threads, no
-`SharedArrayBuffer`, and no cross-origin isolation headers are involved.
-
-The page's pool is bounded by both the package's lane limit and
-`navigator.hardwareConcurrency`, and `os.info().parallelism`
-returns that bound there. Lanes boot as work arrives rather than when the first
-worker is submitted.
-
-Three things a program can observe differ, because a browser gives two Workers no
-synchronous channel:
-
-- a reply reaches the calling state when it next waits, so `Task:isdone` returns
-  as of that point rather than the moment a lane produced the value;
-- `Task:cancel` still reports whether it made the first request, but a queued
-  task settles at the next wait rather than inside the call;
-- reading a cancellation request costs one turn of the lane's event loop, so
-  `tasks.checkpoint()` belongs at a granularity the loop chooses rather than on
-  every iteration of a tight one.
-
-One thing the native scheduler offers is not there. A [moved owned
-buffer](#moving-owned-buffers) cannot transfer its native pointer ownership into
-another guest, so owned storage keeps the copy refusal. Channel endpoints move through
-their direct-port startup protocol rather than copying a native pointer.
-
-Everything else is the same: a scope is fail-fast, a scope deadline reaches a
-lane, and `coroutine.checkpoint()` is where a running lane observes that its
-cancellation was requested.

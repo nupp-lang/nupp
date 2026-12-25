@@ -1212,9 +1212,8 @@ export function hooks(keepRecords: boolean?): any
     end
     -- `@unsafe` before a statement: the checker trusted what it says, a yield
     -- with affine values live; the statement runs as it would without it.
-    -- `@aot` asks for ahead-of-time code, which the core has no backend
-    -- for, and `@allow` quiets a lint: either way the statement runs as
-    -- written. `@nosuspend` is the checker's proof that nothing in it
+    -- `@gpu` retains the CPU body when device compilation is off. `@allow`
+    -- quiets a lint. `@nosuspend` is the proof that nothing in it
     -- suspends, which it holds without the core's help.
     -- Built-in `@deprecated` records tooling metadata; its declaration still
     -- runs as written and its checked migration lint remains unchanged.
@@ -1225,7 +1224,7 @@ export function hooks(keepRecords: boolean?): any
     -- annotations and their declarations carry metadata without running code.
     local pragmas: {[string]: boolean} = {
         unsafe = true,
-        aot = true,
+        gpu = true,
         allow = true,
         nosuspend = true,
         -- Effect regions the checker holds the body to; nothing runs for them.
@@ -1874,13 +1873,13 @@ export function hooks(keepRecords: boolean?): any
         end
         -- A struct the checker could not settle from the value's static
         -- type is the one the type id beside its bytes names.
-        local struct = taggedstructs.origin(target)
-        if struct then
+        local structure = taggedstructs.origin(target)
+        if structure then
             local value = ctx.expression(need(node.expr, "a type test lacks its value"), "tagged")
             if value == nil then
                 return nil as any
             end
-            return taggedstructs.test(ctx, node, struct, value)
+            return taggedstructs.test(ctx, node, structure, value)
         end
         local tag = target and target.tag
         -- int64 is the integer: its test is the number's subtype.

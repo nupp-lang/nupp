@@ -538,6 +538,12 @@ export function session(projectRoot: string, requested: any, target: string, inc
         return true
     end
 
+    --- Whether module `name` is in the sealed batch.
+    function api.has(name: string): boolean
+        validate(state, false)
+        return state.modules[name] ~= nil
+    end
+
     function api.module(name: string): any
         validate(state, false)
         return need(state.modules[name], "module is outside sealed batch")
@@ -1060,12 +1066,12 @@ end
 
 export function osDeclaration(fn: any, callsite: any): any
     validate(need(owners[fn], "OS caller is outside sealed unit").state, true)
-    return externalDeclaration(fn, callsite, "nupp.runtime.vm.os", "os.d.nupp", "OS")
+    return externalDeclaration(fn, callsite, "nupp.runtime.vm.os", "os.nupp", "OS")
 end
 
 export function intrinsicDeclaration(fn: any, callsite: any): any
     validate(need(owners[fn], "intrinsic caller is outside sealed unit").state, true)
-    return externalDeclaration(fn, callsite, "nupp.runtime.vm.intrinsics", "intrinsics.d.nupp", "intrinsic")
+    return externalDeclaration(fn, callsite, "nupp.runtime.vm.intrinsics", "intrinsics.nupp", "intrinsic")
 end
 
 -- One synchronous read-only query checks the original unit once, then every
@@ -1081,17 +1087,11 @@ export function externalDeclarations(entry: any, sites: any): any
         need(caller.state == held.state, "external batch caller belongs to another unit")
         need(result[site.call] == nil, "external batch occurrence repeated")
         if site.kind == "os" then
-            result[site.call] = externalDeclaration(site.owner, site.call, "nupp.runtime.vm.os", "os.d.nupp", "OS")
+            result[site.call] = externalDeclaration(site.owner, site.call, "nupp.runtime.vm.os", "os.nupp", "OS")
         elseif site.kind == "intrinsic" then
             result[
                 site.call
-            ] = externalDeclaration(
-                site.owner,
-                site.call,
-                "nupp.runtime.vm.intrinsics",
-                "intrinsics.d.nupp",
-                "intrinsic"
-            )
+            ] = externalDeclaration(site.owner, site.call, "nupp.runtime.vm.intrinsics", "intrinsics.nupp", "intrinsic")
         else
             error("native unit: unsupported external batch kind", 0)
         end

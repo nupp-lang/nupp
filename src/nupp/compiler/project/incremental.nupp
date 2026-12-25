@@ -772,18 +772,6 @@ export function new(rootDir: string, opts: table?): Inc
         return path
     end
 
-    -- Declaration files are not modules in the project walk, but one reached through
-    -- `require` still describes that named module. Recover the name for its check so
-    -- nominal declarations retain the same identity as bundled and fresh consumers.
-    local function checkedModuleName(path: string): string?
-        local name = envMod.moduleNameForPath(env, path)
-        if not name and path:match("%.d%.nupp$") then
-            name = envMod.moduleNameInRoots(env.roots or {}, (path:gsub("%.d%.nupp$", ".nupp")))
-        end
-
-        return name
-    end
-
     -- Recipes are immutable semantic envelopes keyed by their behavior fingerprint.
     -- The checker still supplies source provenance separately on each run; this query
     -- owns only the canonical result and therefore safely interns it across edits.
@@ -812,12 +800,12 @@ export function new(rootDir: string, opts: table?): Inc
                 end
             end
         end
-        local sourceDeclaredModule = cst.declaredModule(result.root)
+        local sourceDeclaredModule = cst.declaredModule(result.root, envMod.moduleNameForPath(env, path))
         local frame: any = {
             path = path,
             parent = innermostCheck,
             exports = seeded,
-            declared = sourceDeclaredModule ~= nil and cst.exportAssignment(result.root) == nil,
+            declared = sourceDeclaredModule ~= nil and cst.moduleValue(result.root) == nil,
         }
         activeModules[path] = frame
         innermostCheck = frame
@@ -830,14 +818,14 @@ export function new(rootDir: string, opts: table?): Inc
         -- alone, and reading the interface there would make a hot session restart
         -- for exported types it never used. Follow them from the exports when a
         -- type-only reader of another module's record must see its fields change.
-        local function readReached(interface: any): nil
+        local function readReached(iface: any): nil
             local pending: {string} = {}
-            for _, owner in ipairs(interface and interface.reaches or {}) do
+            for _, owner in ipairs(iface and iface.reaches or {}) do
                 pending[#pending + 1] = owner
             end
             -- This module's own records are the ones it is checking.
             local seen: {[string]: boolean} = {}
-            local own = checkedModuleName(path)
+            local own = envMod.moduleNameForPath(env, path)
             if own then
                 seen[own] = true
             end
@@ -858,7 +846,7 @@ export function new(rootDir: string, opts: table?): Inc
                 -- without checking the declaring source itself.
                 if target ~= nil
                     and ((checks ~= nil and checks[target] ~= nil) or self:get("importedModule", owner) ~= nil)
-                    and checkedModuleName(target) == owner
+                    and envMod.moduleNameForPath(env, target) == owner
                 then
                     local reached = self:get("moduleInterface", owner)
                     for _, further in ipairs(reached and reached.reaches or {}) do
@@ -873,16 +861,16 @@ export function new(rootDir: string, opts: table?): Inc
         local qenv = setmetatable(
             {
                 resolveModule = function(_, name)
-                    local interface = self:get("moduleInterface", name)
-                    readReached(interface)
+                    local iface = self:get("moduleInterface", name)
+                    readReached(iface)
                     local target = modulePath(self, name)
                     observeModule(target)
                     local active = target and activeModules[target]
-                    if not interface and active then
+                    if not iface and active then
                         return active.declared and interfaceType(active.exports) or T.any
                     end
 
-                    return interface and interface.type or nil
+                    return iface and iface.type or nil
                 end,
                 resolveModuleExports = function(_, name)
                     local exports = self:get("moduleExports", name)
@@ -960,7 +948,7 @@ export function new(rootDir: string, opts: table?): Inc
             fileStrict = overrides.strict
         end
         local checked, diags, moduleType, exports = pcall(check.check, result, path, qenv, {
-            moduleName = overrides and overrides.moduleName or checkedModuleName(path),
+            moduleName = overrides and overrides.moduleName or envMod.moduleNameForPath(env, path),
             strict = fileStrict,
             lints = overrides and overrides.lints or nil,
             functionInspection = functionInspection,
@@ -1050,7 +1038,7 @@ export function new(rootDir: string, opts: table?): Inc
         function(self, name)
             local imported = self:get("importedModule", name)
             if imported then
-                return checkedInterface(name, imported.interface.type, imported.exports)
+                return checkedInterface(name, imported["interface"].type, imported.exports)
             end
             local path = answeringPath(self, name)
             if not path then
@@ -1312,12 +1300,12 @@ export function new(rootDir: string, opts: table?): Inc
     -- Invalidate the disk fallback after an editor/file-watcher event. Open document
     -- overlays remain authoritative until didClose, but creates and deletes still
     -- update project membership underneath the overlay.
-    -- A `.d.nupp` or a `.lua` file answers a `require` without being in the project's
+    -- A `.lua` file answers a `require` without being in the project's
     -- file list: the resolver finds it by trying paths on disk, which no query
     -- records. So when one appears or goes away, the names its path could answer are
     -- resolved again, and an answer that comes out the same stops there.
     local function resolveAgain(path: string): nil
-        local stem = path:gsub("\\", "/"):gsub("%.d%.nupp$", ""):gsub("%.lua$", ""):gsub("/init$", "")
+        local stem = path:gsub("\\", "/"):gsub("%.lua$", ""):gsub("/init$", "")
         for _, query in ipairs({"moduleInterface", "moduleExports"}) do
             for name, memo in pairs(q.memo[query] or {}) do
                 local rel = "/" .. (name as string):gsub("%.", "/")
@@ -1342,7 +1330,7 @@ export function new(rootDir: string, opts: table?): Inc
         if existed ~= (diskPaths[path] and true or false) then
             updateProjectFiles()
         end
-        if changeType ~= 2 and (path:match("%.d%.nupp$") or path:match("%.lua$")) then
+        if changeType ~= 2 and path:match("%.lua$") then
             resolveAgain(path)
         end
     end
@@ -1477,7 +1465,7 @@ export function new(rootDir: string, opts: table?): Inc
     -- finds the interface query itself active instead, which memoizes nothing, and
     -- the outer query records the finished answer.
     local function checkEntered(path: string): CheckResult
-        local name = checkedModuleName(path)
+        local name = envMod.moduleNameForPath(env, path)
         if name ~= nil and modulePath(q, name as string) == path then
             q:get("moduleInterface", name as string)
         end
@@ -1614,7 +1602,7 @@ export function new(rootDir: string, opts: table?): Inc
         local checked = path and q:get("checkModule", path) or nil
 
         return {
-            interface = checked
+            ["interface"] = checked
             and {
                 type = checked.moduleType,
                 nominalEffectFingerprint = checked.exports and checked.exports.nominalEffectFingerprint,
@@ -1676,12 +1664,10 @@ export function new(rootDir: string, opts: table?): Inc
             -- Staging a carried module also opens it, which puts its declarations in
             -- the project index from then on; unstaged, they are not indexed at all.
             -- What it declares for its own module is reached through that module,
-            -- never by an unqualified name, so only its globals can change an answer
-            -- read here, and those still count.
+            -- never by an unqualified name, so it cannot change an answer read here.
             local kept: {any} = {}
             for _, entry in ipairs(value or {}) do
-                if entry.visibility == "global"
-                    or entry.moduleName == nil
+                if entry.moduleName == nil
                     or entry.path == nil
                     or not envMod.isStagedBundledSource(env, entry.moduleName, entry.path)
                 then

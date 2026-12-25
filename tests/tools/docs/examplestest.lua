@@ -12,9 +12,9 @@
 -- `:refused`, and is held to that: it has to report an error, or it has stopped
 -- demonstrating what the prose around it says it does.
 --
--- An `@aot` example claims more than that it checks: that the function compiles
+-- A `@gpu` example claims more than that it checks: that the function compiles
 -- ahead of time. So it is lowered as well, the way `nupp check` lowers for a target
--- that compiles `@aot` code, and what lowering refuses is an error like any other.
+-- that compiles `@gpu` code, and what lowering refuses is an error like any other.
 --
 -- ```nupp:fragment
 -- ```nupp:refused
@@ -151,7 +151,7 @@ local function commentLines(text)
 end
 
 -- What a block is checked as. A caption naming a file keeps that file's extension, so
--- a `.nupp` view is checked as Nupp and a `.d.nupp` as a declaration; anything
+-- a `.nupp` view is checked as Nupp; anything
 -- else is a strict file of its own, outside every source root.
 local function exampleName(where, block)
     local caption = block.options:match("%[([^%]]+)%]")
@@ -275,7 +275,7 @@ end
 -- open files, start processes, or wait for a network peer.
 function M.everyLuaExampleParses()
     local problems, checked = {}, 0
-    for _, path in ipairs(listed("find docs src -type f \\( -name '*.md' -o -name '*.nupp' \\)")) do
+    for _, path in ipairs(listed("find docs src -type f \\( -name \"*.md\" -o -name \"*.nupp\" \\)")) do
         local text = assert(fs.readFile(ROOT .. "/" .. path))
         local lines = path:match("%.nupp$") and commentLines(text) or fileLines(text)
         for _, block in ipairs(fencedBlocks(lines, "lua")) do
@@ -308,7 +308,7 @@ end
 
 function M.everyModuleDocblockExampleChecks()
     local problems, counts = {}, {checked = 0}
-    for _, path in ipairs(listed("find src -type f -name '*.nupp'")) do
+    for _, path in ipairs(listed("find src -type f -name \"*.nupp\"")) do
         examine(
             environment(),
             path,

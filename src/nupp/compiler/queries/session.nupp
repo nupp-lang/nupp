@@ -1,0 +1,97 @@
+--[[
+A session of query engines shared out among workers.
+
+Each worker owns an engine of its own, as a lane owns a heap of its own: the
+same kinds, the same inputs, and its share of the requests, dealt in turn.
+An entry two workers both reached is computed by each, and the session's
+records are the union of theirs, keyed by content. Their interned IDs differ
+from one worker to the next, which is the point: nothing they write may
+depend on them, and a one-worker session writes the same bytes as a
+sixteen-worker one.
+
+The workers run here one after another. Running them on lanes changes when
+each one works, not what it writes.
+]]
+module nupp.compiler.queries.session
+
+const engine = require("nupp.compiler.queries.engine")
+const {type Engine, type Request} = require("nupp.compiler.queries.engine")
+
+--- Engines and the requests of the latest run.
+export record Session
+    workers: {Engine}
+
+    --- What the latest `run` asked for, in the order it asked.
+    requests: {Request}
+end
+
+--- A session of `count` workers, each engine prepared by `setup`.
+---
+--- @raises string when `count` is below one
+export function new(count: integer, setup: function(e: Engine)): Session
+    if count < 1 then
+        error("a session needs at least one worker", 2)
+    end
+    const workers: {Engine} = {}
+    for i = 1, count do
+        const e = engine.new()
+        setup(e)
+        workers[i] = e
+    end
+
+    return Session(workers = workers, requests = {})
+end
+
+--- Sets an input in every worker.
+export function setInput(s: Session, name: string, key: string, value: any): nil
+    for _, e in ipairs(s.workers) do
+        engine.setInput(e, name, key, value)
+    end
+end
+
+--- Answers `requests`, dealing them to the workers in turn.
+export function run(s: Session, requests: {Request}): nil
+    const count = #s.workers
+    for i, request in ipairs(requests) do
+        engine.get(s.workers[(i - 1) % count + 1], request.name, request.key)
+    end
+    s.requests = requests
+end
+
+--- The bytes of every written entry the latest run reached, across workers.
+---
+--- @raises string when two workers wrote different records for one entry
+export function records(s: Session): string
+    const count = #s.workers
+    const shares: {{Request}} = {}
+    for i = 1, count do
+        shares[i] = {}
+    end
+    for i, request in ipairs(s.requests) do
+        const share = shares[(i - 1) % count + 1]
+        share[#share + 1] = request
+    end
+    const merged: {[string]: string} = {}
+    for i, e in ipairs(s.workers) do
+        for key, line in pairs(engine.entries(e, shares[i])) do
+            const seen = merged[key]
+            if seen ~= nil and seen ~= line then
+                error("workers disagree on query record " .. key, 2)
+            end
+            merged[key] = line
+        end
+    end
+
+    return engine.write(merged)
+end
+
+--- A kind's counts summed over the workers.
+export function counts(s: Session, name: string): (integer, integer, integer)
+    local ran: integer, reused: integer, cutoffs: integer = 0, 0, 0
+    for _, e in ipairs(s.workers) do
+        const r, u, c = engine.counts(e, name)
+        ran, reused, cutoffs = ran + r, reused + u, cutoffs + c
+    end
+
+    return ran, reused, cutoffs
+end

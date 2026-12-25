@@ -24,11 +24,9 @@ module nupp.compiler.types.predicate
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 
-local predicate = {}
-
 --- A node of a refinement. `op` says which of the shapes this is; the fields a shape
 --- does not use are absent.
-record predicate.Node
+export record Node
     --- `and`, `or`, `not`, `len`, `integral`, `cmp`, `truthy`, `typeis`, or `const`.
     op: string
 
@@ -38,9 +36,9 @@ record predicate.Node
     --- than to the value there. It is the one accessor in the subset, admitted because
     --- `#` on a string is total, allocation-free and as cheap to inline as a
     --- comparison. Those properties keep `is` free wherever it is written.
-    a: predicate.Node?
+    a: Node?
 
-    b: predicate.Node?
+    b: Node?
 
     --- The comparison, for `cmp`: one of `==`, `~=`, `<`, `<=`, `>`, `>=`.
     cmp: string?
@@ -148,7 +146,7 @@ local function literalOf(node: cst.Node?): string?, any
     if kind == "string" and node.token then
         local text = node.token.text
         local quote = text:sub(1, 1)
-        if quote ~= '"' and quote ~= "'" then
+        if quote ~= "\"" and quote ~= "'" then
             return nil
         end -- a long string
         return text, lexer.stringValue(text) or text:sub(2, -2)
@@ -232,7 +230,7 @@ end
 ---
 --- @param node the expression the `where` clause carries
 --- @return the refinement, or nil and the reason
-function predicate.build(node: cst.Node?): predicate.Node?, string?
+export function build(node: cst.Node?): Node?, string?
     node = unwrap(node)
     if not node then
         return nil, "an empty refinement"
@@ -240,29 +238,29 @@ function predicate.build(node: cst.Node?): predicate.Node?, string?
     local kind = node.kind
 
     if kind == "trueExpr" or kind == "falseExpr" then
-        return predicate.Node(op = "const", value = kind == "trueExpr")
+        return Node(op = "const", value = kind == "trueExpr")
     end
 
     if kind == "unop" and node.op and node.op.kind == "not" then
-        local inner, why = predicate.build(node.operand)
+        local inner, why = build(node.operand)
         if not inner then
             return nil, why
         end
-        return predicate.Node(op = "not", a = inner)
+        return Node(op = "not", a = inner)
     end
 
     if kind == "binop" and node.op then
         local op = node.op.kind
         if op == "and" or op == "or" then
-            local left, why = predicate.build(node.lhs)
+            local left, why = build(node.lhs)
             if not left then
                 return nil, why
             end
-            local right, why2 = predicate.build(node.rhs)
+            local right, why2 = build(node.rhs)
             if not right then
                 return nil, why2
             end
-            return predicate.Node(op = op, a = left, b = right)
+            return Node(op = op, a = left, b = right)
         end
         if COMPARISONS[op] then
             -- `type(self.x) == "table"` is a type test rather than a string comparison,
@@ -280,9 +278,9 @@ function predicate.build(node: cst.Node?): predicate.Node?, string?
                 if op ~= "==" and op ~= "~=" then
                     return nil, "a type() test ordered rather than compared"
                 end
-                local test = predicate.Node(op = "typeis", path = typePath, luaType = value as string)
+                local test = Node(op = "typeis", path = typePath, luaType = value as string)
                 if op == "~=" then
-                    return predicate.Node(op = "not", a = test)
+                    return Node(op = "not", a = test)
                 end
                 return test
             end
@@ -295,14 +293,14 @@ function predicate.build(node: cst.Node?): predicate.Node?, string?
                 if not text or type(value) ~= "number" then
                     return nil, "a length compared against something that is not a number"
                 end
-                local inner = predicate.Node(
+                local inner = Node(
                     op = "cmp",
                     cmp = flipped and FLIPPED[op] or op,
                     path = {},
                     literal = text,
                     constant = value
                 )
-                return predicate.Node(op = "len", path = lenPath, a = inner)
+                return Node(op = "len", path = lenPath, a = inner)
             end
             -- otherwise: a field of the subject against a literal, either way round
             local path = pathOf(node.lhs)
@@ -333,13 +331,7 @@ function predicate.build(node: cst.Node?): predicate.Node?, string?
             if op ~= "==" and op ~= "~=" and type(value) ~= "number" and type(value) ~= "string" then
                 return nil, "an ordered comparison against a value Lua cannot order"
             end
-            return predicate.Node(
-                op = "cmp",
-                cmp = flipped and FLIPPED[op] or op,
-                path = path,
-                literal = text,
-                constant = value
-            )
+            return Node(op = "cmp", cmp = flipped and FLIPPED[op] or op, path = path, literal = text, constant = value)
         end
         return nil, ("the %s operator"):format(op)
     end
@@ -350,7 +342,7 @@ function predicate.build(node: cst.Node?): predicate.Node?, string?
         if #path == 0 then
             return nil, "the subject itself"
         end
-        return predicate.Node(op = "truthy", path = path)
+        return Node(op = "truthy", path = path)
     end
 
     if kind == "call" or kind == "methodCall" or kind == "safeCall" then
@@ -372,7 +364,7 @@ end
 ---
 --- @param path the field names, outermost first
 --- @param constant the value the field's literal type admits
-function predicate.equals(path: {string}, constant: string | number | boolean): predicate.Node?
+export function equals(path: {string}, constant: string | number | boolean): Node?
     local kind = type(constant)
     local text = nil
     if kind == "string" then
@@ -386,11 +378,11 @@ function predicate.equals(path: {string}, constant: string | number | boolean): 
         return nil
     end
 
-    return predicate.Node(op = "cmp", cmp = "==", path = path, literal = text, constant = constant)
+    return Node(op = "cmp", cmp = "==", path = path, literal = text, constant = constant)
 end
 
 --- Both refinements, as one.
-function predicate.both(a: predicate.Node?, b: predicate.Node?): predicate.Node?
+export function both(a: Node?, b: Node?): Node?
     if not a then
         return b
     end
@@ -398,12 +390,12 @@ function predicate.both(a: predicate.Node?, b: predicate.Node?): predicate.Node?
         return a
     end
 
-    return predicate.Node(op = "and", a = a, b = b)
+    return Node(op = "and", a = a, b = b)
 end
 
 --- Every field path the refinement reads, so the checker can hold each one to the
 --- declaration it belongs to.
-function predicate.paths(node: predicate.Node?, out: {{string}}?): {{string}}
+export function paths(node: Node?, out: {{string}}?): {{string}}
     out = out or {}
     if not node then
         return out
@@ -411,8 +403,8 @@ function predicate.paths(node: predicate.Node?, out: {{string}}?): {{string}}
     if node.path then
         out[#out + 1] = node.path
     end
-    predicate.paths(node.a, out)
-    predicate.paths(node.b, out)
+    paths(node.a, out)
+    paths(node.b, out)
 
     return out
 end
@@ -538,7 +530,7 @@ end
 --- Reaching a field of a non-table returns nil rather than raising, because
 --- this runs over values that are not of the type yet. That is the whole point
 --- of asking.
-function predicate.satisfiedByValue(node: predicate.Node?, value: any): boolean?
+export function satisfiedByValue(node: Node?, value: any): boolean?
     if not node then
         return nil
     end
@@ -547,14 +539,14 @@ function predicate.satisfiedByValue(node: predicate.Node?, value: any): boolean?
     if op == "const" then
         return node.value
     elseif op == "not" then
-        local inner = predicate.satisfiedByValue(node.a, value)
+        local inner = satisfiedByValue(node.a, value)
         if inner == nil then
             return nil
         end
         return not inner
     elseif op == "and" or op == "or" then
-        local left = predicate.satisfiedByValue(node.a, value)
-        local right = predicate.satisfiedByValue(node.b, value)
+        local left = satisfiedByValue(node.a, value)
+        local right = satisfiedByValue(node.b, value)
         if op == "and" then
             if left == false or right == false then
                 return false
@@ -585,7 +577,7 @@ function predicate.satisfiedByValue(node: predicate.Node?, value: any): boolean?
         if type(at) ~= "string" then
             return nil
         end
-        return predicate.satisfiedByValue(node.a, #(at as string))
+        return satisfiedByValue(node.a, #(at as string))
     elseif op == "integral" then
         if type(at) ~= "number" then
             return false
@@ -613,7 +605,7 @@ end
 --- @param node the refinement
 --- @param fieldAt the declared type at a field path, or nil when there is none
 --- @return true, false, or nil when undecided
-function predicate.satisfiedBy(node: predicate.Node?, fieldAt: function(path: {string}): any): boolean?
+export function satisfiedBy(node: Node?, fieldAt: function(path: {string}): any): boolean?
     if not node then
         return nil
     end
@@ -623,15 +615,15 @@ function predicate.satisfiedBy(node: predicate.Node?, fieldAt: function(path: {s
         return node.value
 
     elseif op == "not" then
-        local inner = predicate.satisfiedBy(node.a, fieldAt)
+        local inner = satisfiedBy(node.a, fieldAt)
         if inner == nil then
             return nil
         end
         return not inner
     end
     if op == "and" or op == "or" then
-        local left = predicate.satisfiedBy(node.a, fieldAt)
-        local right = predicate.satisfiedBy(node.b, fieldAt)
+        local left = satisfiedBy(node.a, fieldAt)
+        local right = satisfiedBy(node.b, fieldAt)
         if op == "and" then
             -- one false settles it, whatever the other side turns out to be
             if left == false or right == false then
@@ -665,7 +657,7 @@ function predicate.satisfiedBy(node: predicate.Node?, fieldAt: function(path: {s
         if type(t) ~= "table" or t.tag ~= "literal" or type(t.constant) ~= "string" then
             return nil
         end
-        return predicate.satisfiedByValue(node.a, #(t.constant as string))
+        return satisfiedByValue(node.a, #(t.constant as string))
     end
 
     if op == "typeis" then
@@ -699,7 +691,7 @@ end
 --- A refinement that reads nothing decides nothing: always-true makes `is` say yes to
 --- every value, always-false makes the type uninhabited. Both are worth saying rather
 --- than compiling.
-function predicate.constant(node: predicate.Node?): boolean?
+export function constant(node: Node?): boolean?
     if not node then
         return nil
     end
@@ -707,14 +699,14 @@ function predicate.constant(node: predicate.Node?): boolean?
         return node.value
     end
     if node.op == "not" then
-        local inner = predicate.constant(node.a)
+        local inner = constant(node.a)
         if inner == nil then
             return nil
         end
         return not inner
     end
     if node.op == "and" or node.op == "or" then
-        local left, right = predicate.constant(node.a), predicate.constant(node.b)
+        local left, right = constant(node.a), constant(node.b)
         if node.op == "and" then
             if left == false or right == false then
                 return false
@@ -738,6 +730,22 @@ function predicate.constant(node: predicate.Node?): boolean?
     return nil
 end
 
+--- Every operand of one nested run of `op`, so `(a and b) and c` and `a and (b and c)`
+--- present the same three.
+export function flatten(node: Node?, op: string, out: {Node}): {Node}
+    if not node then
+        return out
+    end
+    if node.op == op then
+        flatten(node.a, op, out)
+        flatten(node.b, op, out)
+        return out
+    end
+    out[#out + 1] = node
+
+    return out
+end
+
 --- The refinement's canonical key, which is what decides whether two constraints
 --- are one.
 ---
@@ -750,7 +758,7 @@ end
 --- key alike. That is the whole of the normalization: nothing here rewrites a
 --- comparison into another, intersects two bounds, or decides an implication. Those
 --- are the prover's, and it is allowed to give up where this is not.
-function predicate.key(node: predicate.Node?): string
+export function key(node: Node?): string
     if not node then
         return "#any"
     end
@@ -759,13 +767,13 @@ function predicate.key(node: predicate.Node?): string
     if op == "const" then
         return node.value and "#t" or "#f"
     elseif op == "not" then
-        return "(not " .. predicate.key(node.a) .. ")"
+        return "(not " .. key(node.a) .. ")"
     elseif op == "and" or op == "or" then
-        local parts: {predicate.Node} = {}
-        predicate.flatten(node, op, parts)
+        local parts: {Node} = {}
+        flatten(node, op, parts)
         local keys: {string} = {}
         for j, part in ipairs(parts) do
-            keys[j] = predicate.key(part)
+            keys[j] = key(part)
         end
         table.sort(keys)
         -- A conjunct written twice is one conjunct: the test is the same either way and
@@ -789,7 +797,7 @@ function predicate.key(node: predicate.Node?): string
     elseif op == "typeis" then
         return ("(typeis %s %s)"):format(path, node.luaType or "nil")
     elseif op == "len" then
-        return ("(len %s %s)"):format(path, predicate.key(node.a))
+        return ("(len %s %s)"):format(path, key(node.a))
     elseif op == "integral" then
         return ("(integral %s)"):format(path)
     end
@@ -797,49 +805,33 @@ function predicate.key(node: predicate.Node?): string
     return ("(truthy %s)"):format(path)
 end
 
---- Every operand of one nested run of `op`, so `(a and b) and c` and `a and (b and c)`
---- present the same three.
-function predicate.flatten(node: predicate.Node?, op: string, out: {predicate.Node}): {predicate.Node}
-    if not node then
-        return out
-    end
-    if node.op == op then
-        predicate.flatten(node.a, op, out)
-        predicate.flatten(node.b, op, out)
-        return out
-    end
-    out[#out + 1] = node
-
-    return out
-end
-
 --- The same refinement with its conjunctions and disjunctions in canonical order, so
 --- the node a type stores is the one its key describes.
 ---
 --- Rebuilt right-leaning, which is the shape `build` produces and the one `render`
 --- parenthesises most readably.
-function predicate.normalize(node: predicate.Node?): predicate.Node?
+export function normalize(node: Node?): Node?
     if not node then
         return nil
     end
     local op = node.op
     if op == "not" then
-        return predicate.Node(op = "not", a = predicate.normalize(node.a))
+        return Node(op = "not", a = normalize(node.a))
     elseif op == "len" then
-        return predicate.Node(op = "len", path = node.path, a = predicate.normalize(node.a))
+        return Node(op = "len", path = node.path, a = normalize(node.a))
     elseif op ~= "and" and op ~= "or" then
         return node
     end
 
-    local parts: {predicate.Node} = {}
-    predicate.flatten(node, op, parts)
+    local parts: {Node} = {}
+    flatten(node, op, parts)
     local keyed: {{
         key: string,
         rank: integer,
-        node: predicate.Node
+        node: Node
     }} = {}
     for _, part in ipairs(parts) do
-        local one = predicate.normalize(part)
+        local one = normalize(part)
         if one then
             -- A test of what the subject is comes before anything that reads it. `and`
             -- stops at the first false, so this is the difference between a refinement
@@ -848,7 +840,7 @@ function predicate.normalize(node: predicate.Node?): predicate.Node?
             -- so two conjunctions written either way round still key alike.
             local bare = #(one.path or {}) == 0
             local rank = bare and one.op == "typeis" and 0 or bare and one.op == "integral" and 1 or 2
-            keyed[#keyed + 1] = {key = predicate.key(one), rank = rank, node = one}
+            keyed[#keyed + 1] = {key = key(one), rank = rank, node = one}
         end
     end
     table.sort(keyed, function(a, b): boolean
@@ -857,13 +849,13 @@ function predicate.normalize(node: predicate.Node?): predicate.Node?
         end
         return a.key < b.key
     end)
-    local out: predicate.Node?, seen = nil, {} as {[string]: boolean}
+    local out: Node?, seen = nil, {} as {[string]: boolean}
     for j = #keyed, 1, -1 do
         local entry = keyed[j]
         if not seen[entry.key] then
             seen[entry.key] = true
             if out then
-                out = predicate.Node(op = op, a = entry.node, b = out)
+                out = Node(op = op, a = entry.node, b = out)
             else
                 out = entry.node
             end
@@ -883,7 +875,7 @@ end
 --- Nil for anything that is not a conjunction of things it understands. A disjunction
 --- or a negation is not wrong, it is simply not an interval, and a caller that cannot
 --- prove an implication keeps whatever it would have removed.
-record predicate.Decomposition
+export record Decomposition
     min: number?
     max: number?
     minLength: number?
@@ -894,13 +886,7 @@ end
 --- Applies a comparison against `value` to the bounds in `into`, under `field`
 --- (`min`/`max`) naming the pair. Returns false when the comparison is not one that
 --- moves a bound.
-local function narrowBound(
-    into: predicate.Decomposition,
-    low: string,
-    high: string,
-    cmp: string?,
-    value: number
-): boolean
+local function narrowBound(into: Decomposition, low: string, high: string, cmp: string?, value: number): boolean
     local fields = into as {[string]: any}
     -- A strict bound over the integers is the next one in, but this does not know the
     -- base is integral, so it declines rather than assuming. The leftover keeps it.
@@ -927,13 +913,13 @@ end
 ---
 --- Only the subject: a refinement reaching a field is describing a shape rather than a
 --- scalar, and this is what a scalar constraint is read with.
-function predicate.decompose(node: predicate.Node?): predicate.Decomposition?
+export function decompose(node: Node?): Decomposition?
     if not node then
         return nil
     end
-    local parts: {predicate.Node} = {}
-    predicate.flatten(node, "and", parts)
-    local out = predicate.Decomposition(others = {})
+    local parts: {Node} = {}
+    flatten(node, "and", parts)
+    local out = Decomposition(others = {})
     for _, part in ipairs(parts) do
         local op = part.op
         local taken = false
@@ -952,7 +938,7 @@ function predicate.decompose(node: predicate.Node?): predicate.Decomposition?
         -- Everything else, `integral` and a type test included, is a leftover: it is
         -- not a bound, and an implication has to find it on the narrower side too.
         if not taken then
-            out.others[predicate.key(part)] = true
+            out.others[key(part)] = true
         end
     end
 
@@ -966,15 +952,15 @@ end
 --- domain, and no attempt at general implication. Undecided returns false,
 --- because the caller's fallback is to keep a check, and keeping one it did not
 --- need costs less than removing one it did.
-function predicate.implies(a: predicate.Node?, b: predicate.Node?): boolean
-    if predicate.key(a) == predicate.key(b) then
+export function implies(a: Node?, b: Node?): boolean
+    if key(a) == key(b) then
         return true
     end
-    local wide = predicate.decompose(b)
+    local wide = decompose(b)
     if not wide then
         return false
     end
-    local narrow = predicate.decompose(a)
+    local narrow = decompose(a)
     if not narrow then
         return false
     end
@@ -990,8 +976,8 @@ function predicate.implies(a: predicate.Node?, b: predicate.Node?): boolean
     if wide.maxLength and (not narrow.maxLength or narrow.maxLength > wide.maxLength) then
         return false
     end
-    for key in pairs(wide.others) do
-        if not narrow.others[key] then
+    for constraintKey in pairs(wide.others) do
+        if not narrow.others[constraintKey] then
             return false
         end
     end
@@ -1001,8 +987,8 @@ end
 
 --- Whether two refinements admit nothing in common, which makes a conversion between
 --- them one that always fails and a conjunction of them uninhabited.
-function predicate.disjoint(a: predicate.Node?, b: predicate.Node?): boolean
-    local left, right = predicate.decompose(a), predicate.decompose(b)
+export function disjoint(a: Node?, b: Node?): boolean
+    local left, right = decompose(a), decompose(b)
     if not left or not right then
         return false
     end
@@ -1028,7 +1014,7 @@ end
 --- evaluating it more than once is safe, meaning a plain name or a temporary it
 --- hoisted. Reaching through a field guards the step before it, because the test runs
 --- against values that are not of the type yet; that is what it is for.
-function predicate.render(node: predicate.Node?, subject: string): string
+export function render(node: Node?, subject: string): string
     if not node then
         return "true"
     end
@@ -1038,10 +1024,10 @@ function predicate.render(node: predicate.Node?, subject: string): string
         return node.value and "true" or "false"
 
     elseif op == "not" then
-        return "not (" .. predicate.render(node.a, subject) .. ")"
+        return "not (" .. render(node.a, subject) .. ")"
     end
     if op == "and" or op == "or" then
-        return "(" .. predicate.render(node.a, subject) .. " " .. op .. " " .. predicate.render(node.b, subject) .. ")"
+        return "(" .. render(node.a, subject) .. " " .. op .. " " .. render(node.b, subject) .. ")"
     end
     if op == "len" then
         -- The accessor reaches its path, then the comparison it carries applies to the
@@ -1058,8 +1044,8 @@ function predicate.render(node: predicate.Node?, subject: string): string
         local comparison = inner
             and inner.op == "cmp"
             and ("#%s %s %s"):format(target, inner.cmp or "==", inner.literal or "nil")
-            or predicate.render(inner, "#" .. target)
-        return ('(type(%s) == "string" and %s)'):format(target, comparison)
+            or render(inner, "#" .. target)
+        return ("(type(%s) == \"string\" and %s)"):format(target, comparison)
     end
 
     -- Reaching through a field guards the step before it, because the test runs against
@@ -1097,7 +1083,7 @@ end
 --- A conjunction carrying a `type()` test on the subject guards its own reads, because
 --- `and` stops at the first false. One that does not needs the table check `test` adds,
 --- and a disjunction never counts: either arm may be the one that runs.
-function predicate.guardsType(node: predicate.Node?): boolean
+export function guardsType(node: Node?): boolean
     if not node then
         return false
     end
@@ -1108,7 +1094,7 @@ function predicate.guardsType(node: predicate.Node?): boolean
         return false
     end
 
-    return predicate.guardsType(node.a) or predicate.guardsType(node.b)
+    return guardsType(node.a) or guardsType(node.b)
 end
 
 --- The whole test for `subject`, table check included.
@@ -1116,13 +1102,11 @@ end
 --- A refinement reads fields, and `is` is asked about values that may be anything at
 --- all, so the table test is part of the predicate rather than something every caller
 --- has to remember.
-function predicate.test(node: predicate.Node?, subject: string): string
-    local body = predicate.render(node, subject)
-    if predicate.constant(node) ~= nil or predicate.guardsType(node) then
+export function test(node: Node?, subject: string): string
+    local body = render(node, subject)
+    if constant(node) ~= nil or guardsType(node) then
         return body
     end
 
     return ("(type(%s) == \"table\" and %s)"):format(subject, body)
 end
-
-export = predicate

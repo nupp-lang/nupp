@@ -656,6 +656,8 @@ for _, argument in ipairs(arg) do
         listing = "cases"
     elseif argument == "--list-groups" then
         listing = "groups"
+    elseif argument == "--budgets" then
+        listing = "budgets"
     elseif argument:match("^%-%-case=") then
         local id = argument:sub(#"--case=" + 1)
         if id == "" then
@@ -1435,6 +1437,23 @@ local function groupDefinitions()
     end
 
     return definitions
+end
+
+--- Each suite's time budget (tests/budgets.lua), or nil for a runner copied out
+--- of the repository, which carries none.
+local budgetPolicy = nil
+
+do
+    local present = io.open(dir .. "/budgets.lua", "rb")
+    if present then
+        present:close()
+        local loaded, policy = pcall(dofile, dir .. "/budgets.lua")
+        if not loaded or type(policy) ~= "table" then
+            io.stderr:write("nupp: cannot load test budgets: " .. tostring(policy) .. "\n")
+            os.exit(2)
+        end
+        budgetPolicy = policy
+    end
 end
 
 --- The Lua pattern a `*` glob over suite names stands for.
@@ -3056,6 +3075,8 @@ local PROCESS_ISOLATED = {
     -- The background compiler starts a worker with the code admitted by
     -- this process. Earlier suites can push that request past the limit.
     pegraphstagetest = true,
+    -- Its worker job's request carries the same admitted code.
+    partitionworkloadtest = true,
     -- Host replacement fixtures can leave coroutine.host without its
     -- polling provider when a later suite loads it for the first time.
     hostfacadestest = true,
@@ -3094,9 +3115,9 @@ local PROCESS_ISOLATED = {
 
 local processCalls = {
     'require("nupp.workers")',
-    "require('nupp.workers')",
+    "require(\"nupp.workers\")",
     'require("io.internal.process")',
-    "require('io.internal.process')",
+    "require(\"io.internal.process\")",
     -- Reaching into the loader is process-shaped whether or not a process is
     -- started. A suite that clears a module to prove it loads lazily, injects a
     -- loader, or writes a global through `rawset` is mutating what every other
@@ -3273,6 +3294,28 @@ end
 if listing == "suites" then
     for _, info in ipairs(suites) do
         io.stdout:write(info.name .. "\n")
+    end
+    os.exit(0)
+end
+
+local function laneOfName(name)
+    return suiteLane(byName[name])
+end
+
+if listing == "budgets" then
+    if not budgetPolicy then
+        io.stderr:write("nupp: this runner carries no test budgets\n")
+        os.exit(2)
+    end
+    local names = {}
+    for _, info in ipairs(suites) do
+        names[#names + 1] = info.name
+    end
+    io.stdout:write(("%-36s %-9s %7s %8s\n"):format("suite", "lane", "budget", "last"))
+    for _, row in ipairs(budgetPolicy.rows(names, laneOfName, recordedTimings())) do
+        local last = row.last and ("%7.1fs"):format(row.last) or "       -"
+        local line = ("%-36s %-9s %6ds %s%s"):format(row.suite, row.lane, row.budget, last, row.over and " over" or "")
+        io.stdout:write(line .. (row.reason and ("  " .. row.reason) or "") .. "\n")
     end
     os.exit(0)
 end
@@ -4825,6 +4868,69 @@ local function timingReport()
     return table.concat(out)
 end
 
+--- The triage record's disposition of each suite (tests/triage.nupp), which
+--- decides which over-budget suites fail.
+local function triageDispositions()
+    local file, problem = io.open(dir .. "/triage.nupp", "rb")
+    if not file then
+        return nil, problem
+    end
+    local text = file:read("*a") or ""
+    file:close()
+
+    return budgetPolicy.dispositions(text)
+end
+
+-- Budgets are judged where the whole run is known: not in a shard, a queue
+-- worker or a runner another one embeds.
+local overBudget = {}
+if budgetPolicy and #shard == 0 and not queueDir and not embedded then
+    overBudget = budgetPolicy.over(suiteRecords, laneOfName)
+    if #overBudget > 0 and budgetPolicy.enforced(os.getenv) then
+        local dispositions, problem = triageDispositions()
+        local failing = dispositions and budgetPolicy.failing(overBudget, function(suite)
+            return dispositions[suite]
+        end) or {{suite = "nupp", problem = problem}}
+        for _, entry in ipairs(failing) do
+            local message = entry.problem
+                and ("cannot read the triage record to judge budgets: %s"):format(entry.problem)
+                or (
+                    "took %.1fs, more than %d%% over its %ds budget (tests/budgets.lua)"
+                ):format(
+                    entry.ms / 1000,
+                    math.floor(budgetPolicy.SLACK * 100 + 0.5),
+                    math.floor(entry.budgetMs / 1000 + 0.5)
+                )
+            results[
+                #results + 1
+            ] = {
+                id = entry.suite .. "/<budget>",
+                suite = entry.suite,
+                name = "<budget>",
+                status = "failed",
+                durationMs = 0,
+                failure = {message = message},
+            }
+            total, failed = total + 1, failed + 1
+        end
+    end
+end
+
+--- The suites over budget, the furthest first, as many as the timing report shows.
+local function budgetReport()
+    local out = {("\n%d suites over budget (nupp test --budgets lists every budget)\n"):format(#overBudget)}
+    for index, entry in ipairs(overBudget) do
+        if index > timingRows then
+            break
+        end
+        out[
+            #out + 1
+        ] = ("  %-36s %7.1fs of %ds\n"):format(entry.suite, entry.ms / 1000, math.floor(entry.budgetMs / 1000 + 0.5))
+    end
+
+    return table.concat(out)
+end
+
 local report = {
     ok = failed == 0,
     total = total,
@@ -4906,6 +5012,9 @@ else
     io.write("\n" .. paint(failed == 0 and "1;32" or "1;31", summary) .. "\n")
     if timingRows > 0 and #suiteRecords > 0 then
         io.write(timingReport())
+    end
+    if timingRows > 0 and #overBudget > 0 then
+        io.write(budgetReport())
     end
 end
 -- A run that discovered nothing is a broken run, not a passing one. Reported

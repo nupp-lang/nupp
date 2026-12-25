@@ -19,8 +19,6 @@ importing the first.
 ]]
 module nupp.compiler.bundled
 
-local bundled = {}
-
 -- The directory depends only on the source name. A host can replace its
 -- debug hook between calls, so check the name before reusing the last path.
 local lastSource: string? = nil
@@ -68,12 +66,12 @@ local embedded: any = nil
 
 --- Read the compiler's declarations from checkout `root`, where they live
 --- under `src`, unless a bundle carries its own.
-function bundled.checkout(root: string): nil
+local function selectCheckout(root: string): nil
     namedCheckout = root
 end
 
 -- Self-hosting reads the checkout's declaration data with the pinned reader.
-function bundled.bind(files: {[string]: string}): nil
+export function bind(files: {[string]: string}): nil
     embedded = files
 end
 
@@ -109,10 +107,9 @@ local function checkoutRoot(): string?
 end
 
 --- Where a carried file was copied from. The build writes the declarations under
---- `src/nupp/compiler/decls` beside the compiled modules as `/decls`, the VM's
---- own under `vm/decls` as `/vmdecls`, the project templates from
---- the checkout's `templates` as `/templates`, the documentation theme as
---- `/doc/theme.css`, and the test runner, its cache and its deal come from `tests`.
+--- `vm/prelude` beside the compiled modules as `/prelude`, the project
+--- templates from the checkout's `templates` as `/templates`, the documentation theme
+--- as `/doc/theme.css`, and the test runner, its cache and its deal come from `tests`.
 --- Everything else it carries keeps the path it has under `src`.
 ---
 --- A guess, in the sense that the manifest owns the real mapping and this does not
@@ -128,11 +125,8 @@ local function sourcePath(root: string, relative: string): string
     elseif relative == "/doc/theme.css" then
         return root .. "/src/nupp/tools/doc/theme.css"
     end
-    if relative:sub(1, 7) == "/decls/" then
-        return root .. "/src/nupp/compiler" .. relative
-    end
-    if relative:sub(1, 9) == "/vmdecls/" then
-        return root .. "/vm/decls" .. relative:sub(9)
+    if relative:sub(1, 9) == "/prelude/" then
+        return root .. "/vm" .. relative
     end
     if relative:sub(1, 11) == "/templates/" then
         return root .. relative
@@ -149,7 +143,7 @@ end
 ---
 --- @param relative the path under the compiled modules, beginning with a slash
 --- @return its checkout path, or nil outside a checkout
-function bundled.sourcePathFor(relative: string): string?
+export function sourcePathFor(relative: string): string?
     local root = checkoutRoot()
     if root == nil then
         return nil
@@ -185,7 +179,7 @@ end
 --- rather than a walk of everything the compiler carries.
 ---
 --- @return the paths, in the spelling `source` takes, or an empty list
-function bundled.staleDeclarations(): {string}
+export function staleDeclarations(): {string}
     return staleRelative
 end
 
@@ -208,7 +202,7 @@ end
 --- `NUPP_COMPILER_ROOT` wins when it is set: a VM image names the absolute paths of
 --- the checkout it was lowered in, and one built elsewhere -- a pinned stage zero,
 --- seeding a fresh checkout -- would otherwise look for its sources there.
-function bundled.compilerRoot(): string?
+export function compilerRoot(): string?
     return compilerCheckout(rawget(_G, "os"))
 end
 
@@ -221,11 +215,11 @@ end
 --- file.
 ---
 --- `relative` is the path under the compiled modules, leading slash and all:
---- `/decls/prelude.d.nupp`.
+--- `/prelude/namespaces.nupp`.
 ---
 --- @param relative the path under the compiled modules, beginning with a slash
 --- @return the source, or nil when this compiler carries no file by that name
-function bundled.source(relative: string): string?
+export function source(relative: string): string?
     if embedded == nil then
         local preloaded = package.preload["nupp.embedded"]
         embedded = preloaded and preloaded() or false
@@ -255,7 +249,7 @@ end
 ---
 --- @param prefix the directory under the compiled modules, beginning with a slash
 --- @return its checkout path, without a trailing separator, or nil outside a checkout
-function bundled.sourceDirectory(prefix: string): string?
+export function sourceDirectory(prefix: string): string?
     local checkout = sourceCheckout()
 
     return checkout and (sourcePath(checkout, prefix:gsub("/$", "") .. "/"):gsub("/$", "")) or nil
@@ -264,7 +258,7 @@ end
 --- The directory the compiled compiler modules were loaded from.
 ---
 --- @return the directory, without a trailing separator, or "." when there is none
-function bundled.moduleDir(): string
+local function bundledDirectory(): string
     return moduleDir()
 end
 
@@ -274,7 +268,7 @@ end
 --- @param files the table `nupp.embedded` returns
 --- @param prefix the directory, beginning with a slash
 --- @return the paths, unsorted
-function bundled.embeddedUnder(files: {[string]: string}, prefix: string): {string}
+export function embeddedUnder(files: {[string]: string}, prefix: string): {string}
     local found: {string} = {}
     local seen: {[string]: boolean} = {}
     for path in pairs(files) do
@@ -293,4 +287,5 @@ function bundled.embeddedUnder(files: {[string]: string}, prefix: string): {stri
     return found
 end
 
-export = bundled
+export const checkout = selectCheckout
+export const moduleDir = bundledDirectory

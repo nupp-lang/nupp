@@ -1,5 +1,5 @@
 --[[
-Extracts LuaJIT declarations into module documentation and a library index.
+Extracts standard library declarations into module documentation and a library index.
 
 The module pages combine the compiler's builtin declarations with the APIs
 implemented in Nupp. The index keeps globals, intrinsic types, and links to
@@ -8,8 +8,8 @@ those shared pages.
 module nupp.tools.doc.stdlib
 
 local bundledMod = require("nupp.compiler.bundled")
-local extractMod = require("nupp.tools.doc.extract")
-local markdownMod = require("nupp.tools.doc.markdown")
+local extractMod = require("nupp.tools.doc.internal.extract")
+local markdownMod = require("nupp.tools.doc.internal.markdown")
 local stringsMod = require("nupp.tools.doc.strings")
 local urlsMod = require("nupp.tools.doc.urls")
 local annotationapi = require("nupp.tools.doc.annotationapi")
@@ -68,9 +68,10 @@ end
 local SOURCES: {
     Source
 } = {
-    Source(file = "/decls/lua.d.nupp"),
-    Source(file = "/decls/prelude.d.nupp"),
-    Source(file = "/decls/ffi.d.nupp", required = "ffi"),
+    Source(file = "/prelude/globals.nupp"),
+    Source(file = "/prelude/namespaces.nupp"),
+    Source(file = "/prelude/libraries.nupp"),
+    Source(file = "/nupp/host/internal/ffi.nupp", required = "ffi"),
 }
 
 -- Lua standard-library names from the Lua 5.1 through 5.5 manual indexes.
@@ -230,8 +231,9 @@ local function markLua(items)
     end
 end
 
-local INTRO = "The API reference includes Lua functions and the libraries implemented in Nupp. "
-    .. "Each module page documents both in one place; a Lua badge identifies functions with Lua API names."
+local INTRO = "The Nupp standard library includes global functions and modules. "
+    .. "A Lua badge marks a name shared with the Lua standard library. "
+    .. "Use the Nupp signature here for parameter and result types."
 
 local FUNCTIONS = "These functions are available without a require."
 local GLOBALS = "These global variables are available without a require."
@@ -343,7 +345,7 @@ export function indexParts(document: Page): {IndexPart}
         local items = isFunction and functions or globals
         local links = isFunction and functionLinks or globalLinks
         if owner then
-            links[#links + 1] = '<a id="' .. item.path .. '"></a>'
+            links[#links + 1] = "<a id=\"" .. item.path .. "\"></a>"
             links[
                 #links + 1
             ] = "- [`" .. item.name .. "`](" .. prefix .. urlsMod.moduleFile(owner) .. "#" .. item.path .. ")"
@@ -479,9 +481,9 @@ export function page(settings: Settings?): Page?
             local module, _, libraries = extractMod.extract(text, path, source.required or "globals", {
                 shapesAsModules = source.required == nil,
                 returnedAsModule = source.required ~= nil,
-                publicNames = source.file == "/decls/lua.d.nupp" and {_G = true, _VERSION = true} or nil
+                publicNames = source.file == "/prelude/globals.nupp" and {_G = true, _VERSION = true} or nil
             })
-            if source.file == "/decls/lua.d.nupp" then
+            if source.file == "/prelude/globals.nupp" then
                 -- Internal interfaces can still describe the call of a public global.
                 local all = extractMod.extract(text, path, "globals", {includePrivate = true})
                 for _, item in ipairs(all and all.items or {}) do

@@ -266,12 +266,18 @@ export function tableClear(ctx: voidptr, list: uint64, all: boolean): uint64
     end
 end
 
-local function generalTable(ctx: voidptr, list: uint64): uint64
+local function plainTable(ctx: voidptr, list: uint64): uint64
     local t = guestvalues.tablearg(ctx, list, 1ULL)
-    if tables.isSet(t)
-        or tables.packedkind(t) ~= 0ULL
-        or guestmeta.metaField(ctx, t, guestmeta.META_FIELDS) ~= values.NIL
-    then
+    if tables.isSet(t) or guestmeta.metaField(ctx, t, guestmeta.META_FIELDS) ~= values.NIL then
+        error("expected a general table")
+    end
+
+    return t
+end
+
+local function generalTable(ctx: voidptr, list: uint64): uint64
+    local t = plainTable(ctx, list)
+    if tables.packedkind(t) ~= 0ULL then
         error("expected a general table")
     end
 
@@ -320,8 +326,9 @@ export function tableFill(ctx: voidptr, list: uint64, value: uint64, first: uint
     return values.NIL
 end
 
+-- A typed array is packed, so reserving takes either representation.
 export function tableReserve(ctx: voidptr, list: uint64, sequence: uint64, entries: uint64): uint64
-    local t = generalTable(ctx, list)
+    local t = plainTable(ctx, list)
     writable(ctx, t)
     if guestmeta.snapshotGuarded(ctx, list) then
         error("snapshot: cannot reserve the target during restore")
@@ -347,7 +354,7 @@ export function tableReserve(ctx: voidptr, list: uint64, sequence: uint64, entri
 end
 
 export function tableCapacity(ctx: voidptr, list: uint64, hashed: uint64): uint64
-    return values.TAG_INTEGER | tables.capacityOf(generalTable(ctx, list), hashed == values.TRUE)
+    return values.TAG_INTEGER | tables.capacityOf(plainTable(ctx, list), hashed == values.TRUE)
 end
 
 export function tableClone(ctx: voidptr, list: uint64): uint64

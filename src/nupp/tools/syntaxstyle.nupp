@@ -19,12 +19,10 @@ local parser = require("nupp.compiler.syntax.parser")
 local semantic = require("nupp.tools.lsp.semantic")
 local types = require("nupp.compiler.types")
 
-local syntaxstyle = {}
-
 --- A run of source and the style it carries, in source order and covering
 --- every byte. `style` is absent for text that carries no colour of its own:
 --- whitespace, and the separators between tokens.
-type syntaxstyle.Span = {
+export type Span = {
     text: string,
     style: string?
 }
@@ -41,13 +39,13 @@ local CONTEXTUAL_KEYWORDS = {
     cdef = true,
     comptime = true,
     constructor = true,
-    continue = true,
+    ["continue"] = true,
     exclusive = true,
     from = true,
     takes = true,
     const = true,
-    global = true,
-    interface = true,
+    ["global"] = true,
+    ["interface"] = true,
     handle = true,
     ["is"] = true,
     keyof = true,
@@ -66,7 +64,7 @@ local CONTEXTUAL_KEYWORDS = {
     releases = true,
     retains = true,
     resumes = true,
-    struct = true,
+    ["struct"] = true,
     type = true,
     yields = true,
 }
@@ -91,18 +89,19 @@ local PUNCTUATION = {
     ["@"] = true,
 }
 
-local TYPE_DECLARATIONS: {[string]: boolean} = {interface = true, record = true, struct = true, type = true,}
+export const TYPE_DECLARATIONS: {
+    [string]: boolean
+} = {["interface"] = true, record = true, ["struct"] = true, type = true,}
 
 --- The declarations whose next name is the thing being declared, which is what
 --- makes that name a type rather than whatever a bare name would otherwise be.
-syntaxstyle.TYPE_DECLARATIONS = TYPE_DECLARATIONS
 
 local SYNTAX_STYLES = {
     decorator = "meta",
     keyword = "keyword",
     type = "type",
-    struct = "type",
-    interface = "type",
+    ["struct"] = "type",
+    ["interface"] = "type",
     typeParameter = "type",
     ["function"] = "function",
     method = "function",
@@ -156,7 +155,7 @@ local function tokenStyle(tokens, index, syntaxKinds)
             return "property"
         end
         return "variable"
-    elseif lexer.KEYWORDS[token.kind] then
+    elseif lexer.KEYWORDS[token.kind] or lexer.RESERVED[token.kind] then
         return LITERAL_KEYWORDS[token.text] and "boolean" or "keyword"
     elseif token.kind == "string"
         or token.kind == "istringOpen"
@@ -181,7 +180,7 @@ end
 --- @param syntaxKinds the semantic kinds, by token
 --- @return the style name
 --- @raises never
-function syntaxstyle.token(tokens: {any}, index: integer, syntaxKinds: any): string
+export function token(tokens: {any}, index: integer, syntaxKinds: any): string
     return tokenStyle(tokens, index, syntaxKinds)
 end
 
@@ -196,7 +195,7 @@ end
 --- @param name the chunk name parse errors would be reported against
 --- @return the spans, in source order, or nothing when the source does not parse
 --- @raises never
-function syntaxstyle.spans(source: string, name: string?): {syntaxstyle.Span}?
+export function spans(source: string, name: string?): {Span}?
     local parsed: any
     local ok = pcall(function(): nil
         parsed = parser.parse(source, name or "highlight.nupp")
@@ -206,20 +205,18 @@ function syntaxstyle.spans(source: string, name: string?): {syntaxstyle.Span}?
     end
     local tokens = parsed.tokens
     local kinds: any = semantic.syntaxKinds(parsed)
-    local spans: {syntaxstyle.Span} = {}
-    for index, token in ipairs(tokens) do
-        for trivia = 1, token.triviaCount do
-            local kind = lexer.triviaKind(token, trivia)
-            local text = lexer.triviaText(token, trivia)
+    local spans: {Span} = {}
+    for index, entry in ipairs(tokens) do
+        for trivia = 1, entry.triviaCount do
+            local kind = lexer.triviaKind(entry, trivia)
+            local text = lexer.triviaText(entry, trivia)
             local commented = kind == "comment" or kind == "hashbang"
             spans[#spans + 1] = {text = text, style = commented and "comment" or nil}
         end
-        if token.kind ~= "eof" then
-            spans[#spans + 1] = {text = token.text, style = tokenStyle(tokens, index, kinds)}
+        if entry.kind ~= "eof" then
+            spans[#spans + 1] = {text = entry.text, style = tokenStyle(tokens, index, kinds)}
         end
     end
 
     return spans
 end
-
-export = syntaxstyle

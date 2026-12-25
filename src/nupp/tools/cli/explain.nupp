@@ -46,8 +46,13 @@ local REPORT_SCHEMA = {
                 aot = {
                     type = "boolean",
                     description = "True when the rule is only reported for a build "
-                    .. "target whose aot policy compiles @aot functions: any "
+                    .. "target whose aot policy compiles @gpu functions: any "
                     .. "policy but off."
+                },
+                edition = {
+                    type = "integer",
+                    description = "The edition whose packages report the rule: 2 "
+                    .. "for a rule only edition 2 has, otherwise 1."
                 },
             },
             required = {"ok", "code", "summary", "rule", "related", "docs", "family"},
@@ -103,6 +108,7 @@ local function run(options: any): integer
             docs = display.docs,
             family = display.family,
             aot = display.aot,
+            edition = display.edition,
         })
         return 0
     end
@@ -132,7 +138,11 @@ local function run(options: any): integer
     end
     if display.aot then
         out[#out + 1] = ""
-        out[#out + 1] = style.faint("Reported only for a target whose aot policy compiles @aot functions.")
+        out[#out + 1] = style.faint("Reported only for a target whose aot policy compiles @gpu functions.")
+    end
+    if display.edition == 2 then
+        out[#out + 1] = ""
+        out[#out + 1] = style.faint("Reported only in a package whose manifest names edition 2.")
     end
     if display.family then
         out[#out + 1] = ""

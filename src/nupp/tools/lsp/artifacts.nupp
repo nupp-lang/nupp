@@ -26,8 +26,6 @@ local uriToPath = text.uriToPath
 local offsetAtPosition = text.offsetAtPosition
 local spanRange = text.spanRange
 
-local artifacts = {}
-
 --- A kernel's private symbol tail: the name in snake case, with everything
 --- outside `[%w_]` replaced, as the retired scalar IR spelled it.
 local function privateIdentifier(name: string): string
@@ -39,13 +37,13 @@ end
 
 --- What resolution reads of a session: the open documents, and which project root
 --- owns the file being asked about.
-type artifacts.Session = {
+export type Session = {
     documents: {[string]: any},
     useRoot: function(path: string?): string,
     currentRoot: string?
 }
 
-type artifacts.Api = {
+export type Api = {
     discover: function(params: any): any,
     resolve: function(params: any): any,
     lenses: function(params: any): any,
@@ -56,7 +54,7 @@ type artifacts.Api = {
 
 --- The kinds this server can produce. Advertised through experimental capabilities
 --- so a client can tell what it may ask for without asking for it.
-artifacts.KINDS = {"bytecode", "image"}
+export const KINDS = {"bytecode", "image"}
 
 const LABELS: {[string]: string} = {bytecode = "Bytecode", image = "VM image",}
 const LANGUAGES: {[string]: string} = {bytecode = "nupp-bytecode", image = "nupp-image",}
@@ -80,7 +78,7 @@ local function unavailable(kind: string, reason: string, detail: string?): any
     }
 end
 
-function artifacts.install(s: artifacts.Session): artifacts.Api
+export function install(s: Session): Api
     -- The command a lens runs belongs to the client, not to this server: it is
     -- whatever the client registered and told us about at `initialize`. Nothing
     -- is offered until one is named.
@@ -199,7 +197,7 @@ function artifacts.install(s: artifacts.Session): artifacts.Api
         local selected, from, to = tree.functionAt(functions, offset)
         local aotSymbol: string? = nil
         local aotSource: string? = nil
-        if selected ~= nil and selected.body ~= nil and selected.body.aotRequired == true then
+        if selected ~= nil and selected.body ~= nil and selected.body.gpuKernel == true then
             local fs = require("nupp.compiler.fs")
             local path = uriToPath(uri as string)
             local root = fs.absolute(s.useRoot(path))
@@ -209,7 +207,7 @@ function artifacts.install(s: artifacts.Session): artifacts.Api
             aotSymbol = "ks_" .. privateIdentifier(name)
         end
         local out = wire.array({})
-        for _, kind in ipairs(artifacts.KINDS) do
+        for _, kind in ipairs(KINDS) do
             out[#out + 1] = {kind = kind, label = LABELS[kind], languageId = LANGUAGES[kind], scope = SCOPES[kind],}
         end
 
@@ -317,5 +315,3 @@ function artifacts.install(s: artifacts.Session): artifacts.Api
 
     return {discover = discover, resolve = resolve, lenses = lenses, useInspectCommand = useInspectCommand,}
 end
-
-export = artifacts

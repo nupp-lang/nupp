@@ -78,8 +78,12 @@ local function section(
     if entry.aot then
         out[
             #out + 1
-        ] = "This applies only to a build target whose `aot` policy compiles `@aot` "
+        ] = "This applies only to a build target whose `aot` policy compiles `@gpu` "
             .. "functions, which is every policy but `off`."
+        out[#out + 1] = ""
+    end
+    if entry.edition == 2 then
+        out[#out + 1] = "This applies only to a package whose manifest names `edition = 2`."
         out[#out + 1] = ""
     end
     if entry.right then

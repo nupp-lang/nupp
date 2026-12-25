@@ -1,0 +1,120 @@
+--[[
+Latency histograms in the shape HdrHistogram records.
+
+A value is an integer count of some unit, nanoseconds for the latency
+fixtures. Values below 2,048 are counted exactly; above that, each power of
+two is split into 1,024 buckets, so every value is held to three significant
+decimal digits, as HdrHistogram's default precision does. A percentile
+reports the highest value its bucket stands for, which is what HdrHistogram
+and wrk2 print.
+
+`recordCorrected` is HdrHistogram's correction for coordinated omission (Gil
+Tene, "How NOT to Measure Latency"): a fixture that waited on one slow
+operation did not issue the operations it should have issued meanwhile, and
+those missing samples, each one expected interval shorter than the last, are
+recorded in their place.
+]]
+module gates.histogram
+
+--- Values below this are exact; above it, buckets are 1/1024 of their octave.
+local EXACT_LIMIT: integer = 2048
+
+--- The width of the bucket holding `value`.
+local function width(value: integer): integer
+    local size: integer = 1
+    while value >= EXACT_LIMIT * size do
+        size = size * 2
+    end
+
+    return size
+end
+
+--- The lowest value in the bucket holding `value`.
+local function lowest(value: integer): integer
+    local size = width(value)
+
+    return value - value % size
+end
+
+--- Counts of values by bucket, mergeable across runs.
+export record Histogram
+    --- Values recorded, corrections included.
+    total: integer
+
+    --- The largest value recorded, exactly.
+    largest: integer
+
+    @private counts: {[integer]: integer}
+
+    constructor(self)
+        self.total = 0
+        self.largest = 0
+        self.counts = {}
+    end
+
+    --- Counts `value`, `times` times.
+    ---
+    --- @raises string for a negative value
+    function record(self, value: integer, times: integer?)
+        if value < 0 then
+            error("gates.histogram: a value must not be negative, got " .. tostring(value), 2)
+        end
+        local repeats = times or 1
+        local bucket = lowest(value)
+        self.counts[bucket] = (self.counts[bucket] or 0) + repeats
+        self.total = self.total + repeats
+        if value > self.largest then
+            self.largest = value
+        end
+    end
+
+    --- Counts `value` and the samples a stall of that length hid, given the
+    --- interval at which the fixture meant to issue operations.
+    function recordCorrected(self, value: integer, expectedInterval: integer)
+        self:record(value)
+        if expectedInterval <= 0 then
+            return
+        end
+        local missing = value - expectedInterval
+        while missing >= expectedInterval do
+            self:record(missing)
+            missing = missing - expectedInterval
+        end
+    end
+
+    --- Adds every count of `other` to this histogram.
+    function merge(self, other: Histogram)
+        for bucket, count in pairs(other.counts) do
+            self.counts[bucket] = (self.counts[bucket] or 0) + count
+        end
+        self.total = self.total + other.total
+        if other.largest > self.largest then
+            self.largest = other.largest
+        end
+    end
+
+    --- The value at `fraction` of the recorded values, from 0 to 1: the
+    --- highest value its bucket stands for.
+    ---
+    --- @raises string when nothing has been recorded
+    function percentile(self, fraction: number): integer
+        if self.total == 0 then
+            error("gates.histogram: percentile of an empty histogram", 2)
+        end
+        local wanted = math.max(math.ceil(fraction * self.total), 1)
+        local buckets: {integer} = {}
+        for bucket in pairs(self.counts) do
+            buckets[#buckets + 1] = bucket
+        end
+        table.sort(buckets)
+        local seen = 0
+        for _, bucket in ipairs(buckets) do
+            seen = seen + (self.counts[bucket] or 0)
+            if seen >= wanted then
+                return math.min(bucket + width(bucket) - 1, self.largest)
+            end
+        end
+
+        return self.largest
+    end
+end

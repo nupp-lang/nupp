@@ -1,0 +1,152 @@
+module nupp.build.declarations.numbering
+
+--[[
+`opcodes.list`: the number of every typed opcode. One opcode a line, the
+primary space first, then `EXT`, then the extended space, numbered from zero
+again. `#` starts a comment.
+
+The first line that is not a comment is the header
+
+    format VERSION sealed COUNT digest DIGEST
+
+and a line `reserved N N-M ...` may follow it: the numbers today's step
+function dispatches, which share the dispatch table while the old route runs.
+The primary space numbers its lines from zero in order, skipping each
+reserved number, and `EXT` takes the next number like any other line.
+
+A published image format seals the first COUNT opcode lines: DIGEST is the
+digest of those lines, one opcode and a newline each, so an edit to a sealed
+line, or a line moved, deleted or inserted among them, is refused. A new
+opcode appends a line after them. `digest -` goes with `sealed 0`.
+]]
+
+local hash = require("nupp.compiler.hash")
+
+--- The opcode that selects the extended space.
+export const EXT_NAME = "EXT"
+
+--- The numbers one dispatch table holds.
+export const TABLE_SIZE = 256
+
+--- One numbered opcode.
+export type Entry = {
+    name: string,
+    number: integer,
+    extended: boolean,
+    line: integer
+}
+
+--- The numbering a list gives.
+export type Numbering = {
+    format: integer,
+    reserved: {[integer]: boolean},
+    entries: {Entry},
+    byName: {[string]: Entry}
+}
+
+local function fail(path: string, line: integer, message: string): never
+    error(("%s:%d: %s"):format(path, line, message), 0)
+end
+
+--- The digest of the first `count` names of `names`, as the header seals them.
+export function seal(names: {string}, count: integer): string
+    local parts: {string} = {}
+    for index = 1, count do
+        parts[index] = names[index] .. "\n"
+    end
+
+    return hash.sha256(table.concat(parts))
+end
+
+--- Reads the list at `path` holding `text`.
+--- @raises string when the list is malformed or a sealed line changed
+export function read(path: string, text: string): Numbering
+    local numbering: Numbering = {format = 0, reserved = {}, entries = {}, byName = {}}
+    local names: {string} = {}
+    local sealedValue: integer = 0
+    local digest, header = "-", false
+    local primary: integer = 0
+    local extended: integer = 0
+    local inExtended = false
+    local lineNumber: integer = 0
+    for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+        lineNumber = lineNumber + 1
+        local content = line:gsub("#.*$", ""):match("^%s*(.-)%s*$") or ""
+        if content == "" then
+            continue
+        end
+        if not header then
+            local version, count, sum = content:match("^format (%d+) sealed (%d+) digest (%S+)$")
+            if version == nil then
+                fail(path, lineNumber, "the first line is `format VERSION sealed COUNT digest DIGEST`")
+            end
+            numbering.format = math.tointeger(tonumber(version)) or 0
+            sealedValue = math.tointeger(tonumber(count)) or 0
+            digest = sum or "-"
+            header = true
+            continue
+        end
+        local ranges = content:match("^reserved%s+(.*)$")
+        if ranges ~= nil then
+            if #numbering.entries > 0 then
+                fail(path, lineNumber, "the reserved numbers come before the first opcode")
+            end
+            for range in ranges:gmatch("%S+") do
+                local low, high = range:match("^(%d+)%-(%d+)$")
+                low = low or range:match("^(%d+)$")
+                high = high or low
+                local first = math.tointeger(tonumber(low))
+                local last = math.tointeger(tonumber(high))
+                if first == nil or last == nil or last < first or last >= TABLE_SIZE then
+                    fail(path, lineNumber, "a reserved range is N or N-M within the table: " .. range)
+                end
+                for number = first, last do
+                    numbering.reserved[number] = true
+                end
+            end
+            continue
+        end
+        if not content:match("^[A-Z][A-Z0-9]*[%.A-Z0-9]*$") then
+            fail(path, lineNumber, "an opcode name is upper case words joined by dots: " .. content)
+        end
+        if numbering.byName[content] ~= nil then
+            fail(path, lineNumber, content .. " is numbered twice")
+        end
+        local entry: Entry = {name = content, number = 0, extended = inExtended, line = lineNumber}
+        if inExtended then
+            if extended >= TABLE_SIZE then
+                fail(path, lineNumber, "the extended space holds 256 opcodes")
+            end
+            entry.number, extended = extended, extended + 1
+        else
+            while numbering.reserved[primary] do
+                primary = primary + 1
+            end
+            if primary >= TABLE_SIZE then
+                fail(path, lineNumber, "the primary space is full")
+            end
+            entry.number, primary = primary, primary + 1
+            if content == EXT_NAME then
+                inExtended = true
+            end
+        end
+        numbering.entries[#numbering.entries + 1] = entry
+        numbering.byName[content] = entry
+        names[#names + 1] = content
+    end
+    if not header then
+        fail(path, 1, "the list has no header")
+    end
+    if sealedValue > #names then
+        fail(path, 1, ("the header seals %d lines and the list has %d"):format(sealedValue, #names))
+    end
+    if sealedValue == 0 then
+        if digest ~= "-" then
+            fail(path, 1, "a list that seals nothing has digest -")
+        end
+    elseif seal(names, sealedValue) ~= digest then
+        fail(path, 1, ("format %d sealed its first %d opcodes, and they changed"):format(numbering.format, sealedValue))
+    end
+
+    return numbering
+end

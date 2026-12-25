@@ -17,10 +17,8 @@ result states what is known instead of inventing a program to fit a code.
 ]]
 module nupp.tools.explain
 
-local explain = {}
-
 --- What is known about one diagnostic code.
-record explain.Entry
+export record Entry
     code: string
 
     --- A line: what the diagnostic is about.
@@ -36,9 +34,14 @@ record explain.Entry
     right: string?
 
     --- Whether the rule is only reported for a build target whose `aot` policy
-    --- compiles `@aot` functions, which is every policy but `off`. A file checked
+    --- compiles `@gpu` functions, which is every policy but `off`. A file checked
     --- on its own, or under `off`, is never lowered, so its `wrong` checks clean.
     aot: boolean
+
+    --- The edition whose packages report it: 2 for a rule only edition 2 has,
+    --- otherwise 1. An edition 1 package checks the `wrong` of an edition 2 rule
+    --- clean.
+    edition: integer
 
     --- Codes worth reading beside it.
     related: {string}
@@ -438,8 +441,7 @@ local ENTRIES: {any} = {
         rule = "What a module returns is its interface, and an interface is "
         .. "written down rather than inferred. A function attached to the "
         .. "module table needs its parameter and result types, and a signature "
-        .. "mentioning `any` counts as unwritten. A `.d.nupp` file may write `any`, "
-        .. "since it describes code somebody else implements.",
+        .. "mentioning `any` counts as unwritten.",
         wrong = "local m = {}\n\nfunction m.double(n)\n    return n * 2\nend\n\n" .. "return m\n",
         right = "local m = {}\n\nfunction m.double(n: integer): integer\n" .. "    return n * 2\nend\n\nreturn m\n",
         related = {"NUPP2119"},
@@ -451,16 +453,16 @@ local ENTRIES: {any} = {
         rule = "When every branch returns, the dispatch is exhaustive or it is "
         .. "not, and the checker can tell which. Add the missing branches, "
         .. "or an else that says the rest are deliberately alike.",
-        wrong = "local type Color = 'red' | 'green' | 'blue'\n\n"
+        wrong = "local type Color = \"red\" | \"green\" | \"blue\"\n\n"
         .. "local function name(c: Color): string\n"
-        .. "    if c == 'red' then return \"red\" end\n"
+        .. "    if c == \"red\" then return \"red\" end\n"
         .. "    return \"other\"\nend\n\nreturn name\n",
         -- One chain rather than three statements: the lint reads a dispatch, and
         -- separate ifs that each return are three dispatches, each still partial.
-        right = "local type Color = 'red' | 'green' | 'blue'\n\n"
+        right = "local type Color = \"red\" | \"green\" | \"blue\"\n\n"
         .. "local function name(c: Color): string\n"
-        .. "    if c == 'red' then\n        return \"red\"\n"
-        .. "    elseif c == 'green' then\n        return \"green\"\n"
+        .. "    if c == \"red\" then\n        return \"red\"\n"
+        .. "    elseif c == \"green\" then\n        return \"green\"\n"
         .. "    else\n        return \"blue\"\n    end\nend\n\nreturn name\n",
         related = {"NUPP2004"},
         docs = "docs/reference/lints.md#exhaustiveness",
@@ -475,17 +477,6 @@ local ENTRIES: {any} = {
         right = "local count: integer = 1\nreturn count\n",
         related = {"NUPP2001", "NUPP2112"},
         docs = "docs/reference/lints.md#local-suppressions",
-    },
-    {
-        code = "NUPP2504",
-        summary = "An operator uses its customary C-style spelling",
-        rule = "The C-style spellings `!`, `&&`, `||`, and `!=` are accepted, "
-        .. "but the style lint prefers Lua's `not`, `and`, `or`, and `~=`. "
-        .. "The spelling changes; the expression's meaning does not.",
-        wrong = "local ready = true\nlocal pending = !ready\nreturn pending\n",
-        right = "local ready = true\nlocal pending = not ready\nreturn pending\n",
-        related = {"NUPP2108"},
-        docs = "docs/reference/lints.md#customary-operator",
     },
     {
         code = "NUPP2506",
@@ -558,8 +549,8 @@ local ENTRIES: {any} = {
     {
         code = "NUPP2119",
         summary = "A declaration does not say where it lives",
-        rule = "A declaration is file-local (`local`), a member of a table "
-        .. "(`record m.R`), or a project global (`global`). Plain Lua would "
+        rule = "A declaration is file-local (`local`), exported from its module "
+        .. "(`export`), or a member of a table (`record m.R`). Plain Lua would "
         .. "have made it a global silently; Nupp asks instead, because a "
         .. "name that means one thing here and another elsewhere is worth "
         .. "one word to prevent.",
@@ -826,6 +817,81 @@ return use
         docs = "docs/learn/language/types/associated-types.md#projection-equality-constraints",
     },
     {
+        code = "NUPP2152",
+        summary = "`number` is written in an edition 2 package",
+        rule = "Edition 2 has no `number`: every numeric binding is an integer or a float of a "
+        .. "named width. Write the type the binding holds, `i64` for an integer and `f64` for "
+        .. "a float.",
+        wrong = "local count: number = 1\nreturn count\n",
+        right = "local count: i64 = 1\nreturn count\n",
+        edition = 2,
+        related = {"NUPP2153"},
+        docs = "docs/learn/projects/build.md#editions",
+    },
+    {
+        code = "NUPP2153",
+        summary = "A sized type is spelled by its edition 1 name in an edition 2 package",
+        rule = "Edition 2 spells the sized numeric types `i8` to `i64`, `u8` to `u64`, `f32` and "
+        .. "`f64`. Write the short name for `int32`, `uint8`, `float64` and the rest, and `i64` and "
+        .. "`f64` for `integer` and `float`.",
+        wrong = "local small: int32 = 1\nreturn small\n",
+        right = "local small: i32 = 1\nreturn small\n",
+        edition = 2,
+        related = {"NUPP2152"},
+        docs = "docs/learn/projects/build.md#editions",
+    },
+    {
+        code = "NUPP2157",
+        summary = "A site `nupp migrate --edition 2` cannot rewrite",
+        rule = "The edition 2 migration rewrites what it can follow from the checked types "
+        .. "and reports every other site edition 2 reads differently, with its rule and its "
+        .. "reason, leaving it unchanged: a position held in a name it cannot follow, a "
+        .. "numeric key into a table with no declared type, a string made from bytes, a file "
+        .. "read or C that is used as more than bytes, a long sized name the package declares "
+        .. "as a type of its own, or a constant no edition 2 type holds. Rewrite the site by hand in "
+        .. "edition 2's terms.",
+        related = {"NUPP2152", "NUPP2156"},
+        docs = "docs/learn/projects/build.md#migrating-to-edition-2",
+    },
+    {
+        code = "NUPP2154",
+        summary = "An empty `{}` in an edition 2 package has no type to take",
+        rule = "Edition 2 has no untyped table: a `{}` takes the type its destination expects, "
+        .. "and an empty one bound to a local with no annotation has none. Annotate the local; "
+        .. "the fix writes the annotation its first use implies.",
+        wrong = "local names = {}\nnames[#names] = \"ada\"\nreturn names\n",
+        right = "local names: {string} = {}\nnames[#names] = \"ada\"\nreturn names\n",
+        edition = 2,
+        related = {"NUPP2152"},
+        docs = "docs/learn/projects/build.md#editions",
+    },
+    {
+        code = "NUPP2155",
+        summary = "A numeric constant does not fit the type it meets",
+        rule = "An edition 2 numeric literal is an exact constant that takes the type its "
+        .. "destination expects, or `i64` or `f64` when nothing expects one. A constant that type "
+        .. "cannot hold is an error at the literal, never a wrap or a rounding.",
+        wrong = "local wide = 9223372036854775808\nreturn wide\n",
+        right = "local wide: u64 = 9223372036854775808\nreturn wide\n",
+        edition = 2,
+        related = {"NUPP2152"},
+        docs = "docs/learn/projects/build.md#editions",
+    },
+    {
+        code = "NUPP2156",
+        summary = "A library position an edition 2 package cannot count from 0 is used",
+        rule = "Edition 2 positions start at 0. The checker moves the positions passed to the "
+        .. "library's position functions and the ones `string.find` and `utf8.decodeat` report, "
+        .. "but a position capture, `()`, in a constant pattern would still answer from 1, and "
+        .. "a position function the library does not have yet has no edition 2 binding, so "
+        .. "edition 2 refuses both.",
+        wrong = "local at = string.find(\"ab\", \"()b\")\nreturn at\n",
+        right = "local at = string.find(\"ab\", \"b\")\nreturn at\n",
+        edition = 2,
+        related = {"NUPP2152"},
+        docs = "docs/learn/projects/build.md#editions",
+    },
+    {
         code = "NUPP2136",
         summary = "A sealed interface is implemented outside its owning module",
         rule = "A sealed interface carries hidden invariants that its public shape cannot "
@@ -847,9 +913,9 @@ return use
         .. "type is one exact scalar. Type destructuring binds direct fields only, and "
         .. "every bound name and field must exist once in that arm.",
         wrong = "local n: integer = 2\nlocal value = switch n do\n"
-        .. "    case 1 + 1 -> 'two'\n    else -> 'other'\nend\nreturn value\n",
+        .. "    case 1 + 1 -> \"two\"\n    else -> \"other\"\nend\nreturn value\n",
         right = "local n: integer = 2\nlocal value = switch n do\n"
-        .. "    case 2 -> 'two'\n    else -> 'other'\nend\nreturn value\n",
+        .. "    case 2 -> \"two\"\n    else -> \"other\"\nend\nreturn value\n",
         related = {"NUPP2138", "NUPP2140"},
         docs = "docs/learn/language/switch-expressions.md#switch-expressions",
     },
@@ -859,9 +925,9 @@ return use
         rule = "Static cases compare Lua values, not source spellings. Numerically "
         .. "equivalent literals such as 1 and 1.0 are therefore duplicates.",
         wrong = "local n: number = 1\nlocal value = switch n do\n"
-        .. "    case 1, 1.0 -> 'one'\n    else -> 'other'\nend\nreturn value\n",
+        .. "    case 1, 1.0 -> \"one\"\n    else -> \"other\"\nend\nreturn value\n",
         right = "local n: number = 1\nlocal value = switch n do\n"
-        .. "    case 1 -> 'one'\n    else -> 'other'\nend\nreturn value\n",
+        .. "    case 1 -> \"one\"\n    else -> \"other\"\nend\nreturn value\n",
         related = {"NUPP2137", "NUPP2139"},
         docs = "docs/learn/language/switch-expressions.md#switch-expressions",
     },
@@ -872,9 +938,9 @@ return use
         .. "earlier cases. A value outside that type and an arm reached after the "
         .. "residue is empty are unreachable.",
         wrong = "local n: 1 = 1\nlocal value = switch n do\n"
-        .. "    case 2 -> 'two'\n    else -> 'other'\nend\nreturn value\n",
+        .. "    case 2 -> \"two\"\n    else -> \"other\"\nend\nreturn value\n",
         right = "local n: number = 1\nlocal value = switch n do\n"
-        .. "    case 2 -> 'two'\n    else -> 'other'\nend\nreturn value\n",
+        .. "    case 2 -> \"two\"\n    else -> \"other\"\nend\nreturn value\n",
         related = {"NUPP2138", "NUPP2140"},
         docs = "docs/learn/language/switch-expressions.md#switch-expressions",
     },
@@ -885,11 +951,11 @@ return use
         .. "selector returns. Cover every member of a finite checked type, or add else "
         .. "when the remaining set is open. A union declared with "
         .. "`types.nonexhaustive()` is always open, so it always needs else.",
-        wrong = "local type Mode = 'read' | 'write'\nlocal mode: Mode = 'read'\n"
-        .. "local value = switch mode do case 'read' -> 1 end\nreturn value\n",
-        right = "local type Mode = 'read' | 'write'\nlocal mode: Mode = 'read'\n"
-        .. "local value = switch mode do\n    case 'read' -> 1\n"
-        .. "    case 'write' -> 2\nend\nreturn value\n",
+        wrong = "local type Mode = \"read\" | \"write\"\nlocal mode: Mode = \"read\"\n"
+        .. "local value = switch mode do case \"read\" -> 1 end\nreturn value\n",
+        right = "local type Mode = \"read\" | \"write\"\nlocal mode: Mode = \"read\"\n"
+        .. "local value = switch mode do\n    case \"read\" -> 1\n"
+        .. "    case \"write\" -> 2\nend\nreturn value\n",
         related = {"NUPP2139", "NUPP2141"},
         docs = "docs/learn/language/switch-expressions.md#switch-expressions",
     },
@@ -953,17 +1019,15 @@ return use
     },
     {
         code = "NUPP2143",
-        summary = "An export carrying a runtime value sits beside `export =`",
+        summary = "An export carrying a runtime value sits beside a returned module value",
         rule = "A module either exports its declarations, and the compiler builds the "
-        .. "table, or it names its value with `export =`, and that value is the module. "
+        .. "table, or it returns its value, or writes `export = value`, and that value is the module. "
         .. "A declaration that carries a runtime value cannot do both: there is no table "
         .. "of the compiler's for it to land on, and the named value is the author's to "
         .. "fill. Put it on that value instead. An interface or type alias is erased and "
         .. "stays legal beside one, because it contributes a type and no value.",
-        wrong = "module geom.shapes\n\nlocal shapes = {}\n\n"
-        .. "export record Point\n    x: number\nend\n\nexport = shapes\n",
-        right = "module geom.shapes\n\nlocal shapes = {}\n\n"
-        .. "record shapes.Point\n    x: number\nend\n\nexport = shapes\n",
+        wrong = "local shapes = {}\n\n" .. "export record Point\n    x: number\nend\n\nreturn shapes\n",
+        right = "local shapes = {}\n\n" .. "record shapes.Point\n    x: number\nend\n\nreturn shapes\n",
         related = {"NUPP2119"},
         docs = "docs/learn/language/modules.md#migrating-a-table-shaped-module",
     },
@@ -1035,9 +1099,9 @@ return use
         .. "an `any` input, or a declared default. Without any of those, substituting "
         .. "`any` would silently erase the result's type. A parameter absent from the "
         .. "result does not need evidence.",
-        wrong = "local function make<T>(): T\n    error('not reached')\nend\n\n"
+        wrong = "local function make<T>(): T\n    error(\"not reached\")\nend\n\n"
         .. "local value = make()\n\nreturn value\n",
-        right = "local function make<T>(): T\n    error('not reached')\nend\n\n"
+        right = "local function make<T>(): T\n    error(\"not reached\")\nend\n\n"
         .. "local value = make<string>()\n\nreturn value\n",
         related = {"NUPP2116", "NUPP2131", "NUPP2146"},
         docs = "docs/learn/language/types/generics.md#inference-at-a-call-site",
@@ -1068,7 +1132,7 @@ return use
         .. "needs control flow.",
         wrong = "local type Loop<T> = Loop<T>\nreturn Loop\n",
         right = "@comptime\nlocal function DeepElement(T: type): type\n"
-        .. "    while types.kind(T) == 'array' do\n"
+        .. "    while types.kind(T) == \"array\" do\n"
         .. "        T = types.elements(T)[1]\n"
         .. "    end\n"
         .. "    return T\nend\n"
@@ -1082,7 +1146,7 @@ return use
         rule = "Call a record declaration with named or positional field arguments. "
         .. "An initializer table is a separate value, not the fields of the new instance. "
         .. "A struct accepts positional arguments in layout order.",
-        wrong = "local record Point\n    x: integer\nend\n\n" .. "local p = Point{x = 1}\n\nreturn p\n",
+        wrong = "local record Point\n    x: integer\nend\n\n" .. "local p = Point({x = 1})\n\nreturn p\n",
         right = "local record Point\n    x: integer\nend\n\n" .. "local p = Point(x = 1)\n\nreturn p\n",
         related = {"NUPP2208"},
         docs = "docs/learn/language/types/records-and-structs.md#records",
@@ -1173,7 +1237,7 @@ return use
         .. "local function open(): affine(Resource, close) return Resource() end\n"
         .. "local function run(again: boolean): nil\n"
         .. "    local value = open()\n"
-        .. "    if again then\n        print('once')\n    end\n"
+        .. "    if again then\n        print(\"once\")\n    end\n"
         .. "    own.drop(value)\nend\nreturn run\n",
         related = {"NUPP2601", "NUPP2603", "NUPP2607"},
         docs = "docs/learn/runtime/ownership/borrowing.md#regions-and-loop-carried-capabilities",
@@ -1701,7 +1765,7 @@ ENTRIES[
     .. "exact exported guarantees prove they cannot raise a catchable language "
     .. "error. Validate the precondition first, remove the error path, or move the "
     .. "operation outside the region.",
-    wrong = "local function fail(): nil\n    error('failed')\nend\n\n@noraise do\n    fail()\nend\n",
+    wrong = "local function fail(): nil\n    error(\"failed\")\nend\n\n@noraise do\n    fail()\nend\n",
     right = "local function finish(): nil\nend\n\n@noraise do\n    finish()\nend\n",
     related = {"NUPP2112", "NUPP2710"},
     docs = "docs/learn/language/effects.md#allocation-and-raising-regions",
@@ -1747,19 +1811,11 @@ ENTRIES[
     #ENTRIES + 1
 ] = {
     code = "NUPP2902",
-    summary = "`@aot` is attached to something that is not a whole function",
-    rule = "`@aot` compiles one complete function and puts a wrapper in front of the "
-    .. "function value callers see. A constructor and an inline interface requirement "
-    .. "are neither: the compiler generates code around both, and neither is a value "
-    .. "the wrapper can stand in front of. A function nested inside another function "
-    .. "is a fresh value on every call of the one holding it, which is not something "
-    .. "one wrapper can stand in front of either. Move the work into an ordinary "
-    .. "top-level function and annotate that, then call it from wherever it was.",
-    wrong = "local record Point\n    x: number\n    @aot\n    constructor(self, x: number)\n"
+    summary = "`@gpu` needs a top-level local function",
+    rule = "Declare the kernel as a local function at module scope. Constructors, methods, nested functions and inline requirements cannot be kernels.",
+    wrong = "local record Point\n    x: number\n    @gpu\n    constructor(self, x: number)\n"
     .. "        self.x = x\n    end\nend\n",
-    right = "@aot\nlocal function scaled(x: number): number\n    return x * 2.0\nend\n\n"
-    .. "local record Point\n    x: number\n    constructor(self, x: number)\n"
-    .. "        self.x = scaled(x)\n    end\nend\n",
+    right = "local record Point\n    x: number\n    constructor(self, x: number)\n        self.x = x * 2.0\n    end\nend\n",
     related = {"NUPP2903"},
     docs = "docs/learn/performance/ahead-of-time/index.md#annotation-guarantees",
 }
@@ -1768,18 +1824,12 @@ ENTRIES[
     #ENTRIES + 1
 ] = {
     code = "NUPP2903",
-    summary = "An `@aot` body contains a construct with no AOT IR representation",
-    rule = "The body of an `@aot` function is ordinary Nupp, but only the part of it "
-    .. "the AOT IR can represent. The IR has no closure, table, interpolated string, "
-    .. "vararg, `goto`, dynamic call, or unsafe operation, so a body containing one "
-    .. "cannot compile ahead of time and says so here rather than failing in a "
-    .. "backend. Rewrite the body without it, or remove `@aot` and let the function "
-    .. "run as ordinary Nupp.",
-    wrong = "@aot\nlocal function total(scale: number): number\n"
+    summary = "A GPU kernel uses an unsupported construct",
+    rule = "The GPU cannot run nested functions, constructor calls, interpolated strings, varargs, `goto` or unsafe operations. Move that work outside the kernel or remove `@gpu` to run the function on the CPU.",
+    wrong = "@gpu\nlocal function total(scale: number): number\n"
     .. "    local function double(x: number): number\n        return x * 2.0\n    end\n\n"
     .. "    return double(scale)\nend\n",
-    right = "local function double(x: number): number\n    return x * 2.0\nend\n\n"
-    .. "@aot\nlocal function total(scale: number): number\n    return double(scale)\nend\n",
+    right = "local function total(scale: number): number\n    return scale * 2.0\nend\n",
     related = {"NUPP2902"},
     docs = "docs/learn/performance/ahead-of-time/index.md#annotation-guarantees",
 }
@@ -1806,8 +1856,8 @@ ENTRIES[
     #ENTRIES + 1
 ] = {
     code = "NUPP2905",
-    summary = "A retired lowering refused an `@aot` body",
-    rule = "This diagnostic belonged to the structured AOT lowering, which the typed control-flow graph replaced and which reported it while lowering an `@aot` body under `aot = \"require\"`. An `@aot` function now runs on the VM as ordinary Nupp, so nothing reports this code.",
+    summary = "A retired lowering refused a function body",
+    rule = "The compiler no longer reports this diagnostic. It belonged to the retired structured AOT lowering.",
     related = {"NUPP2903", "NUPP2906"},
     docs = "docs/learn/performance/ahead-of-time/index.md#annotation-guarantees",
 }
@@ -1817,7 +1867,7 @@ ENTRIES[
 ] = {
     code = "NUPP2906",
     summary = "A retired lowering refused a vector lane its tier lacks",
-    rule = "This diagnostic belonged to the structured AOT lowering, which the typed control-flow graph replaced and which reported it while lowering an `@aot` body under `aot = \"require\"`. Explicit SIMD code runs on the VM, which lays out a fixed species at its own width, so nothing reports this code.",
+    rule = "The compiler no longer reports this diagnostic. It belonged to the retired structured AOT lowering.",
     related = {"NUPP2905"},
     docs = "docs/learn/performance/ahead-of-time/simd-programming.md#prefix-scans",
 }
@@ -1827,7 +1877,7 @@ ENTRIES[
 ] = {
     code = "NUPP2907",
     summary = "A retired lowering refused a GPU kernel",
-    rule = "This diagnostic belonged to the structured AOT lowering, which the typed control-flow graph replaced and which reported it while lowering an `@aot` body under `aot = \"require\"`. GPU kernels are lowered through the typed graph, whose subset the GPU page describes, so nothing reports this code.",
+    rule = "The compiler no longer reports this diagnostic. It belonged to the retired structured AOT lowering.",
     related = {"NUPP2905"},
     docs = "docs/learn/performance/ahead-of-time/gpu.md#inspection-and-limits",
 }
@@ -1837,41 +1887,26 @@ ENTRIES[
 ] = {
     code = "NUPP2908",
     summary = "A retired lowering refused a const-specialized family",
-    rule = "This diagnostic belonged to the structured AOT lowering, which the typed control-flow graph replaced and which reported it while lowering an `@aot` body under `aot = \"require\"`. Without that lowering there are no per-constant bodies to cap, so nothing reports this code.",
+    rule = "The compiler no longer reports this diagnostic. It belonged to the retired structured AOT lowering.",
     related = {"NUPP2905"},
-    docs = "docs/learn/performance/ahead-of-time/index.md#const-specialized-families",
+    docs = "docs/learn/performance/ahead-of-time/index.md#annotation-guarantees",
 }
 
 ENTRIES[
     #ENTRIES + 1
 ] = {
     code = "NUPP2910",
-    summary = "A native-only `@aot` entry is used where Lua would execute it",
-    rule = "An `@aot` function whose signature carries a `simd.Vector` or a `simd.Mask` "
-    .. "is native-only: a register holds such a value and Lua has nothing to hand "
-    .. "through the parameter or receive from the result, so the build gives it no "
-    .. "Lua wrapper and it is called only from another `@aot` function. Every use "
-    .. "outside one -- a call, an argument, a return, a field store -- is refused "
-    .. "where it is written, for a target whose policy compiles. The member the "
-    .. "module exports it under and the binding another module imports it through "
-    .. "are admitted, because the native call resolves through them without reading "
-    .. "a Lua value. Move the call into an `@aot` function, or give the entry a "
-    .. "span and scalar signature.",
-    wrong = "local array = require(\"nupp.array\")\nlocal simd = require(\"simd\")\n\n@aot\n"
+    summary = "A CPU caller uses a kernel with a native-only signature",
+    rule = "Code running on the CPU cannot pass a SIMD vector or mask across the kernel boundary. Use spans and scalar parameters for a GPU map, or keep the SIMD helper as an ordinary function.",
+    wrong = "local array = require(\"nupp.array\")\nlocal simd = require(\"simd\")\n\n@gpu\n"
     .. "local function twice(value: simd.Vector<float32, simd.Preferred>): simd.Vector<float32, simd.Preferred>\n"
     .. "    return value + value\nend\n\n"
-    .. "local function fromLua(): simd.Vector<float32, simd.Preferred>\n"
+    .. "local function caller(): simd.Vector<float32, simd.Preferred>\n"
     .. "    local species = simd.species(array.float)\n    return twice(species:splat(1.0))\nend\n\n"
-    .. "return {twice = twice, fromLua = fromLua}\n",
-    right = "local array = table.Array\nlocal span = require(\"bytes.span\")\n"
-    .. "local simd = require(\"simd\")\n\n@aot\n"
+    .. "return {twice = twice, caller = caller}\n",
+    right = "local simd = require(\"simd\")\n"
     .. "local function twice(value: simd.Vector<float32, simd.Preferred>): simd.Vector<float32, simd.Preferred>\n"
-    .. "    return value + value\nend\n\n@aot\n"
-    .. "local function apply(exclusive output: span.WriteSpan<float32>, borrows input: span.Span<float32>): nil\n"
-    .. "    assert(#output == #input, \"length mismatch\")\n    local species = simd.species(array.float)\n"
-    .. "    for at, active in species:over(#input) do\n"
-    .. "        species:store(output, at, twice(species:load(input, at, active)), active)\n    end\nend\n\n"
-    .. "return {twice = twice, apply = apply}\n",
+    .. "    return value + value\nend\nreturn twice\n",
     aot = true,
     related = {"NUPP2905"},
     docs = "docs/learn/performance/ahead-of-time/simd-programming.md#native-only-entries",
@@ -1887,11 +1922,11 @@ ENTRIES[
     .. "stores, in native code or as ordinary Lua, so the two never disagree "
     .. "about who sees a write. Construct a new aggregate with the field changed.",
     wrong = "local simd = require(\"simd\")\n\nlocal struct Pair\n"
-    .. "    re: simd.Vector<float32, simd.Preferred>\n    im: simd.Vector<float32, simd.Preferred>\nend\n\n@aot\n"
+    .. "    re: simd.Vector<float32, simd.Preferred>\n    im: simd.Vector<float32, simd.Preferred>\nend\n\n"
     .. "local function conjugate(z: Pair): Pair\n    z.im = -z.im\n    return z\nend\n\n"
     .. "return {conjugate = conjugate, Pair = Pair}\n",
     right = "local simd = require(\"simd\")\n\nlocal struct Pair\n"
-    .. "    re: simd.Vector<float32, simd.Preferred>\n    im: simd.Vector<float32, simd.Preferred>\nend\n\n@aot\n"
+    .. "    re: simd.Vector<float32, simd.Preferred>\n    im: simd.Vector<float32, simd.Preferred>\nend\n\n"
     .. "local function conjugate(z: Pair): Pair\n    return Pair(z.re, -z.im)\nend\n\n"
     .. "return {conjugate = conjugate, Pair = Pair}\n",
     related = {"NUPP2910"},
@@ -1917,10 +1952,8 @@ ENTRIES[
     #ENTRIES + 1
 ] = {
     code = "NUPP2909",
-    summary = "A file given to AOT compilation has no `@aot` function",
-    rule = "Lowering a file that has no `@aot` function produces nothing. A build or a "
-    .. "check that merely finds the word `@aot` in a file's text treats that as no "
-    .. "work rather than reporting it, which is why there is no example program here.",
+    summary = "A file had no entry for the retired AOT lowering",
+    rule = "The current compiler skips files without kernels. It no longer reports this diagnostic.",
     related = {"NUPP2905"},
     docs = "docs/learn/performance/ahead-of-time/index.md#annotation-guarantees",
 }
@@ -1943,9 +1976,9 @@ ENTRIES[
 ] = {
     code = "NUPP1001",
     summary = "The lexer could not read a token to completion",
-    rule = "A string, long string, long comment, interpolation, or number must close or resolve within the input it is given: a quote must find its matching quote before the line ends, a long bracket must find its matching close, and a numeral must match the shape of a number. A byte that starts none of the lexer's tokens is reported the same way. Recovery marks the malformed span as an error token and resumes lexing from the next line.",
-    wrong = "local s = 'oops\nreturn 1\n",
-    right = "local s = 'oops'\nreturn s\n",
+    rule = "A string, long string, long comment, interpolation, or number must close or resolve within the input it is given: a quote must find its matching quote before the line ends, a long bracket must find its matching close, and a numeral must match the shape of a number. A byte that starts none of the lexer's tokens is reported the same way, and so is a single-quoted string in a `.nupp` file, whose fix writes it in double quotes. Recovery marks the malformed span as an error token and resumes lexing from the next line.",
+    wrong = "local s = \"oops\nreturn 1\n",
+    right = "local s = \"oops\"\nreturn s\n",
     related = {"NUPP1002", "NUPP1005"},
     docs = "docs/reference/diagnostics.md#nupp1001",
 }
@@ -2044,26 +2077,6 @@ ENTRIES[
 ENTRIES[
     #ENTRIES + 1
 ] = {
-    code = "NUPP2102",
-    summary = "Two project globals declare the same type name",
-    rule = "A `global` declaration is reachable project-wide with no `require`, so globals share one flat namespace across every file. When two files each declare a global type of the same name, an unqualified use of that name cannot know which declaration it means, and both declaring locations are reported. This is inherently a whole-project condition: within the file that declares a name, its own declaration is already in scope directly and this check is not reached, so a single isolated file cannot exhibit it on its own.",
-    related = {"NUPP2104", "NUPP2101"},
-    docs = "docs/reference/diagnostics.md#nupp2102",
-}
-
-ENTRIES[
-    #ENTRIES + 1
-] = {
-    code = "NUPP2104",
-    summary = "Two project globals declare the same value name",
-    rule = "A `global record` or `global struct` declaration puts a value in `_G` as well as a type in the project's global type namespace. When two files each declare a global of the same name whose value side collides, an unqualified use of that name as a value cannot know which declaration it means, and both declaring locations are reported. Like NUPP2102, this is a whole-project condition: a file that declares the name resolves its own declaration directly and never reaches this check, so a single isolated file cannot exhibit it on its own.",
-    related = {"NUPP2102", "NUPP2120"},
-    docs = "docs/reference/diagnostics.md#nupp2104",
-}
-
-ENTRIES[
-    #ENTRIES + 1
-] = {
     code = "NUPP2105",
     summary = "A name is not any value the checker or project can account for",
     rule = "A name the checker cannot account for is reported unless it is a project module's basename, with a spelling fix offered when a visible name is close enough to be the one meant. A `.lua` file reports none, since an unknown name there may be a Lua global set at run time.",
@@ -2115,8 +2128,8 @@ ENTRIES[
     code = "NUPP2112",
     summary = "An annotation is applied where its definition forbids it, or with arguments outside its declared shape",
     rule = "A definition's `targets` set is the complete list of constructs an application may decorate, and its argument policy (none, names, effects, warnings, typed) is the complete shape its arguments may take. An application outside either is refused rather than silently accepted.",
-    wrong = "@aot\nlocal x = 1\n\nreturn x\n",
-    right = "@aot\nlocal function f(): nil\nend\n\nreturn f\n",
+    wrong = "@gpu\nlocal x = 1\n\nreturn x\n",
+    right = "@gpu\nlocal function f(): nil\nend\n\nreturn f\n",
     related = {"NUPP2111", "NUPP2115"},
     docs = "docs/learn/language/annotations.md#attachment-targets",
 }
@@ -2185,8 +2198,8 @@ ENTRIES[
     code = "NUPP2130",
     summary = "A type-level reduction cannot resolve the operator it is given",
     rule = "`keyof`, `T.[K]`, `writeof`, mapped shapes, and template construction each reduce a neutral type-level term to a concrete type. A term whose operand is not the shape the operator needs -- chief among them a member projection naming a key the subject does not have -- fails to reduce, and is reported where it was written rather than left as an opaque type.",
-    wrong = "local function read(value: {name: string}.['missing']): string\n    return value\nend\n\nreturn read\n",
-    right = "local function read(value: {name: string}.['name']): string\n    return value\nend\n\nreturn read\n",
+    wrong = "local function read(value: {name: string}.[\"missing\"]): string\n    return value\nend\n\nreturn read\n",
+    right = "local function read(value: {name: string}.[\"name\"]): string\n    return value\nend\n\nreturn read\n",
     related = {"NUPP2132", "NUPP2133"},
     docs = "docs/learn/language/types/comptime-types.md#direct-finite-operators",
 }
@@ -2197,8 +2210,8 @@ ENTRIES[
     code = "NUPP2131",
     summary = "A const type parameter cannot be given the value it needs",
     rule = "A `const` type parameter's value must be inferable from a use that names it directly -- an argument, or another const parameter already bound to the same one -- and every use inferring the same parameter must agree on exactly the same value. A parameter nothing binds, two arguments that disagree, or a value outside the parameter's declared const domain are each refused.",
-    wrong = "local function same<const S: string>(left: S, right: S): nil\nend\n\nsame('x', 'y')\n",
-    right = "local function same<const S: string>(left: S, right: S): nil\nend\n\nsame('x', 'x')\n",
+    wrong = "local function same<const S: string>(left: S, right: S): nil\nend\n\nsame(\"x\", \"y\")\n",
+    right = "local function same<const S: string>(left: S, right: S): nil\nend\n\nsame(\"x\", \"x\")\n",
     related = {"NUPP2101", "NUPP2130"},
     docs = "docs/learn/language/types/comptime-types.md#const-parameters",
 }
@@ -2210,7 +2223,7 @@ ENTRIES[
     summary = "A template type's hole cannot reduce to a finite string literal",
     rule = "A backtick template type's `${...}` holes must each reduce to a finite union of string or numeric literals, so the product of every combination is itself finite. A hole naming an unbounded type such as `string`, or one that is not a valid compile-time constant expression at all, cannot be enumerated and is refused.",
     wrong = "local function read(value: `${string}`): string\n    return value\nend\n\nreturn read\n",
-    right = "local type Choice = 'a' | 'b'\nlocal function read(value: `${Choice}`): string\n    return value\nend\n\nreturn read\n",
+    right = "local type Choice = \"a\" | \"b\"\nlocal function read(value: `${Choice}`): string\n    return value\nend\n\nreturn read\n",
     related = {"NUPP2130", "NUPP2133"},
     docs = "docs/learn/language/types/comptime-types.md#direct-finite-operators",
 }
@@ -2281,8 +2294,8 @@ ENTRIES[
     code = "NUPP2303",
     summary = "A literal ffi.cdef block does not parse as C",
     rule = "A literal string given directly to ffi.cdef declares to the checker, so it has to be declarations the checker's C parser accepts. A string built at runtime, or reached only through a guard, is not read this way and so cannot be checked.",
-    wrong = "local ffi = require(\"ffi\")\nffi.cdef[[ this is not C ]]\nreturn 0\n",
-    right = "local ffi = require(\"ffi\")\nffi.cdef[[ int mini_add(int a, int b); ]]\nreturn 0\n",
+    wrong = "local ffi = require(\"ffi\")\nffi.cdef([[ this is not C ]])\nreturn 0\n",
+    right = "local ffi = require(\"ffi\")\nffi.cdef([[ int mini_add(int a, int b); ]])\nreturn 0\n",
     related = {"NUPP2301", "NUPP2304"},
     docs = "docs/learn/runtime/c-interop/index.md#hand-write-a-small-binding",
 }
@@ -2293,8 +2306,8 @@ ENTRIES[
     code = "NUPP2304",
     summary = "A typed FFI operation's type string does not name a C type",
     rule = "ffi.new, ffi.cast, ffi.typeof, ffi.istype, ffi.sizeof, and ffi.alignof read a literal string argument through the checker's C type parser when one is given, so that string has to name a type already declared, through a cdef or cheader the checker has already seen.",
-    wrong = "local ffi = require(\"ffi\")\nffi.cdef[[ struct CstA { int x; }; ]]\nlocal p = ffi.new(\"struct CstNoSuch\")\nreturn p\n",
-    right = "local ffi = require(\"ffi\")\nffi.cdef[[ struct CstA { int x; }; ]]\nlocal p = ffi.new(\"struct CstA\")\nreturn p\n",
+    wrong = "local ffi = require(\"ffi\")\nffi.cdef([[ struct CstA { int x; }; ]])\nlocal p = ffi.new(\"struct CstNoSuch\")\nreturn p\n",
+    right = "local ffi = require(\"ffi\")\nffi.cdef([[ struct CstA { int x; }; ]])\nlocal p = ffi.new(\"struct CstA\")\nreturn p\n",
     related = {"NUPP2303", "NUPP2203"},
     docs = "docs/learn/runtime/c-interop/index.md#typed-ffi-operations",
 }
@@ -2485,8 +2498,8 @@ ENTRIES[
     code = "NUPP2501",
     summary = "A cast to a C pointer type has no lifetime root to hold the string alive",
     rule = "The `string-pointer` lint reports a `ffi.cast<T>(value)` to a pointer type whose argument is a Lua string but is not itself a named binding or a preserved parameter: the pointer aliases the string's bytes, and a fresh string is scratch storage the collector is free to reclaim once the expression that produced it goes unread. Bind the string to a local, or thread it through a preserving parameter, before casting a pointer out of it. Default level is `warning`, and a project may reconfigure or suppress it like any other lint.",
-    wrong = "local pointer = ffi.cast<cstring>('a' .. 'b')\nprint(pointer)\n",
-    right = "local text = 'a' .. 'b'\nlocal pointer = ffi.cast<cstring>(text)\nprint(pointer)\n",
+    wrong = "local pointer = ffi.cast<cstring>(\"a\" .. \"b\")\nprint(pointer)\n",
+    right = "local text = \"a\" .. \"b\"\nlocal pointer = ffi.cast<cstring>(text)\nprint(pointer)\n",
     related = {"NUPP2608", "NUPP2603"},
     docs = "docs/reference/lints.md#string-pointer",
 }
@@ -2705,7 +2718,7 @@ end
 --- Where the reference covers a code, for the `docs` field on a diagnostic. Returns nil
 --- for a code from no family at all, which should not happen and is not worth inventing
 --- an answer for.
-function explain.anchor(code: string?): string?
+export function anchor(code: string?): string?
     if not code then
         return nil
     end
@@ -2719,7 +2732,7 @@ function explain.anchor(code: string?): string?
 end
 
 --- Everything known about a code, or nil when it belongs to no family.
-function explain.lookup(code: string): explain.Entry?
+export function lookup(code: string): Entry?
     local entry = byCode[code]
     local family = familyFor(code)
     if not entry and not family then
@@ -2729,20 +2742,21 @@ function explain.lookup(code: string): explain.Entry?
     -- so a lint's entry is filled in from there rather than said twice.
     local lint = require("nupp.compiler.lints").get(code)
     if entry then
-        return explain.Entry(
+        return Entry(
             code = code,
             summary = entry.summary,
             rule = entry.rule,
             wrong = entry.wrong,
             right = entry.right,
             aot = entry.aot and true or false,
+            edition = entry.edition or 1,
             related = entry.related or {},
             docs = entry.docs,
             family = false
         )
     end
 
-    return explain.Entry(
+    return Entry(
         code = code,
         summary = lint and lint.summary or family.summary,
         rule = lint
@@ -2756,6 +2770,7 @@ function explain.lookup(code: string): explain.Entry?
         wrong = nil,
         right = nil,
         aot = false,
+        edition = 1,
         related = {},
         docs = lint and "docs/reference/lints.md#" .. lint.name or family.docs,
         family = true
@@ -2764,7 +2779,7 @@ end
 
 --- What the family a code belongs to is called, for grouping codes under a heading.
 --- Returns nil for a code from no family at all.
-function explain.familyTitle(code: string): string?
+export function familyTitle(code: string): string?
     local family = familyFor(code)
 
     return family and family.title or nil
@@ -2774,7 +2789,7 @@ end
 --- and every lint's code. A code that resolves only through its family is left out,
 --- because the family answers for all of them at once and a page would repeat it under
 --- a number that adds nothing.
-function explain.documented(): {string}
+export function documented(): {string}
     local codes: {string} = {}
     local seen: {[string]: boolean} = {}
     for _, entry in ipairs(ENTRIES) do
@@ -2795,7 +2810,7 @@ end
 
 --- Every code with an entry of its own, sorted. What `nupp explain` lists when it is
 --- not given a code.
-function explain.codes(): {string}
+export function codes(): {string}
     local codes: {string} = {}
     for _, entry in ipairs(ENTRIES) do
         codes[#codes + 1] = entry.code
@@ -2806,6 +2821,4 @@ function explain.codes(): {string}
 end
 
 --- The entries with examples, for the test that compiles each one.
-explain.entries = ENTRIES
-
-export = explain
+export const entries = ENTRIES

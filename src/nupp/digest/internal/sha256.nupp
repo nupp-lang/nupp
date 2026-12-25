@@ -3,20 +3,8 @@
 --[[
 SHA-256, written once, in Nupp.
 
-The compression function is an `@aot` entry: with a build policy of `require`
-it is compiled ahead of time and entered as a registered Lua C closure, and
-with `off` it is the same source running on LuaJIT. Nothing outside this module
-knows which. Compiler artifact digests use this implementation independently
-of the application's selected digest services.
-
-The compression is signed 32-bit throughout, which is not a preference about
-how to write the standard. `int32` arithmetic lowers to BitOp primitives that
-LuaJIT records as one instruction each; `uint32` normalises every result with a
-comparison, and a body of this size spelled that way exceeds what the trace
-recorder will unroll and runs interpreted whatever the policy. The cursors and
-indices stay `uint32` because that is what the `valuebuilder` surface takes,
-and they are one operation a loop rather than ten a round. `bench/sha256`
-measures both.
+Compiler artifact digests use this implementation independently of the
+application’s selected digest services.
 
 The message is not copied to be padded. Whole blocks are read straight out of
 the caller's string, and only the final partial block and its length tally --
@@ -33,10 +21,7 @@ module nupp.digest.internal.sha256
 
 local valuebuilder = require("serde.valuebuilder")
 
--- Short names for the fixed-width intrinsics. `@aot` admits these by the
--- identity the checker gives the member rather than by the path the source
--- wrote, and both routes inline a helper whose body is one return, so wrapping
--- them costs nothing either way and keeps a round legible.
+-- Short names for the fixed-width intrinsics.
 local function u32(value: integer): uint32
     return math.u32.wrap(value)
 end
@@ -58,11 +43,7 @@ local function unsigned(value: int32): uint32
     return math.u32.fromi32(value)
 end
 
--- `i32.rotateRight` exists, but it is not one of the intrinsics `@aot` admits,
--- so a rotation is spelled as the shift pair it is -- and with both amounts
--- given, because `32 - right` is ordinary binary64 arithmetic where a bitwise
--- operand has to be a fixed 32-bit value. Every count below is a literal from
--- the standard, so naming the complement costs nothing at the call site.
+-- Both shift counts are fixed-width values.
 local function rotateRight(value: int32, right: int32, left: int32): int32
     return (value >> right) | (value << left)
 end
@@ -153,7 +134,6 @@ const NEVER_NULL = {}
 --- Built here it is writes into a buffer the entry already had.
 ---
 --- @raises string when the builder cannot allocate or publish
-@aot
 local function digestHex(source: string, nullValue: any): any
     local builder = valuebuilder.newsized(nullValue, u32(2), u32(64))
     local scratch = valuebuilder.newfixedbytescratch(64)

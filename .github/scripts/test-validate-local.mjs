@@ -337,7 +337,7 @@ esac`);
     install('scripts/toolchain', 'echo /unused');
     install('scripts/core-bridge', 'echo "bridge $*" >> "$CALLS"; echo /bridge');
     install('scripts/native-libraries', 'echo /ffi');
-    install('bin/nupp', 'echo "$* bridge=${NUPP_CORE_BRIDGE:-}" >> "$CALLS"');
+    install('bin/nupp', 'test "$NUPP_CORE_SECOND_STAGE" = 1\necho "$* bridge=${NUPP_CORE_BRIDGE:-}" >> "$CALLS"');
     for (const name of ['scripts/core-cli', '.github/scripts/run-suite-shard.sh',
                         '.github/scripts/test-gpu-conformance-windows.sh', 'scripts/setup-win64']) {
         install(name, ':');
@@ -490,28 +490,60 @@ if [ "$PWD" -ef "$PRIMARY" ]; then lane=first; else lane=second; fi
 echo "$lane $*" >> "$CALLS"
 if [ "$NUPP_LOCAL_LINUX_LANES" = 2 ] && [ -z "$FAIL" ]; then
     ${waitForBoth}
+    # Hold the first group until its sibling has taken the third group.
+    if [ "$lane" = first ]; then
+        remaining=100
+        until [ "$(grep -c '^second ' "$CALLS")" -ge 2 ]; do
+            [ "$remaining" -gt 0 ] || { echo "idle checkout did not take waiting work" >&2; exit 1; }
+            remaining=$((remaining-1))
+            sleep 0.05
+        done
+    fi
 fi
 if [ "$FAIL" = "$lane" ]; then exit 1; fi
+if [ "$FAIL" = later ] && [ "$(wc -l < "$CALLS")" -gt 2 ]; then exit 1; fi
 if [ "$FAIL" = dirty ] && [ "$lane" = second ]; then echo changed >> .gitignore; fi`);
     const base = commit('.ci-corpus/teal/tl.lua');
     const head = commit('tests/new case.lua');
     write('.git/history', 'snapshot\n');
     const env = {PRIMARY: file(''), NUPP_LOCAL_TEST_JOBS: '3', NUPP_LOCAL_HISTORY: file('.git/history')};
     const groups = plan(head).linux.filter(leg => leg.shard === 1 && leg.kind !== 'gates');
-    assert.ok(groups.length > 1);
+    assert.ok(groups.length > 2);
     for (const lanes of ['1', '2']) {
         write('.git/calls');
         run(validator, [base, head], 0, {...env, NUPP_LOCAL_LINUX_LANES: lanes, FAIL: ''});
-        const expected = groups.map((leg, index) => [
-            lanes === '2' && index % 2 ? 'second' : 'first',
-            'all', leg.shards, leg.batch, leg.jobs || 3, leg.select
-        ].join(' ').trim());
-        assert.deepEqual(read('.git/calls').trim().split('\n').sort(), expected.sort());
+        const expected = groups.map(leg => ['all', leg.shards, leg.batch, leg.jobs || 3, leg.select].join(' ').trim());
+        const calls = read('.git/calls').trim().split('\n');
+        if (lanes === '1') {
+            assert.deepEqual(calls, expected.map(args => 'first ' + args));
+        } else {
+            const args = prefix => expected[groups.findIndex(leg => leg.id.startsWith(prefix))];
+            assert.ok(calls.includes('first ' + args('linux-isolated-')));
+            assert.ok(calls.includes('second ' + args('linux-shell-1')));
+            assert.ok(calls.includes('second ' + args('linux-shell-cases-')));
+            assert.deepEqual(calls.map(line => line.replace(/^(first|second) /, '')).sort(), expected.sort());
+        }
     }
-    for (const FAIL of ['first', 'second', 'dirty']) {
+    for (const FAIL of ['first', 'second', 'dirty', 'later']) {
+        write('.git/calls');
         run(validator, [base, head], 1, {...env, NUPP_LOCAL_LINUX_LANES: '2', FAIL});
     }
     run(validator, [base, head], 2, {...env, NUPP_LOCAL_LINUX_LANES: '0'});
+});
+
+test('macOS smoke uses the first compiler stage for packaging', t => {
+    const {install, commit, run, read, base} = host(t);
+    install('scripts/nupp-validation-host', `case "$1" in
+    aarch64-apple-darwin) bash ;;
+    *) cat >/dev/null; echo "validated $1 $3" ;;
+esac`);
+    install('scripts/stage0-runtime', 'echo aarch64-apple-darwin');
+    install('scripts/core-cli', 'test "$1" = current');
+    install('scripts/core-bridge', 'test "$1" = --test');
+    install('bin/nupp', 'echo "$NUPP_CORE_SECOND_STAGE $1" >> "$CALLS"');
+    const head = commit('src/nupp/tools/build/package.nupp');
+    run(validator, [base, head], 0, {NUPP_CORE_SECOND_STAGE: '1'});
+    assert.equal(read('.git/calls'), '0 --version\n0 test\n');
 });
 
 test('Linux x64 runs both tier-up fixtures together and checks their result', t => {
@@ -521,7 +553,7 @@ test('Linux x64 runs both tier-up fixtures together and checks their result', t 
     *) cat >/dev/null; echo "validated $1 $3" ;;
 esac`);
     install('scripts/stage0-runtime', 'echo x86_64-unknown-linux-gnu');
-    install('scripts/core-cli', ':');
+    install('scripts/core-cli', 'test "$NUPP_CORE_SECOND_STAGE" = 0');
     install('bin/nupp', `echo "$*" >> "$CALLS"
 case "$*" in
     *anX64TierUpRequest*) exit "\${PUBLISH_STATUS:-0}" ;;
@@ -562,6 +594,7 @@ bash`);
 shift 5
 test "$1" = ./bin/nupp
 test "$2" = --version
+test "$NUPP_CORE_SECOND_STAGE" = 0
 git rev-parse HEAD >> "$CALLS.boot"
 exec "$@"`);
     install('scripts/stage0-runtime', 'echo aarch64-unknown-linux-gnu');

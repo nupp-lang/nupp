@@ -5,9 +5,9 @@ redirects: learn/getting-started
 
 # Getting started
 
-The built-in application template creates a checked program, its test suite,
-and the project tasks that run both. Start here when `nupp` is already on
-`PATH`.
+Use the [current compiler](installation.md#build-from-source) on your
+`PATH`. The application template creates a program, a test and a task
+that runs the program.
 
 ```bash
 nupp init app hello
@@ -17,9 +17,13 @@ nupp test
 nupp task start
 ```
 
-The program is in `src/main.nupp`. Change the return type or pass an argument
-of the wrong type, then run `nupp check` again to see the diagnostic and its
-repair help.
+In the new project's `src` directory, `main.nupp` calls
+`greeting.hello("world")`. Edit `greeting.nupp` to change the message.
+To see a type error, pass `42` instead of `"world"` in `main.nupp` and
+run `nupp check`.
+
+The template uses [edition 1](../learn/projects/build.md#editions), the
+default for these guides. Edition 2 changes numeric types and indexing.
 
 ## Daily loop
 

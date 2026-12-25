@@ -1,0 +1,18 @@
+@!internal
+module nupp.vm.snapshot
+
+const provider = require("nupp.runtime.provider.coresnapshot")
+
+export const saveThread = provider.saveThread
+export const loadThread = provider.loadThread
+export const stepThread = provider.stepThread
+export const save = provider.save
+export const prepare = provider.prepare
+export const loadInto = provider.loadInto
+export const track = provider.track
+export const untrack = provider.untrack
+export const fileStrategy = provider.fileStrategy
+export const durable = provider.durable
+export const discard = provider.discard
+export const saveData = provider.saveData
+export const loadData = provider.loadData

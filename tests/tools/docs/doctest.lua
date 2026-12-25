@@ -1,5 +1,5 @@
 local doc = require("nupp.tools.doc")
-local highlight = require("nupp.tools.doc.highlight")
+local highlight = require("nupp.tools.doc.internal.highlight")
 local urls = require("nupp.tools.doc.urls")
 
 local HERE = require("helpers.paths").absoluteTests
@@ -97,7 +97,7 @@ end
 
 local function renderMarkdownItem(out, item)
     out[#out + 1] = require("nupp.tools.doc.html").markdownHtml(
-        require("nupp.tools.doc.markdown").items({
+        require("nupp.tools.doc.internal.markdown").items({
             item
         }),
         nil,
@@ -191,7 +191,7 @@ function M.moduleDocumentationDoesNotConsumeFollowingComments()
 end
 
 function M.apiOverviewUsesBalancedColumns()
-    local markdown = require("nupp.tools.doc.markdown")
+    local markdown = require("nupp.tools.doc.internal.markdown")
     local html = require("nupp.tools.doc.html")
     local entries = {}
     for index = 1, 25 do
@@ -346,7 +346,7 @@ end
         end
     end
     assert(api.isInstanceMethod(items.Native.members[1]))
-    local markdown = require("nupp.tools.doc.markdown").items({items.Widget})
+    local markdown = require("nupp.tools.doc.internal.markdown").items({items.Widget})
     local overview = assert(markdown:match("#### Members\n\n(::: api%-overview.-\n:::)"), markdown)
     local static = assert(overview:match("%*%*static methods%*%*\n\n(.-)\n\n%*%*instance methods%*%*"), overview)
     local instance = assert(overview:match("%*%*instance methods%*%*\n\n(.-)\n\n%*%*types%*%*"), overview)
@@ -356,7 +356,7 @@ end
     end
     assert(markdown:find("**instance methods**\n\n- [`read`](#widgets.Widget.Nested.read)", 1, true), markdown)
     assert(markdown:find("**static methods**\n\n- [`create`](#widgets.Widget.Nested.create)", 1, true), markdown)
-    local external = require("nupp.tools.doc.markdown").items({items.External})
+    local external = require("nupp.tools.doc.internal.markdown").items({items.External})
     assert(external:find("**instance methods**\n\n- [`read`](#widgets.External.read)", 1, true), external)
     assert(external:find("**static methods**\n\n- [`create`](#widgets.External.create)", 1, true), external)
 end
@@ -386,7 +386,7 @@ export type Options = {
     --- The peer name.
     host: string?,
     --[[ An implementation note. ]]
-    label: 'keep  two spaces -- literal',
+    label: "keep  two spaces -- literal",
     nested: {
         --- The item count.
         count: integer,
@@ -397,7 +397,7 @@ export record Container
     --- Configuration for the container.
     type Config = {
         --- A literal marker.
-        marker: '--[[ not a comment ]]',
+        marker: "--[[ not a comment ]]",
         enabled: boolean
     }
 end
@@ -415,7 +415,7 @@ end
     assert(
         signature == [[type Options = {
     host: string?,
-    label: 'keep  two spaces -- literal',
+    label: "keep  two spaces -- literal",
     nested: {
         count: integer,
         enabled: boolean
@@ -426,7 +426,7 @@ end
     assert(items.Options.members[1].text == "The peer name.")
     local nested = api.memberSpelling(items.Container.members[1])
     assert(nested == [=[type Config = {
-    marker: '--[[ not a comment ]]',
+    marker: "--[[ not a comment ]]",
     enabled: boolean
 }]=], nested)
     local field = api.memberSpelling(items.Options.members[3])
@@ -797,8 +797,9 @@ interface resources.Resource
     close: function(self): nil
 end
 ]],
-            "decls/resources.d.nupp",
-            "resources"
+            "contracts/resources.nupp",
+            "resources",
+            {includePrivate = true}
         )
     )
     local stdlib = require("nupp.tools.doc.stdlib")
@@ -840,8 +841,9 @@ function read(index: integer): string return tostring(index) end
 --- Reads a host resource.
 function read(handle: any, mode: string?): any end
 ]],
-            "decls/resources.d.nupp",
-            "resources"
+            "contracts/resources.nupp",
+            "resources",
+            {includePrivate = true}
         )
     )
     builtin.items[1].lua = true
@@ -896,8 +898,9 @@ export const anonymous = implementation as ((function(string): integer) & (funct
 local open: function(path: string): File
 local popen: function(cmd: string, mode: string?): File
 ]],
-            "decls/io.d.nupp",
-            "io"
+            "contracts/io.nupp",
+            "io",
+            {includePrivate = true}
         )
     )
     require("nupp.tools.doc.stdlib").merge({owned}, {
@@ -1047,7 +1050,7 @@ function M.functionDocumentationKeepsCoroutineProtocolsBeforeResults()
     local source = [[
 --- Produces a value and receives its continuation flag.
 function produce(start: number) yields(number, string) resumes(boolean): string
-    return 'done'
+    return "done"
 end
 ]]
     local module, errors = doc.extract(source, "src/producer.nupp", "producer")
@@ -1123,9 +1126,11 @@ local DECLARATIONS = table.concat(
         "--- @typearg V The compared type.",
         "--- @param ... The numbers to compare.",
         "--- @return The largest of them.",
+        "--- @public",
         "local max: function<V>(...: V): V",
         "",
         "--- A counter.",
+        "--- @public",
         "local record Counter",
         "   --- How far it has counted.",
         "   count: number",
@@ -1141,12 +1146,12 @@ local DECLARATIONS = table.concat(
 ) .. "\n"
 
 function M.documentsAFileHeaderLongCommentAsTheModule()
-    local module = assert(doc.extract(DECLARATIONS, "src/num.d.nupp", "num"))
+    local module = assert(doc.extract(DECLARATIONS, "src/num.nupp", "num"))
     assert(module.text == "# Numbers\n\nDeclarations for the **number** library.", module.text)
 end
 
 function M.documentsTypedBindingsAsTheFunctionsTheyDeclare()
-    local module = assert(doc.extract(DECLARATIONS, "src/num.d.nupp", "num"))
+    local module = assert(doc.extract(DECLARATIONS, "src/num.nupp", "num"))
     local max
     for _, item in ipairs(module.items) do
         if item.name == "max" then
@@ -1183,8 +1188,9 @@ record Handlers
     build: ((@comptime function(T: type): type))
 end
 ]],
-            "src/overloads.d.nupp",
-            "overloads"
+            "src/overloads.nupp",
+            "overloads",
+            {includePrivate = true}
         )
     )
     local items = {}
@@ -1238,7 +1244,7 @@ function M.documentsComptimeCallablesAndTypeHandlesAsCompilerOnly()
         },
         "\n"
     ) .. "\n"
-    local module = assert(doc.extract(source, "src/meta.d.nupp", "meta"))
+    local module = assert(doc.extract(source, "src/meta.nupp", "meta", {includePrivate = true}))
     local items = {}
     for _, item in ipairs(module.items) do
         items[item.name] = item
@@ -1257,7 +1263,7 @@ function M.documentsComptimeCallablesAndTypeHandlesAsCompilerOnly()
     assert(members.build.isFunction and members.build.comptimeKind == "function")
     assert(not members.value.isFunction and members.value.comptimeKind == "type")
 
-    local markdownRenderer = require("nupp.tools.doc.markdown")
+    local markdownRenderer = require("nupp.tools.doc.internal.markdown")
     local htmlRenderer = require("nupp.tools.doc.html")
     local rendered = htmlRenderer.markdownHtml(markdownRenderer.items({items.Compiler}))
     assert(rendered:find("nuppdoc-kind-comptime-function", 1, true), rendered)
@@ -1313,7 +1319,7 @@ function M.documentsComptimeCallablesAndTypeHandlesAsCompilerOnly()
 end
 
 function M.documentsFunctionTypedRecordFieldsAsMethods()
-    local module = assert(doc.extract(DECLARATIONS, "src/num.d.nupp", "num"))
+    local module = assert(doc.extract(DECLARATIONS, "src/num.nupp", "num"))
     local counter
     for _, item in ipairs(module.items) do
         if item.name == "Counter" then
@@ -1393,7 +1399,7 @@ end
 
 export type T = string
 export function convert(value: Widget | Box<Widget> | nil): Widget? end
-export function shape(value: {Widget: number, item: Widget, label: 'Widget'}): Missing end
+export function shape(value: {Widget: number, item: Widget, label: "Widget"}): Missing end
 export function callback(value: function<Widget>(Widget: Widget): Widget): nil end
 export function generic<T>(value: T): T end
 export function deep(value: Box.Nested.Leaf): Box.Nested.Leaf end
@@ -1429,7 +1435,7 @@ export function shadowed<Submitted>(...: unpackof Submitted(T)): nil end
     local shape = assert(html:match('id="model.shape"(.-)</section>'), html)
     local shapeArgs = assert(shape:match("<dt>(.-)</dt>"), shape)
     local shapeText = shapeArgs:gsub("<[^>]+>", ""):gsub("&#39;", "'")
-    assert(shapeText == "value - {Widget: number, item: Widget, label: 'Widget'}", shapeText)
+    assert(shapeText == 'value - {Widget: number, item: Widget, label: "Widget"}', shapeText)
     local _, count = shape:gsub('href="#model%.Widget"', "")
     assert(count == 1, "field names and quoted literals must not link: " .. shape)
     for _, name in ipairs({"generic", "callback", "Box.keep"}) do
@@ -1502,7 +1508,7 @@ function M.argumentTypesLinkToTheMostSpecificNamespacePage()
     local links = urls.symbolLinkIndex({parent, nested, consumer})
     assert(links["types.derive.Info"] == "modules/types/derive/index.html#types.derive.Info")
     local markdown = require(
-        "nupp.tools.doc.markdown"
+        "nupp.tools.doc.internal.markdown"
     ).render({consumer}, nil, {parent, nested, consumer}, nil, "../../")
     assert(
         markdown:find("[`types.derive.Info`](../../modules/types/derive/index.html#types.derive.Info)", 1, true),
@@ -1514,7 +1520,7 @@ function M.rendersQuotedTypesWithoutDoubleEscaping()
     local module = assert(
         doc.extract(
             [[
-export function choose(option: 'collect' | 'rock & roll'): 'collect' end
+export function choose(option: "collect" | "rock & roll"): "collect" end
 ]],
             "src/example.nupp",
             "example"
@@ -1524,8 +1530,8 @@ export function choose(option: 'collect' | 'rock & roll'): 'collect' end
     renderMarkdownItem(rendered, module.items[1])
     local html = assert(table.concat(rendered):match('<dl class="nuppdoc%-api%-details">(.-)</dl>'))
     local text = html:gsub("&#39;", "'")
-    assert(text:find("'collect'", 1, true), html)
-    assert(text:find("'rock &amp; roll'", 1, true), html)
+    assert(text:find('"collect"', 1, true), html)
+    assert(text:find('"rock &amp; roll"', 1, true), html)
     assert(not html:find("&amp;#39;", 1, true), html)
     assert(not html:find("&amp;amp;", 1, true), html)
 end
@@ -1573,15 +1579,20 @@ export function callback(): function(): nil end
     local free = markdown:match("<a id=\"example.free\"></a>(.-)\n## ")
         or assert(markdown:match("<a id=\"example.free\"></a>(.*)"))
     assert(not free:find("Returns", 1, true), free)
-    local rendered = require("nupp.tools.doc.html").markdownHtml(require("nupp.tools.doc.markdown").items({items.free}))
+    local rendered = require("nupp.tools.doc.html").markdownHtml(
+        require("nupp.tools.doc.internal.markdown").items({
+            items.free
+        })
+    )
     assert(not rendered:find(">Returns<a", 1, true))
 end
 
 local NESTED_DECLARATIONS = table.concat(
     {
         "--- Holds a nested type.",
+        "--- @public",
         "local record Config",
-        "   type Mode = 'auto' | 'manual'",
+        "   type Mode = \"auto\" | \"manual\"",
         "   --- Nested settings.",
         "   record Settings",
         "      type Value = string",
@@ -1602,7 +1613,7 @@ local NESTED_DECLARATIONS = table.concat(
 ) .. "\n"
 
 function M.documentsNestedTypesAsTheirOwnSubHeadingWithMembers()
-    local module = assert(doc.extract(NESTED_DECLARATIONS, "src/config.d.nupp", "config"))
+    local module = assert(doc.extract(NESTED_DECLARATIONS, "src/config.nupp", "config"))
     local config
     for _, item in ipairs(module.items) do
         if item.name == "Config" then
@@ -1665,6 +1676,7 @@ end
 local ANNOTATED_DECLARATIONS = table.concat(
     {
         "--- An open handle.",
+        "--- @public",
         "local record Handle",
         "   --- Whether it is closed.",
         "   isReleased: function(self): boolean",
@@ -1672,7 +1684,7 @@ local ANNOTATED_DECLARATIONS = table.concat(
         "   --- Closes the handle.",
         "   --- @param self this handle",
         "   --- @return whether the close succeeded",
-        "   @deprecated('use release')",
+        "   @deprecated(\"use release\")",
         "",
         "   close: function(takes self: Handle): boolean",
         "end",
@@ -1686,7 +1698,7 @@ local ANNOTATED_DECLARATIONS = table.concat(
 -- `@return` description while its unannotated siblings kept theirs. Annotations and
 -- parameter modes are both public declaration metadata as well.
 function M.documentsAnnotationsAndParameterModes()
-    local module = assert(doc.extract(ANNOTATED_DECLARATIONS, "src/handle.d.nupp", "handle"))
+    local module = assert(doc.extract(ANNOTATED_DECLARATIONS, "src/handle.nupp", "handle"))
     local handle
     for _, item in ipairs(module.items) do
         if item.name == "Handle" then
@@ -1838,7 +1850,7 @@ end
     assert(markdown:find("**implements**\n\n- [`Reader<T>`](#contracts.Reader)", 1, true), markdown)
     assert(markdown:find("**implements**\n\n- `External<string>`", 1, true), markdown)
     assert(not markdown:find("](External", 1, true), "an undocumented contract must not become a broken link")
-    local plain = require("nupp.tools.doc.markdown").items({items.Plain})
+    local plain = require("nupp.tools.doc.internal.markdown").items({items.Plain})
     assert(not plain:find("**implements**", 1, true), plain)
     local model = require("testjson").decode(doc.json({module}))
     for _, item in ipairs(model.modules[1].items) do
@@ -1976,6 +1988,87 @@ function M.documentsMethodImplementationsUnderTheirOwnType()
     assert(not listed["Elsewhere:extend"], "a method on an unreachable table is not listed")
 end
 
+function M.directTypeExportsOwnTheirOutOfLineMethods()
+    local module = assert(
+        doc.extract(
+            [[
+module example
+export struct Point
+    x: number
+end
+function Point.origin(): Point return Point(0) end
+export record Timer
+    @private reset: function(self: Timer): nil
+end
+function Timer:stop(): nil end
+function Timer:reset(): nil end
+local record Hidden end
+function Hidden:leak(): nil end
+function unrelated:leak(): nil end
+]],
+            "src/example.nupp",
+            "example"
+        )
+    )
+    local items = {}
+    for _, item in ipairs(module.items) do
+        items[item.path] = item
+    end
+    assert(#module.items == 2, "only the public types belong on the page")
+    local point = assert(items["example.Point"])
+    local timer = assert(items["example.Timer"])
+    assert(#point.members == 2 and point.members[2].path == "example.Point.origin")
+    assert(point.members[2].isFunction and not point.members[2].instanceMethod)
+    assert(#timer.members == 1 and timer.members[1].path == "example.Timer.stop")
+    assert(timer.members[1].instanceMethod)
+end
+
+function M.exportedAssignmentsKeepTheirCheckedSignatures()
+    local module = assert(
+        doc.extract(
+            [[
+module sample
+local api = {}
+local impl: {
+    sum: function(seed: number): number & function(x: number, seed: number): number,
+    --- @internal
+    hidden: function(): nil
+} = {} as any
+--- Adds values.
+--- @export
+impl.sum = (function(a: any, b: any): any return a end) as any
+--- @export
+impl.hidden = function(): nil end
+api.reduce = impl
+--- @export
+api.shape = (function(n: any): any return n end) as (function(n: integer): integer & function(): integer)
+--- @export
+api.flag = "on" as string
+api.mutable = 42
+--- @export
+other.leak = 42
+--- @export
+api._private = 42
+export = api
+]],
+            "src/sample.nupp",
+            "sample"
+        )
+    )
+    local items = {}
+    for _, item in ipairs(module.items) do
+        items[item.path] = item
+    end
+    assert(#module.items == 3, "publish only the tagged members of exported tables")
+    local sum = assert(items["sample.reduce.sum"])
+    assert(sum.kind == "function" and #sum.forms == 2 and sum.params[2].name == "seed")
+    assert(sum.doc.text == "Adds values." and not sum.signature:find("any"))
+    local shape = assert(items["sample.shape"])
+    assert(shape.kind == "function" and #shape.forms == 2 and not shape.readOnly)
+    local flag = assert(items["sample.flag"])
+    assert(flag.kind == "variable" and flag.signature:find("string") and not flag.readOnly)
+end
+
 function M.foldsMethodsWrittenWithAnExplicitReceiverAndHidesAPrivateTypesOwn()
     local source = table.concat(
         {
@@ -2044,6 +2137,48 @@ end
 -- parameter in source. It is still a method at the call site, and the documentation
 -- signature should show that surface rather than make `worker.send(...)` look like the
 -- intended spelling.
+function M.directlyExportedRecordsKeepOutOfLineMethodDocumentation()
+    local module = assert(
+        doc.extract(
+            [[
+module job
+export record Worker
+    stop: function(exclusive self: Worker): nil
+    @private retire: function(exclusive self: Worker): nil
+end
+
+--- Stops it.
+--- @raises string when already stopped
+function Worker.stop(exclusive self: Worker): nil
+end
+
+--- Private implementation.
+function Worker.retire(exclusive self: Worker): nil
+end
+
+local Internal = {}
+
+--- Private table.
+function Internal.start(): nil
+end
+]],
+            "src/job.nupp",
+            "job"
+        )
+    )
+    assert(#module.items == 1)
+    local worker = module.items[1]
+    assert(worker.name == "Worker")
+    local methods = {}
+    for _, member in ipairs(worker.members) do
+        methods[member.name] = member
+    end
+    assert(not methods.retire)
+    local stop = assert(methods.stop)
+    assert(stop.text == "Stops it.", "missing out-of-line method text")
+    assert(#stop.raises == 1)
+end
+
 function M.explicitSelfReceiversUseMethodSyntaxInSignatures()
     local module = assert(
         doc.extract(
@@ -2078,7 +2213,7 @@ function M.omitsImplementationBodiesFromStructureSignatures()
         {
             "interface Named",
             "   function label(self): string",
-            "      local prefix = 'name:'",
+            "      local prefix = \"name:\"",
             "      return prefix .. self.name",
             "   end",
             "end",
@@ -2204,6 +2339,7 @@ end
 function M.namespaceTagSynthesizesModulesFromAShapesFields()
     local source = table.concat(
         {
+            "--- @public",
             "--- @namespace lib",
             "local lib: {",
             "   data: {",
@@ -2243,7 +2379,7 @@ function M.namespaceTagSynthesizesModulesFromAShapesFields()
         },
         "\n"
     )
-    local module, errors, extra = doc.extract(source, "src/lib.d.nupp", "lib")
+    local module, errors, extra = doc.extract(source, "src/lib.nupp", "lib")
     assert(module, errors and errors[1] and errors[1].msg)
     assert(#module.items == 0, "internal backing records leaked into public docs")
     assert(extra and #extra == 3, extra and #extra)
@@ -2264,7 +2400,7 @@ function M.namespaceTagSynthesizesModulesFromAShapesFields()
     assert(byName["lib.math.vec2"].text == "Vector helpers.")
     assert(byName["lib.math.vec2"].items[1].name == "length")
 
-    local private, privateErrors, privateExtra = doc.extract(source, "src/lib.d.nupp", "lib", {includePrivate = true,})
+    local private, privateErrors, privateExtra = doc.extract(source, "src/lib.nupp", "lib", {includePrivate = true,})
     assert(private, privateErrors and privateErrors[1] and privateErrors[1].msg)
     assert(#private.items == 2, "private docs must retain internal declarations")
     local privateByName = {}
@@ -2279,6 +2415,7 @@ function M.namespaceTagsIgnoreWindowsLineEndings()
     local source = table.concat(
         {
             "--- Compiler facilities.",
+            "--- @public",
             "--- @namespace nupp",
             "local nupp: {",
             "   --- Codec helpers.",
@@ -2290,7 +2427,7 @@ function M.namespaceTagsIgnoreWindowsLineEndings()
         },
         "\r\n"
     ) .. "\r\n"
-    local _, errors, extra = doc.extract(source, "prelude.d.nupp", "prelude")
+    local _, errors, extra = doc.extract(source, "prelude.nupp", "prelude")
     assert(not errors or #errors == 0, errors and errors[1] and errors[1].msg)
     assert(
         extra and extra[1] and extra[1].name == "nupp.codec",
@@ -2299,12 +2436,8 @@ function M.namespaceTagsIgnoreWindowsLineEndings()
 end
 
 function M.standardTypesApiMarksItsCompilerOnlyValues()
-    local source = readFile(HERE .. "/../src/nupp/compiler/decls/prelude.d.nupp")
-    local module, errors, extra = doc.extract(
-        source,
-        "src/nupp/compiler/decls/prelude.d.nupp",
-        "nupp.compiler.decls.prelude"
-    )
+    local source = readFile(HERE .. "/../vm/prelude/namespaces.nupp")
+    local module, errors, extra = doc.extract(source, "vm/prelude/namespaces.nupp", "nupp.prelude")
     assert(module, errors and errors[1] and errors[1].msg)
 
     local types
@@ -2378,7 +2511,7 @@ end
 
 function M.standardTypesPageCombinesBuildersAndRuntimeExports()
     local dir = tempProject({
-        ["src/prelude.d.nupp"] = readFile(HERE .. "/../src/nupp/compiler/decls/prelude.d.nupp"),
+        ["src/namespaces.nupp"] = readFile(HERE .. "/../vm/prelude/namespaces.nupp"),
         ["src/types/init.nupp"] = readFile(HERE .. "/../src/types/init.nupp"),
         ["src/nupp/util/internal/store.nupp"] = readFile(HERE .. "/../src/nupp/util/internal/store.nupp"),
         ["src/types/derive.nupp"] = readFile(HERE .. "/../src/types/derive.nupp"),
@@ -2591,8 +2724,8 @@ function M.standardIOApiHasCompleteDocumentation()
 end
 
 function M.standardReflectApiKeepsItsGraphAndMaterializerTogether()
-    local source = readFile(HERE .. "/../src/nupp/compiler/decls/prelude.d.nupp")
-    local module, errors = doc.extract(source, "src/nupp/compiler/decls/prelude.d.nupp", "nupp.compiler.decls.prelude")
+    local source = readFile(HERE .. "/../vm/prelude/namespaces.nupp")
+    local module, errors = doc.extract(source, "vm/prelude/namespaces.nupp", "nupp.prelude")
     assert(module, errors and errors[1] and errors[1].msg)
 
     local reflect
@@ -2654,7 +2787,7 @@ end
 -- modules now, inside the namespace a reader browses, so each has to say so itself.
 function M.hostBoundariesDeclareThemselvesInternal()
     local boundaries = {
-        "src/nupp/workers/native.d.nupp",
+        "src/nupp/workers/native.nupp",
         "src/bytes/_representation.nupp",
         "src/io/internal/files/messages.nupp",
     }
@@ -2669,12 +2802,8 @@ function M.hostBoundariesDeclareThemselvesInternal()
 end
 
 function M.standardLibraryBackingRecordsStayInternal()
-    local source = readFile(HERE .. "/../src/nupp/compiler/decls/prelude.d.nupp")
-    local module, errors, extra = doc.extract(
-        source,
-        "src/nupp/compiler/decls/prelude.d.nupp",
-        "nupp.compiler.decls.prelude"
-    )
+    local source = readFile(HERE .. "/../vm/prelude/namespaces.nupp")
+    local module, errors, extra = doc.extract(source, "vm/prelude/namespaces.nupp", "nupp.prelude")
     assert(module, errors and errors[1] and errors[1].msg)
 
     local expected = {["math.vec2"] = "add", ["math.quat"] = "mul",}
@@ -2712,11 +2841,7 @@ function M.standardLibraryBackingRecordsStayInternal()
         "Closeable lost its qualified declaration"
     )
 
-    local private = assert(
-        doc.extract(source, "src/nupp/compiler/decls/prelude.d.nupp", "nupp.compiler.decls.prelude", {
-            includePrivate = true
-        })
-    )
+    local private = assert(doc.extract(source, "vm/prelude/namespaces.nupp", "nupp.prelude", {includePrivate = true}))
     local topLevelLibraries, nestedLibraries = 0, 0
     for _, item in ipairs(private.items) do
         if item.name:match("Library$") then
@@ -2742,6 +2867,7 @@ end
 
 function M.namedNamespaceProjectsAPrivateDeclarationContract()
     local source = [[
+module nupp.prelude
 --- Shared operations.
 --- @internal
 --- @namespace sample
@@ -2751,8 +2877,10 @@ record PrivateLibrary
     --- @return the next value
     next: function(value: integer): integer
 end
+local record Namespaces end
+export = Namespaces
 ]]
-    local module, errors, namespaces = doc.extract(source, "sample.d.nupp", "private")
+    local module, errors, namespaces = doc.extract(source, "sample.nupp", "private")
     assert(module, errors and errors[1] and errors[1].msg)
     assert(#module.items == 0, "the backing record stays private")
     assert(#namespaces == 1 and namespaces[1].name == "sample")
@@ -2761,7 +2889,7 @@ end
     assert(item.signature == "local next: function(value: integer): integer", item.signature)
     assert(item.params[1].text == "the input")
     assert(item.returns[1].text == "the next value")
-    local private = assert(doc.extract(source, "sample.d.nupp", "private", {includePrivate = true}))
+    local private = assert(doc.extract(source, "sample.nupp", "private", {includePrivate = true}))
     assert(private.items[1].name == "PrivateLibrary")
 end
 
@@ -2949,7 +3077,7 @@ end
 
 function M.mathDocumentsRandomWithoutItsBackingTable()
     local sources = {
-        "src/nupp/compiler/decls/prelude.d.nupp",
+        "vm/prelude/namespaces.nupp",
         "src/math/internal/random.nupp",
         "src/nupp/runtime/standardmath.nupp"
     }
@@ -2983,12 +3111,8 @@ function M.mathDocumentsRandomWithoutItsBackingTable()
 end
 
 function M.standardMathApiHasCompleteDocumentation()
-    local source = readFile(HERE .. "/../src/nupp/compiler/decls/prelude.d.nupp")
-    local module, errors, extra = doc.extract(
-        source,
-        "src/nupp/compiler/decls/prelude.d.nupp",
-        "nupp.compiler.decls.prelude"
-    )
+    local source = readFile(HERE .. "/../vm/prelude/namespaces.nupp")
+    local module, errors, extra = doc.extract(source, "vm/prelude/namespaces.nupp", "nupp.prelude")
     assert(module, errors and errors[1] and errors[1].msg)
 
     local mathModule, vec2Module, quatModule
@@ -3122,15 +3246,6 @@ function M.documentsACdefOnlyWhereItReachesAReader()
     end
     assert(exported["labs"] == "function", "a returned cdef function must document")
     assert(exported["Point"] == "struct", "a returned cdef struct must document")
-
-    -- A declaration file states what exists elsewhere, so every cdef in one is the
-    -- surface it was written to describe.
-    local declared = assert(doc.extract(plumbing, "src/m.d.nupp", "m"))
-    local stated = {}
-    for _, item in ipairs(declared.items) do
-        stated[item.name] = true
-    end
-    assert(stated["malloc"] and stated["Header"], "a declaration file publishes its cdefs")
 end
 
 function M.hidesPrivateMembersFromTheRenderedDeclaration()
@@ -3328,9 +3443,9 @@ end
 function M.generatedApiPointersResolveWithoutInventingASourceFile()
     local page = {source = "docs/learn/language/annotations.md", path = "learn/language/annotations"}
     local pages = {page, {path = "api", title = "API reference", api = true}}
-    local markdown = "[`@aot`](../../api.md#annotation-aot)"
+    local markdown = "[`@gpu`](../../api.md#annotation-gpu)"
     local rewritten = urls.rewriteConfiguredPageLinks(markdown, page, pages, "learn/language/annotations/index.html")
-    assert(rewritten == "[`@aot`](../../../api/index.html#annotation-aot)", rewritten)
+    assert(rewritten == "[`@gpu`](../../../api/index.html#annotation-gpu)", rewritten)
     assert(not pages[2].source, "a generated API pointer pretended to be a handwritten file")
 end
 
@@ -3382,11 +3497,11 @@ end
 -- Lua goes through the compiler's own lexer, which reads it exactly; nothing in
 -- it links, since a Lua name is not a Nupp declaration.
 function M.luaFencesAreHighlightedByTheNuppLexer()
-    local html = highlight.codeHtml("local count = 1 -- note\nreturn count .. 'x'", "lua")
+    local html = highlight.codeHtml("local count = 1 -- note\nreturn count .. \"x\"", "lua")
     assert(html:find('nuppdoc-token-keyword">local<', 1, true), html)
     assert(html:find('nuppdoc-token-comment">-- note<', 1, true), html)
     assert(html:find('nuppdoc-token-number">1<', 1, true), html)
-    assert(html:find('nuppdoc-token-string">&#39;x&#39;<', 1, true), html)
+    assert(html:find('nuppdoc-token-string">&quot;x&quot;<', 1, true), html)
     assert(not html:find("<a ", 1, true), html)
 end
 
@@ -3416,26 +3531,29 @@ function M.tableDrivenFencesColourTheirTokens()
     assert(plain == "&lt;b&gt;bold&lt;/b&gt;", plain)
 end
 
-function M.documentsDeclarationFilesWithoutAskingForEverything()
+function M.documentsOnlyPublishedModuleBindings()
     local declarations = table.concat(
         {
             "--- The shared limit.",
             "--- @return The limit.",
-            "local limit: function(): number",
+            "local function limit(): number return 42 end",
             "",
             "--- An implementation detail.",
             "--- @local",
-            "local hidden: function(): number",
+            "local function hidden(): number return 13 end",
         },
         "\n"
     ) .. "\n"
-    local module = assert(doc.extract(declarations, "src/lib.d.nupp", "lib"))
+    local module = assert(doc.extract(declarations .. "return {limit = limit, hidden = hidden}", "src/lib.nupp", "lib"))
     local names = {}
     for _, item in ipairs(module.items) do
         names[item.name] = true
     end
-    assert(names.limit, "a declaration file must document without --include-private")
+    assert(names.limit, "the returned binding must document without --include-private")
     assert(not names.hidden, "@local must still opt a declaration out")
+    local retired, errors = doc.extract(declarations, "src/lib.d.nupp", "m")
+    assert(not retired and errors[1].code == "NUPP1002")
+    assert(errors[1].msg:find("src/lib.nupp", 1, true))
     local plain = assert(doc.extract(declarations, "src/lib.nupp", "lib"))
     assert(#plain.items == 0, "an ordinary module must keep its locals private")
 end
@@ -3643,7 +3761,7 @@ end
 -- command, not the same thing as having none: read as absent, it documented the whole
 -- tree under the wrong module names and exited 0.
 function M.aManifestThatDoesNotLoadStopsTheRun()
-    for _, manifest in ipairs({"return { include = { \"src\" }, build = 5\n", "return 5\n", "error('boom')\n",}) do
+    for _, manifest in ipairs({"return { include = { \"src\" }, build = 5\n", "return 5\n", "error(\"boom\")\n",}) do
         local dir = tempProject({["nupp.lua"] = manifest, ["src/math.nupp"] = SOURCE})
         local output = nupp(dir, "doc --kind markdown -o api.md", true)
         assert(output:find("rc=1", 1, true), manifest .. output)
@@ -3688,9 +3806,15 @@ function M.hoistsQualifiedTypesOutOfHiddenDeclarationModules()
         ) .. "\n",
         ["src/nupp/compiler/init.nupp"] = "@!internal\nreturn {}\n",
         [
-            "src/nupp/compiler/prelude.d.nupp"
+            "src/nupp/compiler/prelude.nupp"
         ] = table.concat(
-            {"--- One JSON codec.", "interface nupp.JSON", "   encode: function(value: any): string", "end",},
+            {
+                "--- One JSON codec.",
+                "--- @public",
+                "interface nupp.JSON",
+                "   encode: function(value: any): string",
+                "end",
+            },
             "\n"
         ) .. "\n",
     })
@@ -3801,7 +3925,7 @@ function M.namespaceBackedDeclarationsBelongOnlyToTheirSubmodule()
                 "--- Constructs widgets.",
                 "record nupp.widgets",
                 "   --- Selects the widget size.",
-                "   type Mode = 'small' | 'large'",
+                "   type Mode = \"small\" | \"large\"",
                 "",
                 "   --- Constructs a widget.",
                 "   create: function(source: string): nupp.widgets.Widget<any>",
@@ -4050,8 +4174,9 @@ module schema.reflect
 export type Node = schema.reflect.Node
 ]],
         [
-            "src/internal/prelude.d.nupp"
+            "src/internal/prelude.nupp"
         ] = [[
+--- @public
 --- @namespace schema
 local schema: {
     --- Describes schema types.
@@ -4630,7 +4755,7 @@ function M.siteMatchesTheNuppdocPageModel()
         ["docs/details.md"] = "# Details\n\nA deeper reference.\n\n" .. "<<< @docs/snippet.abnf\n",
         ["docs/snippet.abnf"] = 'rule = "literal" / other\n',
         ["src/math.nupp"] = SOURCE,
-        ["src/config.d.nupp"] = NESTED_DECLARATIONS,
+        ["src/config.nupp"] = NESTED_DECLARATIONS,
         [
             "src/engine/init.nupp"
         ] = table.concat(
@@ -5438,28 +5563,25 @@ function M.annotationsUseTheRegistryAndTheCommonDeclarationModel()
     assert(members.complete.type == "type?" and members.complete.annotationMember.reference)
     assert(members.name.type == "string | nil" and members.name.annotationMember.optional)
     assert(items["@syntax"].members[1].name == "value" and items["@syntax"].members[1].type == "string")
-    assert(require("nupp.tools.doc.api").displaySignature(items["@aot"]) == "@aot(...)")
+    assert(require("nupp.tools.doc.api").displaySignature(items["@gpu"]) == "@gpu")
     assert(not items["@syntax"].members[1].annotationMember.optional)
     local page = assert(stdlib.page({}))
     assert(#page.navigation.annotations == #declarations)
-    assert(page.markdown:find('<a id="annotation-aot"></a>', 1, true))
+    assert(page.markdown:find('<a id="annotation-gpu"></a>', 1, true))
     assert(page.markdown:find("## Annotations", 1, true))
-    assert(page.markdown:find("### `@aot` _annotation_", 1, true))
+    assert(page.markdown:find("### `@gpu` _annotation_", 1, true))
     assert(page.markdown:find("#### Values", 1, true))
-    assert(not page.markdown:find("@aot ...", 1, true), "annotation schemas were printed as record members")
-    assert(
-        page.markdown:find("required whole-function ahead-of-time compilation contract", 1, true),
-        "the AOT contract prose was lost"
-    )
+    assert(not page.markdown:find("@gpu ...", 1, true), "annotation schemas were printed as record members")
+    assert(page.markdown:find("GPU map kernel", 1, true), "the GPU kernel prose was lost")
     local model = json.decode(doc.json({}, declarations))
     assert(#model.annotations == #declarations)
     assert(model.annotations[1].annotation.fileDirective)
-    assert(doc.markdown({}, nil, nil, nil, declarations):find("## `@aot` _annotation_", 1, true))
+    assert(doc.markdown({}, nil, nil, nil, declarations):find("## `@gpu` _annotation_", 1, true))
     local rendered = require("nupp.tools.doc.html").markdownHtml(page.markdown, {})
     assert(rendered:find('nuppdoc-kind-annotation">Annotation</span>', 1, true), rendered)
     local _, matchingIds = rendered:gsub('id="annotation%-annotation"', "")
     assert(matchingIds == 1, "the canonical annotation anchor collides with its heading")
-    assert(rendered:find('id="annotation-aot"', 1, true), "a distinct explicit declaration anchor was removed")
+    assert(rendered:find('id="annotation-gpu"', 1, true), "a distinct explicit declaration anchor was removed")
 end
 
 function M.userAnnotationDefinitionsHaveTheSameDeclarationKind()
@@ -5636,7 +5758,7 @@ function M.stdlibIndexHoldsTheLibrariesTheCompilerDeclares()
 end
 
 function M.callableTypesExposeCallsWithoutTheReceiver()
-    local extract = require("nupp.tools.doc.extract")
+    local extract = require("nupp.tools.doc.internal.extract")
     assert(extract.callSignature("function<A...>(self, A...): A...") == "function<A...>(A...): A...")
     assert(
         extract.callSignature(
@@ -5898,12 +6020,14 @@ function M.stdlibIndexIsWrittenWhereTheManifestAsked()
         ["src/math.nupp"] = linkedSource,
         ["src/own.nupp"] = "--[[\nOwnership contracts.\n]]\n",
         [
-            "src/nupp/compiler/prelude.d.nupp"
+            "src/nupp/compiler/prelude.nupp"
         ] = table.concat(
             {
                 "@!internal",
                 "--- A deterministic resource.",
+                "--- @public",
                 "interface own.Affine<const cleanup: function> end",
+                "--- @public",
                 "interface own.Closeable is own.Affine<self.close>",
                 "   close: @nosuspend function(takes self: own.Closeable): nil",
                 "end",
@@ -5973,15 +6097,18 @@ function M.shapeTypedGlobalsDocumentAsTheirOwnLibraries()
     local source = table.concat(
         {
             "--- Text handling.",
+            "--- @public",
             "local strings: {",
             "    --- Formats a value.",
             "    format: function(fmt: string): string",
             "}",
             "",
             "--- Prints a value.",
+            "--- @public",
             "local say: function(v: any)",
             "",
             "--- Compiler facilities.",
+            "--- @public",
             "--- @namespace demo",
             "local demo: {",
             "    --- Data handling.",
@@ -5994,7 +6121,7 @@ function M.shapeTypedGlobalsDocumentAsTheirOwnLibraries()
         "\n"
     ) .. "\n"
 
-    local module, errors, libraries = doc.extract(source, "prelude.d.nupp", "globals", {shapesAsModules = true})
+    local module, errors, libraries = doc.extract(source, "prelude.nupp", "globals", {shapesAsModules = true})
     assert(module, errors and errors[1] and errors[1].msg)
     assert(#module.items == 1 and module.items[1].name == "say", "a global was consumed")
     assert(#libraries == 1, #libraries .. " libraries for one shape-typed global")
@@ -6003,7 +6130,7 @@ function M.shapeTypedGlobalsDocumentAsTheirOwnLibraries()
     assert(#libraries[1].items == 1 and libraries[1].items[1].name == "format")
     assert(libraries[1].items[1].path == "strings.format", libraries[1].items[1].path)
 
-    local plain, _, namespaces = doc.extract(source, "prelude.d.nupp", "globals")
+    local plain, _, namespaces = doc.extract(source, "prelude.nupp", "globals")
     assert(plain, "the same file must still document as one module")
     assert(#namespaces == 1 and namespaces[1].name == "demo.data", "@namespace stopped working")
 end
@@ -6018,8 +6145,8 @@ function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary()
     for _, entry in ipairs(catalog.libraries) do
         libraries[entry.name] = entry
     end
-    local source = readFile(HERE .. "/../src/nupp/compiler/decls/lua.d.nupp")
-    local module, errors, shapes = doc.extract(source, "lua.d.nupp", "globals", {shapesAsModules = true})
+    local source = readFile(HERE .. "/../vm/prelude/globals.nupp")
+    local module, errors, shapes = doc.extract(source, "globals.nupp", "globals", {shapesAsModules = true})
     assert(module, errors and errors[1] and errors[1].msg)
     for _, item in ipairs(module.items) do
         if not item.module and (item.kind == "function" or item.kind == "variable") then
@@ -7071,6 +7198,10 @@ function M.everyPublishedModuleSaysWhatItIs()
     assert(doc.build(root, config, settings, {format = "json", output = output}) == 0)
     local model = require("testjson").decode(readFile(output))
     os.remove(output)
+
+    local inventory = readFile(root .. "/specs/design/standard-library/nupp-library-inventory.md")
+    local builtin = assert(require("nupp.tools.doc.stdlib").page({path = "reference/lua"}))
+    require("helpers.libraryinventory")(inventory, model.modules, builtin)
 
     local empty = {}
     assert(

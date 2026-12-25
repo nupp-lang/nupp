@@ -64,6 +64,25 @@ esac
   return {directory, write, env, args, run, success};
 }
 
+test('Linux compiler builders restore the C archive for their own architecture', () => {
+  const workflow = file => fs.readFileSync(path.join(root, '.github', file), 'utf8').replaceAll('\r\n', '\n');
+  const prepare = workflow('actions/prepare/action.yml');
+  const restore = workflow('actions/restore-c-libraries/action.yml');
+  const producer = workflow('workflows/c-libraries.yml');
+  const step = prepare.split('- name: Restore the pinned C libraries for the Linux build')[1]?.split('\n    - ')[0];
+  assert.ok(step, 'the compiler builder needs the library cache before the first build');
+  assert.ok(prepare.indexOf(step) < prepare.indexOf('- name: Validate the restored compiler'));
+  assert.match(step, /runner.os == 'Linux' && inputs.save == 'true'/);
+  assert.match(step, /steps.unpack-compiler.outputs.restored != 'true'/);
+  assert.match(step, /steps.corecli.outputs.cache-hit != 'true'/);
+  assert.match(step, /uses: \.\/.github\/actions\/restore-c-libraries/);
+  const target = "${{ runner.arch == 'ARM64' && 'aarch64' || 'x86_64' }}-unknown-linux-gnu";
+  const key = producer.match(/key: (c-libraries-\$\{\{ matrix.target \}\}-[^\n]+)/)[1];
+  const linux = restore.split('- name: Restore the pinned Windows')[0].replace(/\s+/g, ' ');
+  assert.ok(linux.includes(key.replace('${{ matrix.target }}', target)));
+  assert.ok(linux.includes('restore-keys: c-libraries-' + target + '-'));
+});
+
 test('the compiler reuses matching pinned libraries and rebuilds after a toolchain change', t => {
   const f = fixture(t);
   const installed = f.success(f.run());

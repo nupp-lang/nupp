@@ -1,0 +1,140 @@
+--- Typed `serde.json` encode and decode on smithy-shaped records.
+---
+--- The shapes follow smithy-java's serde-benchmark model: a three-field record,
+--- the restJson1 WideTypes response (small size), and a list of a hundred small
+--- records. `encodevalue` and `decodevalue` time the schema-free path on the
+--- same data. Every case asserts its output, so a copy that drifts fails.
+---
+--- Run: nupp bench --file bench/json/codec.bench.nupp [--against OTHER_NUPP]
+local bench = require("debug.bench")
+
+local serde = require("serde")
+local json = require("serde.json")
+
+local record Small
+    id: integer
+    name: string
+    active: boolean
+end
+
+local record Nested
+    label: string
+    count: integer
+    active: boolean
+    ratio: number
+end
+
+local record Wide
+    stringA: string
+    integerA: integer
+    longA: integer
+    booleanA: boolean
+    doubleA: number
+    floatA: number
+    byteA: integer
+    shortA: integer
+    blobA: string
+    timestampA: number
+    modeA: string
+    stringsA: {string}
+    integersA: {[string]: integer}
+    nestedA: Nested
+end
+
+local record Page
+    items: {Small}
+    next: string?
+end
+
+local smalls = serde.binding(Small)
+local wides = serde.binding(Wide)
+local pages = serde.binding(Page)
+
+local small = Small(id = 9, name = "tea", active = true)
+local smallText = [[{"id":9,"name":"tea","active":true}]]
+
+local wide = Wide(
+    stringA = "alpha",
+    integerA = 101,
+    longA = 10000000001,
+    booleanA = true,
+    doubleA = 101.125,
+    floatA = 101.25,
+    byteA = 11,
+    shortA = 1001,
+    blobA = "YmxvYi1hbHBoYQ==",
+    timestampA = 1786755723,
+    modeA = "ALPHA",
+    stringsA = {"alpha-1", "alpha-2", "alpha-3"},
+    integersA = {one = 1},
+    nestedA = Nested(label = "nested-alpha", count = 11, active = true, ratio = 1.125)
+)
+local wideText = "{\"stringA\":\"alpha\",\"integerA\":101,\"longA\":10000000001,\"booleanA\":true,"
+    .. "\"doubleA\":101.125,\"floatA\":101.25,\"byteA\":11,\"shortA\":1001,\"blobA\":\"YmxvYi1hbHBoYQ==\","
+    .. "\"timestampA\":1786755723,\"modeA\":\"ALPHA\",\"stringsA\":[\"alpha-1\",\"alpha-2\",\"alpha-3\"],"
+    .. "\"integersA\":{\"one\":1},\"nestedA\":{\"label\":\"nested-alpha\",\"count\":11,\"active\":true,\"ratio\":1.125}}"
+
+local items: {Small} = {}
+for index = 1, 100 do
+    items[index] = Small(id = index, name = "item-" .. tostring(index), active = index % 2 == 0)
+end
+local page = Page(items = items, next = "token")
+local pageText = json.encode(pages, page)
+
+local plain = {id = 9, name = "tea", tags = json.asarray({"a", "b", "c"}), nested = {x = 1.5, y = false}}
+local plainText = json.encodevalue(plain)
+
+assert(json.encode(smalls, small) == smallText)
+assert(json.encode(wides, wide) == wideText, json.encode(wides, wide))
+assert(json.decode(wides, wideText).nestedA.label == "nested-alpha")
+assert(#json.decode(pages, pageText).items == 100)
+
+bench.case("json.encode.small", function(b: bench.Case): nil
+    for _ = 1, b.n do
+        bench.keep(json.encode(smalls, small))
+    end
+end)
+
+bench.case("json.decode.small", function(b: bench.Case): nil
+    for _ = 1, b.n do
+        bench.keep(json.decode(smalls, smallText))
+    end
+end)
+
+bench.case("json.encode.wide", function(b: bench.Case): nil
+    for _ = 1, b.n do
+        bench.keep(json.encode(wides, wide))
+    end
+end)
+
+bench.case("json.decode.wide", function(b: bench.Case): nil
+    for _ = 1, b.n do
+        bench.keep(json.decode(wides, wideText))
+    end
+end)
+
+bench.case("json.encode.page100", function(b: bench.Case): nil
+    for _ = 1, b.n do
+        bench.keep(json.encode(pages, page))
+    end
+end)
+
+bench.case("json.decode.page100", function(b: bench.Case): nil
+    for _ = 1, b.n do
+        bench.keep(json.decode(pages, pageText))
+    end
+end)
+
+bench.case("json.encodevalue.plain", function(b: bench.Case): nil
+    for _ = 1, b.n do
+        bench.keep(json.encodevalue(plain))
+    end
+end)
+
+bench.case("json.decodevalue.plain", function(b: bench.Case): nil
+    for _ = 1, b.n do
+        bench.keep((json.decodevalue(plainText)))
+    end
+end)
+
+bench.report()

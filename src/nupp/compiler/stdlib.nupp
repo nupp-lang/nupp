@@ -15,6 +15,7 @@ local BASE = compact(
 local __nupp=_G.nupp or {};_G.nupp=__nupp
 local function __nuppCloseFile(handle)if io.type(handle)=="closed file"then return end;local ok,reason=handle:close();if not ok then error(reason or "the file could not be closed",0)end end
 local __nuppCleanups=_G.__nuppCleanupRegistry or {};_G.__nuppCleanupRegistry=__nuppCleanups;__nuppCleanups["nupp:lua.d.nupp#__nuppCloseFile"]=__nuppCloseFile
+__nuppCleanups["nupp:globals#__nuppCloseFile"]=__nuppCloseFile
 ]=]
 )
 
@@ -26,6 +27,7 @@ local HOT_BASE = compact(
 local __nupp=_G.nupp or {};_G.nupp=__nupp
 local function __nuppCloseFile(handle)if io.type(handle)=="closed file"then return end;local ok,reason=handle:close();if not ok then error(reason or "the file could not be closed",0)end end
 _G.__nuppCleanupRegistry=_G.__nuppCleanupRegistry or {};_G.__nuppCleanupRegistry["nupp:lua.d.nupp#__nuppCloseFile"]=__nuppCloseFile
+_G.__nuppCleanupRegistry["nupp:globals#__nuppCloseFile"]=__nuppCloseFile
 ]=]
 )
 
@@ -60,11 +62,11 @@ require("nupp.derive").install(__nupp)
 export function bootstrap(effects: {[string]: any}?, watch: boolean?, installingManaged: boolean?): string
     local out = {watch and HOT_BASE or BASE}
     if not installingManaged then
-        out[#out + 1] = 'require("nupp.runtime.managed").install(__nupp,_G);'
+        out[#out + 1] = "require(\"nupp.runtime.managed\").install(__nupp,_G);"
     end
     effects = effects or {}
     if effects["runtime.warn"] then
-        out[#out + 1] = 'if not package.loaded["debug.log"] then require("debug.log") end;'
+        out[#out + 1] = "if not package.loaded[\"debug.log\"] then require(\"debug.log\") end;"
     end
     if effects["stdlib.math"] then
         out[#out + 1] = MATH
@@ -73,7 +75,7 @@ export function bootstrap(effects: {[string]: any}?, watch: boolean?, installing
         out[#out + 1] = FIELDCODEC
     end
     if effects["stdlib.typewitness"] or effects["stdlib.reflection"] then
-        out[#out + 1] = 'require("nupp.compiler.runtime.typewitness").install(__nupp);'
+        out[#out + 1] = "require(\"nupp.compiler.runtime.typewitness\").install(__nupp);"
     end
     if effects["stdlib.reflection"] then
         out[#out + 1] = REFLECTION

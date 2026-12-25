@@ -5,10 +5,12 @@ wins.
 
 ## Phase PRs
 
-A phase PR may leave some of its phase's tasks unticked, as
-[AGENTS.md](../AGENTS.md#work-loop-sessions) says. Hold it to the tasks it
-ticks, and check that the base works without the rest. An unticked task is
-no finding unless a ticked one needs it.
+Review the phases named in the PR together. Check their acceptance
+criteria against the spec on the base, including how the changes work
+together. For work that remains open, check the reason against the
+[work-loop instructions](../AGENTS.md#work-loop-sessions) and verify
+that the landed code works on its own. Report concrete findings with
+evidence. A clean review can say `No findings.`
 
 ## Author checks
 
@@ -20,11 +22,10 @@ check can find. Read their rows for the commit under review:
   PR body, Links, Paths, Removed exports in docs, History notes, Ticked
   tasks, Doors, Test strength and Diff coverage. Pass `--body FILE` with
   the PR body for the body rows.
-- Once CI has run on the commit, the job logs and summaries of its
-  `Compiler matrix` run hold the rest: `Author checks` (the same rows, with
-  the PR body), `Fast checks` (Duplicates), `Documentation and site` (Doc
-  examples), `Differential` and `Test strength`. Read a log with
-  `gh run view RUN --repo nupp-lang/nupp --job JOB --log`.
+- The `required-ci` job of the commit's `Checks` run holds the same rows with
+  the PR body. Rows that need a compiler (Duplicates, Doc examples, Test
+  strength) run where the author ran them: `scripts/author-checks --compiler`
+  and `scripts/test-strength`. CI runs no suite for a pull request.
 
 Use each row this way:
 

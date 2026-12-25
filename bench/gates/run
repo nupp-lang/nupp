@@ -1,0 +1,83 @@
+#!/bin/sh
+# Runs one performance gate and writes its report.
+#
+#   bench/gates/run --gate NAME OUT     run the gate's fixtures, then report
+#   bench/gates/run --report NAME OUT   report on the results already in OUT
+#   bench/gates/run --schema            print the JSON Schema of report.json
+#
+# A run refuses to start on a loaded machine, as the performance gates spec's
+# Machine control section says: above 0.5 runs waiting per core, from
+# /proc/loadavg on Linux and vm.loadavg on macOS. Each fixture with a runner,
+# bench/gates/fixtures/FIXTURE/run, writes OUT/results/FIXTURE.json; a fixture
+# without one leaves its gate unavailable. The report goes to OUT/report.json
+# and OUT/report.md, written by gates.main under src/.
+set -eu
+HERE=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
+ROOT=$(CDPATH='' cd -- "$HERE/../.." && pwd)
+. "$HERE/toolchain.pins"
+
+die() {
+    printf 'gates: %s\n' "$*" >&2
+    exit 2
+}
+
+# Building the harness takes minutes and even a no-op build takes seconds, so
+# it is rebuilt only when a source is newer than the binary.
+main() {
+    binary="$HERE/build/gates"
+    if [ ! -x "$binary" ] || [ -n "$(find "$HERE/src" "$HERE/nupp.lua" -newer "$binary" | head -n 1)" ]; then
+        (cd "$HERE" && "$ROOT/bin/nupp" build >&2) || die "the harness does not build"
+    fi
+    "$binary" "$@"
+}
+
+case "${1:-}" in
+    --schema) main --schema; exit 0 ;;
+    --gate | --report) [ "$#" -eq 3 ] || die "usage: bench/gates/run --gate NAME OUT" ;;
+    *) die "usage: bench/gates/run --gate NAME OUT | --report NAME OUT | --schema" ;;
+esac
+mode=$1 gate=$2 out=$3
+fixtures=$(main --fixtures "$gate") || exit 2
+mkdir -p "$out/results"
+out=$(CDPATH='' cd -- "$out" && pwd)
+
+case "$(uname -s)" in
+    Darwin)
+        load=$(sysctl -n vm.loadavg | tr -d '{}' | awk '{print $1}')
+        cores=$(sysctl -n hw.ncpu)
+        model=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || sysctl -n hw.model)
+        ;;
+    Linux)
+        load=$(cut -d' ' -f1 /proc/loadavg)
+        cores=$(getconf _NPROCESSORS_ONLN)
+        model=$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -n 1)
+        [ -n "$model" ] || model=$(lscpu 2>/dev/null | sed -n 's/^Model name:[[:space:]]*//p' | head -n 1)
+        [ -n "$model" ] || model=$(uname -m)
+        ;;
+    *) die "no machine control for $(uname -s)" ;;
+esac
+
+if [ "$mode" = --gate ]; then
+    busy=$(awk -v average="$load" -v cores="$cores" 'BEGIN { print (average / cores > 0.5) ? 1 : 0 }')
+    [ "$busy" = 0 ] || die "load average $load on $cores cores is above 0.5 per core; refusing to measure"
+fi
+
+cat > "$out/machine.json" <<JSON
+{"model": "$(printf '%s' "$model" | tr -d '"\\')", "cores": $cores, "os": "$(uname -srm)", "load": $load, "date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)", "toolchains": {"hotspot": "$GATE_JAVA_VERSION", "graalvm": "$GATE_GRAALVM_VERSION", "rust": "$GATE_RUST_VERSION", "wrk2": "$GATE_WRK2_REV"}}
+JSON
+
+if [ "$mode" = --gate ]; then
+    for fixture in $fixtures; do
+        runner="$HERE/fixtures/$fixture/run"
+        if [ -x "$runner" ]; then
+            "$runner" "$out/results/$fixture.json"
+        else
+            printf 'gates: %s has no runner yet\n' "$fixture" >&2
+        fi
+    done
+fi
+
+budgets="$HERE/budgets.json"
+set -- --gate "$gate" --results "$out/results" --machine "$out/machine.json"
+[ -f "$budgets" ] && set -- "$@" --budgets "$budgets"
+main "$@" "$out"

@@ -187,16 +187,26 @@ end
 
 -- A module is checked against the carried declarations as much as against the
 -- checker, and they are not modules, so the subsystem stamp never reached them. An
--- edit to `lua.d.nupp` then left every module's stored diagnostics believed while a
+-- edit to `globals.nupp` then left every module's stored diagnostics believed while a
 -- fresh file checked clean, until `checks.buf` was deleted by hand.
 function M.theModuleStampMovesWhenACarriedDeclarationChanges()
-    local list = function()
-        return {"/decls/lua.d.nupp", "/decls/prelude.d.nupp"}
+    -- A package includes the prelude under its root. In a checkout the
+    -- compiler reads it separately from vm/prelude, outside src.
+    local function list(prefix)
+        assert(prefix == "" or prefix == "/prelude")
+        return {"/prelude/globals.nupp", "/prelude/namespaces.nupp", "/prelude/libraries.nupp"}
+    end
+
+    local function checkout(prefix)
+        if prefix == "" then
+            return {}
+        end
+        return list(prefix)
     end
 
     local function reader(sort)
         return function(path)
-            if path == "/decls/lua.d.nupp" then
+            if path == "/prelude/globals.nupp" then
                 return "sort: " .. sort
             end
             return "prelude"
@@ -205,6 +215,11 @@ function M.theModuleStampMovesWhenACarriedDeclarationChanges()
 
     local before, after = reader("function(a, b)"), reader("function(a: T, b: T)")
     local declared = fingerprint.declarationFingerprint(nil, list, before)
+    assert(declared == fingerprint.declarationFingerprint(nil, checkout, before), "package and checkout stamps differ")
+    assert(
+        declared ~= fingerprint.declarationFingerprint(nil, checkout, after),
+        "an edited prelude left the checkout stamp unchanged"
+    )
     assert(
         declared == fingerprint.declarationFingerprint(nil, list, before),
         "the same declarations have to stamp the same"
@@ -241,12 +256,13 @@ end
 -- on saying it after the library was fixed: `json.decodevalue` was "no field in
 -- unknown" in a project until `checks.buf` was deleted by hand.
 function M.theModuleStampMovesWhenACarriedLibrarySourceChanges()
-    -- Every carried file is listed from the root of the carried tree, in the
-    -- filesystem layout and in a stamped binary alike.
     local list = function(prefix)
+        if prefix == "/prelude" then
+            return {"/prelude/globals.nupp"}
+        end
         assert(prefix == "", "the carried tree was listed under " .. tostring(prefix))
+
         return {
-            "/decls/lua.d.nupp",
             "/serde/json/init.nupp",
             "/nupp/serde/internal/binarycodec.lua",
             "/nupp/test/runner.lua",
@@ -274,23 +290,23 @@ function M.theModuleStampMovesWhenACarriedLibrarySourceChanges()
         return cache.moduleCompilerFingerprint(nil, nil, list, reader(json, codec, runner, template))
     end
 
-    local stamped = stamp("module serde.json", "return {}", "return 0", "print('hello')")
+    local stamped = stamp("module serde.json", "return {}", "return 0", "print(\"hello\")")
     assert(
-        stamped ~= stamp("module serde.json -- edited", "return {}", "return 0", "print('hello')"),
+        stamped ~= stamp("module serde.json -- edited", "return {}", "return 0", "print(\"hello\")"),
         "an edited carried library module left the module stamp where it was"
     )
     -- A carried Lua module is checked when a carried module requires it.
     assert(
-        stamped ~= stamp("module serde.json", "return {1}", "return 0", "print('hello')"),
+        stamped ~= stamp("module serde.json", "return {1}", "return 0", "print(\"hello\")"),
         "an edited carried Lua module left the module stamp where it was"
     )
     -- Nothing is checked against a carried template or the rest of the carried Lua.
     assert(
-        stamped == stamp("module serde.json", "return {}", "return 0", "print('edited')"),
+        stamped == stamp("module serde.json", "return {}", "return 0", "print(\"edited\")"),
         "a carried template moved the stamp"
     )
     assert(
-        stamped == stamp("module serde.json", "return {}", "return 1", "print('hello')"),
+        stamped == stamp("module serde.json", "return {}", "return 1", "print(\"hello\")"),
         "carried Lua that nothing is checked against moved the stamp"
     )
 end
@@ -435,7 +451,7 @@ function M.environmentsThatKeepNoStoresShareCheckedModules()
     assert(second == first, "and shares the first one's answer")
 
     local file = assert(io.open(dir .. "/src/dep.nupp", "wb"))
-    file:write("module dep\n\nexport function value(): string return 'one' end\n")
+    file:write("module dep\n\nexport function value(): string return \"one\" end\n")
     file:close()
     local thirdChecks, third = resolve()
     assert(thirdChecks == 1 and third ~= first, "an edited module is checked again")

@@ -1,0 +1,558 @@
+-- Check format-dependent results once type operations are available.
+module nupp.libraries
+
+-- Formatting APIs derive their trailing parameter pack from a literal first
+-- argument. A broad string deliberately retains the ordinary variadic fallback.
+
+----------------------------------------------------------------------------
+-- The comptime helpers the library needs
+----------------------------------------------------------------------------
+
+--- @local
+@comptime
+local function __NuppFormatArguments(Format: type, Debug: type): typepack
+    local info = types.describe(Format)
+    local value = info.value
+    if info.kind ~= "literal" then
+        return types.pack({}, types.any)
+    end
+    if type(value) ~= "string" then
+        return types.pack({}, types.any)
+    end
+    local format = value as string
+    local arguments = {}
+    local index = 1
+    while index <= #format do
+        if format:sub(index, index) ~= "%" then
+            index = index + 1
+        else
+            index = index + 1
+            local seen = ""
+            local current = format:sub(index, index)
+            if current == "%" then
+                index = index + 1
+            else
+                while current ~= "" and ("-+ #0"):find(current, 1, true) do
+                    seen = seen .. current
+                    index = index + 1
+                    current = format:sub(index, index)
+                end
+                if current == "%" then
+                    types.error("invalid string.format directive starting at \"%" .. seen .. format:sub(index) .. "\"")
+                end
+
+                local width = 0
+                while current ~= "" and ("0123456789"):find(current, 1, true) do
+                    width = width + 1
+                    seen = seen .. current
+                    index = index + 1
+                    current = format:sub(index, index)
+                    if width > 2 then
+                        types.error("invalid string.format directive starting at \"%" .. seen .. "\"")
+                    end
+                end
+
+                if current == "." then
+                    seen = seen .. current
+                    index = index + 1
+                    current = format:sub(index, index)
+                    local precision = 0
+                    while current ~= "" and ("0123456789"):find(current, 1, true) do
+                        precision = precision + 1
+                        seen = seen .. current
+                        index = index + 1
+                        current = format:sub(index, index)
+                        if precision > 2 then
+                            types.error("invalid string.format directive starting at \"%" .. seen .. "\"")
+                        end
+                    end
+                end
+
+                if ("aAcdiouxXeEfgG"):find(current, 1, true) then
+                    arguments[#arguments + 1] = types.number
+                elseif current == "?" then
+                    arguments[#arguments + 1] = Debug
+                elseif ("pqs"):find(current, 1, true) then
+                    arguments[#arguments + 1] = types.any
+                else
+                    types.error("invalid string.format directive starting at \"%" .. seen .. format:sub(index) .. "\"")
+                end
+                index = index + 1
+            end
+        end
+    end
+
+    return types.pack(arguments)
+end
+
+-- Literal Lua patterns carry their capture shape through ordinary prelude type
+-- functions. This scanner is compile-time Nupp code; the type provider contributes
+-- only type inspection and construction.
+
+--- @local
+@comptime
+local function __NuppPatternClassEnd(source: string, opening: number): any
+    local index = opening + 1
+    if source:sub(index, index) == "^" then
+        index = index + 1
+    end
+    if source:sub(index, index) == "]" then
+        index = index + 1
+    end
+    while index <= #source do
+        local current = source:sub(index, index)
+        if current == "%" then
+            if index == #source then
+                return {next = index, error = "malformed pattern"}
+            end
+            index = index + 2
+        elseif current == "]" then
+            return {next = index + 1}
+        else
+            index = index + 1
+        end
+    end
+
+    return {next = index, error = "malformed pattern"}
+end
+
+--- @local
+@comptime
+local function __NuppPatternCaptures(source: string): any
+    local captures = {}
+    local depth = 0
+    local index = 1
+    while index <= #source do
+        local current = source:sub(index, index)
+        if current == "(" then
+            if source:sub(index + 1, index + 1) == ")" then
+                captures[#captures + 1] = "position"
+                index = index + 2
+            else
+                captures[#captures + 1] = "string"
+                depth = depth + 1
+                if depth > 32 then
+                    return {error = "too many captures"}
+                end
+                index = index + 1
+            end
+        elseif current == ")" then
+            if depth == 0 then
+                return {error = "unexpected ')'"}
+            end
+            depth = depth - 1
+            index = index + 1
+        elseif current == "%" then
+            local escaped = source:sub(index + 1, index + 1)
+            if escaped == "" then
+                return {error = "malformed pattern"}
+            elseif escaped == "b" then
+                if index + 3 > #source then
+                    return {error = "malformed pattern"}
+                end
+                index = index + 4
+            elseif escaped == "f" then
+                if source:sub(index + 2, index + 2) ~= "[" then
+                    return {error = "malformed pattern"}
+                end
+                local parsedClass = __NuppPatternClassEnd(source, index + 2)
+                index = parsedClass.next
+                if parsedClass.error then
+                    return {error = parsedClass.error}
+                end
+            else
+                index = index + 2
+            end
+        elseif current == "[" then
+            local parsedClass = __NuppPatternClassEnd(source, index)
+            index = parsedClass.next
+            if parsedClass.error then
+                return {error = parsedClass.error}
+            end
+        else
+            index = index + 1
+        end
+    end
+    if depth ~= 0 then
+        return {error = "unfinished capture"}
+    end
+
+    return {captures = captures}
+end
+
+--- @local
+@comptime
+local function __NuppMatchResults(Pattern: type): typepack
+    local info = types.describe(Pattern)
+    local value = info.value
+    if info.kind ~= "literal" then
+        return types.pack({types.optional(types.string)})
+    end
+    if type(value) ~= "string" then
+        return types.pack({types.optional(types.string)})
+    end
+    local pattern = value as string
+    local parsed = __NuppPatternCaptures(pattern)
+    if parsed.error then
+        types.error("invalid Lua pattern: " .. parsed.error)
+    end
+    local results = {}
+    if #parsed.captures == 0 then
+        results[1] = types.optional(types.string)
+    else
+        for index, kind in ipairs(parsed.captures) do
+            local capture = types.string
+            if kind == "position" then
+                capture = types.integer
+            end
+            if index == 1 then
+                capture = types.optional(capture)
+            end
+            results[index] = capture
+        end
+    end
+
+    return types.pack(results)
+end
+
+--- @local
+@comptime
+local function __NuppFindResults(Pattern: type, Plain: type): typepack
+    local plain = types.describe(Plain)
+    local endpoints = {types.optional(types.integer), types.optional(types.integer)}
+    if plain.kind == "literal" and plain.value == true then
+        return types.pack(endpoints)
+    end
+    local info = types.describe(Pattern)
+    local value = info.value
+    if info.kind ~= "literal" then
+        return types.pack(endpoints)
+    end
+    if type(value) ~= "string" then
+        return types.pack(endpoints)
+    end
+    local pattern = value as string
+    local parsed = __NuppPatternCaptures(pattern)
+    if parsed.error then
+        types.error("invalid Lua pattern: " .. parsed.error)
+    end
+    for _, kind in ipairs(parsed.captures) do
+        if kind == "position" then
+            endpoints[#endpoints + 1] = types.integer
+        else
+            endpoints[#endpoints + 1] = types.string
+        end
+    end
+
+    return types.pack(endpoints)
+end
+
+--- @local
+@comptime
+local function __NuppGmatchResults(Pattern: type): typepack
+    local results = {types.string}
+    local info = types.describe(Pattern)
+    local value = info.value
+    if info.kind == "literal" and type(value) == "string" then
+        local pattern = value as string
+        local parsed = __NuppPatternCaptures(pattern)
+        if parsed.error then
+            types.error("invalid Lua pattern: " .. parsed.error)
+        end
+        if #parsed.captures > 0 then
+            results = {}
+            for index, kind in ipairs(parsed.captures) do
+                if kind == "position" then
+                    results[index] = types.integer
+                else
+                    results[index] = types.string
+                end
+            end
+        end
+    end
+
+    return types.pack(results)
+end
+
+--- @local
+@comptime
+local function __NuppGsubResults(Pattern: type): typepack
+    local info = types.describe(Pattern)
+    local value = info.value
+    if info.kind == "literal" and type(value) == "string" then
+        local pattern = value as string
+        local parsed = __NuppPatternCaptures(pattern)
+        if parsed.error then
+            types.error("invalid Lua pattern: " .. parsed.error)
+        end
+    end
+
+    return types.pack({types.string, types.integer})
+end
+
+--- @local
+@comptime
+local function __NuppDateResult(Format: type, Fields: type): type
+    local info = types.describe(Format)
+    local value = info.value
+    -- An omitted `fmt` leaves `Format` unbound, which arrives here as `any`. That call
+    -- formats with the default "%c" and so answers a string, and a gradual argument is
+    -- trusted the same way rather than widening every caller that has one.
+    if info.kind == "primitive" and info.name == "any" then
+        return types.string
+    end
+    if info.kind ~= "literal" or type(value) ~= "string" then
+        return types.union({types.string, Fields})
+    end
+    local literal = value as string
+    local format = literal
+    if format:sub(1, 1) == "!" then
+        format = format:sub(2)
+    end
+    if format:sub(1, 2) == "*t" then
+        if #format > 2 then
+            types.error("os.date reads \"*t\" and ignores the rest of \"" .. literal .. "\"")
+        end
+        return Fields
+    end
+    local index = 1
+    while index <= #format do
+        if format:sub(index, index) ~= "%" then
+            index = index + 1
+        elseif index == #format then
+            types.error("os.date format \"" .. literal .. "\" ends in a lone \"%\"")
+        else
+            index = index + 2
+        end
+    end
+
+    return types.string
+end
+
+local record Libraries
+    ----------------------------------------------------------------------------
+    -- string
+    ----------------------------------------------------------------------------
+
+    --- String manipulation and pattern matching. Every function here is also reachable
+    --- as a method on a string value, so `s:upper()` means `string.upper(s)`.
+    ---
+    --- Positions count from 1 in an edition 1 package, as written below, and from 0
+    --- in an edition 2 package, where the checker moves each position `sub`, `byte`,
+    --- `find` and `match` take and the ones `find` reports, so `s:find(p)` reports
+    --- the range `s:sub` reads in either edition.
+    string: {
+        --- Returns the numeric codes of the characters of `s` from `i` to `j`.
+        ---
+        --- @param s the string to read
+        --- @param i the first index, 1 by default; negative counts from the end
+        --- @param j the last index, `i` by default
+        --- @return one code per selected character
+        byte: @nosuspend function(s: string, i: number?, j: number?): ...integer,
+
+        --- Builds a string from the given character codes.
+        ---
+        --- @param ... the character codes, each 0 through 255
+        --- @return the assembled string
+        char: @nosuspend function(...: number): string,
+
+        --- Finds the first match of pattern `pat` in `s`, at or after `init`. Any
+        --- captures the pattern has follow the two returned indices.
+        ---
+        --- @param s the string to search
+        --- @param pat the pattern to look for
+        --- @param init where to start, 1 by default; negative counts from the end
+        --- @param plain whether to match `pat` literally, ignoring pattern syntax
+        --- @return the index where the match starts, or nil when there is none
+        --- @return the index where the match ends
+        find: @nosuspend function<Pattern is string, Plain is boolean?>(
+            s: string,
+            pat: Pattern,
+            init: number?,
+            plain: Plain?
+        ): unpackof __NuppFindResults(Pattern, Plain),
+
+        --- Formats the arguments into `fmt` using a bounded-width `printf`
+        --- subset, plus `%q` quoting, `%p` object identity, and hexadecimal floats with
+        --- `%a`/`%A`.
+        ---
+        --- @param fmt the format string
+        --- @param ... the values that the directives consume
+        --- @return the formatted string
+        format: @nosuspend function<Format is string>(
+            fmt: Format,
+            ...: unpackof __NuppFormatArguments(Format, types.Debug)
+        ): string,
+
+        --- Returns an iterator over each successive match of `pat` in `s`, or over that
+        --- match's captures when the pattern has any. Anchors have no special meaning
+        --- here.
+        ---
+        --- @param s the string to scan
+        --- @param pat the pattern to repeat across `s`
+        --- @return an iterator yielding one match at a time, and nothing once the
+        ---     matches
+        --- run out
+        gmatch: @nosuspend function<Pattern is string>(
+            s: string,
+            pat: Pattern
+        ): function(): ((unpackof __NuppGmatchResults(Pattern)) | (nil)),
+
+        --- Replaces matches of `pat` in `s`. `repl` may be a string, in which `%1`
+        --- through `%9` stand for captures and `%0` for the whole match, a table looked
+        --- up by the first capture, or a function called with the captures.
+        ---
+        --- @param s the subject string
+        --- @param pat the pattern to replace
+        --- @param repl the replacement string, table or function
+        --- @param n how many matches to replace at most, all of them by default
+        --- @return the string with the replacements applied
+        --- @return how many matches were replaced
+        gsub: @nosuspend function<Pattern is string>(
+            s: string,
+            pat: Pattern,
+            repl: any,
+            n: number?
+        ): unpackof __NuppGsubResults(Pattern),
+
+        --- Returns the length of `s` in bytes.
+        ---
+        --- @param s the string to measure
+        --- @return the byte count
+        len: @nosuspend function(s: string): integer,
+
+        --- Returns `s` with every ASCII letter folded to lower case.
+        ---
+        --- @param s the string to fold
+        --- @return the lowercased string
+        lower: @nosuspend function(s: string): string,
+
+        --- Returns the captures of the first match of `pat` in `s`, or the whole match
+        --- when the pattern has no captures.
+        ---
+        --- @param s the string to search
+        --- @param pat the pattern to look for
+        --- @param init where to start, 1 by default; negative counts from the end
+        --- @return the captures or the whole match, or nil when nothing matches
+        match: @nosuspend function<Pattern is string>(
+            s: string,
+            pat: Pattern,
+            init: number?
+        ): unpackof __NuppMatchResults(Pattern),
+
+        --- Returns `n` copies of `s`, with `sep` between consecutive copies.
+        ---
+        --- @param s the string to repeat
+        --- @param n how many copies to produce
+        --- @param sep what to place between copies, nothing by default
+        --- @return the repeated string
+        rep: @nosuspend function(s: string, n: number, sep: string?): string,
+
+        --- Returns the bytes of `s` in reverse order.
+        ---
+        --- @param s the string to reverse
+        --- @return the reversed string
+        reverse: @nosuspend function(s: string): string,
+
+        --- Returns the substring of `s` running from `i` through `j`.
+        ---
+        --- @param s the string to slice
+        --- @param i the first index; negative counts from the end
+        --- @param j the last index, -1 by default
+        --- @return the selected substring
+        sub: @nosuspend function(s: string, i: number, j: number?): string,
+
+        --- Returns `s` with every ASCII letter folded to upper case.
+        ---
+        --- @param s the string to fold
+        --- @return the uppercased string
+        upper: @nosuspend function(s: string): string
+    }
+
+    ----------------------------------------------------------------------------
+    -- os
+    ----------------------------------------------------------------------------
+
+    --- Operating-system facilities: clocks and calendars, the environment, processes
+    --- and file names.
+    os: {
+        --- Returns the CPU time the program has used, in seconds. It measures intervals
+        --- of work, not wall-clock time.
+        ---
+        --- @return the CPU seconds consumed so far
+        clock: function(): number,
+
+        --- Formats the time `t` as text according to `fmt`. A leading "!" formats in
+        --- UTC rather than local time, and a `fmt` of "*t" returns a table of date
+        --- fields instead of a string.
+        ---
+        --- A literal `fmt` decides which of those two the call returns: "*t" and
+        --- "!*t" give `os.DateFields`, and every other literal gives a string. A `fmt`
+        --- the compiler cannot read gives either, so narrow it before use.
+        ---
+        --- @param fmt the `strftime` format, "%c" by default
+        --- @param t the time to format, the current time by default
+        --- @return the formatted string, or the field table for "*t"
+        date: function<Format is string>(fmt: Format?, t: number?): __NuppDateResult(Format, os.DateFields),
+
+        --- Returns the number of seconds from `t1` to `t2`.
+        ---
+        --- @param t2 the later time
+        --- @param t1 the earlier time
+        --- @return the difference in seconds
+        difftime: function(t2: number, t1: number): number,
+
+        --- Runs `cmd` with the system shell and waits for it. With no argument it
+        --- instead reports whether a shell is available at all.
+        ---
+        --- @param cmd the command line to run
+        --- @return the command's exit status, or whether a shell exists
+        execute: function(cmd: string?): any,
+
+        --- Ends the process. With `close`, every finalizer runs first.
+        ---
+        --- @param code the exit status: true or 0 for success, false or another
+        ---     number for failure
+        --- @param close whether finalizers run before the process ends
+        exit: function(code: any?, close: boolean?): never,
+
+        --- Returns the value of the environment variable `name`.
+        ---
+        --- @param name the variable to read
+        --- @return its value, or nil when it is not set
+        getenv: function(name: string): string?,
+
+        --- Deletes the file, or the empty directory, at `path`.
+        ---
+        --- @param path what to delete
+        --- @return true on success, or nil on failure
+        --- @return the reason it failed
+        remove: function(path: string): (boolean?, string?),
+
+        --- Renames the file or directory at `from` to `to`.
+        ---
+        --- @param from the existing path
+        --- @param to the new path
+        --- @return true on success, or nil on failure
+        --- @return the reason it failed
+        rename: function(from: string, to: string): (boolean?, string?),
+
+        --- Returns the current time, or the time that `spec` describes.
+        ---
+        --- @param spec a table with `year`, `month` and `day`, and optionally
+        ---     `hour`, `min`, `sec` and `isdst`
+        --- @return the time, in the system's own epoch-based encoding
+        time: function(spec: table?): number,
+
+        --- Returns a filename for a temporary file.
+        ---
+        --- On POSIX systems, this also creates an empty file to reserve the name.
+        --- Open the file separately and remove it with `os.remove` when finished.
+        --- Use `io.tmpfile` when only a file handle is needed.
+        ---
+        --- @return the temporary file name
+        tmpname: function(): string
+    }
+end
+
+export = Libraries

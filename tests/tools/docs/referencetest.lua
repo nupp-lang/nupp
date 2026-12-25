@@ -59,7 +59,18 @@ local function tempProject(section)
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write('return {include = {"."}}\n')
     manifest:close()
-    for name, source in pairs(section.context or {}) do
+    local context = section.context or {}
+    if section.title == "Arenas over pages" then
+        -- Check the runtime example against the actual providers.
+        context = {}
+        for _, module in ipairs({"arena", "os", "intrinsics"}) do
+            local name = "nupp/runtime/vm/" .. module .. ".nupp"
+            local file = assert(io.open(HERE .. "/../src/" .. name, "rb"))
+            context[name] = file:read("*a")
+            file:close()
+        end
+    end
+    for name, source in pairs(context) do
         local companionParent = name:match("^(.*)/[^/]+$")
         if companionParent then
             assert(os.execute("mkdir -p '" .. dir .. "/" .. companionParent .. "'") == 0)
@@ -239,12 +250,12 @@ function M.oneSectionIsSelectableAndFarSmallerThanItsChapter()
 end
 
 function M.anAnnotationPointerNamesItsGeneratedDeclaration()
-    local out, code = stdout({"reference", "--section", "docs/api.md#annotation-aot"})
+    local out, code = stdout({"reference", "--section", "docs/api.md#annotation-gpu"})
     assert(code == 0, out)
-    assert(out:find("# @aot", 1, true), out)
-    assert(out:find("required whole-function ahead-of-time compilation contract", 1, true), out)
-    assert(out:find("target", 1, true) and out:find('"gpu"', 1, true), out)
-    assert(not out:find("### `@aot`", 1, true), "the declaration heading was repeated")
+    assert(out:find("# @gpu", 1, true), out)
+    assert(out:find("GPU map kernel", 1, true), out)
+    assert(out:find("target", 1, true) and out:find("WGSL", 1, true), out)
+    assert(not out:find("### `@gpu`", 1, true), "the declaration heading was repeated")
 end
 
 --- The loop a diagnostic half-closes: holding a code is enough to reach the prose.

@@ -25,7 +25,7 @@ local function messageOf(src)
     return d and d.msg or ""
 end
 
-local COLOR = "local type Color = 'red' | 'green' | 'blue'"
+local COLOR = "local type Color = \"red\" | \"green\" | \"blue\""
 
 local M = {}
 
@@ -36,12 +36,12 @@ function M.aFailingArmDoesNotHideTheDispatch()
         diagsOf(
             table.concat(
                 {
-                    "local type Mode = 'a' | 'b' | 'c'",
+                    "local type Mode = \"a\" | \"b\" | \"c\"",
                     "local function fail(msg: string): never error(msg) end",
                     "local function f(m: Mode, ok: boolean): integer",
-                    "   local c = ok ? m : fail('no')",
-                    "   if c == 'a' then return 1",
-                    "   elseif c == 'b' then return 2",
+                    "   local c = ok ? m : fail(\"no\")",
+                    "   if c == \"a\" then return 1",
+                    "   elseif c == \"b\" then return 2",
                     "   end",
                     "   return 0",
                     "end",
@@ -59,10 +59,10 @@ function M.aDispatchMissingAMemberIsReported()
         {
             "",
             "local function name(c: Color): string",
-            "    if c == 'red' then",
-            "        return 'r'",
-            "    elseif c == 'green' then",
-            "        return 'g'",
+            "    if c == \"red\" then",
+            "        return \"r\"",
+            "    elseif c == \"green\" then",
+            "        return \"g\"",
             "    end",
             "end",
         },
@@ -80,8 +80,8 @@ function M.everyMissingMemberIsNamed()
             {
                 "",
                 "local function name(c: Color): string",
-                "    if c == 'red' then",
-                "        return 'r'",
+                "    if c == \"red\" then",
+                "        return \"r\"",
                 "    end",
                 "end",
             },
@@ -98,12 +98,12 @@ function M.aCompleteDispatchIsSilent()
                 {
                     "",
                     "local function name(c: Color): string",
-                    "    if c == 'red' then",
-                    "        return 'r'",
-                    "    elseif c == 'green' then",
-                    "        return 'g'",
-                    "    elseif c == 'blue' then",
-                    "        return 'b'",
+                    "    if c == \"red\" then",
+                    "        return \"r\"",
+                    "    elseif c == \"green\" then",
+                    "        return \"g\"",
+                    "    elseif c == \"blue\" then",
+                    "        return \"b\"",
                     "    end",
                     "end",
                 },
@@ -122,8 +122,8 @@ function M.partialHandlingIsNotADispatch()
                 {
                     "",
                     "local function paint(c: Color): nil",
-                    "    if c == 'red' then",
-                    "        print('red!')",
+                    "    if c == \"red\" then",
+                    "        print(\"red!\")",
                     "    end",
                     "end",
                 },
@@ -141,10 +141,10 @@ function M.anElseBranchCoversTheRest()
                 {
                     "",
                     "local function name(c: Color): string",
-                    "    if c == 'red' then",
-                    "        return 'r'",
+                    "    if c == \"red\" then",
+                    "        return \"r\"",
                     "    else",
-                    "        return '?'",
+                    "        return \"?\"",
                     "    end",
                     "end",
                 },
@@ -162,10 +162,10 @@ function M.errorCountsAsLeaving()
                 {
                     "",
                     "local function name(c: Color): string",
-                    "    if c == 'red' then",
-                    "        return 'r'",
-                    "    elseif c == 'green' then",
-                    "        error('no')",
+                    "    if c == \"red\" then",
+                    "        return \"r\"",
+                    "    elseif c == \"green\" then",
+                    "        error(\"no\")",
                     "    end",
                     "end",
                 },
@@ -184,10 +184,10 @@ function M.chainsOverDifferentSubjectsAreLeftAlone()
                 {
                     "",
                     "local function pick(a: Color, b: Color): string?",
-                    "    if a == 'red' then",
-                    "        return 'a'",
-                    "    elseif b == 'green' then",
-                    "        return 'b'",
+                    "    if a == \"red\" then",
+                    "        return \"a\"",
+                    "    elseif b == \"green\" then",
+                    "        return \"b\"",
                     "    end",
                     "end",
                 },
@@ -204,10 +204,10 @@ function M.nonEnumChainsAreUnaffected()
             table.concat(
                 {
                     "local function f(s: string): string?",
-                    "    if s == 'a' then",
-                    "        return '1'",
-                    "    elseif s == 'b' then",
-                    "        return '2'",
+                    "    if s == \"a\" then",
+                    "        return \"1\"",
+                    "    elseif s == \"b\" then",
+                    "        return \"2\"",
                     "    end",
                     "end",
                 },
@@ -224,7 +224,14 @@ function M.theRemainingMembersNarrowInLaterBranches()
     testAssert.eq(
         diagsOf(
             COLOR .. table.concat(
-                {"", "local c: Color = nil as any", "if c == 'red' then", "else", "    local still: Color = c", "end",},
+                {
+                    "",
+                    "local c: Color = nil as any",
+                    "if c == \"red\" then",
+                    "else",
+                    "    local still: Color = c",
+                    "end",
+                },
                 "\n"
             )
         ),

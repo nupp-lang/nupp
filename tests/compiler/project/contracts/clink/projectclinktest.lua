@@ -33,7 +33,7 @@ return {
    build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
 }
 ]],
-        ["src/main.nupp"] = "local tiny = require('tiny')\nreturn tiny.tiny_add(2, 3)\n",
+        ["src/main.nupp"] = "local tiny = require(\"tiny\")\nreturn tiny.tiny_add(2, 3)\n",
         ["native/tiny.h"] = "int tiny_add(int a, int b);\n",
         ["native/base.c"] = "int base_add(int a, int b) { return a + b; }\n",
         [
@@ -57,7 +57,7 @@ end
 -- A C dependency's library is the other thing a build produces and ships, and
 -- it used to be named by the path the build wrote: absolute, which runs on one
 -- machine, or relative to where the build ran, which runs from one directory.
--- It is now marked the way `@aot` code has always marked its library.
+-- It is now marked the way `@gpu` code has always marked its library.
 function M.cDependencyNamesItsLibraryRelativeToTheModuleThatLoadsIt()
     local dir = callingProject()
     testAssert.eq(project.build(dir), 0)
@@ -78,7 +78,7 @@ end
 -- A bundle is one file someone moves somewhere. The library its binding names
 -- lives in the build directory the bundle was assembled in, which is not where
 -- the bundle ends up, so the build puts a copy beside it -- exactly as it
--- already does for compiled `@aot` code.
+-- already does for compiled `@gpu` code.
 
 -- A library the build did not put in the output tree is not part of what
 -- travels with it, so it keeps the name it was given. `load` names a library
@@ -131,7 +131,7 @@ return {
             "src/main.nupp"
         ] = table.concat(
             {
-                "local tiny = require('tiny')",
+                "local tiny = require(\"tiny\")",
                 "local tripled: int32 = tiny.tiny_triple(14)",
                 "local clamped: int32 = tiny.TINY_CLAMP(20, 2, 8)",
                 "tiny.TINY_IGNORE(clamped)",

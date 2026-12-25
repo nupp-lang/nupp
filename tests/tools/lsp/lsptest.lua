@@ -613,66 +613,6 @@ function M.anAbsolutePathUnderARelativeRootReusesItsGraph()
     )
 end
 
-function M.projectExportDefinitionAndCompletion()
-    local projectDir = os.tmpname()
-    os.remove(projectDir)
-    assert(os.execute("mkdir -p '" .. projectDir .. "'") == 0)
-    local modelPath = projectDir .. "/model.nupp"
-    local modelFile = assert(io.open(modelPath, "wb"))
-    modelFile:write("local record ProjectRecord\n   id: uint32\nend\n")
-    modelFile:close()
-    local usePath = projectDir .. "/use.nupp"
-    local source = "local value: ProjectRecord\n"
-    local uri = fileUri(usePath)
-    local out = runSession(
-        {
-            {jsonrpc = "2.0", id = 1, method = "initialize", params = {}},
-            {
-                jsonrpc = "2.0",
-                method = "textDocument/didOpen",
-                params = {
-                    textDocument = {
-                        uri = fileUri(modelPath),
-                        languageId = "nupp",
-                        version = 1,
-                        text = "global record ProjectRecord\n   id: uint32\nend\n"
-                    }
-                }
-            },
-            {
-                jsonrpc = "2.0",
-                method = "textDocument/didOpen",
-                params = {textDocument = {uri = uri, languageId = "nupp", version = 1, text = source}}
-            },
-            {
-                jsonrpc = "2.0",
-                id = 10,
-                method = "textDocument/definition",
-                params = {textDocument = {uri = uri}, position = {line = 0, character = 16}}
-            },
-            {
-                jsonrpc = "2.0",
-                id = 11,
-                method = "textDocument/completion",
-                params = {textDocument = {uri = uri}, position = {line = 0, character = #source - 1}}
-            },
-            {jsonrpc = "2.0", id = 2, method = "shutdown"},
-            {jsonrpc = "2.0", method = "exit"},
-        },
-        projectDir
-    )
-    os.execute("rm -rf '" .. projectDir .. "'")
-
-    local location = responseWithId(out, 10).result
-    assert(location.uri == fileUri(modelPath), "project definition URI")
-    assert(location.range.start.line == 0 and location.range.start.character == 14, "project definition range")
-    local labels = {}
-    for _, item in ipairs(responseWithId(out, 11).result) do
-        labels[item.label] = true
-    end
-    assert(labels.ProjectRecord, "exported type completion")
-end
-
 function M.comptimeHoverAndCompletionExposeOnlyEvaluatorState()
     local projectDir = makeDir()
     local path = projectDir .. "/main.nupp"
@@ -685,7 +625,7 @@ function M.comptimeHoverAndCompletionExposeOnlyEvaluatorState()
             "end",
             "const RESULT = comptime do",
             "   local inside = 3",
-            "   local rendered = table.concat({tostring(helper(inside))}, '')",
+            "   local rendered = table.concat({tostring(helper(inside))}, \"\")",
             "   return rendered",
             "end",
             "return RESULT",
@@ -999,7 +939,7 @@ function M.hoverAndInspectExposeAutomaticCleanup()
             "local function close_handle(value: Handle)",
             "end",
             "local function open_handle(): affine(Handle, close_handle)",
-            "   return Handle(name = 'a')",
+            "   return Handle(name = \"a\")",
             "end",
             "local function work()",
             "   local handle = open_handle()",
@@ -1067,7 +1007,8 @@ function M.republishesDependentDiagnostics()
     local consumerUri = fileUri(projectDir .. "/consumer.nupp")
     local consumer = table.concat(
         {
-            "local function read(item: Shared): number",
+            "local model = require(\"model\")",
+            "local function read(item: model.Shared): number",
             "   local value: number = item.value",
             "   return value",
             "end",
@@ -1086,7 +1027,7 @@ function M.republishesDependentDiagnostics()
                         uri = modelUri,
                         languageId = "nupp",
                         version = 1,
-                        text = "global record Shared\n   value: number\nend\n"
+                        text = "local model = {}\nrecord model.Shared\n   value: number\nend\nreturn model\n"
                     }
                 }
             },
@@ -1100,7 +1041,9 @@ function M.republishesDependentDiagnostics()
                 method = "textDocument/didChange",
                 params = {
                     textDocument = {uri = modelUri, version = 2},
-                    contentChanges = {{text = "global record Shared\n   value: string\nend\n",}}
+                    contentChanges = {
+                        {text = "local model = {}\nrecord model.Shared\n   value: string\nend\nreturn model\n",}
+                    }
                 }
             },
             {
@@ -1108,7 +1051,9 @@ function M.republishesDependentDiagnostics()
                 method = "textDocument/didChange",
                 params = {
                     textDocument = {uri = modelUri, version = 3},
-                    contentChanges = {{text = "global record Shared\n   value: number\nend\n",}}
+                    contentChanges = {
+                        {text = "local model = {}\nrecord model.Shared\n   value: number\nend\nreturn model\n",}
+                    }
                 }
             },
             {jsonrpc = "2.0", id = 2, method = "shutdown"},
@@ -1139,7 +1084,7 @@ function M.diagnosticsLifecycle()
                     uri = uri,
                     languageId = "nupp",
                     version = 7,
-                    text = "local x: number = 'oops'\nreturn x\n",
+                    text = "local x: number = \"oops\"\nreturn x\n",
                 }
             }
         },
@@ -1255,7 +1200,7 @@ function M.aDocumentOutsideTheWorkspaceIsStillChecked()
                     uri = uri,
                     languageId = "nupp",
                     version = 1,
-                    text = "local x: number = 'oops'\nreturn x\n",
+                    text = "local x: number = \"oops\"\nreturn x\n",
                 }
             }
         },
@@ -1281,12 +1226,28 @@ function M.aDocumentOutsideTheWorkspaceIsStillChecked()
     assert(#published[#published] == 0, "and rechecked when it changes")
 end
 
+-- A use in one file reports a declaration in another, so the related location
+-- has to name that other file.
 function M.crossFileDiagnosticsPublishRelatedInformation()
     local projectDir = makeDir()
     writeInto(projectDir, "nupp.lua", 'return {include = {"."}}\n')
-    writeInto(projectDir, "a.nupp", "global record Shared end\n")
-    writeInto(projectDir, "b.nupp", "global record Shared end\n")
-    local source = "local value: Shared?\nreturn value\n"
+    writeInto(
+        projectDir,
+        "model.nupp",
+        table.concat(
+            {
+                "local model = {}",
+                "@deprecated(reason = \"renamed\", replacement = \"current\")",
+                "function model.legacy(): integer",
+                "   return 1",
+                "end",
+                "return model",
+                "",
+            },
+            "\n"
+        )
+    )
+    local source = "local model = require(\"model\")\nreturn model.legacy()\n"
     writeInto(projectDir, "use.nupp", source)
     local uri = fileUri(projectDir .. "/use.nupp")
     local out = runSession(
@@ -1303,16 +1264,27 @@ function M.crossFileDiagnosticsPublishRelatedInformation()
                 method = "textDocument/didOpen",
                 params = {textDocument = {uri = uri, languageId = "nupp", version = 1, text = source}}
             },
+            {
+                jsonrpc = "2.0",
+                id = 10,
+                method = "textDocument/definition",
+                params = {textDocument = {uri = uri}, position = {line = 1, character = 15}}
+            },
             {jsonrpc = "2.0", id = 2, method = "shutdown"},
             {jsonrpc = "2.0", method = "exit"},
         },
         projectDir
     )
+    local modelUri = fileUri(projectDir .. "/model.nupp")
     local published = diagnosticsFor(out, uri)
     local diagnostic = published[1] and published[1][1]
-    assert(diagnostic and diagnostic.code == "NUPP2102", "ambiguous type is published")
-    assert(#(diagnostic.relatedInformation or {}) == 2, "both declarations reach LSP related information")
+    assert(diagnostic and diagnostic.code == "NUPP2513", "the deprecated use is published")
+    local related = diagnostic.relatedInformation or {}
+    assert(#related == 1, "the declaration reaches LSP related information")
+    assert(related[1].location.uri == modelUri, "and is located in the file that declares it")
     assert(diagnostic.message:find("help:", 1, true), "LSP message preserves repair help")
+    local location = responseWithId(out, 10).result
+    assert(location and location.uri == modelUri, "the definition is in the file that declares it")
     os.execute("rm -rf '" .. projectDir .. "'")
 end
 
@@ -1332,7 +1304,7 @@ function M.definitionLocations()
             -- considers it to
             "local copy = p",
             -- positions count UTF-16 units, and the emoji is two of them
-            "local emoji = '😀'; local value = emoji",
+            "local emoji = \"😀\"; local value = emoji",
         },
         "\n"
     )
@@ -1588,7 +1560,6 @@ function M.languageFeaturesAndCdefTooling()
     assert(not labels.new, "new is no longer a keyword completion")
     assert(labels.continue, "continue keyword completion")
     assert(labels.type, "type keyword and Lua function completion")
-    assert(labels.global, "global keyword completion")
     assert(labels.cstring and labels.voidptr, "C interop type completion")
     assert(labels.pinned and labels.retains and labels.releases, "managed-pointer contract completion")
     assert(labels.metamethod and labels.where, "contract syntax completion")
@@ -1695,7 +1666,7 @@ function M.keywordsAnnotationsAndCommentsHaveTheirSemanticKinds()
                     "   metamethod __call: function(self): self",
                     "   function run()",
                     "      yields (number) resumes (boolean): string",
-                    "      return 'ok'",
+                    "      return \"ok\"",
                     "   end",
                     "end",
                 },
@@ -1981,20 +1952,20 @@ function M.deprecatedApisReachHoverCompletionAndSemanticTokens()
     assert(semanticAt["2:14"] == 4, "deprecated use has deprecated modifier")
 end
 
--- A built-in annotation like `@aot` has no declaration in the project to jump
+-- A built-in annotation like `@gpu` has no declaration in the project to jump
 -- to, so hover falls back to a one-line blurb and a link to where it is
 -- actually documented, and go-to-definition finds nothing to fabricate. The
 -- same holds for an expression annotation and, one level down, for a built-in
--- annotation's own member (`target` on `@aot`), which has no field declaration
+-- annotation's own member (`value` on `@syntax`), which has no field declaration
 -- either.
 function M.builtinAnnotationHoverLinksToDocsWithNoFabricatedDefinition()
     local cases = {
         {
-            name = "aot-demo.nupp",
-            source = "@aot\nlocal function double(x: integer): integer\n    return x * 2\nend\nreturn double\n",
+            name = "gpu-demo.nupp",
+            source = "@gpu\nlocal function double(x: integer): integer\n    return x * 2\nend\nreturn double\n",
             position = {line = 0, character = 2},
-            blurbs = {"ahead-of-time compilation contract"},
-            link = "https://nupp.org/api#annotation-aot",
+            blurbs = {"GPU map kernel"},
+            link = "https://nupp.org/api#annotation-gpu",
         },
         {
             name = "unsafe-expression.nupp",
@@ -2004,12 +1975,11 @@ function M.builtinAnnotationHoverLinksToDocsWithNoFabricatedDefinition()
             link = "https://nupp.org/api#annotation-unsafe",
         },
         {
-            name = "aot-target-demo.nupp",
-            source = '@aot(target = "cpu")\nlocal function double(x: integer): integer\n'
-            .. "    return x * 2\nend\nreturn double\n",
-            position = {line = 0, character = 7},
-            blurbs = {"target:", "execution family"},
-            link = "https://nupp.org/api#annotation-aot",
+            name = "syntax-value-demo.nupp",
+            source = '@syntax(value = "json")\nlocal data = [[{}]]\nreturn data\n',
+            position = {line = 0, character = 10},
+            blurbs = {"value:", "embedded language name"},
+            link = "https://nupp.org/api#annotation-syntax",
         },
     }
     local messages = {{jsonrpc = "2.0", id = 1, method = "initialize", params = {}}}
@@ -2395,7 +2365,7 @@ function M.renamesAcrossFilesTheEditorHasNotOpened()
     local projectDir = os.tmpname()
     os.remove(projectDir)
     assert(os.execute("mkdir -p '" .. projectDir .. "'") == 0)
-    local declaration = "global record Point\n   x: number\nend\n"
+    local declaration = "local model = {}\nrecord model.Point\n   x: number\nend\nreturn model\n"
 
     local function writeFile(name, text)
         local file = assert(io.open(projectDir .. "/" .. name, "wb"))
@@ -2404,8 +2374,9 @@ function M.renamesAcrossFilesTheEditorHasNotOpened()
     end
 
     writeFile("model.nupp", declaration)
-    writeFile("opened.nupp", "local a: Point\n")
-    writeFile("closed.nupp", "local b: Point\n")
+    local opened = "local model = require(\"model\")\nlocal a: model.Point\n"
+    writeFile("opened.nupp", opened)
+    writeFile("closed.nupp", "local model = require(\"model\")\nlocal b: model.Point\n")
     -- A file that never spells the name is skipped without being checked, so it
     -- must also stay out of the result.
     writeFile("unrelated.nupp", "local c: number = 1\n")
@@ -2427,7 +2398,7 @@ function M.renamesAcrossFilesTheEditorHasNotOpened()
                         uri = fileUri(projectDir .. "/opened.nupp"),
                         languageId = "nupp",
                         version = 1,
-                        text = "local a: Point\n"
+                        text = opened
                     }
                 }
             },
@@ -2436,7 +2407,7 @@ function M.renamesAcrossFilesTheEditorHasNotOpened()
                 jsonrpc = "2.0",
                 id = 10,
                 method = "textDocument/rename",
-                params = {textDocument = {uri = modelUri}, position = {line = 0, character = 14}, newName = "Spot"}
+                params = {textDocument = {uri = modelUri}, position = {line = 1, character = 13}, newName = "Spot"}
             },
             {
                 jsonrpc = "2.0",
@@ -2444,7 +2415,7 @@ function M.renamesAcrossFilesTheEditorHasNotOpened()
                 method = "textDocument/references",
                 params = {
                     textDocument = {uri = modelUri},
-                    position = {line = 0, character = 14},
+                    position = {line = 1, character = 13},
                     context = {includeDeclaration = false}
                 }
             },
@@ -2829,7 +2800,7 @@ function M.completionInATypePositionOffersOnlyTypes()
             "    x: number",
             "end",
             "",
-            "global record Marker",
+            "local record Marker",
             "    n: integer",
             "end",
             "",
@@ -2898,7 +2869,7 @@ function M.completionInATypePositionOffersOnlyTypes()
     for _, item in ipairs(responseWithId(out, 11).result) do
         elsewhere[item.label] = true
     end
-    assert(elsewhere.Marker, "a global is offered in another file: it can be written as it is")
+    assert(not elsewhere.Marker, "another file's local is not offered: it would not resolve")
     assert(not elsewhere.Point, "a member's bare name is not offered there: it would not resolve")
 end
 
@@ -3372,12 +3343,12 @@ end
 -- without the editor ever opening it.
 function M.watchedFileCreationJoinsTheProject()
     local rootDir = makeDir()
-    local declaration = "global record Point\n   x: number\nend\n"
+    local declaration = "local model = {}\nrecord model.Point\n   x: number\nend\nreturn model\n"
     writeInto(rootDir, "model.nupp", declaration)
     local modelUri = fileUri(rootDir .. "/model.nupp")
     local references = {
         textDocument = {uri = modelUri},
-        position = {line = 0, character = 14},
+        position = {line = 1, character = 13},
         context = {includeDeclaration = false}
     }
 
@@ -3393,7 +3364,7 @@ function M.watchedFileCreationJoinsTheProject()
             -- Written while the server is already running, so nothing but the
             -- notification can put it in the project.
             function()
-                writeInto(rootDir, "late.nupp", "local b: Point\n")
+                writeInto(rootDir, "late.nupp", "local model = require(\"model\")\nlocal b: model.Point\n")
             end,
             {
                 jsonrpc = "2.0",
@@ -3759,7 +3730,7 @@ end
 function M.formattingHonorsAManifestThatTurnsMethodParensOff()
     local projectDir = makeDir()
     writeInto(projectDir, "nupp.lua", 'return { fmt = { methodParens = false } }\n')
-    local source = "obj:m{a = 1}\n"
+    local source = "obj:m({a = 1})\n"
     local uri = fileUri(projectDir .. "/sugar.nupp")
     local out = runSession(
         {
@@ -3853,7 +3824,7 @@ local OUTLINE = table.concat(
         "    end",
         "end",
         "",
-        "type shapes.Colour = 'red' | 'blue'",
+        "type shapes.Colour = \"red\" | \"blue\"",
         "",
         "function shapes.origin(): shapes.Point",
         "    return shapes.Point(x = 0, y = 0)",
@@ -4483,10 +4454,9 @@ function M.codeActionOffersEveryVisibilityADeclarationCouldHave()
         )
         titles[#titles + 1] = action.title
     end
-    assert(#titles == 3, "three ways out: " .. table.concat(titles, ", "))
+    assert(#titles == 2, "two ways out: " .. table.concat(titles, ", "))
     assertContains(table.concat(titles, "|"), "attach it to shapes")
     assertContains(table.concat(titles, "|"), "mark it local")
-    assertContains(table.concat(titles, "|"), "mark it global")
     assertContains(rewritten, "record shapes.Point", "the member is attached")
     assertContains(rewritten, "--- A module of shapes.", "the header comment is untouched")
     assert(diagnostics and #diagnostics == 0, "the rewritten file checks clean")
@@ -4750,8 +4720,10 @@ end
 function M.artifactsLowerTheBufferRatherThanTheFileOnDisk()
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
-    writeFile(projectDir .. "/unsaved.nupp", "return 'onDisk'\n")
-    local result = artifactSession(projectDir, "unsaved.nupp", "return 'inBuffer'\n", "nupp/artifact", {kind = "image"})
+    writeFile(projectDir .. "/unsaved.nupp", "return \"onDisk\"\n")
+    local result = artifactSession(projectDir, "unsaved.nupp", "return \"inBuffer\"\n", "nupp/artifact", {
+        kind = "image"
+    })
     os.execute("rm -rf '" .. projectDir .. "'")
     assert(result.available, "the buffer lowers")
     assertContains(result.text, "inBuffer", "the buffer's text is what was lowered")
@@ -4763,7 +4735,7 @@ end
 function M.theBytecodeArtifactListsTheBufferOnTheCore()
     local projectDir = scratchdir.make()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
-    writeFile(projectDir .. "/unsaved.nupp", "return 'onDisk'\n")
+    writeFile(projectDir .. "/unsaved.nupp", "return \"onDisk\"\n")
     local result = artifactSession(projectDir, "unsaved.nupp", ARTIFACT_SOURCE, "nupp/artifact", {kind = "bytecode"})
     scratchdir.remove(projectDir)
     assert(result.available, "the buffer lowers: " .. json.encode(result.unavailable or {}))
@@ -5176,7 +5148,7 @@ function M.aDidChangeBurstAppliesTheLastFullText()
             params = {
                 textDocument = {uri = uri, version = 2},
                 contentChanges = {
-                    {text = "local a: number = 'oops'\nreturn a\n"},
+                    {text = "local a: number = \"oops\"\nreturn a\n"},
                     {text = "local a: number = 2\nreturn a\n"},
                 }
             }
@@ -5194,7 +5166,7 @@ function M.aDidChangeBurstAppliesTheLastFullText()
     )
 end
 
-function M.artifactDiscoveryNamesAotKernel()
+function M.artifactDiscoveryNamesGpuKernel()
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
     local answer = artifactSession(
@@ -5202,7 +5174,7 @@ function M.artifactDiscoveryNamesAotKernel()
         "kernel.nupp",
         [[
 local i32 = require("math.i32")
-@aot
+@gpu
 local function double(value: int32): int32
     return i32.rotateleft(value, 1)
 end

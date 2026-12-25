@@ -1,0 +1,311 @@
+module nupp.build.declarations.families
+
+--[[
+Reads the family files under `nupp/runtime/typed/handlers/`: each
+`export const NAME = declare.family({...})` declaration, as the literal table
+it is written as, and each exported handler with the text of its body. Nothing
+here runs a family module; the generator only reads its syntax.
+]]
+
+local parser = require("nupp.compiler.syntax.parser")
+local bindingtimes = require("nupp.build.declarations.bindingtimes")
+local lexer = require("nupp.compiler.syntax.lexer")
+local cst = require("nupp.compiler.syntax.cst")
+
+--- The parameters every handler takes, in order: the handler ABI of the
+--- typed step function.
+--- The modules of the family directory, which the step module inlines.
+export const HANDLERS_PREFIX = "nupp.runtime.typed.handlers."
+
+export const HANDLER_PARAMETERS: {string} = {"pc", "regs", "ints", "floats", "ctx", "frame"}
+
+--- One declaration: the table its file wrote, and the line it is on.
+export type Declaration = {
+    constant: string,
+    fields: {[string]: any},
+    line: integer
+}
+
+--- A handler: its name, its body's text and the line the body starts on.
+export type Handler = {
+    name: string,
+    body: string,
+    line: integer,
+
+    --- The handler's function body, which the binding-time check reads.
+    node: any
+}
+
+--- A helper written in place: each of `params` in `expr` is the argument
+--- the call gives it.
+export type Inline = {
+    params: {string},
+    expr: string
+}
+
+--- What one family file holds.
+export type Family = {
+    name: string,
+    path: string,
+    declarations: {Declaration},
+    handlers: {[string]: Handler},
+
+    --- Each `const x = require("m")` at the top, by local name.
+    requires: {[string]: string},
+
+    --- The text of each module-level local function and constant that is
+    --- neither a declaration nor a require, in file order.
+    helpers: {string},
+
+    --- The helpers the step writes in place where they are called: a helper
+    --- file's functions whose body returns one expression.
+    inline: {[string]: Inline},
+
+    --- Every function's parameters declared `Static<T>`, by name and
+    --- position (nupp.build.declarations.bindingtimes).
+    statics: {[string]: {[integer]: boolean}},
+
+    --- The names of the functions that are not handlers.
+    helperNames: {[string]: boolean}
+}
+
+local function fail(path: string, line: integer, message: string): never
+    error(("%s:%d: %s"):format(path, line, message), 0)
+end
+
+local function tokenLine(node: any): integer
+    local token = cst.firstToken(node)
+
+    return token and token.line or 0
+end
+
+-- The source text from `first`'s first token to `last`'s last.
+local function slice(source: string, first: any, last: any): string
+    local from = cst.firstToken(first)
+    local to = cst.lastToken(last)
+    if from == nil or to == nil then
+        return ""
+    end
+
+    return source:sub(from.offset, to.offset + #to.text - 1)
+end
+
+-- A literal of a declaration: a string, a number, a boolean or a table of
+-- them. Anything else is refused, as the generator cannot evaluate it.
+local literal: function(path: string, node: any): any
+literal = function(path: string, node: any): any
+    local kind = node.kind
+    if kind == "string" then
+        return lexer.literalstring(node.token.text, false)
+    elseif kind == "number" then
+        return math.tointeger(tonumber(node.token.text)) or tonumber(node.token.text)
+    elseif kind == "trueExpr" then
+        return true
+    elseif kind == "falseExpr" then
+        return false
+    elseif kind == "tableExpr" then
+        local out: {[any]: any} = {}
+        local position = 1
+        for _, field in ipairs(node.fields or {}) do
+            if field.kind == "fieldNamed" then
+                out[field.name.text] = literal(path, field.value)
+            elseif field.kind == "fieldItem" then
+                out[position] = literal(path, field.value)
+                position = position + 1
+            else
+                fail(path, tokenLine(field), "a declaration's table takes named fields and items only")
+            end
+        end
+
+        return out
+    end
+
+    return fail(path, tokenLine(node), "a declaration holds literals only, not a " .. tostring(kind))
+end
+
+-- The table of `declare.family({...})`, or nil when `node` is another value.
+local function declaredTable(node: any): any
+    if node == nil or node.kind ~= "call" then
+        return nil
+    end
+    local callee = node.obj
+    if callee == nil or callee.kind ~= "dotIndex" or callee.name.text ~= "family" then
+        return nil
+    end
+    local owner = callee.obj
+    if owner.kind ~= "name" or owner.token.text ~= "declare" then
+        return nil
+    end
+    local args = node.args
+    local exprs = args and args.exprs or {}
+    if args and args.table then
+        return args.table
+    end
+    if #exprs == 1 and exprs[1].kind == "tableExpr" then
+        return exprs[1]
+    end
+
+    return nil
+end
+
+-- The module a `require("m")` call names, or nil.
+local function requiredName(node: any): string?
+    if node == nil or node.kind ~= "call" then
+        return nil
+    end
+    local callee = node.obj
+    if callee == nil or callee.kind ~= "name" or callee.token.text ~= "require" then
+        return nil
+    end
+    local args = node.args
+    local exprs = args and args.exprs or {}
+    local argument = #exprs == 1 and exprs[1] or nil
+    if argument and argument.kind == "string" then
+        return lexer.literalstring(argument.token.text, false)
+    end
+    if args and args.str then
+        return lexer.literalstring(args.str.text, false)
+    end
+
+    return nil
+end
+
+-- A handler's parameters must be the handler ABI's, in order.
+local function checkParameters(path: string, name: string, body: any): nil
+    local params = body.params or {}
+    if #params ~= #HANDLER_PARAMETERS then
+        fail(
+            path,
+            tokenLine(body),
+            ("handler %s takes %d parameters, not the handler ABI's %d"):format(name, #params, #HANDLER_PARAMETERS)
+        )
+    end
+    for index, param in ipairs(params) do
+        local text = param.name and param.name.text
+        if text ~= HANDLER_PARAMETERS[index] then
+            fail(
+                path,
+                tokenLine(param),
+                ("handler %s parameter %d is %s, not %s"):format(name, index, tostring(text), HANDLER_PARAMETERS[index])
+            )
+        end
+    end
+end
+
+-- A local statement's single name and value, when it has exactly one.
+local function single(stat: any): (string?, any)
+    local names = stat.names or {}
+    local exprs = stat.exprs or {}
+    if #names ~= 1 or #exprs ~= 1 then
+        return nil, nil
+    end
+
+    return names[1].text, exprs[1]
+end
+
+--- Reads the family file `path` holding `source`, named `name`.
+--- @raises string when the file does not parse or declares something the
+--- generator cannot read
+export function read(name: string, path: string, source: string): Family
+    local parsed = parser.parse(source, path)
+    if #parsed.errors > 0 then
+        fail(path, parsed.errors[1].line or 0, parsed.errors[1].msg)
+    end
+    local family: Family = {
+        name = name,
+        path = path,
+        declarations = {},
+        handlers = {},
+        requires = {},
+        helpers = {},
+        inline = {},
+        statics = {},
+        helperNames = {}
+    }
+    local root: any = parsed.root
+    local exportedFunctions: {any} = {}
+    for _, block in ipairs(root.blocks or {}) do
+        for _, stat in ipairs(block.stats or {}) do
+            local exported = stat.kind == "exportStmt"
+            local inner = exported and stat.stat or stat
+            if inner == nil or inner.kind == "moduleStmt" then
+                continue
+            end
+            if inner.kind == "localStmt" then
+                local localName, value = single(inner)
+                local declared = declaredTable(value)
+                local module = requiredName(value) or inner.pattern and requiredName(inner.patternSource)
+                if declared ~= nil then
+                    if not exported then
+                        fail(path, tokenLine(inner), "a declaration is exported")
+                    end
+                    family.declarations[
+                        #family.declarations + 1
+                    ] = {constant = localName or "", fields = literal(path, declared), line = tokenLine(inner)}
+                elseif module ~= nil and module:sub(1, #HANDLERS_PREFIX) == HANDLERS_PREFIX then
+                    -- Another file of the directory, whose helpers the step
+                    -- module holds itself.
+                    continue
+                elseif module ~= nil and localName ~= nil and inner.pattern == nil then
+                    family.requires[localName] = module
+                else
+                    family.helpers[#family.helpers + 1] = slice(source, inner, inner)
+                end
+            elseif (inner.kind == "funcStmt" or inner.kind == "localFuncStmt") and exported then
+                exportedFunctions[#exportedFunctions + 1] = inner
+            else
+                if inner.kind == "localFuncStmt" and inner.name ~= nil then
+                    family.statics[inner.name.text] = bindingtimes.staticPositions(source, inner.body)
+                    family.helperNames[inner.name.text] = true
+                end
+                family.helpers[#family.helpers + 1] = slice(source, inner, inner)
+            end
+        end
+    end
+    for _, inner in ipairs(exportedFunctions) do
+        local fname = inner.kind == "funcStmt" and inner.name.base and inner.name.base.text or inner.name.text
+        family.statics[fname or ""] = bindingtimes.staticPositions(source, inner.body)
+        if #family.declarations == 0 then
+            -- A file of helpers alone: each exported function is one, local
+            -- to the step module, or written in place where it returns one
+            -- expression. A derived handler evaluates those in place, and a
+            -- unit of their own would read the program.
+            family.helperNames[fname or ""] = true
+            local stats = inner.body.body and inner.body.body.stats or {}
+            local params = inner.body.params or {}
+            local returned = #stats == 1 and stats[1]
+            if returned and returned.kind == "returnStmt" and #(returned.exprs or {}) == 1 then
+                local names: {string} = {}
+                for index, param in ipairs(params) do
+                    names[index] = param.name.text
+                end
+                family.inline[
+                    fname or ""
+                ] = {params = names, expr = slice(source, returned.exprs[1], returned.exprs[1])}
+            else
+                family.helpers[#family.helpers + 1] = "local " .. slice(source, inner, inner)
+            end
+            continue
+        end
+        local body = inner.body
+        checkParameters(path, fname or "?", body)
+        local stats = body.body and body.body.stats or {}
+        local text = ""
+        if #stats > 0 then
+            local first = cst.firstToken(stats[1])
+            text = slice(source, stats[1], stats[#stats])
+            -- Keep the first statement's indentation, so every line is
+            -- indented as the file wrote it.
+            if first then
+                local lineStart = first.offset
+                while lineStart > 1 and source:sub(lineStart - 1, lineStart - 1) == " " do
+                    lineStart = lineStart - 1
+                end
+                text = source:sub(lineStart, first.offset - 1) .. text
+            end
+        end
+        family.handlers[fname or ""] = {name = fname or "", body = text, line = tokenLine(stats[1]), node = body}
+    end
+
+    return family
+end
