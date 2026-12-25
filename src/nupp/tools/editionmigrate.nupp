@@ -397,6 +397,23 @@ local function movePositions(p: any, root: any, env: any): nil
     -- position or a test of whether there was one.
     local followed: {[any]: boolean} = {}
 
+    -- The names whose values edition 2 counts from 0 where edition 1 counted
+    -- from 1: an `ipairs` loop's index and a local a reported position binds.
+    -- An expression of one is not one less than itself once it moves.
+    local moving: {[any]: boolean} = {}
+
+    local function mentionsMoving(node: any): boolean
+        local found = false
+        eachNode(node, function(inner: any): nil
+            local definition = definitionOf(inner)
+            if definition and moving[definition] then
+                found = true
+            end
+        end)
+
+        return found
+    end
+
     local function positionArgument(use: any): boolean
         local args = parents[use]
         local call = args and parents[args]
@@ -486,12 +503,22 @@ local function movePositions(p: any, root: any, env: any): nil
                 handled[call] = true
                 local walked = call.args and call.args.exprs and call.args.exprs[1]
                 if index and index.text ~= "_" and walked and node.body then
+                    if index.definition then
+                        moving[index.definition] = true
+                    end
                     local sites = indexesOnly(node.body, index.definition, shape(walked))
                     if sites then
                         for _, site in ipairs(sites) do
                             handled[site] = true
                         end
                     else
+                        local loopParents: {[any]: any} = {}
+                        for _, use in ipairs(usesOf(node.body, index.definition, loopParents)) do
+                            local site = keyedIndex(use, loopParents, shape(walked))
+                            if site then
+                                handled[site] = true
+                            end
+                        end
                         p.flag(
                             node,
                             "loop",
@@ -513,6 +540,11 @@ local function movePositions(p: any, root: any, env: any): nil
                 handled[target] = true
             end
         elseif node.kind == "localStmt" and node.exprs and #node.exprs == 1 and reportedCall(node.exprs[1]) then
+            for _, name in ipairs(node.names) do
+                if name.definition then
+                    moving[name.definition] = true
+                end
+            end
             local all = true
             for _, name in ipairs(node.names) do
                 local nameParents: {[any]: any} = {}
@@ -542,6 +574,12 @@ local function movePositions(p: any, root: any, env: any): nil
                         "`%s` has no declared type, so the tool cannot tell whether `%s` is a position or a key"
                     ):format(p.text(node.obj), p.text(node.expr))
                 )
+            elseif positional(objType) and mentionsMoving(node.expr) then
+                p.flag(
+                    node,
+                    "position",
+                    ("the key `%s` holds a position that counts from 0 in edition 2"):format(p.text(node.expr))
+                )
             elseif positional(objType) then
                 local moved = lessOne(p, node.expr)
                 if moved then
@@ -568,7 +606,7 @@ local function movePositions(p: any, root: any, env: any): nil
             if node.kind == "call" and isGlobal(env, node.obj, "select") then
                 local count = node.args and node.args.exprs and node.args.exprs[1]
                 if count and count.kind ~= "string" then
-                    local moved = lessOne(p, count)
+                    local moved = not mentionsMoving(count) and lessOne(p, count) or nil
                     if moved then
                         p.replace(count, moved)
                         p.rewrote(count, "position")
@@ -587,7 +625,7 @@ local function movePositions(p: any, root: any, env: any): nil
                     local argument = exprs[position - (first - 1)]
                     local definition = definitionOf(argument)
                     if argument and not fromEnd(argument) and not (definition and followed[definition]) then
-                        local moved = lessOne(p, argument)
+                        local moved = not mentionsMoving(argument) and lessOne(p, argument) or nil
                         if moved then
                             p.replace(argument, moved)
                             p.rewrote(argument, "position")

@@ -77,6 +77,23 @@ function M.anIpairsLoopKeepsAnIndexThatOnlyIndexesTheArray()
     testAssert.eq(rules(plan.flagged), "loop@5", "an index printed as a number is flagged")
 end
 
+function M.anExpressionOfAPositionThatMovesIsFlaggedRatherThanShifted()
+    local plan = planned(table.concat({
+        "local t: {string} = {'a'}",
+        "local u: {string} = {'b', 'c'}",
+        "for i, v in ipairs(t) do",
+        "    print(u[i + 1], v)",
+        "end",
+        "local s = 'hello'",
+        "local at = s:find('l')",
+        "return at and s:sub(1, at - 1)",
+        "",
+    }, "\n"))
+    contains(plan.text, "    print(u[i + 1], v)", "an index into another array is left")
+    contains(plan.text, "return at and s:sub(0, at - 1)", "and so is a reported position's arithmetic")
+    testAssert.eq(rules(plan.flagged), "loop@3 position@4 position@7 position@8", "each is flagged")
+end
+
 function M.anAppendCountedFromTheLengthBecomesTheEditionTwoAppend()
     local plan = planned(table.concat({
         "local t: {string} = {}",

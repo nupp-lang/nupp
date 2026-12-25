@@ -66,7 +66,7 @@ M.DECLARED = {
     },
     editionmigratetest = {
         seconds = 10,
-        reason = "5.8 s of CPU for its cases in the dev container on 25 December 2026, loading excluded; each plan checks twice"
+        reason = "6.5 s of CPU for its cases in the dev container on 25 December 2026, loading excluded; each plan checks twice"
     },
     eventstest = {
         seconds = 37,
