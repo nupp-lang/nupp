@@ -34,7 +34,8 @@ local {VECTOR_BYTES, widenFloat32, narrowFloat64} = require("nupp.runtime.typed.
 export const MOVE = declare.family({
     name = "MOV",
     types = {"X"},
-    operands = {a = "out t", b = "t"},
+    operands = {},
+    vectors = {a = "out t", b = "t"},
     allocates = false,
     suspends = false
 })
@@ -43,7 +44,8 @@ export const MOVE = declare.family({
 export const SPLAT_INTEGER = declare.family({
     name = "SPLAT",
     types = {"I8X16", "I16X8", "I32X4", "I64X2"},
-    operands = {a = "out t", b = "i"},
+    operands = {b = "i"},
+    vectors = {a = "out t"},
     allocates = false,
     suspends = false
 })
@@ -52,7 +54,8 @@ export const SPLAT_INTEGER = declare.family({
 export const SPLAT_FLOAT = declare.family({
     name = "SPLAT",
     types = {"F32X4", "F64X2"},
-    operands = {a = "out t", b = "f"},
+    operands = {b = "f"},
+    vectors = {a = "out t"},
     allocates = false,
     suspends = false
 })
@@ -61,7 +64,8 @@ export const SPLAT_FLOAT = declare.family({
 export const INSERT_INTEGER = declare.family({
     name = "INSERT",
     types = {"I8X16", "I16X8", "I32X4", "I64X2"},
-    operands = {a = "out t", b = "t", c = "i", d = "n"},
+    operands = {c = "i", d = "n"},
+    vectors = {a = "out t", b = "t"},
     allocates = false,
     suspends = false
 })
@@ -70,7 +74,8 @@ export const INSERT_INTEGER = declare.family({
 export const INSERT_FLOAT = declare.family({
     name = "INSERT",
     types = {"F32X4", "F64X2"},
-    operands = {a = "out t", b = "t", c = "f", d = "n"},
+    operands = {c = "f", d = "n"},
+    vectors = {a = "out t", b = "t"},
     allocates = false,
     suspends = false
 })
@@ -79,7 +84,8 @@ export const INSERT_FLOAT = declare.family({
 export const LANE_INTEGER = declare.family({
     name = "LANE",
     types = {"I8X16", "I16X8", "I32X4", "I64X2"},
-    operands = {a = "out i", b = "t", d = "n"},
+    operands = {a = "out i", d = "n"},
+    vectors = {b = "t"},
     allocates = false,
     suspends = false
 })
@@ -88,7 +94,8 @@ export const LANE_INTEGER = declare.family({
 export const LANE_FLOAT = declare.family({
     name = "LANE",
     types = {"F32X4", "F64X2"},
-    operands = {a = "out f", b = "t", d = "n"},
+    operands = {a = "out f", d = "n"},
+    vectors = {b = "t"},
     allocates = false,
     suspends = false
 })
@@ -97,7 +104,8 @@ export const LANE_FLOAT = declare.family({
 export const EQ = declare.family({
     name = "EQ",
     types = {"I8X16", "I16X8", "I32X4", "I64X2", "F32X4", "F64X2"},
-    operands = {a = "out t", b = "t", c = "t"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
     allocates = false,
     suspends = false
 })
@@ -106,7 +114,8 @@ export const EQ = declare.family({
 export const LT = declare.family({
     name = "LT",
     types = {"I8X16", "I16X8", "I32X4", "I64X2", "F32X4", "F64X2"},
-    operands = {a = "out t", b = "t", c = "t"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
     allocates = false,
     suspends = false
 })
@@ -115,7 +124,8 @@ export const LT = declare.family({
 export const AND = declare.family({
     name = "AND",
     types = {"X"},
-    operands = {a = "out t", b = "t", c = "t"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
     allocates = false,
     suspends = false
 })
@@ -124,7 +134,8 @@ export const AND = declare.family({
 export const OR = declare.family({
     name = "OR",
     types = {"X"},
-    operands = {a = "out t", b = "t", c = "t"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
     allocates = false,
     suspends = false
 })
@@ -133,7 +144,8 @@ export const OR = declare.family({
 export const XOR = declare.family({
     name = "XOR",
     types = {"X"},
-    operands = {a = "out t", b = "t", c = "t"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
     allocates = false,
     suspends = false
 })
@@ -142,7 +154,8 @@ export const XOR = declare.family({
 export const ANDN = declare.family({
     name = "ANDN",
     types = {"X"},
-    operands = {a = "out t", b = "t", c = "t"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
     allocates = false,
     suspends = false
 })
@@ -152,7 +165,8 @@ export const ANDN = declare.family({
 export const MASK = declare.family({
     name = "MASK",
     types = {"I8X16", "I16X8", "I32X4", "I64X2", "F32X4", "F64X2"},
-    operands = {a = "out t", b = "i"},
+    operands = {b = "i"},
+    vectors = {a = "out t"},
     allocates = false,
     suspends = false
 })
@@ -161,7 +175,8 @@ export const MASK = declare.family({
 export const SHUFFLE = declare.family({
     name = "SHUFFLE",
     types = {"I8X16"},
-    operands = {a = "out t", b = "t", w = "n"},
+    operands = {w = "n"},
+    vectors = {a = "out t", b = "t"},
     allocates = false,
     suspends = false
 })

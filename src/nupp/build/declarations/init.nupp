@@ -170,12 +170,28 @@ local function expand(fields: {[string]: any}): {string}
     return out
 end
 
--- The encoded fields of opcode `name`, from its declaration's operands, in
--- byte order.
-local function operandFields(path: string, line: integer, name: string, operands: {[string]: string}): {Field}
+-- The encoded fields of opcode `name`, from its declaration's operands and
+-- vector operands, in byte order.
+local function operandFields(
+    path: string,
+    line: integer,
+    name: string,
+    operands: {[string]: string},
+    vectors: {[string]: string}
+): {Field}
     local typeName = name:match("^[^%.]+%.([^%.]+)")
-    local out: {Field} = {}
+    local all: {[string]: string} = {}
     for place, text in pairs(operands) do
+        all[place] = text
+    end
+    for place, text in pairs(vectors) do
+        if all[place] ~= nil then
+            fail(("%s:%d: %s declares operand %s twice"):format(path, line, name, place))
+        end
+        all[place] = text
+    end
+    local out: {Field} = {}
+    for place, text in pairs(all) do
         local at = PLACES[place]
         if at == nil then
             fail(("%s:%d: %s has operand %s, not one of a, b, c, d and w"):format(path, line, name, place))
@@ -187,6 +203,15 @@ local function operandFields(path: string, line: integer, name: string, operands
             if class == "" then
                 fail(("%s:%d: %s has a `t` operand and no type with a slot class"):format(path, line, name))
             end
+        end
+        -- A vector register is declared under `vectors` alone, where a
+        -- generator older than the vector window does not look.
+        if (vectors[place] ~= nil) ~= (class == "x") then
+            fail(
+                (
+                    "%s:%d: %s operand %s holds `%s`; vector registers, and only they, are declared under `vectors`"
+                ):format(path, line, name, place, text)
+            )
         end
         local register = class == "i" or class == "f" or class == "v" or class == "x"
         local valid = register and at[2] == 1
@@ -287,7 +312,13 @@ export function opcodes(declared: {Family}, list: Numbering): {Opcode}
                     family = family.name,
                     handler = handler,
                     flow = flow,
-                    fields = operandFields(family.path, declaration.line, name, fields.operands or {}),
+                    fields = operandFields(
+                        family.path,
+                        declaration.line,
+                        name,
+                        fields.operands or {},
+                        fields.vectors or {}
+                    ),
                     allocates = fields.allocates == true,
                     suspends = fields.suspends == true,
                     role = role,

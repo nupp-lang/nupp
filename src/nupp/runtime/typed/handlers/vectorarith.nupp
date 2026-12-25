@@ -25,7 +25,8 @@ local {VECTOR_BYTES, widenFloat32, narrowFloat64} = require("nupp.runtime.typed.
 export const ADD = declare.family({
     name = "ADD",
     types = {"I8X16", "I16X8", "I32X4", "I64X2", "F32X4", "F64X2"},
-    operands = {a = "out t", b = "t", c = "t"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
     allocates = false,
     suspends = false
 })
@@ -34,7 +35,8 @@ export const ADD = declare.family({
 export const SUB = declare.family({
     name = "SUB",
     types = {"I8X16", "I16X8", "I32X4", "I64X2", "F32X4", "F64X2"},
-    operands = {a = "out t", b = "t", c = "t"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
     allocates = false,
     suspends = false
 })
@@ -43,7 +45,8 @@ export const SUB = declare.family({
 export const MUL = declare.family({
     name = "MUL",
     types = {"I8X16", "I16X8", "I32X4", "I64X2", "F32X4", "F64X2"},
-    operands = {a = "out t", b = "t", c = "t"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
     allocates = false,
     suspends = false
 })
@@ -52,7 +55,8 @@ export const MUL = declare.family({
 export const WADD = declare.family({
     name = "WADD",
     types = {"I8X16", "I16X8", "I32X4", "I64X2"},
-    operands = {a = "out t", b = "t", c = "t"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
     allocates = false,
     suspends = false
 })
@@ -61,7 +65,8 @@ export const WADD = declare.family({
 export const DIV = declare.family({
     name = "DIV",
     types = {"F32X4", "F64X2"},
-    operands = {a = "out t", b = "t", c = "t"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
     allocates = false,
     suspends = false
 })
@@ -72,7 +77,8 @@ export const REDUCE_ADD_INTEGER = declare.family({
     name = "REDUCE",
     types = {"I8X16", "I16X8", "I32X4", "I64X2"},
     suffix = "ADD",
-    operands = {a = "out i", b = "t"},
+    operands = {a = "out i"},
+    vectors = {b = "t"},
     allocates = false,
     suspends = false
 })
@@ -83,7 +89,8 @@ export const REDUCE_ADD_FLOAT = declare.family({
     name = "REDUCE",
     types = {"F32X4", "F64X2"},
     suffix = "ADD",
-    operands = {a = "out f", b = "t"},
+    operands = {a = "out f"},
+    vectors = {b = "t"},
     allocates = false,
     suspends = false
 })
