@@ -197,6 +197,6 @@ graph TD
     - An in-process ABI test calls a C function of each signature class, with narrow, variadic and float arguments, from compiled code on Linux arm64, macOS arm64 and Windows on Arm, and every argument and result arrives as C sent it.
 - [ ] `arm64-parity` Hold arm64 output to `clang -O2` (**PHASE**)
   - [ ] `arm64-clang-comparison` Measure arm64 against `clang -O2` on the same graph (R6)
-    - `pegraphstagetest`'s `toggle`, `moves`, `branchy`, `sum`, `sums`, `cells` and `wsum` on arm64 are each no slower than the pinned `clang -O2` on the same graph through `clang-comparison`'s rendering on the M5 Pro and on Linux arm64, and `docs/evidence/backend-quality/` records both runs.
+    - `pegraphstagetest`'s `toggle`, `moves`, `branchy`, `sum`, `sums`, `cells` and `wsum` on arm64 are each no slower than the pinned `clang -O2` on the same graph through `clang-comparison`'s rendering on the M1 Mac mini and on Linux arm64, and `docs/evidence/backend-quality/` records both runs.
   - [ ] `arm64-compile-latency` Report compile latency by pass on both backends
     - The measurement reports compile latency per function and per machine instruction, split by pass, for both backends, and each backend's total stays at or below 6 µs per machine instruction on the machine it was measured on.

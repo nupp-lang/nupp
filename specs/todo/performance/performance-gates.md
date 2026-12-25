@@ -10,7 +10,7 @@ report each gate as passed, failed or unavailable, and records today's
 numbers as the baseline every later phase is judged against.
 
 ```sh
-bench/gates/run --machine m5-pro --gate throughput build/gates
+bench/gates/run --gate throughput build/gates
 ```
 
 ## Requirements
@@ -27,7 +27,7 @@ bench/gates/run --machine m5-pro --gate throughput build/gates
 - Measure compile time the way a developer feels it: a cold self-build, a
   body edit, an interface edit, and peak memory.
 - Record a baseline for today's compiler before the rewrite changes it.
-- Run on two pinned machines, an Apple M5 Pro and one x86-64 Linux host,
+- Run on two pinned machines, an Apple M1 Mac mini and one x86-64 Linux host,
   and never on hosted CI runners, whose timings are noise to a gate.
 
 ## Design
@@ -75,7 +75,7 @@ sides, since every gate compares ratios.
 The reference toolchains are pinned in `bench/gates/toolchain.pins` with a
 digest per host, and `bench/gates/toolchain` prints each one's prefix. They
 live apart from `scripts/toolchain.pins` because CI keys its caches on that
-file and builds nothing with these. The pinned hosts are the M5 Pro, x86-64
+file and builds nothing with these. The pinned hosts are arm64 macOS, x86-64
 Linux and arm64 Linux:
 
 | Toolchain | Reference role | Pin |
@@ -209,10 +209,12 @@ does, and refuses to start above 0.5 per core; on macOS it reads
 
 ### Baselines
 
-These numbers already exist and set the scale of the work. The phase's
-baseline run replaces them with gate reports.
+These numbers predate the gate reports and set the scale of the work. The
+M5 Pro ones come from an 18-core MacBook that runs no gate, so they don't
+compare with a report from the Mac mini. The reports under
+`bench/gates/results/` are the baselines.
 
-| Measure | Today | Source |
+| Measure | Before the gates | Source |
 | --- | --- | --- |
 | JIT on six loop workloads, relative to LuaJIT | 5.3x to 39.3x the time | `bench/compare/results.md`, Graviton3, 16 December 2026 |
 | Cold self-build | 238 s wall, 609 s CPU | `bench/compiler-reuse/baseline.md`, M5 Pro, 12 December 2026 |
@@ -302,7 +304,7 @@ graph TD
     - The `throughput-checkpoint` gate compares Nupp with HotSpot run with `-XX:TieredStopAtLevel=1`, the AWFY fixture times that configuration, and `rulestest` holds the gate to it.
     - `bench/awfy/` vendors only the Java versions, and no gate or fixture runs LuaJIT.
   - [ ] `gates-baseline-runs` Run every gate on today's compiler
-    - `bench/gates/results/m5-pro.md` and `bench/gates/results/x86-64-linux.md` hold a report for every gate with today's fastest Nupp configuration, HotSpot C1, HotSpot, GraalVM and Rust, and the host details [Machine control](#machine-control) lists.
+    - `bench/gates/results/m1-mac-mini.md` and `bench/gates/results/x86-64-linux.md` hold a report for every gate with today's fastest Nupp configuration, HotSpot C1, HotSpot, GraalVM and Rust, and the host details [Machine control](#machine-control) lists.
   - [ ] `gates-bars-approval` Fix the gate bars against the baselines (**MANUAL**)
     - Door: one-way: every later phase of the rewrite lands or stops on these bars.
     - The owner fixes the rebuild budgets as numbers and confirms or changes each other bar in the [rewrite plan's gates](../planning/rewrite-core.md#gates), and the plan records the result.

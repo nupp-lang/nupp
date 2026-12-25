@@ -74,7 +74,7 @@ scripts that report each gate.
 | Tail latency | The 60 Hz game fixture and a libuv server under load | p99 and p999 within about 1.1 of the native reference | `core-latency-gate` |
 | Collector fallbacks | The fallback report | Zero fallbacks on the hot paths of the idiomatic fixtures, without annotations | `core-latency-gate` |
 
-The gates run on two machines: an Apple M5 Pro and one x86-64 Linux host.
+The gates run on two machines: an Apple M1 Mac mini and one x86-64 Linux host.
 
 ### Phases
 

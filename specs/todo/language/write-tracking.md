@@ -323,5 +323,5 @@ graph TD
   - [ ] `write-tracking-bench` Measure marking cost (R7)
     - `bench/write-tracking.bench.nupp` times a 10,000-row column update
       untracked, through `writable`, and row by row at each granularity,
-      and the phase PR records the results on the M5 Pro and the x86-64
-      Linux host.
+      and the phase PR records the results on the M1 Mac mini and the
+      x86-64 Linux host.

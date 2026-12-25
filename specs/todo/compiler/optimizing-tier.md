@@ -491,7 +491,7 @@ graph TD
     - A counted loop over a `Span<T>` indexed by its induction variable has no bounds check in its graph, and an index that leaves the span still panics at the same iteration, each in an in-process test.
 - [ ] `opt-checkpoint` Pass the throughput checkpoint (**PHASE**)
   - [ ] `opt-checkpoint-measured` Measure tier 2 against HotSpot limited to C1 (R8)
-    - `bench/gates/run --gate throughput-checkpoint` with tier 2 enabled reports a geometric mean at or below 1.0 on the M5 Pro and the x86-64 Linux host, and the phase PR records both reports with compile latency per machine instruction.
+    - `bench/gates/run --gate throughput-checkpoint` with tier 2 enabled reports a geometric mean at or below 1.0 on the M1 Mac mini and the x86-64 Linux host, and the phase PR records both reports with compile latency per machine instruction.
 - [ ] `opt-escape-and-vectors` Remove allocations and vectorize (**PHASE**) (**PARALLEL**)
   - [ ] `opt-escape` Analyze escape partially and replace scalars (R4)
     - An object that escapes on one path is allocated only on that path, one that never escapes has no allocation in the graph, after a deopt two aliases of a materialized object compare equal by identity, and a test that collects at every allocation while references live only in scalar-replaced objects gives the interpreter's result, each in an in-process test.
