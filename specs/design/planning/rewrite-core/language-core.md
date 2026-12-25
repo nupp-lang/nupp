@@ -361,14 +361,15 @@ to user types under the same rules.
 
 ### Errors
 
-A function that can fail in an expected way returns a result type, and the
-caller handles it with the existing narrowing rules. A panic is for a broken
-invariant: `error`, `assert`, a failed checked conversion, an overflow or an
+A function that can fail in an expected way returns a typed error as its
+last result, `T, E?`, where `E` satisfies the root `Error` interface, and
+the caller narrows on the error slot. A panic is for a broken invariant:
+`error`, `assert`, a failed checked conversion, an overflow or an
 out-of-bounds index. A panic unwinds to the nearest task or worker boundary,
-runs the cleanups of the scopes it leaves, and is reported there. General
-`pcall` is retired; a task boundary is where a program contains a panic. The
-existing `raises` effect and `@raises` documentation describe which calls can
-panic.
+runs the cleanups of the scopes it leaves, and arrives there as a `Panic`
+value. `pcall` and `xpcall` are retired. The `raises` effect and `@raises`
+documentation describe which calls can panic.
+[Error handling](../../../todo/language/error-handling.md) builds this.
 
 ### Closures and module state
 

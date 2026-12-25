@@ -30,6 +30,9 @@ the migration is open, then use the generated reference for the living API.
 
 ## Changes and replacements
 
+- Replace `pcall` and `xpcall` with typed results, task boundaries and
+  `assert.raises`, as [error handling](../../todo/language/error-handling.md)
+  says.
 - Compile text with `compiler.compile<T>` and files with `compiler.load<T>`.
   Both return `unit, nil` or `nil, err`. Evaluate with
   `unit:run(imports)`. Retire binary dumping and loading.
@@ -162,8 +165,9 @@ entry to the public tables when it ships.
 
 | Owner | Decision | Operations | Types, fields and values |
 | --- | --- | --- | --- |
-| Global | Keep | `assert`, `error`, `ipairs`, `next`, `pairs`, `pcall`, `print`, `rawequal`, `rawget`, `rawlen`, `select`, `tonumber`, `tostring`, `type` | `Set` |
-| Global | Keep | `warn`, `xpcall` |  |
+| Global | Keep | `assert`, `error`, `ipairs`, `next`, `pairs`, `print`, `rawequal`, `rawget`, `rawlen`, `select`, `tonumber`, `tostring`, `type` | `Set` |
+| Global | Keep | `warn` |  |
+| Global | Retire | `pcall`, `xpcall` |  |
 | Global | Change | `collectgarbage`, `getmetatable`, `rawset`, `require`, `setmetatable` |  |
 | `assert` | Keep | `contains`, `deepeq`, `eq`, `fail`, `falsy`, `ge`, `gt`, `isnil`, `istype`, `le`, `lt`, `matches`, `ne`, `near` |  |
 | `assert` | Keep | `notcontains`, `notmatches`, `notnil`, `raises`, `truthy` |  |
