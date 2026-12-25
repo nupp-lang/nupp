@@ -211,9 +211,7 @@ end
 
 --- Reports whether a host is attached to answer requests.
 ---
---- Natively that means an embedding application; a program run on its own has
---- no host. In a browser the page is always attached, though it may answer a
---- kind it does not know with a failure.
+--- A standalone program has no embedding application and returns `false`.
 --- @export
 export function attached(): boolean
     return provider.attached()

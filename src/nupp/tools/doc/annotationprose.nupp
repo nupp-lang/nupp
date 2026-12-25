@@ -120,7 +120,7 @@ It may decorate functions, methods, bindings, type declarations, C declarations,
 and record/interface fields. A use reports the suppressible
 [`deprecated`](docs/reference/lints.md#deprecated) lint; completion and semantic tokens carry
 the LSP deprecated tag and modifier; hover shows the reason and replacement; and
-generated documentation retains the annotation. It emits no Lua.
+generated documentation retains the annotation. It generates no runtime instructions.
 ]====],
     [
         "syntax"
@@ -238,7 +238,7 @@ sequence. It is useful for throughput-oriented inference and simulation where
 the caller validates an error bound rather than an element-exact answer:
 
 ```nupp
-local span = nupp.mem.span
+local span = bytes.span
 
 @relax("fp-transcendentals")
 @aot(target = "gpu")

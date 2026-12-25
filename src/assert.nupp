@@ -282,7 +282,7 @@ local function falsy(value: any, message: string?): any
     fail("expected a falsy value, got " .. show(value) .. (message and (": " .. message) or ""), 2)
 end
 
---- Requires a value to have the given Lua type and returns it.
+--- Requires a value to have the given runtime type and returns it.
 --- @raises string when the value has a different type
 --- @export
 local function isType(value: any, expected: string, message: string?): any

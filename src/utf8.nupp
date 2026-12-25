@@ -14,7 +14,7 @@ codepoint value to its bytes.
 
 ## Byte offsets
 
-Offsets here are 1-based, so they compose with Lua string positions and with
+In edition 1, offsets start at 1 and agree with string positions and with
 `string.sub` on the same text. This is the opposite of the zero-based offsets a
 [buffer](bytes.Buffer) uses, because those are offsets into storage rather
 than positions in text.
