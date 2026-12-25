@@ -59,18 +59,32 @@ local function shape(description: any): integer
     return bits
 end
 
+-- The typed opcodes the runtime names (chunk admission reads ENTER).
+const NAMED_TYPED: {[string]: boolean} = {TYPED_ENTER = true}
+
 -- Every opcode the core's handlers run, with its recipe, by id.
 local function described(): {any}
     local rows: {any} = {}
     for name in pairs(bytecode.opcodeIds()) do
         local description = bytecode.describe(name)
-        rows[#rows + 1] = {description = description, bits = shape(description), constant = constantName(name)}
+        rows[
+            #rows + 1
+        ] = {description = description, bits = shape(description), constant = constantName(name), named = true}
     end
     for name in pairs(bytecode.typedIds()) do
         local description = bytecode.describe(name)
+        -- A typed opcode is named by a constant only where the runtime reads
+        -- one; the rest are matched by id, since a module's top level holds
+        -- at most 200 locals.
+        local constant = "TYPED_" .. name:gsub("%.", "_")
         rows[
             #rows + 1
-        ] = {description = description, bits = shape(description), constant = "TYPED_" .. name:gsub("%.", "_")}
+        ] = {
+            description = description,
+            bits = shape(description),
+            constant = constant,
+            named = NAMED_TYPED[constant] == true
+        }
     end
     table.sort(rows, function(a: any, b: any): boolean
         return a.description.id < b.description.id
@@ -120,13 +134,17 @@ export function source(): string
     }
     local rows = described()
     for _, row in ipairs(rows) do
-        lines[#lines + 1] = "export const " .. row.constant .. ": uint64 = " .. row.description.id .. "ULL"
+        if row.named then
+            lines[#lines + 1] = "export const " .. row.constant .. ": uint64 = " .. row.description.id .. "ULL"
+        end
     end
     lines[#lines + 1] = ""
     lines[#lines + 1] = "-- The shape of opcode `op`, or 0 for one the core does not run."
     lines[#lines + 1] = "export function shape(op: uint64): uint64"
     for index, row in ipairs(rows) do
-        lines[#lines + 1] = (index == 1 and "    if" or "    elseif") .. " op == " .. row.constant .. " then"
+        local key = row.named and row.constant or row.description.id .. "ULL"
+        local named = row.named and "" or " -- " .. row.constant
+        lines[#lines + 1] = (index == 1 and "    if" or "    elseif") .. " op == " .. key .. " then" .. named
         lines[#lines + 1] = ("        return 0x%XULL"):format(row.bits)
     end
     lines[#lines + 1] = "    end"
