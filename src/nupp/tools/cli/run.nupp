@@ -83,6 +83,12 @@ local function run(options: any): integer
     if not path then
         return usageError("a program file is required")
     end
+    if values.core ~= nil and values.core ~= "typed" then
+        return usageError("--core takes `typed`")
+    end
+    if values.core == "typed" then
+        require("nupp.compiler.vm.coregraphexecutable").useTyped(true)
+    end
     local watching = values.watch == true
     if watching and not path:find("%.nupp$") then
         return usageError("--watch requires a .nupp program")
@@ -276,6 +282,11 @@ local record Run
     --- Write GPU operation costs and device timestamps to this JSONL file.
     @cli(value = "PATH")
     gpuCosts: string?
+
+    --- The interpreter to run on: `typed` holds the numbers the checker
+    --- typed unboxed, in the typed core's registers.
+    @cli(value = "INTERPRETER")
+    core: string?
 
     --- Program to compile and run.
     @cli(positional = "FILE")

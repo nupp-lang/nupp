@@ -176,7 +176,7 @@ export interface ScalarReader is own.Closeable
 
     --- Reads a 32-bit float in the machine's byte order.
     --- @param self this reader
-    --- @return the value, widened to a Lua number
+    --- @return the value, widened to a number
     --- @raises string when fewer than 4 bytes are left
     function readfloat32(self): float
         local raw = self:readbytes(4)

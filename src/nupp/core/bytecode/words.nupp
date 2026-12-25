@@ -1,0 +1,312 @@
+module nupp.core.bytecode.words
+
+--[[
+The typed instruction words of the image format
+(specs/design/planning/rewrite-core/typed-bytecode.md#instruction-words): each
+instruction is one 32-bit word, plus extension words when its operands do not
+fit.
+
+An opcode's form follows from its fields in the compiler's table
+(nupp.core.bytecode.opcodes):
+
+| Form | Head word | Opcodes |
+| --- | --- | --- |
+| `ABC` | `op:8 a:8 b:8 c:8` | Byte operands alone |
+| `AsBx` | `op:8 a:8 sbx:16` | A byte operand at `a` and `d` |
+| `sJ` | `op:8 sj:24` | `d` alone |
+| `ABC` and extension | `op:8 a:8 b:8 c:8`, then `d` in one word and `w` in two | Everything else |
+
+`EXT` puts an extended opcode's number in the byte after it and the
+instruction's head, with a zero opcode byte, in the word that follows. `WIDE`
+comes before an instruction whose operands outgrow its head: its three bytes
+are the high bytes of `a`, `b` and `c`, giving them 16 bits, or for `AsBx` the
+high byte of `a` and the high 16 bits of `sbx`, and for `sJ` the high 8 bits of
+`sj`, giving `d` its full 32.
+
+The 16-byte form today's instructions share with typed ones
+(nupp.compiler.vm.corebytecode) runs until today's are deleted; these words
+replace it then.
+]]
+
+const opcodes = require("nupp.core.bytecode.opcodes")
+
+--- The opcode that selects the extended space.
+export const EXT = 255
+
+--- The prefix that widens the next instruction's operands.
+export const WIDE = 254
+
+--- The forms an opcode's fields give it.
+export type Form = "ABC" | "AsBx" | "sJ" | "extended"
+
+--- One instruction: its opcode's name, then each operand in the order of its
+--- fields.
+export type Instruction = {any}
+
+--- What encoding and decoding read about each opcode.
+export type Table = {
+    byName: {[string]: opcodes.Opcode},
+    primary: {[integer]: opcodes.Opcode},
+    extended: {[integer]: opcodes.Opcode}
+}
+
+const WORD = 0xffffffff
+const BYTE = 0xff
+const HALF = 0xffff
+const SHORT_MIN = -0x8000
+const SHORT_MAX = 0x7fff
+const JUMP_MIN = -0x800000
+const JUMP_MAX = 0x7fffff
+const JUMP_BITS = 0xffffff
+const WIDE_BYTE_MAX = 0xffff
+const SIGNED_MIN = -0x80000000
+const SIGNED_MAX = 0x7fffffff
+
+local function fail(message: string): never
+    error("bytecode words: " .. message, 0)
+end
+
+--- The table of `list`'s opcodes, every opcode of the compiler's table by
+--- default.
+export function opcodeTable(list: {opcodes.Opcode}?): Table
+    local result: Table = {byName = {}, primary = {}, extended = {}}
+    for _, opcode in ipairs(list or opcodes.LIST) do
+        if opcode.number == EXT and not opcode.extended or opcode.number == WIDE and not opcode.extended then
+            fail(("%s takes number %d, which the format keeps"):format(opcode.name, opcode.number))
+        end
+        result.byName[opcode.name] = opcode
+        if opcode.extended then
+            result.extended[opcode.number] = opcode
+        else
+            result.primary[opcode.number] = opcode
+        end
+    end
+
+    return result
+end
+
+--- The form opcode `opcode`'s fields give it.
+export function form(opcode: opcodes.Opcode): Form
+    local bytes = 0
+    local d = false
+    local w = false
+    local aOnly = true
+    for _, field in ipairs(opcode.fields) do
+        if field.bytes == 1 then
+            bytes += 1
+            if field.offset ~= 1 then
+                aOnly = false
+            end
+        elseif field.bytes == 4 then
+            d = true
+        else
+            w = true
+        end
+    end
+    if w then
+        return "extended"
+    end
+    if not d then
+        return "ABC"
+    end
+    if bytes == 0 then
+        return "sJ"
+    end
+    if bytes == 1 and aOnly then
+        return "AsBx"
+    end
+
+    return "extended"
+end
+
+-- The 32 bits of signed `value`.
+local function unsigned(value: integer): integer
+    return value & WORD
+end
+
+-- The signed value of the low `bits` bits of `value`.
+local function signed(value: integer, bits: integer): integer
+    local top = 1 << (bits - 1)
+    local masked = value & ((1 << bits) - 1)
+    if masked >= top then
+        return masked - (1 << bits)
+    end
+
+    return masked
+end
+
+-- The words of `instruction` under opcode `opcode`, ahead of its EXT and
+-- WIDE words.
+local function headAndExtension(opcode: opcodes.Opcode, instruction: Instruction): ({integer}, integer?)
+    local shape = form(opcode)
+    local head: integer = 0
+    local wide: integer = 0
+    local widened = false
+    local extension: {integer} = {}
+    if #instruction ~= #opcode.fields + 1 then
+        fail(("%s takes %d operands, not %d"):format(opcode.name, #opcode.fields, #instruction - 1))
+    end
+    for index, field in ipairs(opcode.fields) do
+        local value = instruction[index + 1]
+        if math.type(value) ~= "integer" then
+            fail(("%s operand %d is not an integer"):format(opcode.name, index))
+        end
+        local operand = value as integer
+        if field.bytes == 1 then
+            if operand < 0 or operand > WIDE_BYTE_MAX then
+                fail(("%s operand %d does not fit 16 bits"):format(opcode.name, index))
+            end
+            head |= (operand & BYTE) << (8 * field.offset)
+            if operand > BYTE then
+                wide |= (operand >> 8) << (8 * field.offset)
+                widened = true
+            end
+        elseif field.bytes == 4 then
+            if operand < SIGNED_MIN or operand > SIGNED_MAX then
+                fail(("%s operand %d does not fit 32 signed bits"):format(opcode.name, index))
+            end
+            -- A prefix carries the displacement's high bits whichever operand
+            -- needed it, so a decoder reads all 32 whenever there is one.
+            if shape == "AsBx" then
+                head |= (operand & HALF) << 16
+                wide |= ((unsigned(operand) >> 16) & HALF) << 16
+                widened = widened or operand < SHORT_MIN or operand > SHORT_MAX
+            elseif shape == "sJ" then
+                head |= (operand & JUMP_BITS) << 8
+                wide |= ((unsigned(operand) >> 24) & BYTE) << 8
+                widened = widened or operand < JUMP_MIN or operand > JUMP_MAX
+            else
+                extension[#extension + 1] = unsigned(operand)
+            end
+        else
+            extension[#extension + 1] = operand & WORD
+            extension[#extension + 1] = (operand >> 32) & WORD
+        end
+    end
+    local words: {integer} = {}
+    if opcode.extended then
+        words[1] = EXT | (opcode.number << 8)
+        words[2] = head
+    else
+        words[1] = head | opcode.number
+    end
+    for _, word in ipairs(extension) do
+        words[#words + 1] = word
+    end
+
+    return words, widened and wide | WIDE or nil
+end
+
+--- Appends instruction `instruction`'s words to `out` under `codes`.
+export function encode(codes: Table, instruction: Instruction, out: {integer}): nil
+    local opcode = codes.byName[instruction[1] as string]
+    if opcode == nil then
+        fail(("no opcode %s"):format(tostring(instruction[1])))
+    end
+    local words, wide = headAndExtension(opcode, instruction)
+    if wide ~= nil then
+        out[#out + 1] = wide
+    end
+    for _, word in ipairs(words) do
+        out[#out + 1] = word
+    end
+end
+
+--- Every instruction of `instructions` as words, under `codes`.
+export function encodeAll(codes: Table, instructions: {Instruction}): {integer}
+    local out: {integer} = {}
+    for _, instruction in ipairs(instructions) do
+        encode(codes, instruction, out)
+    end
+
+    return out
+end
+
+-- The word at position `at` of `words`, or a refusal of a truncated stream.
+local function wordAt(words: {integer}, at: integer): integer
+    local word = words[at]
+    if word == nil then
+        fail(("the instruction at word %d is cut short"):format(at))
+    end
+    if word < 0 or word > WORD then
+        fail(("word %d is not 32 bits"):format(at))
+    end
+
+    return word
+end
+
+--- The instruction at word `at` of `words` under `codes`, and the position
+--- of the word after it.
+export function decode(codes: Table, words: {integer}, at: integer): (Instruction, integer)
+    local start = at
+    local word = wordAt(words, at)
+    local wide: integer = 0
+    if word & BYTE == WIDE then
+        wide = word
+        at += 1
+        word = wordAt(words, at)
+    end
+    local opcode: opcodes.Opcode? = nil
+    local head = word
+    if word & BYTE == EXT then
+        if word >> 16 ~= 0 then
+            fail(("EXT at word %d has bits beyond its opcode"):format(at))
+        end
+        opcode = codes.extended[(word >> 8) & BYTE]
+        at += 1
+        head = wordAt(words, at)
+        if head & BYTE ~= 0 then
+            fail(("the operands after EXT at word %d carry an opcode byte"):format(at - 1))
+        end
+    else
+        opcode = codes.primary[word & BYTE]
+    end
+    if opcode == nil then
+        fail(("no opcode is numbered %d at word %d"):format(word & BYTE, start))
+    end
+    local known = opcode as opcodes.Opcode
+    local shape = form(known)
+    local instruction: Instruction = {known.name}
+    at += 1
+    for index, field in ipairs(known.fields) do
+        local value = 0
+        if field.bytes == 1 then
+            local shift = 8 * field.offset
+            value = ((head >> shift) & BYTE) | (((wide >> shift) & BYTE) << 8)
+        elseif field.bytes == 4 then
+            if shape == "AsBx" and wide == 0 then
+                value = signed(head >> 16, 16)
+            elseif shape == "AsBx" then
+                value = signed((head >> 16) | (((wide >> 16) & HALF) << 16), 32)
+            elseif shape == "sJ" and wide == 0 then
+                value = signed(head >> 8, 24)
+            elseif shape == "sJ" then
+                value = signed((head >> 8) | (((wide >> 8) & BYTE) << 24), 32)
+            else
+                value = signed(wordAt(words, at), 32)
+                at += 1
+            end
+        else
+            local low = wordAt(words, at)
+            local high = wordAt(words, at + 1)
+            value = low | (high << 32)
+            at += 2
+        end
+        instruction[index + 1] = value
+    end
+
+    return instruction, at
+end
+
+--- Every instruction in `words` under `codes`.
+export function decodeAll(codes: Table, words: {integer}): {Instruction}
+    local out: {Instruction} = {}
+    local at: integer = 1
+    while at <= #words do
+        local instruction, after = decode(codes, words, at)
+        out[#out + 1] = instruction
+        at = after
+    end
+
+    return out
+end

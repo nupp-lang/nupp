@@ -1,0 +1,15 @@
+module nupp.build.declarations.main
+
+-- Writes the typed core's generated modules: `nupp run` this file from the
+-- repository root, optionally naming the root.
+--
+--     nupp run src/nupp/build/declarations/main.nupp [ROOT]
+
+local declarations = require("nupp.build.declarations")
+
+local arguments: {string} = {...}
+local root = arguments[1] or "."
+
+for _, path in ipairs({declarations.STEP_PATH, declarations.TABLE_PATH}) do
+    print(declarations.write(root, path))
+end

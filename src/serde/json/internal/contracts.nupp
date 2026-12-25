@@ -100,7 +100,7 @@ export interface Writer is own.Closeable
     key: function(exclusive self: Writer, name: string): Writer borrows (self)
         & function(exclusive self: Writer, name: EncodedString): Writer borrows (self)
 
-    --- Appends a complete Lua value.
+    --- Appends a complete value.
     ---
     --- ```nupp
     --- local out = bytes.Buffer.create()

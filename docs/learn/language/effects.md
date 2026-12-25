@@ -256,9 +256,9 @@ scheduling decision a `suspends` contract permits.
 
 ## Allocation and raising regions
 
-`@noalloc do ... end` requires every reachable modeled operation to avoid Nupp-
-or Lua-managed allocation, and `@noraise do ... end` independently requires that
-no modeled path raises a catchable Nupp or Lua error. Both are lexical static
+`@noalloc do ... end` requires every reachable modeled operation to avoid
+VM-managed allocation, and `@noraise do ... end` independently requires that
+no modeled path raises a catchable error. Both are lexical static
 checks and erase to ordinary `do` blocks, with no guard and no protected call.
 
 ```nupp

@@ -4,9 +4,8 @@ order: 660
 
 # Grammar
 
-Nupp's syntax is one ABNF grammar, embedded below straight from
-`docs/grammar.abnf` rather than retyped. The parser is checked against that
-file, so this page cannot drift from what actually parses.
+The grammar describes the syntax of Nupp source files. Each rule names
+a construct and the tokens that form it.
 
 ```abnf
 funcbody       = "(" [parlist] ")" block "end"

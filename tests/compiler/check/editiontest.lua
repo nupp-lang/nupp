@@ -274,6 +274,82 @@ end
 
 -- What the manifest says reaches the checker through the package: one source,
 -- two manifests, two results.
+-- What running `src` as a module of a package of `edition` raises, or nil.
+local function raised(src, edition)
+    local ok, problem = pcall(run, src, edition)
+    if ok then
+        return nil
+    end
+
+    return tostring(problem)
+end
+
+function M.aStringMadeFromBytesIsCheckedInEditionTwo()
+    testAssert.eq(run("return string.char(104, 0xC3, 0xA9)\n", 2), "h\195\169", "valid text passes")
+    local problem = raised("return string.char(104, 255)\n", 2)
+    testAssert(problem and problem:find("invalid UTF-8", 1, true), "edition 2 refuses a byte that is not text")
+    testAssert(problem:find("`bytes`", 1, true), "and names bytes: " .. problem)
+    testAssert.eq(run("return string.char(104, 255)\n", 1), "h\255", "edition 1 keeps binary data in a string")
+    local buffered = "local buffer = bytes.Buffer.create()\nlocal lease = buffer:reserve(2)\n"
+        .. "do\n    local span = lease:span()\n    span[%d], span[%d] = 104, %d\nend\n"
+        .. "lease:commit(2)\nreturn buffer:tostring()\n"
+    testAssert.eq(run(buffered:format(0, 1, 105), 2), "hi", "a buffer of text makes a string")
+    local refused = raised(buffered:format(0, 1, 255), 2)
+    testAssert(refused and refused:find("invalid UTF-8", 1, true), "a buffer's bytes are checked as they become a string")
+    testAssert.eq(run(buffered:format(1, 2, 255), 1), "h\255", "edition 1 makes any string of a buffer")
+end
+
+function M.aStringReadFromAFileIsCheckedInEditionTwo()
+    local dir = tempProject({["text.txt"] = "caf\195\169\n", ["binary.bin"] = "a\255\n"})
+    local text, binary = fs.join(dir, "text.txt"), fs.join(dir, "binary.bin")
+    local function reading(path, how)
+        return ('local f = assert(io.open(%q, "rb"))\nlocal got = %s\nf:close()\nreturn tostring(got)\n'):format(path, how)
+    end
+    testAssert.eq(run(reading(text, 'f:read("a")'), 2), "caf\195\169\n", "a file of text reads")
+    testAssert.eq(run(reading(binary, 'f:read("a")'), 1), "a\255\n", "edition 1 reads any bytes")
+    for _, how in ipairs({'f:read("a")', 'f:read("l", "l")', 'f:lines()()'}) do
+        local problem = raised(reading(binary, how), 2)
+        testAssert(problem and problem:find("invalid UTF-8", 1, true), how .. " refuses binary data in edition 2")
+    end
+    local lines = ("local n = 0\nfor line in io.lines(%q) do n = n + #line end\nreturn n\n")
+    testAssert.eq(run(lines:format(text), 2), 5, "io.lines reads text")
+    testAssert(raised(lines:format(binary), 2), "io.lines refuses binary data in edition 2")
+    remove(dir)
+end
+
+-- The call `src`'s first statement makes, checked as edition `edition`.
+local function checkedCall(src, edition)
+    local result = parser.parse(src, "test.nupp")
+    testAssert.eq(#result.errors, 0, "syntax errors in test source")
+    check.check(result, "test.nupp", envMod.new("."), {edition = edition})
+    local stat = result.root.blocks[1].stats
+    local last = stat[#stat]
+
+    return (last.exprs or {})[1]
+end
+
+-- The `utf8` function a call was handed to, or nil when it was left alone.
+local function checkedBy(call)
+    local callee = call and call.kind == "call" and call.obj
+    local loader = callee and callee.kind == "dotIndex" and callee.obj
+    if loader and loader.kind == "call" and loader.obj.kind == "name" and loader.obj.token.text == "require" then
+        return callee.name.text
+    end
+
+    return nil
+end
+
+function M.aStringReceivedFromCIsCheckedInEditionTwo()
+    local src = "cdef function getenv(name: cstring): cstring?\nlocal home = getenv(\"HOME\")\n"
+    testAssert.eq(checkedBy(checkedCall(src, 2)), "checkedc", "a C string is checked where it arrives")
+    testAssert.eq(checkedBy(checkedCall(src, 1)), nil, "edition 1 takes it as it comes")
+    testAssert.eq(
+        checkedBy(checkedCall("local function name(): string return \"x\" end\nlocal got = name()\n", 2)),
+        nil,
+        "a Nupp function's string is text already"
+    )
+end
+
 function M.thePackageManifestChoosesTheEdition()
     local source = "local count: number = 1\nreturn count\n"
 

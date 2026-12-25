@@ -12,7 +12,7 @@ export type StreamMode = "pipe" | "inherit" | "null"
 export type ErrorMode = Error.Mode
 
 export type Options = {
-    --- Lua file mode, "r" by default. On Windows, "rb" and "wb" disable text
+    --- File mode, "r" by default. On Windows, "rb" and "wb" disable text
     --- translation for File methods. Byte streams and `communicate` stay binary.
     mode: ("r" | "w" | "rb" | "wb")?,
 

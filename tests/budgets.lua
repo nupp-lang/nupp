@@ -28,6 +28,10 @@ M.SLACK = 0.25
 --- given 1.6 times what it took, rounded up, so the slack is not spent on the
 --- runner's noise.
 M.DECLARED = {
+    bytecodeformattest = {
+        seconds = 51,
+        reason = "31.8 s alone on a local Linux arm64 host on 24 December 2026, loading included: it compiles the format modules it reaches by name"
+    },
     compressionnativeprovidertest = {
         seconds = 54,
         reason = "33.2 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
@@ -59,6 +63,10 @@ M.DECLARED = {
     conformanceplacementtest = {
         seconds = 55,
         reason = "34.0 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
+    },
+    declarationstest = {
+        seconds = 60,
+        reason = "37.1 s alone on a local Linux arm64 host on 24 December 2026, loading included: it parses and generates every family file"
     },
     digestboundarytest = {
         seconds = 60,

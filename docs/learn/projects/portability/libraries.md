@@ -1,4 +1,4 @@
-# Portable Lua libraries
+# Portable libraries
 
 Use integer operators for masks, including inside
 [compile-time blocks](../../language/comptime.md). For a fixed word width,
@@ -18,22 +18,12 @@ Nupp has no built-in `bit` module or global. An import of `bit` now
 requires a module supplied by your project.
 For foreign functions, use [checked C declarations](../../runtime/c-interop/index.md).
 
-## Target implementations
+## Library dependencies
 
-Storage and struct operations use private runtime contracts. Their layouts and
-scalar codecs agree with the representation compiled into the program.
-[`bytes.Buffer`](../../runtime/data/bytes.md) owns growable FIFO byte storage.
-Borrowed spans retain its storage for the duration of their loan. Serialization
-belongs to [](serde).
-
-Each GPU context retains its device methods. CPU workgroups and tensor layout
-operations are ordinary code. HTTP clients are created with
-`io.http.Client.create(options)` and retain their response and body cleanup
-responsibilities.
-
-Host code pumps network events with `io.net.pump(milliseconds)`. Processes
-return plain `io.Process.Exit` data containing `exitcode`, `killed`, and
-`timedout`.
+Keep public types and implementations together in `.nupp` source files.
+A library with only Nupp modules needs an include path in its
+[manifest](../build.md). If a module calls a C library, declare that
+dependency and check that it builds on each platform you support.
 
 ## Workers
 

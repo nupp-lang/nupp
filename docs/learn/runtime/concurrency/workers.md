@@ -201,7 +201,7 @@ a pool or a thread per task.
 Submission chooses the lane with the fewest unsettled tasks. Each lane runs
 one task at a time in its own VM state, while different lanes run in parallel.
 The lanes remain alive until process exit so repeated short scopes do not pay
-Lua-state startup for every task.
+VM startup for every task.
 
 The scheduler also owns one suspension readiness source. A poll pass drains
 available replies from every lane and wakes the tasks that settled. Awaiting
@@ -263,7 +263,7 @@ end
 
 ## Dedicated workers
 
-`scope:worker(arguments..., entry)` starts a dedicated thread or Web Worker.
+`scope:worker(arguments..., entry)` starts a dedicated thread.
 It uses the same sendable functions, result packs, task methods, and scope
 limits as `work`, with a separate host limit of 64 dedicated workers. Admission
 never queues behind pooled jobs; exhausting the dedicated limit raises an
@@ -399,7 +399,7 @@ value is still an ordinary closure when called directly; outlining is additional
 worker metadata, not a different local calling convention.
 
 Module locals are reconstructed independently when that module loads in a lane.
-Activation locals are copied as captures. In neither case does a Lua upvalue or
+Activation locals are copied as captures. In neither case does an upvalue or
 heap identity cross between states.
 
 A callable held as a value keeps the guarantee only where the type says so, so a
@@ -509,8 +509,8 @@ running, and so do tasks whose values use records it already carries.
 
 One exception to the ownership refusal is deliberate. A worker parameter may
 take a [](table.Array) array of a fixed-width element, and an affine result
-may return one; neither is a copy. The array's storage lives in neither Lua
-heap, so the message hands its pointer across and the receiving lane becomes
+may return one; neither is a copy. The array's storage lives outside both VM
+heaps, so the message hands its pointer across and the receiving lane becomes
 the one owner. The submission consumes the sender's binding, so touching it
 afterwards is a compile error at the send site, and an affine result moves
 ownership back to whichever lane awaits the task.
@@ -605,7 +605,7 @@ handled where the scope is left, not by awaiting the task that carries it. Where
 each item should keep its own outcome, give each one a scope of its own, as the
 [fan-out](#fanning-out-over-a-list) children do, and catch there.
 
-A running task is not preempted. Lua and foreign code have no safe general
+A running task is not preempted. Nupp and foreign code have no safe general
 interruption point, so leaving a scope waits for a task that is already running.
 A bounded function can cooperate by calling `tasks.checkpoint()`:
 

@@ -708,7 +708,7 @@ local function blockingFileCall(state: any, operation: any, ...: any): ...any
     return finish(pcall(operation, ...))
 end
 
---- A running child with Lua file operations and process controls.
+--- A running child with file operations and process controls.
 ---
 --- Explicit `close` closes its pipes and waits for normal completion. Dropping
 --- an unfinished owner terminates and reaps it. Reading a stream or waiting
@@ -771,12 +771,12 @@ record process.Process is io.File, own.Affine<self._drop>
         return create(self)
     end
 
-    --- Reads stdout using Lua file formats and EOF conventions.
+    --- Reads stdout using file formats and EOF conventions.
     function read(self, ...: any): ...any
         return file.read(self, ...)
     end
 
-    --- Iterates over stdout using Lua file formats.
+    --- Iterates over stdout using file formats.
     --- A step that waits for output suspends under a scheduler, as `read` does,
     --- and blocks without one.
     function lines(self, ...: any): function(): ...any
@@ -1018,7 +1018,7 @@ record process.Process is io.File, own.Affine<self._drop>
     --- @raises string when closing a stream or releasing the child fails
     @private teardown: function(borrows self: process.Process): nil
 
-    --- Closes the pipes and waits for normal child completion, as Lua popen does.
+    --- Closes the pipes and waits for normal child completion.
     ---
     --- Like every close, it does not suspend: it blocks until the child exits. Under
     --- a scheduler, `wait` first; a close after the exit is settled returns at once.

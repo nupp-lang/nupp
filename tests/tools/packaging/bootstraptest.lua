@@ -216,7 +216,11 @@ function M.theTestRunnerCarriesEverySourceButTheNativeCore()
     for path in listing:lines() do
         if path:match("%.nupp$") then
             checked = checked + 1
-            local core = (path:match("^src/nupp/runtime/core/") or path:match("^src/nupp/core/"))
+            local core = (
+                path:match("^src/nupp/runtime/core/")
+                or path:match("^src/nupp/runtime/typed/")
+                or path:match("^src/nupp/core/")
+            )
                 and not SHARED_CORE[path]
             local matched = false
             for _, matches in ipairs(matchers) do

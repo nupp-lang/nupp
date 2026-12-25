@@ -140,13 +140,13 @@ local record Namespaces
         --- `true` or `false`.
         @readonly bool: @comptime type,
 
-        --- A Lua string.
+        --- A string of bytes.
         @readonly string: @comptime type,
 
-        --- A double-precision number.
+        --- An integer or a floating-point value.
         @readonly number: @comptime type,
 
-        --- A number known to be integral.
+        --- A signed 64-bit integer.
         @readonly integer: @comptime type,
 
         --- Any table shape, compatible with every table type in both directions,
@@ -159,7 +159,7 @@ local record Namespaces
         --- Userdata.
         @readonly userdata: @comptime type,
 
-        --- An established binary32 Lua number; widens to `number`.
+        --- A binary64 floating-point value.
         @readonly float: @comptime type,
 
         --- Any cdata value.
@@ -177,10 +177,10 @@ local record Namespaces
         --- Signed physical storage; loads as `int32`.
         @readonly int16: @comptime type,
 
-        --- An established signed 32-bit Lua integer.
+        --- An established signed 32-bit integer.
         @readonly int32: @comptime type,
 
-        --- A signed 64-bit integer, as in `1LL`.
+        --- An alias of `integer`.
         @readonly int64: @comptime type,
 
         --- Unsigned physical storage; loads as `uint32`.
@@ -189,7 +189,7 @@ local record Namespaces
         --- Unsigned physical storage; loads as `uint32`.
         @readonly uint16: @comptime type,
 
-        --- An established unsigned 32-bit Lua integer.
+        --- An established unsigned 32-bit integer.
         @readonly uint32: @comptime type,
 
         --- An unsigned 64-bit integer, as in `1ULL`.
@@ -244,7 +244,7 @@ local record Namespaces
         --- @raises string when the base is not a string or the bounds are empty
         @readonly len: @comptime function(base: type, min: integer, max: integer): type,
 
-        --- The Lua array `{element}`, with integer keys and no fixed length.
+        --- The array `{element}`, with integer keys and no fixed length.
         --- @param element the element type
         --- @return the array type
         @readonly array: @comptime function(element: type): type,
@@ -384,7 +384,7 @@ local record Namespaces
         --- @raises string when there are more modes than slots or a mode is invalid
         @readonly pack: @comptime function(head: {type}, tail: type?, modes: {string}?): typepack,
 
-        --- Computes the arguments consumed by a literal Lua format string.
+        --- Computes the arguments consumed by a literal format string.
         ---
         --- A broad string produces an open `any` pack. `%?` is reserved for
         --- compiler-lowered formatting APIs.

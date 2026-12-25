@@ -1,0 +1,293 @@
+module nupp.compiler.vm.coretyping
+
+--[[
+Which values of a function's graph the typed interpreter
+(specs/todo/compiler/core-interpreter.md) holds unboxed: an integer (`i`) or
+a float (`f`) slot instead of a value slot. The graph's values are all
+tagged; the checked types say which of them are numbers of one kind:
+
+- a parameter the checker typed `int64` or `float64`, which the function
+  unboxes on entry;
+- a numeric constant;
+- a call's result whose callee the checker typed so, unboxed when it lands;
+- what arithmetic on typed operands makes, by `rule`;
+- a block parameter every edge into it passes a value of the same class.
+
+Every other value stays a value slot. A typed value an operation without a
+typed form reads is boxed for it, so the classes this answers only decide
+where a number lives, never what an operation means beyond the integer
+forms' overflow trap.
+]]
+
+local corelibrary = require("nupp.compiler.vm.corelibrary")
+
+-- The library calls arithmetic on operands not known to be numbers makes.
+const DIVIDE = 6
+const FLOOR_DIVIDE = 7
+const UNM = 33
+
+-- The class a checked kind's values take, if any.
+const KIND_CLASSES: {[string]: string} = {int64 = "i", integer = "i", float64 = "f", float = "f"}
+
+--- The class of checked kind `kind`, or nil when its values stay tagged.
+export function kindClass(kind: string?): string?
+    if kind == nil then
+        return nil
+    end
+
+    return KIND_CLASSES[kind as string]
+end
+
+--- What operation `op` with operands `args` makes from operand classes
+--- `classes` (each `i`, `f` or nil): the typed opcode and the class of its
+--- result, or nil when it has no typed form. A comparison's result is a
+--- Boolean value (`v`). `convert` names the operands an integer is
+--- converted to a float for.
+export function rule(op: string, args: {integer}, classes: {string?}): (string?, string?, boolean?)
+    local a, b = classes[1], classes[2]
+    local _ = switch op do
+        case "Add", "Sub", "Mul" -> do
+            local name = op == "Add" and "ADD" or op == "Sub" and "SUB" or "MUL"
+            if a == "i" and b == "i" then
+                return name .. ".I64", "i", false
+            elseif a ~= nil and b ~= nil then
+                return name .. ".F64", "f", a == "i" or b == "i"
+            end
+            yield nil
+        end
+        case "Mod" -> do
+            if a == "i" and b == "i" then
+                return "MOD.I64", "i", false
+            end
+            yield nil
+        end
+        case "Lt", "Le", "Eq" -> do
+            local name = op == "Lt" and "LT" or op == "Le" and "LE" or "EQ"
+            if a == "i" and b == "i" then
+                return name .. ".I64", "v", false
+            elseif a == "f" and b == "f" then
+                return name .. ".F64", "v", false
+            end
+            yield nil
+        end
+        case "Move" -> do
+            if a ~= nil then
+                return a == "i" and "MOV.I" or "MOV.F", a, false
+            end
+            yield nil
+        end
+        case "LibCall" -> do
+            local id, method, forward = corelibrary.split(args[1])
+            if method or forward then
+                return nil, nil, nil
+            end
+            -- The value operands follow the id.
+            local x, y = classes[2], classes[3]
+            local count = #args - 1
+            if id == DIVIDE and count == 2 and x ~= nil and y ~= nil then
+                return "DIV.F64", "f", x == "i" or y == "i"
+            elseif id == FLOOR_DIVIDE and count == 2 and x == "i" and y == "i" then
+                return "IDIV.I64", "i", false
+            elseif id == UNM and count == 1 and x ~= nil then
+                return x == "i" and "NEG.I64" or "NEG.F64", x, false
+            end
+            yield nil
+        end
+        else -> nil
+    end
+
+    return nil, nil, nil
+end
+
+-- The class of constant `constant` of a graph, if it is a number.
+
+--- The integer sums of `g` that wrap rather than trap: an `Add` whose sum
+--- is compared with one of its own operands is a wrap check, as a numeric
+--- loop's step is (nupp.compiler.vm.taggedstatements), so the check sees the
+--- wrapped sum it asks about. An unsigned loop compares both with their sign
+--- bits flipped, by `BXOR`, which the check sees through.
+export function wrapChecked(g: any): {[integer]: boolean}
+    local sums: {[integer]: {integer}} = {}
+    local flipped: {[integer]: integer} = {}
+    local bxor = corelibrary.id("BXOR")
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local dst = block.dst[at]
+            if dst ~= nil and dst ~= 0 then
+                local args = block.args[at]
+                if op == "Add" then
+                    sums[dst as integer] = args
+                elseif op == "LibCall" and corelibrary.split(args[1]) == bxor then
+                    flipped[dst as integer] = args[2]
+                end
+            end
+        end
+    end
+
+    local function unflipped(value: integer): integer
+        return flipped[value] or value
+    end
+
+    local wrapping: {[integer]: boolean} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "Lt" or op == "Le" then
+                local args = block.args[at]
+                for side = 1, 2 do
+                    local sum, other = unflipped(args[side]), unflipped(args[3 - side])
+                    local operands = sums[sum]
+                    if operands ~= nil and (operands[1] == other or operands[2] == other) then
+                        wrapping[sum] = true
+                    end
+                end
+            end
+        end
+    end
+
+    return wrapping
+end
+
+local function constantClass(constant: any): string?
+    if constant == nil then
+        return nil
+    elseif constant.kind == "int64" then
+        return "i"
+    elseif constant.kind == "num" then
+        return "f"
+    end
+
+    return nil
+end
+
+--- The class of each typed value of graph `g`, by value id. `owner` is its
+--- checked owner (its `paramKinds`), and `resultOf(term)` the checked result
+--- kind of the function invoke terminator `term` calls, when it is known.
+export function classes(g: any, owner: any, resultOf: function(any): string?): {[integer]: string}
+    local class: {[integer]: string} = {}
+    -- A value's class once known: `i`, `f`, or `v` for a tagged one. A
+    -- block parameter no edge has reached yet is unknown, and loops settle
+    -- from there.
+    local paramKinds = owner and owner.paramKinds or {}
+    if #paramKinds == g.nparams then
+        for index = 1, g.nparams as integer do
+            class[index] = kindClass(paramKinds[index]) or "v"
+        end
+    else
+        for index = 1, g.nparams as integer do
+            class[index] = "v"
+        end
+    end
+
+    local function classOf(value: integer?): string?
+        if value == nil then
+            return nil
+        end
+        local known = class[value as integer]
+        if known == "i" or known == "f" then
+            return known
+        end
+
+        return nil
+    end
+
+    -- Meets class `incoming` into block parameter `value`.
+    local changed = true
+    -- Once the classes settle, a value still unknown -- one that reads
+    -- something the graph never defines -- is tagged, and they settle again.
+    local settling = false
+
+    local function meet(value: integer, incoming: string?): nil
+        local held = class[value]
+        local next: string = incoming or "v"
+        if held ~= nil and held ~= next then
+            next = "v"
+        end
+        if held ~= next then
+            class[value] = next
+            changed = true
+        end
+    end
+
+    local function edgeClasses(edge: any, results: {string}): nil
+        local params = g.blocks[edge.target].params
+        for index, from in ipairs(results) do
+            meet(params[index], from ~= "v" and from or nil)
+        end
+        for index, value in ipairs(edge.args) do
+            local from = class[value]
+            -- An argument not yet known leaves the parameter as it is, until
+            -- the classes settle; then it is tagged.
+            if from ~= nil or settling then
+                meet(params[#results + index], from ~= "v" and from or nil)
+            end
+        end
+    end
+
+    local rounds = 0
+    while changed or not settling do
+        if not changed then
+            settling = true
+        end
+        changed = false
+        rounds += 1
+        assert(rounds < 1000, "core typing does not settle")
+        for _, block in ipairs(g.blocks) do
+            for at, op in ipairs(block.op) do
+                local dst = block.dst[at]
+                if dst ~= nil and dst ~= 0 then
+                    local args = block.args[at]
+                    local result: string? = nil
+                    if op == "K" then
+                        result = constantClass(g.constants[(args[1] as integer) + 1]) or "v"
+                    else
+                        local operandClasses: {string?} = {}
+                        local pending = false
+                        local first = op == "LibCall" and 2 or 1
+                        if op == "LibCall" then
+                            operandClasses[1] = nil
+                        end
+                        for index = first, #args do
+                            local value = args[index]
+                            if class[value] == nil and not settling then
+                                pending = true
+                            end
+                            operandClasses[index] = classOf(value)
+                        end
+                        if not pending then
+                            local _, made = rule(op, args, operandClasses)
+                            result = made or "v"
+                        end
+                    end
+                    if result ~= nil and class[dst] ~= result then
+                        class[dst] = result as string
+                        changed = true
+                    end
+                end
+            end
+            local term = block.term
+            if term.kind == "jump" or term.kind == "branch" then
+                for _, edge in ipairs(term.edges) do
+                    edgeClasses(edge, {})
+                end
+            elseif term.kind == "invoke" then
+                local results: {string} = {}
+                local count: integer = term.results and #term.results or term.result ~= nil and 1 or 0
+                -- An open call's one result is the pack of all of them.
+                local single = not term.open and resultOf(term) or nil
+                for index = 1, count do
+                    results[index] = count == 1 and kindClass(single) or "v"
+                end
+                edgeClasses(term.edges[1], results)
+            end
+        end
+    end
+    -- What no edge reached is never run: tagged, as the graph has it.
+    local out: {[integer]: string} = {}
+    for value, held in pairs(class) do
+        if held == "i" or held == "f" then
+            out[value] = held
+        end
+    end
+
+    return out
+end

@@ -4,9 +4,8 @@ order: 6
 
 # Learn Nupp
 
-Nupp adds checked types, explicit resource contracts, concurrency, and native
-compilation to Lua source. Start with a project, then follow the subject that
-matches the code you are building.
+Create a project and run its start task. The examples use the
+[default edition](projects/build.md#editions) unless they say otherwise.
 
 ```bash
 nupp init app hello
@@ -31,7 +30,7 @@ language.
 
 ## Building and measuring
 
-[Project builds](projects/build.md) owns targets, dependencies, and artifacts.
+[Project builds](projects/build.md) covers targets, dependencies, and artifacts.
 [Builtin libraries](projects/builtins.md) covers which C-backed libraries a
 binary carries and how to strip them.
 [Performance](performance/index.md) covers what the VM runs and how to measure

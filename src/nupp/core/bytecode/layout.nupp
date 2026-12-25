@@ -1,0 +1,215 @@
+module nupp.core.bytecode.layout
+
+--[[
+A function's frame layout table in the image format
+(specs/design/planning/rewrite-core/typed-bytecode.md#frame-layout-table):
+each slot's kind, the struct ranges and their layout ids, the live reference
+slots at each safepoint, the cleanup records in release order, and whether the
+function may suspend. The collector reads its root maps, and the verifier
+checks code against it.
+
+In words: the slot count and the kinds four to a word; the struct count and a
+first slot, count and layout id for each; the safepoint count and, for each, its
+instruction position and a bitset of slots, 32 to a word; the cleanup count
+and a slot and kind for each; and a flags word whose low bit is suspension.
+]]
+
+--- The kinds a slot may have, by their code.
+export const KINDS: {string} = {"raw", "vec", "ref.gc", "ref.frame", "ref.region", "ref.owned", "box"}
+
+--- The records a cleanup may be, by their code.
+export const CLEANUPS: {string} = {"defer", "affine"}
+
+--- A struct local's slots and the layout they come from.
+export type Range = {
+    first: integer,
+    count: integer,
+    layout: integer
+}
+
+--- A safepoint's instruction and the reference slots live at it, ascending.
+export type Safepoint = {
+    position: integer,
+    live: {integer}
+}
+
+--- One cleanup the frame runs: the slot it releases and why.
+export type Cleanup = {
+    slot: integer,
+    kind: string
+}
+
+--- A function's frame layout table. Slots count from 0.
+export type Layout = {
+    kinds: {string},
+    structs: {Range},
+    safepoints: {Safepoint},
+    cleanups: {Cleanup},
+    suspends: boolean
+}
+
+const BYTE = 0xff
+const KINDS_PER_WORD = 4
+const BITS_PER_WORD = 32
+const SUSPENDS = 1
+
+local function fail(message: string): never
+    error("frame layout: " .. message, 0)
+end
+
+-- Each name of `names` by its code.
+local function codes(names: {string}): {[string]: integer}
+    local result: {[string]: integer} = {}
+    for code, name in ipairs(names) do
+        result[name] = code
+    end
+
+    return result
+end
+
+const KIND_CODES = codes(KINDS)
+const CLEANUP_CODES = codes(CLEANUPS)
+
+-- Whether a slot of kind `kind` is a root a safepoint names.
+local function traced(kind: string): boolean
+    return kind == "box" or kind:sub(1, 4) == "ref."
+end
+
+-- The number of words `count` items take at `per` to a word.
+local function wordsFor(count: integer, per: integer): integer
+    return (count + per - 1) // per
+end
+
+-- Refuses slot `slot` outside a frame of `count` slots.
+local function inFrame(slot: integer, count: integer, what: string): nil
+    if math.type(slot) ~= "integer" or slot < 0 or slot >= count then
+        fail(("%s names slot %s of a frame of %d"):format(what, tostring(slot), count))
+    end
+end
+
+--- Appends layout `layout`'s words to `out`.
+export function encode(layout: Layout, out: {integer}): nil
+    local count = #layout.kinds
+    out[#out + 1] = count
+    for word = 0, wordsFor(count, KINDS_PER_WORD) - 1 do
+        local packed: integer = 0
+        for lane = 0, KINDS_PER_WORD - 1 do
+            local kind = layout.kinds[word * KINDS_PER_WORD + lane + 1]
+            if kind ~= nil then
+                local code = KIND_CODES[kind as string]
+                if code == nil then
+                    fail(("slot %d has no kind %s"):format(word * KINDS_PER_WORD + lane, kind as string))
+                end
+                packed |= (code as integer) << (8 * lane)
+            end
+        end
+        out[#out + 1] = packed
+    end
+
+    out[#out + 1] = #layout.structs
+    for _, range in ipairs(layout.structs) do
+        inFrame(range.first, count, "a struct range")
+        inFrame(range.first + range.count - 1, count, "a struct range")
+        out[#out + 1] = range.first
+        out[#out + 1] = range.count
+        out[#out + 1] = range.layout
+    end
+
+    out[#out + 1] = #layout.safepoints
+    local last = -1
+    for _, point in ipairs(layout.safepoints) do
+        if point.position <= last then
+            fail(("safepoint %d does not follow the one before it"):format(point.position))
+        end
+        last = point.position
+        local bits: {integer} = {}
+        for word = 1, wordsFor(count, BITS_PER_WORD) do
+            bits[word] = 0
+        end
+        for _, slot in ipairs(point.live) do
+            inFrame(slot, count, ("safepoint %d"):format(point.position))
+            if not traced(layout.kinds[slot + 1]) then
+                fail(("safepoint %d names slot %d, a %s slot"):format(point.position, slot, layout.kinds[slot + 1]))
+            end
+            local word = slot // BITS_PER_WORD + 1
+            bits[word] |= 1 << (slot % BITS_PER_WORD)
+        end
+        out[#out + 1] = point.position
+        for _, word in ipairs(bits) do
+            out[#out + 1] = word
+        end
+    end
+
+    out[#out + 1] = #layout.cleanups
+    for _, cleanup in ipairs(layout.cleanups) do
+        inFrame(cleanup.slot, count, "a cleanup")
+        local code = CLEANUP_CODES[cleanup.kind]
+        if code == nil then
+            fail(("a cleanup has no kind %s"):format(tostring(cleanup.kind)))
+        end
+        out[#out + 1] = cleanup.slot
+        out[#out + 1] = code as integer
+    end
+
+    out[#out + 1] = layout.suspends and SUSPENDS or 0
+end
+
+--- The layout at word `at` of `words`, and the position of the word after
+--- it.
+export function decode(words: {integer}, at: integer): (Layout, integer)
+    local function take(): integer
+        local word = words[at]
+        if word == nil then
+            fail(("the table is cut short at word %d"):format(at))
+        end
+        at += 1
+
+        return word as integer
+    end
+
+    local layout: Layout = {kinds = {}, structs = {}, safepoints = {}, cleanups = {}, suspends = false}
+    local count = take()
+    for word = 0, wordsFor(count, KINDS_PER_WORD) - 1 do
+        local packed = take()
+        for lane = 0, KINDS_PER_WORD - 1 do
+            local slot = word * KINDS_PER_WORD + lane
+            if slot < count then
+                local kind = KINDS[(packed >> (8 * lane)) & BYTE]
+                if kind == nil then
+                    fail(("slot %d has no kind"):format(slot))
+                end
+                layout.kinds[slot + 1] = kind as string
+            end
+        end
+    end
+
+    for index = 1, take() do
+        layout.structs[index] = {first = take(), count = take(), layout = take()}
+    end
+
+    for index = 1, take() do
+        local point: Safepoint = {position = take(), live = {}}
+        for word = 0, wordsFor(count, BITS_PER_WORD) - 1 do
+            local bits = take()
+            for bit = 0, BITS_PER_WORD - 1 do
+                if bits & (1 << bit) ~= 0 then
+                    point.live[#point.live + 1] = word * BITS_PER_WORD + bit
+                end
+            end
+        end
+        layout.safepoints[index] = point
+    end
+
+    for index = 1, take() do
+        local slot = take()
+        local kind = CLEANUPS[take()]
+        if kind == nil then
+            fail(("cleanup %d has no kind"):format(index))
+        end
+        layout.cleanups[index] = {slot = slot, kind = kind as string}
+    end
+
+    layout.suspends = take() & SUSPENDS ~= 0
+
+    return layout, at
+end

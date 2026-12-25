@@ -35,7 +35,7 @@ The commands, in the order `nupp help` lists them:
 - [`task`](#task): list, inspect, or run project tasks from `nupp.lua`
 - [`doc`](#doc): generate API documentation from source comments
 - [`fixpoint`](#fixpoint): verify a byte-identical self-hosting rebuild
-- [`run`](#run): compile and run a Nupp or Lua program
+- [`run`](#run): compile and run a program
 - [`import-c`](#import-c): generate typed Nupp bindings from a C header
 - [`migrate`](#migrate): migrate typed foreign source into Nupp
 - [`export-c`](#export-c): export canonical C declarations for Nupp structs
@@ -520,8 +520,9 @@ Options:
   --no-color       Never color output
 ```
 
-In a `.nupp` file unknown variables are errors and module exports need
-annotations; a `.lua` file is checked as plain Lua. `--target` names a manifest
+Write new modules in `.nupp` files. The checker reports unknown variables
+and missing types on public declarations. See [File types](../learn/language/file-types.md)
+for the different rules for legacy input. `--target` names a manifest
 target and cannot be combined with explicit files.
 
 `--deny` takes what the `lints` table in `nupp.lua` takes -- a lint's name, its
@@ -1327,7 +1328,7 @@ Nupp reference chapters
   performance Nupp compiler evidence, benchmarks, and the performance workflow.
 
 Language sections
-  nupp-and-lua
+  source-files
   declaring-things
   types
   functions
@@ -1766,21 +1767,23 @@ Arguments:
   ARG   Arguments passed to the program.
 
 Options:
-  --root DIR        Project directory, overriding manifest discovery.
-  --watch           Keep named function identities patchable at poll points.
-  --gpu-costs PATH  Write GPU operation costs and device timestamps to this
-                    JSONL file.
-  -h, --help        Show this help
-  --color[=WHEN]    When to color output: always, never, or auto
-  --no-color        Never color output
+  --root DIR          Project directory, overriding manifest discovery.
+  --watch             Keep named function identities patchable at poll points.
+  --gpu-costs PATH    Write GPU operation costs and device timestamps to this
+                      JSONL file.
+  --core INTERPRETER  The interpreter to run on: `typed` holds the numbers the
+                      checker typed unboxed, in the typed core's registers.
+  -h, --help          Show this help
+  --color[=WHEN]      When to color output: always, never, or auto
+  --no-color          Never color output
 ```
 
-The first non-option argument is the program; everything after it goes to the
-program, options included. Arguments arrive as the chunk's varargs and in
-`io.cli.args`, where `io.cli.args[0]` is the program and index 1 onwards holds
-what followed it. Plain Lua scripts see the same table as their global `arg`.
-A `.nupp` file is checked and lowered to an image first; anything else is
-loaded as plain Lua. Either way it runs on the VM.
+The first non-option argument names the program. The remaining arguments,
+including options, go to the program as varargs and in `io.cli.args`.
+Index 0 holds the program name and index 1 holds its first argument.
+
+`nupp run` checks a `.nupp` file and runs it on the Nupp VM. Legacy
+`.lua` scripts can read the same arguments through `arg`.
 
 ```text [nupp run src/main.nupp]
 Hello, world
@@ -2171,7 +2174,8 @@ release. A release is a tag, the tag is built from the commit that set the
 number, and release CI runs the archived binary and compares what it prints to
 the tag before publishing it.
 
-`--json` adds the runtime underneath:
+The `runtime` field in `--json` reports the Lua compatibility string
+returned by `_VERSION`. Nupp runs on its own VM.
 
 ```json
 {"ok": true, "runtime": "Lua 5.5", "version": "1.2.3"}
