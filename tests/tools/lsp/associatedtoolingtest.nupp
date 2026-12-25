@@ -1,3 +1,4 @@
+local loader: any = require
 local testAssert = require("assert")
 
 -- What tooling says about a projection.
@@ -6,16 +7,16 @@ local testAssert = require("assert")
 -- `Node.Value` and `Node` are not the same question, and answering the second
 -- throws away which declaration the reader pointed at.
 
-local function write(path, text)
+local function write(path: any, text: any): any
     local handle = assert(io.open(path, "w"))
     handle:write(text)
     handle:close()
 end
 
-local incli = require("helpers.incli")
+local incli: any = loader("helpers.incli")
 
 -- `nupp ARGV...` from `dir`, in this process: both streams.
-local function run(dir, argv)
+local function run(dir: any, argv: any): any
     local _, _, _, out = incli.run(argv, {cwd = dir})
     return out
 end
@@ -30,29 +31,29 @@ end
 --
 -- `.nupp` because these samples bind names they never use, which is a fragment
 -- rather than a program and not what the strict floor is for.
-local function project(source)
+local function project(source: any): any
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     write(dir .. "/nupp.lua", 'return {include = {"."}}\n')
     write(dir .. "/sample.nupp", source)
 
     return dir
 end
 
-local function remove(dir)
-    require("helpers.scratchdir").remove(dir)
+local function remove(dir: any): any
+    loader("helpers.scratchdir").remove(dir)
 end
 
-local function definition(dir, line, column)
+local function definition(dir: any, line: any, column: any): any
     return run(dir, {"lsp", "definition", "--json", "sample.nupp", tostring(line), tostring(column)})
 end
 
-local function rename(dir, line, column, to)
+local function rename(dir: any, line: any, column: any, to: any): any
     return run(dir, {"lsp", "rename", "sample.nupp", tostring(line), tostring(column), to})
 end
 
-local function inspect(dir, line, column)
+local function inspect(dir: any, line: any, column: any): any
     return run(dir, {"lsp", "inspect", "--json", "sample.nupp", tostring(line), tostring(column)})
 end
 
@@ -82,7 +83,7 @@ local M = {}
 -- The regression that proves provenance and normalization both reach tooling
 -- without being conflated: definition lands on the interface that wrote the
 -- default, while the concrete projection reports what it resolves to.
-function M.aCopiedDefaultKeepsItsSiteAndReportsItsAnswer()
+function M.aCopiedDefaultKeepsItsSiteAndReportsItsAnswer(): nil
     local dir = project(SOURCE)
     local out = inspect(dir, 11, 44)
     remove(dir)
@@ -92,7 +93,7 @@ function M.aCopiedDefaultKeepsItsSiteAndReportsItsAnswer()
     assert(out:find('"line":4', 1, true), "definition did not land on the interface default:\n" .. out)
 end
 
-function M.anOpaqueProjectionReportsItsBound()
+function M.anOpaqueProjectionReportsItsBound(): nil
     local dir = project(
         table.concat(
             {
@@ -128,7 +129,7 @@ end
 -- Two independent contracts stating one name are two places to be, and none of them
 -- is the deciding one. A diamond is one, because requirements deduplicate by
 -- identity before they reach tooling.
-function M.everyContributingDeclarationIsOffered()
+function M.everyContributingDeclarationIsOffered(): nil
     local dir = project(
         table.concat(
             {
@@ -175,7 +176,7 @@ end
 
 -- References group by spelling, and an associated name means something only against
 -- the contract stating it. Refusing is the safe half until that is identity-based.
-function M.associatedNamesAreNotRenameableYet()
+function M.associatedNamesAreNotRenameableYet(): nil
     local dir = project(
         table.concat(
             {

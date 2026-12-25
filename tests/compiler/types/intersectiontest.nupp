@@ -1,22 +1,23 @@
+local loader: any = require
 local testAssert = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local cst = require("nupp.compiler.syntax.cst")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
-local T = require("nupp.compiler.types")
-local relations = require("nupp.compiler.types.relations")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local cst: any = loader("nupp.compiler.syntax.cst")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local T: any = loader("nupp.compiler.types")
+local relations: any = loader("nupp.compiler.types.relations")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function diagnostics(source)
+local function diagnostics(source: any): any
     env.loaded = {}
     local parsed = parser.parse(source, "test.nupp")
     testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].msg or ""))
     return check.check(parsed, "test", env)
 end
 
-local function codes(source)
+local function codes(source: any): any
     local out = {}
     for j, diagnostic in ipairs(diagnostics(source)) do
         out[j] = diagnostic.code
@@ -25,20 +26,20 @@ local function codes(source)
     return table.concat(out, " ")
 end
 
-local function clean(source)
+local function clean(source: any): any
     testAssert.eq(codes(source), "", "expected clean check for:\n" .. source)
 end
 
 local M = {}
 
-function M.parserGivesIntersectionHigherPrecedenceThanUnion()
+function M.parserGivesIntersectionHigherPrecedenceThanUnion(): nil
     local parsed = parser.parse("local value: A | B & C", "test")
     testAssert.eq(#parsed.errors, 0)
     local annotation = parsed.root.blocks[1].stats[1].types[1]
     testAssert.eq(cst.dump(annotation), "(tunion (tname A) | (tintersection (tname B) & (tname C)))")
 end
 
-function M.intersectionsCanonicalizeAndRenderWithPrecedence()
+function M.intersectionsCanonicalizeAndRenderWithPrecedence(): nil
     local a = T.intersection({T.string, T.number, T.string})
     local b = T.intersection({T.number, T.string})
     testAssert.eq(a, b)
@@ -51,7 +52,7 @@ function M.intersectionsCanonicalizeAndRenderWithPrecedence()
     local tv = T.typevar("T", "intersection-test")
     testAssert.eq(
         T.tostring(
-            require("nupp.compiler.types.generics").materialize(
+            loader("nupp.compiler.types.generics").materialize(
                 T.intersection({
                     tv,
                     T.string
@@ -65,7 +66,7 @@ function M.intersectionsCanonicalizeAndRenderWithPrecedence()
     )
 end
 
-function M.intersectionsComposeStructuralCapabilities()
+function M.intersectionsComposeStructuralCapabilities(): nil
     clean(
         table.concat(
             {
@@ -81,7 +82,7 @@ function M.intersectionsComposeStructuralCapabilities()
     )
 end
 
-function M.intersectionSurfacesComposeReadsWritesAndIndexers()
+function M.intersectionSurfacesComposeReadsWritesAndIndexers(): nil
     clean(
         table.concat(
             {
@@ -106,13 +107,13 @@ function M.intersectionSurfacesComposeReadsWritesAndIndexers()
     assert(relations.isA(T.intersection({left, right}), both))
 end
 
-function M.provablyEmptyIntersectionsAreRejected()
+function M.provablyEmptyIntersectionsAreRejected(): nil
     testAssert.eq(codes("local value: string & number"), "NUPP2124")
     testAssert.eq(codes("local value: {kind: 'a'} & {kind: 'b'}"), "NUPP2124")
     testAssert.eq(relations.disjoint(T.string, T.number), "different runtime categories")
 end
 
-function M.callsSelectExactlyOneFunctionMember()
+function M.callsSelectExactlyOneFunctionMember(): nil
     clean(
         table.concat(
             {
@@ -127,7 +128,7 @@ function M.callsSelectExactlyOneFunctionMember()
     )
 end
 
-function M.selectedOverloadsPreserveCompleteResultPacks()
+function M.selectedOverloadsPreserveCompleteResultPacks(): nil
     clean(
         table.concat(
             {
@@ -143,7 +144,7 @@ function M.selectedOverloadsPreserveCompleteResultPacks()
     )
 end
 
-function M.methodsAndMetamethodsKeepTheirOverloadSets()
+function M.methodsAndMetamethodsKeepTheirOverloadSets(): nil
     clean(
         table.concat(
             {
@@ -167,7 +168,7 @@ function M.methodsAndMetamethodsKeepTheirOverloadSets()
     )
 end
 
-function M.genericOverloadsSpecializeCandidatesIndependently()
+function M.genericOverloadsSpecializeCandidatesIndependently(): nil
     clean(
         table.concat(
             {
@@ -182,7 +183,7 @@ function M.genericOverloadsSpecializeCandidatesIndependently()
     )
 end
 
-function M.packGenericOverloadsPreserveHeterogeneousTails()
+function M.packGenericOverloadsPreserveHeterogeneousTails(): nil
     clean(
         table.concat(
             {
@@ -202,7 +203,7 @@ end
 -- `any` adds no contract to an intersection, but it is still gradual: a member every
 -- part reads as `any` stays `any` rather than collapsing to `unknown`, which nothing
 -- fits.
-function M.aGradualMemberStaysGradualThroughAnIntersection()
+function M.aGradualMemberStaysGradualThroughAnIntersection(): nil
     testAssert.eq(T.intersection({T.any}), T.any)
     testAssert.eq(T.intersection({T.any, T.unknown}), T.any)
     testAssert.eq(T.intersection({T.unknown}), T.unknown)
@@ -224,7 +225,7 @@ function M.aGradualMemberStaysGradualThroughAnIntersection()
     )
 end
 
-function M.overloadFailuresAndAmbiguitiesHaveDedicatedDiagnostics()
+function M.overloadFailuresAndAmbiguitiesHaveDedicatedDiagnostics(): nil
     local prefix = table.concat(
         {
             "local type F = function(value: integer): string",

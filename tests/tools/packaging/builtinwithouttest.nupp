@@ -5,12 +5,13 @@
 -- run time far from the decision. A host that cannot provide a builtin fails the
 -- same way. These build the closure fixtures over a fixture builtin
 -- (`NUPP_BUILTIN_FIXTURE`), since the registry starts empty.
-local json = require("testjson")
-local closure = require("tools.packaging.builtinclosure")
-local explain = require("nupp.tools.explain")
+local loader: any = require
+local json: any = loader("testjson")
+local closure: any = loader("tools.packaging.builtinclosure")
+local explain: any = loader("nupp.tools.explain")
 
-local ROOT = require("helpers.paths").root
-local FIXTURES = require("helpers.paths").absoluteTests .. "/tools/packaging/fixtures/builtinclosure"
+local ROOT: any = loader("helpers.paths").root
+local FIXTURES: any = loader("helpers.paths").absoluteTests .. "/tools/packaging/fixtures/builtinclosure"
 
 local M = {}
 
@@ -21,7 +22,7 @@ local ENTRY = {
     hosts = {"native"},
 }
 
-local function read(path)
+local function read(path: any): any
     local file = io.open(path, "rb")
     if file == nil then
         return nil
@@ -32,33 +33,33 @@ local function read(path)
     return text
 end
 
-local function write(path, text)
+local function write(path: any, text: any): any
     local file = assert(io.open(path, "wb"))
     file:write(text)
     file:close()
 end
 
-local scratchdir = require("helpers.scratchdir")
+local scratchdir: any = loader("helpers.scratchdir")
 
-local function scratch()
+local function scratch(): any
     return scratchdir.make()
 end
 
-local function project(name)
+local function project(name: any): any
     local directory = scratch()
     scratchdir.copyTree(FIXTURES .. "/" .. name, directory)
 
     return directory
 end
 
-local function fixture()
+local function fixture(): any
     local path = scratch() .. "/builtins.json"
     write(path, json.encode({crcfixture = ENTRY}))
 
     return path
 end
 
-local function skipped()
+local function skipped(): any
     local why = closure.unavailable()
     if why then
         require("assert").suite.skip(why)
@@ -68,14 +69,14 @@ local function skipped()
     return false
 end
 
-local function only(report)
+local function only(report: any): any
     local diagnostics = report.diagnostics or {}
     assert(#diagnostics == 1, "one diagnostic: " .. json.encode(diagnostics))
 
     return diagnostics[1]
 end
 
-function M.anUnknownBuiltinIsRefusedWithTheNearestName()
+function M.anUnknownBuiltinIsRefusedWithTheNearestName(): nil
     if skipped() then
         return
     end
@@ -108,7 +109,7 @@ end
 
 -- The refusal of `uses` built without the fixture, as the closure fixtures
 -- reach it: main requires app.checksum, which requires crcfixture.
-local function assertChain(directory, report, headline)
+local function assertChain(directory: any, report: any, headline: any): any
     local diagnostic = only(report)
     assert(diagnostic.code == "NUPP0006", json.encode(diagnostic))
     assert(diagnostic.docs == "docs/learn/projects/builtins.md#stripping-a-builtin", tostring(diagnostic.docs))
@@ -128,7 +129,7 @@ local function assertChain(directory, report, headline)
     assert(report.artifact == nil and read(directory .. "/build/binary") == nil, "the refused build wrote nothing")
 end
 
-function M.aStrippedBuiltinTheProgramReachesFailsWithItsChain()
+function M.aStrippedBuiltinTheProgramReachesFailsWithItsChain(): nil
     if skipped() then
         return
     end
@@ -140,7 +141,7 @@ function M.aStrippedBuiltinTheProgramReachesFailsWithItsChain()
     scratchdir.remove(directory)
 end
 
-function M.theTargetsWithoutListStripsToo()
+function M.theTargetsWithoutListStripsToo(): nil
     if skipped() then
         return
     end
@@ -164,7 +165,7 @@ return {
     scratchdir.remove(directory)
 end
 
-function M.aHostThatCannotProvideItFailsTheSameWay()
+function M.aHostThatCannotProvideItFailsTheSameWay(): nil
     if skipped() then
         return
     end
@@ -177,11 +178,11 @@ end
 
 -- Why a build did not succeed: `build --json` says it in its document, and
 -- standard error is often empty.
-local function failure(report, errors)
+local function failure(report: any, errors: any): any
     return errors:sub(-2000) .. json.encode(report.diagnostics or {}):sub(1, 4000)
 end
 
-function M.stripsAreFoldedIntoTheBuildKey()
+function M.stripsAreFoldedIntoTheBuildKey(): nil
     if skipped() then
         return
     end
@@ -198,7 +199,7 @@ function M.stripsAreFoldedIntoTheBuildKey()
     scratchdir.remove(directory)
 end
 
-function M.explainDescribesTheCode()
+function M.explainDescribesTheCode(): nil
     local entry = assert(explain.lookup("NUPP0006"))
     assert(entry.family == false, "NUPP0006 has its own entry")
     assert(entry.rule:find("--without", 1, true) and entry.rule:find("without = {", 1, true), entry.rule)
@@ -207,7 +208,7 @@ function M.explainDescribesTheCode()
     assert(page:find("\n## Stripping a builtin\n", 1, true), "the docs anchor names a section")
 end
 
-function M.theRepositoryManifestStripsNothing()
+function M.theRepositoryManifestStripsNothing(): nil
     -- The pinned stage-zero image validates this manifest and does not know the
     -- key until the pin moves past it.
     local text = assert(read(ROOT .. "/nupp.lua"))

@@ -1,7 +1,8 @@
-local duplicates = require("nupp.tools.duplicates")
+local loader: any = require
+local duplicates: any = loader("nupp.tools.duplicates")
 local M = {}
 
-local function audit(texts, options)
+local function audit(texts: any, options: any): any
     local sources = {}
     for file, text in pairs(texts) do
         sources[#sources + 1] = {file = file, text = text}
@@ -15,11 +16,11 @@ end
 
 local BODY = "local total = value + 1\nlocal twice = total * 2\nreturn twice\n"
 
-local function fn(name, body, parameter)
+local function fn(name: any, body: any, parameter: any): any
     return "local function " .. name .. "(" .. (parameter or "value") .. ")\n" .. body .. "end\n"
 end
 
-function M.matchesWholeFunctionsAcrossFilesAndIgnoresTrivia()
+function M.matchesWholeFunctionsAcrossFilesAndIgnoresTrivia(): nil
     local report = audit({
         ["a.nupp"] = fn("first", BODY),
         ["b.nupp"] = fn("second", "-- comment\n" .. (BODY:gsub(" = ", "=")))
@@ -33,7 +34,7 @@ function M.matchesWholeFunctionsAcrossFilesAndIgnoresTrivia()
     assert(group.snippet == BODY:sub(1, -2))
 end
 
-function M.renamesLocalsConsistentlyButExactModeKeepsNames()
+function M.renamesLocalsConsistentlyButExactModeKeepsNames(): nil
     local other = BODY:gsub("value", "input"):gsub("total", "sum"):gsub("twice", "result")
     local sources = {["a.nupp"] = fn("first", BODY), ["b.nupp"] = fn("second", other, "input")}
     assert(#audit(sources).groups == 1)
@@ -42,7 +43,7 @@ function M.renamesLocalsConsistentlyButExactModeKeepsNames()
     assert(#audit({["a.nupp"] = fn("first", BODY), ["b.nupp"] = fn("second", inconsistent, "input")}).groups == 0)
 end
 
-function M.findsSectionsInsideDifferentLargerFunctions()
+function M.findsSectionsInsideDifferentLargerFunctions(): nil
     local report = audit({
         ["a.nupp"] = fn("first", 'print("first")\n' .. BODY),
         ["b.nupp"] = fn("second", 'warn("second")\n' .. BODY),
@@ -52,7 +53,7 @@ function M.findsSectionsInsideDifferentLargerFunctions()
     assert(report.groups[1].occurrences[1].range.start.line == 3)
 end
 
-function M.keepsMembersGlobalsTypesAndLiteralValues()
+function M.keepsMembersGlobalsTypesAndLiteralValues(): nil
     local body = 'local result: string = api.read(value)\nreturn result .. "suffix"\n'
     for _, other in ipairs({
         body:gsub("read", "write"),
@@ -71,7 +72,7 @@ function M.keepsMembersGlobalsTypesAndLiteralValues()
     )
 end
 
-function M.respectsShadowedBindingsAndInitializerScope()
+function M.respectsShadowedBindingsAndInitializerScope(): nil
     local left = "local x = value\ndo\nlocal x = x + 1\nprint(x, value)\nend\nreturn x\n"
     local right = "local outer = input\ndo\nlocal inner = outer + 1\nprint(inner, input)\nend\nreturn outer\n"
     local report = audit({["a.nupp"] = fn("first", left), ["b.nupp"] = fn("second", right, "input")})
@@ -82,7 +83,7 @@ function M.respectsShadowedBindingsAndInitializerScope()
     assert(report.groups[1].snippet:find("return", 1, true) == nil)
 end
 
-function M.includesThirdCopiesWhenTwoShareALongerPrefix()
+function M.includesThirdCopiesWhenTwoShareALongerPrefix(): nil
     local common = "local total = value + 1\nlocal twice = total * 2\n"
     local report = audit({
         ["a.nupp"] = fn("first", common .. "return twice\n"),
@@ -94,14 +95,14 @@ function M.includesThirdCopiesWhenTwoShareALongerPrefix()
     assert(#report.groups[2].occurrences == 3)
 end
 
-function M.findsSeparateCopiesInOneFile()
+function M.findsSeparateCopiesInOneFile(): nil
     local report = audit({["a.nupp"] = fn("first", BODY) .. fn("second", BODY)})
     assert(#report.groups == 1 and #report.groups[1].occurrences == 2)
     local a, b = unpack(report.groups[1].occurrences)
     assert(a.range["end"].offset < b.range.start.offset)
 end
 
-function M.neverJoinsIncompleteStatementsOrDifferentFunctionBodies()
+function M.neverJoinsIncompleteStatementsOrDifferentFunctionBodies(): nil
     local report = audit({
         ["a.nupp"] = fn("first", "return value + 1\n") .. fn("second", "return value * 2\n"),
         ["b.nupp"] = fn("third", "return value + 1\n") .. fn("fourth", "return value * 2\n")
@@ -109,7 +110,7 @@ function M.neverJoinsIncompleteStatementsOrDifferentFunctionBodies()
     assert(#report.groups == 0)
 end
 
-function M.countsCodeLinesWithoutPaddingFromComments()
+function M.countsCodeLinesWithoutPaddingFromComments(): nil
     local body = "local x = value + 1 -- comment\n\n-- more comment\n\nreturn x * 2\n"
     assert(
         #audit({["a.nupp"] = fn("first", body), ["b.nupp"] = fn("second", body)}, {
@@ -119,7 +120,7 @@ function M.countsCodeLinesWithoutPaddingFromComments()
     )
 end
 
-function M.reportsUnreadableAndInvalidSourcesWithoutHidingValidMatches()
+function M.reportsUnreadableAndInvalidSourcesWithoutHidingValidMatches(): nil
     local report = duplicates.scan(
         {
             {file = "a.nupp", text = fn("first", BODY)},
@@ -134,7 +135,7 @@ function M.reportsUnreadableAndInvalidSourcesWithoutHidingValidMatches()
     assert(#report.diagnostics >= 2)
 end
 
-function M.budgetAndOutputLimitAreExplicit()
+function M.budgetAndOutputLimitAreExplicit(): nil
     local sources = {{file = "a.nupp", text = fn("first", BODY)}, {file = "b.nupp", text = fn("second", BODY)}}
     local report = duplicates.scan(sources, {budget = 1})
     assert(not report.ok and not report.complete)
@@ -151,7 +152,7 @@ function M.budgetAndOutputLimitAreExplicit()
     assert(report.complete and report.truncated and #report.groups == 1)
 end
 
-function M.cancellationEscapesTheAudit()
+function M.cancellationEscapesTheAudit(): nil
     local cancelled = {}
     local ok, err = pcall(duplicates.scan, {{file = "a.nupp", text = fn("first", BODY)}}, {}, function()
         error(cancelled)
@@ -159,15 +160,15 @@ function M.cancellationEscapesTheAudit()
     assert(not ok and err == cancelled)
 end
 
-function M.deduplicatesPathsAndOrdersResultsDeterministically()
+function M.deduplicatesPathsAndOrdersResultsDeterministically(): nil
     local a, b = {file = "a.nupp", text = fn("first", BODY)}, {file = "b.nupp", text = fn("second", BODY)}
     local options = {minTokens = 10, minLines = 2}
     local left, right = duplicates.scan({b, a, a}, options), duplicates.scan({a, b}, options)
     assert(left.filesScanned == 2)
-    assert(require("testjson").encode(left) == require("testjson").encode(right))
+    assert(loader("testjson").encode(left) == loader("testjson").encode(right))
 end
 
-function M.manyIdenticalFunctionsDoNotRequireAllPairs()
+function M.manyIdenticalFunctionsDoNotRequireAllPairs(): nil
     local sources = {}
     for i = 1, 100 do
         sources[i] = {file = string.format("%03d.nupp", i), text = fn("copy" .. i, BODY)}
@@ -177,7 +178,7 @@ function M.manyIdenticalFunctionsDoNotRequireAllPairs()
     assert(#report.groups == 1 and #report.groups[1].occurrences == 100)
 end
 
-function M.findsRepeatedInterfaceMembersDespiteDifferentTypeNames()
+function M.findsRepeatedInterfaceMembersDespiteDifferentTypeNames(): nil
     local members = "read: function(self, count: integer): string\nclose: function(self): boolean\n"
     local report = audit({
         ["a.nupp"] = "interface Reader\n" .. members .. "end\n",
@@ -188,21 +189,21 @@ function M.findsRepeatedInterfaceMembersDespiteDifferentTypeNames()
     assert(report.groups[1].occurrences[1].declarationName == "Reader")
 end
 
-function M.repeatConditionsSeeTheirBodyLocals()
+function M.repeatConditionsSeeTheirBodyLocals(): nil
     local a = "repeat\nlocal x = value + 1\nprint(x)\nuntil x > 10\nreturn value\n"
     local b = "repeat\nlocal y = input + 1\nprint(y)\nuntil y > 10\nreturn input\n"
     local report = audit({["a.nupp"] = fn("first", a), ["b.nupp"] = fn("second", b, "input")})
     assert(report.groups[1].occurrences[1].kind == "function")
 end
 
-function M.rejectsMalformedOptions()
+function M.rejectsMalformedOptions(): nil
     for _, options in ipairs({false, "wrong", {minLines = false}, {ignoreLiterals = 1}, {mode = "fuzzy"}}) do
         local value, reason = duplicates.options(options)
         assert(not value and reason)
     end
 end
 
-function M.snippetLimitPreservesMultibyteCharacters()
+function M.snippetLimitPreservesMultibyteCharacters(): nil
     local body = 'return "' .. string.rep("x", 1991) .. '😀tail"\n'
     local report = audit({["a.nupp"] = fn("first", body), ["b.nupp"] = fn("second", body)}, {
         minTokens = 2,

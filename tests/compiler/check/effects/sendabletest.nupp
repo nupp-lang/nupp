@@ -1,20 +1,21 @@
+local loader: any = require
 local testAssert = require("assert")
 -- S1: `@sendable function(...)`.
 --
 -- The guarantee that another isolated Lua state can reproduce a callable. Asserted
 -- here: module members, contextual literals, effectively-final captures, capture
 -- copyability, and the ordinary function relation.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local sharedEnv = envMod.new(HERE)
 
 -- The fragment returns its table, which is what makes it a module: `m` is then the
 -- name this file's exports are reachable under, rather than an ordinary local holding
 -- an ordinary table.
-local function diagnose(body)
+local function diagnose(body: any): any
     local env = sharedEnv
     local result = parser.parse(body .. "\nreturn m\n", "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
@@ -28,7 +29,7 @@ local function diagnose(body)
     return errors
 end
 
-local function diagnoseDeclared(body)
+local function diagnoseDeclared(body: any): any
     local env = sharedEnv
     local result = parser.parse("module test\n\n" .. body, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in declared module")
@@ -50,11 +51,11 @@ local WANT = "local slot: @sendable function(string): string = "
 
 local M = {}
 
-function M.acceptsAMemberOfAModule()
+function M.acceptsAMemberOfAModule(): nil
     testAssert.eq(#diagnose(MODULE .. WANT .. "m.hash"), 0, "a module member is sendable")
 end
 
-function M.refusesAPrivateFunction()
+function M.refusesAPrivateFunction(): nil
     local errors = diagnose(MODULE .. PRIVATE .. WANT .. "priv")
     testAssert.eq(#errors, 1, "one refusal")
     assert(
@@ -63,7 +64,7 @@ function M.refusesAPrivateFunction()
     )
 end
 
-function M.acceptsAContextualLiteral()
+function M.acceptsAContextualLiteral(): nil
     local errors = diagnoseDeclared(
         [[
 export function apply(prefix: string, value: string): string
@@ -75,7 +76,7 @@ end
     testAssert.eq(#errors, 0, "a literal with an immutable capture is sendable")
 end
 
-function M.acceptsAnEffectivelyFinalCapture()
+function M.acceptsAnEffectivelyFinalCapture(): nil
     local errors = diagnoseDeclared(
         [[
 export function apply(value: string): string
@@ -89,7 +90,7 @@ end
     testAssert.eq(#errors, 0, "one initialization assignment is effectively final")
 end
 
-function M.refusesAReassignedCapture()
+function M.refusesAReassignedCapture(): nil
     local errors = diagnoseDeclared(
         [[
 export function apply(prefix: string, value: string): string
@@ -106,7 +107,7 @@ end
     )
 end
 
-function M.refusesAnUncopyableCapture()
+function M.refusesAnUncopyableCapture(): nil
     local errors = diagnoseDeclared(
         [[
 export function hold(value: thread): @sendable function(): thread
@@ -121,20 +122,20 @@ end
     )
 end
 
-function M.ridesOnABinding()
+function M.ridesOnABinding(): nil
     -- The fact is minted at the read and carried by the type, so a value that reached
     -- the slot through a local is as sendable as one written there directly.
     local src = MODULE .. "const held = m.hash\n" .. WANT .. "held"
     testAssert.eq(#diagnose(src), 0, "a binding keeps the guarantee")
 end
 
-function M.satisfiesAPlainSlot()
+function M.satisfiesAPlainSlot(): nil
     -- One-directional: a guarantee is spare where none was asked for.
     local src = MODULE .. "local plain: function(string): string = m.hash\n"
     testAssert.eq(#diagnose(src), 0, "a @sendable function is still a function")
 end
 
-function M.staysCallableAcrossABranch()
+function M.staysCallableAcrossABranch(): nil
     -- `a or b` over the two readings of one function must join to something callable.
     -- Keying the merge on the sendable variant would leave an uncallable union.
     local src = MODULE
@@ -144,7 +145,7 @@ function M.staysCallableAcrossABranch()
     testAssert.eq(#diagnose(src), 0, "the join is callable")
 end
 
-function M.dropsTheGuaranteeAcrossABranch()
+function M.dropsTheGuaranteeAcrossABranch(): nil
     -- ...and the choice promises only what both readings did.
     local src = MODULE
         .. PRIVATE
@@ -155,7 +156,7 @@ function M.dropsTheGuaranteeAcrossABranch()
     testAssert.eq(#diagnose(src), 1, "an unnamed alternative loses the guarantee")
 end
 
-function M.composesWithNosuspend()
+function M.composesWithNosuspend(): nil
     local both = "local a: @sendable @nosuspend function(string): string = m.hash\n"
         .. "local b: @nosuspend @sendable function(string): string = m.hash\n"
     local errors = diagnose(MODULE .. both)
@@ -169,7 +170,7 @@ end
 
 -- Instantiating a generic member closes its binders and nothing else: the guarantee
 -- a module member carries survives into the specialized signature.
-function M.survivesGenericInstantiation()
+function M.survivesGenericInstantiation(): nil
     local generic = "local m = {}\n" .. "function m.first<T>(xs: {T}): T?\n    return xs[1]\nend\n"
     testAssert.eq(
         #diagnose(generic .. "local slot: @sendable function(xs: {integer}): integer? = m.first"),
@@ -181,7 +182,7 @@ end
 -- An interface that promises a member is reproducible holds every implementor to it.
 -- Conformance drops the receiver to compare the rest of a member's signature, and the
 -- guarantee has to survive that.
-function M.anInterfaceMemberHoldsImplementorsToIt()
+function M.anInterfaceMemberHoldsImplementorsToIt(): nil
     local contract = "local m = {}\n" .. "interface m.Job\n    run: @sendable function(self: m.Job): nil\nend\n"
     local good = contract
         .. "record m.Good\n    run: @sendable function(self: m.Good): nil\nend\n"

@@ -1,16 +1,17 @@
+local loader: any = require
 local testAssert = require("assert")
-local cdecl = require("nupp.compiler.cinterop.cdecl")
+local cdecl: any = loader("nupp.compiler.cinterop.cdecl")
 
 local M = {}
 
 -- base-passes: protects the shared C declaration model.
-function M.declarationFunctionsExtendTheModelTableInPlace()
-    local model = require("nupp.compiler.cinterop.model")
+function M.declarationFunctionsExtendTheModelTableInPlace(): nil
+    local model = loader("nupp.compiler.cinterop.model")
     assert(rawequal(model, cdecl))
     assert(type(model.inspect) == "function")
 end
 
-function M.inspectionReturnsNeutralDeclarations()
+function M.inspectionReturnsNeutralDeclarations(): nil
     local parsed, err = cdecl.inspect(
         table.concat(
             {
@@ -31,7 +32,7 @@ function M.inspectionReturnsNeutralDeclarations()
     testAssert.eq(callback.to.params[1].type.bits, 32)
 end
 
-function M.fixedArraysPreserveTheirRecursiveCounts()
+function M.fixedArraysPreserveTheirRecursiveCounts(): nil
     local parsed, err = cdecl.inspect("struct NuppCdeclArrays { int values[4]; float matrix[2][3]; };")
     assert(parsed, err)
     local fields = parsed.structs[1].fields
@@ -43,7 +44,7 @@ function M.fixedArraysPreserveTheirRecursiveCounts()
     testAssert.eq(fields[2].type.of.of.bits, 32)
 end
 
-function M.typedefNamedAnonymousAggregatesUseTheTypedefIdentity()
+function M.typedefNamedAnonymousAggregatesUseTheTypedefIdentity(): nil
     local parsed, err = cdecl.inspect("typedef struct { float x; float y; } NuppCdeclAnonPoint;")
     assert(parsed, err)
     testAssert.eq(#parsed.structs, 1)
@@ -52,7 +53,7 @@ function M.typedefNamedAnonymousAggregatesUseTheTypedefIdentity()
     testAssert.eq(parsed.structs[1].fields[2].name, "y")
 end
 
-function M.preludeTypesAreNotExported()
+function M.preludeTypesAreNotExported(): nil
     local parsed, err = cdecl.inspect(
         "struct NuppCdeclOwned { NuppCdeclPrelude *value; };",
         "typedef struct NuppCdeclPrelude NuppCdeclPrelude;"
@@ -62,7 +63,7 @@ function M.preludeTypesAreNotExported()
     testAssert.eq(parsed.structs[1].name, "NuppCdeclOwned")
 end
 
-function M.targetDefinitionsCompletePreludeForwardDeclarations()
+function M.targetDefinitionsCompletePreludeForwardDeclarations(): nil
     local parsed, err = cdecl.inspect("struct NuppCdeclForwardTarget { int value; };", "struct NuppCdeclForwardTarget;")
     assert(parsed, err)
     testAssert.eq(#parsed.structs, 1)
@@ -70,7 +71,7 @@ function M.targetDefinitionsCompletePreludeForwardDeclarations()
     testAssert.eq(parsed.structs[1].fields[1].name, "value")
 end
 
-function M.enumMembersComeBackInDeclarationOrder()
+function M.enumMembersComeBackInDeclarationOrder(): nil
     local parsed, err = cdecl.inspect(
         table.concat(
             {
@@ -93,7 +94,7 @@ function M.enumMembersComeBackInDeclarationOrder()
     testAssert.eq(parsed.enums[2].values[1].value, 3)
 end
 
-function M.negativeEnumMembersAreReadBack()
+function M.negativeEnumMembersAreReadBack(): nil
     -- LuaJIT keeps the value where -1 means "no size", so it cannot be read
     -- from the entry alone.
     local parsed, err = cdecl.inspect("enum NuppCdeclSigned { NUPP_CDECL_ERR = -1, NUPP_CDECL_NONE = 0 };")
@@ -102,7 +103,7 @@ function M.negativeEnumMembersAreReadBack()
     testAssert.eq(parsed.enums[1].values[2].value, 0)
 end
 
-function M.anUnusablePreludeEntryCostsOnlyItself()
+function M.anUnusablePreludeEntryCostsOnlyItself(): nil
     -- A system header's vocabulary is a chain, and a link this reader cannot
     -- spell must not take the declarations that do not need it with it.
     local parsed, err = cdecl.inspect("struct NuppCdeclKept { int n; };", {
@@ -114,7 +115,7 @@ function M.anUnusablePreludeEntryCostsOnlyItself()
     testAssert.eq(parsed.structs[1].name, "NuppCdeclKept")
 end
 
-function M.aRejectedDeclarationIsSetAsideNotFatal()
+function M.aRejectedDeclarationIsSetAsideNotFatal(): nil
     local parsed, err = cdecl.inspect({
         "struct NuppCdeclOpaque;",
         "struct NuppCdeclUnsized { struct NuppCdeclOpaque inner; };",
@@ -128,14 +129,14 @@ function M.aRejectedDeclarationIsSetAsideNotFatal()
     assert(parsed.rejected[1].reason:find("size", 1, true), "the reason travels with it: " .. parsed.rejected[1].reason)
 end
 
-function M.oneBlobIsStillTakenOrLeftWhole()
+function M.oneBlobIsStillTakenOrLeftWhole(): nil
     -- What a `cheader` pins is not a subset: a header that will not parse is
     -- the answer, and quietly typing part of it would be the wrong one.
     local parsed = cdecl.inspect("struct NuppCdeclWhole { struct NuppCdeclNeverDefined inner; };")
     testAssert.eq(parsed, nil)
 end
 
-function M.membersWithoutANameAreCountedNotDropped()
+function M.membersWithoutANameAreCountedNotDropped(): nil
     local parsed, err = cdecl.inspect(
         table.concat(
             {
@@ -159,7 +160,7 @@ function M.membersWithoutANameAreCountedNotDropped()
     testAssert.eq(byName.NuppCdeclPadding.fields[2].offset, 4)
 end
 
-function M.vectorAndComplexTypesAreNotArrays()
+function M.vectorAndComplexTypesAreNotArrays(): nil
     local parsed, err = cdecl.inspect(
         table.concat(
             {
@@ -175,7 +176,7 @@ function M.vectorAndComplexTypesAreNotArrays()
     testAssert.eq(fn.params[1].type.kind, "complex")
 end
 
-function M.aBoolBitfieldIsABoolean()
+function M.aBoolBitfieldIsABoolean(): nil
     local parsed, err = cdecl.inspect("struct NuppCdeclFlags { bool on : 1; int level : 4; };")
     assert(parsed, err)
     local fields = parsed.structs[1].fields
@@ -184,7 +185,7 @@ function M.aBoolBitfieldIsABoolean()
     testAssert.eq(fields[2].type.kind, "integer")
 end
 
-function M.layoutAnswersForAMemberList()
+function M.layoutAnswersForAMemberList(): nil
     local layout = assert(cdecl.layout("struct", "uint8_t kind; uint32_t len; uint16_t a : 3;"))
     testAssert.eq(layout.size, 12)
     testAssert.eq(layout.align, 4)
@@ -195,7 +196,7 @@ function M.layoutAnswersForAMemberList()
     testAssert.eq(packed.structs[1].fields[2].offset, 1)
 end
 
-function M.eachDeclarationKnowsWhichUnitIntroducedIt()
+function M.eachDeclarationKnowsWhichUnitIntroducedIt(): nil
     local parsed, err = cdecl.inspect({
         "int nuppCdeclUnitOne(void);",
         "struct NuppCdeclUnitTwo { int x; };",

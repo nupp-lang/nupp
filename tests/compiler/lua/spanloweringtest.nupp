@@ -1,15 +1,16 @@
+local loader: any = require
 local testAssert = require("assert")
 -- Span checking: removed members, the trusted range, refused indexes, and the
 -- view facts the compiler infers for a function body.
-local parser = require("nupp.compiler.syntax.parser")
-local program = require("program")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local program: any = loader("program")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function checked(src)
+local function checked(src: any): (any, any)
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors")
     local diagnostics = check.check(result, "test.nupp", env)
@@ -26,7 +27,7 @@ end
 
 local M = {}
 
-function M.removedSpanMembersAreUnknownMembers()
+function M.removedSpanMembersAreUnknownMembers(): nil
     for _, line in ipairs({"print(values.count)", "print(values:get(1).value)", "span.range(1, 1, values)",}) do
         local _, diagnostics = checked(
             HEADER .. "local function old(borrows values: span.Span<Cell>): nil\n    " .. line .. "\nend\n"
@@ -35,7 +36,7 @@ function M.removedSpanMembersAreUnknownMembers()
     end
 end
 
-function M.aLookalikeIndexedTypeCannotEnterTheTrustedRange()
+function M.aLookalikeIndexedTypeCannotEnterTheTrustedRange(): nil
     local _, diagnostics = checked(
         [[
 local indexed = require("bytes.span")
@@ -59,7 +60,7 @@ end
 -- would pass it, and a store would truncate it onto the parent's first element,
 -- outside the slice. Every index, slice bound, split point and count must refuse
 -- NaN and a fraction, and leave the storage as it was.
-function M.nanAndFractionalIndexesAreRefused()
+function M.nanAndFractionalIndexesAreRefused(): nil
     local source = [[
 local array = table.Array
 local Probe = {}
@@ -141,8 +142,8 @@ return Probe
     end
 end
 
-function M.privateViewGraphsRejectCyclesAndInvalidSlots()
-    local viewfacts = require("nupp.compiler.viewfacts")
+function M.privateViewGraphsRejectCyclesAndInvalidSlots(): nil
+    local viewfacts = loader("nupp.compiler.viewfacts")
     local graph = {version = 1, root = 1, nodes = {{kind = "funcbody", children = {1}}}, definitions = {}, params = {}}
     assert(viewfacts.instantiate(graph, {}, "bad", {line = 1, col = 1, offset = 1}) == nil)
     graph.nodes[1].children = {2}
@@ -152,8 +153,8 @@ function M.privateViewGraphsRejectCyclesAndInvalidSlots()
     assert(viewfacts.instantiate(graph, {}, "bad", {line = 1, col = 1, offset = 1}) == nil)
 end
 
-function M.privateViewBodiesRejectEscapingTablesAndViewReassignment()
-    local viewfacts = require("nupp.compiler.viewfacts")
+function M.privateViewBodiesRejectEscapingTablesAndViewReassignment(): nil
+    local viewfacts = loader("nupp.compiler.viewfacts")
     for _, operation in ipairs({
         "return {values}",
         "values = other return 0",
@@ -174,9 +175,9 @@ local function work(borrows values: span.Span<uint8>, borrows other: span.Span<u
     end
 end
 
-function M.privateArtifactsRejectWideAndMultilineLiterals()
-    local viewfacts = require("nupp.compiler.viewfacts")
-    local inlinefacts = require("nupp.compiler.inlinefacts")
+function M.privateArtifactsRejectWideAndMultilineLiterals(): nil
+    local viewfacts = loader("nupp.compiler.viewfacts")
+    local inlinefacts = loader("nupp.compiler.inlinefacts")
     for _, case in ipairs({
         {result = "uint64", expression = "5"},
         {result = "string", expression = "[=[first\nsecond]=]"},
@@ -199,7 +200,7 @@ function M.privateArtifactsRejectWideAndMultilineLiterals()
     end
 end
 
-function M.bufferLengthUsesItsCheckedCount()
+function M.bufferLengthUsesItsCheckedCount(): nil
     local result, diagnostics = checked([[local buffer = bytes.Buffer.create()
 buffer:put("abc")
 return #buffer
@@ -208,7 +209,7 @@ return #buffer
     testAssert.eq(program.run(result, "buffer-length"), 3)
 end
 
-function M.bufferViewsRefreshTheirPointerAndPreserveTheReadCursor()
+function M.bufferViewsRefreshTheirPointerAndPreserveTheReadCursor(): nil
     local result, diagnostics = checked(
         [[local b = bytes.Buffer.create("skip:abc")
 b:skip(5)
@@ -222,7 +223,7 @@ return total
     testAssert.eq(program.run(result, "buffer-readable-span"), 294)
 end
 
-function M.managedArrayViewsReadAndWriteSharedStorage()
+function M.managedArrayViewsReadAndWriteSharedStorage(): nil
     local result, diagnostics = checked(
         [[local array = table.Array
 local values = array.scalar(array.int32, 3)

@@ -2,11 +2,12 @@
 -- chunk compiler with the typed lowering on (nupp.compiler.vm.coretyping),
 -- loaded and run in this process, where the runtime dispatches the typed
 -- opcodes beside today's.
+local loader: any = require
 local test = require("assert")
-local corechunk = require("nupp.compiler.vm.corechunk")
-local executable = require("nupp.compiler.vm.coregraphexecutable")
-local bytecode = require("nupp.compiler.vm.corebytecode")
-local coretarget = require("nupp.compiler.vm.coretarget")
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+local coretarget: any = loader("nupp.compiler.vm.coretarget")
 
 local M = {}
 
@@ -14,7 +15,7 @@ local serial = 0
 
 -- Runs `source` as a program, typed or not, and answers what its module
 -- returns, or false and the error it raised.
-local function run(source, typed)
+local function run(source: any, typed: any): (any, any)
     serial = serial + 1
     local display = ("typedrun%d.nupp"):format(serial)
     executable.useTyped(typed)
@@ -36,7 +37,7 @@ end
 -- Whether this process's runtime dispatches every typed opcode: one built by
 -- an older compiler sends them to its invalid handler, and the lowering
 -- leaves them out.
-local function runtimeRunsTyped()
+local function runtimeRunsTyped(): any
     local snapshot = coretarget.capture()
     for name, id in pairs(bytecode.typedIds()) do
         if not coretarget.supports(snapshot, (name:gsub("%.", "_")), id) then
@@ -48,7 +49,7 @@ local function runtimeRunsTyped()
 end
 
 -- Both interpreters answer the same for `source`.
-local function same(source, expected)
+local function same(source: any, expected: any): any
     local ok, value = run(source, false)
     assert(ok, value)
     test.eq(value, expected, "today's interpreter")
@@ -57,7 +58,7 @@ local function same(source, expected)
     test.eq(typedValue, expected, "the typed interpreter")
 end
 
-function M.recursionOverIntegers()
+function M.recursionOverIntegers(): nil
     same(
         [[
 local function fib(n: integer): integer
@@ -73,7 +74,7 @@ return fib(20)
     )
 end
 
-function M.loopsCarryIntegersAndFloats()
+function M.loopsCarryIntegersAndFloats(): nil
     same(
         [[
 local function sum(n: integer): integer
@@ -98,7 +99,7 @@ return tostring(sum(1000)) .. " " .. tostring(mean(1000))
     )
 end
 
-function M.loopsStopBeforeTheirCounterWraps()
+function M.loopsStopBeforeTheirCounterWraps(): nil
     same(
         [[
 local function up(from: integer): integer
@@ -132,7 +133,7 @@ return tostring(up(math.maxinteger - 2)) .. " " .. tostring(down(math.mininteger
     )
 end
 
-function M.integerDivisionRoundsDown()
+function M.integerDivisionRoundsDown(): nil
     same(
         [[
 local function quotients(a: integer, b: integer): string
@@ -145,7 +146,7 @@ return quotients(7, 2)
     )
 end
 
-function M.typedValuesReachUntypedCode()
+function M.typedValuesReachUntypedCode(): nil
     same(
         [[
 local function label(n: integer): string
@@ -161,7 +162,7 @@ return label(21)
     )
 end
 
-function M.integerOverflowTrapsOnlyWhenTyped()
+function M.integerOverflowTrapsOnlyWhenTyped(): nil
     if not runtimeRunsTyped() then
         return
     end
@@ -183,12 +184,14 @@ return grow(1)
     test(tostring(problem):find("integer overflow", 1, true) ~= nil, tostring(problem))
 end
 
-function M.integerDivisionByZeroRaisesWhatUntypedCodeRaises()
+function M.integerDivisionByZeroRaisesWhatUntypedCodeRaises(): nil
     if not runtimeRunsTyped() then
         return
     end
     for _, operator in ipairs({"//", "%"}) do
-        local source = ("local function divide(a: integer, b: integer): integer\n    return a %s b\nend\n\nreturn divide(1, 0)\n"):format(operator)
+        local source = (
+            "local function divide(a: integer, b: integer): integer\n    return a %s b\nend\n\nreturn divide(1, 0)\n"
+        ):format(operator)
         local typedOk, typedProblem = run(source, true)
         local untypedOk, untypedProblem = run(source, false)
         test.eq(typedOk, false, operator)

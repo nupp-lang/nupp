@@ -1,21 +1,18 @@
-local fixture = require("helpers.projectfixture")
-local testAssert = fixture.testAssert
-local project = fixture.project
-local read = fixture.read
-local exists = fixture.exists
-local tempProject = fixture.tempProject
-local remove = fixture.remove
-local elsewhere = fixture.elsewhere
-local libraryName = fixture.libraryName
-local answerFrom = require("helpers.projectanswer").answerFrom
-local callingProject = fixture.callingProject
-
-local hostSystem = require("helpers.projectfixture").hostSystem
-local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
+local loader: any = require
+local fixture: any = loader("helpers.projectfixture")
+local testAssert: any = fixture.testAssert
+local project: any = fixture.project
+local read: any = fixture.read
+local exists: any = fixture.exists
+local tempProject: any = fixture.tempProject
+local remove: any = fixture.remove
+local libraryName: any = fixture.libraryName
+local answerFrom: any = loader("helpers.projectanswer").answerFrom
+local callingProject: any = fixture.callingProject
 
 local M = {}
 
-function M.cDependencyLinksAStaticClosureIntoItsSharedLibrary()
+function M.cDependencyLinksAStaticClosureIntoItsSharedLibrary(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -57,7 +54,7 @@ end
 -- it used to be named by the path the build wrote: absolute, which runs on one
 -- machine, or relative to where the build ran, which runs from one directory.
 -- It is now marked the way `@gpu` code has always marked its library.
-function M.cDependencyNamesItsLibraryRelativeToTheModuleThatLoadsIt()
+function M.cDependencyNamesItsLibraryRelativeToTheModuleThatLoadsIt(): nil
     local dir = callingProject()
     testAssert.eq(project.build(dir), 0)
 
@@ -83,7 +80,7 @@ end
 -- travels with it, so it keeps the name it was given. `load` names a library
 -- for the platform loader to find, and marking that would send the runtime
 -- looking for a file beside a module instead.
-function M.aPreexistingLibraryKeepsTheNameItWasGiven()
+function M.aPreexistingLibraryKeepsTheNameItWasGiven(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -105,7 +102,7 @@ return {
     remove(dir)
 end
 
-function M.cDependencyBuildsHeaderOnlyBridges()
+function M.cDependencyBuildsHeaderOnlyBridges(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -168,7 +165,7 @@ static inline int32_t tiny_triple(int32_t value) { return value * TINY_SCALE; }
     remove(dir)
 end
 
-function M.cDependencyRejectsInvalidMacroBridgeRecipes()
+function M.cDependencyRejectsInvalidMacroBridgeRecipes(): nil
     local dir = tempProject({
         [
             "nupp.lua"

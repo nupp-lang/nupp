@@ -1,17 +1,18 @@
+local loader: any = require
 local testAssert = require("assert")
 -- Reified arrays: the contiguous layout that makes reifying a struct worth
 -- it, and the checking that keeps it honest.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local program = require("program")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local program: any = loader("program")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local P = table.concat({"local struct P", "    x: float", "    y: float", "end",}, "\n")
 
-local function diagsOf(src)
+local function diagsOf(src: any): any
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
     local out = {}
@@ -24,7 +25,7 @@ end
 
 local fragments = 0
 
-local function run(src)
+local function run(src: any): any
     fragments = fragments + 1
     local name = "carraytest" .. fragments
     local result = parser.parse(src, name .. ".nupp")
@@ -37,13 +38,13 @@ end
 
 local M = {}
 
-function M.elementsAreReachableAndTyped()
+function M.elementsAreReachableAndTyped(): nil
     testAssert.eq(diagsOf(P .. "\nlocal ps = carray(P, 4)\nlocal v: number = ps[0].x"), "")
     testAssert.eq(diagsOf(P .. "\nlocal ps = carray(P, 4)\nlocal s: string = ps[0].x"), "NUPP2001")
     testAssert.eq(diagsOf(P .. "\nlocal ps = carray(P, 4)\nlocal v = ps[0].nope"), "NUPP2004")
 end
 
-function M.indexMustBeNumericAndElementTypeIsAStruct()
+function M.indexMustBeNumericAndElementTypeIsAStruct(): nil
     testAssert.eq(diagsOf(P .. "\nlocal ps = carray(P, 4)\nps['k'].x = 1"), "NUPP2004")
     testAssert.eq(diagsOf(P .. "\nlocal q = carray(4, 8)"), "NUPP2401")
     testAssert.eq(diagsOf(P .. "\nlocal q = carray(P, 'many')"), "NUPP2401")
@@ -51,7 +52,7 @@ function M.indexMustBeNumericAndElementTypeIsAStruct()
     testAssert.eq(diagsOf("local record R\n    n: number\nend\nlocal q = carray(R, 2)"), "NUPP2401")
 end
 
-function M.valuesRoundTripThroughTheArray()
+function M.valuesRoundTripThroughTheArray(): nil
     testAssert.eq(
         run(
             P .. table.concat(
@@ -63,7 +64,7 @@ function M.valuesRoundTripThroughTheArray()
     )
 end
 
-function M.elementsAreReferencesIntoTheArray()
+function M.elementsAreReferencesIntoTheArray(): nil
     -- taking an element and writing through it changes the array, which is
     -- what makes the layout worth having
     testAssert.eq(
@@ -72,7 +73,7 @@ function M.elementsAreReferencesIntoTheArray()
     )
 end
 
-function M.fixedAndVariableLengthAreDistinct()
+function M.fixedAndVariableLengthAreDistinct(): nil
     testAssert.eq(
         diagsOf(P .. "\nlocal ps: P[4] = carray(P, 4)"),
         "",
@@ -91,7 +92,7 @@ function M.fixedAndVariableLengthAreDistinct()
     testAssert.eq(diagsOf(P .. "\nlocal a: P[?] = nil as any\nlocal b: P[4] = a"), "NUPP2001")
 end
 
-function M.arrayTypeIsWritableInAnnotations()
+function M.arrayTypeIsWritableInAnnotations(): nil
     testAssert.eq(diagsOf(P .. "\nlocal ps: P[?] = carray(P, 4)"), "")
     testAssert.eq(
         diagsOf(
@@ -101,7 +102,7 @@ function M.arrayTypeIsWritableInAnnotations()
     )
 end
 
-function M.elementReadBorrowsTheArray()
+function M.elementReadBorrowsTheArray(): nil
     -- an element of a reified array is a reference into the array's memory
     testAssert.eq(
         diagsOf(
@@ -147,9 +148,9 @@ function M.elementReadBorrowsTheArray()
     )
 end
 
-function M.constCArrayStoresAreRejectedAtFixedAndDynamicExtents()
+function M.constCArrayStoresAreRejectedAtFixedAndDynamicExtents(): nil
     for _, extent in ipairs({"[4]", "[?]"}) do
-        local function write(element)
+        local function write(element: any): any
             return "local function use(pointer: "
                 .. element
                 .. extent
@@ -162,7 +163,7 @@ function M.constCArrayStoresAreRejectedAtFixedAndDynamicExtents()
     end
 end
 
-function M.constCArrayReadsRetainTheirElementQualification()
+function M.constCArrayReadsRetainTheirElementQualification(): nil
     for _, extent in ipairs({"[4]", "[?]"}) do
         testAssert.eq(
             diagsOf(
@@ -195,9 +196,9 @@ function M.constCArrayReadsRetainTheirElementQualification()
     end
 end
 
-function M.constCArrayAggregateReadsKeepTheirFieldProtection()
+function M.constCArrayAggregateReadsKeepTheirFieldProtection(): nil
     for _, extent in ipairs({"[4]", "[?]"}) do
-        local function fields(element)
+        local function fields(element: any): any
             return P
                 .. "\nlocal function use(pointer: "
                 .. element
@@ -211,7 +212,7 @@ function M.constCArrayAggregateReadsKeepTheirFieldProtection()
     end
 end
 
-function M.constPointerStoresKeepTheirExistingGuard()
+function M.constPointerStoresKeepTheirExistingGuard(): nil
     testAssert.eq(
         diagsOf("local function use(pointer: const uint8*): nil\n" .. " @unsafe do pointer[0] = 90 as uint32 end\nend"),
         "NUPP2009"
@@ -226,7 +227,7 @@ function M.constPointerStoresKeepTheirExistingGuard()
     )
 end
 
-function M.publicStringSpanRefsRejectDirectUnsafeStores()
+function M.publicStringSpanRefsRejectDirectUnsafeStores(): nil
     testAssert.eq(
         diagsOf(
             [[

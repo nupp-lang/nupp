@@ -1,14 +1,15 @@
+local loader: any = require
 local testAssert = require("assert")
 -- Exhaustiveness: a chain that dispatches on a union of literals and leaves
 -- through every branch is claiming to handle every member.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function diagsOf(src)
+local function diagsOf(src: any): any
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
     local out = {}
@@ -19,7 +20,7 @@ local function diagsOf(src)
     return table.concat(out, " ")
 end
 
-local function messageOf(src)
+local function messageOf(src: any): any
     local result = parser.parse(src, "test.nupp")
     local d = check.check(result, "test.nupp", env)[1]
     return d and d.msg or ""
@@ -31,7 +32,7 @@ local M = {}
 
 -- A branch that cannot produce a value adds no member to the value's type, so a
 -- ternary with a failing arm still dispatches over the literal union.
-function M.aFailingArmDoesNotHideTheDispatch()
+function M.aFailingArmDoesNotHideTheDispatch(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -54,7 +55,7 @@ function M.aFailingArmDoesNotHideTheDispatch()
     )
 end
 
-function M.aDispatchMissingAMemberIsReported()
+function M.aDispatchMissingAMemberIsReported(): nil
     local src = COLOR .. table.concat(
         {
             "",
@@ -74,7 +75,7 @@ function M.aDispatchMissingAMemberIsReported()
     assert(msg:find('"green"', 1, true), "names the set: " .. msg)
 end
 
-function M.everyMissingMemberIsNamed()
+function M.everyMissingMemberIsNamed(): nil
     local msg = messageOf(
         COLOR .. table.concat(
             {
@@ -91,7 +92,7 @@ function M.everyMissingMemberIsNamed()
     assert(msg:find('"blue"', 1, true) and msg:find('"green"', 1, true), "both remaining members: " .. msg)
 end
 
-function M.aCompleteDispatchIsSilent()
+function M.aCompleteDispatchIsSilent(): nil
     testAssert.eq(
         diagsOf(
             COLOR .. table.concat(
@@ -114,7 +115,7 @@ function M.aCompleteDispatchIsSilent()
     )
 end
 
-function M.partialHandlingIsNotADispatch()
+function M.partialHandlingIsNotADispatch(): nil
     -- the branch does not leave, so the chain is not claiming to be total
     testAssert.eq(
         diagsOf(
@@ -134,7 +135,7 @@ function M.partialHandlingIsNotADispatch()
     )
 end
 
-function M.anElseBranchCoversTheRest()
+function M.anElseBranchCoversTheRest(): nil
     testAssert.eq(
         diagsOf(
             COLOR .. table.concat(
@@ -155,7 +156,7 @@ function M.anElseBranchCoversTheRest()
     )
 end
 
-function M.errorCountsAsLeaving()
+function M.errorCountsAsLeaving(): nil
     testAssert.eq(
         diagsOf(
             COLOR .. table.concat(
@@ -177,7 +178,7 @@ function M.errorCountsAsLeaving()
     )
 end
 
-function M.chainsOverDifferentSubjectsAreLeftAlone()
+function M.chainsOverDifferentSubjectsAreLeftAlone(): nil
     testAssert.eq(
         diagsOf(
             COLOR .. table.concat(
@@ -198,7 +199,7 @@ function M.chainsOverDifferentSubjectsAreLeftAlone()
     )
 end
 
-function M.nonEnumChainsAreUnaffected()
+function M.nonEnumChainsAreUnaffected(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -219,7 +220,7 @@ function M.nonEnumChainsAreUnaffected()
     )
 end
 
-function M.theRemainingMembersNarrowInLaterBranches()
+function M.theRemainingMembersNarrowInLaterBranches(): nil
     -- subtraction composes, so a later branch sees only what is left
     testAssert.eq(
         diagsOf(

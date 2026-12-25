@@ -1,20 +1,18 @@
-local fixture = require("helpers.projectfixture")
-local testAssert = fixture.testAssert
-local project = fixture.project
-local store = fixture.store
-local write = fixture.write
-local read = fixture.read
-local contentCacheDir = fixture.contentCacheDir
-local exists = fixture.exists
-local tempProject = fixture.tempProject
-local remove = fixture.remove
-
-local hostSystem = require("helpers.projectfixture").hostSystem
-local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
+local loader: any = require
+local fixture: any = loader("helpers.projectfixture")
+local testAssert: any = fixture.testAssert
+local project: any = fixture.project
+local store: any = fixture.store
+local write: any = fixture.write
+local read: any = fixture.read
+local contentCacheDir: any = fixture.contentCacheDir
+local exists: any = fixture.exists
+local tempProject: any = fixture.tempProject
+local remove: any = fixture.remove
 
 local M = {}
 
-function M.exportedComptimeTypeFunctionsInvalidateAndPersistSafely()
+function M.exportedComptimeTypeFunctionsInvalidateAndPersistSafely(): nil
     local optional = table.concat(
         {
             "local M = {}",
@@ -98,7 +96,7 @@ end
 
 -- A cache is only ever an optimization, so every way of damaging it has to
 -- land on the same answer as not having one.
-function M.checkSurvivesADamagedCache()
+function M.checkSurvivesADamagedCache(): nil
     local dir = tempProject({
         ["nupp.lua"] = [[
 return {
@@ -117,7 +115,7 @@ return {
         ),
     })
 
-    local function answerOf()
+    local function answerOf(): any
         local diags = {}
         local code = project.check(dir, {stats = {}, diagnostics = diags})
         local parts = {tostring(code)}
@@ -151,9 +149,9 @@ return {
 
     -- The stamp carries the module compiler, so it is read from the state the last
     -- check wrote rather than spelled here, with the codec the store writes it in.
-    local function checkStamp()
+    local function checkStamp(): any
         local file = assert(io.open(dir .. "/out/cache/checks.buf", "rb"))
-        local codec = require("helpers.plaincodec")
+        local codec = loader("helpers.plaincodec")
         local envelope = codec.decode(file:read("*a"))
         file:close()
 
@@ -177,8 +175,8 @@ end
 
 -- An ownership mode and a named cleanup are both part of what a dependent was
 -- checked against, so either one changing rechecks it.
-function M.ownershipContractsAndCleanupsInvalidateIncrementalInterfaces()
-    local function library(mode, cleanup)
+function M.ownershipContractsAndCleanupsInvalidateIncrementalInterfaces(): nil
+    local function library(mode: any, cleanup: any): any
         return table.concat(
             {
                 "cdef function inspect(" .. mode .. " value: cstring)",

@@ -1,19 +1,17 @@
-local fixture = require("helpers.projectfixture")
-local testAssert = fixture.testAssert
-local project = fixture.project
-local deps = fixture.deps
-local process = require("nupp.compiler.process")
-local read = fixture.read
-local exists = fixture.exists
-local tempProject = fixture.tempProject
-local remove = fixture.remove
-
-local hostSystem = require("helpers.projectfixture").hostSystem
-local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
+local loader: any = require
+local fixture: any = loader("helpers.projectfixture")
+local testAssert: any = fixture.testAssert
+local project: any = fixture.project
+local deps: any = fixture.deps
+local process: any = loader("nupp.compiler.process")
+local read: any = fixture.read
+local exists: any = fixture.exists
+local tempProject: any = fixture.tempProject
+local remove: any = fixture.remove
 
 local M = {}
 
-function M.compileDependenciesOptInWithoutChangingOldTypeManifests()
+function M.compileDependenciesOptInWithoutChangingOldTypeManifests(): nil
     local legacyDir = tempProject({
         [
             "nupp.lua"
@@ -47,7 +45,7 @@ return {dependencies = {types = {kind = "types", format = "luacats",
     remove(explicitDir)
 end
 
-function M.aFailingGeneratorReportsWhatItPrinted()
+function M.aFailingGeneratorReportsWhatItPrinted(): nil
     local rockspec = [[
 rockspec_format = "3.0"
 package = "providerrock"
@@ -98,11 +96,14 @@ end
 ]],
     })
     local errorPath = os.tmpname()
-    local originalStderr = io.stderr
-    io.stderr = assert(io.open(errorPath, "wb"))
+    -- The refusal is written to stderr; send it to a file to read it back.
+    local stdio: any = io
+    local originalStderr: any = stdio.stderr
+    local sink: any = assert(stdio.open(errorPath, "wb"))
+    stdio.stderr = sink
     local code = project.build(dir)
-    io.stderr:close()
-    io.stderr = originalStderr
+    sink:close()
+    stdio.stderr = originalStderr
     local reported = read(errorPath) or ""
     os.remove(errorPath)
     testAssert.eq(code, 1, "a generator that dies fails the build")
@@ -115,7 +116,7 @@ end
     remove(dir)
 end
 
-function M.shellEntryPointsRefuseBoundedOptions()
+function M.shellEntryPointsRefuseBoundedOptions(): nil
     local ok, err = pcall(process.run, {"true"}, {timeoutMs = 1000})
     assert(
         not ok and tostring(err):find("captureIsolated", 1, true),
@@ -129,7 +130,7 @@ function M.shellEntryPointsRefuseBoundedOptions()
     testAssert.eq(process.run({"true"}, {cwd = "."}), 0, "cwd is still honored")
 end
 
-function M.startedSessionsRefusePoliciesTheyCannotService()
+function M.startedSessionsRefusePoliciesTheyCannotService(): nil
     for _, options in ipairs({
         {timeoutMs = 1000},
         {
@@ -150,7 +151,7 @@ function M.startedSessionsRefusePoliciesTheyCannotService()
     end
 end
 
-function M.generatorDeclarationsAreClosedAndPlainData()
+function M.generatorDeclarationsAreClosedAndPlainData(): nil
     local unknown = tempProject({
         ["nupp.lua"] = [[
 return {generators = {api = {using = "missing/codegen"}},
@@ -200,7 +201,7 @@ return {build = {entries = {"main"}, compileDependencies = {"missing"}}}
     remove(compile)
 end
 
-function M.docsDoNotInstallUnrunGeneratorTools()
+function M.docsDoNotInstallUnrunGeneratorTools(): nil
     local dir = tempProject({})
     local config = {
         dependencies = {provider = {kind = "luarocks", path = "not-present"},},

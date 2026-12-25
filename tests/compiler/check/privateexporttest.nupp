@@ -1,16 +1,17 @@
+local loader: any = require
 local testAssert = require("assert")
 -- private-export-type: a valid unnameable nominal in a declared module's public
 -- surface is suspicious, while transparent aliases and intentionally private fields
 -- are not.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
 -- One environment for the whole suite: every case checks against one built
 -- exactly this way, and building one means checking the prelude from source.
 local sharedEnv = envMod.new(".", {config = {include = {"."}}})
 
-local function reports(source, opts)
+local function reports(source: any, opts: any): any
     local filename = "geom/shapes.nupp"
     local result = parser.parse(source, filename)
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
@@ -25,14 +26,14 @@ local function reports(source, opts)
     return found
 end
 
-local function assertQuiet(source, label)
+local function assertQuiet(source: any, label: any): any
     local found = reports(source)
     testAssert.eq(#found, 0, label or "expected no private-export-type report")
 end
 
 local M = {}
 
-function M.warnsWhenAnExportedRecordReachesAPrivateRecord()
+function M.warnsWhenAnExportedRecordReachesAPrivateRecord(): nil
     local found = reports(
         [[
 module geom.shapes
@@ -57,7 +58,7 @@ end
     testAssert.eq(at.related[1].line, 3, "private declaration line")
 end
 
-function M.walksFunctionSignaturesAndContainers()
+function M.walksFunctionSignaturesAndContainers(): nil
     local found = reports(
         [[
 module geom.shapes
@@ -75,7 +76,7 @@ end
     assert(found[1].msg:find('private struct "Coordinate"', 1, true), found[1].msg)
 end
 
-function M.anExportedAliasGivesTheNominalAPublicName()
+function M.anExportedAliasGivesTheNominalAPublicName(): nil
     assertQuiet(
         [[
 module geom.shapes
@@ -94,7 +95,7 @@ end
     )
 end
 
-function M.anExportedGenericAliasNamesThePrivateNominalFamily()
+function M.anExportedGenericAliasNamesThePrivateNominalFamily(): nil
     assertQuiet(
         [[
 module geom.shapes
@@ -113,7 +114,7 @@ end
     )
 end
 
-function M.warnsWhenAGenericDefaultNamesAPrivateNominal()
+function M.warnsWhenAGenericDefaultNamesAPrivateNominal(): nil
     local found = reports(
         [[
 module geom.shapes
@@ -131,7 +132,7 @@ end
     assert(found[1].msg:find('private record "Coordinate"', 1, true), found[1].msg)
 end
 
-function M.transparentPrivateAliasesDoNotWarn()
+function M.transparentPrivateAliasesDoNotWarn(): nil
     assertQuiet(
         [[
 module geom.shapes
@@ -147,7 +148,7 @@ end
     )
 end
 
-function M.privateRecordFieldsStayOutsideThePublicSurface()
+function M.privateRecordFieldsStayOutsideThePublicSurface(): nil
     assertQuiet(
         [[
 module geom.shapes
@@ -165,7 +166,7 @@ end
     )
 end
 
-function M.canBeAllowedAtTheExport()
+function M.canBeAllowedAtTheExport(): nil
     assertQuiet(
         [[
 module geom.shapes
@@ -183,7 +184,7 @@ end
     )
 end
 
-function M.respectsTheProjectLintLevel()
+function M.respectsTheProjectLintLevel(): nil
     local source = [[
 module geom.shapes
 local record Coordinate x: number end
