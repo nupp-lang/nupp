@@ -60,20 +60,36 @@ virtual and is materialized on the collected heap only on the path where it
 escapes. Materialization keeps identity and follows the recovery contracts
 that [handlers and staging](handlers-and-staging.md) owns.
 
-A region is opened by a scope the program names, so level-scoped data is a
-region freed when the level unloads. Frames already live in arenas, so frame
-and region data survive suspension. Nothing on the collected heap may
-reference a region's values, as [Pointer direction](#pointer-direction) says.
+A function that returns a fresh value builds it in storage its caller chose, so
+a helper's result can take the caller's frame or region. The
+[`nogc` spec](../../../todo/compiler/nogc.md) builds this in the bytecode, for
+every kind of allocation.
 
 Owned storage carries a value the checker proves uniquely owned. Consuming one
 through `takes` and building a value of the same layout reuses its memory, as
 stage A4b of allocation elimination describes.
 
-`@nogc do ... end` is a compile-time check like `@noalloc`. It admits every
-class but the collected heap, so a frame loop may allocate frame and region
+`@nogc` on a function is a compile-time check like `@noalloc`. It admits every
+class but the collected heap, so a frame function may allocate frame and region
 storage and still be refused the moment one site falls back. It changes no
 code. The compiler reports each fallback with its reason, whether or not a
 region asks for the guarantee.
+
+The check covers the function's body and everything it calls. It reads the
+bytecode's placement alone, so its answer never depends on the tier.
+
+### Regions
+
+A program names a region by owning a `Region<T>`, a value whose drop frees
+everything in it at once. Level-scoped data is a region held in a field and
+dropped when the level unloads. Frames already live in arenas, so frame and
+region data survive suspension. Nothing on the collected heap may reference a
+region's values, as [Pointer direction](#pointer-direction) says.
+
+A function needs no region for memory that dies with it: that is frame storage.
+`Region<T>` is the only public name for arena storage, and it replaces
+`bytes.allocator`. The [regions spec](../../../todo/runtime/regions.md) builds
+it and lists the questions the owner has not answered.
 
 ### Pointer direction
 
@@ -122,7 +138,8 @@ so the compiler emits the barrier only where it can matter.
 | Reference into an old collected object | Yes | While history is on |
 | Reference into an object allocated since the last safepoint | No | While history is on |
 | Scalar into a collected object | No | While history is on |
-| Any store into frame, region or owned storage | No | No |
+| Any store into a region | No | While history is on |
+| Any store into frame or owned storage | No | No |
 | Any store into untraced space | No | See [Dirty tracking](#dirty-tracking) |
 
 An object allocated since the last safepoint is young by construction, and no
@@ -143,7 +160,8 @@ trace and `Array<Entity>` traces its references and nothing else.
 
 Snapshot deltas find what changed without asking the barrier for everything:
 
-- Small collected objects: the snapshot card table.
+- Small collected objects and objects in a region: the snapshot card table. A
+  region's pages carry their own.
 - Numeric columns and moderate untraced storage: compare against the preceding
   accepted capture on the same branch, byte for byte, so a value that returns
   to its keyframe value still emits a change.
@@ -151,6 +169,11 @@ Snapshot deltas find what changed without asking the barrier for everything:
   store.
 - Writable native borrows: mark the borrowed range, or dirty the whole
   allocation.
+
+Snapshot cards land before the collector, in
+[their own spec](../../../todo/runtime/snapshot-cards.md). A region's object is
+identified by the region's serial and its offset. A region dropped while
+history is on keeps its last state until that history is evicted.
 
 These are the snapshot design's own tiers. This record moves the first onto the
 shared barrier.
@@ -309,6 +332,7 @@ the collector side of this record and is held to these budgets.
 | Runtime contracts | 4.12 | Kept for runtime-internal weak tables. Public weak references follow [Weak references](#weak-references) |
 | Runtime contracts | 4.1, 4.2, 4.14, 4.15 | Kept |
 | [Snapshots, rewind and Tecs](../../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#incremental-representation) | Incremental representation, dirty tracking item 1 | Changed: the "changed since last capture" mark is the snapshot card table, set by every store including scalar stores |
+| Snapshots, rewind and Tecs | Identity | Added: a region's object is named by its region's serial and its offset, and history keeps a dropped region's last state |
 | Snapshots, rewind and Tecs | Identity, dirty tracking items 2 and 3, keyframes off the game thread | Kept |
 
 ### Rejected alternatives
@@ -330,7 +354,7 @@ the collector side of this record and is held to these budgets.
   write-heavy game world.
 - **Region inference over the whole program.** Region systems that infer every
   lifetime leak through regions that live too long, as the retrospective on
-  them records. Nupp's regions are opened by named scopes, and inference
+  them records. Nupp's regions are values the program owns, and inference
   declines to the collected heap instead of widening a region.
 - **Clearing weak references whenever the collector runs.** It makes replay
   diverge between runs and between tiers.
