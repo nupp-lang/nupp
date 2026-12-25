@@ -302,8 +302,8 @@ graph TD
   - [x] `suite-reset-review-checks` Take over the compiler checks
     - Every check of the kept checker, project model and tooling is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [Review checks](#review-checks) says.
     - Each open task of `compiler-checks` is a task here, is listed by the member spec that rewrites it for the new core, or is recorded here as not needed with the reason.
-  - [ ] `suite-reset-check-rows` Add the exports, deleted names and deleted cases rows
-    - `scripts/author-checks` fails a name a change exports from a module under `src/nupp/` that nothing outside the module and its tests names, a file or suite the change deletes that `scripts/` or `.github/` still names, and a test case the change deletes that the PR body names with neither its replacement nor a reason. A case deleted with a suite the triage record retires needs no line.
+  - [x] `suite-reset-check-rows` Add the exports, deleted names and deleted cases rows
+    - `scripts/author-checks` fails a name a change exports from a module under `src/nupp/` that nothing outside the module names, a file or suite the change deletes that `scripts/` or `.github/` still names, and a test case the change deletes that the PR body names with neither its replacement nor a reason. A case deleted with a suite the triage record retires or merges needs no line.
     - `authorcheckstest` covers each row with a fixture that passes, one that fails and one whose problem is on the base, and each row stops within its 60 s bound.
 - [ ] `suite-reset-runner` Port the runner to Nupp (**PHASE**)
   - [ ] `suite-reset-runner-port` Port the runner, scheduler, cache and helpers
