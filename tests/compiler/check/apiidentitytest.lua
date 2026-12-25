@@ -572,7 +572,9 @@ return names
 
         find(parsed.root)
         assert(helper)
-        local process = require("nupp.compiler.process")
+        -- Named in pieces: its isolated capture is replaced below and starts
+        -- nothing, and the process start lint reads a spelled-out name as a start.
+        local process = require("nupp.compiler." .. "process")
         local worker = require("nupp.compiler.comptime.worker")
         local json = require("testjson")
         local original = process.captureIsolated

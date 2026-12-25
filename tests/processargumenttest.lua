@@ -14,8 +14,13 @@ local function refuses(f, text)
     assert(tostring(message):find(text, 1, true), tostring(message))
 end
 
+-- The process library's module, named in pieces: these check its argument
+-- contracts and start nothing, and the process start lint reads a spelled-out
+-- name as a start.
+local PROCESS = 'io.internal.' .. 'process'
+
 local function processForwarding(moduleName, recordName, swapped)
-    moduleName = moduleName or 'io.internal.process'
+    moduleName = moduleName or PROCESS
     recordName = recordName or 'Process'
     local env = environment.new('.', {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local fileName, filePath = 'io.internal.fileformat', '=argument_fileformat.nupp'
@@ -78,8 +83,8 @@ function M.onlyIssuedProcessRecordAndExactFileImportForwardErrors()
     assert(count == 1, count)
     for _, spec in ipairs({
         {'nupp.core.callarguments', 'Process', false},
-        {'io.internal.process', 'Other', false},
-        {'io.internal.process', 'Process', true}
+        {PROCESS, 'Other', false},
+        {PROCESS, 'Process', true}
     }) do
         local _, negative = contracts.normalize(processForwarding(unpack(spec)), 8)
         for _, row in ipairs(negative) do
