@@ -1,9 +1,10 @@
-local byteapi = require("bytes")
+local loader: any = require
+local byteapi: any = loader("bytes")
 
 local M = {}
 
-function M.luaConsumersSeeUnreadLengthAndText()
-    local buffer = require("bytes").Buffer.create()
+function M.luaConsumersSeeUnreadLengthAndText(): nil
+    local buffer = loader("bytes").Buffer.create()
     buffer:put("abc", 12)
     assert(#buffer == 5 and tostring(buffer) == "abc12")
     assert(buffer:get(2) == "ab")
@@ -16,8 +17,8 @@ function M.luaConsumersSeeUnreadLengthAndText()
     buffer:close()
 end
 
-function M.bufferReadersConsumeWithoutTakingTheBuffer()
-    local buffer = require("bytes").Buffer.create("abcdef")
+function M.bufferReadersConsumeWithoutTakingTheBuffer(): nil
+    local buffer = loader("bytes").Buffer.create("abcdef")
     local reader = buffer:reader()
     assert(reader:read(2) == "ab")
     reader:close()
@@ -27,12 +28,12 @@ function M.bufferReadersConsumeWithoutTakingTheBuffer()
     buffer:close()
 end
 
-function M.nativeAndFallbackBuffersKeepTheSameStorageSemantics()
-    local isolated = require("helpers.providerstate").instance
+function M.nativeAndFallbackBuffersKeepTheSameStorageSemantics(): nil
+    local isolated = loader("helpers.providerstate").instance
     local fallback = isolated({["nupp.io.internal.bytes"] = true, ["nupp.io.internal.bufferstate"] = true}, {
         ["nupp.io.internal.nativebuffer"] = {},
     })("nupp.io.internal.bytes").Buffer
-    for _, Buffer in ipairs({require("bytes").Buffer, fallback}) do
+    for _, Buffer in ipairs({loader("bytes").Buffer, fallback}) do
         local b = Buffer.create("head")
         b:put("tail", 42)
         assert(b:get(4) == "head")
@@ -55,11 +56,11 @@ function M.nativeAndFallbackBuffersKeepTheSameStorageSemantics()
     end
 end
 
-function M.borrowedSpansRetainNativeStorageAcrossCollection()
-    local weak = setmetatable({}, {__mode = "v"})
+function M.borrowedSpansRetainNativeStorageAcrossCollection(): nil
+    local weak: any = setmetatable({}, {__mode = "v"})
 
     local function lend()
-        local buffer = require("bytes").Buffer.create("rooted bytes")
+        local buffer = loader("bytes").Buffer.create("rooted bytes")
         weak[1] = buffer
         return buffer:span()
     end
@@ -70,24 +71,24 @@ function M.borrowedSpansRetainNativeStorageAcrossCollection()
     assert(weak[1] ~= nil and count == 12 and pointer[0] == 114 and pointer[11] == 115)
 end
 
-function M.nativeAndFallbackAgreeOnRandomFifoSequences()
-    local isolated = require("helpers.providerstate").instance
+function M.nativeAndFallbackAgreeOnRandomFifoSequences(): nil
+    local isolated = loader("helpers.providerstate").instance
     local fallback = isolated({["nupp.io.internal.bytes"] = true, ["nupp.io.internal.bufferstate"] = true}, {
         ["nupp.io.internal.nativebuffer"] = {},
     })("nupp.io.internal.bytes").Buffer
-    local word = math.u32
-    local state = 20260928
+    local word: any = math.u32
+    local state: any = 20260928
 
-    local function draw(n)
+    local function draw(n: any)
         state = word.xorbits(state, word.shiftleft(state, 13))
         state = word.xorbits(state, word.shiftrightlogical(state, 17))
         state = word.xorbits(state, word.shiftleft(state, 5))
         return state % n
     end
 
-    local values = {"", "a", "hello", "\0\255", 0, -1, 1.5, 1e100, 2 ^ 53}
+    local values: any = {"", "a", "hello", "\0\255", 0, -1, 1.5, 1e100, 2 ^ 53}
     for _ = 1, 500 do
-        local left, right = require("bytes").Buffer.create(), fallback.create()
+        local left, right = loader("bytes").Buffer.create(), fallback.create()
         for _ = 1, 24 do
             local op = draw(6)
             if op < 2 then
@@ -116,13 +117,13 @@ function M.nativeAndFallbackAgreeOnRandomFifoSequences()
     end
 end
 
-function M.spanReadersKeepTheirSourceRootedUntilClosed()
-    local weak = setmetatable({}, {__mode = "v"})
+function M.spanReadersKeepTheirSourceRootedUntilClosed(): nil
+    local weak: any = setmetatable({}, {__mode = "v"})
 
     local function lend()
-        local buffer = require("bytes").Buffer.create("rooted reader")
+        local buffer = loader("bytes").Buffer.create("rooted reader")
         weak[1] = buffer
-        return require("io").Reader.of(buffer:span())
+        return loader("io").Reader.of(buffer:span())
     end
 
     local reader = lend()
@@ -133,13 +134,13 @@ function M.spanReadersKeepTheirSourceRootedUntilClosed()
     assert(weak[1] == nil)
 end
 
-function M.bufferReadersFillSpansWithoutCallingGet()
-    local source = require("bytes").Buffer.create("abcdef")
+function M.bufferReadersFillSpansWithoutCallingGet(): nil
+    local source = loader("bytes").Buffer.create("abcdef")
     source.get = function()
         error("unexpected string bridge")
     end
     local reader = source:reader()
-    local destination = require("bytes").Buffer.create()
+    local destination = loader("bytes").Buffer.create()
     local lease = destination:reserve(3)
     local output = lease:span()
     assert(reader:readspan(output) == 3)
@@ -152,7 +153,7 @@ function M.bufferReadersFillSpansWithoutCallingGet()
 end
 
 local function admittedBuffer()
-    local instance = require("helpers.providerstate").instance
+    local instance = loader("helpers.providerstate").instance
     local default = instance({["nupp.io.internal.bufferstate"] = true}, {
         ["nupp.io.internal.nativebuffer"] = {},
     })("nupp.io.internal.bufferstate")
@@ -160,7 +161,7 @@ local function admittedBuffer()
     for name, value in pairs(default) do
         adapter[name] = value
     end
-    adapter.preparewrite = function(state, offset, count)
+    adapter.preparewrite = function(state: any, offset: any, count: any)
         if control.startFailure then
             error(control.startFailure, 0)
         end
@@ -173,7 +174,7 @@ local function admittedBuffer()
 
         return data, control.pending
     end
-    adapter.admitwrite = function(state, token, data)
+    adapter.admitwrite = function(state: any, token: any, data: any)
         assert(control.active == 0 and token == control.pending and data == control.prepared)
         if control.admitFailure then
             error(control.admitFailure, 0)
@@ -181,7 +182,7 @@ local function admittedBuffer()
         default.admitwrite(state, 1, data)
         control.active = token
     end
-    adapter.commitwrite = function(state, token, data, offset, used)
+    adapter.commitwrite = function(state: any, token: any, data: any, offset: any, used: any)
         assert(token == control.active and data == control.prepared)
         assert(offset == control.offset and used <= control.count)
         if control.commitFailure then
@@ -190,7 +191,7 @@ local function admittedBuffer()
         default.commitwrite(state, 1, data, offset, used)
         control.active = 0
     end
-    adapter.dropwrite = function(_, token)
+    adapter.dropwrite = function(_: any, token: any)
         if token == 0 then
             control.zeroDrops = control.zeroDrops + 1
         elseif token == control.active then
@@ -204,7 +205,7 @@ local function admittedBuffer()
     return implementation, control
 end
 
-function M.writeLeasesKeepAdmissionAcrossValidationAndDrop()
+function M.writeLeasesKeepAdmissionAcrossValidationAndDrop(): nil
     local implementation, control = admittedBuffer()
     local buffer = implementation.newBuffer("ab")
     local lease = buffer:reserve(3)
@@ -224,12 +225,12 @@ function M.writeLeasesKeepAdmissionAcrossValidationAndDrop()
     buffer:close()
 end
 
-function M.failedLeaseConstructionDoesNotClearAnotherAdmission()
+function M.failedLeaseConstructionDoesNotClearAnotherAdmission(): nil
     local implementation, control = admittedBuffer()
     local buffer = implementation.newBuffer()
     local first = buffer:reserve(2)
     local token = control.active
-    local failure = {}
+    local failure: any = {}
     control.startFailure = failure
     local ok, why = pcall(buffer.reserve, buffer, 1)
     assert(not ok and why == failure)
@@ -242,10 +243,10 @@ function M.failedLeaseConstructionDoesNotClearAnotherAdmission()
     buffer:close()
 end
 
-function M.failedLeaseAdmissionPreservesTheErrorAndAllowsTheNextWrite()
+function M.failedLeaseAdmissionPreservesTheErrorAndAllowsTheNextWrite(): nil
     local implementation, control = admittedBuffer()
     local buffer = implementation.newBuffer("before")
-    local failure = {}
+    local failure: any = {}
     control.admitFailure = failure
     local okay, problem = pcall(buffer.reserve, buffer, 1)
     assert(not okay and problem == failure)
@@ -256,7 +257,7 @@ function M.failedLeaseAdmissionPreservesTheErrorAndAllowsTheNextWrite()
     buffer:close()
 end
 
-function M.failedCommitPreservesTheErrorAndReleasesItsAdmission()
+function M.failedCommitPreservesTheErrorAndReleasesItsAdmission(): nil
     local implementation, control = admittedBuffer()
     local buffer = implementation.newBuffer("before")
     local lease = buffer:reserve(1)
@@ -264,7 +265,7 @@ function M.failedCommitPreservesTheErrorAndReleasesItsAdmission()
     local pointer = view:ref()
     pointer[0] = 88
     view:drop()
-    local failure = {}
+    local failure: any = {}
     control.commitFailure = failure
     local ok, why = pcall(lease.commit, lease, 1)
     assert(not ok and why == failure)
@@ -275,7 +276,7 @@ function M.failedCommitPreservesTheErrorAndReleasesItsAdmission()
     buffer:close()
 end
 
-function M.positionalLeasesKeepPayloadOffsetsAndZeroOnlyTheirGap()
+function M.positionalLeasesKeepPayloadOffsetsAndZeroOnlyTheirGap(): nil
     local implementation, control = admittedBuffer()
     local buffer = implementation.newBuffer("ab")
     local lease = implementation.reserveAt(buffer, 5, 2)
@@ -289,8 +290,8 @@ function M.positionalLeasesKeepPayloadOffsetsAndZeroOnlyTheirGap()
     buffer:close()
 end
 
-function M.luaReadersAcceptBothBuffersAndLeases()
-    local io = require("io")
+function M.luaReadersAcceptBothBuffersAndLeases(): nil
+    local io = loader("io")
     local source = byteapi.Buffer.create("abcdef")
     source.get = function()
         error("unexpected string bridge")
@@ -306,23 +307,23 @@ function M.luaReadersAcceptBothBuffersAndLeases()
     destination:close()
 end
 
-function M.leaseReadsCommitOrDropExactlyOnce()
-    local io = require("io")
+function M.leaseReadsCommitOrDropExactlyOnce(): nil
+    local io = loader("io")
     for _, outcome in ipairs({"success", "eof", "failure", "throw", "negative", "overflow", "fraction"}) do
         local reader = io.Reader.of("abc")
         local destination = byteapi.Buffer.create("head")
         local lease = destination:reserve(10)
         local drops, commits = 0, 0
         local drop, commit = lease.drop, lease.commit
-        lease.drop = function(self)
-            drops = drops + 1
+        lease.drop = function(self: any)
+            drops += 1
             return drop(self)
         end
-        lease.commit = function(self, count)
-            commits = commits + 1
+        lease.commit = function(self: any, count: any)
+            commits += 1
             return commit(self, count)
         end
-        reader.readspan = function(_, output)
+        reader.readspan = function(_: any, output: any)
             local pointer = output:ref()
             pointer[0] = 65
             if outcome == "throw" then

@@ -3,17 +3,18 @@
 -- their canonical library call with the operation as its selector; a changed
 -- arity, an unknown name, an untrusted module or a same-named ordinary value
 -- acquires no such authority.
-local parser = require("nupp.compiler.syntax.parser")
-local checker = require("nupp.compiler.check")
-local environment = require("nupp.compiler.project.env")
-local program = require("nupp.compiler.vm.programgraph")
-local route = require("nupp.compiler.pe.route")
-local library = require("nupp.compiler.vm.corelibrary")
-local graph = require("nupp.compiler.vm.graph")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local checker: any = loader("nupp.compiler.check")
+local environment: any = loader("nupp.compiler.project.env")
+local program: any = loader("nupp.compiler.vm.programgraph")
+local route: any = loader("nupp.compiler.pe.route")
+local library: any = loader("nupp.compiler.vm.corelibrary")
+local graph: any = loader("nupp.compiler.vm.graph")
 local M = {}
 -- Function, parameters, arguments, operation, arity, and the module when it is
 -- not the filesystem one.
-local cases = {
+local cases: any = {
     {"info", 'path: string', 'path, true', 39, 2},
     {"status", 'fd: integer', 'fd', 40, 1},
     {"readlink", 'path: string', 'path', 41, 1},
@@ -28,7 +29,7 @@ local cases = {
 
 -- The checked catalog of a module whose `entry` makes the case's call through
 -- `calls`, bound by `binding` or by requiring `moduleName`, and the call node.
-local function checked(case, moduleName, binding)
+local function checked(case: any, moduleName: any, binding: any)
     local name = "nupp.runtime.librarycallfixture"
     local path = "=library-call-fixture.nupp"
     moduleName = moduleName or "nupp.runtime." .. (case[6] or "filesystemcalls")
@@ -55,7 +56,7 @@ local function checked(case, moduleName, binding)
     end
     local found
 
-    local function walk(node)
+    local function walk(node: any)
         if type(node) ~= "table" then
             return
         end
@@ -78,10 +79,10 @@ end
 
 -- The grouped library calls a compiled program makes, by operation selector,
 -- each checked to carry `arity` arguments.
-local function groupedCalls(complete, arity)
-    local found = {}
+local function groupedCalls(complete: any, arity: any)
+    local found: any = {}
     for _, g in ipairs(complete.graphs) do
-        local constants = {}
+        local constants: any = {}
         for _, block in ipairs(g.blocks) do
             for i, op in ipairs(block.op) do
                 if op == 'K' then
@@ -102,7 +103,7 @@ local function groupedCalls(complete, arity)
     return found
 end
 
-function M.checkedGroupedOperationsUseOnlyTheirCanonicalGroup()
+function M.checkedGroupedOperationsUseOnlyTheirCanonicalGroup(): nil
     for _, case in ipairs(cases) do
         local catalog, node = checked(case)
         local identity = (case[6] or 'filesystemcalls') .. '.' .. case[1]
@@ -119,7 +120,7 @@ function M.checkedGroupedOperationsUseOnlyTheirCanonicalGroup()
     end
 end
 
-function M.directSignalAndGroupKillUseDistinctProcessOperations()
+function M.directSignalAndGroupKillUseDistinctProcessOperations(): nil
     assert(library.operation("processcalls.signal").name == "PROCESS_SIGNAL")
     assert(library.operation("processcalls.kill").name == "PROCESS_KILL")
     local bounds
@@ -131,7 +132,7 @@ function M.directSignalAndGroupKillUseDistinctProcessOperations()
     assert(bounds and bounds[1].operation == 18 and bounds[#bounds].operation == 25)
 end
 
-function M.checkedGroupedOperationsRefuseChangedArityAndUnknownNames()
+function M.checkedGroupedOperationsRefuseChangedArityAndUnknownNames(): nil
     for _, case in ipairs(cases) do
         local catalog, node = checked(case)
         table.remove(node.args.exprs)
@@ -147,7 +148,7 @@ function M.checkedGroupedOperationsRefuseChangedArityAndUnknownNames()
     assert(graph.coreLibraryCall(node) == nil, 'unrelated module acquired filesystem authority')
 end
 
-function M.sameNamedOrdinaryFunctionsCannotAcquireProcessAuthority()
+function M.sameNamedOrdinaryFunctionsCannotAcquireProcessAuthority(): nil
     local binding = [[local calls = {
     signal = function(pid: integer, signal: integer): integer return pid + signal end,
     kill = function(pid: integer, signal: integer): integer return pid + signal end
@@ -161,8 +162,8 @@ function M.sameNamedOrdinaryFunctionsCannotAcquireProcessAuthority()
     end
 end
 
-function M.checkedManagedAlignmentPredicateRetainsItsCanonicalCallAndArity()
-    local case = {"aligned", "value: any", "value, 0, 8"}
+function M.checkedManagedAlignmentPredicateRetainsItsCanonicalCallAndArity(): nil
+    local case: any = {"aligned", "value: any", "value, 0, 8"}
     local catalog, node = checked(case, "nupp.runtime.storagecalls")
     assert(graph.coreLibraryCall(node) == "storagecalls.aligned")
     local spec = assert(library.single("storagecalls.aligned"))
@@ -174,7 +175,7 @@ function M.checkedManagedAlignmentPredicateRetainsItsCanonicalCallAndArity()
             for i, op in ipairs(block.op) do
                 if op == "LibCall" and block.args[i][1] == 204 then
                     assert(#block.args[i] == 4)
-                    seen = seen + 1
+                    seen += 1
                 end
             end
         end
@@ -191,8 +192,8 @@ end
 -- Lua refuses `tonumber()` where it takes `tonumber(nil)`, and a core form
 -- cannot tell the two apart, so a call passing fewer arguments than its
 -- library function requires calls the function's value, which counts them.
-function M.callsMissingRequiredArgumentsGoThroughTheLibraryValue()
-    local graphcalls = require("nupp.compiler.vm.graphcalls")
+function M.callsMissingRequiredArgumentsGoThroughTheLibraryValue(): nil
+    local graphcalls = loader("nupp.compiler.vm.graphcalls")
     local name = "nupp.core.missingarguments"
     local path = "=missing-arguments.lua"
     local source = table.concat(
@@ -223,9 +224,9 @@ function M.callsMissingRequiredArgumentsGoThroughTheLibraryValue()
             lints = {["unused-binding"] = "off"}
         }
     )
-    local calls = {}
+    local calls: any = {}
 
-    local function walk(node)
+    local function walk(node: any)
         if type(node) ~= "table" then
             return
         end
@@ -238,7 +239,7 @@ function M.callsMissingRequiredArgumentsGoThroughTheLibraryValue()
     end
 
     walk(parsed.root)
-    local through = {}
+    local through: any = {}
     for _, call in ipairs(calls) do
         local count = #(call.args.exprs or {})
         through[#through + 1] = ("%s/%d=%s"):format(call.obj.token.text, count, graphcalls.spreadsLibrary(call))
@@ -259,12 +260,12 @@ end
 
 -- What those calls do on the core: Lua 5.5's refusals for a missing argument,
 -- and its answers for a nil one.
-function M.missingRequiredArgumentsRaiseAsLuaDoes()
-    local test = require("assert")
+function M.missingRequiredArgumentsRaiseAsLuaDoes(): nil
+    local test = loader("assert")
     if rawget(_G, "__nupp_load_image") ~= nil then
         return test.suite.skip("the Rust VM passes a missing argument as nil")
     end
-    local refusals = {
+    local refusals: any = {
         {"tonumber", tonumber, {}, "bad argument #1 to 'tonumber' (value expected)"},
         {"tostring", tostring, {}, "bad argument #1 to 'tostring' (value expected)"},
         {"type", type, {}, "bad argument #1 to 'type' (value expected)"},
@@ -307,9 +308,9 @@ end
 -- table.unpack spreads past the arguments a call stages itself: the callee
 -- still has every value, through its `...`, a fixed parameter, or a table's
 -- __call.
-function M.aSpreadPastTheStagedArgumentsReachesTheCallee()
-    local test = require("assert")
-    local values = {}
+function M.aSpreadPastTheStagedArgumentsReachesTheCallee(): nil
+    local test = loader("assert")
+    local values: any = {}
     for index = 1, 128 do
         values[index] = index
     end
@@ -322,7 +323,7 @@ function M.aSpreadPastTheStagedArgumentsReachesTheCallee()
     test.eq(count, 128)
     test.eq(last, 128)
 
-    local function fixed(first, second, ...)
+    local function fixed(first: any, second: any, ...)
         return first, second, select("#", ...)
     end
 
@@ -330,8 +331,8 @@ function M.aSpreadPastTheStagedArgumentsReachesTheCallee()
     test.eq(first, 1)
     test.eq(second, 2)
     test.eq(rest, 126)
-    local callable = setmetatable({}, {
-        __call = function(self, ...)
+    local callable: any = setmetatable({}, {
+        __call = function(self: any, ...)
             return select("#", ...), (select(100, ...))
         end
     })

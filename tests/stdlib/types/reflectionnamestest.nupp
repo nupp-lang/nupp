@@ -1,13 +1,14 @@
 local test = require("assert")
-local shape = require("nupp.runtime.reflectionshape")
-local providers = require("nupp.compiler.comptime.materialize.providers")
-local reflect = require("nupp.compiler.runtime.reflect")
-local managed = require("nupp.runtime.managed")
+local loader: any = require
+local shape: any = loader("nupp.runtime.reflectionshape")
+local providers: any = loader("nupp.compiler.comptime.materialize.providers")
+local reflect: any = loader("nupp.compiler.runtime.reflect")
+local managed: any = loader("nupp.runtime.managed")
 local M = {}
 
 local function descriptor()
-    local user = {hasDefault = false, sourceKind = "user", qualifiedName = "user-owned"}
-    local value = {
+    local user: any = {hasDefault = false, sourceKind = "user", qualifiedName = "user-owned"}
+    local value: any = {
         schema = 1,
         name = "Value",
         qualifiedName = "fixture.Value",
@@ -26,7 +27,7 @@ local function descriptor()
     return value, user
 end
 
-function M.acceptsOnlyKnownMetadataPositionsWithoutChangingPrivateInputs()
+function M.acceptsOnlyKnownMetadataPositionsWithoutChangingPrivateInputs(): nil
     local source, user = descriptor()
     local value = shape.accept(source)
     test.eq(value.qualifiedname, source.qualifiedName)
@@ -44,8 +45,8 @@ function M.acceptsOnlyKnownMetadataPositionsWithoutChangingPrivateInputs()
     test.eq(user.qualifiedName, "user-owned")
 end
 
-function M.comptimeCanonicalKeysPreserveDescriptorAndUserValueIdentity()
-    local state = {}
+function M.comptimeCanonicalKeysPreserveDescriptorAndUserValueIdentity(): nil
+    local state: any = {}
     providers.installEvaluator(state, {})
     local source = descriptor()
     local first = providers.reflect(state, source)
@@ -64,11 +65,11 @@ function M.comptimeCanonicalKeysPreserveDescriptorAndUserValueIdentity()
     test.eq(providers.index(state, newvalue, "sourcekind"), nil)
 end
 
-function M.runtimeDescriptorsRetainTheirCacheAndPrivateBlueprint()
-    local namespace = {}
+function M.runtimeDescriptorsRetainTheirCacheAndPrivateBlueprint(): nil
+    local namespace: any = {}
     local api = reflect.install(namespace)
     local source, user = descriptor()
-    local witness = {}
+    local witness: any = {}
     namespace.__reflect.blueprints[witness] = source
     local first = api.runtime(witness)
     test.eq(api.runtime(witness), first)
@@ -79,7 +80,7 @@ function M.runtimeDescriptorsRetainTheirCacheAndPrivateBlueprint()
     test.eq(rawget(user, "sourcekind"), nil)
 end
 
-function M.managedExclusiveOperationRetiresThePrecedingMethod()
+function M.managedExclusiveOperationRetiresThePrecedingMethod(): nil
     local namespace, runtime = {}, {}
     managed.install(namespace, runtime)
     local cell = namespace.__manage(
@@ -91,7 +92,7 @@ function M.managedExclusiveOperationRetiresThePrecedingMethod()
     local alias = cell:alias()
     test.eq(type(alias.withexclusive), "function")
     test.eq(alias.withExclusive, nil)
-    local value, reason = alias:withexclusive(function(held)
+    local value, reason = alias:withexclusive(function(held: any)
         held.count = held.count + 1
         return held.count
     end)
@@ -105,9 +106,9 @@ function M.managedExclusiveOperationRetiresThePrecedingMethod()
     test.eq(reason.code, "NUPP2614")
 end
 
-function M.acceptsEveryProducedDescriptorKeyAtItsExactRecordBoundary()
+function M.acceptsEveryProducedDescriptorKeyAtItsExactRecordBoundary(): nil
     local source, user = descriptor()
-    local node = source.types[1]
+    local node: any = source.types[1]
     node.moduleName = "owner.Value"
     node.deriveKey = "owner.Value"
     node.arrayOf = 2
@@ -133,39 +134,43 @@ function M.acceptsEveryProducedDescriptorKeyAtItsExactRecordBoundary()
     node.construction = {requiresFactory = false, params = {{name = "readKey"}}}
     node.cleanups = {{functionType = 2, name = "readKey", key = "tasks.isDone"}}
     local public = shape.accept(source)
-    local current = public.types[1]
-    for _, names in ipairs({
-        {"modulename", "moduleName"},
-        {"derivekey", "deriveKey"},
-        {"arrayof", "arrayOf"},
-        {"varargtype", "varargType"},
-        {"borrowedfrom", "borrowedFrom"},
-        {"borrowedfrommany", "borrowedFromMany"},
-        {"borrowedresult", "borrowedResult"},
-        {"parameterpack", "parameterPack"},
-        {"returnpack", "returnPack"},
-        {"yieldpack", "yieldPack"},
-        {"resumepack", "resumePack"},
-        {"startpack", "startPack"},
-        {"resultkind", "resultKind"},
-        {"transferonly", "transferOnly"},
-        {"countterm", "countTerm"},
-        {"readkey", "readKey"},
-        {"readvalue", "readValue"},
-        {"writekey", "writeKey"},
-        {"writevalue", "writeValue"},
-    }) do
+    local current: any = public.types[1]
+    for _, names in ipairs(
+        {
+            {"modulename", "moduleName"},
+            {"derivekey", "deriveKey"},
+            {"arrayof", "arrayOf"},
+            {"varargtype", "varargType"},
+            {"borrowedfrom", "borrowedFrom"},
+            {"borrowedfrommany", "borrowedFromMany"},
+            {"borrowedresult", "borrowedResult"},
+            {"parameterpack", "parameterPack"},
+            {"returnpack", "returnPack"},
+            {"yieldpack", "yieldPack"},
+            {"resumepack", "resumePack"},
+            {"startpack", "startPack"},
+            {"resultkind", "resultKind"},
+            {"transferonly", "transferOnly"},
+            {"countterm", "countTerm"},
+            {"readkey", "readKey"},
+            {"readvalue", "readValue"},
+            {"writekey", "writeKey"},
+            {"writevalue", "writeValue"},
+        } as any
+    ) do
         test.eq(current[names[1]], node[names[2]], names[1])
         test.eq(current[names[2]], nil, "preceding public key is retired")
         test.eq(rawget(node, names[1]), nil, "private graph was not changed")
     end
-    for _, names in ipairs({
-        {"readkey", "readKey"},
-        {"readvalue", "readValue"},
-        {"writekey", "writeKey"},
-        {"writevalue", "writeValue"},
-    }) do
-        test.eq(current.index[names[1]], node.index[names[2]])
+    for _, names in ipairs(
+        {
+            {"readkey", "readKey"},
+            {"readvalue", "readValue"},
+            {"writekey", "writeKey"},
+            {"writevalue", "writeValue"},
+        } as any
+    ) do
+        test.eq(current.index[names[1]], (node.index as any)[names[2]])
         test.eq(current.index[names[2]], nil)
         test.eq(rawget(node.index, names[1]), nil)
     end
@@ -184,7 +189,7 @@ function M.acceptsEveryProducedDescriptorKeyAtItsExactRecordBoundary()
     test.eq(rawget(node.construction, "requiresfactory"), nil)
     test.eq(rawget(node.cleanups[1], "functiontype"), nil)
 
-    local state = {}
+    local state: any = {}
     providers.installEvaluator(state, {})
     local held = providers.reflect(state, source)
     local types = providers.index(state, held, "types")
@@ -192,9 +197,9 @@ function M.acceptsEveryProducedDescriptorKeyAtItsExactRecordBoundary()
     local index = providers.index(state, first, "index")
     test.eq(providers.index(state, first, "modulename"), "owner.Value")
     test.eq(providers.index(state, index, "readkey"), 2)
-    local namespace = {}
+    local namespace: any = {}
     local runtime = reflect.install(namespace)
-    local witness = {}
+    local witness: any = {}
     namespace.__reflect.blueprints[witness] = source
     local published = runtime.runtime(witness)
     test.eq(published.types[1].index.readkey, 2)
@@ -204,8 +209,8 @@ end
 
 -- Old accepting-seed descriptors and current descriptors converge at one public
 -- boundary. Private T/blueprint tags and user data are never normalized in place.
-function M.acceptingSeedTagsNormalizeAtEveryPublishedPosition()
-    local tags = {
+function M.acceptingSeedTagsNormalizeAtEveryPublishedPosition(): nil
+    local tags: any = {
         {"protocolThread", "protocolthread"},
         {"genericAlias", "genericalias"},
         {"typeHandle", "typehandle"},
@@ -215,8 +220,8 @@ function M.acceptingSeedTagsNormalizeAtEveryPublishedPosition()
         {"constOp", "constop"},
     }
     for _, names in ipairs(tags) do
-        local user = {kind = names[1], operation = "comptimeTypeCall"}
-        local source = {
+        local user: any = {kind = names[1], operation = "comptimeTypeCall"}
+        local source: any = {
             kind = names[1],
             fields = {{kind = names[1], defaultValue = user}},
             types = {{kind = names[1], operation = "comptimeTypeCall"}}
@@ -239,7 +244,7 @@ function M.acceptingSeedTagsNormalizeAtEveryPublishedPosition()
         test.eq(again.types[1].kind, names[2])
         test.eq(again.types[1].operation, "comptimetypecall")
         test.eq(again.fields[1].defaultvalue, user)
-        local state = {}
+        local state: any = {}
         providers.installEvaluator(state, {})
         local held = providers.reflect(state, source)
         test.eq(providers.index(state, held, "kind"), names[2])
@@ -252,8 +257,8 @@ function M.acceptingSeedTagsNormalizeAtEveryPublishedPosition()
     end
 end
 
-function M.canonicalDescriptorKeysWinWithoutMergingUserData()
-    local source = {
+function M.canonicalDescriptorKeysWinWithoutMergingUserData(): nil
+    local source: any = {
         qualifiedName = "old",
         qualifiedname = "current",
         fields = {{hasDefault = true, hasdefault = false}},

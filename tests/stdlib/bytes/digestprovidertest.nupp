@@ -1,21 +1,24 @@
-local state = require("helpers.providerstate")
-local builtin = require("nupp.digest.internal.builtin")
-local checksumBuiltin = require("nupp.checksum.internal.builtin")
-local checksumProvider = require("nupp.runtime.provider.checksum")
+local loader: any = require
+local state: any = loader("helpers.providerstate")
+local builtin: any = loader("nupp.digest.internal.builtin")
+local checksumBuiltin: any = loader("nupp.checksum.internal.builtin")
+local checksumProvider: any = loader("nupp.runtime.provider.checksum")
 local M = {}
 
-local function selected(kind, algorithms)
+local function selected(kind: any, algorithms: any)
     return state.family(kind, {{algorithms = algorithms}})
 end
 
-function M.bytesRootDoesNotInitializeStorageOrAlgorithmFamilies()
-    local preloads = {}
-    for _, name in ipairs({
-        "nupp.runtime.provider.checksum",
-        "nupp.runtime.provider.digest",
-        "nupp.runtime.provider.mac",
-        "nupp.runtime.storage",
-    }) do
+function M.bytesRootDoesNotInitializeStorageOrAlgorithmFamilies(): nil
+    local preloads: any = {}
+    for _, name in ipairs(
+        {
+            "nupp.runtime.provider.checksum",
+            "nupp.runtime.provider.digest",
+            "nupp.runtime.provider.mac",
+            "nupp.runtime.storage",
+        } as any
+    ) do
         preloads[name] = function()
             error("hash root initialized " .. name)
         end
@@ -38,7 +41,7 @@ function M.bytesRootDoesNotInitializeStorageOrAlgorithmFamilies()
     assert(load("bytes") == hash)
 end
 
-function M.bytesContextNamesUseCanonicalKeysOnly()
+function M.bytesContextNamesUseCanonicalKeysOnly(): nil
     for _, kind in ipairs({"checksum", "digest", "mac"}) do
         local load = state.family(kind, {})
         local facade = load("bytes")[kind]
@@ -58,8 +61,8 @@ function M.bytesContextNamesUseCanonicalKeysOnly()
     end
 end
 
-function M.retiredStaticHelpersAndUnknownFamiliesAreRejected()
-    local byteapi = require("bytes")
+function M.retiredStaticHelpersAndUnknownFamiliesAreRejected(): nil
+    local byteapi = loader("bytes")
     for _, name in ipairs({"Digest", "Checksum", "Mac"}) do
         for _, helper in ipairs({"Algorithm", "create", "compute", "computehex"}) do
             assert(byteapi[name][helper] == nil, name .. "." .. helper .. " remains public")
@@ -69,24 +72,24 @@ function M.retiredStaticHelpersAndUnknownFamiliesAreRejected()
     assert(not ok and tostring(problem):find("unknown bytes format kind unknown", 1, true))
 end
 
-function M.providerSelectionAndCleanup()
+function M.providerSelectionAndCleanup(): nil
     local created, closed = 0, 0
     local load, counts = selected("digest", {
         sha256 = {
             name = "sha256",
             digestsize = 32,
             create = function()
-                created = created + 1
+                created += 1
                 local inner = builtin.lookup("sha256"):create()
                 return {
-                    update = function(_, bytes)
+                    update = function(_: any, bytes: any)
                         inner:update(bytes)
                     end,
-                    finish = function(_, destination)
+                    finish = function(_: any, destination: any)
                         inner:finish(destination)
                     end,
                     close = function()
-                        closed = closed + 1;
+                        closed += 1;
                         inner:close()
                     end
                 }
@@ -109,7 +112,7 @@ function M.providerSelectionAndCleanup()
     assert(load("bytes").digest == digest)
 end
 
-function M.digestAndMacProviderFailuresCloseAndDoNotFallBack()
+function M.digestAndMacProviderFailuresCloseAndDoNotFallBack(): nil
     for _, kind in ipairs({"digest", "mac"}) do
         for _, failure in ipairs({"update", "finish"}) do
             local closed = 0
@@ -131,7 +134,7 @@ function M.digestAndMacProviderFailuresCloseAndDoNotFallBack()
                                 end
                             end,
                             close = function()
-                                closed = closed + 1
+                                closed += 1
                             end,
                         }
                     end,
@@ -150,7 +153,7 @@ function M.digestAndMacProviderFailuresCloseAndDoNotFallBack()
     end
 end
 
-function M.checksumProviderFailureClosesAndDoesNotFallBack()
+function M.checksumProviderFailureClosesAndDoesNotFallBack(): nil
     local closed = 0
     local load = selected("checksum", {
         crc32c = {
@@ -165,7 +168,7 @@ function M.checksumProviderFailureClosesAndDoesNotFallBack()
                         error("must not read failed state")
                     end,
                     close = function()
-                        closed = closed + 1
+                        closed += 1
                     end,
                 }
             end,
@@ -177,7 +180,7 @@ function M.checksumProviderFailureClosesAndDoesNotFallBack()
     assert(closed == 1, "failed checksum update closes exactly once")
 end
 
-function M.checksumOneShotClosesSuccessfulAndFailedReads()
+function M.checksumOneShotClosesSuccessfulAndFailedReads(): nil
     for _, failRead in ipairs({false, true}) do
         local created, closed = 0, 0
         local load = selected("checksum", {
@@ -185,7 +188,7 @@ function M.checksumOneShotClosesSuccessfulAndFailedReads()
                 name = "custom",
                 width = 8,
                 create = function()
-                    created = created + 1
+                    created += 1
                     return {
                         update = function()
                         end,
@@ -196,7 +199,7 @@ function M.checksumOneShotClosesSuccessfulAndFailedReads()
                             return 42
                         end,
                         close = function()
-                            closed = closed + 1
+                            closed += 1
                         end,
                     }
                 end,
@@ -210,12 +213,14 @@ function M.checksumOneShotClosesSuccessfulAndFailedReads()
     end
 end
 
-function M.invalidDescriptorsFailAtFirstCatalogUse()
-    for _, case in ipairs({
-        {"digest", "sha256", "digestsize", 31},
-        {"checksum", "crc32c", "width", 16},
-        {"mac", "hmac-sha256", "digestsize", 31}
-    }) do
+function M.invalidDescriptorsFailAtFirstCatalogUse(): nil
+    for _, case in ipairs(
+        {
+            {"digest", "sha256", "digestsize", 31},
+            {"checksum", "crc32c", "width", 16},
+            {"mac", "hmac-sha256", "digestsize", 31}
+        } as any
+    ) do
         local load = selected(case[1], {
             [case[2]] = {
                 name = case[2],
@@ -230,7 +235,7 @@ function M.invalidDescriptorsFailAtFirstCatalogUse()
     end
 end
 
-function M.failedLoadFailsTheFacadeInitialization()
+function M.failedLoadFailsTheFacadeInitialization(): nil
     local load = state.family("digest", {
         function()
             error("loader failure")
@@ -240,12 +245,12 @@ function M.failedLoadFailsTheFacadeInitialization()
     assert(not ok and tostring(problem):find("loader failure", 1, true))
 end
 
-function M.digestAndMacCatalogsRetryFailedLoadsBeforePublishing()
+function M.digestAndMacCatalogsRetryFailedLoadsBeforePublishing(): nil
     for _, kind in ipairs({"digest", "mac"}) do
         local attempts = 0
         local load, counts = state.family(kind, {
             function()
-                attempts = attempts + 1
+                attempts += 1
                 if attempts == 1 then
                     error("temporary catalog failure", 0)
                 end
@@ -268,7 +273,7 @@ function M.digestAndMacCatalogsRetryFailedLoadsBeforePublishing()
     end
 end
 
-function M.targetBindingsRetainBuiltinsAndIndependentListings()
+function M.targetBindingsRetainBuiltinsAndIndependentListings(): nil
     for _, kind in ipairs({"digest", "checksum", "mac"}) do
         local load = state.family(kind)
         local api = load("bytes")[kind]
@@ -282,7 +287,7 @@ function M.targetBindingsRetainBuiltinsAndIndependentListings()
     end
 end
 
-function M.builtinChecksumProviderRetainsCanonicalDescriptors()
+function M.builtinChecksumProviderRetainsCanonicalDescriptors(): nil
     local expected = checksumBuiltin.names()
     assert(table.concat(expected, ",") == "adler32,crc32,crc32c,crc64-ecma,crc64nvme")
     expected[1] = "changed"
@@ -299,7 +304,7 @@ function M.builtinChecksumProviderRetainsCanonicalDescriptors()
     end
 end
 
-function M.builtinDigestProviderRetainsCanonicalDescriptors()
+function M.builtinDigestProviderRetainsCanonicalDescriptors(): nil
     local expected = builtin.names()
     assert(table.concat(expected, ",") == "md5,sha1,sha256,sha512")
     expected[1] = "changed"
@@ -316,9 +321,9 @@ function M.builtinDigestProviderRetainsCanonicalDescriptors()
     end
 end
 
-function M.checksumAndMacRetainCatalogsDuringOperations()
+function M.checksumAndMacRetainCatalogsDuringOperations(): nil
     for _, kind in ipairs({"checksum", "mac"}) do
-        local builtinProvider = require("nupp.runtime.provider." .. kind)
+        local builtinProvider = loader("nupp.runtime.provider." .. kind)
         local load, counts = state.family(kind, {builtinProvider})
         local api = load("bytes")[kind]
         assert(counts.resolutions == 0, "catalog loads on first use")
@@ -337,7 +342,7 @@ function M.checksumAndMacRetainCatalogsDuringOperations()
     end
 end
 
-function M.builtinBindingsInitializeOnce()
+function M.builtinBindingsInitializeOnce(): nil
     for _, kind in ipairs({"digest", "checksum", "mac"}) do
         local load, counts = state.family(kind)
         local api = load("bytes")[kind]

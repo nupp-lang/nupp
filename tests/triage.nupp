@@ -47,7 +47,7 @@ annotationtest                | port        | -                     | the parser
 apiidentitytest               | port        | -                     | the checker: canonicalizes only registered public identities; preserves one nominal and one evaluator library; drop the process starts a direct call can replace
 apishortnamestest             | port        | -                     | the checker: short math names keep the existing functions and contracts; soa alloc keeps the existing allocation operation
 argumentplucktest             | port        | -                     | the checker: a final function literal binds an explicit constructor callback; a final function literal fills the final parameter after named arguments
-asserttest                    | port        | -                     | the standard library: public helpers use final names without compatibility keys; describes different values
+asserttest                    | keep        | -                     | the standard library: public helpers use final names without compatibility keys; describes different values
 associatedcompletetest        | keep        | -                     | the checker: runtime completion never offers an associated name; members through an opaque projection keep the projection as receiver
 associatedcomposetest         | port        | -                     | the checker: indexed member and keyof over a concrete projection; indexed member over an opaque projection stays blocked
 associatedconformancetest     | port        | -                     | the checker: a structural value cannot satisfy an associated interface; a concrete record with a fitting answer satisfies it
@@ -71,7 +71,7 @@ bindingpatterntest            | port        | -                     | the checke
 bitsettest                    | port        | -                     | the standard library: Behavioral tests for bytes.Bitset
 bootstraptest                 | port        | -                     | the tools: The repository must remain runnable when the ignored build tree is absent; keeps the process starts that test exit codes
 boundedcachetest              | keep        | -                     | the standard library: promotion and replacement preserve the eviction order; independent caches do not share keys or evictions
-bufferapitest                 | port        | -                     | the standard library: lua consumers see unread length and text; buffer readers consume without taking the buffer
+bufferapitest                 | keep        | -                     | the standard library: lua consumers see unread length and text; buffer readers consume without taking the buffer
 buildprogressclitest          | port        | -                     | the tools: a build is quiet when nobody is watching; progress always reports to standard error; keeps the process starts that test stdout and stderr
 buildprogresstest             | port        | -                     | the tools: the host wall clock reports epoch milliseconds; durations read as milliseconds then seconds
 buildtest                     | port        | -                     | the tools: bundle resources preserve every byte; build emits the dependency closure; drop the process starts a direct call can replace
@@ -129,7 +129,7 @@ coregraphcodectest            | retire-with | stencil-tier          | checks the
 coregraphcontractstest        | retire-with | stencil-tier          | checks the current core's graph contracts, which stencil-tier deletes
 coregraphexecutabletest       | retire-with | stencil-tier          | checks the current core's executable graph, which stencil-tier deletes
 coreinspecttest               | retire-with | stencil-tier          | holds `nupp bc`'s listing of the untyped bytecode, which stencil-tier deletes
-corelibrarycallstest          | port        | -                     | the compiler: Checked calls into the core's grouped host libraries (`nupp.runtime.filesystemcalls`, `processcalls` and `storagecalls`) lower to their canonical library call with the operation as its selector; a changed arity, an unknown name, an untrusted module or a same-named ordinary value acquires no such authority
+corelibrarycallstest          | keep        | -                     | the compiler: Checked calls into the core's grouped host libraries (`nupp.runtime.filesystemcalls`, `processcalls` and `storagecalls`) lower to their canonical library call with the operation as its selector; a changed arity, an unknown name, an untrusted module or a same-named ordinary value acquires no such authority
 coreopcodeidstest             | retire-with | stencil-tier          | holds the untyped bytecode's opcode ids as a shipped format, which stencil-tier deletes
 corepiecetest                 | retire-with | stencil-tier          | builds the current core's module pieces of untyped bytecode, which stencil-tier deletes
 coretaskownershiptest         | retire-with | optimizing-tier       | checks task-owned cleanups through the old route's graph and tagged profile, which optimizing-tier deletes
@@ -157,7 +157,7 @@ derivetecstest                | port        | -                     | comptime a
 derivetest                    | port        | -                     | comptime and derive: constructs fresh mutable defaults; supports nested and bounded generic debug records
 diagnosticgoldentest          | port        | -                     | the tools: Curated diagnostic messages are reviewed as one artifact; drop the process starts a direct call can replace
 digestboundarytest            | keep        | -                     | independent boundary vectors
-digestprovidertest            | port        | -                     | the standard library: bytes root does not initialize storage or algorithm families; bytes context names use canonical keys only
+digestprovidertest            | keep        | -                     | the standard library: bytes root does not initialize storage or algorithm families; bytes context names use canonical keys only
 digesttest                    | keep        | -                     | the standard library: Behavioral tests for the compiler's private one-shot SHA-256 implementation
 discardtest                   | port        | -                     | the checker: flags a pure call whose result is dropped; flags a pure expression short function whose result is dropped
 docheadingstest               | keep        | -                     | the tools: repeated headings have unique anchors and matching outline links; separate api descriptions scope their headings and local links
@@ -243,7 +243,7 @@ lspclitest                    | port        | -                     | the tools:
 lsptest                       | port        | -                     | the tools: Exercises framed JSON-RPC against LSP sessions and the stdio server; keeps the process starts that test stdout and stderr
 materializeirtest             | port        | -                     | comptime and derive: renders a direct value without source fragments; renders a hygienic factory on one line; drop the process starts a direct call can replace
 materializeobservetest        | port        | -                     | comptime and derive: collections keep their own source context; public records omit cache payloads
-mathnamespacetest             | port        | -                     | the standard library: unsupported math members are rejected as calls and values; final math calls keep the existing numeric contracts
+mathnamespacetest             | keep        | -                     | the standard library: unsupported math members are rejected as calls and values; final math calls keep the existing numeric contracts
 memberstest                   | port        | -                     | the checker: semantic view keeps read and write capabilities separate; const view removes every write capability
 methodtest                    | port        | -                     | the checker: record methods type at call sites; self is bound inside methods
 modulecachetest               | retire-with | stencil-tier          | keeps the current core's module chunks across processes, which stencil-tier deletes
@@ -328,7 +328,7 @@ pevarargstest                 | retire-with | core-interpreter      | checks the
 pevectorizetest               | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The graph stage's vectorizer (nupp.compiler.pe.vectorize): a loop that sums an array of integers is entered through a vector loop and answers what it answered, for every count and start, and any other loop is left as it was
 plaincodectest                | port        | -                     | the project model: scalar values cross both codecs without changing their subtype; ordered frames preserve mixed keys and shared binary string maps; drop the process starts a direct call can replace
 pooltest                      | keep        | -                     | table.Pool: retained record instances, cleared on release
-portablefiletest              | port        | -                     | the standard library: portable files read lua formats and retain one logical cursor; portable files reconcile lookahead before writing and flush before reading
+portablefiletest              | keep        | -                     | the standard library: portable files read lua formats and retain one logical cursor; portable files reconcile lookahead before writing and flush before reading
 portableiocontractstest       | keep        | -                     | upload bodies use the shared reader contract; byte readers borrow buffers and spans
 prefercomptimetest            | port        | -                     | comptime and derive: reports closed runtime work with the computed result; offers an api preserving comptime fix
 preludecachetest              | port        | -                     | the project model: The cached prelude has to be the checked prelude; drop the process starts a direct call can replace
@@ -373,7 +373,7 @@ raisestest                    | port        | -                     | the checke
 randomtest                    | keep        | -                     | reproduces the tecs sequence and state; reproduces the tecs integer sequence
 recordcallabletest            | retire-with | optimizing-tier       | checks record callables in the old route's graph, which optimizing-tier deletes
 referencetest                 | port        | -                     | the tools: documented module examples use their canonical paths; the reference contains examples; drop the process starts a direct call can replace
-reflectionnamestest           | port        | -                     | the standard library: accepts only known metadata positions without changing private inputs; comptime canonical keys preserve descriptor and user value identity
+reflectionnamestest           | keep        | -                     | the standard library: accepts only known metadata positions without changing private inputs; comptime canonical keys preserve descriptor and user value identity
 reflectiontest                | port        | -                     | the type system: serializes recursive types as acyclic indexed graphs; reflects associated requirements and their answers
 reifiablerecordtest           | port        | -                     | the checker: its cases
 resultliststest               | keep        | -                     | integration: A call last in a list gives every result it has, whichever call it is: a table constructor, an argument list, a return, an assignment and a generic for take all of pcall's, xpcall's and select's as they take a function's
@@ -475,7 +475,7 @@ vmopcodetabletest             | retire-with | stencil-tier          | checks the
 vmqualifiedcleanuptest        | keep        | -                     | the compiler: generic method rearms a qualified export terminal; loaded checked module does not need its source
 vmspanaccesstest              | retire-with | stencil-tier          | checks span access in the current core's graphs, which stencil-tier deletes
 warntest                      | keep        | -                     | the standard library: starts enabled and concatenates without formatting; single control strings toggle warnings
-windowtest                    | port        | -                     | the standard library: frames run and end when the platform closes the window; size and scale changes raise the revision between frames; drop the process starts a direct call can replace
+windowtest                    | keep        | -                     | the standard library: frames run and end when the platform closes the window; size and scale changes raise the revision between frames
 workerreporttest              | port        | -                     | the compiler: Process report transport controls through the ordinary installed CLI; keeps the process starts that test stdout and stderr
 workersupporttest             | keep        | -                     | the standard library: concatenation keeps nil positions and avoids copying uncaptured arguments; callable addresses prefer descriptors then deterministic loaded aliases
 worktreetest                  | port        | -                     | the tools: helper seeds only reusable worktree state; keeps the process starts that test exit codes

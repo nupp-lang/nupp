@@ -1,15 +1,16 @@
 local test = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
-local program = require("program")
-local stdlib = require("nupp.compiler.stdlib")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local program: any = loader("program")
+local stdlib: any = loader("nupp.compiler.stdlib")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 local M = {}
 
-local function compile(source)
+local function compile(source: any)
     local parsed = parser.parse(source, "math-namespace.nupp")
     test.eq(#parsed.errors, 0)
     for _, diagnostic in ipairs(check.check(parsed, "math-namespace.nupp", env)) do
@@ -21,8 +22,8 @@ local function compile(source)
     end
 end
 
-function M.unsupportedMathMembersAreRejectedAsCallsAndValues()
-    local names = {"atan2", "cosh", "deg", "frexp", "ldexp", "modf", "pow", "rad", "sinh", "tanh"}
+function M.unsupportedMathMembersAreRejectedAsCallsAndValues(): nil
+    local names: any = {"atan2", "cosh", "deg", "frexp", "ldexp", "modf", "pow", "rad", "sinh", "tanh"}
     for _, name in ipairs(names) do
         local field = "math." .. name
         local binary = name == "ldexp" or name == "atan2" or name == "pow"
@@ -38,7 +39,7 @@ function M.unsupportedMathMembersAreRejectedAsCallsAndValues()
     end
 end
 
-function M.finalMathCallsKeepTheExistingNumericContracts()
+function M.finalMathCallsKeepTheExistingNumericContracts(): nil
     local parsed, code = compile(
         [[
 local family = math.u32
@@ -57,7 +58,7 @@ end
 
 -- The C-library math functions (#296), each with arguments its direct call
 -- answers for.
-local LIBRARY_MATH = {
+local LIBRARY_MATH: any = {
     {name = "sin", args = "0.5"},
     {name = "cos", args = "0.5"},
     {name = "tan", args = "0.5"},
@@ -74,7 +75,7 @@ local LIBRARY_MATH = {
 -- One fragment per function: `form` is the expression under test, with
 -- `NAME` for the function name and `ARGS` for its arguments, compared with
 -- the direct call on plain operands.
-local function libraryForm(form)
+local function libraryForm(form: any)
     for _, case in ipairs(LIBRARY_MATH) do
         local params, passed = {}, {}
         for index = 1, select(2, case.args:gsub(",", ",")) + 1 do
@@ -102,7 +103,7 @@ return probe(%s), math.%s(%s)
     end
 end
 
-function M.libraryMathFunctionsAreValues()
+function M.libraryMathFunctionsAreValues(): nil
     for _, case in ipairs(LIBRARY_MATH) do
         local _, code = compile("local f = math." .. case.name .. "\nreturn type(f), f == math." .. case.name)
         local kind, same = code()
@@ -111,17 +112,17 @@ function M.libraryMathFunctionsAreValues()
     end
 end
 
-function M.libraryMathFunctionsCallThroughALocalAlias()
+function M.libraryMathFunctionsCallThroughALocalAlias(): nil
     libraryForm("alias(PLAIN)")
 end
 
-function M.libraryMathFunctionsTakeACallArgument()
+function M.libraryMathFunctionsTakeACallArgument(): nil
     libraryForm("math.NAME(CALLED)")
 end
 
 -- A table entry calls the function value even when the compiler would
 -- replace a local alias with the direct core operation.
-function M.atanKeepsTheQuadrantThroughAFunctionValue()
+function M.atanKeepsTheQuadrantThroughAFunctionValue(): nil
     local _, code = compile(
         [[
 local function verify(y: number, x: number, expected: number): nil
@@ -176,13 +177,13 @@ return true
     test.eq(code(), true)
 end
 
-local function runNumericForms(source)
+local function runNumericForms(source: any)
     local _, code = compile(source)
     test.eq(code(), true)
 end
 
 -- base-passes: math.f32 already rounds fma once and mul and add separately.
-function M.fusedMultiplyAddKeepsTheBitsLostBySeparateRounding()
+function M.fusedMultiplyAddKeepsTheBitsLostBySeparateRounding(): nil
     runNumericForms(
         [[
 local function verify(a: float32, b: float32, c: float32, fused: uint32, separate: uint32): nil
@@ -203,7 +204,7 @@ return true
 end
 
 -- base-passes: scalar and f32 extrema already differ on zero and NaN.
-function M.scalarAndBinary32ExtremaKeepTheirOwnZeroAndNaNRules()
+function M.scalarAndBinary32ExtremaKeepTheirOwnZeroAndNaNRules(): nil
     runNumericForms(
         [[
 local function verify(pos: float32, neg: float32, nan: float32): nil
@@ -229,7 +230,7 @@ return true
     )
 end
 
-function M.extremaCompareIntegersExactlyAcrossTheBinary64PrecisionLimit()
+function M.extremaCompareIntegersExactlyAcrossTheBinary64PrecisionLimit(): nil
     runNumericForms(
         [[
 local function verify(low: integer, middle: float, high: integer): nil
@@ -249,7 +250,7 @@ return true
 end
 
 -- base-passes: ^ already converts both operands to float.
-function M.powerConvertsBothOperandsToFloat()
+function M.powerConvertsBothOperandsToFloat(): nil
     local _, code = compile(
         [[
 local function power(base: number, exponent: number): float
@@ -267,7 +268,7 @@ return nan ~= nan
     test.eq(code(), true)
 end
 
-function M.shadowedMathCallsRemainOrdinaryCalls()
+function M.shadowedMathCallsRemainOrdinaryCalls(): nil
     local parsed, code = compile(
         [[
 local math = {u32 = {add = function(a: number, b: number): number return a + b + 40 end}}
@@ -278,14 +279,14 @@ return math.u32.add(1, 2)
     test.eq(code(), 43)
 end
 
-function M.ordinaryMathDoesNotSelectTheExtensionRuntime()
+function M.ordinaryMathDoesNotSelectTheExtensionRuntime(): nil
     local parsed = compile("return math.sqrt(9)")
     test.eq(parsed.effects and parsed.effects["stdlib.math"], nil)
 end
 
-function M.onlyTheFinalMathSurfaceIsInstalled()
-    local names = {"lerp", "wrapangle", "dtangle", "i32", "u32", "u64", "f32", "vec2", "quat"}
-    local saved = {}
+function M.onlyTheFinalMathSurfaceIsInstalled(): nil
+    local names: any = {"lerp", "wrapangle", "dtangle", "i32", "u32", "u64", "f32", "vec2", "quat"}
+    local saved: any = {}
     for _, name in ipairs(names) do
         saved[name] = rawget(math, name)
     end
@@ -298,7 +299,7 @@ function M.onlyTheFinalMathSurfaceIsInstalled()
         test.eq(rawget(math, "deltaAngle"), nil)
         test.eq(rawget(math, "deltaangle"), nil)
         for _, name in ipairs(names) do
-            assert(math[name] ~= nil, name .. " is installed on the math table")
+            assert((math as any)[name] ~= nil, name .. " is installed on the math table")
         end
     end)
     rawset(_G, "nupp", prior)

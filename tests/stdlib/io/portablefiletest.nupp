@@ -1,9 +1,10 @@
-local providerstate = require("helpers.providerstate")
+local loader: any = require
+local providerstate: any = loader("helpers.providerstate")
 local M = {}
 
-local function fixture(text, options)
+local function fixture(text: any, options: any)
     options = options or {}
-    local state = {
+    local state: any = {
         text = text or "",
         position = 0,
         closed = false,
@@ -12,9 +13,9 @@ local function fixture(text, options)
         flushCalls = 0,
         events = {},
     }
-    local backend = {}
+    local backend: any = {}
 
-    local function step(operation)
+    local function step(operation: any)
         state.events[#state.events + 1] = operation
         if options.suspend and operation ~= "close" then
             coroutine.yield(operation)
@@ -23,7 +24,7 @@ local function fixture(text, options)
         return not state.closed
     end
 
-    function backend:read(count)
+    function backend:read(count: any)
         assert(step("read"), "backend is closed")
         if state.readError then
             return nil, state.readError
@@ -34,7 +35,7 @@ local function fixture(text, options)
         return value
     end
 
-    function backend:write(bytes)
+    function backend:write(bytes: any)
         assert(step("write"), "backend is closed")
         if state.writeError then
             return false, state.writeError
@@ -49,7 +50,7 @@ local function fixture(text, options)
         return true
     end
 
-    function backend:seek(offset, origin)
+    function backend:seek(offset: any, origin: any)
         assert(step("seek"), "backend is closed")
         if state.seekError then
             return nil, state.seekError
@@ -80,15 +81,15 @@ local function fixture(text, options)
         state.closeCalls = state.closeCalls + 1
     end
 
-    local handles = setmetatable({}, {__mode = "kv"})
-    local views = {}
+    local handles: any = setmetatable({}, {__mode = "kv"})
+    local views: any = {}
     local readerView, writerView = {}, {}
-    function views.reader(file)
+    function views.reader(file: any)
         state.readerParent = file
         return readerView
     end
 
-    function views.writer(file)
+    function views.writer(file: any)
         state.writerParent = file
         return writerView
     end
@@ -97,7 +98,7 @@ local function fixture(text, options)
         {["io.internal.portablefile"] = true},
         {
             ["nupp.runtime.bindings.files"] = {
-                open = function(path, mode)
+                open = function(path: any, mode: any)
                     if options.suspend then
                         coroutine.yield("open")
                     end
@@ -118,14 +119,14 @@ local function fixture(text, options)
     return load("io.internal.portablefile"), state, handles, readerView, writerView
 end
 
-local function rejects(operation, text)
+local function rejects(operation: any, text: any)
     local ok, problem = pcall(operation)
     assert(not ok and tostring(problem):find(text, 1, true), tostring(problem))
 end
 
-function M.portableFilesReadLuaFormatsAndRetainOneLogicalCursor()
+function M.portableFilesReadLuaFormatsAndRetainOneLogicalCursor(): nil
     local files, state = fixture("12e+ tail\nnext\nlast")
-    local path = {}
+    local path: any = {}
     local file = assert(files.open(path, "r+b"))
     assert(state.path == path and state.mode == "r+")
     assert(file:read("*n") == 12)
@@ -146,7 +147,7 @@ function M.portableFilesReadLuaFormatsAndRetainOneLogicalCursor()
     assert(file:close())
 end
 
-function M.portableFilesReconcileLookaheadBeforeWritingAndFlushBeforeReading()
+function M.portableFilesReconcileLookaheadBeforeWritingAndFlushBeforeReading(): nil
     local files, state = fixture("first\nsecond\n")
     local file = assert(files.open({}, "r+"))
     assert(file:read("l") == "first")
@@ -165,7 +166,7 @@ function M.portableFilesReconcileLookaheadBeforeWritingAndFlushBeforeReading()
     assert(file:close())
 end
 
-function M.portableFilesPreserveLookaheadOnSeekAndFlushFailures()
+function M.portableFilesPreserveLookaheadOnSeekAndFlushFailures(): nil
     local files, state = fixture("line\nbody")
     local file = assert(files.open({}, "r+"))
     assert(file:read() == "line")
@@ -189,7 +190,7 @@ function M.portableFilesPreserveLookaheadOnSeekAndFlushFailures()
     assert(file:close())
 end
 
-function M.portableFileLinesKeepTheHandleOpenAndReportReadFailures()
+function M.portableFileLinesKeepTheHandleOpenAndReportReadFailures(): nil
     local files, state = fixture("a\nb\n")
     local file = assert(files.open({}))
     local iterator = file:lines()
@@ -208,7 +209,7 @@ function M.portableFileLinesKeepTheHandleOpenAndReportReadFailures()
     assert(file:close())
 end
 
-function M.portableFilesExposeCleanupStateAndRejectUnsupportedBuffering()
+function M.portableFilesExposeCleanupStateAndRejectUnsupportedBuffering(): nil
     local files, state, handles, readerView, writerView = fixture("")
     local file = assert(files.open({}, "wb+"))
     assert(state.mode == "w+")
@@ -269,7 +270,7 @@ function M.portableFilesExposeCleanupStateAndRejectUnsupportedBuffering()
     )
 end
 
-function M.portableFilesNormalizeModesAndKeepOpenFailures()
+function M.portableFilesNormalizeModesAndKeepOpenFailures(): nil
     for _, mode in ipairs({"r", "rb", "r+", "rb+", "r+b", "w", "wb+", "a+b"}) do
         local files, state = fixture("")
         local file = assert(files.open({}, mode))
@@ -290,9 +291,9 @@ function M.portableFilesNormalizeModesAndKeepOpenFailures()
     assert(file == nil and reason == "permission denied")
 end
 
-function M.portableFileOperationsAndIteratorsCanSuspend()
+function M.portableFileOperationsAndIteratorsCanSuspend(): nil
     local files, state = fixture("first\nsecond\n", {suspend = true})
-    local events = {}
+    local events: any = {}
     local task = coroutine.create(function()
         local file = assert(files.open({}, "r+"))
         local lines = file:lines()
@@ -313,10 +314,10 @@ function M.portableFileOperationsAndIteratorsCanSuspend()
     assert(not events.close and state.closeCalls == 1)
 end
 
-function M.portableFileFinalizerClosesAnUnclosedHandle()
+function M.portableFileFinalizerClosesAnUnclosedHandle(): nil
     local files, state = fixture("")
     local file = assert(files.open({}, "w"))
-    local meta = getmetatable(file)
+    local meta: any = getmetatable(file)
     if type(file) == "userdata" then
         assert(type(meta.__gc) == "function")
         meta.__gc(file)

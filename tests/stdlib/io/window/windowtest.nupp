@@ -1,30 +1,32 @@
 local assert2 = require("assert")
+local loader: any = require
 
-local window = require("io.window")
-local deterministic = require("nupp.window.deterministic")
-local registry = require("nupp.window.registry")
-local lanes = require("nupp.runtime.workerlanes")
-local tasks = require("coroutine")
-local surfaces = require("nupp.window.surfaces")
-local nativesource = require("nupp.window.nativesource")
-local json = require("nupp.codec.json.provider")
+local window: any = loader("io.window")
+local deterministic: any = loader("nupp.window.deterministic")
+local registry: any = loader("nupp.window.registry")
+local lanes: any = loader("nupp.runtime.workerlanes")
+loader("nupp.runtime.standardcoroutine")
+local tasks: any = loader("coroutine")
+local surfaces: any = loader("nupp.window.surfaces")
+local nativesource: any = loader("nupp.window.nativesource")
+local json: any = loader("nupp.codec.json.provider")
 
 local M = {}
 
-local function rejects(body, message)
+local function rejects(body: any, message: any)
     local ok, problem = pcall(body)
     assert2(not ok, "expected rejection containing " .. message)
     assert2(tostring(problem):find(message, 1, true), tostring(problem))
 end
 
-function M.framesRunAndEndWhenThePlatformClosesTheWindow()
+function M.framesRunAndEndWhenThePlatformClosesTheWindow(): nil
     local display = deterministic.create()
     local installation = registry.register(display)
     local win = window.open({width = 100, height = 50})
     display:frame(0.5)
     display:frame(0.25)
     display:frame(0.125)
-    local seen = {}
+    local seen: any = {}
     for delta in win:frames() do
         seen[#seen + 1] = delta
         if #seen == 2 then
@@ -37,7 +39,7 @@ function M.framesRunAndEndWhenThePlatformClosesTheWindow()
     installation:close()
 end
 
-function M.sizeAndScaleChangesRaiseTheRevisionBetweenFrames()
+function M.sizeAndScaleChangesRaiseTheRevisionBetweenFrames(): nil
     local display = deterministic.create(true, 2.0)
     local installation = registry.register(display)
     local win = window.open({width = 100, height = 50})
@@ -50,7 +52,7 @@ function M.sizeAndScaleChangesRaiseTheRevisionBetweenFrames()
     display:frame(1)
     local frame = 0
     for _ in win:frames() do
-        frame = frame + 1
+        frame += 1
         if frame == 1 then
             assert2(win.revision == 1)
             display:resize(300, 150, 3.0)
@@ -68,18 +70,21 @@ function M.sizeAndScaleChangesRaiseTheRevisionBetweenFrames()
     installation:close()
 end
 
-function M.openRaisesWhenNoProviderCanPresent()
+function M.openRaisesWhenNoProviderCanPresent(): nil
     local display = deterministic.create(false)
     local installation = registry.register(display)
-    rejects(function()
-        window.open({})
-    end, "no window provider can present")
+    rejects(
+        function()
+            window.open({})
+        end,
+        "no window provider can present"
+    )
     installation:close()
 end
 
 -- What a `do` block with `local scope = coroutine.scope()` lowers to: the body
 -- runs with the scope, and the scope settles on every exit.
-local function scoped(body)
+local function scoped(body: any)
     local scope = tasks.scope()
     local ok, problem = pcall(body, scope)
     local settled, settleProblem = pcall(scope.close, scope)
@@ -91,16 +96,16 @@ local function scoped(body)
     end
 end
 
-function M.anotherTaskRunsBetweenFramesAndWhileTheFrameWaits()
+function M.anotherTaskRunsBetweenFramesAndWhileTheFrameWaits(): nil
     local display = deterministic.create()
     local installation = registry.register(display)
     local win = window.open({})
     local counted, seen = 0, {}
-    scoped(function(scope)
+    scoped(function(scope: any)
         local finished = false
         scope:spawn(function()
             while not finished do
-                counted = counted + 1
+                counted += 1
                 tasks.checkpoint()
             end
         end)
@@ -127,15 +132,18 @@ function M.anotherTaskRunsBetweenFramesAndWhileTheFrameWaits()
     end)
     installation:close()
     assert2(#seen == 3)
-    assert2(seen[1] < seen[2] and seen[2] < seen[3], "the other task ran while a frame waited: " .. table.concat(seen, ","))
+    assert2(
+        seen[1] < seen[2] and seen[2] < seen[3],
+        "the other task ran while a frame waited: " .. table.concat(seen, ",")
+    )
 end
 
-function M.aParkedFrameBodyKeepsItsSnapshotAndTheNextFrameIsHandedZero()
+function M.aParkedFrameBodyKeepsItsSnapshotAndTheNextFrameIsHandedZero(): nil
     local display = deterministic.create()
     local installation = registry.register(display)
     local win = window.open({width = 100, height = 50})
     local deltas, revisions, inside = {}, {}, {}
-    scoped(function(scope)
+    scoped(function(scope: any)
         local finished = false
         -- The driver's own task: one pass per turn, whatever the program is doing.
         scope:spawn(function()
@@ -170,7 +178,7 @@ function M.aParkedFrameBodyKeepsItsSnapshotAndTheNextFrameIsHandedZero()
     assert2(revisions[1] == 1 and revisions[2] == 2, "the change shows on the next frame")
 end
 
-function M.openFromAWorkerRaises()
+function M.openFromAWorkerRaises(): nil
     local display = deterministic.create()
     local installation = registry.register(display)
     local inworker = lanes.inworker
@@ -183,12 +191,12 @@ function M.openFromAWorkerRaises()
     assert2(not ok and tostring(problem):find("main thread", 1, true), tostring(problem))
 end
 
-local function source(platform)
+local function source(platform: any)
     return surfaces.Source(platform, 1, 2, 3, "test")
 end
 
-function M.aSourceIsRegisteredLeasedAndReleasedWithEveryRetainPaired()
-    local destroyed = {}
+function M.aSourceIsRegisteredLeasedAndReleasedWithEveryRetainPaired(): nil
+    local destroyed: any = {}
     local registration = surfaces.register(source(surfaces.XLIB), {
         destroyView = function()
             destroyed[#destroyed + 1] = "view"
@@ -212,19 +220,28 @@ function M.aSourceIsRegisteredLeasedAndReleasedWithEveryRetainPaired()
     assert2(surfaces.acquire() == nil, "an unregistered source is not leased")
 end
 
-function M.registrationRejectsAnUnknownPlatformAndASecondSource()
-    local noop = {destroyWindow = function() end}
-    rejects(function()
-        surfaces.register(source(99), noop)
-    end, "unknown platform tag")
+function M.registrationRejectsAnUnknownPlatformAndASecondSource(): nil
+    local noop: any = {
+        destroyWindow = function()
+        end
+    }
+    rejects(
+        function()
+            surfaces.register(source(99), noop)
+        end,
+        "unknown platform tag"
+    )
     local registration = surfaces.register(source(surfaces.WAYLAND), noop)
-    rejects(function()
-        surfaces.register(source(surfaces.METAL), noop)
-    end, "already registered")
+    rejects(
+        function()
+            surfaces.register(source(surfaces.METAL), noop)
+        end,
+        "already registered"
+    )
     registration:unregister()
 end
 
-function M.closingTheWindowWithTheLeaseHeldDefersDestructionUntilTheLeaseIsReleased()
+function M.closingTheWindowWithTheLeaseHeldDefersDestructionUntilTheLeaseIsReleased(): nil
     local display = deterministic.create(true, 1.0, surfaces.METAL)
     local installation = registry.register(display)
     local win = window.open({})
@@ -240,7 +257,7 @@ function M.closingTheWindowWithTheLeaseHeldDefersDestructionUntilTheLeaseIsRelea
     installation:close()
 end
 
-function M.closingTheWindowWithNoLeaseDestroysTheViewThenTheWindow()
+function M.closingTheWindowWithNoLeaseDestroysTheViewThenTheWindow(): nil
     local display = deterministic.create(true, 1.0, surfaces.WIN32)
     local installation = registry.register(display)
     local win = window.open({})
@@ -270,7 +287,11 @@ local function probeOutput()
     end
     local binary = os.tmpname()
     for _, compiler in ipairs({os.getenv("NUPP_CC") or "cc", "gcc"}) do
-        local built = os.execute(("%s -std=c11 -Inative/include tests/fixtures/window/surfacesource.c -o '%s' 2>/dev/null"):format(compiler, binary))
+        local built = os.execute(
+            (
+                "%s -std=c11 -Inative/include tests/fixtures/window/surfacesource.c -o '%s' 2>/dev/null"
+            ):format(compiler, binary)
+        )
         if built == 0 or built == true then
             local pipe = assert(io.popen("'" .. binary .. "'"))
             local text = pipe:read("*a")
@@ -285,11 +306,14 @@ local function probeOutput()
     return nil
 end
 
-function M.theNativeSurfaceSourceLayoutMatchesItsHeader()
+function M.theNativeSurfaceSourceLayoutMatchesItsHeader(): nil
     local text = probeOutput()
     if text == nil then
         local required = os.getenv("NUPP_REQUIRE_SURFACESOURCE")
-        assert2(required == nil or required == "", "NUPP_REQUIRE_SURFACESOURCE is set and no probe output or C compiler is available")
+        assert2(
+            required == nil or required == "",
+            "NUPP_REQUIRE_SURFACESOURCE is set and no probe output or C compiler is available"
+        )
         assert2.suite.skip("no header layout probe output and no C compiler")
     end
     local expected = assert(json.decode(text))
@@ -299,7 +323,7 @@ function M.theNativeSurfaceSourceLayoutMatchesItsHeader()
     local count = 0
     for field, offset in pairs(wanted.fields) do
         assert2(actual.fields[field] == offset, "field differs: " .. field)
-        count = count + 1
+        count += 1
     end
     assert2(count == 9)
 end

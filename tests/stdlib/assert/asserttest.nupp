@@ -1,7 +1,8 @@
 local test = require("assert")
+local loader: any = require
 local M = {}
 
-function M.publicHelpersUseFinalNamesWithoutCompatibilityKeys()
+function M.publicHelpersUseFinalNamesWithoutCompatibilityKeys(): nil
     for old, current in pairs({
         equal = "eq",
         notEqual = "ne",
@@ -14,28 +15,28 @@ function M.publicHelpersUseFinalNamesWithoutCompatibilityKeys()
     end
 end
 
-function M.describesDifferentValues()
+function M.describesDifferentValues(): nil
     local err = test.raises(function()
         test.eq("actual", "expected")
     end)
     test.matches(err, 'expected "expected", got "actual"')
 end
 
-function M.describesFalsyAssertions()
+function M.describesFalsyAssertions(): nil
     local err = test.raises(function()
         test(nil)
     end)
     test.matches(err, "assertion failed!$")
 end
 
-function M.keepsCallerMessage()
+function M.keepsCallerMessage(): nil
     local err = test.raises(function()
         test.eq(2, 1, "numbers differ")
     end)
     test.matches(err, "numbers differ")
 end
 
-function M.rendersMultilineAndNestedValuesAsBlocks()
+function M.rendersMultilineAndNestedValuesAsBlocks(): nil
     local lines = test.raises(function()
         test.eq("first\nactual", "first\nexpected", "generated output differs")
     end)
@@ -47,8 +48,8 @@ function M.rendersMultilineAndNestedValuesAsBlocks()
     test.matches(nested, "three")
 end
 
-function M.boundsRenderedValuesBySize()
-    local value = {}
+function M.boundsRenderedValuesBySize(): nil
+    local value: any = {}
     local cursor = value
     for _ = 1, 1000 do
         cursor.next = {}
@@ -61,9 +62,9 @@ function M.boundsRenderedValuesBySize()
     test(err:find("...", 1, true), "rendered assertion did not mark its truncation")
 end
 
-function M.comparesStructuresAndReportsTheFirstPath()
-    local actual = {false, {code = "NUPP2002"}, flag = true, [false] = "boolean"}
-    local expected = {false, {code = "NUPP2114"}, flag = true, [false] = "boolean"}
+function M.comparesStructuresAndReportsTheFirstPath(): nil
+    local actual: any = {false, {code = "NUPP2002"}, flag = true, [false] = "boolean"}
+    local expected: any = {false, {code = "NUPP2114"}, flag = true, [false] = "boolean"}
     local err = test.raises(function()
         test.deepeq(actual, expected)
     end)
@@ -77,21 +78,21 @@ function M.comparesStructuresAndReportsTheFirstPath()
     end
 end
 
-function M.comparesCyclesByBisimulationAndIgnoresAliasing()
-    local actual = {name = "root"}
+function M.comparesCyclesByBisimulationAndIgnoresAliasing(): nil
+    local actual: any = {name = "root"}
     actual.self = actual
-    local expected = {name = "root"}
+    local expected: any = {name = "root"}
     expected.self = expected
     test.deepeq(actual, expected)
 
-    local shared = {value = 1}
-    local actualAliases = {left = shared, right = shared}
+    local shared: any = {value = 1}
+    local actualAliases: any = {left = shared, right = shared}
     test.eq(test.deepeq(actualAliases, {left = {value = 1}, right = {value = 1}}), actualAliases)
 end
 
-function M.honorsMetatablesAndTheirEquality()
-    local mt = {
-        __eq = function(left, right)
+function M.honorsMetatablesAndTheirEquality(): nil
+    local mt: any = {
+        __eq = function(left: any, right: any)
             return left.id == right.id
         end
     }
@@ -102,7 +103,7 @@ function M.honorsMetatablesAndTheirEquality()
     test.matches(err, "value%.<metatable>")
 end
 
-function M.usesNativeLeafEqualityAndRefusesUnorderedKeys()
+function M.usesNativeLeafEqualityAndRefusesUnorderedKeys(): nil
     local nan = 0 / 0
     local nanError = test.raises(function()
         test.deepeq({value = nan}, {value = nan})
@@ -110,7 +111,7 @@ function M.usesNativeLeafEqualityAndRefusesUnorderedKeys()
     test.matches(nanError, "value%.value")
 
     -- A Buffer leaf compares by identity on every host.
-    local buffer = require("bytes").Buffer
+    local buffer = loader("bytes").Buffer
     local pattern, other = buffer.create(), buffer.create()
     test.deepeq({pattern = pattern}, {pattern = pattern})
     local patternError = test.raises(function()
@@ -120,14 +121,14 @@ function M.usesNativeLeafEqualityAndRefusesUnorderedKeys()
     other:close()
     test.matches(patternError, "value%.pattern")
 
-    local key = {}
+    local key: any = {}
     local keyError = test.raises(function()
         test.deepeq({[key] = 1}, {[key] = 1})
     end)
     test.matches(keyError, "boolean, number, or string key")
 end
 
-function M.preservesSuccessfulAssertionResultsExactly()
+function M.preservesSuccessfulAssertionResultsExactly(): nil
     test.eq(select("#", test(true)), 1)
     test.eq(select("#", test("value", nil)), 2)
     local value, message = test("value", "message")
@@ -135,9 +136,9 @@ function M.preservesSuccessfulAssertionResultsExactly()
     test.eq(message, "message")
 end
 
-function M.comparesOrderedValues()
-    for _, case in ipairs({{test.lt, 1, 2, 2}, {test.le, 2, 2, 3}, {test.gt, 3, 2, 2}, {test.ge, 2, 2, 1}}) do
-        local compare, good, bound, bad = unpack(case)
+function M.comparesOrderedValues(): nil
+    for _, case in ipairs({{test.lt, 1, 2, 2}, {test.le, 2, 2, 3}, {test.gt, 3, 2, 2}, {test.ge, 2, 2, 1}} as any) do
+        local compare, good, bound, bad = table.unpack(case)
         test.eq(compare(good, bound), good)
         local problem = test.raises(function()
             compare(bad, bound, "ordered values")
@@ -152,7 +153,7 @@ function M.comparesOrderedValues()
     end)
 end
 
-function M.comparesNumbersWithExplicitTolerance()
+function M.comparesNumbersWithExplicitTolerance(): nil
     test.eq(test.near(1.25, 1, 0.25), 1.25)
     test.eq(test.near(math.huge, math.huge, 0), math.huge)
     local problem = test.raises(function()
@@ -176,7 +177,7 @@ function M.comparesNumbersWithExplicitTolerance()
     end)
 end
 
-function M.checksLiteralContainmentAndPatterns()
+function M.checksLiteralContainmentAndPatterns(): nil
     test.eq(test.contains("a.b", "."), "a.b")
     test.eq(test.notcontains("abc", "."), "abc")
     test.eq(test.notmatches("abc", "%d"), "abc")
@@ -209,45 +210,47 @@ function M.checksLiteralContainmentAndPatterns()
     end)
 end
 
-function M.checksNilTruthinessAndType()
+function M.checksNilTruthinessAndType(): nil
     test.eq(test.isnil(nil), nil)
     test.eq(test.notnil(false), false)
     test.eq(test.truthy(0), 0)
     test.eq(test.falsy(false), false)
     test.eq(test.falsy(nil), nil)
     test.eq(test.istype("value", "string"), "value")
-    for _, case in ipairs({
+    for _, case in ipairs(
         {
-            function()
-                test.isnil(false, "nil check")
-            end,
-            "nil check"
-        },
-        {
-            function()
-                test.notnil(nil, "not nil check")
-            end,
-            "not nil check"
-        },
-        {
-            function()
-                test.truthy(false, "truth check")
-            end,
-            "truth check"
-        },
-        {
-            function()
-                test.falsy(0, "false check")
-            end,
-            "false check"
-        },
-        {
-            function()
-                test.istype(1, "string", "type check")
-            end,
-            "type check"
-        }
-    }) do
+            {
+                function()
+                    test.isnil(false, "nil check")
+                end,
+                "nil check"
+            },
+            {
+                function()
+                    test.notnil(nil, "not nil check")
+                end,
+                "not nil check"
+            },
+            {
+                function()
+                    test.truthy(false, "truth check")
+                end,
+                "truth check"
+            },
+            {
+                function()
+                    test.falsy(0, "false check")
+                end,
+                "false check"
+            },
+            {
+                function()
+                    test.istype(1, "string", "type check")
+                end,
+                "type check"
+            }
+        } as any
+    ) do
         test.raises(case[1], case[2])
     end
     local problem = test.raises(function()
@@ -257,14 +260,14 @@ function M.checksNilTruthinessAndType()
     test.matches(problem, '"number"')
 end
 
-function M.failsAtTheCaller()
+function M.failsAtTheCaller(): nil
     local problem = test.raises(function()
         test.fail("explicit failure")
     end)
-    test.matches(problem, "asserttest%.lua:%d+: explicit failure")
+    test.matches(problem, "asserttest%.nupp:%d+: explicit failure")
 end
 
-function M.identifiesSkippedTests()
+function M.identifiesSkippedTests(): nil
     local ok, skip = pcall(function()
         test.suite.skip("needs a network connection")
     end)
@@ -273,44 +276,46 @@ function M.identifiesSkippedTests()
     test.eq(test.suite.skipreason(skip), "needs a network connection")
 end
 
-function M.theCallableIsTheGlobalAndRequiredModule()
+function M.theCallableIsTheGlobalAndRequiredModule(): nil
     test.eq(type(test), "table")
     test.eq(test, assert)
     test.eq(test, rawget(_G, "assert"))
-    test.eq(test, require("assert"))
+    test.eq(test, loader("assert"))
     test.eq(rawget(test, "assert"), nil)
     test.eq(rawget(test, "skip"), nil)
-    for _, name in ipairs({
-        "skip",
-        "isskip",
-        "skipreason",
-        "cases",
-        "notexecuted",
-        "isnotexecuted",
-        "notexecutedreason",
-        "requirecapability",
-        "fact",
-        "metric",
-        "work",
-        "fixture"
-    }) do
-        test.eq(type(test.suite[name]), "function", name)
+    for _, name in ipairs(
+        {
+            "skip",
+            "isskip",
+            "skipreason",
+            "cases",
+            "notexecuted",
+            "isnotexecuted",
+            "notexecutedreason",
+            "requirecapability",
+            "fact",
+            "metric",
+            "work",
+            "fixture"
+        } as any
+    ) do
+        test.eq(type((test.suite as any)[name]), "function", name)
     end
 end
 
-function M.preservesErrorObjectsAndEvaluatesEveryArgument()
-    for _, message in ipairs({"failure", false, {reason = "error object"}}) do
-        local succeeded, problem = pcall(test, false, message)
+function M.preservesErrorObjectsAndEvaluatesEveryArgument(): nil
+    for _, message in ipairs({"failure", false, {reason = "error object"}} as any) do
+        local succeeded, problem = pcall(test as any, false, message)
         test.eq(succeeded, false)
         test.eq(problem, message)
     end
-    local succeeded, problem = pcall(test, false, 17)
+    local succeeded, problem = pcall(test as any, false, 17)
     test.eq(succeeded, false)
     test.eq(tostring(problem), "17")
     local count = 0
 
-    local function argument(value)
-        count = count + 1
+    local function argument(value: any)
+        count += 1
         return value
     end
 
@@ -328,7 +333,7 @@ function M.preservesErrorObjectsAndEvaluatesEveryArgument()
     test.deepeq(collect(test("value", nil, false, nil)), {n = 4, "value", nil, false})
 end
 
-function M.suiteHelpersKeepTheirOriginalInternalBindings()
+function M.suiteHelpersKeepTheirOriginalInternalBindings(): nil
     local suite = test.suite
     local isSkip, isNotExecuted, metric = suite.isskip, suite.isnotexecuted, suite.metric
     local ok, problem = pcall(function()
