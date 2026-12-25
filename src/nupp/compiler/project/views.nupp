@@ -14,6 +14,7 @@ value, handed on or walked, is read whole.
 module nupp.compiler.project.views
 
 local interfacehash = require("nupp.compiler.project.interfacehash")
+local query = require("nupp.compiler.project.query")
 
 --- What a text names, and the modules it reads only by member.
 export record Names
@@ -165,4 +166,139 @@ export function digest(
     table.sort(parts)
 
     return table.concat(parts, "\0")
+end
+
+--- Defines the queries a view is worked out by.
+---
+--- `moduleNames` is what the text at a path names, `moduleDeclarations` a module's
+--- declarations by digest, and `moduleView`, keyed by a path and a module, what the
+--- first sees of the second.
+export function define(q: query.Q): nil
+    q:define("moduleNames", function(self, path)
+        local parsed = self:get("parse", path)
+
+        return of(parsed and parsed.tokens or {})
+    end)
+
+    q:define("moduleDeclarations", function(self, name)
+        local iface = self:get("moduleInterface", name)
+        if iface == nil then
+            return nil
+        end
+
+        return interfacehash.declarations(iface.type, self:get("moduleExports", name), name)
+    end)
+
+    q:define("moduleView", function(self, key)
+        local path, name = (key as string):match("^(.-)%z(.+)$")
+        local exports = self:get("moduleExports", name)
+        local seen = digest(name as string, self:get("moduleNames", path), function(module)
+            return self:get("moduleDeclarations", module)
+        end)
+
+        -- What a construction leaves out is filled in from the declaration.
+        local defaults: {string} = {}
+        for part in ((exports and exports.nominalEffectFingerprint or "") as string):gmatch("[^%z]+") do
+            if part:find(":default:", 1, true) then
+                defaults[#defaults + 1] = part
+            end
+        end
+
+        -- The two module-wide fingerprints are of recipes and comptime code a reader
+        -- runs rather than names.
+
+        return table.concat(
+            {
+                seen,
+                table.concat(defaults, "\0"),
+                exports and exports.deriveInterfaceFingerprint or "",
+                exports and exports.comptimeFunctionFingerprint or "",
+            },
+            "\0\0"
+        )
+    end)
+end
+
+--- The modules a check read, by the query it read them through.
+export type Reads = {[string]: {[string]: boolean}}
+
+--- What one check reads of other modules.
+export type Tracker = {
+    reads: Reads,
+
+    --- Reads a module through a query without depending on it yet. `from` is the
+    --- module whose types led to this one, for one the text did not ask for.
+    read: function(kind: string, name: string, from: string?): any,
+
+    --- Records what the check depends on, once it has read all it will. `settled` is
+    --- false for a check that saw an unfinished interface.
+    record: function(settled: boolean): nil
+}
+
+--- Tracks what the check of `path` reads of other modules.
+---
+--- Each is read unrecorded and stood for afterwards by what this text can see of
+--- it, so a change it cannot see leaves the result standing.
+---
+--- @param finished whether a module is the project's own and has finished saying
+---     what it declares
+export function track(q: query.Q, path: string, finished: function(name: string): boolean): Tracker
+    local reads: Reads = {moduleInterface = {}, moduleExports = {}}
+    local whole: {[string]: boolean} = {}
+    -- The modules only another module's types led to, with the ones that led there.
+    local reachedFrom: {[string]: {[string]: boolean}} = {}
+    local asked: {[string]: boolean} = {}
+
+    local function read(kind: string, name: string, from: string?): any
+        local value = q:unrecorded(kind, name)
+        assert(reads[kind])[name] = true
+        if from == nil then
+            asked[name] = true
+        else
+            local sources = reachedFrom[name] or {}
+            reachedFrom[name] = sources
+            sources[from as string] = true
+        end
+        if not finished(name) then
+            whole[name] = true
+        end
+
+        return value
+    end
+
+    -- A module this text requires for its members is stood for by its view, which
+    -- follows their types into the modules those lead to. One the checker read of its
+    -- own accord, or the text uses as a value, is depended on whole, and so is
+    -- whatever only its types led to.
+    local function record(settled: boolean): nil
+        local names = q:get("moduleNames", path)
+
+        local function viewed(name: string): boolean
+            return settled and not whole[name] and names.byMember[name] == true
+        end
+
+        for _, kind in ipairs({"moduleInterface", "moduleExports"}) do
+            local modules: {string} = {}
+            for name in pairs(assert(reads[kind])) do
+                modules[#modules + 1] = name
+            end
+            table.sort(modules)
+            for _, name in ipairs(modules) do
+                local covered = viewed(name)
+                if covered then
+                    q:get("moduleView", path .. "\0" .. name)
+                elseif settled and not asked[name] and not whole[name] then
+                    covered = true
+                    for from in pairs(reachedFrom[name] or {}) do
+                        covered = covered and viewed(from)
+                    end
+                end
+                if not covered then
+                    q:get(kind, name)
+                end
+            end
+        end
+    end
+
+    return {reads = reads, read = read, record = record}
 end
