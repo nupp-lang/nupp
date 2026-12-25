@@ -476,6 +476,17 @@ UNITS[#UNITS + 1] = {
 }
 
 UNITS[#UNITS + 1] = {
+    name = "typedstorageunits",
+    modules = {"typedstorageunits", "unitentry"},
+    entries = {{"typedstorageunits", "regions", 2}},
+    cases = function()
+        -- A frame object allocated inside an open region, with and without
+        -- a region object above it, and a region holding none.
+        return {{"regions", {1, 0}, 0}, {"regions", {1, 1}, 0}, {"regions", {0, 0}, 0}, {"regions", {0, 1}, 0}}
+    end
+}
+
+UNITS[#UNITS + 1] = {
     name = "rootretirementunits",
     modules = {"rootretirementunits", "unitentry"},
     entries = {

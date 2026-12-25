@@ -9,7 +9,7 @@ that allocates:
 | Class | Storage | Freed | Its references |
 | --- | --- | --- | --- |
 | Frame | The values data stack (frames.DataStacks) | When the frame returns (`frames.dataMark`) | Traced with the stack |
-| Region | The values data stack, above a mark `openRegion` takes | At `closeRegion`, all at once | Traced with the stack |
+| Region | The values data stack, above the start `openRegion` takes | At `closeRegion`, all at once | Traced with the stack |
 | Owned | A host block of its own | At `releaseOwned`, its cleanup | None: owned storage holds raw words |
 | Collected | Today's heap, as a cell | By the collector | Its first words, the cell's |
 
@@ -28,9 +28,15 @@ it validates as root candidates. Its raw words are such candidates too, so one
 can keep an object alive, never free one. An owned object is untraced, so it
 holds raw words alone.
 
-Frame and region storage come from one stack. A frame object allocated while a
-region is open is freed when that region closes, so placement gives an object
-the class of the innermost scope it outlives.
+Frame and region storage come from one stack, and each class frees only its
+own. A region's close pops the stack back to its start unless the frame that
+opened it allocated a frame object while it was open, which lives until that
+frame returns: the close then pops only what lies above the last such object,
+and the region objects below it, whose references it clears so they keep
+nothing alive, are given back when the frame returns. Every reservation inside
+an open region is the opening frame's own typed object, since a callee's
+reservations are popped at its return before the region can close; a word the
+close cannot read as one stops it popping anything above that word.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
@@ -90,10 +96,30 @@ local function objectBytes(words: uint64): uint64
     return heap.HEADER_BYTES + words * WORD_BYTES
 end
 
--- A `class` object of `refs` and `raws` words on the values stack of the
--- task `ctx` runs; 0 when it has no room.
-local function stacked(ctx: voidptr, class: uint64, refs: uint64, raws: uint64): uint64
-    local state = native.pointer(native.load64(ctx, context.STATE))
+-- The bytes an object of `words` words takes on a data stack, which
+-- reserves in multiples of 16 (stacks.reserveData).
+local function reservedBytes(words: uint64): uint64
+    return (objectBytes(words) + 15ULL) & 0xfffffffffffffff0ULL
+end
+
+-- The values stack of `state` (frames.DataStack), or 0 for a state without
+-- data stacks.
+local function valuesStack(state: voidptr): uint64
+    local data = native.load64(state, native.fieldOffset<frames.State>("data"))
+    if data == 0ULL then
+        return 0ULL
+    end
+
+    return data + stacks.VALUES * native.sizeOf<frames.DataStack>()
+end
+
+local function cursorOf(stack: uint64): uint64
+    return native.load64(native.pointer(stack), native.fieldOffset<frames.DataStack>("cursor"))
+end
+
+-- A `class` object of `refs` and `raws` words on the values stack of
+-- `state`; 0 when it has no room.
+local function stacked(state: voidptr, class: uint64, refs: uint64, raws: uint64): uint64
     local address = stacks.reserveData(state, stacks.VALUES, objectBytes(refs + raws))
     if address == 0ULL then
         return 0ULL
@@ -103,27 +129,101 @@ local function stacked(ctx: voidptr, class: uint64, refs: uint64, raws: uint64):
     return values.TAG_OBJ | address
 end
 
---- A frame object of `refs` reference words, each nil, and `raws` raw words,
---- freed when the running frame returns; 0 when the stack has no room.
+local function stateOf(ctx: voidptr): voidptr
+    return native.pointer(native.load64(ctx, context.STATE))
+end
+
+--- A frame object of `refs` reference words, each nil, and `raws` raw words
+--- on the values stack of `state`, freed when the running frame returns; 0
+--- when the stack has no room.
+export function frameObjectIn(state: voidptr, refs: uint64, raws: uint64): uint64
+    return stacked(state, CLASS_FRAME, refs, raws)
+end
+
+--- A region object on the values stack of `state`, freed when the region
+--- open around it closes; 0 when the stack has no room.
+export function regionObjectIn(state: voidptr, refs: uint64, raws: uint64): uint64
+    return stacked(state, CLASS_REGION, refs, raws)
+end
+
+--- Opens a region on the values stack of `state`: its start, which its
+--- close is given; 0 for a state without data stacks or a stack not yet
+--- mapped, whose region starts at the base it is mapped at.
+export function openRegionIn(state: voidptr): uint64
+    local stack = valuesStack(state)
+    if stack == 0ULL then
+        return 0ULL
+    end
+
+    return cursorOf(stack)
+end
+
+--- Closes the region that opened at `start` on the values stack of `state`,
+--- freeing its region objects and none of the frame objects allocated while
+--- it was open. Answers 1, or 0 with nothing written when `start` is not on
+--- the stack below its cursor.
+export function closeRegionIn(state: voidptr, start: uint64): uint64
+    local stack = valuesStack(state)
+    if stack == 0ULL then
+        return native.chooseWord(start == 0ULL, 1ULL, 0ULL)
+    end
+    local cursor = cursorOf(stack)
+    local base = native.load64(native.pointer(stack), native.fieldOffset<frames.DataStack>("base"))
+    -- A region opened before the stack's first reservation mapped it starts
+    -- at its base.
+    if start == 0ULL then
+        start = base
+    end
+    if start < base or start > cursor then
+        return 0ULL
+    end
+    -- The end of the last frame object, or of the first word that is no
+    -- object of this frame's, above which the close pops.
+    local keep = start
+    local at = start
+    while at < cursor do
+        local word = native.load64(native.pointer(at), 0)
+        local class = classOf(word)
+        local refs = refsOf(word)
+        local bytes = reservedBytes(refs + rawsOf(word))
+        if class == CLASS_REGION then
+            local index: uint64 = 0ULL
+            while index < refs do
+                native.store64(native.pointer(at), native.index(heap.HEADER_BYTES + index * WORD_BYTES), values.NIL)
+                index = index + 1ULL
+            end
+            at = at + bytes
+        elseif class == CLASS_FRAME then
+            at = at + bytes
+            keep = at
+        else
+            keep = cursor
+            at = cursor
+        end
+    end
+    native.store64(native.pointer(stack), native.fieldOffset<frames.DataStack>("cursor"), keep)
+
+    return 1ULL
+end
+
+--- A frame object on the values stack of the task `ctx` runs.
 export function frameObject(ctx: voidptr, refs: uint64, raws: uint64): uint64
-    return stacked(ctx, CLASS_FRAME, refs, raws)
+    return frameObjectIn(stateOf(ctx), refs, raws)
 end
 
---- A region object, freed when the region open around it closes; 0 when the
---- stack has no room.
+--- A region object on the values stack of the task `ctx` runs.
 export function regionObject(ctx: voidptr, refs: uint64, raws: uint64): uint64
-    return stacked(ctx, CLASS_REGION, refs, raws)
+    return regionObjectIn(stateOf(ctx), refs, raws)
 end
 
---- Opens a region: the mark its close returns the data stacks to.
+--- Opens a region on the values stack of the task `ctx` runs.
 export function openRegion(ctx: voidptr): uint64
-    return frames.dataMark(native.pointer(native.load64(ctx, context.STATE)))
+    return openRegionIn(stateOf(ctx))
 end
 
---- Closes the region `mark` opened, freeing every object above it at once.
---- Answers 1, or 0 when the stacks are already below the mark.
-export function closeRegion(ctx: voidptr, mark: uint64): uint64
-    return frames.restoreData(native.pointer(native.load64(ctx, context.STATE)), mark)
+--- Closes the region that opened at `start` for the task `ctx` runs.
+export function closeRegion(ctx: voidptr, start: uint64): uint64
+    return closeRegionIn(stateOf(ctx), start)
 end
 
 --- An owned object of `raws` raw words, each zero, in a host block of its

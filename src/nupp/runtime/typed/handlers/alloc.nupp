@@ -6,7 +6,7 @@ Allocation, one opcode for each storage class that allocates
 which the checker's placement chose and the opcode carries, so every tier
 honors it. Each places its object in its own storage
 (nupp.runtime.core.typedstorage): a frame object on the values data stack,
-freed when the frame returns; a region object there too, above the mark
+freed when the frame returns; a region object there too, above the start
 `REGION.OPEN` took, freed at once by `REGION.CLOSE`; an owned object in a host
 block `DROP` frees at its cleanup; and a collected object on today's heap, the
 only one that may collect, and so the only safepoint. `b` and `c` are the
@@ -67,7 +67,7 @@ export const NEW_GC = declare.family({
     pool = "type"
 })
 
---- Integer slot `a` holding the mark a region opens at.
+--- Integer slot `a` holding where the region it opens starts.
 export const REGION_OPEN = declare.family({
     name = "REGION",
     suffix = "OPEN",
@@ -76,7 +76,8 @@ export const REGION_OPEN = declare.family({
     suspends = false
 })
 
---- Closes the region whose mark integer slot `a` holds, freeing its objects.
+--- Closes the region whose start integer slot `a` holds, freeing its
+--- region objects and none of the frame objects allocated while it was open.
 export const REGION_CLOSE = declare.family({
     name = "REGION",
     suffix = "CLOSE",
