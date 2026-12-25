@@ -85,7 +85,7 @@ local function reference(path)
                 "%q"
             ):format(
                 path
-            ) .. ") " .. "if not ok then io.write('E', tostring(v)) else io.write(string.format('I%d', v)) end"
+            ) .. ") " .. "if not ok then io.write(\"E\", tostring(v)) else io.write(string.format(\"I%d\", v)) end"
         )
     )
     assert(status == 0, output)

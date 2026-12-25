@@ -706,17 +706,17 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
     else
         local launcher = {
             "#!/bin/sh",
-            'here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1',
-            'bundle="$here"/' .. process.quote(basename(packageDir) .. "/" .. generation),
+            "here=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd) || exit 1",
+            "bundle=\"$here\"/" .. process.quote(basename(packageDir) .. "/" .. generation),
         }
         if compiler then
-            launcher[#launcher + 1] = 'export NUPP_COMPILER_ROOT="$bundle/sources"'
-            launcher[#launcher + 1] = 'export NUPP_CORE_RUNTIME="$bundle/runtime"'
-            launcher[#launcher + 1] = 'export NUPP_CORE_COMPILER="$bundle"/' .. process.quote(bundleName)
+            launcher[#launcher + 1] = "export NUPP_COMPILER_ROOT=\"$bundle/sources\""
+            launcher[#launcher + 1] = "export NUPP_CORE_RUNTIME=\"$bundle/runtime\""
+            launcher[#launcher + 1] = "export NUPP_CORE_COMPILER=\"$bundle\"/" .. process.quote(bundleName)
         end
         launcher[
             #launcher + 1
-        ] = 'exec "$bundle/runtime" "$bundle"/' .. process.quote(bundleName) .. ' /dev/null /dev/null "$@"'
+        ] = "exec \"$bundle/runtime\" \"$bundle\"/" .. process.quote(bundleName) .. " /dev/null /dev/null \"$@\""
         launcher[#launcher + 1] = ""
         publishExecutable(output, table.concat(launcher, "\n"))
     end

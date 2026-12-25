@@ -1668,7 +1668,7 @@ local function compileRetained(
     -- record holds the interface digest its readers' keys hold.
     local function enqueueOutside(name: string): boolean
         local entry = record.outside[name]
-        if entry == nil or entry.path == nil or entry.interface == nil then
+        if entry == nil or entry.path == nil or entry["interface"] == nil then
             return false
         end
         outside[name] = true
@@ -1772,8 +1772,8 @@ local function compileRetained(
             if outside[name] and not keptcatalog.sameReads(now.reads, prior.reads) then
                 return nil, name .. ", which the program does not carry, now reads other modules"
             end
-            if now.interface ~= prior.interface or now.factsChanged then
-                changed[name] = now.interface
+            if now["interface"] ~= prior["interface"] or now.factsChanged then
+                changed[name] = now["interface"]
             end
             -- A stub's export count decides only whether a require cycle
             -- re-enters its module (`forwardedexports.cyclic`).

@@ -141,7 +141,7 @@ that page:
 | Hot reload | [hot-reload.md](../learn/projects/hot-reload.md) | `NUPP5001` |
 | Interfaces | [interfaces.md](../learn/language/types/interfaces.md) | `NUPP2116`, `NUPP2117`, `NUPP2118`, `NUPP2136`, `NUPP3001` |
 | Intersections and overloads | [intersections.md](../learn/language/types/intersections.md) | `NUPP2124`, `NUPP2125`, `NUPP2126`, `NUPP2208` |
-| Lints | [lints.md](lints.md) | `NUPP2107`, `NUPP2120`, `NUPP2501`, `NUPP2504`, `NUPP2506` through `NUPP2513`, `NUPP2516` through `NUPP2518` |
+| Lints | [lints.md](lints.md) | `NUPP2107`, `NUPP2120`, `NUPP2501`, `NUPP2506` through `NUPP2513`, `NUPP2516` through `NUPP2518` |
 | Logging | [](debug.log) | `NUPP2006` |
 | Math | [](math) | `NUPP2011`, `NUPP2012` |
 | Metamethods | [metamethods.md](../learn/language/metamethods.md) | `NUPP2003`, `NUPP2005`, `NUPP2006`, `NUPP2007`, `NUPP2116`, `NUPP2117`, `NUPP2118` |
@@ -186,7 +186,7 @@ alternatives, each alternative is its own fix rather than a guess between them.
 
 The checker offers fixes for misspelled variables, type names, fields, methods,
 and metamethods; missing module qualifications and `require` statements;
-declaration visibility; a customary operator replaced with Lua's word; explicit
+declaration visibility; explicit
 casts for intended lossy narrowing; and the conversion that establishes a
 fixed-width value.
 

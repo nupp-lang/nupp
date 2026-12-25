@@ -586,7 +586,7 @@ export function cast(name: string, value: any): any
 end
 
 -- A new zeroed struct of the given name.
-local function struct(name: string): any
+local function structure(name: string): any
     return switch name do
         case "WGPUStringView" -> WGPUStringView()
         case "WGPUChainedStruct" -> WGPUChainedStruct()
@@ -694,7 +694,7 @@ export function new(name: string, initializer: any): any
         return array(unsized, initializer as integer)
     end
 
-    return struct(name)
+    return structure(name)
 end
 
 --- Bind group layout entries for `count` buffer bindings from zero, at least one.

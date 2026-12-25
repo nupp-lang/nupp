@@ -94,7 +94,7 @@ export function install(c: state.Checker): Ops
         end
         local text = expr.token.text
         local quote = text:sub(1, 1)
-        if (quote == '"' or quote == "'") and text:sub(-1) == quote then
+        if (quote == "\"" or quote == "'") and text:sub(-1) == quote then
             return text:sub(2, -2)
         end
 
@@ -140,7 +140,7 @@ export function install(c: state.Checker): Ops
         elseif kind == "falseExpr" then
             return false
         elseif kind == "number" or kind == "string" then
-            local text = expr.token and expr.token.text or (kind == "number" and "0" or '""')
+            local text = expr.token and expr.token.text or (kind == "number" and "0" or "\"\"")
             local chunk = loadstring("return " .. text)
             if chunk then
                 local ok, value = pcall(chunk)

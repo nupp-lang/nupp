@@ -78,7 +78,9 @@ end
 
 local function kindBadge(kind: string): string
     local label = kind == "annotation" and "Annotation" or kind == "comptime function" and "comptime" or kind
-    return '<span class="nuppdoc-kind-badge nuppdoc-kind-' .. kindClass(kind) .. '">' .. htmlEscape(label) .. "</span>"
+    return "<span class=\"nuppdoc-kind-badge nuppdoc-kind-" .. kindClass(
+        kind
+    ) .. "\">" .. htmlEscape(label) .. "</span>"
 end
 
 -- A generated API heading names a declaration and then says in one word what it is:
@@ -130,7 +132,7 @@ local function markdownOutline(text: string?): {html.Heading}
                     out[#out + 1] = {path = id, name = name:gsub("[`*_]", ""), level = #hashes}
                 end
             else
-                local explicit = line:match('^<a id="([^"]+)"></a>$')
+                local explicit = line:match("^<a id=\"([^\"]+)\"></a>$")
                 if explicit then
                     namedAnchor = explicit
                 elseif line:match("%S") then
@@ -173,7 +175,7 @@ end
 -- A gutter beside the code rather than numbers woven into it: a highlighted token can
 -- span lines, and splitting the markup to number each one would cut it in half.
 local function lineNumbersHtml(source, start)
-    local out, number = {'<span class="nuppdoc-line-numbers" aria-hidden="true">'}, start
+    local out, number = {"<span class=\"nuppdoc-line-numbers\" aria-hidden=\"true\">"}, start
     for _ in (source .. "\n"):gmatch("(.-)\n") do
         out[#out + 1] = "<span>" .. tostring(number) .. "</span>"
         number = number + 1
@@ -185,13 +187,15 @@ end
 
 local function codeBlockHtml(source, language, firstLine)
     language = language ~= "" and language or "text"
-    return '<div class="nuppdoc-code-block' .. (
+    return "<div class=\"nuppdoc-code-block" .. (
         firstLine and " has-line-numbers" or ""
-    ) .. '" data-lang="' .. htmlEscape(
+    ) .. "\" data-lang=\"" .. htmlEscape(
         language
-    ) .. '"><pre>' .. (
+    ) .. "\"><pre>" .. (
         firstLine and lineNumbersHtml(source, firstLine) or ""
-    ) .. '<code class="language-' .. htmlEscape(language) .. '">' .. codeHtml(source, language) .. "</code></pre></div>"
+    ) .. "<code class=\"language-" .. htmlEscape(
+        language
+    ) .. "\">" .. codeHtml(source, language) .. "</code></pre></div>"
 end
 
 local function codeGroupHtml(blocks)
@@ -200,7 +204,7 @@ local function codeGroupHtml(blocks)
         captioned = captioned or block.caption ~= nil
     end
     if not captioned then
-        local out = {'<div class="nuppdoc-code-group" role="group">'}
+        local out = {"<div class=\"nuppdoc-code-group\" role=\"group\">"}
         for _, block in ipairs(blocks) do
             out[#out + 1] = codeBlockHtml(block.source, block.language, block.firstLine)
         end
@@ -209,29 +213,35 @@ local function codeGroupHtml(blocks)
     end
     codeGroupIndex = codeGroupIndex + 1
     local name = "nuppdoc-code-group-" .. tostring(codeGroupIndex)
-    local out = {'<div class="nuppdoc-code-group" role="radiogroup"' .. ' aria-label="Code examples">'}
+    local out = {"<div class=\"nuppdoc-code-group\" role=\"radiogroup\"" .. " aria-label=\"Code examples\">"}
     -- The tab inputs and labels live in their own row, separate from the
     -- panels: that's what lets the row scroll horizontally on overflow
     -- (see .nuppdoc-code-tabs in the theme) instead of wrapping tabs onto a
     -- second line, which read as broken for long captions like file paths.
-    out[#out + 1] = '<div class="nuppdoc-code-tabs">'
+    out[#out + 1] = "<div class=\"nuppdoc-code-tabs\">"
     for index, block in ipairs(blocks) do
         -- A fence that named no caption still gets a tab, titled by its
         -- language, rather than silently vanishing from the group.
         local id = name .. "-" .. tostring(index)
         out[
             #out + 1
-        ] = '<input class="nuppdoc-code-tab-input" type="radio"' .. ' name="' .. name .. '" id="' .. id .. '"' .. (
-            index == 1 and " checked" or ""
-        ) .. '><label class="nuppdoc-code-tab" for="' .. id .. '">' .. htmlEscape(
-            block.caption or block.language
-        ) .. "</label>"
+        ] = "<input class=\"nuppdoc-code-tab-input\" type=\"radio\""
+            .. " name=\""
+            .. name
+            .. "\" id=\""
+            .. id
+            .. "\""
+            .. (
+                index == 1 and " checked" or ""
+            ) .. "><label class=\"nuppdoc-code-tab\" for=\"" .. id .. "\">" .. htmlEscape(
+                block.caption or block.language
+            ) .. "</label>"
     end
     out[#out + 1] = "</div>"
     for _, block in ipairs(blocks) do
         out[
             #out + 1
-        ] = '<figure class="nuppdoc-code-panel">' .. codeBlockHtml(
+        ] = "<figure class=\"nuppdoc-code-panel\">" .. codeBlockHtml(
             block.source,
             block.language,
             block.firstLine
@@ -244,17 +254,17 @@ end
 
 local function admonitionHtml(kind, title, source, links)
     title = title ~= "" and title or ADMONITION_TITLES[kind]
-    local body = '<div class="nuppdoc-admonition-body">' .. markdownHtml(source, links) .. "</div>"
+    local body = "<div class=\"nuppdoc-admonition-body\">" .. markdownHtml(source, links) .. "</div>"
     local classes = "nuppdoc-admonition nuppdoc-admonition-" .. htmlEscape(kind)
     if COLLAPSED[kind] then
-        return '<details class="' .. classes .. '"><summary class="nuppdoc-admonition-title">' .. htmlEscape(
+        return "<details class=\"" .. classes .. "\"><summary class=\"nuppdoc-admonition-title\">" .. htmlEscape(
             title
         ) .. "</summary>" .. body .. "</details>"
     end
 
-    return '<aside class="' .. classes .. '" aria-label="' .. htmlEscape(
+    return "<aside class=\"" .. classes .. "\" aria-label=\"" .. htmlEscape(
         title
-    ) .. '">' .. '<p class="nuppdoc-admonition-title">' .. htmlEscape(title) .. "</p>" .. body .. "</aside>"
+    ) .. "\">" .. "<p class=\"nuppdoc-admonition-title\">" .. htmlEscape(title) .. "</p>" .. body .. "</aside>"
 end
 
 -- Reads one fence, starting at its opening line, and returns the block it describes
@@ -357,16 +367,16 @@ local function extractBlocks(text, links, rendered)
             local body, after = readContainer(lines, index)
             if body then
                 index = after - 1
-                body = body:gsub('^<a id="[^"]+"></a>\n', "", 1)
+                body = body:gsub("^<a id=\"[^\"]+\"></a>\n", "", 1)
                 local content = markdownHtml(body, links, 0, path)
-                local headingId = content:match('^<h[2-6] id="([^"]+)">')
-                content = content:gsub('^<h([2-6]) id="[^"]+">', "<h%1>", 1)
-                content = content:gsub('href="#([^"]+)"', function(target: string): string
-                    return 'href="#' .. (target == headingId and htmlEscape(path) or target) .. '"'
+                local headingId = content:match("^<h[2-6] id=\"([^\"]+)\">")
+                content = content:gsub("^<h([2-6]) id=\"[^\"]+\">", "<h%1>", 1)
+                content = content:gsub("href=\"#([^\"]+)\"", function(target: string): string
+                    return "href=\"#" .. (target == headingId and htmlEscape(path) or target) .. "\""
                 end)
                 content = content:gsub(
                     "<p><strong>Read%-only binding%.</strong></p>",
-                    '<div class="nuppdoc-annotations"><span class="nuppdoc-annotation" data-annotation="binding">Read-only binding</span></div>'
+                    "<div class=\"nuppdoc-annotations\"><span class=\"nuppdoc-annotation\" data-annotation=\"binding\">Read-only binding</span></div>"
                 )
                 content = content:gsub("<p>(.-)</p>", function(value: string): string
                     local remaining = value:gsub("<code>@.-</code>", ""):gsub("%s+", "")
@@ -374,23 +384,23 @@ local function extractBlocks(text, links, rendered)
                         return "<p>" .. value .. "</p>"
                     end
 
-                    return '<div class="nuppdoc-annotations">' .. value:gsub("<code>(@.-)</code>", function(
+                    return "<div class=\"nuppdoc-annotations\">" .. value:gsub("<code>(@.-)</code>", function(
                         label: string
                     ): string
                         local name = label:match("^@([%w_]+)") or "other"
-                        return '<span class="nuppdoc-annotation" data-annotation="'
+                        return "<span class=\"nuppdoc-annotation\" data-annotation=\""
                             .. name
-                            .. '">'
+                            .. "\">"
                             .. label
                             .. "</span>"
                     end) .. "</div>"
                 end)
                 content = content:gsub(
-                    '(<div class="nuppdoc%-annotations"><span class="nuppdoc%-annotation" data%-annotation="binding">Read%-only binding</span>)</div>%s*<div class="nuppdoc%-annotations">',
+                    "(<div class=\"nuppdoc%-annotations\"><span class=\"nuppdoc%-annotation\" data%-annotation=\"binding\">Read%-only binding</span>)</div>%s*<div class=\"nuppdoc%-annotations\">",
                     "%1 "
                 )
                 placeholder(
-                    '<section class="nuppdoc-api-item" id="' .. htmlEscape(path) .. '">' .. content .. '</section>'
+                    "<section class=\"nuppdoc-api-item\" id=\"" .. htmlEscape(path) .. "\">" .. content .. "</section>"
                 )
             else
                 out[#out + 1] = line
@@ -399,7 +409,7 @@ local function extractBlocks(text, links, rendered)
             local body, after = readContainer(lines, index)
             if body then
                 index = after - 1
-                placeholder('<section class="nuppdoc-api-group">' .. markdownHtml(body, links, 0) .. '</section>')
+                placeholder("<section class=\"nuppdoc-api-group\">" .. markdownHtml(body, links, 0) .. "</section>")
             else
                 out[#out + 1] = line
             end
@@ -415,14 +425,14 @@ local function extractBlocks(text, links, rendered)
                 end
                 local columns = count > 24 and 3 or count > 8 and 2 or 1
                 placeholder(
-                    '<section class="nuppdoc-overview-section"><div class="nuppdoc-overview nuppdoc-overview-'
+                    "<section class=\"nuppdoc-overview-section\"><div class=\"nuppdoc-overview nuppdoc-overview-"
                     .. columns
-                    .. '">'
+                    .. "\">"
                     .. markdownHtml(
                         body,
                         links,
                         0
-                    ) .. '</div></section>'
+                    ) .. "</div></section>"
                 )
             else
                 out[#out + 1] = line
@@ -447,10 +457,14 @@ local function extractBlocks(text, links, rendered)
                 for _, group in ipairs(groups) do
                     sections[
                         #sections + 1
-                    ] = '<div class="nuppdoc-column">' .. markdownHtml(table.concat(group, "\n"), links, 0) .. "</div>"
+                    ] = "<div class=\"nuppdoc-column\">" .. markdownHtml(
+                        table.concat(group, "\n"),
+                        links,
+                        0
+                    ) .. "</div>"
                 end
 
-                placeholder('<div class="nuppdoc-columns">' .. table.concat(sections) .. "</div>")
+                placeholder("<div class=\"nuppdoc-columns\">" .. table.concat(sections) .. "</div>")
             else
                 out[#out + 1] = line
             end
@@ -467,9 +481,9 @@ local function extractBlocks(text, links, rendered)
             index = after - 1
             local markup = codeBlockHtml(block.source, block.language, block.firstLine)
             if block.caption then
-                markup = '<figure class="nuppdoc-labeled-code"><figcaption>' .. htmlEscape(
+                markup = "<figure class=\"nuppdoc-labeled-code\"><figcaption>" .. htmlEscape(
                     block.caption
-                ) .. '</figcaption>' .. markup .. '</figure>'
+                ) .. "</figcaption>" .. markup .. "</figure>"
             end
             placeholder(markup)
         else
@@ -523,7 +537,7 @@ local function headingSlugs(text, headingScope: string?)
             out[#out + 1] = (badge or lua) and hashes .. " " .. name or line
         else
             out[#out + 1] = line
-            local explicit = line:match('^<a id="([^"]+)"></a>$')
+            local explicit = line:match("^<a id=\"([^\"]+)\"></a>$")
             if explicit then
                 namedAnchor, anchorAt = explicit, #out
             elseif line:match("%S") then
@@ -547,22 +561,22 @@ local function rewriteHeadings(rendered: string, headings: {any}, shift: integer
         local label = heading and heading.text or ""
         local level = tostring(math.min((tonumber(depth) as integer) + shift, 6))
 
-        return "<h" .. level .. ' id="' .. htmlEscape(
+        return "<h" .. level .. " id=\"" .. htmlEscape(
             id
-        ) .. '">' .. content .. (
+        ) .. "\">" .. content .. (
             heading and heading.badge and kindBadge(heading.badge) or ""
         ) .. (
             heading and heading.lua and kindBadge("Lua") or ""
-        ) .. '<a class="nuppdoc-header-anchor" href="#' .. htmlEscape(
+        ) .. "<a class=\"nuppdoc-header-anchor\" href=\"#" .. htmlEscape(
             id
-        ) .. '" aria-label="Link to ' .. htmlEscape(label) .. '">#</a></h' .. level .. ">"
+        ) .. "\" aria-label=\"Link to " .. htmlEscape(label) .. "\">#</a></h" .. level .. ">"
     end))
 end
 
 -- An API page's definition lists: the class that styles them, and each term's
 -- code spans after a leading name, its types, marked as type tokens.
 local function apiDefinitionHtml(rendered: string): string
-    local styled = rendered:gsub("<dl>", '<dl class="nuppdoc-api-details">')
+    local styled = rendered:gsub("<dl>", "<dl class=\"nuppdoc-api-details\">")
 
     return (styled:gsub("<dt>(.-)</dt>", function(term: string): string
         local named = term:match("^<code>.-</code> %- ") ~= nil
@@ -573,7 +587,7 @@ local function apiDefinitionHtml(rendered: string): string
                 return "<code>" .. value .. "</code>"
             end
 
-            return '<code class="nuppdoc-token-type">' .. value .. "</code>"
+            return "<code class=\"nuppdoc-token-type\">" .. value .. "</code>"
         end)
 
         return "<dt>" .. highlighted .. "</dt>"
@@ -615,9 +629,9 @@ markdownHtml = function(text: string?, links: Links?, headingShift: integer?, he
                 targets[slug.anchor] = targets[slug.anchor] or slug.id
             end
         end
-        out = out:gsub('href="#([^"]+)"', function(target: string): string
+        out = out:gsub("href=\"#([^\"]+)\"", function(target: string): string
             local scoped = targets[target]
-            return 'href="#' .. (scoped and htmlEscape(scoped) or target) .. '"'
+            return "href=\"#" .. (scoped and htmlEscape(scoped) or target) .. "\""
         end)
     end
     out = out:gsub("<!%-%-nuppdoc%-block%-(%d+)%-%->", function(index)
@@ -628,14 +642,14 @@ markdownHtml = function(text: string?, links: Links?, headingShift: integer?, he
 
     -- Keep the Markdown heading and its scoped anchor, inside the overview it
     -- names. A heading cannot consume intervening paragraphs or other headings.
-    out = out:gsub('(<h[1-6][^>]*>[^\n]-</h[1-6]>)%s*<section class="nuppdoc%-overview%-section">', function(
+    out = out:gsub("(<h[1-6][^>]*>[^\n]-</h[1-6]>)%s*<section class=\"nuppdoc%-overview%-section\">", function(
         title: string
     ): string
-        local id = title:match(' id="([^"]+)"')
-        title = title:gsub('<h([1-6]) ', '<h%1 class="nuppdoc-overview-title" ', 1)
-        return '<section class="nuppdoc-overview-section"' .. (
-            id and ' aria-labelledby="' .. id .. '"' or ''
-        ) .. '>' .. title
+        local id = title:match(" id=\"([^\"]+)\"")
+        title = title:gsub("<h([1-6]) ", "<h%1 class=\"nuppdoc-overview-title\" ", 1)
+        return "<section class=\"nuppdoc-overview-section\"" .. (
+            id and " aria-labelledby=\"" .. id .. "\"" or ""
+        ) .. ">" .. title
     end)
 
     return trim(out)

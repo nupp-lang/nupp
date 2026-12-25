@@ -1027,7 +1027,7 @@ function M.checkedCdefIdentityUsesTheResolvedLibrary()
             _nativeLibraryBindings = {physics = {name = "physics", reference = "@lib/physical.so", dependencies = {}},}
         }
     })
-    local result = parser.parse([[cdef function step(): int32 from '\112hysics'
+    local result = parser.parse([[cdef function step(): int32 from "\112hysics"
 return step]], "main.nupp")
     local diagnostics = require("helpers.fragment").check(result, "main.nupp", configured)
     testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)

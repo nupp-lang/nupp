@@ -386,7 +386,7 @@ export type Options = {
     --- The peer name.
     host: string?,
     --[[ An implementation note. ]]
-    label: 'keep  two spaces -- literal',
+    label: "keep  two spaces -- literal",
     nested: {
         --- The item count.
         count: integer,
@@ -397,7 +397,7 @@ export record Container
     --- Configuration for the container.
     type Config = {
         --- A literal marker.
-        marker: '--[[ not a comment ]]',
+        marker: "--[[ not a comment ]]",
         enabled: boolean
     }
 end
@@ -415,7 +415,7 @@ end
     assert(
         signature == [[type Options = {
     host: string?,
-    label: 'keep  two spaces -- literal',
+    label: "keep  two spaces -- literal",
     nested: {
         count: integer,
         enabled: boolean
@@ -426,7 +426,7 @@ end
     assert(items.Options.members[1].text == "The peer name.")
     local nested = api.memberSpelling(items.Container.members[1])
     assert(nested == [=[type Config = {
-    marker: '--[[ not a comment ]]',
+    marker: "--[[ not a comment ]]",
     enabled: boolean
 }]=], nested)
     local field = api.memberSpelling(items.Options.members[3])
@@ -1050,7 +1050,7 @@ function M.functionDocumentationKeepsCoroutineProtocolsBeforeResults()
     local source = [[
 --- Produces a value and receives its continuation flag.
 function produce(start: number) yields(number, string) resumes(boolean): string
-    return 'done'
+    return "done"
 end
 ]]
     local module, errors = doc.extract(source, "src/producer.nupp", "producer")
@@ -1399,7 +1399,7 @@ end
 
 export type T = string
 export function convert(value: Widget | Box<Widget> | nil): Widget? end
-export function shape(value: {Widget: number, item: Widget, label: 'Widget'}): Missing end
+export function shape(value: {Widget: number, item: Widget, label: "Widget"}): Missing end
 export function callback(value: function<Widget>(Widget: Widget): Widget): nil end
 export function generic<T>(value: T): T end
 export function deep(value: Box.Nested.Leaf): Box.Nested.Leaf end
@@ -1435,7 +1435,7 @@ export function shadowed<Submitted>(...: unpackof Submitted(T)): nil end
     local shape = assert(html:match('id="model.shape"(.-)</section>'), html)
     local shapeArgs = assert(shape:match("<dt>(.-)</dt>"), shape)
     local shapeText = shapeArgs:gsub("<[^>]+>", ""):gsub("&#39;", "'")
-    assert(shapeText == "value - {Widget: number, item: Widget, label: 'Widget'}", shapeText)
+    assert(shapeText == 'value - {Widget: number, item: Widget, label: "Widget"}', shapeText)
     local _, count = shape:gsub('href="#model%.Widget"', "")
     assert(count == 1, "field names and quoted literals must not link: " .. shape)
     for _, name in ipairs({"generic", "callback", "Box.keep"}) do
@@ -1520,7 +1520,7 @@ function M.rendersQuotedTypesWithoutDoubleEscaping()
     local module = assert(
         doc.extract(
             [[
-export function choose(option: 'collect' | 'rock & roll'): 'collect' end
+export function choose(option: "collect" | "rock & roll"): "collect" end
 ]],
             "src/example.nupp",
             "example"
@@ -1530,8 +1530,8 @@ export function choose(option: 'collect' | 'rock & roll'): 'collect' end
     renderMarkdownItem(rendered, module.items[1])
     local html = assert(table.concat(rendered):match('<dl class="nuppdoc%-api%-details">(.-)</dl>'))
     local text = html:gsub("&#39;", "'")
-    assert(text:find("'collect'", 1, true), html)
-    assert(text:find("'rock &amp; roll'", 1, true), html)
+    assert(text:find('"collect"', 1, true), html)
+    assert(text:find('"rock &amp; roll"', 1, true), html)
     assert(not html:find("&amp;#39;", 1, true), html)
     assert(not html:find("&amp;amp;", 1, true), html)
 end
@@ -1588,7 +1588,7 @@ local NESTED_DECLARATIONS = table.concat(
         "--- Holds a nested type.",
         "--- @public",
         "local record Config",
-        "   type Mode = 'auto' | 'manual'",
+        "   type Mode = \"auto\" | \"manual\"",
         "   --- Nested settings.",
         "   record Settings",
         "      type Value = string",
@@ -1680,7 +1680,7 @@ local ANNOTATED_DECLARATIONS = table.concat(
         "   --- Closes the handle.",
         "   --- @param self this handle",
         "   --- @return whether the close succeeded",
-        "   @deprecated('use release')",
+        "   @deprecated(\"use release\")",
         "",
         "   close: function(takes self: Handle): boolean",
         "end",
@@ -2167,7 +2167,7 @@ function M.omitsImplementationBodiesFromStructureSignatures()
         {
             "interface Named",
             "   function label(self): string",
-            "      local prefix = 'name:'",
+            "      local prefix = \"name:\"",
             "      return prefix .. self.name",
             "   end",
             "end",
@@ -3451,11 +3451,11 @@ end
 -- Lua goes through the compiler's own lexer, which reads it exactly; nothing in
 -- it links, since a Lua name is not a Nupp declaration.
 function M.luaFencesAreHighlightedByTheNuppLexer()
-    local html = highlight.codeHtml("local count = 1 -- note\nreturn count .. 'x'", "lua")
+    local html = highlight.codeHtml("local count = 1 -- note\nreturn count .. \"x\"", "lua")
     assert(html:find('nuppdoc-token-keyword">local<', 1, true), html)
     assert(html:find('nuppdoc-token-comment">-- note<', 1, true), html)
     assert(html:find('nuppdoc-token-number">1<', 1, true), html)
-    assert(html:find('nuppdoc-token-string">&#39;x&#39;<', 1, true), html)
+    assert(html:find('nuppdoc-token-string">&quot;x&quot;<', 1, true), html)
     assert(not html:find("<a ", 1, true), html)
 end
 
@@ -3715,7 +3715,7 @@ end
 -- command, not the same thing as having none: read as absent, it documented the whole
 -- tree under the wrong module names and exited 0.
 function M.aManifestThatDoesNotLoadStopsTheRun()
-    for _, manifest in ipairs({"return { include = { \"src\" }, build = 5\n", "return 5\n", "error('boom')\n",}) do
+    for _, manifest in ipairs({"return { include = { \"src\" }, build = 5\n", "return 5\n", "error(\"boom\")\n",}) do
         local dir = tempProject({["nupp.lua"] = manifest, ["src/math.nupp"] = SOURCE})
         local output = nupp(dir, "doc --kind markdown -o api.md", true)
         assert(output:find("rc=1", 1, true), manifest .. output)
@@ -3879,7 +3879,7 @@ function M.namespaceBackedDeclarationsBelongOnlyToTheirSubmodule()
                 "--- Constructs widgets.",
                 "record nupp.widgets",
                 "   --- Selects the widget size.",
-                "   type Mode = 'small' | 'large'",
+                "   type Mode = \"small\" | \"large\"",
                 "",
                 "   --- Constructs a widget.",
                 "   create: function(source: string): nupp.widgets.Widget<any>",

@@ -78,7 +78,7 @@ local function defaultValue(node: any): any, boolean
     elseif kind == "trueExpr" or kind == "falseExpr" then
         return kind == "trueExpr", true
     elseif kind == "string" then
-        local value = lexer.stringValue(node.token and node.token.text or '""')
+        local value = lexer.stringValue(node.token and node.token.text or "\"\"")
         if value then
             return value, true
         end
@@ -1798,8 +1798,8 @@ export function install(
             if attachTo == name or attachTo and not c.lookupEntry(attachTo) then
                 attachTo = nil
             end
-            local suggestion = attachTo and ("write it as %s.%s, or mark it local or global"):format(attachTo, name)
-                or "mark it local or global, or attach it to a table"
+            local suggestion = attachTo and ("write it as %s.%s, or mark it local"):format(attachTo, name)
+                or "mark it local, or attach it to a table"
             local fixes = {}
             if stat.keyword then
                 if attachTo then
@@ -1809,7 +1809,6 @@ export function install(
                 end
                 local firstKeyword = stat.sealedTok or stat.keyword
                 fixes[#fixes + 1] = fix("mark it local", insertBefore(firstKeyword, "local "))
-                fixes[#fixes + 1] = fix("mark it global", insertBefore(firstKeyword, "global "))
             end
             c.diag("NUPP2119", stat.name, ("declaration %q has no visibility; %s"):format(name, suggestion), fixes)
         end

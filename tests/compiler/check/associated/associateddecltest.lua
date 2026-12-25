@@ -340,7 +340,7 @@ function M.aMemberSeesTheAnswerWhereverItSits()
         contract .. src(
             "local record Early is Reader",
             "   function read(self): self.Item",
-            "      return 'x'",
+            "      return \"x\"",
             "   end",
             "   associated type Item = string",
             "end",
@@ -352,7 +352,7 @@ function M.aMemberSeesTheAnswerWhereverItSits()
             "local record Late is Reader",
             "   associated type Item = string",
             "   function read(self): self.Item",
-            "      return 'x'",
+            "      return \"x\"",
             "   end",
             "end",
             "return Late"
@@ -399,7 +399,7 @@ function M.aPathReachesTheAnswerAndNotAnAlias()
             "local record Lines is Reader",
             "   associated type Item = string",
             "end",
-            "local held: Lines.Item = 'x'",
+            "local held: Lines.Item = \"x\"",
             "return held"
         )
     )

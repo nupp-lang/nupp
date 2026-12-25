@@ -46,7 +46,6 @@ Every lint has a name and a stable code.
 | `missing-require` | `NUPP2120` | correctness | error |
 | `exhaustiveness` | `NUPP2107` | correctness | warning |
 | `string-pointer` | `NUPP2501` | suspicious | warning |
-| `customary-operator` | `NUPP2504` | style | warning |
 | `undocumented-raise` | `NUPP2506` | suspicious | warning |
 | `unused-binding` | `NUPP2507` | suspicious | warning |
 | `discarded-result` | `NUPP2508` | suspicious | warning |
@@ -138,24 +137,6 @@ src/string-pointer.nupp:1:17: warning: NUPP2501 string-pointer: a pointer taken 
 
 See [c-interop.md](../learn/runtime/c-interop/index.md) for the lifetimes a C boundary
 gives a value.
-
-### `customary-operator`
-
-The lint recommends `and`, `or` and `not` over the corresponding C-style operators.
-
-::: code-group
-```nupp [src/customary-operator.nupp]
-local ready = true
-local pending = !ready
-```
-
-```text [nupp check output]
-src/customary-operator.nupp:2:17: warning: NUPP2504 customary-operator: ! is the customary spelling of not
- 2 | local pending = !ready
-   |                 ^
-help: write not
-```
-:::
 
 ### `else-if`
 

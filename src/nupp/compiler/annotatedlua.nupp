@@ -293,7 +293,7 @@ local function splitTypes(value: string): {string}
             if char == quote and value:sub(index - 1, index - 1) ~= "\\" then
                 quote = nil
             end
-        elseif char == "'" or char == '"' then
+        elseif char == "'" or char == "\"" then
             quote = char
         elseif char == "(" or char == "{" or char == "[" or char == "<" then
             depth = depth + 1

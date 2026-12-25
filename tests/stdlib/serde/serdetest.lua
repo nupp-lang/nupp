@@ -235,16 +235,16 @@ end
 local binding = serde.binding(Value)
 local rejected = 0
 for _, input in ipairs({
-    '{"id":0}', '{"id":-1,"active":true}', '{"id":4294967296,"active":true}',
-    '{"id":1.5,"active":true}', '{"id":"1","active":true}',
-    '{"id":1,"active":true,"id":2}', '{"id":1,"active":true,"extra":0}',
-    '{"id":1,"active":true} trailing', '{"id":1,"active":true,}',
+    "{\"id\":0}", "{\"id\":-1,\"active\":true}", "{\"id\":4294967296,\"active\":true}",
+    "{\"id\":1.5,\"active\":true}", "{\"id\":\"1\",\"active\":true}",
+    "{\"id\":1,\"active\":true,\"id\":2}", "{\"id\":1,\"active\":true,\"extra\":0}",
+    "{\"id\":1,\"active\":true} trailing", "{\"id\":1,\"active\":true,}",
 }) do
     local ok, problem = pcall(json.decode, binding, input)
     assert(not ok and tostring(problem) ~= "")
     rejected += 1
 end
-local first = json.decode(binding, '{"id":4294967295,"active":false}')
+local first = json.decode(binding, "{\"id\":4294967295,\"active\":false}")
 return {rejected = rejected, max = first.id}
 ]=]
     )
@@ -319,8 +319,8 @@ local selected = serde.binding(User, serde.Options(fields = {
     labels = serde.FieldOptions(omitempty = true),
 }, unknownmembers = "ignore"))
 local value = User(userId = 7)
-local first = json.decode(selected, '{"id":1,"extra":[null,true]}')
-local second = json.decode(selected, '{"id":2}')
+local first = json.decode(selected, "{\"id\":1,\"extra\":[null,true]}")
+local second = json.decode(selected, "{\"id\":2}")
 first.labels[1] = "changed"
 return {selected = json.encode(selected, value), ordinary = json.encode(serde.binding(User), value),
     secret = second.secret, fresh = #second.labels == 0}
@@ -499,8 +499,8 @@ assert(access.fields[1].typeindex > 0 and access.fields[1].hasdefault)
 assert(access.parameters[1].typeindex > 0)
 assert(access:constructionerror() == nil)
 local binding = serde.binding(Entry, serde.Options(naming = "snakecase", unknownmembers = "reject"))
-local value = json.decode(binding, '{"enabled":false}')
-assert(not value.enabled and json.encode(binding, value) == '{"enabled":false}')
+local value = json.decode(binding, "{\"enabled\":false}")
+assert(not value.enabled and json.encode(binding, value) == "{\"enabled\":false}")
 local boolean = document.bool(true)
 assert(boolean.kind == "bool" and boolean:bool())
 local token = document.numbertoken("1e400")

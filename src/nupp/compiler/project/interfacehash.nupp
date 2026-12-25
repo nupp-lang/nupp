@@ -483,7 +483,7 @@ end
 --- The one function for it, so the build's records and the hot session's
 --- snapshots and the editor's query graph cannot disagree about what an interface
 --- change is.
-export function interface(
+export function moduleInterface(
     moduleType: Type?,
     exports: any,
     externalSourceHash: string?,
@@ -535,7 +535,7 @@ export function interfaceHash(
     digest: (function(string): string)?,
     moduleName: string?
 ): string
-    return interface(moduleType, exports, externalSourceHash, digest, moduleName).hash
+    return moduleInterface(moduleType, exports, externalSourceHash, digest, moduleName).hash
 end
 
 --- A type as an interface fingerprint spells it, for a test that holds two

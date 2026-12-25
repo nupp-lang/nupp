@@ -61,10 +61,9 @@ local selected = do
 end
 ```
 
-`yield` is contextual and its operand must start on the same line. Existing
-calls named `yield` remain calls: `yield(value)`, `yield {value}`, and
-`yield "value"`. To yield a parenthesized expression, table literal, or string
-literal, bind it to a local first, then yield that name.
+`yield` is contextual and its operand must start on the same line. A call named
+`yield` remains a call: `yield(value)`. To yield a parenthesized expression,
+bind it to a local first, then yield that name.
 
 ## Switch arms and execution
 

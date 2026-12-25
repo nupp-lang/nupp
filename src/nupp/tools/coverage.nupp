@@ -225,7 +225,7 @@ local function aggregate(files, prefix)
 end
 
 local function escape(text)
-    return tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;")
+    return tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub("\"", "&quot;")
 end
 
 local STYLE = [[

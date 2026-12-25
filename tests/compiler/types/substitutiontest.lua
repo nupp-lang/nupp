@@ -438,7 +438,7 @@ function M.anExpectedLiteralInfersItsResults()
 end
 
 function M.anUninferredResultParameterIsAnError()
-    local body = table.concat({"local function make<T>(): T", "   error('not reached')", "end",}, "\n") .. "\n"
+    local body = table.concat({"local function make<T>(): T", "   error(\"not reached\")", "end",}, "\n") .. "\n"
     -- A binder written at the same place under another name, as an edit renaming it
     -- leaves it, is a different binder: the diagnostic below names T, not A.
     local renamed = body:gsub("<T>%(%): T", "<A>(): A")
@@ -476,10 +476,10 @@ function M.aConstructedFieldIsADestination()
     ) .. "\n"
     clean(body .. "local holder = Holder(items = make())\nholder.items = make()\nreturn holder\n")
     clean(body .. "local box = Box(default = 1, items = make())\nlocal n: integer = box.items[1] or 0\nreturn n\n")
-    clean(body .. "local box = Box<string>(default = 'x', items = make())\nreturn box\n")
+    clean(body .. "local box = Box<string>(default = \"x\", items = make())\nreturn box\n")
     -- a later field read without evaluating it -- a literal, a name -- settles it
     clean(body .. "local box = Box(items = make(), default = 1)\nlocal n: integer = box.items[1] or 0\nreturn n\n")
-    clean(body .. "local s = 'x'\nlocal box = Box(items = make(), default = s)\nreturn box\n")
+    clean(body .. "local s = \"x\"\nlocal box = Box(items = make(), default = s)\nreturn box\n")
     -- one that has to run first does not: it is inferred where it is written
     reports(
         body
@@ -511,7 +511,7 @@ function M.anArgumentIsADestination()
             "   return b[1]",
             "end",
             "local function count(...: {integer}): integer",
-            "   return select('#', ...)",
+            "   return select(\"#\", ...)",
             "end",
             "local function sized(xs: {integer}, n: integer): integer",
             "   return #xs + n",
@@ -562,7 +562,7 @@ function M.onlyResultBindersNeedInferenceEvidence()
         table.concat(
             {
                 "local function phantom<T>(): integer return 1 end",
-                "local function defaulted<T = string>(): T return 'ok' as T end",
+                "local function defaulted<T = string>(): T return \"ok\" as T end",
                 "local one = phantom()",
                 "local two: string = defaulted()",
                 "return one, two",
@@ -591,7 +591,8 @@ function M.anyArgumentsAreInferenceEvidence()
     )
     clean(body)
     reports(
-        body .. "\nlocal function extra<T, U>(value: Box<T>): U error('not reached') end\nlocal missing = extra(value)",
+        body
+        .. "\nlocal function extra<T, U>(value: Box<T>): U error(\"not reached\") end\nlocal missing = extra(value)",
         "NUPP2148"
     )
 end
@@ -601,7 +602,7 @@ function M.typePackResultsNeedInferenceEvidence()
         table.concat(
             {
                 "local function makePack<A...>(): A...",
-                "   error('not reached')",
+                "   error(\"not reached\")",
                 "end",
                 "local left, right = makePack()",
             },
@@ -613,14 +614,14 @@ end
 
 function M.genericConstructionsNeedInferenceEvidence()
     local body = table.concat({"local record Empty<T>", "   tag: string", "end",}, "\n") .. "\n"
-    reports(body .. "local value = Empty(tag = 'x')\nreturn value\n", "NUPP2148")
-    clean(body .. "local value = Empty<integer>(tag = 'x')\nreturn value\n")
+    reports(body .. "local value = Empty(tag = \"x\")\nreturn value\n", "NUPP2148")
+    clean(body .. "local value = Empty<integer>(tag = \"x\")\nreturn value\n")
     local declared = table.concat(
         {"local record Made<T>", "   tag: string", "   constructor(self, tag: string) self.tag = tag end", "end",},
         "\n"
     ) .. "\n"
-    reports(declared .. "local value = Made('x')\nreturn value\n", "NUPP2148")
-    clean(declared .. "local value = Made<integer>('x')\nreturn value\n")
+    reports(declared .. "local value = Made(\"x\")\nreturn value\n", "NUPP2148")
+    clean(declared .. "local value = Made<integer>(\"x\")\nreturn value\n")
 end
 
 function M.genericMethodsNeedInferenceEvidence()
@@ -635,14 +636,14 @@ end
 function M.onlyTheWinningOverloadReportsUninferredResults()
     local body = table.concat(
         {
-            "local type Pick = function<T>(tag: 'generic'): T",
-            "   & function(tag: 'fixed'): integer",
+            "local type Pick = function<T>(tag: \"generic\"): T",
+            "   & function(tag: \"fixed\"): integer",
             "local pick: Pick = nil as any",
         },
         "\n"
     ) .. "\n"
-    clean(body .. "local value: integer = pick('fixed')\nreturn value\n")
-    reports(body .. "local value = pick('generic')\n", "NUPP2148")
+    clean(body .. "local value: integer = pick(\"fixed\")\nreturn value\n")
+    reports(body .. "local value = pick(\"generic\")\n", "NUPP2148")
 end
 
 -- A callback returning some other type that satisfies the bound widens the binder
@@ -778,7 +779,7 @@ function M.aContainerElementFixesTheBinder()
     reports(body .. 'push(ints, "s")\nreturn ints\n', "NUPP2006")
     reports(body .. 'unshift("s", ints)\nreturn ints\n', "NUPP2006")
     reports(body .. 'put(names, "k", 5)\nreturn names\n', "NUPP2006")
-    clean(body .. "push(ints, 2)\nunshift(0, ints)\nput(names, 'k', 'v')\nreturn ints\n")
+    clean(body .. "push(ints, 2)\nunshift(0, ints)\nput(names, \"k\", \"v\")\nreturn ints\n")
     clean(body .. 'local either: integer | string = first(ints, "none")\nreturn either\n')
 end
 
@@ -837,7 +838,7 @@ function M.aGenericDeclarationStandsForItsOwnInstantiationInItsBody()
         .. "local function valueOf(head: Node<integer>): string\n"
         .. "   local rest = head.next\n"
         .. "   if rest ~= nil then return rest.value end\n"
-        .. "   return 'none'\n"
+        .. "   return \"none\"\n"
         .. "end\n"
         .. "return valueOf\n",
         "NUPP2002"

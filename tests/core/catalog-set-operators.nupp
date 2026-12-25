@@ -115,9 +115,9 @@ matches(a ~ b, plain(a, b, "symmetric"))
 assert(empty < a and empty <= a and a >= empty and a > empty)
 assert(a <= a and not (a < a) and a == a and a ~= b)
 assert(a | empty == a and a | a == a and #(a - a) == 0 and #(a ~ a) == 0)
-assert(tostring(a | b) == 'Set{"x", "y", "z", "w"}')
-assert(tostring(a ~ b) == 'Set{"x", "w"}')
-assert(tostring(table.createset('a"b', "c\nd")) == 'Set{"a\\"b", ' .. string.format("%q", "c\nd") .. "}")
+assert(tostring(a | b) == "Set{\"x\", \"y\", \"z\", \"w\"}")
+assert(tostring(a ~ b) == "Set{\"x\", \"w\"}")
+assert(tostring(table.createset("a\"b", "c\nd")) == "Set{\"a\\\"b\", " .. string.format("%q", "c\nd") .. "}")
 
 local different = table.createset("z", "y", "x")
 assert(a == different and not rawequal(a, different))
@@ -137,13 +137,13 @@ assert(ownKind.member == "y")
 local same: table.Set<string> = view | View(count = true, member = "z")
 local mixed: table.Set<string> = special | view
 assert(#same == 2 and #mixed == 1 and not table.contains(view, "count"))
-assert(tostring(view) == 'Set{"y"}')
-assert(tostring(view | a) == 'Set{"y", "x", "z"}')
-assert(tostring(a | view) == 'Set{"x", "y", "z"}')
+assert(tostring(view) == "Set{\"y\"}")
+assert(tostring(view | a) == "Set{\"y\", \"x\", \"z\"}")
+assert(tostring(a | view) == "Set{\"x\", \"y\", \"z\"}")
 assert(view < a and a > view and #(a & view) == 1 and #(a - view) == 2)
 
 local dynamicLeft: any, dynamicRight: any = view, a
-assert(tostring(dynamicLeft | dynamicRight) == 'Set{"y", "x", "z"}')
+assert(tostring(dynamicLeft | dynamicRight) == "Set{\"y\", \"x\", \"z\"}")
 local dynamicDifference: any = dynamicRight - dynamicLeft
 assert(dynamicLeft < dynamicRight and dynamicLeft ~= dynamicRight and #dynamicDifference == 2)
 local numbers: any = 6
@@ -163,7 +163,7 @@ setmetatable(marked, {
 })
 local savedContains: any = table.contains
 assert(table.contains(marked, "y") and savedContains(marked, "y") and #marked == 1)
-assert(tostring(view | marked) == 'Set{"y"}')
+assert(tostring(view | marked) == "Set{\"y\"}")
 
 local out = table.createset("starting")
 assert(rawequal(table.setunion(out, view), out) and #out == 2)

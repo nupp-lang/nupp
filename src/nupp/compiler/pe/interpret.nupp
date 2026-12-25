@@ -338,7 +338,7 @@ exec = function(f: any, stats: {any}): integer
             end
         elseif kind == "set" then
             write(f, s.var, eval(f, s.value))
-        elseif kind == "store" and s.global then
+        elseif kind == "store" and s["global"] then
             -- A global is the run's own state, which a build-time
             -- interpretation never writes.
             if f.state.module == nil or f.state.charge ~= nil then

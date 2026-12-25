@@ -70,6 +70,6 @@ end
 
 -- A C string literal of `text`.
 export function quoted(text: string): string
-    local escaped = text:gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("\n", "\\n")
-    return '"' .. escaped .. '"'
+    local escaped = text:gsub("\\", "\\\\"):gsub("\"", "\\\""):gsub("\n", "\\n")
+    return "\"" .. escaped .. "\""
 end

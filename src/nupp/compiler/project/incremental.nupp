@@ -807,9 +807,9 @@ export function new(rootDir: string, opts: table?): Inc
         -- alone, and reading the interface there would make a hot session restart
         -- for exported types it never used. Follow them from the exports when a
         -- type-only reader of another module's record must see its fields change.
-        local function readReached(interface: any): nil
+        local function readReached(iface: any): nil
             local pending: {string} = {}
-            for _, owner in ipairs(interface and interface.reaches or {}) do
+            for _, owner in ipairs(iface and iface.reaches or {}) do
                 pending[#pending + 1] = owner
             end
             -- This module's own records are the ones it is checking.
@@ -850,16 +850,16 @@ export function new(rootDir: string, opts: table?): Inc
         local qenv = setmetatable(
             {
                 resolveModule = function(_, name)
-                    local interface = self:get("moduleInterface", name)
-                    readReached(interface)
+                    local iface = self:get("moduleInterface", name)
+                    readReached(iface)
                     local target = modulePath(self, name)
                     observeModule(target)
                     local active = target and activeModules[target]
-                    if not interface and active then
+                    if not iface and active then
                         return active.declared and interfaceType(active.exports) or T.any
                     end
 
-                    return interface and interface.type or nil
+                    return iface and iface.type or nil
                 end,
                 resolveModuleExports = function(_, name)
                     local exports = self:get("moduleExports", name)
@@ -1024,7 +1024,7 @@ export function new(rootDir: string, opts: table?): Inc
         function(self, name)
             local imported = self:get("importedModule", name)
             if imported then
-                return checkedInterface(name, imported.interface.type, imported.exports)
+                return checkedInterface(name, imported["interface"].type, imported.exports)
             end
             local path = answeringPath(self, name)
             if not path then
@@ -1589,7 +1589,7 @@ export function new(rootDir: string, opts: table?): Inc
         local checked = path and q:get("checkModule", path) or nil
 
         return {
-            interface = checked
+            ["interface"] = checked
             and {
                 type = checked.moduleType,
                 nominalEffectFingerprint = checked.exports and checked.exports.nominalEffectFingerprint,

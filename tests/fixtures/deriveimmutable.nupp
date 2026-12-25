@@ -14,9 +14,14 @@ end
 function M.derive(info: types.derive.Info): types.derive.Result<M.Contract>
     info.fields[1] = info.fields[1]
 
-    return derive2.implement{
-        methods = {value = derive2.forward{helper = derive2.helper(M, "value"), arguments = {},},},
-    }
+    return derive2.implement({
+        methods = {
+            value = derive2.forward({
+                helper = derive2.helper(M, "value"),
+                arguments = {},
+            }),
+        },
+    })
 end
 
 @derive(M.derive)

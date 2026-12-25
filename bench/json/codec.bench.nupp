@@ -69,10 +69,10 @@ local wide = Wide(
     integersA = {one = 1},
     nestedA = Nested(label = "nested-alpha", count = 11, active = true, ratio = 1.125)
 )
-local wideText = '{"stringA":"alpha","integerA":101,"longA":10000000001,"booleanA":true,'
-    .. '"doubleA":101.125,"floatA":101.25,"byteA":11,"shortA":1001,"blobA":"YmxvYi1hbHBoYQ==",'
-    .. '"timestampA":1786755723,"modeA":"ALPHA","stringsA":["alpha-1","alpha-2","alpha-3"],'
-    .. '"integersA":{"one":1},"nestedA":{"label":"nested-alpha","count":11,"active":true,"ratio":1.125}}'
+local wideText = "{\"stringA\":\"alpha\",\"integerA\":101,\"longA\":10000000001,\"booleanA\":true,"
+    .. "\"doubleA\":101.125,\"floatA\":101.25,\"byteA\":11,\"shortA\":1001,\"blobA\":\"YmxvYi1hbHBoYQ==\","
+    .. "\"timestampA\":1786755723,\"modeA\":\"ALPHA\",\"stringsA\":[\"alpha-1\",\"alpha-2\",\"alpha-3\"],"
+    .. "\"integersA\":{\"one\":1},\"nestedA\":{\"label\":\"nested-alpha\",\"count\":11,\"active\":true,\"ratio\":1.125}}"
 
 local items: {Small} = {}
 for index = 1, 100 do

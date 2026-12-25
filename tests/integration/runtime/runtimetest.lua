@@ -97,7 +97,7 @@ end
 
 function M.cliRunLoadsStdlibFromALuaEntry()
     withProject(
-        {["nupp.lua"] = "return { include = { 'src' } }\n", ["main.lua"] = [[
+        {["nupp.lua"] = "return { include = { \"src\" } }\n", ["main.lua"] = [[
 
 print(type(os.monotonic()))
 ]],},
@@ -119,7 +119,7 @@ end
 function M.cliRunLoadsStdlibFromARequiredLuaModule()
     withProject(
         {
-            ["nupp.lua"] = "return { include = { 'src' } }\n",
+            ["nupp.lua"] = "return { include = { \"src\" } }\n",
             ["main.nupp"] = [[
 local clock = require("runtimeluaclock")
 print(clock.kinds())
@@ -151,7 +151,7 @@ end
 function M.cliRunPrintsFunctionsAsTheirIdentity()
     withProject(
         {
-            ["nupp.lua"] = "return { include = { 'src' } }\n",
+            ["nupp.lua"] = "return { include = { \"src\" } }\n",
             [
                 "main.lua"
             ] = [[
@@ -179,7 +179,7 @@ end
 function M.cliRunCompilesAModuleClaimingAnInterfaceItDeclares()
     withProject(
         {
-            ["nupp.lua"] = "return { include = { 'src' } }\n",
+            ["nupp.lua"] = "return { include = { \"src\" } }\n",
             ["main.nupp"] = [[
 local claims = require("runtimeclaims")
 print(claims.make():label())
@@ -221,7 +221,7 @@ end
 function M.cliRunLoadsCrossModuleDeriveDependencies()
     withProject(
         {
-            ["nupp.lua"] = "return { include = { 'src' } }\n",
+            ["nupp.lua"] = "return { include = { \"src\" } }\n",
             [
                 "main.nupp"
             ] = [[

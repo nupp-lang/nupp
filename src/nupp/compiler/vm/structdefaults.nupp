@@ -108,12 +108,12 @@ local function copier(entry: any, moduleNodes: {[any]: boolean}): function(any):
 end
 
 -- Gives each read of `self` in the copied method `method` the struct's type.
-local function receiveAs(method: any, struct: any): nil
+local function receiveAs(method: any, structure: any): nil
     local body = method.body
     local first = body and body.params and body.params[1]
     local explicit = first and first.name and first.name.text == "self" and first.name.definition or nil
     if explicit then
-        first.name.inferredType = struct
+        first.name.inferredType = structure
     end
     local visit: function(any, boolean): nil
     visit = function(node: any, top: boolean): nil
@@ -127,7 +127,7 @@ local function receiveAs(method: any, struct: any): nil
         if node.kind == "name" and node.token and node.token.text == "self" then
             local definition = node.token.definition
             if explicit and definition == explicit or not explicit and definition == nil then
-                node.inferredType = struct
+                node.inferredType = structure
             end
         end
         for _, child in ipairs(node) do

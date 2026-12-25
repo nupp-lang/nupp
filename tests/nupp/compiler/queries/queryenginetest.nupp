@@ -285,8 +285,8 @@ export function recordsMatchAcrossWorkerCounts(): nil
 end
 
 -- A module's check-cache record, as the coarse kinds read it.
-local function state(source: string, interface: string, dependencies: {string}): any
-    return {sourceHash = source, interfaceHash = interface, dependencies = dependencies}
+local function state(source: string, iface: string, dependencies: {string}): any
+    return {sourceHash = source, interfaceHash = iface, dependencies = dependencies}
 end
 
 local function modulesRun(previous: {[string]: any}, current: {[string]: any}, rechecked: {string}): any

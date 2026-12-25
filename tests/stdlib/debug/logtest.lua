@@ -85,43 +85,49 @@ return true
 end
 
 function M.formatDirectivesAreCheckedAtTheCallSite()
-    testAssert.eq(codesOf("debug.log.error('id %d', 3)"), "", "a well-formed call is clean")
-    testAssert.eq(codesOf("debug.log.error('id %d')"), "NUPP2006", "a directive with no argument is reported")
+    testAssert.eq(codesOf("debug.log.error(\"id %d\", 3)"), "", "a well-formed call is clean")
+    testAssert.eq(codesOf("debug.log.error(\"id %d\")"), "NUPP2006", "a directive with no argument is reported")
     testAssert.eq(
-        codesOf("debug.log.info('%s and %d', 'a', 'b')"),
+        codesOf("debug.log.info(\"%s and %d\", \"a\", \"b\")"),
         "NUPP2006",
         "an argument of the wrong type is reported"
     )
-    testAssert.eq(codesOf("debug.log.debug('plain')"), "", "a format with no directives is clean")
+    testAssert.eq(codesOf("debug.log.debug(\"plain\")"), "", "a format with no directives is clean")
     testAssert.eq(
         codesOf(
             table.concat(
-                {"@derive(types.debug)", "local record Value end", "debug.log.debug('value=%?', Value())",},
+                {"@derive(types.debug)", "local record Value end", "debug.log.debug(\"value=%?\", Value())",},
                 "\n"
             )
         ),
         "",
         "a debug directive accepts types.Debug"
     )
-    testAssert.eq(codesOf("debug.log.debug('value=%?', 'wrong')"), "NUPP2006", "a debug directive requires types.Debug")
     testAssert.eq(
-        codesOf(table.concat({"local logger = debug.log.named('named')", "logger:debug('value=%?', 'wrong')",}, "\n")),
+        codesOf("debug.log.debug(\"value=%?\", \"wrong\")"),
+        "NUPP2006",
+        "a debug directive requires types.Debug"
+    )
+    testAssert.eq(
+        codesOf(
+            table.concat({"local logger = debug.log.named(\"named\")", "logger:debug(\"value=%?\", \"wrong\")",}, "\n")
+        ),
         "NUPP2006",
         "a named logger requires the same contract"
     )
 end
 
 function M.levelNamesAreCheckedAtTheCallSite()
-    testAssert.eq(codesOf("debug.log.setlevel('debug')"), "", "a known level is clean")
-    testAssert.eq(codesOf("debug.log.setmodulelevel('game.physics', 'debug')"), "", "a module level is checked")
-    testAssert.eq(codesOf("debug.log.setmodulelevel('game.physics', 'inherit')"), "", "an override can be removed")
-    testAssert.eq(codesOf("debug.log.enabled('warn')"), "", "enabled takes the same names")
+    testAssert.eq(codesOf("debug.log.setlevel(\"debug\")"), "", "a known level is clean")
+    testAssert.eq(codesOf("debug.log.setmodulelevel(\"game.physics\", \"debug\")"), "", "a module level is checked")
+    testAssert.eq(codesOf("debug.log.setmodulelevel(\"game.physics\", \"inherit\")"), "", "an override can be removed")
+    testAssert.eq(codesOf("debug.log.enabled(\"warn\")"), "", "enabled takes the same names")
     assert(
-        codesOf("debug.log.setlevel('verbose')"):find("NUPP2006") ~= nil,
+        codesOf("debug.log.setlevel(\"verbose\")"):find("NUPP2006") ~= nil,
         "an unknown level is not one of the level names"
     )
     assert(
-        codesOf("debug.log.setmodulelevel('game.physics', 'verbose')"):find("NUPP2006") ~= nil,
+        codesOf("debug.log.setmodulelevel(\"game.physics\", \"verbose\")"):find("NUPP2006") ~= nil,
         "an unknown module level is refused"
     )
 end
@@ -140,7 +146,7 @@ local function logged(src, level)
 end
 
 function M.aStatementCallWithALiteralFormatIsLowered()
-    local lines = logged("debug.log.error('id %d', 3)")
+    local lines = logged("debug.log.error(\"id %d\", 3)")
     testAssert.eq(#lines, 1, "the site emitted")
     testAssert.eq(lines[1].level, 1, "at its own severity")
     testAssert.eq(lines[1].line, 1, "the line is a constant")
@@ -156,15 +162,15 @@ function M.aDebugDirectiveLowersInsideTheLevelGuard()
             "local record Value",
             "    function debug(self): string",
             "        renders += 1",
-            "        return 'v'",
+            "        return \"v\"",
             "    end",
             "end",
             "local function expensive(): integer",
             "    calls += 1",
             "    return calls",
             "end",
-            "debug.log.debug('value=%?', Value())",
-            "debug.log.debug('n=%d', expensive())",
+            "debug.log.debug(\"value=%?\", Value())",
+            "debug.log.debug(\"n=%d\", expensive())",
             "return renders, calls",
         },
         "\n"
@@ -189,8 +195,8 @@ function M.debugDirectivesRunThroughDirectAndMethodFormattingCalls()
                 "local record Value",
                 "   name: string",
                 "end",
-                "local value = Value(name = 'ready')",
-                "return string.format('direct=%?', value), ('method=%?'):format(value)",
+                "local value = Value(name = \"ready\")",
+                "return string.format(\"direct=%?\", value), (\"method=%?\"):format(value)",
             },
             "\n"
         ),
@@ -202,7 +208,7 @@ end
 
 function M.eachSeverityCarriesItsOwnIndex()
     for index, name in ipairs({"error", "warn", "info", "debug"}) do
-        local lines = logged(("debug.log.%s('m')"):format(name))
+        local lines = logged(("debug.log.%s(\"m\")"):format(name))
         testAssert.eq(lines[1].level, index, name .. " tests its own level")
     end
 end
@@ -237,10 +243,10 @@ local function assertOrdinaryCall(src, message, why)
 end
 
 function M.whatIsNotLoweredStaysAnOrdinaryCall()
-    assertOrdinaryCall("local f = 'id %d'\ndebug.log.error(f, 3)", "id 3", "a computed format has nothing to fold")
-    assertOrdinaryCall("local f = debug.log.error\nf('id %d', 3)", "id 3", "reading the function is not calling it")
+    assertOrdinaryCall("local f = \"id %d\"\ndebug.log.error(f, 3)", "id 3", "a computed format has nothing to fold")
+    assertOrdinaryCall("local f = debug.log.error\nf(\"id %d\", 3)", "id 3", "reading the function is not calling it")
 
-    local lines, ok = logged("local ok = debug.log.enabled('warn')\nreturn ok")
+    local lines, ok = logged("local ok = debug.log.enabled(\"warn\")\nreturn ok")
     testAssert.eq(ok, true, "a call in value position keeps its value")
     testAssert.eq(#lines, 0, "and logs nothing")
 
@@ -248,9 +254,9 @@ function M.whatIsNotLoweredStaysAnOrdinaryCall()
         table.concat(
             {
                 "local record Value",
-                "    function debug(self): string return 'v' end",
+                "    function debug(self): string return \"v\" end",
                 "end",
-                "local ignored = debug.log.debug('value=%?', Value())",
+                "local ignored = debug.log.debug(\"value=%?\", Value())",
             },
             "\n"
         ),
@@ -261,9 +267,9 @@ function M.whatIsNotLoweredStaysAnOrdinaryCall()
     local reached, answer = logged(
         table.concat(
             {
-                "local seen = ''",
+                "local seen = \"\"",
                 "local debug = {log = {error = function(m: string): nil seen = m end}}",
-                "debug.log.error('m')",
+                "debug.log.error(\"m\")",
                 "return seen",
             },
             "\n"
@@ -276,7 +282,7 @@ end
 function M.aNamedArgumentKeepsTheOrdinaryCall()
     -- Named arguments are positional only after the adjustment the ordinary call path
     -- performs, and lowering goes around it.
-    assertOrdinaryCall("debug.log.error(fmt = 'plain')", "plain", "a named argument keeps its call")
+    assertOrdinaryCall("debug.log.error(fmt = \"plain\")", "plain", "a named argument keeps its call")
 end
 
 function M.aPluckedArgumentKeepsTheOrdinaryCall()
@@ -286,7 +292,7 @@ function M.aPluckedArgumentKeepsTheOrdinaryCall()
                 "local record Message",
                 "    fmt: string",
                 "end",
-                "local message = Message(fmt = 'plain')",
+                "local message = Message(fmt = \"plain\")",
                 "debug.log.error({fmt} = message)",
             },
             "\n"
@@ -570,20 +576,20 @@ function M.everyPathCallRunsFromAModule()
                 "module amb",
                 "export function exercise(takes sink: own.SelfContained<debug.log.Sink>): {any}",
                 "    local answers: {any} = {}",
-                "    answers[#answers + 1] = debug.log.setlevel('debug')",
+                "    answers[#answers + 1] = debug.log.setlevel(\"debug\")",
                 "    answers[#answers + 1] = debug.log.level()",
-                "    answers[#answers + 1] = debug.log.setmodulelevel('amb.other', 'error')",
-                "    answers[#answers + 1] = debug.log.modulelevel('amb.other')",
-                "    answers[#answers + 1] = debug.log.setmodulelevel('amb.other', 'inherit')",
-                "    answers[#answers + 1] = debug.log.enabled('info')",
-                "    answers[#answers + 1] = debug.log.settimestampformat('')",
+                "    answers[#answers + 1] = debug.log.setmodulelevel(\"amb.other\", \"error\")",
+                "    answers[#answers + 1] = debug.log.modulelevel(\"amb.other\")",
+                "    answers[#answers + 1] = debug.log.setmodulelevel(\"amb.other\", \"inherit\")",
+                "    answers[#answers + 1] = debug.log.enabled(\"info\")",
+                "    answers[#answers + 1] = debug.log.settimestampformat(\"\")",
                 "    answers[#answers + 1] = debug.log.timestampformat()",
                 "    answers[#answers + 1] = debug.log.timestamp()",
                 "    local previous = debug.log.setsink(sink)",
                 "    own.drop(previous)",
                 "    answers[#answers + 1] = debug.log.levelname(3)",
-                "    debug.log.named('amb.named'):info('named %d', 1)",
-                "    debug.log.info('lowered %d', 2)",
+                "    debug.log.named(\"amb.named\"):info(\"named %d\", 1)",
+                "    debug.log.info(\"lowered %d\", 2)",
                 "    return answers",
                 "end",
             },
@@ -617,7 +623,7 @@ function M.precedingModuleViewFactoryIsAbsent()
 end
 
 function M.theFormerGlobalIsUnavailable()
-    assert(codesOf("log.info('old root')") ~= "", "logging is only under debug.log")
+    assert(codesOf("log.info(\"old root\")") ~= "", "logging is only under debug.log")
 end
 
 return M

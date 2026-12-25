@@ -223,7 +223,7 @@ function M.manifestAndExternalInputChangesMatchAFreshRun()
             "header.nupp"
         ] = table.concat(
             {
-                "local api = cheader('api.h')",
+                "local api = cheader(\"api.h\")",
                 "local function value(): integer return api.shared_header_value() end",
                 "return value",
                 "",

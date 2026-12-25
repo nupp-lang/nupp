@@ -323,9 +323,9 @@ function M.cheaderTypesCallSites()
         diagsOf(
             table.concat(
                 {
-                    "local sink = cheader('fixtures/sink.h')",
-                    "local ok: boolean = sink.nuppSinkOpen('/tmp/x')",
-                    "sink.nuppSinkCategory(1, 2, 'render')",
+                    "local sink = cheader(\"fixtures/sink.h\")",
+                    "local ok: boolean = sink.nuppSinkOpen(\"/tmp/x\")",
+                    "sink.nuppSinkCategory(1, 2, \"render\")",
                 },
                 "\n"
             )
@@ -334,26 +334,26 @@ function M.cheaderTypesCallSites()
     )
     -- a wrong argument is caught against the header's own signature
     testAssert.eq(
-        diagsOf(table.concat({"local sink = cheader('fixtures/sink.h')", "sink.nuppSinkOpen(42)",}, "\n")),
+        diagsOf(table.concat({"local sink = cheader(\"fixtures/sink.h\")", "sink.nuppSinkOpen(42)",}, "\n")),
         "NUPP2006"
     )
     -- so is a symbol the header does not declare
     testAssert.eq(
-        diagsOf(table.concat({"local sink = cheader('fixtures/sink.h')", "sink.nuppNoSuchThing()",}, "\n")),
+        diagsOf(table.concat({"local sink = cheader(\"fixtures/sink.h\")", "sink.nuppNoSuchThing()",}, "\n")),
         "NUPP2004"
     )
 end
 
 function M.badArgumentsToCheaderAreReported()
     testAssert.eq(diagsOf("local x = cheader()"), "NUPP2301")
-    testAssert.eq(diagsOf("local x = cheader('fixtures/missing.h')"), "NUPP2302")
+    testAssert.eq(diagsOf("local x = cheader(\"fixtures/missing.h\")"), "NUPP2302")
 end
 
 function M.cheaderArgumentsAreLiteralsOrReported()
-    testAssert.eq(diagsOf("local lib = 'z'\nlocal x = cheader('fixtures/sink.h', lib)"), "NUPP2301")
-    testAssert.eq(diagsOf("local x = cheader('fixtures/sink.h', nil, 'preprocessed')"), "NUPP2301")
-    testAssert.eq(diagsOf("local x = cheader('fixtures/sink.h', 'z', 'preprocess', 'more')"), "NUPP2301")
-    testAssert.eq(diagsOf("local x = cheader('fixtures/sink.h', nil)\nreturn x"), "")
+    testAssert.eq(diagsOf("local lib = \"z\"\nlocal x = cheader(\"fixtures/sink.h\", lib)"), "NUPP2301")
+    testAssert.eq(diagsOf("local x = cheader(\"fixtures/sink.h\", nil, \"preprocessed\")"), "NUPP2301")
+    testAssert.eq(diagsOf("local x = cheader(\"fixtures/sink.h\", \"z\", \"preprocess\", \"more\")"), "NUPP2301")
+    testAssert.eq(diagsOf("local x = cheader(\"fixtures/sink.h\", nil)\nreturn x"), "")
 end
 
 local function diagnosticsAt(file, src)
@@ -366,7 +366,7 @@ function M.theFirstHeaderThatExistsIsTheOneReported()
     -- A header beside the file that fails to parse is the answer, from any working
     -- directory; a later candidate that does not exist must not replace it.
     local path, dir = scratchHeader("broken.h", "int nupp_broken(int a b);\n")
-    local diags = diagnosticsAt(dir .. "/probe.nupp", "local x = cheader('broken.h')")
+    local diags = diagnosticsAt(dir .. "/probe.nupp", "local x = cheader(\"broken.h\")")
     testAssert.eq(diags[1] and diags[1].code, "NUPP2302")
     assert(diags[1].msg:find("could not parse", 1, true), diags[1].msg)
     local absolute = diagnosticsAt(HERE .. "/probe.nupp", ("local x = cheader(%q)"):format(path))
@@ -393,7 +393,7 @@ function M.aStructHasOneIdentityWhicheverWayItIsReached()
         dir .. "/probe.nupp",
         table.concat(
             {
-                "local h = cheader('ident.h')",
+                "local h = cheader(\"ident.h\")",
                 "local v = ffi.new(\"struct NuppIdentHfa\")",
                 "local total: float = h.nupp_ident_sum(v)",
                 "local p = ffi.new(\"struct NuppIdentHfa *\")",
@@ -417,9 +417,12 @@ function M.enumMembersAreExported()
     local res = assert(cheaderMod.load(path))
     testAssert.eq(T.tostring(res.exports.NUPP_MODE_ON), "int32")
     local file = dir .. "/probe.nupp"
-    local diags = diagnosticsAt(file, "local h = cheader('modes.h')\nlocal rc: int32 = h.nupp_mode_set(h.NUPP_MODE_ON)")
+    local diags = diagnosticsAt(
+        file,
+        "local h = cheader(\"modes.h\")\nlocal rc: int32 = h.nupp_mode_set(h.NUPP_MODE_ON)"
+    )
     testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
-    local result = parser.parse("local h = cheader('modes.h')\nreturn h.NUPP_MODE_ON", dir .. "/probe.nupp")
+    local result = parser.parse("local h = cheader(\"modes.h\")\nreturn h.NUPP_MODE_ON", dir .. "/probe.nupp")
     check.check(result, dir .. "/probe.nupp", env)
     testAssert.eq(program.run(result, "modes", dir .. "/probe.nupp"), 2, "the namespace answers the constant")
     os.execute("rm -rf '" .. dir .. "'")

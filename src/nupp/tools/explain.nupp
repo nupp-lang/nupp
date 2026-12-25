@@ -455,16 +455,16 @@ local ENTRIES: {any} = {
         rule = "When every branch returns, the dispatch is exhaustive or it is "
         .. "not, and the checker can tell which. Add the missing branches, "
         .. "or an else that says the rest are deliberately alike.",
-        wrong = "local type Color = 'red' | 'green' | 'blue'\n\n"
+        wrong = "local type Color = \"red\" | \"green\" | \"blue\"\n\n"
         .. "local function name(c: Color): string\n"
-        .. "    if c == 'red' then return \"red\" end\n"
+        .. "    if c == \"red\" then return \"red\" end\n"
         .. "    return \"other\"\nend\n\nreturn name\n",
         -- One chain rather than three statements: the lint reads a dispatch, and
         -- separate ifs that each return are three dispatches, each still partial.
-        right = "local type Color = 'red' | 'green' | 'blue'\n\n"
+        right = "local type Color = \"red\" | \"green\" | \"blue\"\n\n"
         .. "local function name(c: Color): string\n"
-        .. "    if c == 'red' then\n        return \"red\"\n"
-        .. "    elseif c == 'green' then\n        return \"green\"\n"
+        .. "    if c == \"red\" then\n        return \"red\"\n"
+        .. "    elseif c == \"green\" then\n        return \"green\"\n"
         .. "    else\n        return \"blue\"\n    end\nend\n\nreturn name\n",
         related = {"NUPP2004"},
         docs = "docs/reference/lints.md#exhaustiveness",
@@ -479,17 +479,6 @@ local ENTRIES: {any} = {
         right = "local count: integer = 1\nreturn count\n",
         related = {"NUPP2001", "NUPP2112"},
         docs = "docs/reference/lints.md#local-suppressions",
-    },
-    {
-        code = "NUPP2504",
-        summary = "An operator uses its customary C-style spelling",
-        rule = "The C-style spellings `!`, `&&`, `||`, and `!=` are accepted, "
-        .. "but the style lint prefers Lua's `not`, `and`, `or`, and `~=`. "
-        .. "The spelling changes; the expression's meaning does not.",
-        wrong = "local ready = true\nlocal pending = !ready\nreturn pending\n",
-        right = "local ready = true\nlocal pending = not ready\nreturn pending\n",
-        related = {"NUPP2108"},
-        docs = "docs/reference/lints.md#customary-operator",
     },
     {
         code = "NUPP2506",
@@ -562,8 +551,8 @@ local ENTRIES: {any} = {
     {
         code = "NUPP2119",
         summary = "A declaration does not say where it lives",
-        rule = "A declaration is file-local (`local`), a member of a table "
-        .. "(`record m.R`), or a project global (`global`). Plain Lua would "
+        rule = "A declaration is file-local (`local`), exported from its module "
+        .. "(`export`), or a member of a table (`record m.R`). Plain Lua would "
         .. "have made it a global silently; Nupp asks instead, because a "
         .. "name that means one thing here and another elsewhere is worth "
         .. "one word to prevent.",
@@ -926,9 +915,9 @@ return use
         .. "type is one exact scalar. Type destructuring binds direct fields only, and "
         .. "every bound name and field must exist once in that arm.",
         wrong = "local n: integer = 2\nlocal value = switch n do\n"
-        .. "    case 1 + 1 -> 'two'\n    else -> 'other'\nend\nreturn value\n",
+        .. "    case 1 + 1 -> \"two\"\n    else -> \"other\"\nend\nreturn value\n",
         right = "local n: integer = 2\nlocal value = switch n do\n"
-        .. "    case 2 -> 'two'\n    else -> 'other'\nend\nreturn value\n",
+        .. "    case 2 -> \"two\"\n    else -> \"other\"\nend\nreturn value\n",
         related = {"NUPP2138", "NUPP2140"},
         docs = "docs/learn/language/switch-expressions.md#switch-expressions",
     },
@@ -938,9 +927,9 @@ return use
         rule = "Static cases compare Lua values, not source spellings. Numerically "
         .. "equivalent literals such as 1 and 1.0 are therefore duplicates.",
         wrong = "local n: number = 1\nlocal value = switch n do\n"
-        .. "    case 1, 1.0 -> 'one'\n    else -> 'other'\nend\nreturn value\n",
+        .. "    case 1, 1.0 -> \"one\"\n    else -> \"other\"\nend\nreturn value\n",
         right = "local n: number = 1\nlocal value = switch n do\n"
-        .. "    case 1 -> 'one'\n    else -> 'other'\nend\nreturn value\n",
+        .. "    case 1 -> \"one\"\n    else -> \"other\"\nend\nreturn value\n",
         related = {"NUPP2137", "NUPP2139"},
         docs = "docs/learn/language/switch-expressions.md#switch-expressions",
     },
@@ -951,9 +940,9 @@ return use
         .. "earlier cases. A value outside that type and an arm reached after the "
         .. "residue is empty are unreachable.",
         wrong = "local n: 1 = 1\nlocal value = switch n do\n"
-        .. "    case 2 -> 'two'\n    else -> 'other'\nend\nreturn value\n",
+        .. "    case 2 -> \"two\"\n    else -> \"other\"\nend\nreturn value\n",
         right = "local n: number = 1\nlocal value = switch n do\n"
-        .. "    case 2 -> 'two'\n    else -> 'other'\nend\nreturn value\n",
+        .. "    case 2 -> \"two\"\n    else -> \"other\"\nend\nreturn value\n",
         related = {"NUPP2138", "NUPP2140"},
         docs = "docs/learn/language/switch-expressions.md#switch-expressions",
     },
@@ -964,11 +953,11 @@ return use
         .. "selector returns. Cover every member of a finite checked type, or add else "
         .. "when the remaining set is open. A union declared with "
         .. "`types.nonexhaustive()` is always open, so it always needs else.",
-        wrong = "local type Mode = 'read' | 'write'\nlocal mode: Mode = 'read'\n"
-        .. "local value = switch mode do case 'read' -> 1 end\nreturn value\n",
-        right = "local type Mode = 'read' | 'write'\nlocal mode: Mode = 'read'\n"
-        .. "local value = switch mode do\n    case 'read' -> 1\n"
-        .. "    case 'write' -> 2\nend\nreturn value\n",
+        wrong = "local type Mode = \"read\" | \"write\"\nlocal mode: Mode = \"read\"\n"
+        .. "local value = switch mode do case \"read\" -> 1 end\nreturn value\n",
+        right = "local type Mode = \"read\" | \"write\"\nlocal mode: Mode = \"read\"\n"
+        .. "local value = switch mode do\n    case \"read\" -> 1\n"
+        .. "    case \"write\" -> 2\nend\nreturn value\n",
         related = {"NUPP2139", "NUPP2141"},
         docs = "docs/learn/language/switch-expressions.md#switch-expressions",
     },
@@ -1114,9 +1103,9 @@ return use
         .. "an `any` input, or a declared default. Without any of those, substituting "
         .. "`any` would silently erase the result's type. A parameter absent from the "
         .. "result does not need evidence.",
-        wrong = "local function make<T>(): T\n    error('not reached')\nend\n\n"
+        wrong = "local function make<T>(): T\n    error(\"not reached\")\nend\n\n"
         .. "local value = make()\n\nreturn value\n",
-        right = "local function make<T>(): T\n    error('not reached')\nend\n\n"
+        right = "local function make<T>(): T\n    error(\"not reached\")\nend\n\n"
         .. "local value = make<string>()\n\nreturn value\n",
         related = {"NUPP2116", "NUPP2131", "NUPP2146"},
         docs = "docs/learn/language/types/generics.md#inference-at-a-call-site",
@@ -1147,7 +1136,7 @@ return use
         .. "needs control flow.",
         wrong = "local type Loop<T> = Loop<T>\nreturn Loop\n",
         right = "@comptime\nlocal function DeepElement(T: type): type\n"
-        .. "    while types.kind(T) == 'array' do\n"
+        .. "    while types.kind(T) == \"array\" do\n"
         .. "        T = types.elements(T)[1]\n"
         .. "    end\n"
         .. "    return T\nend\n"
@@ -1161,7 +1150,7 @@ return use
         rule = "Call a record declaration with named or positional field arguments. "
         .. "An initializer table is a separate value, not the fields of the new instance. "
         .. "A struct accepts positional arguments in layout order.",
-        wrong = "local record Point\n    x: integer\nend\n\n" .. "local p = Point{x = 1}\n\nreturn p\n",
+        wrong = "local record Point\n    x: integer\nend\n\n" .. "local p = Point({x = 1})\n\nreturn p\n",
         right = "local record Point\n    x: integer\nend\n\n" .. "local p = Point(x = 1)\n\nreturn p\n",
         related = {"NUPP2208"},
         docs = "docs/learn/language/types/records-and-structs.md#records",
@@ -1252,7 +1241,7 @@ return use
         .. "local function open(): affine(Resource, close) return Resource() end\n"
         .. "local function run(again: boolean): nil\n"
         .. "    local value = open()\n"
-        .. "    if again then\n        print('once')\n    end\n"
+        .. "    if again then\n        print(\"once\")\n    end\n"
         .. "    own.drop(value)\nend\nreturn run\n",
         related = {"NUPP2601", "NUPP2603", "NUPP2607"},
         docs = "docs/learn/runtime/ownership/borrowing.md#regions-and-loop-carried-capabilities",
@@ -1647,7 +1636,7 @@ ENTRIES[
     .. "exact exported guarantees prove they cannot raise a catchable language "
     .. "error. Validate the precondition first, remove the error path, or move the "
     .. "operation outside the region.",
-    wrong = "local function fail(): nil\n    error('failed')\nend\n\n@noraise do\n    fail()\nend\n",
+    wrong = "local function fail(): nil\n    error(\"failed\")\nend\n\n@noraise do\n    fail()\nend\n",
     right = "local function finish(): nil\nend\n\n@noraise do\n    finish()\nend\n",
     related = {"NUPP2112", "NUPP2710"},
     docs = "docs/learn/language/effects.md#allocation-and-raising-checks",
@@ -1858,9 +1847,9 @@ ENTRIES[
 ] = {
     code = "NUPP1001",
     summary = "The lexer could not read a token to completion",
-    rule = "A string, long string, long comment, interpolation, or number must close or resolve within the input it is given: a quote must find its matching quote before the line ends, a long bracket must find its matching close, and a numeral must match the shape of a number. A byte that starts none of the lexer's tokens is reported the same way. Recovery marks the malformed span as an error token and resumes lexing from the next line.",
-    wrong = "local s = 'oops\nreturn 1\n",
-    right = "local s = 'oops'\nreturn s\n",
+    rule = "A string, long string, long comment, interpolation, or number must close or resolve within the input it is given: a quote must find its matching quote before the line ends, a long bracket must find its matching close, and a numeral must match the shape of a number. A byte that starts none of the lexer's tokens is reported the same way, and so is a single-quoted string in a `.nupp` file, whose fix writes it in double quotes. Recovery marks the malformed span as an error token and resumes lexing from the next line.",
+    wrong = "local s = \"oops\nreturn 1\n",
+    right = "local s = \"oops\"\nreturn s\n",
     related = {"NUPP1002", "NUPP1005"},
     docs = "docs/reference/diagnostics.md#nupp1001",
 }
@@ -2100,8 +2089,8 @@ ENTRIES[
     code = "NUPP2130",
     summary = "A type-level reduction cannot resolve the operator it is given",
     rule = "`keyof`, `T.[K]`, `writeof`, mapped shapes, and template construction each reduce a neutral type-level term to a concrete type. A term whose operand is not the shape the operator needs -- chief among them a member projection naming a key the subject does not have -- fails to reduce, and is reported where it was written rather than left as an opaque type.",
-    wrong = "local function read(value: {name: string}.['missing']): string\n    return value\nend\n\nreturn read\n",
-    right = "local function read(value: {name: string}.['name']): string\n    return value\nend\n\nreturn read\n",
+    wrong = "local function read(value: {name: string}.[\"missing\"]): string\n    return value\nend\n\nreturn read\n",
+    right = "local function read(value: {name: string}.[\"name\"]): string\n    return value\nend\n\nreturn read\n",
     related = {"NUPP2132", "NUPP2133"},
     docs = "docs/learn/language/types/comptime-types.md#direct-finite-operators",
 }
@@ -2112,8 +2101,8 @@ ENTRIES[
     code = "NUPP2131",
     summary = "A const type parameter cannot be given the value it needs",
     rule = "A `const` type parameter's value must be inferable from a use that names it directly -- an argument, or another const parameter already bound to the same one -- and every use inferring the same parameter must agree on exactly the same value. A parameter nothing binds, two arguments that disagree, or a value outside the parameter's declared const domain are each refused.",
-    wrong = "local function same<const S: string>(left: S, right: S): nil\nend\n\nsame('x', 'y')\n",
-    right = "local function same<const S: string>(left: S, right: S): nil\nend\n\nsame('x', 'x')\n",
+    wrong = "local function same<const S: string>(left: S, right: S): nil\nend\n\nsame(\"x\", \"y\")\n",
+    right = "local function same<const S: string>(left: S, right: S): nil\nend\n\nsame(\"x\", \"x\")\n",
     related = {"NUPP2101", "NUPP2130"},
     docs = "docs/learn/language/types/comptime-types.md#const-parameters",
 }
@@ -2125,7 +2114,7 @@ ENTRIES[
     summary = "A template type's hole cannot reduce to a finite string literal",
     rule = "A backtick template type's `${...}` holes must each reduce to a finite union of string or numeric literals, so the product of every combination is itself finite. A hole naming an unbounded type such as `string`, or one that is not a valid compile-time constant expression at all, cannot be enumerated and is refused.",
     wrong = "local function read(value: `${string}`): string\n    return value\nend\n\nreturn read\n",
-    right = "local type Choice = 'a' | 'b'\nlocal function read(value: `${Choice}`): string\n    return value\nend\n\nreturn read\n",
+    right = "local type Choice = \"a\" | \"b\"\nlocal function read(value: `${Choice}`): string\n    return value\nend\n\nreturn read\n",
     related = {"NUPP2130", "NUPP2133"},
     docs = "docs/learn/language/types/comptime-types.md#direct-finite-operators",
 }
@@ -2196,8 +2185,8 @@ ENTRIES[
     code = "NUPP2303",
     summary = "A literal ffi.cdef block does not parse as C",
     rule = "A literal string given directly to ffi.cdef declares to the checker, so it has to be declarations the checker's C parser accepts. A string built at runtime, or reached only through a guard, is not read this way and so cannot be checked.",
-    wrong = "local ffi = require(\"ffi\")\nffi.cdef[[ this is not C ]]\nreturn 0\n",
-    right = "local ffi = require(\"ffi\")\nffi.cdef[[ int mini_add(int a, int b); ]]\nreturn 0\n",
+    wrong = "local ffi = require(\"ffi\")\nffi.cdef([[ this is not C ]])\nreturn 0\n",
+    right = "local ffi = require(\"ffi\")\nffi.cdef([[ int mini_add(int a, int b); ]])\nreturn 0\n",
     related = {"NUPP2301", "NUPP2304"},
     docs = "docs/learn/runtime/c-interop/index.md#hand-write-a-small-binding",
 }
@@ -2208,8 +2197,8 @@ ENTRIES[
     code = "NUPP2304",
     summary = "A typed FFI operation's type string does not name a C type",
     rule = "ffi.new, ffi.cast, ffi.typeof, ffi.istype, ffi.sizeof, and ffi.alignof read a literal string argument through the checker's C type parser when one is given, so that string has to name a type already declared, through a cdef or cheader the checker has already seen.",
-    wrong = "local ffi = require(\"ffi\")\nffi.cdef[[ struct CstA { int x; }; ]]\nlocal p = ffi.new(\"struct CstNoSuch\")\nreturn p\n",
-    right = "local ffi = require(\"ffi\")\nffi.cdef[[ struct CstA { int x; }; ]]\nlocal p = ffi.new(\"struct CstA\")\nreturn p\n",
+    wrong = "local ffi = require(\"ffi\")\nffi.cdef([[ struct CstA { int x; }; ]])\nlocal p = ffi.new(\"struct CstNoSuch\")\nreturn p\n",
+    right = "local ffi = require(\"ffi\")\nffi.cdef([[ struct CstA { int x; }; ]])\nlocal p = ffi.new(\"struct CstA\")\nreturn p\n",
     related = {"NUPP2303", "NUPP2203"},
     docs = "docs/learn/runtime/c-interop/index.md#typed-ffi-operations",
 }
@@ -2400,8 +2389,8 @@ ENTRIES[
     code = "NUPP2501",
     summary = "A cast to a C pointer type has no lifetime root to hold the string alive",
     rule = "The `string-pointer` lint reports a `ffi.cast<T>(value)` to a pointer type whose argument is a Lua string but is not itself a named binding or a preserved parameter: the pointer aliases the string's bytes, and a fresh string is scratch storage the collector is free to reclaim once the expression that produced it goes unread. Bind the string to a local, or thread it through a preserving parameter, before casting a pointer out of it. Default level is `warning`, and a project may reconfigure or suppress it like any other lint.",
-    wrong = "local pointer = ffi.cast<cstring>('a' .. 'b')\nprint(pointer)\n",
-    right = "local text = 'a' .. 'b'\nlocal pointer = ffi.cast<cstring>(text)\nprint(pointer)\n",
+    wrong = "local pointer = ffi.cast<cstring>(\"a\" .. \"b\")\nprint(pointer)\n",
+    right = "local text = \"a\" .. \"b\"\nlocal pointer = ffi.cast<cstring>(text)\nprint(pointer)\n",
     related = {"NUPP2608", "NUPP2603"},
     docs = "docs/reference/lints.md#string-pointer",
 }

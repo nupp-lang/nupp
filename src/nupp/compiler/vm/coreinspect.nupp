@@ -49,7 +49,7 @@ export type Instruction = {
 --- One function of a listing, or the module's own chunk, outermost first.
 export type Function = {
     name: string,
-    what: 'chunk' | 'function',
+    what: "chunk" | "function",
     firstLine: integer?,
     lastLine: integer?,
     instructions: {Instruction}
@@ -60,7 +60,7 @@ export type Function = {
 export type ImageMapping = {
     generatedLine: integer,
     sourceLine: integer,
-    role: 'exact' | 'derived'
+    role: "exact" | "derived"
 }
 
 --- A listing: the functions, the text image and the image's line mapping.
@@ -74,16 +74,16 @@ export type Listing = {
 --- Why a file has no listing: `check` when its source does not parse or
 --- check, `lower` when the core refuses to lower what checked.
 export type Problem = {
-    stage: 'read' | 'check' | 'lower',
+    stage: "read" | "check" | "lower",
     message: string
 }
 
 -- Every byte outside printable ASCII is escaped, so a listing is ASCII text
 -- whatever bytes a string constant holds.
 local function quote(s: string): string
-    return '"' .. s:gsub('[%c"\\\128-\255]', function(c: string): string
+    return "\"" .. s:gsub("[%c\"\\\128-\255]", function(c: string): string
         return string.format("\\%03d", c:byte())
-    end) .. '"'
+    end) .. "\""
 end
 
 -- The decimal text of the 64-bit integer whose eight little-endian two's

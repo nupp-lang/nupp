@@ -24,7 +24,7 @@ local function tempProject()
         ] = 'return {include = {"."}, build = {targets = {app = {'
         .. 'entries = {"main"}, outDir = "out"}}, default = "app"}}\n',
         ["lib.nupp"] = "local m = {}\nfunction m.double(n: number): number\n" .. "    return n * 2\nend\nreturn m\n",
-        ["main.nupp"] = "local lib = require('lib')\nprint(lib.double(21))\n",
+        ["main.nupp"] = "local lib = require(\"lib\")\nprint(lib.double(21))\n",
     })
 end
 

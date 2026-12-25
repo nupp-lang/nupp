@@ -1008,7 +1008,7 @@ local function probeOutput(probe)
     -- Only Lua children inherit the generated module path of the test harness.
     file:write(
         "for name in pairs(package.loaded) do\n"
-        .. "   if name:match('^nupp%.') and not name:match('^nupp%.runtime%.provider%.native') then\n"
+        .. "   if name:match(\"^nupp%.\") and not name:match(\"^nupp%.runtime%.provider%.native\") then\n"
         .. "      package.loaded[name] = nil\n"
         .. "   end\n"
         .. "end\n"
@@ -1385,9 +1385,9 @@ function M.ownershipAuditEnumeratesForeignContractsAndUnsafeSites()
                 "   out value: voidptr* borrows (key)): int32",
                 "cdef function visit(borrows values: const int32* countedBy(count), count: uint64)",
                 "@unsafe do",
-                "   local _, raw = lookup('key')",
+                "   local _, raw = lookup(\"key\")",
                 "   print(raw)",
-                "   local text = 'key'",
+                "   local text = \"key\"",
                 "   local bytes = ffi.cast<const uint8[?]>(text)",
                 "   print(bytes[0])",
                 "end",
@@ -1399,7 +1399,7 @@ function M.ownershipAuditEnumeratesForeignContractsAndUnsafeSites()
                 "local record Resource name: string end",
                 "local function close_resource(value: Resource) end",
                 "local function open_resource(): affine(Resource, close_resource)",
-                "   return Resource(name = 'audit')",
+                "   return Resource(name = \"audit\")",
                 "end",
                 "local function use_resource()",
                 "   local value = open_resource()",
@@ -1560,7 +1560,7 @@ function M.aChildForkingOnItsOwnScopeChecksInAProject()
                 "end",
                 "",
                 "export function probe(mirror: string): string?",
-                "    return mirror ~= '' and mirror or nil",
+                "    return mirror ~= \"\" and mirror or nil",
                 "end",
                 "",
             },

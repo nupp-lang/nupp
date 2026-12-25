@@ -209,23 +209,6 @@ end
     )
 end
 
-function M.ambiguousGlobalsCarryBothDeclarationLocations()
-    withProject(
-        {
-            ["src/a.nupp"] = "global record Shared end\n",
-            ["src/b.nupp"] = "global record Shared end\n",
-            ["src/use.nupp"] = "local value: Shared\n",
-        },
-        function(dir)
-            local diags = checkFile(projectEnv(dir), dir .. "/src/use.nupp")
-            testAssert.eq(diags[1] and diags[1].code, "NUPP2102")
-            testAssert.eq(#(diags[1].related or {}), 2, "both conflicting declarations are related")
-            assert(diags[1].related[1].filename:match("[ab]%.nupp$"), "related location names its file")
-            assert(diags[1].help:find("module tables", 1, true), "diagnostic gives a repair direction")
-        end
-    )
-end
-
 -- A declaration has to say where it lives. Plain Lua would have made an
 -- undecorated name a global, so the same spelling is refused rather than
 -- quietly meaning something else here.
@@ -462,15 +445,6 @@ function M.reportsUnknownNamesThatAreNotModules()
     )
 end
 
-function M.linksGlobalTypesWithoutImports()
-    withProject(
-        {["src/globals.nupp"] = "global type ProjectId = uint32\n", ["src/use.nupp"] = "local id: ProjectId = 9\n",},
-        function(dir)
-            testAssert.eq(#checkFile(projectEnv(dir), dir .. "/src/use.nupp"), 0, "global project type")
-        end
-    )
-end
-
 function M.linksTypedAnnotationsAcrossProjectFiles()
     withProject(
         {
@@ -535,26 +509,26 @@ record Item end
     )
 end
 
--- A global is the one thing still reachable without saying where it came from,
--- and reaching it has to pull in the module that creates it.
-function M.cliRunsRequiredModulesAndGlobalStructs()
+-- A struct's constructor and its type witness both work from another module.
+function M.cliRunsRequiredModulesAndTheirStructs()
     withProject(
         {
-            ["nupp.lua"] = "return { include = { 'src' } }\n",
+            ["nupp.lua"] = "return { include = { \"src\" } }\n",
             [
                 "main.nupp"
             ] = [[
 local geometry = require("geometry")
 local mathutil = require("mathutil")
+local origins = require("origins")
 
 local doubled: number = mathutil.double(21)
 local point: geometry.Point = geometry.Point(3, 4)
-local origin: Origin = Origin(5)
+local origin: origins.Origin = origins.Origin(5)
 -- The same constructors, called through their type witnesses.
 local Make: Type<geometry.Point> = geometry.Point
-local MakeOrigin: Type<Origin> = Origin
+local MakeOrigin: Type<origins.Origin> = origins.Origin
 local witnessed: geometry.Point = Make(1, 2)
-local witnessedOrigin: Origin = MakeOrigin(6)
+local witnessedOrigin: origins.Origin = MakeOrigin(6)
 print(doubled, point.x + point.y, origin.x, witnessed.x + witnessed.y, witnessedOrigin.x)
 ]],
             [
@@ -577,10 +551,14 @@ end
 
 return geometry
 ]],
-            ["src/globals.nupp"] = [[
-global struct Origin
+            ["src/origins.nupp"] = [[
+local origins = {}
+
+struct origins.Origin
     x: float
 end
+
+return origins
 ]],
         },
         function(dir)
@@ -602,7 +580,7 @@ end
 function M.cliConstructsRecordsFromAnotherModule()
     withProject(
         {
-            ["nupp.lua"] = "return { include = { 'src' } }\n",
+            ["nupp.lua"] = "return { include = { \"src\" } }\n",
             [
                 "main.nupp"
             ] = [[
@@ -652,7 +630,7 @@ end
 function M.cleanupIdentitySurvivesRepeatedModuleChecks()
     withProject(
         {
-            ["nupp.lua"] = "return { include = { 'src' } }\n",
+            ["nupp.lua"] = "return { include = { \"src\" } }\n",
             ["main.nupp"] = [[
 local res = require("res")
 
@@ -709,7 +687,7 @@ end
 function M.aPrivateCleanupCrossesIntoAConsumersDischarge()
     withProject(
         {
-            ["nupp.lua"] = "return { include = { 'src' } }\n",
+            ["nupp.lua"] = "return { include = { \"src\" } }\n",
             ["input.txt"] = "hello\n",
             [
                 "main.nupp"

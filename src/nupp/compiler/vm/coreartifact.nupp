@@ -56,7 +56,7 @@ export const constants = {
 const NAMEWHAT: {
     [string]: integer
 } = {
-    global = constants.CALL_GLOBAL,
+    ["global"] = constants.CALL_GLOBAL,
     ["local"] = constants.CALL_LOCAL,
     upvalue = constants.CALL_UPVALUE,
     field = constants.CALL_FIELD,

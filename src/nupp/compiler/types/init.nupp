@@ -33,34 +33,34 @@ local types = {}
 --- interning or nominal allocation replaces it before publishing the type.
 
 --- Which primitive: the tags that carry no parts.
-type types.PrimTag = 'any'
-    | 'unknown'
-    | 'never'
-    | 'open'
-    | 'nil'
-    | 'boolean'
-    | 'string'
-    | 'number'
-    | 'integer'
-    | 'table'
-    | 'thread'
-    | 'userdata'
-    | 'float32'
-    | 'float64'
-    | 'cdata'
-    | 'cstring'
-    | 'voidptr'
-    | 'int8'
-    | 'int16'
-    | 'int32'
-    | 'int64'
-    | 'uint8'
-    | 'uint16'
-    | 'uint32'
-    | 'uint64'
-    | 'type'
-    | 'typepack'
-    | 'functionconst'
+type types.PrimTag = "any"
+    | "unknown"
+    | "never"
+    | "open"
+    | "nil"
+    | "boolean"
+    | "string"
+    | "number"
+    | "integer"
+    | "table"
+    | "thread"
+    | "userdata"
+    | "float32"
+    | "float64"
+    | "cdata"
+    | "cstring"
+    | "voidptr"
+    | "int8"
+    | "int16"
+    | "int32"
+    | "int64"
+    | "uint8"
+    | "uint16"
+    | "uint32"
+    | "uint64"
+    | "type"
+    | "typepack"
+    | "functionconst"
 
 --- A type with no parts: the primitives and the C-boundary scalars.
 record types.Prim
@@ -71,7 +71,7 @@ end
 --- A Lua array: one-based and dense.
 record types.Array
     id: string = ""
-    tag: 'array'
+    tag: "array"
     elem: types.Type
 
     --- A positional table literal being contextually checked, with the type each
@@ -86,7 +86,7 @@ end
 --- A table from one type to another.
 record types.Map
     id: string = ""
-    tag: 'map'
+    tag: "map"
     key: types.Type
     value: types.Type
 
@@ -103,14 +103,14 @@ end
 --- A fixed sequence, one type per position.
 record types.Tuple
     id: string = ""
-    tag: 'tuple'
+    tag: "tuple"
     elems: {types.Type}
 end
 
 --- A table known by the fields it has.
 record types.Shape
     id: string = ""
-    tag: 'shape'
+    tag: "shape"
 
     --- In canonical (name) order, so one shape has one identity.
     fields: {types.Field}
@@ -137,7 +137,7 @@ end
 --- Any one of several types.
 record types.Union
     id: string = ""
-    tag: 'union'
+    tag: "union"
 
     --- Deduplicated and sorted by id.
     members: {types.Type}
@@ -150,7 +150,7 @@ end
 --- Values satisfying every member type.
 record types.Intersection
     id: string = ""
-    tag: 'intersection'
+    tag: "intersection"
 
     --- Deduplicated and sorted by id.
     members: {types.Type}
@@ -159,14 +159,14 @@ end
 --- A pointer to a value in C memory.
 record types.Ptr
     id: string = ""
-    tag: 'ptr'
+    tag: "ptr"
     elem: types.Type
 end
 
 --- A contiguous C array; `count` is nil for a variable-length one.
 record types.CArray
     id: string = ""
-    tag: 'carray'
+    tag: "carray"
     elem: types.Type
     count: integer?
     countTerm: types.ConstTerm?
@@ -175,7 +175,7 @@ end
 --- A value admitted in a closed const domain.
 record types.ConstLiteral
     id: string = ""
-    tag: 'constLiteral'
+    tag: "constLiteral"
     domain: string
     value: string | boolean | integer
 end
@@ -183,7 +183,7 @@ end
 --- A compile-time value binder.
 record types.ConstVar
     id: string = ""
-    tag: 'constVar'
+    tag: "constVar"
     name: string
     domain: string
     identity: string?
@@ -192,7 +192,7 @@ end
 --- An operation in the deliberately closed const expression grammar.
 record types.ConstOp
     id: string = ""
-    tag: 'constOp'
+    tag: "constOp"
     operation: string
     operands: {types.ConstTerm}
 end
@@ -200,17 +200,17 @@ end
 type types.ConstTerm = types.ConstLiteral | types.ConstVar | types.ConstOp
 
 record types.ComptimeTypeArgument
-    kind: 'type'
+    kind: "type"
     value: types.Type
 end
 
 record types.ComptimePackArgument
-    kind: 'typepack'
+    kind: "typepack"
     value: types.Pack
 end
 
 record types.ComptimeConstArgument
-    kind: 'const'
+    kind: "const"
     value: types.ConstTerm
 end
 
@@ -223,7 +223,7 @@ type types.TemplatePart = string | types.Type
 --- the owned value itself and therefore need no module linkage.
 record types.Cleanup
     id: string = ""
-    kind: 'function' | 'closure' | 'method' | 'field' | 'dropfield'
+    kind: "function" | "closure" | "method" | "field" | "dropfield"
     key: string?
     name: string?
     functionType: types.Type?
@@ -241,7 +241,7 @@ end
 --- An owned value: affine, and released by its cleanups.
 record types.Affine
     id: string = ""
-    tag: 'affine'
+    tag: "affine"
     inner: types.Type
     cleanups: {types.Cleanup}
 
@@ -256,21 +256,21 @@ end
 --- A borrowed value, which may not escape its lexical owner.
 record types.Borrowed
     id: string = ""
-    tag: 'borrowed'
+    tag: "borrowed"
     inner: types.Type
 end
 
 -- A value whose dependencies are owned by the value rather than a caller's loan.
 record types.SelfContained
     id: string = ""
-    tag: 'selfcontained'
+    tag: "selfcontained"
     inner: types.Type
 end
 
 --- A pinned pointer, paired with a strong Lua anchor at run time.
 record types.Pinned
     id: string = ""
-    tag: 'pinned'
+    tag: "pinned"
     inner: types.Type
 end
 
@@ -278,7 +278,7 @@ end
 --- component path so a partial move removes one subtree rather than flattening away a
 --- transfer-only leaf.
 record types.Obligation
-    kind: 'cleanup' | 'transfer-only' | 'aggregate'
+    kind: "cleanup" | "transfer-only" | "aggregate"
     cleanup: types.Cleanup?
     children: {types.Obligation}?
     component: string?
@@ -287,7 +287,7 @@ end
 --- A rooted access relation carried by a flow value.
 record types.Loan
     roots: {any}
-    access: 'shared' | 'exclusive'
+    access: "shared" | "exclusive"
     regionRoot: any?
     regionPath: string
     component: string?
@@ -351,21 +351,21 @@ end
 --- A read-only view.
 record types.Const
     id: string = ""
-    tag: 'const'
+    tag: "const"
     inner: types.Type
 end
 
 --- The runtime ctype object standing for a type.
 record types.CType
     id: string = ""
-    tag: 'ctype'
+    tag: "ctype"
     of: types.Type
 end
 
 --- A generic binder standing for zero or more heterogeneous values.
 record types.PackVar
     id: string = ""
-    tag: 'packvar'
+    tag: "packvar"
     name: string
     identity: string?
 end
@@ -384,7 +384,7 @@ type types.PackTail = {
 --- A Lua value sequence. `tail` is homogeneous, generic, symbolic or unknown.
 record types.Pack
     id: string = ""
-    tag: 'pack'
+    tag: "pack"
     head: {types.Type}
     modes: {string}
     tail: any
@@ -398,7 +398,7 @@ end
 --- A coroutine protocol. Bare `thread` remains its gradual erased supertype.
 record types.ProtocolThread
     id: string = ""
-    tag: 'protocolThread'
+    tag: "protocolThread"
     startPack: types.Pack
     resumePack: types.Pack
     yieldPack: types.Pack
@@ -408,7 +408,7 @@ end
 --- A structural generic alias awaiting explicit type and pack arguments.
 record types.GenericAlias
     id: string = ""
-    tag: 'genericAlias'
+    tag: "genericAlias"
     name: string
     body: types.Type
     typeParams: {types.Type}
@@ -428,7 +428,7 @@ type types.TypeEquality = {
 --- A function.
 record types.Func
     id: string = ""
-    tag: 'func'
+    tag: "func"
 
     --- Whether this callable has no runtime representation and may only be reached
     --- while checking or evaluating comptime code.
@@ -561,7 +561,7 @@ end
 --- The type containing exactly one value.
 record types.Literal
     id: string = ""
-    tag: 'literal'
+    tag: "literal"
 
     --- The value it admits.
     constant: any
@@ -583,7 +583,7 @@ end
 --- normalized predicate are one interned type however they were declared.
 record types.Constrained
     id: string = ""
-    tag: 'constrained'
+    tag: "constrained"
 
     --- What it behaves as wherever the constraint does not matter.
     base: types.Type
@@ -605,7 +605,7 @@ end
 --- A generic parameter, gradual until it is substituted.
 record types.TypeVar
     id: string = ""
-    tag: 'typevar'
+    tag: "typevar"
     name: string
     identity: string?
 
@@ -621,14 +621,14 @@ end
 --- A compiler-only type handle carrying the facts an open generated result promises.
 record types.TypeHandle
     id: string = ""
-    tag: 'typeHandle'
+    tag: "typeHandle"
     bound: types.Type
 end
 
 --- A generated pack carried through a type position until `unpackof` consumes it.
 record types.PackResult
     id: string = ""
-    tag: 'packResult'
+    tag: "packResult"
     pack: types.Pack
 end
 
@@ -636,7 +636,7 @@ end
 --- type tag; `op` is reducer-owned and never dispatched by runtime code generation.
 record types.Neutral
     id: string = ""
-    tag: 'neutral'
+    tag: "neutral"
     op: string
     capability: string?
     subject: types.Type?
@@ -660,7 +660,7 @@ end
 --- table.
 record types.Metatable
     id: string = ""
-    tag: 'metatable'
+    tag: "metatable"
     of: types.Type
 end
 
@@ -669,7 +669,7 @@ end
 --- instance and `metatable<T>`.
 record types.TypeObject
     id: string = ""
-    tag: 'typeobject'
+    tag: "typeobject"
     of: types.Type
 end
 
@@ -684,7 +684,7 @@ end
 --- two binders that share a name are not.
 record types.Projection
     id: string = ""
-    tag: 'projection'
+    tag: "projection"
 
     --- What it is reached through.
     of: types.Type
@@ -714,7 +714,7 @@ record types.AssociatedRequirement
 end
 
 --- How firmly an associated answer is held.
-type types.AssociatedKind = 'default' | 'fixed' | 'answer'
+type types.AssociatedKind = "default" | "fixed" | "answer"
 
 --- An answer to an associated type: what it stands for, and enough about where it was
 --- written to rebind it later.
@@ -759,13 +759,13 @@ end
 --- default it differently, so the answer has to be written. `unfit` -- the answer
 --- does not satisfy every bound, which only a caller holding the subtyping relation
 --- can decide, so nothing here ever sets it.
-type types.AssociatedReason = 'unprojectable'
-    | 'unknown'
-    | 'incomplete'
-    | 'missing'
-    | 'conflict'
-    | 'unfit'
-    | 'contradicted'
+type types.AssociatedReason = "unprojectable"
+    | "unknown"
+    | "incomplete"
+    | "missing"
+    | "conflict"
+    | "unfit"
+    | "contradicted"
 
 --- What a projection through a head, for a name, resolves to.
 record types.AssociatedLookup
@@ -803,7 +803,7 @@ end
 --- shared with another declaration of the same shape.
 record types.Nominal
     id: string = ""
-    tag: 'nominal'
+    tag: "nominal"
     name: string
     declKind: string
 
@@ -2490,7 +2490,7 @@ function types.regionRange(path: string?, first: integer?, last: integer?): stri
     return regionAppend(path, "R", tostring(first) .. ":" .. tostring(last))
 end
 
-function types.regionPartition(path: string?, side: 'left' | 'right'): string
+function types.regionPartition(path: string?, side: "left" | "right"): string
     return regionAppend(path, "P", side)
 end
 

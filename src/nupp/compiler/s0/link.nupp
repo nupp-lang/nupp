@@ -296,17 +296,17 @@ function link.bundle(
     local names: {string} = {}
     for _, name in ipairs(image.imports) do
         assert(name:match("^[%w_]+$"), "S0 link: invalid import name")
-        names[#names + 1] = '"' .. name .. '"'
+        names[#names + 1] = "\"" .. name .. "\""
     end
     local manifest = assert(io.open(directory .. "/bundle.json", "wb"))
     manifest:write(
-        '{"version":1,"architecture":"aarch64","layoutDigest":"'
+        "{\"version\":1,\"architecture\":\"aarch64\",\"layoutDigest\":\""
         .. digest
-        .. '","entry":0,"code":"code.bin","data":"data.bin","imports":['
+        .. "\",\"entry\":0,\"code\":\"code.bin\",\"data\":\"data.bin\",\"imports\":["
         .. table.concat(
             names,
             ","
-        ) .. '],"outputWords":3}\n'
+        ) .. "],\"outputWords\":3}\n"
     )
     manifest:close()
 

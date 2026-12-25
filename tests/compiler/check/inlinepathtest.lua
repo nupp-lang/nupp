@@ -321,7 +321,7 @@ end
 -- written, however the binding was made, so there is no module path to replace.
 function M.leavesPathsThroughALocalBinding()
     for _, source in ipairs({
-        "local pool = require('table')\nlocal record Event\n    id: integer\nend\nreturn pool.Pool(Event, 4)\n",
+        "local pool = require(\"table\")\nlocal record Event\n    id: integer\nend\nreturn pool.Pool(Event, 4)\n",
         "local arena = table\nlocal struct Sample\n    value: float\nend\nreturn arena.Pool(Sample, 8)\n",
     }) do
         local found = diagnostics(source)

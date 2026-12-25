@@ -213,7 +213,7 @@ local function coreSelfBuild(legacy)
     local root = require("helpers.paths").absoluteTests .. "/.."
     local dir = tempProject({
         ["scripts/core-self-build"] = assert(read(root .. "/scripts/core-self-build")),
-        ["scripts/available-memory"] = "printf '7168\\n'\n",
+        ["scripts/available-memory"] = "printf \"7168\\n\"\n",
         [
             "scripts/core-bridge"
         ] = [[

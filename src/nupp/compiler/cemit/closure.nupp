@@ -49,7 +49,7 @@ local function requiredModules(state: any, start: {string}): {string}
             text = file:read("*a") or ""
             file:close()
         end
-        for name in text:gmatch('require%("(nupp%.runtime%.[%w%.]+)"%)') do
+        for name in text:gmatch("require%(\"(nupp%.runtime%.[%w%.]+)\"%)") do
             if not seen[name] then
                 seen[name] = true
                 if pcall(state.session.module, name) then

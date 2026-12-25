@@ -346,7 +346,7 @@ function M.temporaryNamesReportDeprecation()
             assert(diagnostic.msg:find("manual cleanup", 1, true))
         end
     end
-    local source = "local os = {tmpname = function(): string return 'local' end}\nreturn os.tmpname()"
+    local source = "local os = {tmpname = function(): string return \"local\" end}\nreturn os.tmpname()"
     local parsed = parser.parse(source, "shadowed-temporary-name.nupp")
     local env = environment()
     test.eq(#checker.check(parsed, "shadowed-temporary-name.nupp", env), 0)

@@ -31,7 +31,7 @@ function M.sameFileCallsUseTheExistingSummary()
             {
                 "local function quiet(): nil local n = 1 end",
                 "local function allocates(): nil local t = {} end",
-                "local function raises(): nil error('bad') end",
+                "local function raises(): nil error(\"bad\") end",
                 "@noalloc do quiet(); allocates() end",
                 "@noraise do quiet(); raises() end",
             },
@@ -307,7 +307,7 @@ function M.automaticCleanupParticipatesInTheRaisingSummary()
             {
                 "local record Resource end",
                 "@effects(suspends = false, raises = true)",
-                "local function close(takes value: Resource): nil error('close') end",
+                "local function close(takes value: Resource): nil error(\"close\") end",
                 "local function open(): affine(Resource, close) return Resource() end",
                 "local function use(): nil local value = open() end",
                 "@noraise do use() end",
@@ -324,7 +324,7 @@ local PROVIDER = table.concat(
         "local M = {}",
         "function M.quiet(): nil local n = 1 end",
         "function M.allocates(): nil local t = {} end",
-        "function M.raises(): nil error('bad') end",
+        "function M.raises(): nil error(\"bad\") end",
         "return M",
     },
     "\n"
@@ -356,7 +356,7 @@ function M.importsObserveOnlyTheExactFactsTheyUse()
     withProject(
         table.concat(
             {
-                "local D = require('dep')",
+                "local D = require(\"dep\")",
                 "@noalloc do D.quiet(); D.allocates() end",
                 "@noraise do D.quiet(); D.raises() end",
             },
@@ -376,7 +376,7 @@ function M.importsObserveOnlyTheExactFactsTheyUse()
 end
 
 function M.gainingAGuaranteeInvalidatesARejectedObservation()
-    withProject("local D = require('dep')\n@noalloc do D.allocates() end", function(inc, depPath, mainPath)
+    withProject("local D = require(\"dep\")\n@noalloc do D.allocates() end", function(inc, depPath, mainPath)
         local before = inc.checkFile(mainPath)
         testAssert.eq(before.diags[1] and before.diags[1].code, "NUPP2710", "initial refusal")
         local cold = inc.q.stats.checkModule
@@ -394,7 +394,7 @@ function M.gainingAGuaranteeInvalidatesARejectedObservation()
 end
 
 function M.unobservingDependantsIgnoreBodyOnlyGuaranteeChanges()
-    withProject("local D = require('dep')\nlocal f = D.allocates", function(inc, depPath, mainPath)
+    withProject("local D = require(\"dep\")\nlocal f = D.allocates", function(inc, depPath, mainPath)
         inc.checkFile(mainPath)
         local cold = inc.q.stats.checkModule
         inc.changeDocument(depPath, PROVIDER:gsub("local t = {}", "local n = 1"))
@@ -405,7 +405,7 @@ end
 
 function M.importedEffectsComposeThroughWrappers()
     withProject(
-        "local D = require('dep')\nlocal function wrapper(): nil D.quiet() end\n@noraise do wrapper() end",
+        "local D = require(\"dep\")\nlocal function wrapper(): nil D.quiet() end\n@noraise do wrapper() end",
         function(inc, _, path)
             local checked = inc.checkFile(path)
             for _, diag in ipairs(checked.diags) do
@@ -424,7 +424,7 @@ end
 
 function M.effectFactsCutOffUnchangedAndUnrelatedBodies()
     withProject(
-        "local D = require('dep')\nlocal function wrapper(): nil D.quiet() end\n@noraise do wrapper() end",
+        "local D = require(\"dep\")\nlocal function wrapper(): nil D.quiet() end\n@noraise do wrapper() end",
         function(inc, depPath, path)
             inc.checkFile(path)
             local before = inc.q.stats.checkModule
@@ -435,7 +435,7 @@ function M.effectFactsCutOffUnchangedAndUnrelatedBodies()
             inc.changeDocument(depPath, PROVIDER:gsub("local t = {}", "local n = 2"))
             inc.checkFile(path)
             testAssert.eq(inc.q.stats.checkModule, before + 1, "another export does not invalidate this observer")
-            inc.changeDocument(depPath, PROVIDER:gsub("local n = 1", "error('changed')"))
+            inc.changeDocument(depPath, PROVIDER:gsub("local n = 1", "error(\"changed\")"))
             local changed = inc.checkFile(path)
             local refused = false
             for _, diag in ipairs(changed.diags) do
@@ -448,7 +448,7 @@ end
 
 function M.importedRegionAndReturnPathsUseArgumentPositions()
     withProject(
-        "local D = require('dep')\nlocal M = {}\nfunction M.forward(target: {n: number}): {n: number} return D.change(target) end\nreturn M",
+        "local D = require(\"dep\")\nlocal M = {}\nfunction M.forward(target: {n: number}): {n: number} return D.change(target) end\nreturn M",
         function(inc, depPath, path)
             inc.changeDocument(
                 depPath,

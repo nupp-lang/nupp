@@ -38,7 +38,7 @@ for _, tail in ipairs({
     "local p: shapes.Point =",
     "local p: shapes.Point = shapes.Point{",
     "local p: shapes.Point = shapes.Point{x = 1,",
-    "local p: shapes.Point = shapes.Point{x = 1, y = 2}",
+    "local p: shapes.Point = shapes.Point({x = 1, y = 2})",
 }) do
     states[#states + 1] = HEAD .. tail .. "\n"
 end

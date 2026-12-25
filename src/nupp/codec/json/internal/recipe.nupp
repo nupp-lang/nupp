@@ -29,7 +29,7 @@ const SHORT = 12
 --- JSON string.
 export function plain(text: string, first: integer, last: integer): boolean
     if last - first >= SHORT then
-        local found = sfind(text, '[%z\1-\31"\\\128-\255]', first)
+        local found = sfind(text, "[%z\1-\31\"\\\128-\255]", first)
         return found == nil or found > last
     end
     for at = first, last do
@@ -86,7 +86,7 @@ local function readString(): string
     if sbyte(text, start) ~= 34 then
         giveUp()
     end
-    local stop = sfind(text, '"', start + 1, true)
+    local stop = sfind(text, "\"", start + 1, true)
     if stop == nil then
         giveUp()
     end
@@ -127,7 +127,7 @@ local function readKey(indexes: {[string]: integer}): integer?
     if sbyte(text, start) ~= 34 then
         giveUp()
     end
-    local stop = sfind(text, '"', start + 1, true)
+    local stop = sfind(text, "\"", start + 1, true)
     if stop ~= nil then
         local index = indexes[ssub(text, start + 1, stop - 1)]
         if index ~= nil then

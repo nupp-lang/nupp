@@ -57,7 +57,7 @@ local binding = counted(model.binding(schema), counts)
 local profile = model.policy(true)
 local codec = json.codec(profile, 2)
 assert2(codec:cachedbindings() == 0 and counts.reads == 0 and counts.writes == 0)
-local bytes = '{"identifier":"cached","created":0}'
+local bytes = "{\"identifier\":\"cached\",\"created\":0}"
 local value = codec:decode(binding, bytes)
 assert2(counts.reads == 1 and counts.writes == 0)
 assert2(codec:encode(binding, value) == bytes)
@@ -69,7 +69,7 @@ end
 assert2(counts.writes == 1 and counts.reads == 1 and codec:cachedbindings() == 1)
 
 local alternate = json.codec(model.policy(false))
-assert2(alternate:encode(binding, value):find('"id":"cached"', 1, true))
+assert2(alternate:encode(binding, value):find("\"id\":\"cached\"", 1, true))
 assert2(counts.writes == 2)
 
 local second, third = Counts(), Counts()

@@ -87,27 +87,27 @@ function M.derive(info: types.derive.Info): types.derive.Result<M.Inspect>
         documentation[#documentation + 1] = field.documentation or "<none>"
     end
 
-    return derive.implement{
+    return derive.implement({
         methods = {
-            inspect = derive.forward{
+            inspect = derive.forward({
                 helper = derive.helper(M, "renderRecord"),
                 arguments = {derive.constant(names), derive.array(values),},
-            },
-            prefixed = derive.forward{
+            }),
+            prefixed = derive.forward({
                 helper = derive.helper(M, "prefixRecord"),
                 arguments = {derive.argument("prefix"), derive.constant(names), derive.array(values),},
-            },
-            decorated = derive.forward{helper = derive.helper(M, "decorate"), arguments = {derive.receiver()},},
-            firstField = derive.forward{
+            }),
+            decorated = derive.forward({helper = derive.helper(M, "decorate"), arguments = {derive.receiver()},}),
+            firstField = derive.forward({
                 helper = derive.helper(M, "consumeNames"),
                 arguments = {derive.constant(names)},
-            },
-            documentation = derive.forward{
+            }),
+            documentation = derive.forward({
                 helper = derive.helper(M, "returnDocumentation"),
                 arguments = {derive.constant(info.documentation), derive.constant(documentation),},
-            },
+            }),
         },
-    }
+    })
 end
 
 return M

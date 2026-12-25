@@ -94,7 +94,7 @@ end
 --- The text inside a string literal, whichever way it was quoted.
 local function cdefBody(text: string): string?
     return text:match("^%[%[(.*)%]%]$")
-        or text:match('^"(.*)"$')
+        or text:match("^\"(.*)\"$")
         or text:match("^'(.*)'$")
         or text:match("^%[=+%[(.*)%]=+%]$")
 end
@@ -150,7 +150,7 @@ export function install(c: state.Checker): Intrinsic
             local specTok = firstArg and firstArg.kind == "string" and firstArg.token or nil
             if specTok then
                 local t = specTok.text
-                spec = t:match('^"(.*)"$') or t:match("^'(.*)'$") or t:match("^%[%[(.*)%]%]$")
+                spec = t:match("^\"(.*)\"$") or t:match("^'(.*)'$") or t:match("^%[%[(.*)%]%]$")
             end
             local resolved
             if spec then
@@ -455,7 +455,7 @@ export function install(c: state.Checker): Intrinsic
             local function literal(e)
                 if e and e.kind == "string" then
                     local t = e.token.text
-                    return t:match('^"(.*)"$') or t:match("^'(.*)'$")
+                    return t:match("^\"(.*)\"$") or t:match("^'(.*)'$")
                 end
 
                 return nil

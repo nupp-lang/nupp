@@ -941,12 +941,12 @@ local function loadModules(root, config, settings, requested)
         comptime = true,
         const = true,
         ["function"] = true,
-        global = true,
-        interface = true,
+        ["global"] = true,
+        ["interface"] = true,
         ["local"] = true,
         record = true,
-        sealed = true,
-        struct = true,
+        ["sealed"] = true,
+        ["struct"] = true,
         ["type"] = true,
     }
 
@@ -1705,11 +1705,11 @@ end
 ----------------------------------------------------------------------------
 
 local function redirectHtml(target)
-    return '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=' .. htmlEscape(
+    return "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0; url=" .. htmlEscape(
         target
-    ) .. '"><link rel="canonical" href="' .. htmlEscape(
+    ) .. "\"><link rel=\"canonical\" href=\"" .. htmlEscape(
         target
-    ) .. '"><a href="' .. htmlEscape(target) .. '">Documentation moved</a>\n'
+    ) .. "\"><a href=\"" .. htmlEscape(target) .. "\">Documentation moved</a>\n"
 end
 
 local function searchIndexJs(entries)
@@ -1717,9 +1717,9 @@ local function searchIndexJs(entries)
     for _, entry in ipairs(entries) do
         out[
             #out + 1
-        ] = '  {title:"' .. escapeJs(
+        ] = "  {title:\"" .. escapeJs(
             entry.title
-        ) .. '",url:"' .. escapeJs(entry.url) .. '",text:"' .. escapeJs(entry.text) .. '"},\n'
+        ) .. "\",url:\"" .. escapeJs(entry.url) .. "\",text:\"" .. escapeJs(entry.text) .. "\"},\n"
     end
     out[#out + 1] = "];\n"
 

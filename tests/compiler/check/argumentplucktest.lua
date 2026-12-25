@@ -46,10 +46,10 @@ function M.aFinalFunctionLiteralBindsAnExplicitConstructorCallback()
 local record Task
     result: string
     constructor(self, name: string, option: string?, callback: function(string): string)
-        self.result = callback(name) .. ':' .. tostring(option)
+        self.result = callback(name) .. ":" .. tostring(option)
     end
 end
-return (Task(name = 'load', function(name: string): string return name .. '!' end)).result
+return (Task(name = "load", function(name: string): string return name .. "!" end)).result
 ]]
     )
     testAssert.eq(answer, "load!:nil")
@@ -61,8 +61,8 @@ function M.aFinalFunctionLiteralFillsTheFinalParameterAfterNamedArguments()
 local function invoke(name: string, option: string?, callback: function(string, string?): string): string
     return callback(name, option)
 end
-return invoke(name = 'load', function(name, option): string
-    return name .. ':' .. tostring(option)
+return invoke(name = "load", function(name, option): string
+    return name .. ":" .. tostring(option)
 end)
 ]]
     )
@@ -75,7 +75,7 @@ function M.aFinalShortFunctionKeepsGenericCallbackInference()
 local function invoke<T, U>(value: T, callback: function(T): U): U
     return callback(value)
 end
-return invoke(value = 'load', |value| -> value .. '!')
+return invoke(value = "load", |value| -> value .. "!")
 ]]
     )
     testAssert.eq(answer, "load!")
@@ -91,17 +91,17 @@ local function mark(value: string): string
 end
 local record Runner
     function invoke(self, name: string, option: string?, callback: function(): string): string
-        mark('invoke')
-        return name .. ':' .. tostring(option) .. ':' .. callback()
+        mark("invoke")
+        return name .. ":" .. tostring(option) .. ":" .. callback()
     end
 end
 local function receiver(): Runner
-    mark('receiver')
+    mark("receiver")
     return Runner()
 end
-local result = receiver():invoke(name = mark('name'), function(): string
-    mark('callback')
-    return table.concat(events, ',')
+local result = receiver():invoke(name = mark("name"), function(): string
+    mark("callback")
+    return table.concat(events, ",")
 end)
 return result
 ]]
@@ -114,19 +114,19 @@ function M.onlyOneFinalFunctionLiteralMayFollowNamedArguments()
 local function invoke(name: string, callback: function(): string): string
     return callback()
 end
-local callback = function(): string return 'done' end
+local callback = function(): string return "done" end
 ]]
     for _, arguments in ipairs({
-        "name = 'load', callback",
-        "name = 'load', (function(): string return 'done' end)",
-        "name = 'load', function(): string return 'done' end, 'extra'",
-        "name = 'load', function(): string return 'done' end, function(): string return 'done' end",
+        "name = \"load\", callback",
+        "name = \"load\", (function(): string return \"done\" end)",
+        "name = \"load\", function(): string return \"done\" end, \"extra\"",
+        "name = \"load\", function(): string return \"done\" end, function(): string return \"done\" end",
     }) do
         local found = diagnostics(declaration .. "return invoke(" .. arguments .. ")")
         assert(found:find("NUPP2006", 1, true), arguments .. ": " .. found)
     end
     local duplicate = diagnostics(
-        declaration .. "return invoke(name = 'load', callback = callback, function(): string return 'done' end)"
+        declaration .. "return invoke(name = \"load\", callback = callback, function(): string return \"done\" end)"
     )
     assert(duplicate:find("NUPP2125", 1, true), duplicate)
 end
@@ -135,14 +135,14 @@ function M.aTrailingFunctionLiteralRequiresAClosedParameterList()
     local found = diagnostics(
         [[
 local function invoke(name: string, ...: any): nil end
-invoke(name = 'load', function(): nil end)
+invoke(name = "load", function(): nil end)
 ]]
     )
     assert(found:find("NUPP2125", 1, true), found)
 end
 
 function M.syntaxRoundTripsAndRecordsArgumentKinds()
-    local source = vector .. "\ndraw({x} = position, {y} = position, color = 'red')"
+    local source = vector .. "\ndraw({x} = position, {y} = position, color = \"red\")"
     local result = parsed(source)
     testAssert.eq(require("nupp.compiler.syntax.cst").textOf(result.root), source)
     local call = result.root.blocks[1].stats[2].expr
@@ -157,10 +157,10 @@ function M.aPluckIsSugarForReadingTheFieldTheParameterNames()
         vector .. "\n" .. table.concat(
             {
                 "local function draw(x: number, y: number, color: string?): string",
-                "   return tostring(x) .. tostring(y) .. (color or '')",
+                "   return tostring(x) .. tostring(y) .. (color or \"\")",
                 "end",
                 "local position = Vec3(x = 1, y = 2, z = 3)",
-                "return draw({x} = position, {y} = position, color = 'r')",
+                "return draw({x} = position, {y} = position, color = \"r\")",
             },
             "\n"
         )
@@ -206,12 +206,12 @@ function M.dottedPathPluckLowersThroughEmbeddedRecords()
                 "   body: Body",
                 "end",
                 "local function draw(x: number, y: number, color: string?): string",
-                "   return tostring(x) .. tostring(y) .. (color or '')",
+                "   return tostring(x) .. tostring(y) .. (color or \"\")",
                 "end",
                 "local position = Vec3(x = 1, y = 2, z = 3)",
                 "local body = Body(position = position)",
                 "local entity = Entity(body = body)",
-                "return draw({x, y} = entity.body.position, color = 'r')",
+                "return draw({x, y} = entity.body.position, color = \"r\")",
             },
             "\n"
         )
@@ -234,29 +234,29 @@ function M.sharedPrefixesAreBoundWithoutOneUseLeafTemporaries()
                 "local record Entity",
                 "   body: Body",
                 "end",
-                "local events = ''",
+                "local events = \"\"",
                 "local function note(value: string): nil events = events .. value end",
                 "local position = setmetatable({}, {__index = function(_, key)",
-                "   note(key == 'x' and 'x' or 'y')",
-                "   return key == 'x' and 1 or 2",
+                "   note(key == \"x\" and \"x\" or \"y\")",
+                "   return key == \"x\" and 1 or 2",
                 "end}) as Vec3",
                 "local size = setmetatable({}, {__index = function(_, key)",
-                "   note(key == 'w' and 'W' or 'H')",
-                "   return key == 'w' and 3 or 4",
+                "   note(key == \"w\" and \"W\" or \"H\")",
+                "   return key == \"w\" and 3 or 4",
                 "end}) as Size",
                 "local body = setmetatable({}, {__index = function(_, key)",
-                "   note(key == 'position' and 'P' or 'S')",
-                "   return key == 'position' and position or size",
+                "   note(key == \"position\" and \"P\" or \"S\")",
+                "   return key == \"position\" and position or size",
                 "end}) as Body",
                 "local entity = setmetatable({}, {__index = function(_, _)",
-                "   note('B')",
+                "   note(\"B\")",
                 "   return body",
                 "end}) as Entity",
-                "local function head(): string note('H') return 'h' end",
-                "local function tail(): string note('T') return 't' end",
+                "local function head(): string note(\"H\") return \"h\" end",
+                "local function tail(): string note(\"T\") return \"t\" end",
                 "local function update(head: string, x: number, y: number,",
                 "   w: number, h: number, tail: string): nil",
-                "   note('U')",
+                "   note(\"U\")",
                 "end",
                 "update(head(), {x, y} = entity.body.position,",
                 "   {w, h} = entity.body.size, tail = tail())",
@@ -296,10 +296,10 @@ local function apply(enabled: boolean?): string
     local b = enabled or draw({x, y} = entity.body.position)
     local c = enabled ?? draw({x, y} = entity.body.position)
     local d = enabled ? draw({x, y} = entity.body.position) : 0
-    return tostring(a) .. ':' .. tostring(b) .. ':' .. tostring(c) .. ':' .. tostring(d)
+    return tostring(a) .. ":" .. tostring(b) .. ":" .. tostring(c) .. ":" .. tostring(d)
 end
 local a, b, c = apply(false), apply(nil), apply(true)
-return a .. '/' .. b .. '/' .. c .. '/' .. tostring(reads)
+return a .. "/" .. b .. "/" .. c .. "/" .. tostring(reads)
 ]],
         "false:5:false:0/nil:5:5:0/5:true:true:5/5"
     )
@@ -321,7 +321,7 @@ body = setmetatable({}, {__index = function(_, _)
 end}) as Body
 entity.body = body
 local moved = true and update(moved, delta, {x, y} = entity.body.position)
-return tostring(moved) .. ':' .. tostring(reads) .. ':' .. tostring(delta)
+return tostring(moved) .. ":" .. tostring(reads) .. ":" .. tostring(delta)
 ]],
         "23:1:100"
     )
@@ -330,10 +330,10 @@ end
 function M.nestedPlucksKeepEagerPrefixesAndTrailingResults()
     nestedBoth(
         [[
-local events = ''
-local function head(): number events = events .. 'H' return 1 end
+local events = ""
+local function head(): number events = events .. "H" return 1 end
 local function pair(x: number, y: number): number, nil, number
-    events = events .. 'P'
+    events = events .. "P"
     return x, nil, y
 end
 local function take(a: number, x: number, empty: nil, y: number): number
@@ -344,7 +344,7 @@ local function values(): number, number, nil, number
     return head(), pair({x, y} = entity.body.position)
 end
 local a, x, empty, y = values()
-return tostring(total) .. ':' .. events .. ':' .. tostring(a + x + y) .. ':' .. tostring(reads)
+return tostring(total) .. ":" .. events .. ":" .. tostring(a + x + y) .. ":" .. tostring(reads)
 ]],
         "6:HPHP:6:2"
     )
@@ -360,7 +360,7 @@ local value = true and take({x, y} = entity.body.position, tail = do
     position.x = 50
     yield draw({x, y} = entity.body.position)
 end)
-return tostring(value) .. ':' .. tostring(reads)
+return tostring(value) .. ":" .. tostring(reads)
 ]],
         "58:2"
     )
@@ -375,7 +375,7 @@ local function first(x: number, y: number): number
 end
 local function add(a: number, b: number): number return a + b end
 local value = add(first({x, y} = entity.body.position), draw({x, y} = entity.body.position))
-return tostring(value) .. ':' .. tostring(reads)
+return tostring(value) .. ":" .. tostring(reads)
 ]],
         "28:2"
     )
@@ -390,7 +390,7 @@ local callback = || -> draw({x, y} = entity.body.position)
 local before = reads
 local value = callback()
 repeat value = value - 1 until value == 3 and draw({x, y} = entity.body.position) == 5
-return tostring(before) .. ':' .. tostring(reads) .. ':' .. tostring(value)
+return tostring(before) .. ":" .. tostring(reads) .. ":" .. tostring(value)
 ]],
         "3:5:3"
     )
@@ -404,7 +404,7 @@ local maybe: function(x: number, y: number): (number, nil, number) | nil = nil
 local skipped = maybe?.({x, y} = entity.body.position)
 maybe = pair
 local a, empty, b = maybe?.({x, y} = entity.body.position)
-return tostring(skipped) .. ':' .. tostring(a) .. ':' .. tostring(empty) .. ':' .. tostring(b) .. ':' .. tostring(reads)
+return tostring(skipped) .. ":" .. tostring(a) .. ":" .. tostring(empty) .. ":" .. tostring(b) .. ":" .. tostring(reads)
 ]],
         "nil:2:nil:3:1"
     )
@@ -414,17 +414,15 @@ function M.nestedMethodsGuardArgumentsAndSharePluckPrefixes()
     nestedBoth(
         [[
 local record Drawer
-    draw: function(self: Drawer, x: number, y: number) | nil
+    draw: function(self: Drawer, x: number, y: number): number
 end
 local drawer: Drawer | nil = nil
-local missingReceiver = drawer?.:draw?.({x, y} = entity.body.position)
-drawer = Drawer(draw = nil)
-local missingMethod = drawer?.:draw?.({x, y} = entity.body.position)
-drawer.draw = function(_, x: number, y: number): number return x + y end
-local value = true and drawer:draw?.({x} = entity.body.position, {y} = entity.body.position)
-return tostring(missingReceiver) .. ':' .. tostring(missingMethod) .. ':' .. tostring(value) .. ':' .. tostring(reads)
+local missingReceiver = drawer?.:draw({x, y} = entity.body.position)
+drawer = Drawer(draw = function(_, x: number, y: number): number return x + y end)
+local value = true and drawer?.:draw({x} = entity.body.position, {y} = entity.body.position)
+return tostring(missingReceiver) .. ":" .. tostring(value) .. ":" .. tostring(reads)
 ]],
-        "nil:nil:5:1"
+        "nil:5:1"
     )
 end
 
@@ -439,7 +437,7 @@ local function replace(x: number, y: number): number
 end
 target[1] = true and replace({x, y} = entity.body.position)
 local values = {draw({x, y} = entity.body.position), draw({x, y} = entity.body.position)}
-return tostring(original[1]) .. ':' .. tostring(target[1]) .. ':' .. tostring(values[1] + values[2]) .. ':' .. tostring(reads)
+return tostring(original[1]) .. ":" .. tostring(target[1]) .. ":" .. tostring(values[1] + values[2]) .. ":" .. tostring(reads)
 ]],
         "5:99:10:3"
     )
@@ -490,7 +488,7 @@ function M.returnedSafePluckUsesEarlyReturnsWithoutAWrapper()
     testAssert.eq(answer, 11)
 end
 
-function M.safeReceiverAndMethodPluckUsesStagedGuards()
+function M.safeReceiverPluckUsesAGuard()
     local answer = run(
         vector .. "\n" .. table.concat(
             {
@@ -498,7 +496,7 @@ function M.safeReceiverAndMethodPluckUsesStagedGuards()
                 "   position: Vec3",
                 "end",
                 "local record Drawer",
-                "   draw: function(self: Drawer, x: number, y: number) | nil",
+                "   draw: function(self: Drawer, x: number, y: number): number",
                 "end",
                 "local reads = 0",
                 "local calls = 0",
@@ -508,12 +506,12 @@ function M.safeReceiverAndMethodPluckUsesStagedGuards()
                 "   return position",
                 "end}) as Entity",
                 "local drawer: Drawer | nil = nil",
-                "drawer?.:draw?.({x, y} = entity.position)",
+                "drawer?.:draw({x, y} = entity.position)",
                 "drawer = Drawer(draw = function(_, x: number, y: number): number",
                 "   calls = calls + 1",
                 "   return x + y",
                 "end)",
-                "drawer?.:draw?.({x, y} = entity.position)",
+                "drawer?.:draw({x, y} = entity.position)",
                 "return reads * 10 + calls",
             },
             "\n"
@@ -631,7 +629,7 @@ function M.namedArgumentsCanFillAnOptionalGap()
                 "local function label(value: number, prefix: string?, suffix: string?): string",
                 "   return tostring(prefix) .. tostring(value) .. tostring(suffix)",
                 "end",
-                "return label(value = 2, suffix = '!')",
+                "return label(value = 2, suffix = \"!\")",
             },
             "\n"
         )
@@ -713,7 +711,7 @@ function M.namedLabelsParticipateInOverloadSelection()
                 "   & function(text: string): boolean",
                 "local parse: Parse = nil as any",
                 "local word: string = parse(value = 1)",
-                "local accepted: boolean = parse(text = 'yes')",
+                "local accepted: boolean = parse(text = \"yes\")",
             },
             "\n"
         )
@@ -725,11 +723,11 @@ function M.namedLabelsSelectMethodBodiesWithoutADispatcher()
         table.concat(
             {
                 "local record Decoder",
-                "   function decode(self, value: number): string return 'n' end",
-                "   function decode(self, text: string): string return 's' end",
+                "   function decode(self, value: number): string return \"n\" end",
+                "   function decode(self, text: string): string return \"s\" end",
                 "end",
                 "local decoder = Decoder()",
-                "return decoder:decode(value = 1) .. decoder:decode(text = 'x')",
+                "return decoder:decode(value = 1) .. decoder:decode(text = \"x\")",
             },
             "\n"
         )
@@ -776,7 +774,7 @@ function M.invalidPluckAndArgumentBindingAreRejected()
                     "   y: number",
                     "end",
                     "local function draw(x: number, y: number): nil end",
-                    "local tagged = Tagged(x = 'a', y = 2)",
+                    "local tagged = Tagged(x = \"a\", y = 2)",
                     "draw({x, y} = tagged)",
                 },
                 "\n"
@@ -855,11 +853,11 @@ function M.constructionHasNoParametersToPluckInto()
 end
 
 function M.formattingKeepsPluckGroupsReadable()
-    testAssert.eq(fmt.format("draw( {x} =  position,color='red')"), "draw({x} = position, color = 'red')\n")
-    testAssert.eq(fmt.format("draw({x,y} =position,color='red')"), "draw({x, y} = position, color = 'red')\n")
+    testAssert.eq(fmt.format("draw( {x} =  position,color=\"red\")"), "draw({x} = position, color = \"red\")\n")
+    testAssert.eq(fmt.format("draw({x,y} =position,color=\"red\")"), "draw({x, y} = position, color = \"red\")\n")
     testAssert.eq(
-        fmt.format("draw({x,y} =entity.body.position,color='red')"),
-        "draw({x, y} = entity.body.position, color = 'red')\n"
+        fmt.format("draw({x,y} =entity.body.position,color=\"red\")"),
+        "draw({x, y} = entity.body.position, color = \"red\")\n"
     )
 end
 

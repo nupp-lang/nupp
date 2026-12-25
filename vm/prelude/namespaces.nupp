@@ -687,7 +687,7 @@ local function __NuppTypesFormatArguments(Format: type): typepack
                     current = source:sub(index, index)
                 end
                 if current == "%" then
-                    types.error('invalid string.format directive starting at "%' .. seen .. source:sub(index) .. '"')
+                    types.error("invalid string.format directive starting at \"%" .. seen .. source:sub(index) .. "\"")
                 end
 
                 local width = 0
@@ -697,7 +697,7 @@ local function __NuppTypesFormatArguments(Format: type): typepack
                     index = index + 1
                     current = source:sub(index, index)
                     if width > 2 then
-                        types.error('invalid string.format directive starting at "%' .. seen .. '"')
+                        types.error("invalid string.format directive starting at \"%" .. seen .. "\"")
                     end
                 end
 
@@ -712,7 +712,7 @@ local function __NuppTypesFormatArguments(Format: type): typepack
                         index = index + 1
                         current = source:sub(index, index)
                         if precision > 2 then
-                            types.error('invalid string.format directive starting at "%' .. seen .. '"')
+                            types.error("invalid string.format directive starting at \"%" .. seen .. "\"")
                         end
                     end
                 end
@@ -724,7 +724,7 @@ local function __NuppTypesFormatArguments(Format: type): typepack
                 elseif ("pqs"):find(current, 1, true) then
                     arguments[#arguments + 1] = types.any
                 else
-                    types.error('invalid string.format directive starting at "%' .. seen .. source:sub(index) .. '"')
+                    types.error("invalid string.format directive starting at \"%" .. seen .. source:sub(index) .. "\"")
                 end
                 index = index + 1
             end
@@ -800,7 +800,7 @@ end
 --- end
 ---
 --- local settings = Settings()
---- assert(settings:debug() == 'Settings { host = "localhost", port = 8080 }')
+--- assert(settings:debug() == [[Settings { host = "localhost", port = 8080 }]])
 --- ```
 ---
 --- #### Write a package provider
@@ -827,14 +827,14 @@ end
 ---         return types.derive.error("Named needs a first field named name", info.reference)
 ---     end
 ---
----     return types.derive.implement{
+---     return types.derive.implement({
 ---         methods = {
----             named = types.derive.forward{
+---             named = types.derive.forward({
 ---                 helper = types.derive.helper(M, "nameValue"),
 ---                 arguments = {types.derive.field(field)},
----             },
+---             }),
 ---         },
----     }
+---     })
 --- end
 ---
 --- @derive(M.derive)
@@ -1165,9 +1165,9 @@ record types.derive
     --- mutually recursive derives can plan against one another.
     ---
     --- @param subject a type handle, such as a `Field.readtype`
-    --- @param interface a type handle, such as `Info.interfacetype`
+    --- @param iface a type handle, such as `Info.interfacetype`
     --- @return whether `subject` claims `interface`
-    claims: function(subject: any, interface: any): boolean
+    claims: function(subject: any, iface: any): boolean
 end
 
 ----------------------------------------------------------------------------

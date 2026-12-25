@@ -37,7 +37,7 @@ export function bind(spec: any): any
         for index, output in ipairs(spec.outputs) do
             local slot
             if output.key ~= nil then
-                slot = storage.struct(output.kind, output.count, output.key)
+                slot = storage.structure(output.kind, output.count, output.key)
             else
                 slot = storage.allocate(output.kind, output.count)
             end

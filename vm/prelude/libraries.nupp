@@ -38,7 +38,7 @@ local function __NuppFormatArguments(Format: type, Debug: type): typepack
                     current = format:sub(index, index)
                 end
                 if current == "%" then
-                    types.error('invalid string.format directive starting at "%' .. seen .. format:sub(index) .. '"')
+                    types.error("invalid string.format directive starting at \"%" .. seen .. format:sub(index) .. "\"")
                 end
 
                 local width = 0
@@ -48,7 +48,7 @@ local function __NuppFormatArguments(Format: type, Debug: type): typepack
                     index = index + 1
                     current = format:sub(index, index)
                     if width > 2 then
-                        types.error('invalid string.format directive starting at "%' .. seen .. '"')
+                        types.error("invalid string.format directive starting at \"%" .. seen .. "\"")
                     end
                 end
 
@@ -63,7 +63,7 @@ local function __NuppFormatArguments(Format: type, Debug: type): typepack
                         index = index + 1
                         current = format:sub(index, index)
                         if precision > 2 then
-                            types.error('invalid string.format directive starting at "%' .. seen .. '"')
+                            types.error("invalid string.format directive starting at \"%" .. seen .. "\"")
                         end
                     end
                 end
@@ -75,7 +75,7 @@ local function __NuppFormatArguments(Format: type, Debug: type): typepack
                 elseif ("pqs"):find(current, 1, true) then
                     arguments[#arguments + 1] = types.any
                 else
-                    types.error('invalid string.format directive starting at "%' .. seen .. format:sub(index) .. '"')
+                    types.error("invalid string.format directive starting at \"%" .. seen .. format:sub(index) .. "\"")
                 end
                 index = index + 1
             end
@@ -311,7 +311,7 @@ local function __NuppDateResult(Format: type, Fields: type): type
     end
     if format:sub(1, 2) == "*t" then
         if #format > 2 then
-            types.error('os.date reads "*t" and ignores the rest of "' .. literal .. '"')
+            types.error("os.date reads \"*t\" and ignores the rest of \"" .. literal .. "\"")
         end
         return Fields
     end
@@ -320,7 +320,7 @@ local function __NuppDateResult(Format: type, Fields: type): type
         if format:sub(index, index) ~= "%" then
             index = index + 1
         elseif index == #format then
-            types.error('os.date format "' .. literal .. '" ends in a lone "%"')
+            types.error("os.date format \"" .. literal .. "\" ends in a lone \"%\"")
         else
             index = index + 2
         end

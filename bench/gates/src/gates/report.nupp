@@ -13,9 +13,9 @@ local rules = require("gates.rules")
 export const VERSION: integer = 1
 
 local function quote(text: string): string
-    local escaped = text:gsub('[%c"\\]', function(character: string): string
+    local escaped = text:gsub("[%c\"\\]", function(character: string): string
         return switch character do
-            case '"' -> '\\"'
+            case "\"" -> "\\\""
             case "\\" -> "\\\\"
             case "\n" -> "\\n"
             case "\t" -> "\\t"
@@ -23,7 +23,7 @@ local function quote(text: string): string
         end
     end)
 
-    return '"' .. escaped .. '"'
+    return "\"" .. escaped .. "\""
 end
 
 local function number(value: number): string
@@ -48,7 +48,7 @@ end
 
 local function measureJson(measure: rules.Measure): string
     return string.format(
-        '{"name": %s, "point": %s, "low": %s, "upper": %s, "bar": %s, "passed": %s}',
+        "{\"name\": %s, \"point\": %s, \"low\": %s, \"upper\": %s, \"bar\": %s, \"passed\": %s}",
         quote(measure.name),
         number(measure.point),
         number(measure.low),
@@ -60,7 +60,7 @@ end
 
 local function benchmarkJson(benchmark: rules.Benchmark): string
     return string.format(
-        '{"name": %s, "reference": %s, "ratio": %s, "classes": {"flat": %d, "warmup": %d, "slowdown": %d, "noSteadyState": %d}}',
+        "{\"name\": %s, \"reference\": %s, \"ratio\": %s, \"classes\": {\"flat\": %d, \"warmup\": %d, \"slowdown\": %d, \"noSteadyState\": %d}}",
         quote(benchmark.name),
         quote(benchmark.reference),
         number(benchmark.ratio),
@@ -94,14 +94,14 @@ export function json(verdict: rules.Verdict, machine: string): string
     return table.concat(
         {
             "{",
-            '  "version": ' .. tostring(VERSION) .. ",",
-            '  "gate": ' .. quote(verdict.gate) .. ",",
-            '  "status": ' .. quote(verdict.status) .. ",",
-            '  "reason": ' .. quote(verdict.reason) .. ",",
-            '  "fixtures": ' .. strings(verdict.fixtures) .. ",",
-            '  "machine": ' .. machine .. ",",
-            '  "measures": ' .. list(measures) .. ",",
-            '  "benchmarks": ' .. list(benchmarks),
+            "  \"version\": " .. tostring(VERSION) .. ",",
+            "  \"gate\": " .. quote(verdict.gate) .. ",",
+            "  \"status\": " .. quote(verdict.status) .. ",",
+            "  \"reason\": " .. quote(verdict.reason) .. ",",
+            "  \"fixtures\": " .. strings(verdict.fixtures) .. ",",
+            "  \"machine\": " .. machine .. ",",
+            "  \"measures\": " .. list(measures) .. ",",
+            "  \"benchmarks\": " .. list(benchmarks),
             "}",
             "",
         },

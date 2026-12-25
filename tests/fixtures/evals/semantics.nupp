@@ -41,7 +41,7 @@ equal(harness.spent(agent), "$0.1250", "formatted cost")
 
 local entry = {code = "NUPP2001", wrong = "local answer: string = 1\n",}
 local before = {{code = "NUPP2001", severity = "error",},}
-local clean = tier1.grade(before, {}, entry, "local answer: string = 'one'\n")
+local clean = tier1.grade(before, {}, entry, "local answer: string = \"one\"\n")
 assert2(clean.passed, "a clean alternative repair passes")
 assert2(clean.targetCodeGone, "the target code is gone")
 equal(clean.errorsRemaining, 0, "no errors remain")

@@ -12,7 +12,7 @@ local profileJson = codec.codec(profile)
 local buffer = byteapi.Buffer.create()
 buffer:put("prefix:")
 profileJson:encodeinto(binding, documents.string("ok"), buffer)
-assert(buffer:tostring() == 'prefix:"ok"')
+assert(buffer:tostring() == "prefix:\"ok\"")
 local record Unsupported is core.Atom
     @readonly family: table
     function snapshot(borrows self): core.Atom
@@ -22,9 +22,9 @@ end
 local value = documents.list({documents.string("already written"), documents.atom(Unsupported(family = {}))})
 
 assert(not pcall(profileJson.encodeinto, profileJson, binding, value, buffer))
-assert(buffer:tostring() == 'prefix:"ok"')
+assert(buffer:tostring() == "prefix:\"ok\"")
 profileJson:encodeinto(binding, documents.null(), buffer)
-assert(buffer:tostring() == 'prefix:"ok"null')
+assert(buffer:tostring() == "prefix:\"ok\"null")
 print("direct Buffer output rolls back partial writes and remains reusable")
 
 local syntax = require("serde.json")
@@ -38,4 +38,4 @@ codec.codec():writevalue(binding, documents.null(), sink)
 sink:endarray()
 sink:endobject()
 sink:close()
-assert(embedded:tostring() == '{"items":["one",null]}')
+assert(embedded:tostring() == "{\"items\":[\"one\",null]}")

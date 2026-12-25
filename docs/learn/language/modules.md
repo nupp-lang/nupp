@@ -83,9 +83,9 @@ Records and structs also export their runtime constructor value. Exported
 functions must write their parameter and result types so a dependent never
 learns a public contract by inspecting its body.
 
-`global` is not allowed inside a declared module. Use `export` for its public
-surface and `local` or `const` for private names. Exporting a nominal does not
-change the visibility of members inside that declaration.
+Use `export` for a module's public surface and `local` or `const` for private
+names. Exporting a nominal does not change the visibility of members inside that
+declaration.
 
 ## Internal modules
 
