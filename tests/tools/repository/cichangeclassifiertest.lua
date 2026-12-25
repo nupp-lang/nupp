@@ -1684,9 +1684,9 @@ function M.localBatchSelectionUsesTheCiSurfaceUnion()
         ["tests/integration/reload/hotreloadtest.lua"] = "return {}",
         ["tests/compiler/interop/cheadertest.lua"] = "return {}",
         [
-            "tests/integration/reload/hotreloadguaranteetest.lua"
+            "tests/integration/reload/hotreloadguaranteetest.nupp"
         ] = 'require("compiler.interop.cheadertest")\nrequire("integration.reload.hotreloadtest")',
-        ["tests/tools/loadtest.lua"] = 'dofile(paths.tests .. "/integration/reload/hotreloadguaranteetest.lua")',
+        ["tests/tools/loadtest.lua"] = 'dofile(paths.tests .. "/integration/reload/hotreloadguaranteetest.nupp")',
         ["tests/tools/repository/cichangeclassifiertest.lua"] = "return {}",
         ["tests/tools/test/testcachetest.lua"] = "return {}",
     }

@@ -9,9 +9,10 @@
 -- normalised, and a path that is *sliced* keeps the spelling the caller wrote.
 -- Asking for a path's parent asks about that path, not about a tidier one.
 local test = require("assert")
-local native = require("nupp.compiler.native")
-local stdlib = require("nupp.compiler.stdlib")
-local pathtext = require("nupp.io.path.pathtext")
+local loader: any = require
+local native: any = loader("nupp.compiler.native")
+local stdlib: any = loader("nupp.compiler.stdlib")
+local pathtext: any = loader("nupp.io.path.pathtext")
 
 local M = {}
 
@@ -28,27 +29,27 @@ local function temporaryRoot()
 
     return (
         base:gsub("/$", "")
-    ) .. "/nupp-path-test-" .. tostring(os.time()) .. "-" .. unique .. "-" .. tostring(math.random(1, 1e9))
+    ) .. "/nupp-path-test-" .. tostring(os.time()) .. "-" .. unique .. "-" .. tostring(math.random(1, 1000000000))
 end
 
-function M.beforeAll()
+function M.beforeAll(): nil
     installedBootstrap = false
     math.randomseed(os.time())
     root = temporaryRoot()
-    assert(require("nupp.compiler.fs").mkdir(root))
+    assert(loader("nupp.compiler.fs").mkdir(root))
     -- The VM carries its own provider: the facade reaches it the way a VM
     -- program does.
-    path = require("io.internal.path")
+    path = loader("io.internal.path")
 end
 
-function M.afterAll()
+function M.afterAll(): nil
     -- Restore only a bootstrap this suite replaced.
     if installedBootstrap then
         _G.nupp = previous
         installedBootstrap = false
     end
     if root then
-        require("helpers.scratchdir").remove(root)
+        loader("helpers.scratchdir").remove(root)
     end
 end
 
@@ -63,7 +64,7 @@ end
 -- slicing keeps, a `..` that cancels a name, and a two-dot extension.
 local MESSY = "alpha/./beta/../file.tar.gz"
 
-function M.normalizingResolvesWhatItCanWithoutTheFilesystem()
+function M.normalizingResolvesWhatItCanWithoutTheFilesystem(): nil
     local module = ready()
     test.eq(module.newpath(MESSY):normalize():tostring(), "alpha/file.tar.gz")
     -- Nothing left means the path described where it already was.
@@ -74,7 +75,7 @@ function M.normalizingResolvesWhatItCanWithoutTheFilesystem()
     test.eq(module.newpath("/../a"):normalize():tostring(), "/a")
 end
 
-function M.readingAPartSlicesRatherThanRebuilds()
+function M.readingAPartSlicesRatherThanRebuilds(): nil
     local module = ready()
     local messy = module.newpath(MESSY)
     -- The `./` survives, because this is a question about this path.
@@ -95,7 +96,7 @@ function M.readingAPartSlicesRatherThanRebuilds()
     test.eq(module.newpath("a/.."):filename(), nil)
 end
 
-function M.derivingReplacesTheNameOrTheExtension()
+function M.derivingReplacesTheNameOrTheExtension(): nil
     local module = ready()
     local messy = module.newpath(MESSY)
     test.eq(messy:withfilename("other.txt"):tostring(), "alpha/./beta/../other.txt")
@@ -109,7 +110,7 @@ end
 -- separator, a `..` or a NUL used to be spliced in, so a file name could walk
 -- the path out of its directory. Both rule sets refuse it, and the good cases
 -- above keep their answers.
-function M.derivingRefusesTextThatIsNotOneComponent()
+function M.derivingRefusesTextThatIsNotOneComponent(): nil
     for _, windows in ipairs({false, true}) do
         local base = windows and "out\\report.tmp" or "out/report.tmp"
         for _, name in ipairs({"../../etc/passwd", "/abs", "a/b", "x\0y", "..", ".", ""}) do
@@ -170,7 +171,7 @@ end
 -- One anchored and one not do not share a coordinate system. An absolute target
 -- is still an answer -- it names where it is without reference to the base --
 -- and a relative one against an absolute base is not.
-function M.relatingNeedsBothPathsAnchoredTheSameWay()
+function M.relatingNeedsBothPathsAnchoredTheSameWay(): nil
     local module = ready()
     test.eq(module.newpath("/a/b/c"):relativeto("/a/d"):tostring(), "../b/c")
     test.eq(module.newpath("/a/b"):relativeto("a/b"):tostring(), "/a/b")
@@ -179,7 +180,7 @@ end
 
 -- A path expressed against itself is where the base already is, and `.` is
 -- how a path spells that: `""` names nothing a filesystem call accepts.
-function M.relatingAPathToItselfAnswersDot()
+function M.relatingAPathToItselfAnswersDot(): nil
     local module = ready()
     test.eq(module.newpath("/a/b"):relativeto("/a/b"):tostring(), ".")
     test.eq(module.newpath("a/b"):relativeto("a/b"):tostring(), ".")
@@ -188,7 +189,7 @@ function M.relatingAPathToItselfAnswersDot()
     test.eq(module.newpath("a/./b"):relativeto("a/b"):tostring(), ".")
 end
 
-function M.joiningLetsAnAbsolutePartReplaceWhatCameBefore()
+function M.joiningLetsAnAbsolutePartReplaceWhatCameBefore(): nil
     local module = ready()
     test.eq(module.newpath("src", "main.nupp"):tostring(), "src/main.nupp")
     test.eq(module.newpath("/a", "/b"):tostring(), "/b")
@@ -196,7 +197,7 @@ function M.joiningLetsAnAbsolutePartReplaceWhatCameBefore()
     assert(not module.newpath("a"):isabsolute())
 end
 
-function M.filesystemQuestionsUseTheGenericProvider()
+function M.filesystemQuestionsUseTheGenericProvider(): nil
     local module = ready()
     local current = assert(module.cwd())
     assert(current:isabsolute())
@@ -208,7 +209,7 @@ function M.filesystemQuestionsUseTheGenericProvider()
     test.eq(assert(canonical:canonicalize()):tostring(), canonical:tostring())
 end
 
-function M.pathStagesOnlyTheGenericFilesystemSlice()
+function M.pathStagesOnlyTheGenericFilesystemSlice(): nil
     local feature = assert(native.feature("native.path"))
     test.eq(feature.providerFeature, "filesystem")
     test.eq(feature.providerDriver, "native-rust")
@@ -240,7 +241,7 @@ end
 
 -- The scalar rules take the spelling convention as data, so both platforms are
 -- testable on one machine. These are Windows answers even on a POSIX runner.
-function M.windowsTextRulesArePlatformIndependent()
+function M.windowsTextRulesArePlatformIndependent(): nil
     assert(pathtext.isAbsolute("C:\\alpha", true))
     assert(not pathtext.isAbsolute("C:alpha", true))
     assert(pathtext.isAbsolute("\\alpha", true))
@@ -258,7 +259,7 @@ end
 -- An anchor is compared by what it is rather than how it is spelled: `/` and
 -- `\` name the same root, while two drives are two coordinate systems and no
 -- count of `..` steps leads from one to the other.
-function M.relatingWindowsPathsComparesAnchorsByKind()
+function M.relatingWindowsPathsComparesAnchorsByKind(): nil
     local answer, reason = pathtext.relative("C:\\a", "D:\\b", true)
     test.eq(answer, nil)
     assert(type(reason) == "string" and #reason > 0, "two drives answer why there is no relative form")
@@ -271,25 +272,25 @@ end
 -- A bare drive prefix names a coordinate system rather than a place, so joining
 -- onto one stays drive-relative. A share root is a place, and keeps its
 -- separator.
-function M.joiningOntoABareDriveStaysDriveRelative()
+function M.joiningOntoABareDriveStaysDriveRelative(): nil
     test.eq(pathtext.pushPart("C:", "foo", true), "C:foo")
     test.eq(pathtext.join({"C:", "foo"}, true), "C:foo")
     test.eq(pathtext.join({"\\\\server\\share", "file"}, true), "//server/share/file")
 end
 
-function M.absolutizingADriveRelativePathRequiresTheCurrentDrive()
-    local windowsProvider = {
+function M.absolutizingADriveRelativePathRequiresTheCurrentDrive(): nil
+    local windowsProvider: any = {
         sep = function()
             return "\\"
         end,
         cwd = function()
             return "C:\\base", nil
         end,
-        canonicalize = function(value)
+        canonicalize = function(value: any)
             return value, nil
         end,
     }
-    local load = require(
+    local load = loader(
         "helpers.providerstate"
     ).instance({["io.internal.path"] = true, ["io.internal.pathtypes"] = true}, {
         ["nupp.io.path.provider"] = windowsProvider
@@ -307,7 +308,7 @@ end
 -- so nothing here may either: no `..` resolution, no separator respelling.
 -- The system reads `\\?\` and nothing else -- not `//?/`, and not `/` as a
 -- separator after it -- so a rewritten answer names a different thing.
-function M.verbatimWindowsPathsAreCarriedUntouched()
+function M.verbatimWindowsPathsAreCarriedUntouched(): nil
     test.eq(pathtext.normalize("\\\\?\\C:\\a\\..\\b", true), "\\\\?\\C:\\a\\..\\b")
     test.eq(pathtext.normalize("\\\\?\\UNC\\server\\share\\a\\..\\b", true), "\\\\?\\UNC\\server\\share\\a\\..\\b")
     test.eq(pathtext.clean("\\\\?\\C:\\a\\.\\\\b", true), "\\\\?\\C:\\a\\.\\\\b")
@@ -336,7 +337,7 @@ function M.verbatimWindowsPathsAreCarriedUntouched()
     assert(type(reason) == "string" and #reason > 0, "a verbatim path answers why there is no relative form")
 end
 
-function M.storageDerivationKeepsItsRootAndPortableComponents()
+function M.storageDerivationKeepsItsRootAndPortableComponents(): nil
     local paths = ready()
     local root = paths.browser("data", "example", "notes")
     assert(getmetatable(root) == paths.Path, "app directories use the public Path record")
@@ -351,21 +352,23 @@ function M.storageDerivationKeepsItsRootAndPortableComponents()
     test.eq(file:extension(), "txt")
     test.eq(file:parent(), root)
     test.eq(paths.newpath(root, paths.newpath("note.txt")), file)
-    for _, invalid in ipairs({
-        "",
-        ".",
-        "..",
-        "/escape",
-        "a/b",
-        "a\\b",
-        "NUL",
-        "COM¹.txt",
-        "bad?name",
-        "bad\0name",
-        "tail.",
-        "tail ",
-        string.char(255)
-    }) do
+    for _, invalid in ipairs(
+        {
+            "",
+            ".",
+            "..",
+            "/escape",
+            "a/b",
+            "a\\b",
+            "NUL",
+            "COM¹.txt",
+            "bad?name",
+            "bad\0name",
+            "tail.",
+            "tail ",
+            string.char(255)
+        } as any
+    ) do
         test.raises(
             function()
                 root:join(invalid)
@@ -411,7 +414,7 @@ function M.storageDerivationKeepsItsRootAndPortableComponents()
     assert(relativeReason:find("relativeto", 1, true))
 end
 
-function M.pathCachingNeverGrantsStorageAuthorityFromText()
+function M.pathCachingNeverGrantsStorageAuthorityFromText(): nil
     local paths = ready()
     local app = paths.browser("data", "example", "notes")
     local ordinary = paths.newpath(app:tostring())
@@ -442,7 +445,7 @@ function M.pathCachingNeverGrantsStorageAuthorityFromText()
     test.eq(paths.descriptor(app).parts[1], "data", "descriptor consumers cannot mutate a path")
 end
 
-function M.interningPromotesCacheHitsAndEvictsTheLeastRecentPath()
+function M.interningPromotesCacheHitsAndEvictsTheLeastRecentPath(): nil
     local paths = ready()
     local prefix = "nupp-cache-path/"
     local hot = paths.newpath(prefix .. "hot")

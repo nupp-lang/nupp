@@ -2,13 +2,14 @@
 -- enforce them. The runner executes every referenced case in its owning suite;
 -- this suite keeps a documentation edit from relying on a renamed or removed
 -- case without replacing its coverage.
+local loader: any = require
 
-local suites = {
-    cheadertest = require("compiler.interop.cheadertest"),
-    hotreloadtest = require("integration.reload.hotreloadtest"),
+local suites: any = {
+    cheadertest = loader("compiler.interop.cheadertest"),
+    hotreloadtest = loader("integration.reload.hotreloadtest"),
 }
 
-local guarantees = {
+local guarantees: any = {
     {
         claim = "poll commits compatible edits and preserves the last good generation",
         cases = {
@@ -117,8 +118,8 @@ local guarantees = {
 
 local M = {}
 
-function M.documentedGuaranteesNameExecutableCoverage()
-    local seen = {}
+function M.documentedGuaranteesNameExecutableCoverage(): nil
+    local seen: any = {}
     for _, guarantee in ipairs(guarantees) do
         assert(not seen[guarantee.claim], "duplicate hot-reload guarantee: " .. guarantee.claim)
         seen[guarantee.claim] = true

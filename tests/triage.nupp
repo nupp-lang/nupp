@@ -215,8 +215,8 @@ guestartifactcallstest        | retire-with | stencil-tier          | holds the 
 guestshardtest                | port        | -                     | the tools: its cases
 handlerordertest              | keep        | -                     | An xpcall's message handler runs where the error was raised, before the frames on its way destroy the affine values they own, as Lua calls it before the stack unwinds; the frames then destroy them, and the protected call answers what the handler made of the error
 hashstreamtest                | port        | -                     | hash families keep separate algorithm catalogs; descriptors are reusable and do not retain mac keys; 117 s on the reference runner, over the 60 s cap
-hostfacadestest               | port        | -                     | integration: generator namespace preserves the host random function; system reports executing abi without workers; drop the process starts a direct call can replace
-hotreloadguaranteetest        | port        | -                     | integration: One executable index from the public hot-reload promises to the tests that enforce them
+hostfacadestest               | keep        | -                     | integration: generator namespace preserves the host random function; system reports executing abi without workers
+hotreloadguaranteetest        | keep        | -                     | integration: One executable index from the public hot-reload promises to the tests that enforce them
 hotreloadtest                 | port        | -                     | integration: The compiler matches a changed module's functions to their running definitions; drop the process starts a direct call can replace
 httpnativetest                | port        | -                     | the standard library: The public HTTP state machine joined to the real native provider and a loopback HTTP/1.1 peer; drop the process starts a direct call can replace
 imagebytestest                | retire-with | stencil-tier          | checks the current core's image byte encodings, which stencil-tier deletes
@@ -289,7 +289,7 @@ packtest                      | port        | -                     | the checke
 parallelcheckprotocoltest     | port        | -                     | the project model: round trips binary payloads; rejects malformed and trailing payloads
 parallelchecktest             | port        | -                     | the project model: recursively staged runtime sources remain compiler owned; late runtime linking updates an existing record; drop the process starts a direct call can replace
 parsertest                    | port        | -                     | the parser: protocol clauses before results keep the existing packs; protocol clauses after results have machine applicable fixes; drop the process starts a direct call can replace
-pathtest                      | port        | -                     | the standard library: `io.Path` through the real provider; drop the process starts a direct call can replace
+pathtest                      | keep        | -                     | the standard library: `io.Path` through the real provider
 pebackgroundtest              | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The data a compile off the running task is sent and answers as (`nupp.compiler.pe.background`): what `encode` writes, `decode` reads back as it was
 pebuildertest                 | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The partial evaluator's graph builder: on-demand SSA, closed blocks, known values across joins, structured region identities and linear build time
 pecappeddifferentialtest      | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes

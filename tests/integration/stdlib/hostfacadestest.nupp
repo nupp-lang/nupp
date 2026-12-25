@@ -1,17 +1,18 @@
+local loader: any = require
 local system = os.info()
-local random = require("nupp.runtime.standardmath").value
+local random: any = loader("nupp.runtime.standardmath").value
 local uuid = os
-local providerstate = require("helpers.providerstate")
-local targetLayout = require("nupp.compiler.targetlayout")
+local providerstate: any = loader("helpers.providerstate")
+local targetLayout: any = loader("nupp.compiler.targetlayout")
 local M = {}
 
-function M.generatorNamespacePreservesTheHostRandomFunction()
-    local host = {}
+function M.generatorNamespacePreservesTheHostRandomFunction(): nil
+    local host: any = {}
     for key, value in pairs(math) do
         host[key] = value
     end
-    local calls = {}
-    local failure = {}
+    local calls: any = {}
+    local failure: any = {}
     host.random = function(...)
         local count = select("#", ...)
         calls[#calls + 1] = {count = count, ...}
@@ -36,7 +37,7 @@ function M.generatorNamespacePreservesTheHostRandomFunction()
     assert(not ok and reason == failure, "the host's validation error must survive")
 end
 
-function M.systemReportsExecutingAbiWithoutWorkers()
+function M.systemReportsExecutingAbiWithoutWorkers(): nil
     assert(type(system.platform) == "string" and #system.platform > 0)
     assert(type(system.arch) == "string" and #system.arch > 0)
     -- The host's modeled target: every one is little-endian, and the i686 and
@@ -48,26 +49,27 @@ function M.systemReportsExecutingAbiWithoutWorkers()
     assert(type(count) == "number" and count >= 1 and count == math.floor(count))
 end
 
-function M.secureRandomBytesSizesAndValidation()
+function M.secureRandomBytesSizesAndValidation(): nil
     for _, count in ipairs({0, 1, 32, 4096}) do
         assert(#os.randombytes(count) == count)
     end
     for _, count in ipairs({-1, 0.5, 1048577, math.huge, 0 / 0}) do
-        assert(not pcall(os.randombytes, count))
+        assert(not (pcall as any)(os.randombytes, count))
     end
     assert(random.randombytes == nil and random.sha256 == nil and random.uuid4 == nil and random.hmacSha256 == nil)
 end
 
-function M.identifiersAreMembersOfTheOsNamespace()
+function M.identifiersAreMembersOfTheOsNamespace(): nil
     assert(uuid.uuid(4):match("^%x%x%x%x%x%x%x%x%-%x%x%x%x%-4%x%x%x%-[89ab]%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$"))
     assert(uuid.uuid(7):match("^%x%x%x%x%x%x%x%x%-%x%x%x%x%-7%x%x%x%-[89ab]%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$"))
-    assert(uuid.uuid4 == nil and uuid.uuid7 == nil and uuid.v4 == nil, "the earlier spellings are gone")
+    local spellings: any = uuid
+    assert(spellings.uuid4 == nil and spellings.uuid7 == nil and spellings.v4 == nil, "the earlier spellings are gone")
 end
 
-function M.identifiersRejectMalformedProviderResults()
+function M.identifiersRejectMalformedProviderResults(): nil
     local valid4 = "12345678-1234-4abc-8def-123456789abc"
     local valid7 = "12345678-1234-7abc-bdef-123456789abc"
-    local values = {
+    local values: any = {
         17,
         "12345678-1234-4ABC-8def-123456789abc",
         "1234567-81234-4abc-8def-123456789abc",
@@ -120,11 +122,11 @@ function M.identifiersRejectMalformedProviderResults()
     assert(generated.uuid4() == valid4 and generated.uuid7() == valid7)
 end
 
-local TARGET_PROFILES = {{host = "native"}, {host = "browser", marker = "__nuppBrowser"},}
+local TARGET_PROFILES: any = {{host = "native"}, {host = "browser", marker = "__nuppBrowser"},}
 
-function M.hostAndVmBindingsSelectTheTargetImplementationOnce()
-    local instances = require("helpers.providerstate")
-    local cases = {
+function M.hostAndVmBindingsSelectTheTargetImplementationOnce(): nil
+    local instances = loader("helpers.providerstate")
+    local cases: any = {
         {
             module = "nupp.time",
             binding = "nupp.runtime.bindings.clock",
@@ -211,8 +213,8 @@ function M.hostAndVmBindingsSelectTheTargetImplementationOnce()
         for _, case in ipairs(cases) do
             local loaded, preloads, providers = {}, {}, {}
 
-            local function provide(name)
-                local provider = {}
+            local function provide(name: any)
+                local provider: any = {}
                 if case.member then
                     provider[case.member] = function()
                         return name
@@ -276,7 +278,7 @@ function M.hostAndVmBindingsSelectTheTargetImplementationOnce()
             preloads["nupp.workers.native"] = function()
                 error("the fixture must not execute a host bridge")
             end
-            local owned = {[case.module] = true}
+            local owned: any = {[case.module] = true}
             if case.cache then
                 owned[case.cache] = true
             end
@@ -285,7 +287,7 @@ function M.hostAndVmBindingsSelectTheTargetImplementationOnce()
             for _, sibling in ipairs(case.siblings or {}) do
                 owned[sibling] = true
             end
-            local globals = {}
+            local globals: any = {}
             if profile.marker then
                 globals[profile.marker] = {}
             end
@@ -319,22 +321,20 @@ function M.hostAndVmBindingsSelectTheTargetImplementationOnce()
                     assert(turnAvailable(), label .. ": an implementation without budgeting must be unbounded")
                     consumeTurn()
                     assert(turnAvailable(), label .. ": an unbounded turn must stay available")
-                    for _, member in ipairs({
-                        "install",
-                        "installDriver",
-                        "delegatedCanPark",
-                        "delegatedPark",
-                        "derive"
-                    }) do
+                    for _, member in ipairs(
+                        {"install", "installDriver", "delegatedCanPark", "delegatedPark", "derive"} as any
+                    ) do
                         assert(
                             host[
                                 member
                             ] == expected[
-                                ({
-                                    installDriver = "installdriver",
-                                    delegatedCanPark = "delegatedcanpark",
-                                    delegatedPark = "delegatedpark"
-                                })[member]
+                                (
+                                    {
+                                        installDriver = "installdriver",
+                                        delegatedCanPark = "delegatedcanpark",
+                                        delegatedPark = "delegatedpark"
+                                    } as any
+                                )[member]
                                 or member
                             ],
                             label .. ": " .. member .. " came from another provider"
@@ -343,7 +343,7 @@ function M.hostAndVmBindingsSelectTheTargetImplementationOnce()
                     assert(facade.install == nil, label .. ": the host surface is next door")
                     assert(facade.poll == expected.poll, label .. ": poll stays beside source")
                 elseif case.module == "nupp.workers" then
-                    local hooks = {
+                    local hooks: any = {
                         __scope = "openscope",
                         __settle = "settle",
                         __runScheduler = "runscheduler",
@@ -371,21 +371,21 @@ function M.hostAndVmBindingsSelectTheTargetImplementationOnce()
     end
 end
 
-function M.memoizedAppPathsAreRecreated()
-    local root = {}
+function M.memoizedAppPathsAreRecreated(): nil
+    local root: any = {}
     local resolved, created = 0, 0
-    local provider = {
+    local provider: any = {
         apppath = function()
-            resolved = resolved + 1
+            resolved += 1
             return root
         end,
-        createDirectory = function(path)
+        createDirectory = function(path: any)
             assert(path == root)
-            created = created + 1
+            created += 1
             return true
         end,
     }
-    local files = require("helpers.providerstate").load("files", provider)
+    local files = loader("helpers.providerstate").load("files", provider)
     files.setappid("example", "application-path-test")
 
     assert(files.appdir("data") == root)
@@ -394,8 +394,8 @@ function M.memoizedAppPathsAreRecreated()
     assert(created == 1, "a cached root is recreated if the caller removed it")
 end
 
-function M.suspensionProvidersPublishCompleteTurnBudgetsOrNone()
-    local load = require("helpers.providerstate").instance(
+function M.suspensionProvidersPublishCompleteTurnBudgetsOrNone(): nil
+    local load = loader("helpers.providerstate").instance(
         {['nupp.suspension'] = true, ['nupp.suspension.selected'] = true},
         {['nupp.runtime.target'] = {dialect = "luajit", host = "native"},},
         {
@@ -422,8 +422,8 @@ function M.suspensionProvidersPublishCompleteTurnBudgetsOrNone()
     assert(tostring(problem):find("every turn-budget operation or none", 1, true), tostring(problem))
 end
 
-function M.suspensionProvidersPublishTheirDriverSeam()
-    local load = require("helpers.providerstate").instance(
+function M.suspensionProvidersPublishTheirDriverSeam(): nil
+    local load = loader("helpers.providerstate").instance(
         {['nupp.suspension'] = true, ['nupp.suspension.selected'] = true},
         {['nupp.runtime.target'] = {dialect = "luajit", host = "native"},},
         {
@@ -449,9 +449,9 @@ function M.suspensionProvidersPublishTheirDriverSeam()
     )
 end
 
-function M.moduleStagingDistinguishesTheHostFromTheVm()
-    local surface = require("nupp.compiler.standardsurface")
-    local expectations = {
+function M.moduleStagingDistinguishesTheHostFromTheVm(): nil
+    local surface = loader("nupp.compiler.standardsurface")
+    local expectations: any = {
         {"nupp.io.internal.nativebuffer", true, true},
         {"nupp.runtime.provider.nativestorage", true, true},
         {"bit", true, true},
@@ -476,16 +476,16 @@ function M.moduleStagingDistinguishesTheHostFromTheVm()
     end
 end
 
-function M.browserMemoryIsTheActiveGuestTransport()
-    local instances = require("helpers.providerstate")
+function M.browserMemoryIsTheActiveGuestTransport(): nil
+    local instances = loader("helpers.providerstate")
     local name = "nupp.runtime.browser.memory"
-    local guestMemory = {}
-    local owned = {[name] = true}
+    local guestMemory: any = {}
+    local owned: any = {[name] = true}
 
     local guest = instances.instance(owned, {}, nil, {__nuppBrowser = {memory = guestMemory},})
     assert(guest(name) == guestMemory, "the active LuaJIT browser guest supplies its memory transport")
 
-    for _, globals in ipairs({{__nuppBrowser = {}}, {}}) do
+    for _, globals in ipairs({{__nuppBrowser = {}}, {}} as any) do
         local missing = instances.instance(owned, {}, nil, globals)
         local ok, problem = pcall(missing, name)
         assert(not ok and tostring(problem):find("memory transport is unavailable", 1, true), tostring(problem))
