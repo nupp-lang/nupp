@@ -317,12 +317,12 @@ export function eqF64x2(
     local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
     local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
     local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
-    if native.loadFloat(left, 0) == native.loadFloat(right, 0) then
+    if native.fromBits(native.load64(left, 0)) == native.fromBits(native.load64(right, 0)) then
         native.store64(out, 0, 0xffffffffffffffffULL)
     else
         native.store64(out, 0, 0ULL)
     end
-    if native.loadFloat(left, 8) == native.loadFloat(right, 8) then
+    if native.fromBits(native.load64(left, 8)) == native.fromBits(native.load64(right, 8)) then
         native.store64(out, 8, 0xffffffffffffffffULL)
     else
         native.store64(out, 8, 0ULL)
@@ -601,12 +601,12 @@ export function ltF64x2(
     local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
     local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
     local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
-    if native.loadFloat(left, 0) < native.loadFloat(right, 0) then
+    if native.fromBits(native.load64(left, 0)) < native.fromBits(native.load64(right, 0)) then
         native.store64(out, 0, 0xffffffffffffffffULL)
     else
         native.store64(out, 0, 0ULL)
     end
-    if native.loadFloat(left, 8) < native.loadFloat(right, 8) then
+    if native.fromBits(native.load64(left, 8)) < native.fromBits(native.load64(right, 8)) then
         native.store64(out, 8, 0xffffffffffffffffULL)
     else
         native.store64(out, 8, 0ULL)
