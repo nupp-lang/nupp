@@ -680,6 +680,11 @@ or true then` is not reported. Nor is a right side that may itself be falsy,
 which is boolean logic, nor a chain `a and x or b and y or z`, nor
 `(c and x) or y`, whose parentheses say the grouping is meant.
 
+The cost of that is one gap: `enabled or fallback`, with `enabled: boolean?` and
+`fallback: boolean`, still turns an explicit `false` into `fallback` and is not
+reported, because it reads exactly like the boolean logic the lint leaves alone.
+In this repository every such line was plain logic.
+
 ## Categories
 
 Every lint declares one of four, which is what a project configures when it
