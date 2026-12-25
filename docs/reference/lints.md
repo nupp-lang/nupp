@@ -165,10 +165,10 @@ different literals, where the first body does not assign that name.
 ::: code-group
 ```nupp:fragment [src/else-if.nupp]
 if primary then
-    usePrimary()
+    useprimary()
 else
     if fallback then
-        useFallback()
+        usefallback()
     end
 end
 ```

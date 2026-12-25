@@ -83,7 +83,7 @@ end
 export function analyze(module: any, name: string): any
     local fn: any = nil
     for _, candidate in ipairs(module.functions) do
-        if candidate.name == name and not candidate.nested and candidate.node.aotTarget == "gpu" then
+        if candidate.name == name and not candidate.nested and candidate.node.gpuKernel == true then
             if fn ~= nil then
                 refuse(candidate.node, "more than one checked GPU kernel is named " .. name)
             end

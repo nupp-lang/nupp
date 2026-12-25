@@ -66,8 +66,8 @@ awaited and every path out by return or error.
 ```nupp:fragment
 do
     local scope = tasks.scope()
-    scope:work(snapshot, jobs.rebuildIndex)
-end -- rebuildIndex has settled here
+    scope:work(snapshot, jobs.rebuildindex)
+end -- rebuildindex has settled here
 ```
 
 `Task:await()` returns exactly the values the function returns. The argument
@@ -106,17 +106,17 @@ waits for it, and the children wait together, so every item is on a lane at
 once.
 
 ```nupp:fragment
-export function hashEach(inputs: {string}): {string}
+export function hasheach(inputs: {string}): {string}
     local hashed: {string} = {}
 
-    local function hashInto(index: integer, bytes: string): nil
+    local function hashinto(index: integer, bytes: string): nil
         local lane = tasks.scope()
         hashed[index] = lane:work(bytes, jobs.hash):await()
     end
 
     local scope = tasks.scope()
     for index, bytes in ipairs(inputs) do
-        scope:spawn(index, bytes, hashInto)
+        scope:spawn(index, bytes, hashinto)
     end
 
     return hashed
@@ -137,7 +137,7 @@ The calling thread has nothing to do while lanes run. Give it a share when the
 work divides:
 
 ```nupp:fragment
-export function bothHashes(left: string, right: string): (string, string)
+export function bothhashes(left: string, right: string): (string, string)
     local scope = tasks.scope()
     const task = scope:work(right, jobs.hash)
     const mine = jobs.hash(left)
@@ -153,12 +153,12 @@ message spends longer being sent than being run. Submit chunks of a list rather
 than its elements when the work per element is small:
 
 ```nupp:fragment
-export function hashChunks(inputs: {string}, size: integer): {string}
+export function hashchunks(inputs: {string}, size: integer): {string}
     local chunks: {{string}} = {}
 
-    local function hashChunk(at: integer, chunk: {string}): nil
+    local function hashchunk(at: integer, chunk: {string}): nil
         local lane = tasks.scope()
-        chunks[at] = lane:work(chunk, jobs.hashAll):await()
+        chunks[at] = lane:work(chunk, jobs.hashall):await()
     end
 
     do
@@ -170,7 +170,7 @@ export function hashChunks(inputs: {string}, size: integer): {string}
                 chunk[#chunk + 1] = inputs[offset]
             end
             count = count + 1
-            scope:spawn(count, chunk, hashChunk)
+            scope:spawn(count, chunk, hashchunk)
         end
     end
 
@@ -185,7 +185,7 @@ export function hashChunks(inputs: {string}, size: integer): {string}
 end
 ```
 
-`jobs.hashAll` is the ordinary loop over `jobs.hash`, exported like anything
+`jobs.hashall` is the ordinary loop over `jobs.hash`, exported like anything
 else. Lanes are bounded by the host's processor count, so a chunk count near
 that number is the useful knob; ten thousand one-element tasks queue behind the
 same lanes and pay ten thousand copies to do it.
@@ -219,7 +219,7 @@ const tasks = coroutine
 
 -- Submitting this raises at the work call: a worker task cannot open another
 -- worker scope.
-export function countAll(shards: {{string}}): integer
+export function countall(shards: {{string}}): integer
     local total: integer = 0
     local scope = tasks.scope()
     for _, paths in ipairs(shards) do
@@ -240,20 +240,20 @@ operation to the shared scheduler. A tree of work becomes a flat submission of
 its leaves:
 
 ```nupp:fragment
-const indexJobs = jobs.index
+const indexjobs = jobs.index
 
-export function countAll(shards: {{string}}): number
+export function countall(shards: {{string}}): number
     local total: number = 0
 
-    local function countShard(paths: {string}): nil
+    local function countshard(paths: {string}): nil
         local lane = tasks.scope()
-        total = total + lane:work(paths, indexJobs.count):await()
+        total = total + lane:work(paths, indexjobs.count):await()
     end
 
     do
         local scope = tasks.scope()
         for _, paths in ipairs(shards) do
-            scope:spawn(paths, countShard)
+            scope:spawn(paths, countshard)
         end
     end
 
@@ -373,13 +373,13 @@ from a loaded module is sendable with no captures:
 module image.jobs
 
 export function resize(input: string, width: integer): string
-    return resizeBytes(input, width)
+    return resizebytes(input, width)
 end
 ```
 
 ```nupp:fragment
-const imageJobs = image.jobs
-const task = scope:work(bytes, 320, imageJobs.resize)
+const imagejobs = image.jobs
+const task = scope:work(bytes, 320, imagejobs.resize)
 ```
 
 The function reference is also the build dependency. The binary automatically
@@ -389,10 +389,10 @@ An eligible function literal is sendable too. Its activation-local captures are
 snapshotted when the literal is created and copied with the explicit arguments:
 
 ```nupp:fragment
-scope:work(bytes, |input: string| -> imageJobs.resize(input, requestedWidth))
+scope:work(bytes, |input: string| -> imagejobs.resize(input, requestedwidth))
 ```
 
-The binding `requestedWidth` must be initialized and never reassigned. Its value
+The binding `requestedwidth` must be initialized and never reassigned. Its value
 must be copyable, just like an explicit argument. The source file must declare a
 module so a worker state has a stable place to load the outlined body. The local
 value is still an ordinary closure when called directly; outlining is additional
@@ -470,7 +470,7 @@ local scope = tasks.scope()
 const row = jobs.Row(name = "a")
 
 -- The lane receives its own jobs.Row metatable, so its methods work there.
-scope:work(row, jobs.displayRow)
+scope:work(row, jobs.displayrow)
 
 const plain = {name = "a"}
 

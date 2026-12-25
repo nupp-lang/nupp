@@ -3377,9 +3377,9 @@ end
 function M.generatedApiPointersResolveWithoutInventingASourceFile()
     local page = {source = "docs/learn/language/annotations.md", path = "learn/language/annotations"}
     local pages = {page, {path = "api", title = "API reference", api = true}}
-    local markdown = "[`@aot`](../../api.md#annotation-aot)"
+    local markdown = "[`@gpu`](../../api.md#annotation-gpu)"
     local rewritten = urls.rewriteConfiguredPageLinks(markdown, page, pages, "learn/language/annotations/index.html")
-    assert(rewritten == "[`@aot`](../../../api/index.html#annotation-aot)", rewritten)
+    assert(rewritten == "[`@gpu`](../../../api/index.html#annotation-gpu)", rewritten)
     assert(not pages[2].source, "a generated API pointer pretended to be a handwritten file")
 end
 
@@ -5497,28 +5497,25 @@ function M.annotationsUseTheRegistryAndTheCommonDeclarationModel()
     assert(members.complete.type == "type?" and members.complete.annotationMember.reference)
     assert(members.name.type == "string | nil" and members.name.annotationMember.optional)
     assert(items["@syntax"].members[1].name == "value" and items["@syntax"].members[1].type == "string")
-    assert(require("nupp.tools.doc.api").displaySignature(items["@aot"]) == "@aot(...)")
+    assert(require("nupp.tools.doc.api").displaySignature(items["@gpu"]) == "@gpu")
     assert(not items["@syntax"].members[1].annotationMember.optional)
     local page = assert(stdlib.page({}))
     assert(#page.navigation.annotations == #declarations)
-    assert(page.markdown:find('<a id="annotation-aot"></a>', 1, true))
+    assert(page.markdown:find('<a id="annotation-gpu"></a>', 1, true))
     assert(page.markdown:find("## Annotations", 1, true))
-    assert(page.markdown:find("### `@aot` _annotation_", 1, true))
+    assert(page.markdown:find("### `@gpu` _annotation_", 1, true))
     assert(page.markdown:find("#### Values", 1, true))
-    assert(not page.markdown:find("@aot ...", 1, true), "annotation schemas were printed as record members")
-    assert(
-        page.markdown:find("required whole-function ahead-of-time compilation contract", 1, true),
-        "the AOT contract prose was lost"
-    )
+    assert(not page.markdown:find("@gpu ...", 1, true), "annotation schemas were printed as record members")
+    assert(page.markdown:find("GPU map kernel", 1, true), "the GPU kernel prose was lost")
     local model = json.decode(doc.json({}, declarations))
     assert(#model.annotations == #declarations)
     assert(model.annotations[1].annotation.fileDirective)
-    assert(doc.markdown({}, nil, nil, nil, declarations):find("## `@aot` _annotation_", 1, true))
+    assert(doc.markdown({}, nil, nil, nil, declarations):find("## `@gpu` _annotation_", 1, true))
     local rendered = require("nupp.tools.doc.html").markdownHtml(page.markdown, {})
     assert(rendered:find('nuppdoc-kind-annotation">Annotation</span>', 1, true), rendered)
     local _, matchingIds = rendered:gsub('id="annotation%-annotation"', "")
     assert(matchingIds == 1, "the canonical annotation anchor collides with its heading")
-    assert(rendered:find('id="annotation-aot"', 1, true), "a distinct explicit declaration anchor was removed")
+    assert(rendered:find('id="annotation-gpu"', 1, true), "a distinct explicit declaration anchor was removed")
 end
 
 function M.userAnnotationDefinitionsHaveTheSameDeclarationKind()

@@ -53,10 +53,9 @@ The VM can use just-in-time (JIT) compilation for hot functions. The
 bytecode listing shows what the VM starts with. Use a benchmark to measure
 the cost of executing it, including any warm-up.
 
-For [ahead-of-time compilation](ahead-of-time/index.md), `@aot` checks a
-function against a restricted set of operations. A
-[GPU kernel](ahead-of-time/gpu.md) also needs a binary target with
-`aot = "require"` and GPU support enabled.
+Use ordinary functions for CPU code, including [SIMD loops](ahead-of-time/simd-programming.md).
+To compile a [GPU kernel](ahead-of-time/gpu.md), mark the function with `@gpu`
+and enable GPU support on the binary target.
 
 ## Measuring
 
@@ -65,5 +64,5 @@ costs:
 
 - [Benchmarks](benchmarks.md) runs each case in its own process, replicates
   across processes, and says when a difference is not yet a difference.
-- [Ahead-of-time compilation](ahead-of-time/index.md) covers `@aot` and vector
-  code through `simd`.
+- [Ahead-of-time compilation](ahead-of-time/index.md) covers the build settings
+  for GPU kernels.

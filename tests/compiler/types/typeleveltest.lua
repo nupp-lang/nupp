@@ -2612,7 +2612,7 @@ end
 function M.exactReducerLifecycleAndTypesAreChecked()
     local source = [[
 local simd = require("simd")
-@aot
+@gpu
 local function total(seed: uint32): uint32
     local fold = simd.reducer.wrappingsum(table.Array.uint32, seed)
     for i = 1, 4 do
@@ -2775,7 +2775,7 @@ function M.reducerLifecyclesAreCheckedWithoutTargetLowering()
         table.concat(
             {
                 'local simd = require("simd")',
-                "@aot",
+                "@gpu",
                 "local function total(): number",
                 "   local sum = simd.reducer.orderedsum(0.0)",
                 "   for i = 1, 4 do",
@@ -2793,7 +2793,7 @@ function M.reducerLifecyclesAreCheckedWithoutTargetLowering()
         table.concat(
             {
                 'local simd = require("simd")',
-                "@aot",
+                "@gpu",
                 "local function total(): number",
                 "   local sum = simd.reducer.orderedsum(0.0)",
                 "   local copy = sum",

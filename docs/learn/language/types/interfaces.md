@@ -299,7 +299,7 @@ An interface or record may declare how an operator behaves on it:
 
 ```nupp
 local interface Component
-    componentName: string
+    componentname: string
     metamethod __call: function(self, ...: any): self
 end
 

@@ -36,7 +36,7 @@ record explain.Entry
     right: string?
 
     --- Whether the rule is only reported for a build target whose `aot` policy
-    --- compiles `@aot` functions, which is every policy but `off`. A file checked
+    --- compiles `@gpu` functions, which is every policy but `off`. A file checked
     --- on its own, or under `off`, is never lowered, so its `wrong` checks clean.
     aot: boolean
 
@@ -854,6 +854,19 @@ return use
         docs = "docs/learn/projects/build.md#editions",
     },
     {
+        code = "NUPP2157",
+        summary = "A site `nupp migrate --edition 2` cannot rewrite",
+        rule = "The edition 2 migration rewrites what it can follow from the checked types "
+        .. "and reports every other site edition 2 reads differently, with its rule and its "
+        .. "reason, leaving it unchanged: a position held in a name it cannot follow, a "
+        .. "numeric key into a table with no declared type, a string made from bytes, a file "
+        .. "read or C that is used as more than bytes, a long sized name the package declares "
+        .. "as a type of its own, or a constant no edition 2 type holds. Rewrite the site by hand in "
+        .. "edition 2's terms.",
+        related = {"NUPP2152", "NUPP2156"},
+        docs = "docs/learn/projects/build.md#migrating-to-edition-2",
+    },
+    {
         code = "NUPP2154",
         summary = "An empty `{}` in an edition 2 package has no type to take",
         rule = "Edition 2 has no untyped table: a `{}` takes the type its destination expects, "
@@ -879,13 +892,14 @@ return use
     },
     {
         code = "NUPP2156",
-        summary = "A library function that reports a 1-based position is called in an edition 2 package",
-        rule = "Edition 2 positions start at 0. The checker shifts the positions passed to the "
-        .. "library's position functions, but a function whose result is a position, such as "
-        .. "`string.find`, `utf8.offset` or `ipairs` outside a loop header, would answer from 1, "
-        .. "so edition 2 refuses it.",
-        wrong = "local at = string.find(\"ab\", \"b\")\nreturn at\n",
-        right = "local last = (\"ab\"):sub(1, 1)\nreturn last\n",
+        summary = "A library position an edition 2 package cannot count from 0 is used",
+        rule = "Edition 2 positions start at 0. The checker moves the positions passed to the "
+        .. "library's position functions and the ones `string.find` and `utf8.decodeat` report, "
+        .. "but a position capture, `()`, in a constant pattern would still answer from 1, and "
+        .. "a position function the library does not have yet has no edition 2 binding, so "
+        .. "edition 2 refuses both.",
+        wrong = "local at = string.find(\"ab\", \"()b\")\nreturn at\n",
+        right = "local at = string.find(\"ab\", \"b\")\nreturn at\n",
         edition = 2,
         related = {"NUPP2152"},
         docs = "docs/learn/projects/build.md#editions",
@@ -1679,19 +1693,11 @@ ENTRIES[
     #ENTRIES + 1
 ] = {
     code = "NUPP2902",
-    summary = "`@aot` is attached to something that is not a whole function",
-    rule = "`@aot` compiles one complete function and puts a wrapper in front of the "
-    .. "function value callers see. A constructor and an inline interface requirement "
-    .. "are neither: the compiler generates code around both, and neither is a value "
-    .. "the wrapper can stand in front of. A function nested inside another function "
-    .. "is a fresh value on every call of the one holding it, which is not something "
-    .. "one wrapper can stand in front of either. Move the work into an ordinary "
-    .. "top-level function and annotate that, then call it from wherever it was.",
-    wrong = "local record Point\n    x: number\n    @aot\n    constructor(self, x: number)\n"
+    summary = "`@gpu` needs a top-level local function",
+    rule = "Declare the kernel as a local function at module scope. Constructors, methods, nested functions and inline requirements cannot be kernels.",
+    wrong = "local record Point\n    x: number\n    @gpu\n    constructor(self, x: number)\n"
     .. "        self.x = x\n    end\nend\n",
-    right = "@aot\nlocal function scaled(x: number): number\n    return x * 2.0\nend\n\n"
-    .. "local record Point\n    x: number\n    constructor(self, x: number)\n"
-    .. "        self.x = scaled(x)\n    end\nend\n",
+    right = "local record Point\n    x: number\n    constructor(self, x: number)\n        self.x = x * 2.0\n    end\nend\n",
     related = {"NUPP2903"},
     docs = "docs/learn/performance/ahead-of-time/index.md#annotation-guarantees",
 }
@@ -1700,18 +1706,12 @@ ENTRIES[
     #ENTRIES + 1
 ] = {
     code = "NUPP2903",
-    summary = "An `@aot` body contains a construct with no AOT IR representation",
-    rule = "The body of an `@aot` function is ordinary Nupp, but only the part of it "
-    .. "the AOT IR can represent. The IR has no closure, table, interpolated string, "
-    .. "vararg, `goto`, dynamic call, or unsafe operation, so a body containing one "
-    .. "cannot compile ahead of time and says so here rather than failing in a "
-    .. "backend. Rewrite the body without it, or remove `@aot` and let the function "
-    .. "run as ordinary Nupp.",
-    wrong = "@aot\nlocal function total(scale: number): number\n"
+    summary = "A GPU kernel uses an unsupported construct",
+    rule = "The GPU cannot run nested functions, constructor calls, interpolated strings, varargs, `goto` or unsafe operations. Move that work outside the kernel or remove `@gpu` to run the function on the CPU.",
+    wrong = "@gpu\nlocal function total(scale: number): number\n"
     .. "    local function double(x: number): number\n        return x * 2.0\n    end\n\n"
     .. "    return double(scale)\nend\n",
-    right = "local function double(x: number): number\n    return x * 2.0\nend\n\n"
-    .. "@aot\nlocal function total(scale: number): number\n    return double(scale)\nend\n",
+    right = "local function total(scale: number): number\n    return scale * 2.0\nend\n",
     related = {"NUPP2902"},
     docs = "docs/learn/performance/ahead-of-time/index.md#annotation-guarantees",
 }
@@ -1738,8 +1738,8 @@ ENTRIES[
     #ENTRIES + 1
 ] = {
     code = "NUPP2905",
-    summary = "A retired lowering refused an `@aot` body",
-    rule = "This diagnostic belonged to the structured AOT lowering, which the typed control-flow graph replaced and which reported it while lowering an `@aot` body under `aot = \"require\"`. An `@aot` function now runs on the VM as ordinary Nupp, so nothing reports this code.",
+    summary = "A retired lowering refused a function body",
+    rule = "The compiler no longer reports this diagnostic. It belonged to the retired structured AOT lowering.",
     related = {"NUPP2903", "NUPP2906"},
     docs = "docs/learn/performance/ahead-of-time/index.md#annotation-guarantees",
 }
@@ -1749,7 +1749,7 @@ ENTRIES[
 ] = {
     code = "NUPP2906",
     summary = "A retired lowering refused a vector lane its tier lacks",
-    rule = "This diagnostic belonged to the structured AOT lowering, which the typed control-flow graph replaced and which reported it while lowering an `@aot` body under `aot = \"require\"`. Explicit SIMD code runs on the VM, which lays out a fixed species at its own width, so nothing reports this code.",
+    rule = "The compiler no longer reports this diagnostic. It belonged to the retired structured AOT lowering.",
     related = {"NUPP2905"},
     docs = "docs/learn/performance/ahead-of-time/simd-programming.md#prefix-scans",
 }
@@ -1759,7 +1759,7 @@ ENTRIES[
 ] = {
     code = "NUPP2907",
     summary = "A retired lowering refused a GPU kernel",
-    rule = "This diagnostic belonged to the structured AOT lowering, which the typed control-flow graph replaced and which reported it while lowering an `@aot` body under `aot = \"require\"`. GPU kernels are lowered through the typed graph, whose subset the GPU page describes, so nothing reports this code.",
+    rule = "The compiler no longer reports this diagnostic. It belonged to the retired structured AOT lowering.",
     related = {"NUPP2905"},
     docs = "docs/learn/performance/ahead-of-time/gpu.md#inspection-and-limits",
 }
@@ -1769,41 +1769,26 @@ ENTRIES[
 ] = {
     code = "NUPP2908",
     summary = "A retired lowering refused a const-specialized family",
-    rule = "This diagnostic belonged to the structured AOT lowering, which the typed control-flow graph replaced and which reported it while lowering an `@aot` body under `aot = \"require\"`. Without that lowering there are no per-constant bodies to cap, so nothing reports this code.",
+    rule = "The compiler no longer reports this diagnostic. It belonged to the retired structured AOT lowering.",
     related = {"NUPP2905"},
-    docs = "docs/learn/performance/ahead-of-time/index.md#const-specialized-families",
+    docs = "docs/learn/performance/ahead-of-time/index.md#annotation-guarantees",
 }
 
 ENTRIES[
     #ENTRIES + 1
 ] = {
     code = "NUPP2910",
-    summary = "A native-only `@aot` entry is used where Lua would execute it",
-    rule = "An `@aot` function whose signature carries a `simd.Vector` or a `simd.Mask` "
-    .. "is native-only: a register holds such a value and Lua has nothing to hand "
-    .. "through the parameter or receive from the result, so the build gives it no "
-    .. "Lua wrapper and it is called only from another `@aot` function. Every use "
-    .. "outside one -- a call, an argument, a return, a field store -- is refused "
-    .. "where it is written, for a target whose policy compiles. The member the "
-    .. "module exports it under and the binding another module imports it through "
-    .. "are admitted, because the native call resolves through them without reading "
-    .. "a Lua value. Move the call into an `@aot` function, or give the entry a "
-    .. "span and scalar signature.",
-    wrong = "local array = require(\"nupp.array\")\nlocal simd = require(\"simd\")\n\n@aot\n"
+    summary = "A CPU caller uses a kernel with a native-only signature",
+    rule = "Code running on the CPU cannot pass a SIMD vector or mask across the kernel boundary. Use spans and scalar parameters for a GPU map, or keep the SIMD helper as an ordinary function.",
+    wrong = "local array = require(\"nupp.array\")\nlocal simd = require(\"simd\")\n\n@gpu\n"
     .. "local function twice(value: simd.Vector<float32, simd.Preferred>): simd.Vector<float32, simd.Preferred>\n"
     .. "    return value + value\nend\n\n"
-    .. "local function fromLua(): simd.Vector<float32, simd.Preferred>\n"
+    .. "local function caller(): simd.Vector<float32, simd.Preferred>\n"
     .. "    local species = simd.species(array.float)\n    return twice(species:splat(1.0))\nend\n\n"
-    .. "return {twice = twice, fromLua = fromLua}\n",
-    right = "local array = table.Array\nlocal span = require(\"bytes.span\")\n"
-    .. "local simd = require(\"simd\")\n\n@aot\n"
+    .. "return {twice = twice, caller = caller}\n",
+    right = "local simd = require(\"simd\")\n"
     .. "local function twice(value: simd.Vector<float32, simd.Preferred>): simd.Vector<float32, simd.Preferred>\n"
-    .. "    return value + value\nend\n\n@aot\n"
-    .. "local function apply(exclusive output: span.WriteSpan<float32>, borrows input: span.Span<float32>): nil\n"
-    .. "    assert(#output == #input, \"length mismatch\")\n    local species = simd.species(array.float)\n"
-    .. "    for at, active in species:over(#input) do\n"
-    .. "        species:store(output, at, twice(species:load(input, at, active)), active)\n    end\nend\n\n"
-    .. "return {twice = twice, apply = apply}\n",
+    .. "    return value + value\nend\nreturn twice\n",
     aot = true,
     related = {"NUPP2905"},
     docs = "docs/learn/performance/ahead-of-time/simd-programming.md#native-only-entries",
@@ -1819,11 +1804,11 @@ ENTRIES[
     .. "stores, in native code or as ordinary Lua, so the two never disagree "
     .. "about who sees a write. Construct a new aggregate with the field changed.",
     wrong = "local simd = require(\"simd\")\n\nlocal struct Pair\n"
-    .. "    re: simd.Vector<float32, simd.Preferred>\n    im: simd.Vector<float32, simd.Preferred>\nend\n\n@aot\n"
+    .. "    re: simd.Vector<float32, simd.Preferred>\n    im: simd.Vector<float32, simd.Preferred>\nend\n\n"
     .. "local function conjugate(z: Pair): Pair\n    z.im = -z.im\n    return z\nend\n\n"
     .. "return {conjugate = conjugate, Pair = Pair}\n",
     right = "local simd = require(\"simd\")\n\nlocal struct Pair\n"
-    .. "    re: simd.Vector<float32, simd.Preferred>\n    im: simd.Vector<float32, simd.Preferred>\nend\n\n@aot\n"
+    .. "    re: simd.Vector<float32, simd.Preferred>\n    im: simd.Vector<float32, simd.Preferred>\nend\n\n"
     .. "local function conjugate(z: Pair): Pair\n    return Pair(z.re, -z.im)\nend\n\n"
     .. "return {conjugate = conjugate, Pair = Pair}\n",
     related = {"NUPP2910"},
@@ -1849,10 +1834,8 @@ ENTRIES[
     #ENTRIES + 1
 ] = {
     code = "NUPP2909",
-    summary = "A file given to AOT compilation has no `@aot` function",
-    rule = "Lowering a file that has no `@aot` function produces nothing. A build or a "
-    .. "check that merely finds the word `@aot` in a file's text treats that as no "
-    .. "work rather than reporting it, which is why there is no example program here.",
+    summary = "A file had no entry for the retired AOT lowering",
+    rule = "The current compiler skips files without kernels. It no longer reports this diagnostic.",
     related = {"NUPP2905"},
     docs = "docs/learn/performance/ahead-of-time/index.md#annotation-guarantees",
 }
@@ -2047,8 +2030,8 @@ ENTRIES[
     code = "NUPP2112",
     summary = "An annotation is applied where its definition forbids it, or with arguments outside its declared shape",
     rule = "A definition's `targets` set is the complete list of constructs an application may decorate, and its argument policy (none, names, effects, warnings, typed) is the complete shape its arguments may take. An application outside either is refused rather than silently accepted.",
-    wrong = "@aot\nlocal x = 1\n\nreturn x\n",
-    right = "@aot\nlocal function f(): nil\nend\n\nreturn f\n",
+    wrong = "@gpu\nlocal x = 1\n\nreturn x\n",
+    right = "@gpu\nlocal function f(): nil\nend\n\nreturn f\n",
     related = {"NUPP2111", "NUPP2115"},
     docs = "docs/learn/language/annotations.md#attachment-targets",
 }

@@ -121,7 +121,6 @@ end
 ---
 --- @raises string when the native builder cannot be loaded, value allocation fails,
 --- or the builder rejects a malformed escaped string
-@aot
 local function decodeFused<const Variant: integer>(
     borrows source: string | Buffer,
     variant: Variant,

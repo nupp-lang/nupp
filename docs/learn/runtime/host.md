@@ -31,9 +31,9 @@ local host = os.host
 
 --- Returns the host's id for the decoded image, and its width and height.
 local type DecodeImage = function(url: string): (integer, integer, integer)
-local decodeImage = host.bind<DecodeImage>("app.image.decode")
+local decodeimage = host.bind<DecodeImage>("app.image.decode")
 
-local id, width, height = decodeImage(url = "sprites.png")
+local id, width, height = decodeimage(url = "sprites.png")
 ```
 
 A call suspends through [](coroutine.suspend) until the host answers, so it
@@ -84,11 +84,11 @@ results where no task is waiting. It must not suspend, so it releases through
 local host = os.host
 
 local type ReleaseImage = function(id: integer): nil
-local releaseImage = host.bindpost<ReleaseImage>("app.image.release")
+local releaseimage = host.bindpost<ReleaseImage>("app.image.release")
 
 local type DecodeImage = function(url: string): (integer, integer, integer)
-local decodeImage = host.bind<DecodeImage>("app.image.decode",
-    late = function(id: any, ...: any): nil releaseImage(id) end)
+local decodeimage = host.bind<DecodeImage>("app.image.decode",
+    late = function(id: any, ...: any): nil releaseimage(id) end)
 ```
 
 A kind without `late` drops a late answer. The host owns a result until the
@@ -118,7 +118,7 @@ input:observe(1, PointerMove, |move| -> print(move.x, move.y), "cursor")
 local route = host.route("app.pointer.move", PointerMove, input, 1, "latest")
 
 local type Packet = function(borrows packet: span.Span<uint8>): nil
-local sendPacket = host.bindsend<Packet>("app.render.packet", "latest")
+local sendpacket = host.bindsend<Packet>("app.render.packet", "latest")
 ```
 
 Messages arrive at a turn boundary and an event nothing observes is never

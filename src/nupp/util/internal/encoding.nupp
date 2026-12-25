@@ -56,7 +56,6 @@ local function reversed(word: uint32): uint32
 end
 
 --- @raises string when the builder cannot allocate or publish
-@aot
 local function encodeAot(source: string, nullValue: any): any
     local length = valuebuilder.len(source)
     -- Four output bytes per three input, about `1.34n`. There is no division
@@ -195,10 +194,7 @@ local function encodeAot(source: string, nullValue: any): any
 end
 
 --- Publishes `nullValue` rather than a string when the text holds a character
---- outside the alphabet. An `@aot` body has no `error` of its own, and the
---- caller cannot be asked to pre-scan the input without paying for the scan
---- twice, so invalidity leaves through the value and `base64.decode` raises.
-@aot
+--- outside the alphabet. The caller raises the error without a second scan.
 local function decodeAot(text: string, nullValue: any): any
     local length = valuebuilder.len(text)
     local builder = valuebuilder.newsized(nullValue, u32(2), add(length, u32(4)))

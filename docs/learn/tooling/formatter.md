@@ -241,7 +241,7 @@ of the same character at least as long as their opener.
 ---
 --- @param id the stable account identifier, which the caller reads from the
 ---     account service's own registry
-local function openSession(id: uint64): Session
+local function open(id: uint64): Session
 ```
 
 ### Method parentheses

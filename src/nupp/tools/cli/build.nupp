@@ -123,6 +123,7 @@ local REPORT_SCHEMA = {
                 totalMs = {type = "number", description = "Wall-clock milliseconds for the whole build."},
                 compiledModules = {type = "integer"},
                 reusedModules = {type = "integer"},
+                queries = require("nupp.tools.cli.report").QUERIES,
                 parallel = require("nupp.tools.cli.report").PARALLEL,
                 phases = {
                     type = "array",
@@ -131,7 +132,7 @@ local REPORT_SCHEMA = {
                     .. "A target with an ahead-of-time policy accounts for it separately "
                     .. "under aot:lookup, aot:check, aot:lower, aot:verify, aot:emit, aot:reuse, "
                     .. "aot:compile and aot:link -- respectively testing whether a completed policy "
-                    .. "may be reused, checking the sources that carry an @aot body, "
+                    .. "may be reused, checking the sources that carry a @gpu body, "
                     .. "lowering them, verifying the lowered IR against the target, "
                     .. "writing the LLVM IR and the bindings, deciding what may be reused, "
                     .. "compiling objects or Wasm modules in process, and archiving or "
@@ -162,14 +163,10 @@ local REPORT_SCHEMA = {
                     type = "array",
                     description = "The costliest modules, longest first, each charged "
                     .. "for its own checking and generation and not for its dependencies'.",
-                    items = {
-                        type = "object",
-                        properties = {module = {type = "string"}, durationMs = {type = "number"}},
-                        required = {"module", "durationMs"},
-                    },
+                    items = require("nupp.tools.cli.report").SLOWEST_ITEM,
                 },
             },
-            required = {"totalMs", "compiledModules", "reusedModules", "phases", "slowest",},
+            required = {"totalMs", "compiledModules", "reusedModules", "queries", "phases", "slowest",},
         },
         ok = {type = "boolean", description = "Whether the build completed. False when a " .. "diagnostic stopped it."},
         builtins = {

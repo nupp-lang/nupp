@@ -18,7 +18,7 @@ nupp task start
 ```
 
 In the new project's `src` directory, `main.nupp` calls
-`greeting.forName("world")`. Edit `greeting.nupp` to change the message.
+`greeting.hello("world")`. Edit `greeting.nupp` to change the message.
 To see a type error, pass `42` instead of `"world"` in `main.nupp` and
 run `nupp check`.
 

@@ -133,7 +133,7 @@ function Prefix:__len(): integer
     return self.limit > 0 and self.limit or 0
 end
 
-local function nextMember(state: any, previous: any): ((integer, true) | (nil))
+local function nextmember(state: any, previous: any): ((integer, true) | (nil))
     local prefix = state as Prefix
     local index = (previous or 0) as integer
     if index < prefix.limit then
@@ -144,7 +144,7 @@ local function nextMember(state: any, previous: any): ((integer, true) | (nil))
 end
 
 function Prefix:__pairs(): (function(any, any): ((integer, true) | (nil)), Prefix, nil)
-    return nextMember, self, nil
+    return nextmember, self, nil
 end
 
 local prefix = Prefix(limit = 3)

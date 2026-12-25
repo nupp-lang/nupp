@@ -1,7 +1,5 @@
 --[==[
-`serde.json` is a strict Nupp JSON codec. Its performance provider is
-SIMD-accelerated through `@aot`; compiler and browser targets select a
-pure-Lua provider behind the same API. It parses, pulls selected fields,
+`serde.json` is a strict Nupp JSON codec. It parses, pulls selected fields,
 serializes, and streams.
 
 ```nupp

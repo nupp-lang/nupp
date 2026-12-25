@@ -246,11 +246,11 @@ local record Point
     y: number
 end
 
-local function firstOr<T>(xs: {T}, fallback: T): T
+local function first<T>(xs: {T}, fallback: T): T
     return xs[1] ?? fallback
 end
 
-local function isPoint(v: any): v is Point
+local function ispoint(v: any): v is Point
     return type(v) == "table"
 end
 ```
@@ -278,16 +278,16 @@ local record File
     closed: boolean
 end
 
-local function closeFile(takes file: File): nil
+local function close(takes file: File): nil
     file.closed = true
 end
 
-local function openFile(): affine(File, closeFile)
+local function open(): affine(File, close)
     return File(closed = false)
 end
 
-local function readOnce(): nil
-    local file = openFile()
+local function readonce(): nil
+    local file = open()
     print(file.closed)
 end
 ```

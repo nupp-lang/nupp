@@ -26,7 +26,7 @@ local M = {}
 -- a module says nothing about its neighbours.
 --
 -- A second holds what AOT lowering refuses. Only a target whose `aot` policy
--- compiles `@aot` functions lowers them, so that project declares one, pinned to
+-- compiles `@gpu` functions lowers them, so that project declares one, pinned to
 -- aarch64 so a feature tier has the same lanes wherever the suite runs. It is
 -- asked through `check`, which is the promise being kept: what a build of that
 -- target would refuse, a check of it reports.
@@ -187,7 +187,7 @@ function M.everyWorkedExampleMatchesItsDiagnosticEntry()
     assert(#problems == 0, table.concat(problems, "\n"))
 end
 
--- What the checker refuses in an `@aot` body under a target that compiles one is
+-- What the checker refuses in a `@gpu` body under a target that compiles one is
 -- reported by a check of that target, so each such code has a worked pair checked
 -- above under one. NUPP2909 is one a check never reports, and the lowering
 -- refusals the structured AOT lowering published are retired with it: no program
@@ -355,7 +355,7 @@ function M.everyAnnotationHoverLinkLeadsToASection()
     table.sort(unresolved)
     assert(#unresolved == 0, "hover links that lead nowhere:\n  " .. table.concat(unresolved, "\n  "))
     local lsp = require("nupp.tools.lsp")
-    assert(lsp.siteUrl("docs/api.md#annotation-aot") == "https://nupp.org/api#annotation-aot")
+    assert(lsp.siteUrl("docs/api.md#annotation-gpu") == "https://nupp.org/api#annotation-gpu")
     assert(
         lsp.siteUrl(
             "docs/learn/performance/ahead-of-time/index.md#annotation-guarantees"

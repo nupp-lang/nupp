@@ -14,8 +14,8 @@ failure.
 ```nupp:fragment
 export function load(): string
     local scope = coroutine.scope()
-    const atlas = scope:spawn("load atlas", || -> readAtlas())
-    const settings = scope:spawn(|| -> readSettings())
+    const atlas = scope:spawn("load atlas", || -> readatlas())
+    const settings = scope:spawn(|| -> readsettings())
     return atlas:await() .. settings:await()
 end
 ```
@@ -29,7 +29,7 @@ a worker lane. Both have one shape: arguments first, callable last, and both
 return a `Task<F>`.
 
 ```nupp:fragment
-const page = scope:spawn(|| -> fetchPage())
+const page = scope:spawn(|| -> fetchpage())
 const size = scope:spawn(url, measure)                 -- measure(url: string): integer
 const thumbnail = scope:work(bytes, jobs.thumbnail)    -- on a worker lane
 ```
@@ -62,7 +62,7 @@ holds a slot until its lane answers.
 const sizes: {integer} = {}
 local scope = coroutine.scope(limit = 8)
 for index, url in ipairs(urls) do
-    scope:spawn(sizes, index, url, storeSize)
+    scope:spawn(sizes, index, url, storesize)
 end
 ```
 
@@ -195,8 +195,8 @@ or failed, which lexical cleanup alone cannot tell its scope:
 
 ```nupp:fragment
 const total = coroutine.run(limit = 8, body = function(borrows scope: coroutine.Scope): integer
-    const left = scope:spawn(|| -> countLeft())
-    const right = scope:spawn(|| -> countRight())
+    const left = scope:spawn(|| -> countleft())
+    const right = scope:spawn(|| -> countright())
 
     return left:await() + right:await()
 end)
@@ -297,7 +297,7 @@ parked on, still gives the frame back and forgets the scope.
 
 ```nupp:fragment
 local scope = coroutine.scope()
-const task = scope:spawn(|| -> fetchPage())
+const task = scope:spawn(|| -> fetchpage())
 const page = task:await()
 own.drop(scope)
 ```
