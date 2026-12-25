@@ -26,6 +26,8 @@ bench/gates/run --gate throughput build/gates
   omission, so a warmed JIT and an ahead-of-time binary are measured alike.
 - Measure compile time the way a developer feels it: a cold self-build, a
   body edit, an interface edit, and peak memory.
+- Record each process's retired instructions and cycles beside its time, as a
+  second signal that never decides a gate.
 - Record a baseline for today's compiler before the rewrite changes it.
 - Run on two pinned machines, an Apple M1 Mac mini and one x86-64 Linux host,
   and never on hosted CI runners, whose timings are noise to a gate.
@@ -69,6 +71,25 @@ sides, since every gate compares ratios.
 | `frame`, `server` | `configurations[]` of `name`, `gated` (false for a configuration reported but not gated) and `runs.nupp` and `runs.rust`, each a list of runs of `[value, count]` histogram rows |
 | `fallbacks` | `fixtures[]` of `name`, `report` and `profile`, as [Collector fallbacks](#collector-fallbacks) describes |
 | `compile` | `measures[]` of `name`, `value` and `unit`, checked against the budget of the same name in `bench/gates/budgets.json`: `cold-self-build`, `body-self-build`, `layout-self-build`, `first-diagnostic` and `dev-binary` in seconds and `peak-rss` in GiB |
+
+`awfy`, `benchmarks-game`, `frame` and `server` entries may also hold
+`instructions`, with the same implementation names as `runs`, each a list of
+`{instructions, cycles}` per process or null where no counter could be read.
+
+### Instruction counts
+
+Counts barely move on a busy machine, so they show a change that noise hides
+in the times. They can't stand alone, since fewer instructions can take as
+long. The report lists each implementation's mean per process and says
+"unavailable" where there is none, and no verdict reads them.
+
+- A count covers a whole process, start-up included. Compare it only between
+  Nupp builds on the same machine at the same sizes and iterations.
+- `bench/gates/fixtures/counters.py` reads them from `/usr/bin/time -l` on
+  macOS and `perf stat` on Linux, user mode only. It first tries the counter
+  on a trivial command, because many virtual machines expose none.
+- Neither the x86-64 baseline nor the compile fixtures have counts. macOS
+  leaves out child processes, and a build is a tree of them.
 
 ### Toolchains
 
@@ -248,6 +269,7 @@ graph TD
   end
   subgraph phase_gates_baselines["gates-baselines Record the baselines"]
     gates_c1_reference["gates-c1-reference Hold the checkpoint to HotSpot C1"]
+    gates_instruction_counts["gates-instruction-counts Record instruction counts beside the times"]
     gates_baseline_runs["gates-baseline-runs Run every gate on today's compiler"]
     gates_bars_approval["gates-bars-approval Fix the gate bars against the baselines"]
   end
@@ -265,7 +287,8 @@ graph TD
   gates_server_fixture --> gates_c1_reference
   gates_compile_fixtures --> gates_c1_reference
   gates_fallback_reader --> gates_c1_reference
-  gates_c1_reference --> gates_baseline_runs
+  gates_c1_reference --> gates_instruction_counts
+  gates_instruction_counts --> gates_baseline_runs
   gates_baseline_runs --> gates_bars_approval
 ```
 <!-- /task-graph -->
@@ -303,6 +326,8 @@ graph TD
   - [x] `gates-c1-reference` Hold the checkpoint to HotSpot C1
     - The `throughput-checkpoint` gate compares Nupp with HotSpot run with `-XX:TieredStopAtLevel=1`, the AWFY fixture times that configuration, and `rulestest` holds the gate to it.
     - `bench/awfy/` vendors only the Java versions, and no gate or fixture runs LuaJIT.
+  - [ ] `gates-instruction-counts` Record instruction counts beside the times
+    - The four program fixtures record each process's instructions and cycles, the report lists them, and `rulestest` holds that they change no verdict and that a missing count reads "unavailable".
   - [ ] `gates-baseline-runs` Run every gate on today's compiler
     - `bench/gates/results/m1-mac-mini.md` and `bench/gates/results/x86-64-linux.md` hold a report for every gate with today's fastest Nupp configuration, HotSpot C1, HotSpot, GraalVM and Rust, and the host details [Machine control](#machine-control) lists.
   - [ ] `gates-bars-approval` Fix the gate bars against the baselines (**MANUAL**)
