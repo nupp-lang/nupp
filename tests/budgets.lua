@@ -77,8 +77,8 @@ M.DECLARED = {
         reason = "6.5 s of CPU for its cases in the dev container on 25 December 2026, loading excluded; each plan checks twice"
     },
     eventstest = {
-        seconds = 37,
-        reason = "22.8 s at most over four hosted Linux arm64 runs on 24 December 2026, loading included"
+        seconds = 60,
+        reason = "48.1 s at most over five hosted Linux arm64 runs on 25 December 2026, loading included"
     },
     gputest = {
         seconds = 16,

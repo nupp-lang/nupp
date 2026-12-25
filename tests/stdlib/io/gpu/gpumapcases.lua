@@ -28,7 +28,7 @@ local function maxDepth(depth)
         "module gputestdepth",
         'local span = require("bytes.span")',
         '@gpu',
-        "local function run(exclusive output: span.WriteSpan<uint32>, borrows input: span.Span<uint32>, last: int32): nil",
+        "local function runKernel(exclusive output: span.WriteSpan<uint32>, borrows input: span.Span<uint32>, last: int32): nil",
         "    assert(#output == #input)",
         "    for index = 1, #output do",
         "        local value = input[index]",
@@ -43,7 +43,7 @@ local function maxDepth(depth)
     lines[#lines + 1] = "        output[index] = value"
     lines[#lines + 1] = "    end"
     lines[#lines + 1] = "end"
-    lines[#lines + 1] = "export const run = run"
+    lines[#lines + 1] = "export const run = runKernel"
 
     return table.concat(lines, "\n")
 end
@@ -78,13 +78,13 @@ function M.refusals()
     local template = [[module gputestrefusal
 local span = require("bytes.span")
 @gpu
-local function run(exclusive output: span.WriteSpan<uint32>%s): nil
+local function runKernel(exclusive output: span.WriteSpan<uint32>%s): nil
     for index = 1, #output do
         %s
         output[index] = 3
     end
 end
-export const run = run
+export const run = runKernel
 ]]
     local cases = {
         {", wide: int64", "", 4, "int64"},
@@ -125,7 +125,7 @@ function M.counted(open, check, upload, readdownload, dispatch)
     local depthCore = checked(deep, depthPath, "gputestdepth")
     local depthCpu = cpuModule(deep, depthPath, "gputestdepth")
     local tooDeep = checked(maxDepth(maps.MAX_LOOP_DEPTH + 1), depthPath, "gputestdepth")
-    local admitted, refusal = pcall(lower.compile, tooDeep, "run")
+    local admitted, refusal = pcall(lower.compile, tooDeep, "runKernel")
     assert(
         not admitted and type(refusal) == "table" and refusal.line == 8 + maps.MAX_LOOP_DEPTH and refusal.column == 9
     )
@@ -170,11 +170,11 @@ function M.counted(open, check, upload, readdownload, dispatch)
     end
 
     local ranges = {{1, 4}, {0, 0}, {3, 2}, {-2, 1}, {2147483645, 2147483647}, {-2147483648, -2147483646}}
-    compare(core, cpu.literal, "literal", {{}})
-    compare(core, cpu.boundaries, "boundaries", ranges)
-    compare(core, cpu.snapshots, "snapshots", ranges)
-    compare(core, cpu.control, "control", ranges)
-    compare(depthCore, depthCpu.run, "run", {{2}})
+    compare(core, cpu.literal, "literalKernel", {{}})
+    compare(core, cpu.boundaries, "boundariesKernel", ranges)
+    compare(core, cpu.snapshots, "snapshotsKernel", ranges)
+    compare(core, cpu.control, "controlKernel", ranges)
+    compare(depthCore, depthCpu.run, "runKernel", {{2}})
     check(device.releasebuffer(ctx, resultBuffer))
     check(device.releasebuffer(ctx, sourceBuffer))
     check(device.close(ctx))
@@ -187,13 +187,13 @@ local simd = require("simd")
 local span = require("bytes.span")
 local type Element = %s
 @gpu
-local function run(exclusive output: span.WriteSpan<Element>, borrows input: span.Span<Element>): nil
+local function runKernel(exclusive output: span.WriteSpan<Element>, borrows input: span.Span<Element>): nil
     assert(#output == #input)
     for index = 1, #output do
         output[index] = %s
     end
 end
-export const run = run
+export const run = runKernel
 ]]
     local cases = {
         {"int32", "input[index]", 1, 1, {0x80000000, 0x7fffffff, 0xffffffff}},
@@ -211,7 +211,7 @@ export const run = run
         local name, expression, lanes, stride, initial, want = table.unpack(case)
         local path = "gputestelements.nupp"
         local core = checked(template:format(name, expression), path, "gputestelements")
-        local shader, layout = wgsl.emit(lower.compile(core, "run"), "main")
+        local shader, layout = wgsl.emit(lower.compile(core, "runKernel"), "main")
         assert(layout.uniformBytes == 20)
         local words = size * stride
         local packed = name == "boolean"
@@ -255,7 +255,7 @@ function M.geometryProjection(open, check, upload, readdownload, dispatch)
     local source = [[module gpugeometry
 local span = require("bytes.span")
 @gpu
-local function project(exclusive output: span.WriteSpan<int32>, borrows x: span.Span<int32>,
+local function projectKernel(exclusive output: span.WriteSpan<int32>, borrows x: span.Span<int32>,
     borrows y: span.Span<int32>, borrows z: span.Span<int32>): nil
     assert(#output == #x)
     assert(#output == #y)
@@ -264,7 +264,7 @@ local function project(exclusive output: span.WriteSpan<int32>, borrows x: span.
         output[i] = 2 * x[i] - 3 * y[i] + 5 * z[i] + 7
     end
 end
-export const project = project
+export const project = projectKernel
 ]]
     local path = "gpugeometry.nupp"
     local _, root = checked(source, path, "gpugeometry")
@@ -357,17 +357,17 @@ local function publicSpec(element, extra, value, uniforms)
     local template = [[module gputestspec
 local span = require("bytes.span")
 @gpu
-local function run(exclusive output: span.WriteSpan<%s>, borrows input: span.Span<%s>%s): nil
+local function runKernel(exclusive output: span.WriteSpan<%s>, borrows input: span.Span<%s>%s): nil
     assert(#output == #input)
     for index = 1, #output do
         output[index] = %s
     end
 end
-export const run = run
+export const run = runKernel
 ]]
     local path = "gputestspec.nupp"
     local core = checked(template:format(element, element, extra, value), path, "gputestspec")
-    local shader, layout = wgsl.emit(lower.compile(core, "run"), "main")
+    local shader, layout = wgsl.emit(lower.compile(core, "runKernel"), "main")
 
     return internal.generated(
         shader,
