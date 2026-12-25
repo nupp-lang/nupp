@@ -1,5 +1,6 @@
 -- CLI smoke for open-binding contracts.
-local call = require("helpers.serdecontract").call
+local contract = require("helpers.serdecontract")
+local call = contract.call
 local json = require("testjson")
 local M = {}
 
@@ -16,7 +17,10 @@ function M.externalMembersEraseBehindACheckedBinding()
     assert(status == 0, output)
     local checked = json.decode(output)
     assert(checked.ok and #checked.diagnostics == 0, output)
-    status, output = call({"run", "erasure.nupp"})
+    -- The program deliberately removes the 64-bit carrier. Its answer depends
+    -- on a cold runtime capability lookup, so it runs in a process of its own.
+    local nupp = require("nupp.compiler.fs").absolute(require("helpers.paths").tests .. "/../bin/nupp")
+    status, output = require("nupp.compiler.process").capture({nupp, "run", "erasure.nupp"}, {cwd = contract.PROJECT})
     assert(status == 0, output)
 end
 
