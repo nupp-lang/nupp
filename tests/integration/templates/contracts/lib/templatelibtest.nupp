@@ -1,0 +1,69 @@
+-- The `lib` template: a scaffold that checks, builds and tests, and whose
+-- source alone defines the library's interface to the language server, the
+-- incremental graph and the documentation extractor.
+local loader: any = require
+local fixture: any = loader("helpers.templatefixture")
+local fs: any = loader("nupp.compiler.fs")
+local text: any = loader("nupp.tools.lsp.text")
+local doc: any = loader("nupp.tools.doc")
+local test = require("assert")
+local M = {}
+
+function M.theLibTemplateChecksBuildsAndTests(): nil
+    fixture.scaffoldAndVerify("lib", "sample-lib", nil, function(dir: string): nil
+        test.truthy(fixture.exists(dir .. "/src/samplelib.nupp"))
+        test.falsy(fixture.exists(dir .. "/nupp/samplelib.d.nupp"))
+    end)
+end
+
+local function signature(body: string, library: string): string
+    local module: any = assert(doc.extract(body, library, "sample"))
+    test.eq(#module.items, 1)
+
+    return module.items[1].signature
+end
+
+local function offersGreet(items: any): boolean
+    for _, item in ipairs(items) do
+        if item.label == "greet" then
+            return true
+        end
+    end
+
+    return false
+end
+
+function M.theSourceDefinesTheLibraryInterface(): nil
+    local template: any = fixture.template
+    local dir: string = fixture.tempDirectory()
+    local plan: any = assert(template.plan(assert(template.resolve("lib")), dir, {name = "sample"}))
+    for _, file in ipairs(plan.files) do
+        test.falsy(file.output:match("%.d%.nupp$"), file.output)
+    end
+    assert(template.write(plan))
+
+    local library = dir .. "/src/sample.nupp"
+    local consumer = dir .. "/src/consumer.nupp"
+    local source: string = assert(fs.readFile(library))
+    assert(fs.writeFile(consumer, 'local lib = require("sample")\nlocal s: string = lib.greet("Ada")\nreturn s\n'))
+    local shared: any = loader("helpers.sharedclient")
+    local at = {
+        textDocument = {uri = text.pathToUri(consumer)},
+        position = {line = 1, character = #"local s: string = lib."},
+    }
+    local location, diagnostics = shared.oneShot(dir, consumer, "textDocument/definition", at)
+    test.eq(#diagnostics, 0)
+    test.eq(location.uri, text.pathToUri(library))
+    test.truthy(offersGreet(shared.oneShot(dir, consumer, "textDocument/completion", at)), "completion includes greet")
+
+    local graph: any = loader("nupp.compiler.project.incremental").new(dir)
+    test.eq(#graph.checkFile(consumer).diags, 0)
+    test.eq(signature(source, library), "function greet(name: string): string")
+    local edited = source:gsub("%): string", "): integer"):gsub("return .-\n", "return #name\n")
+    graph.changeDocument(library, edited)
+    test.eq(signature(edited, library), "function greet(name: string): integer")
+    test.eq(graph.checkFile(consumer).diags[1].code, "NUPP2001")
+    loader("helpers.scratchdir").remove(dir)
+end
+
+return M

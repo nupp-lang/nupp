@@ -636,7 +636,6 @@ integration/templates/contracts/app
 integration/templates/contracts/lib
 integration/templates/contracts/manifest
 integration/templates/contracts/paths
-integration/templates/contracts/resolution
 integration/templates/contracts/resources
 integration/templates/contracts/sandbox
 integration/templates/contracts/tree
@@ -940,7 +939,6 @@ local processes = {
         templatemanifesttest = "exit codes",
         templatepathtest = "exit codes",
         templateremotetest = "exit codes",
-        templateresolutiontest = "exit codes",
         templateresourcetest = "exit codes",
         templatesandboxtest = "exit codes",
         templatetest = "exit codes",

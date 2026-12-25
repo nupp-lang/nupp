@@ -436,17 +436,17 @@ targetmanifesttest            | port        | -                     | the tools:
 targetvectorlayouttest        | port        | -                     | C interop: The storage contract for a `Fixed<N>` vector field, per target: payload, alignment, padding and size, as `nupp.compiler.targetlayout` states them, and the layout of a struct holding such fields, which the generated C declaration, the native emitter and the load-time check are all held to
 taskfailuretest               | port        | -                     | the standard library: close retains every sibling cleanup failure; run retains failures collected after the body learns of failure; drop the process starts a direct call can replace
 taskstest                     | port        | -                     | the standard library: inspection copies a live wait and keeps the final outcome; inspection includes nested scopes without retaining settled children; drop the process starts a direct call can replace
-templategametest              | port        | -                     | the project templates: a game shaped manifest needs no fields the build does not have
-templatelibtest               | port        | -                     | the project templates: the lib template checks builds and tests; the source defines the library interface
+templategametest              | keep        | -                     | the project templates: a game shaped manifest needs no fields the build does not have
+templatelibtest               | keep        | -                     | the project templates: the lib template checks builds and tests; the source defines the library interface
 templatemanifesttest          | port        | -                     | the project templates: a manifest declares variables with patterns; the sandbox refuses every way out; drop the process starts a direct call can replace
 templatepathtest              | port        | -                     | the project templates: a value holding a separator is refused by name; two files becoming one path is refused; drop the process starts a direct call can replace
 templateremotetest            | port        | -                     | the project templates: a remote scaffolds identically to the same tree on disk; a remote template can live in a subdirectory; drop the process starts a direct call can replace
-templateresolutiontest        | port        | -                     | the project templates: a bare name is a built in; no argument is the default template
-templateresourcetest          | port        | -                     | the project templates: every built in template file is staged by the manifest; the built ins are the templates that are there
+templateresolutiontest        | keep        | -                     | the project templates: a bare name is a built in; no argument is the default template
+templateresourcetest          | keep        | -                     | the project templates: every built in template file is staged by the manifest; the built ins are the templates that are there
 templatesandboxtest           | port        | -                     | the project templates: a template cannot rebind the planners libraries; the path check does not ask the shared string library
 templatesubstitutiontest      | keep        | -                     | the project templates: substitution fills declared names; a doubled dollar is a literal opener
 templatetest                  | keep        | -                     | the project templates: the app template checks builds tests and runs
-templatetreetest              | port        | -                     | the project templates: git directories are pruned at every depth; a symlink is reported rather than followed; drop the process starts a direct call can replace
+templatetreetest              | keep        | -                     | the project templates: git directories are pruned at every depth; a symlink is reported rather than followed
 templatevariabletest          | keep        | -                     | the project templates: a declared pattern is enforced in the templates own words; module name is the project name in luacase
 testcachetest                 | port        | -                     | the tools: unchanged passing packages hit and content changes miss; partial failed skipped and recent runs cannot populate the store; drop the process starts a direct call can replace
 testprocesslinttest           | keep        | -                     | reports the process starts outside the CLI allowlist in `tests/groups.lua`
