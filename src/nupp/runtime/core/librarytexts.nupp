@@ -172,6 +172,7 @@ export const TEXT_UPVALUE: uint64 = 157ULL
 export const TEXT_ITERATOR: uint64 = 158ULL
 export const TEXT_BOOLEAN: uint64 = 159ULL
 export const TEXT_NIL: uint64 = 160ULL
+export const TEXT_BAD_RESULT: uint64 = 166ULL
 
 -- Appends text `id` to `b`: nonzero when the builder refused it.
 export function append(h: heap.Heap*, borrows b: strings.Builder*, id: uint64): uint64
@@ -785,6 +786,9 @@ export function append(h: heap.Heap*, borrows b: strings.Builder*, id: uint64): 
     elseif id == 160ULL then
         -- "nil"
         return strings.appendWord(h, b, 0x6c696eULL, 3ULL)
+    elseif id == 166ULL then
+        -- "bad result ("
+        return strings.appendWord(h, b, 0x7573657220646162ULL, 8ULL) | strings.appendWord(h, b, 0x2820746cULL, 4ULL)
     end
 
     return 0ULL
@@ -1344,6 +1348,10 @@ export function matches(s: uint64, id: uint64): boolean
         return strings.length(s) == 7ULL and matchWord(s, 0ULL, 0x6e61656c6f6f62ULL, 7ULL)
     elseif id == 160ULL then
         return strings.length(s) == 3ULL and matchWord(s, 0ULL, 0x6c696eULL, 3ULL)
+    elseif id == 166ULL then
+        return strings.length(s) == 12ULL
+            and matchWord(s, 0ULL, 0x7573657220646162ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x2820746cULL, 4ULL)
     end
 
     return false
