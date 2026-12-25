@@ -6,20 +6,21 @@ local M = {}
 
 -- The VM lists its frames in a form of its own; the core lists them as Lua's
 -- luaL_traceback does, which the checks of the listing itself read.
-local LISTS_AS_LUA = debug.traceback():find(" at pc ", 1, true) == nil
+const LISTS_AS_LUA = debug.traceback():find(" at pc ", 1, true) == nil
 
-local HERE = debug.getinfo(1, "S").short_src
+local HERE: string = (debug.getinfo(1, "S") as any).short_src
 
-local function lines(text)
-    local found = {}
+local function lines(text: string): {string}
+    local found: {string} = {}
     for line in text:gmatch("[^\n]+") do
         found[#found + 1] = line
     end
+
     return found
 end
 
-function M.aMessageComesBeforeTheListing()
-    local text = debug.traceback("message")
+function M.aMessageComesBeforeTheListing(): nil
+    local text: any = debug.traceback("message")
     test.eq(type(text), "string")
     test.eq(text:sub(1, #"message\nstack traceback:"), "message\nstack traceback:")
     test.eq(debug.traceback():sub(1, #"stack traceback:"), "stack traceback:")
@@ -27,25 +28,26 @@ function M.aMessageComesBeforeTheListing()
     test.eq(debug.traceback(12):sub(1, #"12\nstack traceback:"), "12\nstack traceback:")
 end
 
-function M.aMessageOfAnotherKindIsAnsweredUnchanged()
+function M.aMessageOfAnotherKindIsAnsweredUnchanged(): nil
     local object = {}
-    test.eq(debug.traceback(object), object)
-    test.eq(debug.traceback(true), true)
+    local traceback: any = debug.traceback
+    test.eq(traceback(object), object)
+    test.eq(traceback(true), true)
     if LISTS_AS_LUA then
-        test.eq(debug.traceback(object, 2), object)
+        test.eq(traceback(object, 2), object)
     end
 end
 
-function M.theListingNamesTheCallersLines()
+function M.theListingNamesTheCallersLines(): nil
     if not LISTS_AS_LUA then
         return
     end
 
-    local function inner()
+    local function inner(): string
         return (debug.traceback("here"))
     end
 
-    local function outer()
+    local function outer(): string
         local text = inner()
         return text
     end
@@ -53,91 +55,94 @@ function M.theListingNamesTheCallersLines()
     local listing = lines(outer())
     test.eq(listing[1], "here")
     test.eq(listing[2], "stack traceback:")
-    local innerLine = debug.getinfo(inner, "S").linedefined + 1
+    local innerLine = (debug.getinfo(inner, "S") as any).linedefined + 1
     local first = "\t" .. HERE .. ":" .. innerLine .. ": in "
     test.eq(listing[3]:sub(1, #first), first)
-    local outerLine = debug.getinfo(outer, "S").linedefined + 1
+    local outerLine = (debug.getinfo(outer, "S") as any).linedefined + 1
     local second = "\t" .. HERE .. ":" .. outerLine .. ": in "
     test.eq(listing[4]:sub(1, #second), second)
 end
 
-function M.aLevelStartsTheListingFurtherOut()
+function M.aLevelStartsTheListingFurtherOut(): nil
     if not LISTS_AS_LUA then
         return
     end
 
-    local function inner()
+    local function inner(): string
         return (debug.traceback("from the caller", 2))
     end
 
-    local function outer()
+    local function outer(): string
         local text = inner()
         return text
     end
 
     local listing = lines(outer())
-    local outerLine = debug.getinfo(outer, "S").linedefined + 1
+    local outerLine = (debug.getinfo(outer, "S") as any).linedefined + 1
     local first = "\t" .. HERE .. ":" .. outerLine .. ": in "
     test.eq(listing[3]:sub(1, #first), first)
     test.eq(#lines(debug.traceback("none", 1000)), 2)
 end
 
-function M.aDeepStackSkipsItsMiddleLevels()
+function M.aDeepStackSkipsItsMiddleLevels(): nil
     if not LISTS_AS_LUA then
         return
     end
 
-    local function deep(n)
+    local function deep(n: integer): string
         if n == 0 then
             return (debug.traceback("deep"))
         end
         local text = deep(n - 1)
+
         return text
     end
 
     local text = deep(40)
-    assert(text:find("\n\t...\t(skipping ", 1, true), text)
-    local skipped = tonumber(text:match("%(skipping (%d+) levels%)"))
+    test.contains(text, "\n\t...\t(skipping ")
+    local skipped: any = tonumber(text:match("%(skipping (%d+) levels%)"))
     -- Ten levels before the skipped ones and eleven after, Lua's, each
     -- level a line, and a tail call's note one more.
     local levels = 0
     for _, line in ipairs(lines(text)) do
         if line ~= "\t(...tail calls...)" then
-            levels = levels + 1
+            levels += 1
         end
     end
     test.eq(levels, 2 + 10 + 1 + 11)
-    assert(skipped >= 20, text)
+    test.ge(skipped, 20, text)
 end
 
-function M.anotherThreadsListingIsItsOwn()
-    local co = coroutine.create(function() end)
-    local text = debug.traceback(co, "suspended")
+function M.anotherThreadsListingIsItsOwn(): nil
+    local traceback: any = debug.traceback
+    local co = coroutine.create(function(): nil
+    end)
+    local text: string = traceback(co, "suspended")
     test.eq(text:sub(1, #"suspended\nstack traceback:"), "suspended\nstack traceback:")
     if LISTS_AS_LUA then
         test.eq(#lines(text), 2)
         local object = {}
-        test.eq(debug.traceback(co, object), object)
-        local running = lines(debug.traceback(coroutine.running(), "running"))
+        test.eq(traceback(co, object), object)
+        local running = lines(traceback(coroutine.running(), "running"))
         test.eq(running[2], "stack traceback:")
-        assert(#running > 2, "the running thread lists its own levels")
+        test.gt(#running, 2, "the running thread lists its own levels")
     end
 end
 
-function M.xpcallTakesItAsItsMessageHandler()
-    local function fails()
+function M.xpcallTakesItAsItsMessageHandler(): nil
+    local function fails(): nil
         error("boom")
     end
 
-    local ok, text = xpcall(fails, debug.traceback)
+    local ok: any, text: any = xpcall(fails, debug.traceback)
     test.eq(ok, false)
     test.eq(type(text), "string")
-    assert(text:find("boom\nstack traceback:", 1, true), text)
+    test.contains(text, "boom\nstack traceback:")
     if LISTS_AS_LUA then
         -- The handler runs on the failing stack: its listing names the line
         -- that raised.
-        local line = debug.getinfo(fails, "S").linedefined + 1
-        assert(text:find("\n\t" .. HERE .. ":" .. line .. ": in ", 1, true), text)
+        local line = (debug.getinfo(fails, "S") as any).linedefined + 1
+        test.contains(text, "\n\t" .. HERE .. ":" .. line .. ": in ")
     end
 end
 

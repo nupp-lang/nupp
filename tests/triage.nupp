@@ -456,7 +456,7 @@ tier2test                     | port        | -                     | lowering: 
 timerstest                    | port        | -                     | integration: monotonic time only moves forward; wall time is unix milliseconds and not the monotonic reading
 tlstest                       | port        | -                     | the standard library: omitted authority uses the configured system roots; close returns when the peer has stopped reading; drop the process starts a direct call can replace
 toollayeringtest              | port        | -                     | the tools: The compiler may not depend on the tools built on it
-tracebacktest                 | port        | -                     | the standard library: debug.traceback([thread,] [message [, level]]): the message, then a 'stack traceback:' listing of the levels from `level` outward
+tracebacktest                 | keep        | -                     | the standard library: debug.traceback([thread,] [message [, level]]): the message, then a 'stack traceback:' listing of the levels from `level` outward
 typedruntest                  | port        | -                     | the typed interpreter: typed programs answer as untyped ones do, loops stop before their counter wraps, typed division by zero raises
 typedtest                     | port        | -                     | the parser: local annotations; type expressions
 typefactoriestest             | port        | -                     | the standard library: layout only loading does not initialize workgroups or providers; factories remain callable through stored references
@@ -467,7 +467,7 @@ unusedtest                    | port        | -                     | the checke
 uritest                       | port        | -                     | the standard library: `io.URI` through the real provider; drop the process starts a direct call can replace
 vmalternativeresulttest       | port        | -                     | the compiler: finite arms keep their identity and actual return counts; methods and fallthrough use the same existing pack transport
 vmasserttest                  | keep        | -                     | the compiler: statement assertions keep truthiness effects and failure message; shadowed assertions still call their function
-vmcolumnarsimdtest            | port        | -                     | the compiler: column fields use packed descriptors and evaluate arguments once; checked dynamic and packed fields read the named field
+vmcolumnarsimdtest            | keep        | -                     | the compiler: column fields use packed descriptors and evaluate arguments once; checked dynamic and packed fields read the named field
 vmdefaultmethodtest           | keep        | -                     | the compiler: environment aware interface defaults reclaim closure temporaries; environment aware record methods reclaim closure temporaries
 vmfornumtest                  | retire-with | optimizing-tier       | checks numeric for loops in the old route's native lowering, which optimizing-tier deletes
 vmindexkeytest                | retire-with | stencil-tier          | checks index keys in the current core's graphs, which stencil-tier deletes

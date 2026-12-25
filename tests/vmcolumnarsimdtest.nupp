@@ -1,15 +1,25 @@
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
-local program = require("program")
+-- SIMD loads and stores over columnar and packed spans: packed column
+-- descriptors, arguments evaluated once, and fields named at run time.
 local testAssert = require("assert")
-local HERE = require("helpers.paths").tests
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local program: any = loader("program")
+local HERE: string = loader("helpers.paths").tests
 local M = {}
-local EXECUTABLE = "vm-column-simd"
+const EXECUTABLE = "vm-column-simd"
 
-function M.columnFieldsUsePackedDescriptorsAndEvaluateArgumentsOnce()
-    local env = envMod.new(HERE .. "/..", {cache = false})
-    local parsed = parser.parse(
+-- Fails on any diagnostic that is not a warning.
+local function onlyWarnings(diagnostics: any): nil
+    for _, diagnostic in ipairs(diagnostics) do
+        testAssert.eq(diagnostic.severity, "warning", diagnostic.code .. ": " .. diagnostic.msg)
+    end
+end
+
+function M.columnFieldsUsePackedDescriptorsAndEvaluateArgumentsOnce(): nil
+    local env: any = envMod.new(HERE .. "/..", {cache = false})
+    local parsed: any = parser.parse(
         [[
 local Array = table.Array
 local span = require("bytes.span")
@@ -52,13 +62,10 @@ return {rows[1].x, rows[3].x, rows[1].y, rows[3].y, trace}
         "column-simd.nupp"
     )
     testAssert.eq(#parsed.errors, 0, "syntax errors")
-    local diagnostics = check.check(parsed, "column-simd.nupp", env, {moduleName = EXECUTABLE})
-    for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity == "warning", diagnostic.code .. ": " .. diagnostic.msg)
-    end
-    local result = program.run(parsed, EXECUTABLE, "column-simd.nupp")
+    onlyWarnings(check.check(parsed, "column-simd.nupp", env, {moduleName = EXECUTABLE}))
+    local result: any = program.run(parsed, EXECUTABLE, "column-simd.nupp")
     testAssert.deepeq(result, {1, 3, 11, 13, "imivmimivm"}, "column identities, tail, and operand order")
-    local fields = {}
+    local fields: {[string]: integer} = {}
     for _, token in ipairs(parsed.tokens) do
         if token.soaColumn then
             fields[token.soaColumn.identity] = token.soaColumn.ordinal
@@ -71,12 +78,13 @@ end
 -- The frozen VM refused both forms; the core runs the library's lanes. A
 -- field named at run time reads the column it names, and a packed span's
 -- field reads that field of each row.
-function M.checkedDynamicAndPackedFieldsReadTheNamedField()
-    for _, entry in ipairs({
+function M.checkedDynamicAndPackedFieldsReadTheNamedField(): nil
+    local entries: any = {
         {layout = '"columnar"', field = "field", expected = {102, 1020}},
         {layout = '"packed"', field = '"x"', expected = {102, 102}},
-    }) do
-        local source = [[
+    }
+    for _, entry in ipairs(entries) do
+        local source: string = [[
 local Array = table.Array
 local simd = require("simd")
 local span = require("bytes.span")
@@ -107,13 +115,10 @@ end
 Array.destroy(values)
 return {x, y}
 ]]
-        local parsed = parser.parse(source, "field-gap.nupp")
+        local parsed: any = parser.parse(source, "field-gap.nupp")
         testAssert.eq(#parsed.errors, 0, "syntax errors")
-        local diagnostics = check.check(parsed, "field-gap.nupp", envMod.new(HERE .. "/..", {cache = false}))
-        for _, diagnostic in ipairs(diagnostics) do
-            assert(diagnostic.severity == "warning", diagnostic.code .. ": " .. diagnostic.msg)
-        end
-        local result = program.run(parsed, "field-gap", "field-gap.nupp")
+        onlyWarnings(check.check(parsed, "field-gap.nupp", envMod.new(HERE .. "/..", {cache = false})))
+        local result: any = program.run(parsed, "field-gap", "field-gap.nupp")
         testAssert.deepeq(result, entry.expected, entry.layout .. " lanes of the field " .. entry.field .. " names")
     end
 end
