@@ -302,7 +302,7 @@ graph TD
     - The string helpers' offsets are 0-based under edition 2, and the
       reference sections for strings state both editions.
 - [ ] `edition-migration` Build the migration tool and size the flip (**PHASE**)
-  - [ ] `edition-migrate-tool` Rewrite a package to edition 2 (R4)
+  - [x] `edition-migrate-tool` Rewrite a package to edition 2 (R4)
     - Door: one-way: `nupp migrate --edition 2` is a CLI command outside packages call.
     - Each rewrite in the design has an in-process test with a site it
       rewrites and a site it flags instead.
