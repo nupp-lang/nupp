@@ -15,10 +15,11 @@ export const MODULE_OPERAND: uint64 = 1024ULL
 export const BRANCH_OPERAND: uint64 = 2048ULL
 export const FALLS: uint64 = 4096ULL
 export const KNOWN: uint64 = 8192ULL
--- A typed opcode's integer and float registers: a bit per byte, from
--- these.
+-- A typed opcode's integer, float and vector registers: a bit per byte,
+-- from these.
 export const INTEGER_REGISTERS: uint64 = 16ULL
 export const FLOAT_REGISTERS: uint64 = 24ULL
+export const VECTOR_REGISTERS: uint64 = 32ULL
 
 -- The encoded capacities a raw chunk is admitted against: the slots a
 -- register operand may name, the arguments a call stages after its
@@ -85,10 +86,20 @@ export const TYPED_LE_F64: uint64 = 51ULL
 export const TYPED_EQ_F64: uint64 = 52ULL
 export const TYPED_WADD_I64: uint64 = 53ULL
 export const TYPED_SADD_I64: uint64 = 54ULL
+export const TYPED_POPCNT_I32: uint64 = 55ULL
 export const RET: uint64 = 56ULL
+export const TYPED_POPCNT_I64: uint64 = 57ULL
 export const NEW_TABLE: uint64 = 58ULL
 export const GET_IDX: uint64 = 59ULL
 export const SET_IDX: uint64 = 60ULL
+export const TYPED_CALL: uint64 = 61ULL
+export const TYPED_CALLIMPORT: uint64 = 62ULL
+export const TYPED_CALLF: uint64 = 63ULL
+export const TYPED_CALLI: uint64 = 64ULL
+export const TYPED_CALLC: uint64 = 65ULL
+export const TYPED_PANIC: uint64 = 66ULL
+export const TYPED_ANYCAST_I64: uint64 = 67ULL
+export const TYPED_ANYCAST_F64: uint64 = 68ULL
 export const NOT: uint64 = 86ULL
 export const LEN: uint64 = 88ULL
 export const NEW_CLOSURE: uint64 = 100ULL
@@ -221,14 +232,34 @@ export function shape(op: uint64): uint64
         return 0xE3000ULL
     elseif op == TYPED_SADD_I64 then
         return 0xE3000ULL
+    elseif op == TYPED_POPCNT_I32 then
+        return 0x63000ULL
     elseif op == RET then
         return 0x2002ULL
+    elseif op == TYPED_POPCNT_I64 then
+        return 0x63000ULL
     elseif op == NEW_TABLE then
         return 0x3002ULL
     elseif op == GET_IDX then
         return 0x300EULL
     elseif op == SET_IDX then
         return 0x300EULL
+    elseif op == TYPED_CALL then
+        return 0x3202ULL
+    elseif op == TYPED_CALLIMPORT then
+        return 0x3202ULL
+    elseif op == TYPED_CALLF then
+        return 0x3002ULL
+    elseif op == TYPED_CALLI then
+        return 0x3002ULL
+    elseif op == TYPED_CALLC then
+        return 0x3202ULL
+    elseif op == TYPED_PANIC then
+        return 0x2002ULL
+    elseif op == TYPED_ANYCAST_I64 then
+        return 0x23204ULL
+    elseif op == TYPED_ANYCAST_F64 then
+        return 0x2003204ULL
     elseif op == NOT then
         return 0x3006ULL
     elseif op == LEN then

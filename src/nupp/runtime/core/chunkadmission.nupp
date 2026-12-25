@@ -202,9 +202,9 @@ local function windows(d: voidptr, op: uint64, at: uint64, nv: uint64): boolean
 end
 
 -- Whether the operands `shape` marks fit a function of `size` instructions,
--- `nv` values, `nk` constants and the integers and floats `counts` holds (the
--- integers in its low 16 bits, the floats above): registers, constants,
--- branch targets and modules.
+-- `nv` values, `nk` constants and the integers, floats and vectors `counts`
+-- holds (16 bits each, the integers lowest): registers, constants, branch
+-- targets and modules.
 local function operands(
     d: voidptr,
     at: uint64,
@@ -216,13 +216,15 @@ local function operands(
     shape: uint64
 ): boolean
     local ni = counts & COUNT_MASK
-    local nf = counts >> COUNT_SHIFT
+    local nf = (counts >> COUNT_SHIFT) & COUNT_MASK
+    local nx = counts >> (COUNT_SHIFT + COUNT_SHIFT)
     local b = BYTE_A
     while b < REGISTER_BYTES do
         local register = byteAt(d, at, b)
         if shape & (1ULL << b) ~= 0ULL and register >= nv
             or shape & (1ULL << (opcodes.INTEGER_REGISTERS + b)) ~= 0ULL and register >= ni
             or shape & (1ULL << (opcodes.FLOAT_REGISTERS + b)) ~= 0ULL and register >= nf
+            or shape & (1ULL << (opcodes.VECTOR_REGISTERS + b)) ~= 0ULL and register >= nx
         then
             return false
         end
@@ -285,11 +287,13 @@ local function scan(
     local site = native.load64(fn, native.fieldOffset<catalog.Function>("firstCall"))
     local last = site + native.load64(fn, native.fieldOffset<catalog.Function>("callCount"))
     local next = relocation
-    -- A typed function's first instruction gives its integer and float slots
-    -- (ENTER); no other instruction is one.
+    -- A typed function's first instruction gives its integer, float and
+    -- vector slots (ENTER); no other instruction is one.
     local counts: uint64 = 0ULL
     if size > 0ULL and byteAt(d, code, 0ULL) == opcodes.TYPED_ENTER then
-        counts = byteAt(d, code, BYTE_A) | (byteAt(d, code, BYTE_B) << COUNT_SHIFT)
+        counts = byteAt(d, code, BYTE_A)
+            | (byteAt(d, code, BYTE_B) << COUNT_SHIFT)
+            | (byteAt(d, code, BYTE_C) << (COUNT_SHIFT + COUNT_SHIFT))
     end
     local pc: uint64 = 0ULL
     while pc < size do

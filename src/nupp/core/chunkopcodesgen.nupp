@@ -9,9 +9,11 @@ const MODULE_OPERAND = 1024
 const BRANCH_OPERAND = 2048
 const FALLS = 4096
 const KNOWN = 8192
--- A typed opcode's integer and float registers: a bit per byte, from these.
+-- A typed opcode's integer, float and vector registers: a bit per byte,
+-- from these.
 const INTEGER_REGISTERS = 16
 const FLOAT_REGISTERS = 24
+const VECTOR_REGISTERS = 32
 -- Where an instruction's wide operands sit, as the recipes place them.
 const WORD_FIELD = 8
 const WORD_BYTES = 8
@@ -33,9 +35,11 @@ local function shape(description: any): integer
         if field.class == "v" then
             assert(field.bytes == 1 and field.offset < REGISTER_LIMIT, "register operand outside the low bytes")
             bits = bits | (1 << (field.offset as integer))
-        elseif field.class == "i" or field.class == "f" then
+        elseif field.class == "i" or field.class == "f" or field.class == "x" then
             assert(field.bytes == 1 and field.offset < REGISTER_LIMIT, "register operand outside the low bytes")
-            local first = field.class == "i" and INTEGER_REGISTERS or FLOAT_REGISTERS
+            local first = field.class == "i" and INTEGER_REGISTERS
+                or field.class == "f" and FLOAT_REGISTERS
+                or VECTOR_REGISTERS
             bits = bits | (1 << (first + field.offset as integer))
         elseif field.class == "fn" then
             assert(field.offset == WORD_FIELD and field.bytes == WORD_BYTES, "function operand moved")
@@ -97,10 +101,11 @@ export function source(): string
         "export const BRANCH_OPERAND: uint64 = " .. BRANCH_OPERAND .. "ULL",
         "export const FALLS: uint64 = " .. FALLS .. "ULL",
         "export const KNOWN: uint64 = " .. KNOWN .. "ULL",
-        "-- A typed opcode's integer and float registers: a bit per byte, from",
-        "-- these.",
+        "-- A typed opcode's integer, float and vector registers: a bit per byte,",
+        "-- from these.",
         "export const INTEGER_REGISTERS: uint64 = " .. INTEGER_REGISTERS .. "ULL",
         "export const FLOAT_REGISTERS: uint64 = " .. FLOAT_REGISTERS .. "ULL",
+        "export const VECTOR_REGISTERS: uint64 = " .. VECTOR_REGISTERS .. "ULL",
         "",
         "-- The encoded capacities a raw chunk is admitted against: the slots a",
         "-- register operand may name, the arguments a call stages after its",

@@ -84,11 +84,27 @@ export const POOLS: {
     [string]: boolean
 } = {i64 = true, f64 = true, string = true, type = true, ["function"] = true, csig = true}
 
--- The register class each type's `t` operands take.
-const TYPE_CLASSES: {[string]: string} = {I = "i", I64 = "i", F = "f", F64 = "f", V = "v"}
+-- The register class each type's `t` operands take: a vector type's is
+-- `x`, a slot of the vector window.
+const TYPE_CLASSES: {
+    [string]: string
+} = {
+    I = "i",
+    I64 = "i",
+    F = "f",
+    F64 = "f",
+    V = "v",
+    X = "x",
+    I8X16 = "x",
+    I16X8 = "x",
+    I32X4 = "x",
+    I64X2 = "x",
+    F32X4 = "x",
+    F64X2 = "x"
+}
 
---- One operand of an encoded instruction: a register of class `i`, `f` or
---- `v` it defines (`def`) or reads (`use`), or a jump (`j`), number (`n`)
+--- One operand of an encoded instruction: a register of class `i`, `f`,
+--- `v` or `x` it defines (`def`) or reads (`use`), or a jump (`j`), number (`n`)
 --- or constant index (`k`) it reads, at byte `offset`, `bytes` wide.
 export type Field = {
     class: string,
@@ -172,7 +188,7 @@ local function operandFields(path: string, line: integer, name: string, operands
                 fail(("%s:%d: %s has a `t` operand and no type with a slot class"):format(path, line, name))
             end
         end
-        local register = class == "i" or class == "f" or class == "v"
+        local register = class == "i" or class == "f" or class == "v" or class == "x"
         local valid = register and at[2] == 1
             or (class == "j" or class == "k") and place == "d"
             or class == "n" and not defines

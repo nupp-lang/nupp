@@ -14,8 +14,8 @@ local codesection: any = loader("nupp.core.bytecode.loader")
 local M = {}
 
 -- The real table, and one with the opcodes no family declares yet: one that
--- suspends, one that reads the constant pool, stores, a span's count and an
--- access that cites a bounds fact.
+-- suspends, one that reads the constant pool, stores, a span's count, an
+-- access that cites a bounds fact and one over vector slots.
 local CODES = words.opcodeTable()
 
 -- A fixture opcode numbered `number`.
@@ -67,6 +67,7 @@ local FIXTURES = (function(): any
         {field("i", "def", 1), field("v", "use", 2), field("i", "use", 3)},
         "element.cited"
     )
+    list[#list + 1] = fixture(208, "XADD", {field("x", "def", 1), field("x", "use", 2), field("x", "use", 3)})
 
     return words.opcodeTable(list)
 end)()
@@ -226,6 +227,22 @@ function M.slotOperandsNameTheirClasssWindow(): nil
     refused(fn(replaced(3, {"I2F", 0, 1})), 2, "operand 2 names integer slot 1 of 1")
     refused(fn(replaced(3, {"I2F", 1, 0})), 2, "operand 1 names float slot 1 of 1")
     refused(fn(replaced(4, {"BOX.I", 2, 0})), 3, "operand 1 names value slot 2 of 1")
+end
+
+function M.vectorOperandsNameTheVectorWindow(): nil
+    local function vectors(add: {any}): any
+        return fn(
+            {{"ENTER", 1, 1, 2}, {"KINT", 0, 5}, {"I2F", 0, 0}, {"BOX.I", 0, 0}, add, {"JMP", -5}},
+            FIXTURES,
+            function(made: any): nil
+                made.layout.kinds = {"box", "raw", "raw", "vec", "vec"}
+            end
+        )
+    end
+
+    test.eq(refusal(vectors({"XADD", 1, 0, 1}), FIXTURES), "")
+    refused(vectors({"XADD", 2, 0, 1}), 4, "operand 1 names vector slot 2 of 2", FIXTURES)
+    refused(vectors({"XADD", 0, 0, 2}), 4, "operand 3 names vector slot 2 of 2", FIXTURES)
 end
 
 function M.jumpsLandOnInstructionsOfTheFunction(): nil

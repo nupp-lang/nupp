@@ -206,6 +206,20 @@ function M.operandsTheirPlaceCannotHoldAreRefused(): nil
     )
 end
 
+function M.vectorTypesNameVectorRegisters(): nil
+    local typed = (FAMILY:gsub('name = "NOP",', 'name = "NOP",\n    types = {"I32X4"},'))
+    local operands = (typed:gsub("operands = {}", 'operands = {a = "out t", b = "x", c = "i"}'))
+    local vector = (operands:gsub("function nop%(", "function nopI32x4("))
+    local outputs: any = declarations.generate({
+        list = HEADER .. "NOP.I32X4\n",
+        families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = vector}
+    })
+    local written = outputs[declarations.TABLE_PATH] as string
+    test(written:find('{class = "x", mode = "def", offset = 1, bytes = 1}', 1, true) ~= nil, written)
+    test(written:find('{class = "x", mode = "use", offset = 2, bytes = 1}', 1, true) ~= nil, written)
+    test(written:find('{class = "i", mode = "use", offset = 3, bytes = 1}', 1, true) ~= nil, written)
+end
+
 function M.rolesAndPoolKindsAreTheVerifiersToRead(): nil
     -- What a role or a constant names reaches the compiler's table.
     local calling = FAMILY:gsub("operands = {}", "operands = {d = \"k\"},\n    role = \"call\"")
