@@ -1,18 +1,16 @@
-local fixture = require("helpers.projectfixture")
-local testAssert = fixture.testAssert
-local process = require("nupp.compiler.process")
-local nativeStage = fixture.nativeStage
-local fs = fixture.fs
-local compilerEnv = fixture.compilerEnv
-local tempProject = fixture.tempProject
-local remove = fixture.remove
+local loader: any = require
+local fixture: any = loader("helpers.projectfixture")
+local testAssert: any = fixture.testAssert
+local process: any = loader("nupp.compiler.process")
+local fs: any = fixture.fs
+local tempProject: any = fixture.tempProject
+local remove: any = fixture.remove
 
-local hostSystem = require("helpers.projectfixture").hostSystem
-local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
+local hostSystem: any = loader("helpers.projectfixture").hostSystem
 
 local M = {}
 
-function M.subprocessPreservesEmptyArguments()
+function M.subprocessPreservesEmptyArguments(): nil
     local dir = tempProject({["argv.sh"] = [[printf '%s|%s|%s' "$#" "$1" "$2"]],})
     local status, output = process.capture({"sh", dir .. "/argv.sh", "", "tail"})
     remove(dir)
@@ -20,7 +18,7 @@ function M.subprocessPreservesEmptyArguments()
     testAssert.eq(output, "2||tail", "an empty argv entry reaches the child process")
 end
 
-local function compileLibrary(dir, extra)
+local function compileLibrary(dir: any, extra: any): any
     fixture.write(dir .. "/native/physics.c", "int physics_add(int a, int b) { return a + b + " .. extra .. "; }\n")
     local command = {os.getenv("CC") or "cc"}
     command[#command + 1] = hostSystem == "darwin" and "-dynamiclib" or "-shared"
@@ -34,7 +32,7 @@ local function compileLibrary(dir, extra)
     testAssert.eq(code, 0, output)
 end
 
-local function builtBundle(dir)
+local function builtBundle(dir: any): (any, any)
     local state = assert(fixture.json.decode(fixture.read(dir .. "/out/.nupp-state.json")))
     for path in pairs(state.outputs) do
         if path:match("%.core/%x+/[^/]+%.bundle$") then
@@ -45,7 +43,7 @@ local function builtBundle(dir)
     error("build state has no core bundle")
 end
 
-function M.workspaceBinaryUsesItsTransitiveDependencyAndPicksUpPrivateEdits()
+function M.workspaceBinaryUsesItsTransitiveDependencyAndPicksUpPrivateEdits(): nil
     local root = tempProject({
         [
             "app/nupp.lua"
@@ -90,7 +88,7 @@ end
     })
     local app = fs.join(root, "app")
 
-    local function buildAndRun(expected)
+    local function buildAndRun(expected: any): any
         local produced, diagnostics = {}, {}
         testAssert.eq(
             fixture.project.build(app, {
@@ -118,7 +116,7 @@ end
     assert(ok, problem)
 end
 
-function M.logicalLibrariesTravelWithCoreBinariesAndSurviveBothCaches()
+function M.logicalLibrariesTravelWithCoreBinariesAndSurviveBothCaches(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -160,7 +158,7 @@ export function add(a: int32, b: int32): int32 return physics_add(a, b) end
     local copied, detail = process.capture({"cp", "-R", dir .. "/dist/.", moved})
     testAssert.eq(copied, 0, detail)
     remove(dir)
-    local name = executable:match("[^/]+$")
+    local name = executable:match("[^/]+$") or executable
     local status, result = process.capture({moved .. "/" .. name}, {cwd = away})
     remove(moved);
     remove(away)
@@ -170,7 +168,7 @@ end
 
 -- Stages the named logical libraries of `files` the way a build does, and
 -- answers the refusal.
-local function stagingProblem(files, bindings, options)
+local function stagingProblem(files: any, bindings: any, options: any): any
     local dir = tempProject(files)
     local resolved = {}
     for name, binding in pairs(bindings) do
@@ -183,7 +181,7 @@ local function stagingProblem(files, bindings, options)
         names[#names + 1] = name
     end
     table.sort(names)
-    local staged, _, problem = require(
+    local staged, _, problem = loader(
         "nupp.tools.build.libraries"
     ).stage(
         dir,
@@ -191,7 +189,7 @@ local function stagingProblem(files, bindings, options)
         resolved,
         names,
         {},
-        require("nupp.compiler.project.fingerprint").contentDigest(true),
+        loader("nupp.compiler.project.fingerprint").contentDigest(true),
         options and options.standalone,
         options and options.target
     )
@@ -201,7 +199,7 @@ local function stagingProblem(files, bindings, options)
     return tostring(problem)
 end
 
-function M.logicalLibraryDestinationCollisionsAreRefused()
+function M.logicalLibraryDestinationCollisionsAreRefused(): nil
     local filename = fixture.libraryName("tiny")
     local problem = stagingProblem(
         {["one/" .. filename] = "first library", ["two/" .. filename] = "second library", ["out/lib/.keep"] = "",},
@@ -210,7 +208,7 @@ function M.logicalLibraryDestinationCollisionsAreRefused()
     assert(problem:find("different contents", 1, true), problem)
 end
 
-function M.logicalLibraryCollisionsFollowTheTargetFileSystem()
+function M.logicalLibraryCollisionsFollowTheTargetFileSystem(): nil
     local problem = stagingProblem(
         {["one/Tiny.dll"] = "upper library", ["two/tiny.dll"] = "lower library", ["out/lib/.keep"] = ""},
         {upper = {file = "Tiny.dll", from = "one/Tiny.dll"}, lower = {file = "tiny.dll", from = "two/tiny.dll"}},
@@ -219,7 +217,7 @@ function M.logicalLibraryCollisionsFollowTheTargetFileSystem()
     assert(problem:find("different contents", 1, true), problem)
 end
 
-function M.standaloneLogicalLibrariesRefuseSharedSidecars()
+function M.standaloneLogicalLibrariesRefuseSharedSidecars(): nil
     local filename = fixture.libraryName("tiny")
     local problem = stagingProblem(
         {["vendor/" .. filename] = "shared library"},
@@ -231,7 +229,7 @@ end
 
 -- Two companions that name each other, and an unused library that did not
 -- resolve, as a build resolves them from `vendor/`.
-local function companionProject()
+local function companionProject(): (any, any, any, any)
     local physics, helper = fixture.libraryName("physics"), fixture.libraryName("helper")
     local dir = tempProject({
         ["vendor/" .. physics] = "physics one",
@@ -263,12 +261,12 @@ local function companionProject()
     return dir, bindings, physics, helper
 end
 
-function M.logicalLibrariesStageTheirUsedClosureAndRefreshChangedFiles()
-    local libraries = require("nupp.tools.build.libraries")
-    local digest = require("nupp.compiler.project.fingerprint").contentDigest(true)
+function M.logicalLibrariesStageTheirUsedClosureAndRefreshChangedFiles(): nil
+    local libraries = loader("nupp.tools.build.libraries")
+    local digest = loader("nupp.compiler.project.fingerprint").contentDigest(true)
     local dir, bindings, physics, helper = companionProject()
 
-    local function stage()
+    local function stage(): any
         local staged, _, problem = libraries.stage(dir, "out", bindings, {"physics"}, {}, digest)
         assert(staged, problem)
 
@@ -288,9 +286,9 @@ function M.logicalLibrariesStageTheirUsedClosureAndRefreshChangedFiles()
     remove(dir)
 end
 
-function M.logicalLibrariesTravelBesideTheirArtifact()
-    local libraries = require("nupp.tools.build.libraries")
-    local digest = require("nupp.compiler.project.fingerprint").contentDigest(true)
+function M.logicalLibrariesTravelBesideTheirArtifact(): nil
+    local libraries = loader("nupp.tools.build.libraries")
+    local digest = loader("nupp.compiler.project.fingerprint").contentDigest(true)
     local dir, bindings, physics, helper = companionProject()
     local staged, sidecars, problem = libraries.stage(dir, "out", bindings, {"physics"}, {}, digest)
     assert(staged, problem)
@@ -305,7 +303,7 @@ function M.logicalLibrariesTravelBesideTheirArtifact()
     assert(tostring(changed):find("changed before packaging", 1, true), tostring(changed))
 end
 
-function M.removingACaseAliasKeepsTheLibraryTheTargetStillOwns()
+function M.removingACaseAliasKeepsTheLibraryTheTargetStillOwns(): nil
     local dir = tempProject({["out/lib/tiny.dll"] = "library", ["out/lib/stale.dll"] = "old library"})
     local kept, alias, stale = dir .. "/out/lib/tiny.dll", dir .. "/out/lib/Tiny.dll", dir .. "/out/lib/stale.dll"
     local configured, removeFile = package.config, os.remove
@@ -328,7 +326,7 @@ function M.removingACaseAliasKeepsTheLibraryTheTargetStillOwns()
     assert(not staleExists, "an output the target no longer produces is removed")
 end
 
-function M.missingLogicalFilesAllowCheckingButRefuseNativeEmission()
+function M.missingLogicalFilesAllowCheckingButRefuseNativeEmission(): nil
     local dir = tempProject({
         [
             "nupp.lua"

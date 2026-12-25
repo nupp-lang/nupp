@@ -1,10 +1,11 @@
+local loader: any = require
 local testAssert = require("assert")
-local T = require("nupp.compiler.types")
-local generics = require("nupp.compiler.types.generics")
-local reflection = require("nupp.compiler.reflection")
-local json = require("testjson")
+local T: any = loader("nupp.compiler.types")
+local generics: any = loader("nupp.compiler.types.generics")
+local reflection: any = loader("nupp.compiler.reflection")
+local json: any = loader("testjson")
 
-local function recursiveNode(valueType)
+local function recursiveNode(valueType: any): any
     local node = T.nominal("Node", "record")
     node.byname = {value = valueType, next = T.optional(node)}
     node.writeByname = {value = valueType, next = T.optional(node)}
@@ -15,7 +16,7 @@ end
 
 local M = {}
 
-function M.serializesRecursiveTypesAsAcyclicIndexedGraphs()
+function M.serializesRecursiveTypesAsAcyclicIndexedGraphs(): nil
     local descriptor = reflection.describe(recursiveNode(T.string), "Node")
     testAssert.eq(descriptor.schema, 7, "reflection schema")
     testAssert.eq(descriptor.root, 1, "root index")
@@ -34,7 +35,7 @@ function M.serializesRecursiveTypesAsAcyclicIndexedGraphs()
     assert(reachesRoot, "the recursive edge refers back to the root index")
 end
 
-function M.reflectsAssociatedRequirementsAndTheirAnswers()
+function M.reflectsAssociatedRequirementsAndTheirAnswers(): nil
     local lines = T.nominal("Lines", "interface")
     lines.associatedRequirements = {{name = "Item", bound = T.string}}
     lines.associatedAnswers = {Item = {type = T.string, kind = "default"}}
@@ -47,14 +48,14 @@ function M.reflectsAssociatedRequirementsAndTheirAnswers()
     testAssert.eq(associated[1].default, true, "a default answer is marked as one")
 end
 
-function M.reflectsExplicitTransferOnlyAffinity()
+function M.reflectsExplicitTransferOnlyAffinity(): nil
     local descriptor = reflection.describe(T.affine(T.string, nil, true), "OpaqueString")
     local root = descriptor.types[descriptor.root]
     testAssert.eq(root.kind, "affine")
     testAssert.eq(root.transferOnly, true, "reflection erased explicit transfer-only affinity")
 end
 
-function M.reflectsFieldDefaultsAndFingerprintsTheirValues()
+function M.reflectsFieldDefaultsAndFingerprintsTheirValues(): nil
     local first = recursiveNode(T.string)
     first.fieldDefaults = {value = {value = "first"}}
     local same = recursiveNode(T.string)
@@ -77,7 +78,7 @@ function M.reflectsFieldDefaultsAndFingerprintsTheirValues()
     )
 end
 
-function M.omitsPrivateFieldsFromSemanticReflection()
+function M.omitsPrivateFieldsFromSemanticReflection(): nil
     local node = recursiveNode(T.string)
     node.privateFields = {next = true}
     node.moduleName = "models"
@@ -86,7 +87,7 @@ function M.omitsPrivateFieldsFromSemanticReflection()
     testAssert.eq(descriptor.fields[1].name, "value", "the reflected field is public")
 end
 
-function M.hiddenConstructionRequiresAnExplicitFactory()
+function M.hiddenConstructionRequiresAnExplicitFactory(): nil
     local node = recursiveNode(T.string)
     node.privateFields = {next = true}
     local description = reflection.describe(node, "Node")
@@ -96,7 +97,7 @@ function M.hiddenConstructionRequiresAnExplicitFactory()
     assert(not description.fields[2], "private fields must stay hidden")
 end
 
-function M.storageFactsComeFromDeclarationsRatherThanFunctionTypes()
+function M.storageFactsComeFromDeclarationsRatherThanFunctionTypes(): nil
     local node = recursiveNode(T.string)
     local callback = T.func({}, {T.string}, false)
     node.byname.callback, node.byname.method = callback, callback
@@ -112,7 +113,7 @@ function M.storageFactsComeFromDeclarationsRatherThanFunctionTypes()
     testAssert.eq(description.types[description.root].construction.requiresFactory, false)
 end
 
-function M.declaredConstructionRetainsItsEntryAndResult()
+function M.declaredConstructionRetainsItsEntryAndResult(): nil
     local node = recursiveNode(T.string)
     node.privateFields = {next = true}
     local signature = T.func({T.string}, {node}, false)
@@ -127,7 +128,7 @@ function M.declaredConstructionRetainsItsEntryAndResult()
     testAssert.eq(construction.params[1].name, "text")
 end
 
-function M.fingerprintsSemanticsRatherThanNominalAllocationIdentity()
+function M.fingerprintsSemanticsRatherThanNominalAllocationIdentity(): nil
     local first = reflection.describe(recursiveNode(T.string), "Node")
     local second = reflection.describe(recursiveNode(T.string), "Node")
     local changed = reflection.describe(recursiveNode(T.number), "Node")
@@ -135,8 +136,8 @@ function M.fingerprintsSemanticsRatherThanNominalAllocationIdentity()
     assert(first.fingerprint ~= changed.fingerprint, "changing a reflected field changes the semantic fingerprint")
 end
 
-function M.fingerprintsResolvedDeclarationAndFieldAnnotations()
-    local function annotated(recordName, fieldName)
+function M.fingerprintsResolvedDeclarationAndFieldAnnotations(): nil
+    local function annotated(recordName: any, fieldName: any): any
         local node = recursiveNode(T.string)
         node.annotations = {{name = "json", arguments = {{name = "name", kind = "value", value = recordName},}}}
         node.fieldDefs = {
@@ -157,7 +158,7 @@ function M.fingerprintsResolvedDeclarationAndFieldAnnotations()
     testAssert.eq(first.fields[1].annotations[1].arguments[1].value, "payload", "field annotations are reflected")
 end
 
-function M.coversStructuralFunctionsCollectionsAndCapabilities()
+function M.coversStructuralFunctionsCollectionsAndCapabilities(): nil
     local callback = T.func(
         {
             T.array(
@@ -212,7 +213,7 @@ function M.coversStructuralFunctionsCollectionsAndCapabilities()
     testAssert.eq(result.fields[2].writable, true, "write capability")
 end
 
-function M.preservesGenericMetadataAndRecursiveInterningAcrossDeclarationKinds()
+function M.preservesGenericMetadataAndRecursiveInterningAcrossDeclarationKinds(): nil
     local first = T.typevar("First", "dedup:first")
     local second = T.typevar("Second", "dedup:second")
     local pack = T.packvar("Rest", "dedup:rest")
@@ -248,7 +249,7 @@ function M.preservesGenericMetadataAndRecursiveInterningAcrossDeclarationKinds()
     end
 end
 
-function M.carriesConstBindersAndArrayTermsInTheSharedDescriptorVocabulary()
+function M.carriesConstBindersAndArrayTermsInTheSharedDescriptorVocabulary(): nil
     local size = T.constvar("Size", "integer", "reflection:const")
     local count = T.constOp("*", {size, T.constLiteral("integer", 2)})
     local alias = T.genericAlias("Buffer", T.carray(T.uint8, nil, count), nil, nil, nil, {size}, {"const"})
@@ -264,7 +265,7 @@ function M.carriesConstBindersAndArrayTermsInTheSharedDescriptorVocabulary()
     testAssert.eq(term.operation, "*", "C array count operation")
 end
 
-function M.carriesNominalPackParametersAndArguments()
+function M.carriesNominalPackParametersAndArguments(): nil
     local results = T.packvar("Results", "reflection:results")
     local matcher = T.nominal("Matcher", "interface")
     matcher.packParams = {results}
@@ -284,7 +285,7 @@ function M.carriesNominalPackParametersAndArguments()
     testAssert.eq(#argument.head, 2, "nominal pack arity")
 end
 
-function M.carriesNominalTypeAndConstParametersAndArguments()
+function M.carriesNominalTypeAndConstParametersAndArguments(): nil
     local element = T.typevar("Element", "reflection:element")
     local size = T.constvar("Size", "integer", "reflection:size")
     local buffer = T.nominal("Buffer", "struct")
@@ -308,8 +309,8 @@ function M.carriesNominalTypeAndConstParametersAndArguments()
     testAssert.eq(constArgument.value, 16, "nominal const argument value")
 end
 
-function M.ordersNamedMetadataAndExcludesSourceIdentityFromFingerprints()
-    local function described(reverse)
+function M.ordersNamedMetadataAndExcludesSourceIdentityFromFingerprints(): nil
+    local function described(reverse: any): any
         local node = T.nominal("Node", "record")
         node.moduleName = "models"
         node.byname = reverse and {z = T.number, a = T.string} or {a = T.string, z = T.number}

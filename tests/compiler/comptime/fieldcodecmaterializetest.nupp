@@ -1,14 +1,15 @@
+local loader: any = require
 local testAssert = require("assert")
 -- Semantic type reflection and the keyed field-codec materialization provider.
-local parser = require("nupp.compiler.syntax.parser")
-local program = require("program")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local program: any = loader("program")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function compile(source, opts)
+local function compile(source: any, opts: any): (any, any)
     local parsed = parser.parse(source, "fieldcodec_materialize_test.nupp")
     testAssert.eq(#parsed.errors, 0, "syntax errors")
     local diagnostics = check.check(parsed, "fieldcodec_materialize_test.nupp", env, opts)
@@ -19,7 +20,7 @@ end
 -- A refused block has no value to type, so a fixture returning it would also be
 -- told its module's value needs an annotation. That follows from the refusal and
 -- is not what these cases are about, so they check without the floor.
-local function errorsOf(source)
+local function errorsOf(source: any): any
     local _, diagnostics = compile(source, {strict = false})
     local codes = {}
     for _, diagnostic in ipairs(diagnostics) do
@@ -31,7 +32,7 @@ local function errorsOf(source)
     return codes
 end
 
-local function run(source)
+local function run(source: any): (any, any)
     local parsed, diagnostics = compile(source)
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity ~= "warning" and diagnostic.severity ~= "note" then
@@ -44,7 +45,7 @@ end
 
 local M = {}
 
-function M.materializesAKeyedRecordCodecFromReflection()
+function M.materializesAKeyedRecordCodecFromReflection(): nil
     local result, parsed = run(
         [[
 local record Position
@@ -88,7 +89,7 @@ return {
     testAssert.eq(image:find("nupp.reflect", 1, true), nil, "reflection erased")
 end
 
-function M.passesReflectionThroughATypedComptimeHelper()
+function M.passesReflectionThroughATypedComptimeHelper(): nil
     local src = [[
 local record Point
     x: number
@@ -108,7 +109,7 @@ return {x = encoded.x as number, y = encoded.y as number}
     testAssert.eq(encoded.y, 4, "the reflected helper selects y")
 end
 
-function M.namesTheWholePublicReflectionGraphUnderNuppReflect()
+function M.namesTheWholePublicReflectionGraphUnderNuppReflect(): nil
     local src = [[
 @annotation(targets = {"field"})
 local record wire
@@ -141,7 +142,7 @@ return comptime do return summarize(types.reflect(User)) end
     testAssert.eq(run(src), "id:id:wire:name", "reflection graph types share one namespace")
 end
 
-function M.removesTheOldAmbientAndFieldcodecNames()
+function M.removesTheOldAmbientAndFieldcodecNames(): nil
     local ambient = errorsOf(
         [[
 @comptime local function old(info: TypeInfo): string return info.name end
@@ -162,7 +163,7 @@ return Codec
     testAssert.eq(fieldcodec[1], "NUPP2144", "nupp.fieldcodec is internal")
 end
 
-function M.inspectsTheImmutableReflectionSchemaInUserComptimeCode()
+function M.inspectsTheImmutableReflectionSchemaInUserComptimeCode(): nil
     local src = [[
 local record Pair
     left: string
@@ -188,7 +189,7 @@ return comptime do return summarize(types.reflect(Pair)) end
     )
 end
 
-function M.exposesCheckedTypedAnnotationsToComptimeReflection()
+function M.exposesCheckedTypedAnnotationsToComptimeReflection(): nil
     local src = [[
 @annotation(targets = {"record", "field"})
 local record wire
@@ -216,7 +217,7 @@ return comptime do return summarize(types.reflect(User)) end
     testAssert.eq(run(src), "users:user_id:true", "typed annotation values cross the worker as immutable semantic data")
 end
 
-function M.exposesAnnotationTypeReferencesAsDescriptorEdges()
+function M.exposesAnnotationTypeReferencesAsDescriptorEdges(): nil
     local src = [[
 @annotation(targets = {"field"})
 local record jsonWith
@@ -245,7 +246,7 @@ end
     )
 end
 
-function M.rejectsMutationOfReflectionViews()
+function M.rejectsMutationOfReflectionViews(): nil
     local codes = errorsOf(
         [[
 local record Pair
@@ -261,7 +262,7 @@ end
     testAssert.eq(codes[1], "NUPP2411", "reflection views reject mutation")
 end
 
-function M.rejectsAReflectedTypeAndRuntimeTargetMismatch()
+function M.rejectsAReflectedTypeAndRuntimeTargetMismatch(): nil
     local codes = errorsOf(
         [[
 local record Position x: number end
@@ -274,7 +275,7 @@ end
     testAssert.eq(codes[1], "NUPP2415", "nominal mismatch")
 end
 
-function M.rejectsDistinctQualifiedRecordsWithTheSameLocalShape()
+function M.rejectsDistinctQualifiedRecordsWithTheSameLocalShape(): nil
     local codes = errorsOf(
         [[
 local left = {}
@@ -290,7 +291,7 @@ return Bad
     testAssert.eq(codes[1], "NUPP2415", "qualified nominal mismatch")
 end
 
-function M.requiresATypePositionForReflection()
+function M.requiresATypePositionForReflection(): nil
     local codes = errorsOf(
         [[
 local value = 1

@@ -1,13 +1,14 @@
-local fixture = require("helpers.formatfixture")
-local testAssert = fixture.testAssert
-local fmt = fixture.fmt
-local formatter = fixture.formatter
-local fmt1 = fixture.fmt1
-local kinds = fixture.kinds
+local loader: any = require
+local fixture: any = loader("helpers.formatfixture")
+local testAssert: any = fixture.testAssert
+local fmt: any = fixture.fmt
+local formatter: any = fixture.formatter
+local fmt1: any = fixture.fmt1
+local kinds: any = fixture.kinds
 
 local M = {}
 
-function M.protocolsAfterResultsRemainRefusedByFormatting()
+function M.protocolsAfterResultsRemainRefusedByFormatting(): nil
     local source = "local function worker(): string yields(number) resumes(boolean) return 'done' end"
     local formatted, errors = formatter:format(source, "test.nupp")
     testAssert.eq(formatted, source)
@@ -15,7 +16,7 @@ function M.protocolsAfterResultsRemainRefusedByFormatting()
     testAssert.eq(errors[1] and errors[1].msg, "coroutine protocol clauses must precede the result type")
 end
 
-function M.switchExpressionIndentation()
+function M.switchExpressionIndentation(): nil
     local source = table.concat(
         {
             "local result=switch shape do",
@@ -48,7 +49,7 @@ function M.switchExpressionIndentation()
     testAssert.eq(fmt1(formatted), expected, "switch formatting is idempotent")
 end
 
-function M.spacingBasics()
+function M.spacingBasics(): nil
     testAssert.eq(fmt1("local x=1+2"), "local x = 1 + 2\n")
     testAssert.eq(fmt1("const x:number=1"), "const x: number = 1\n")
     testAssert.eq(fmt1("f( x , y )"), "f(x, y)\n")
@@ -59,7 +60,7 @@ function M.spacingBasics()
     testAssert.eq(fmt1("f{1,2}"), "f{1, 2}\n")
 end
 
-function M.declaredModulesAndExports()
+function M.declaredModulesAndExports(): nil
     local source = "module sample.api\nexport record Thing\nvalue:integer\nend\n"
         .. "export function make(value:integer):Thing\nreturn Thing(value=value)\nend\n"
         .. "const {type External as LocalExternal,value as result}=require('other')\n"
@@ -73,7 +74,7 @@ function M.declaredModulesAndExports()
     testAssert.eq(fmt1(formatted), expected, "declared module formatting is idempotent")
 end
 
-function M.moduleHeaderSeparation()
+function M.moduleHeaderSeparation(): nil
     testAssert.eq(fmt1("module sample\nlocal value=1"), "module sample\n\nlocal value = 1\n")
     testAssert.eq(
         fmt1("--[[Module documentation.]]\nmodule sample\nexport const value:integer=1"),
@@ -86,14 +87,14 @@ function M.moduleHeaderSeparation()
     testAssert.eq(fmt1("module sample; local value=1"), "module sample;\n\nlocal value = 1\n")
 end
 
-function M.countedCParameters()
+function M.countedCParameters(): nil
     testAssert.eq(
         fmt1("cdef function visit(borrows values:const int32* countedBy(count),count:uint64)"),
         "cdef function visit(borrows values: const int32* countedBy(count), count: uint64)\n"
     )
 end
 
-function M.propertyCapabilities()
+function M.propertyCapabilities(): nil
     testAssert.eq(
         fmt1("local x:{@readonly value:string,@writeonly value:string|integer}"),
         "local x: {\n    @readonly value: string,\n    @writeonly value: string | integer\n}\n"
@@ -112,7 +113,7 @@ end
 -- that is a member stating one value or a statement that declares nothing. One with
 -- arguments, one on a declaration, and one a comment separates from its target each
 -- keep a line of their own.
-function M.argumentFreeAnnotationsStayInline()
+function M.argumentFreeAnnotationsStayInline(): nil
     local source = table.concat(
         {
             "local m = {}",
@@ -190,7 +191,7 @@ function M.argumentFreeAnnotationsStayInline()
     testAssert.eq(fmt1(expected), expected)
 end
 
-function M.rejectedLexicalOwnershipFormsRemainUnchanged()
+function M.rejectedLexicalOwnershipFormsRemainUnchanged(): nil
     for _, source in ipairs({
         "local owner = @unsafe adopt raw as affine(any)",
         "local raw = @unsafe release owner",
@@ -202,14 +203,14 @@ function M.rejectedLexicalOwnershipFormsRemainUnchanged()
     end
 end
 
-function M.removedWithSyntaxIsNotFormattedAsAValidProgram()
+function M.removedWithSyntaxIsNotFormattedAsAValidProgram(): nil
     local source = "with owner = acquire() do end"
     local formatted, errors = formatter:format(source, "test.nupp")
     testAssert.eq(formatted, source)
     assert(#errors > 0, "removed syntax must fail normal parsing")
 end
 
-function M.stageZeroSourcesUseCanonicalForms()
+function M.stageZeroSourcesUseCanonicalForms(): nil
     local source = "local sealed interface Token\n@readonly value:integer\nend"
     local expected = "local sealed interface Token\n    @readonly value: integer\nend\n"
     testAssert.eq(formatter:format(source, "src/nupp/compiler/example.nupp"), expected)
@@ -218,21 +219,21 @@ function M.stageZeroSourcesUseCanonicalForms()
     testAssert.eq(formatter:format(source, "src/example.nupp"), fmt1(source))
 end
 
-function M.sealedInterfaceModifier()
+function M.sealedInterfaceModifier(): nil
     testAssert.eq(
         fmt1("local sealed interface Token\n@readonly value:integer\nend"),
         "local sealed interface Token\n    @readonly value: integer\nend\n"
     )
 end
 
-function M.constructionUsesOrdinaryCallFormatting()
+function M.constructionUsesOrdinaryCallFormatting(): nil
     testAssert.eq(fmt1("local a = R(n = 1)"), "local a = R(n = 1)\n")
     testAssert.eq(fmt1("local a = m.Point(x = 1)"), "local a = m.Point(x = 1)\n")
     testAssert.eq(fmt1("local a = V2 (1, 2)"), "local a = V2(1, 2)\n")
     testAssert.eq(fmt1("f{a = 1}"), "f{a = 1}\n")
 end
 
-function M.constructorResultPoliciesFormatAsFunctionResults()
+function M.constructorResultPoliciesFormatAsFunctionResults(): nil
     testAssert.eq(
         fmt1(
             table.concat(
@@ -260,7 +261,7 @@ function M.constructorResultPoliciesFormatAsFunctionResults()
     )
 end
 
-function M.methodCallParensDefaultOn()
+function M.methodCallParensDefaultOn(): nil
     testAssert.eq(fmt1("obj:m{a = 1}"), "obj:m({a = 1})\n")
     testAssert.eq(fmt1('obj:m"lit"'), 'obj:m("lit")\n')
     testAssert.eq(fmt1("obj?.:m{a = 1}"), "obj?.:m({a = 1})\n")
@@ -271,19 +272,19 @@ function M.methodCallParensDefaultOn()
     testAssert.eq(fmt1('f"lit"'), 'f"lit"\n')
 end
 
-function M.methodCallParensCanBeTurnedOff()
+function M.methodCallParensCanBeTurnedOff(): nil
     local off = {methodParens = false}
     testAssert.eq((fmt.format("obj:m{a = 1}", nil, off)), "obj:m{a = 1}\n")
     testAssert.eq((fmt.format('obj:m"lit"', nil, off)), 'obj:m"lit"\n')
 end
 
-function M.methodCallParensIdempotent()
+function M.methodCallParensIdempotent(): nil
     local once = fmt1("obj:m{a = 1}")
     testAssert.eq(fmt1(once), once)
     testAssert.eq(kinds(once), "name : name ( { name = number } ) eof")
 end
 
-function M.bareSwitchCaseNamesRoundTrip()
+function M.bareSwitchCaseNamesRoundTrip(): nil
     local source = "local result=switch op do case RETURN->do yield 1 end case CALL,TAIL_CALL->2 else->0 end"
     local expected = table.concat(
         {
@@ -301,12 +302,12 @@ function M.bareSwitchCaseNamesRoundTrip()
     local formatted = fmt1(source)
     testAssert.eq(formatted, expected)
     testAssert.eq(fmt1(formatted), expected, "bare named cases are idempotent")
-    local parsed = require("nupp.compiler.syntax.parser").parse(formatted, "bare-switch.nupp")
+    local parsed = loader("nupp.compiler.syntax.parser").parse(formatted, "bare-switch.nupp")
     testAssert.eq(#parsed.errors, 0)
     testAssert.eq(kinds(source), kinds(formatted), "formatting preserves case tokens")
 end
 
-function M.protocolClauseOrdersAndTrailingFunctionsAreIdempotent()
+function M.protocolClauseOrdersAndTrailingFunctionsAreIdempotent(): nil
     for _, source in ipairs({
         "local type F=function(number)yields(number,string)resumes(boolean):string",
         "local function f(x:number)yields(number)resumes(boolean):string return 'done' end",
@@ -315,7 +316,7 @@ function M.protocolClauseOrdersAndTrailingFunctionsAreIdempotent()
         local formatted = fmt1(source)
         testAssert.eq(fmt1(formatted), formatted, "formatting is idempotent")
         testAssert.eq(kinds(formatted), kinds(source), "formatting preserves syntax")
-        local result = require("nupp.compiler.syntax.parser").parse(formatted)
+        local result = loader("nupp.compiler.syntax.parser").parse(formatted)
         testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg)
     end
 end

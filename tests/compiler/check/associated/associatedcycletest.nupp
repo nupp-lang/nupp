@@ -1,17 +1,18 @@
+local loader: any = require
 local testAssert = require("assert")
 -- Cycles and refinement compatibility.
 --
 -- A cycle left alone stays an opaque projection, and an opaque projection fits its
 -- bound, so directional subtyping would let one through in silence. It has to be
 -- observed where the answers are, not where they are used.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function codes(source)
+local function codes(source: any): any
     env.loaded = {}
     local parsed = parser.parse(source, "test.nupp")
     testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].msg or ""))
@@ -23,21 +24,21 @@ local function codes(source)
     return table.concat(out, " ")
 end
 
-local function src(...)
+local function src(...): any
     return table.concat({...}, "\n") .. "\n"
 end
 
-local function clean(source)
+local function clean(source: any): any
     testAssert.eq(codes(source), "", "expected clean check for:\n" .. source)
 end
 
-local function reports(source, want)
+local function reports(source: any, want: any): any
     testAssert.eq(codes(source), want, "for:\n" .. source)
 end
 
 local M = {}
 
-function M.aDirectCycleReports()
+function M.aDirectCycleReports(): nil
     reports(
         src(
             "local interface Holds",
@@ -53,7 +54,7 @@ function M.aDirectCycleReports()
 end
 
 -- Two names reaching each other are one cycle, and report once.
-function M.anIndirectCycleReportsOnce()
+function M.anIndirectCycleReportsOnce(): nil
     reports(
         src(
             "local interface A",
@@ -73,7 +74,7 @@ function M.anIndirectCycleReportsOnce()
 end
 
 -- A forward reference is ordinary; only the whole graph says whether it closes.
-function M.aForwardReferenceThatClosesIsFine()
+function M.aForwardReferenceThatClosesIsFine(): nil
     clean(
         src(
             "local interface A",
@@ -92,7 +93,7 @@ function M.aForwardReferenceThatClosesIsFine()
 end
 
 -- A cyclic default means nothing until somebody takes it.
-function M.aCyclicDefaultIsLatentAndSurfacesOnTheImplementor()
+function M.aCyclicDefaultIsLatentAndSurfacesOnTheImplementor(): nil
     clean(src("local interface Latent", "   associated type Value = self.Value", "end", "return Latent"))
     reports(
         src(
@@ -108,11 +109,11 @@ function M.aCyclicDefaultIsLatentAndSurfacesOnTheImplementor()
 end
 
 -- A fixed equality is the contract's own promise, so its cycle is the contract's.
-function M.aFixedCycleReportsOnTheInterface()
+function M.aFixedCycleReportsOnTheInterface(): nil
     reports(src("local interface Fixed", "   associated type Value == Fixed.Value", "end", "return Fixed"), "NUPP2135")
 end
 
-function M.aCycleThroughAGenericInstantiationReports()
+function M.aCycleThroughAGenericInstantiationReports(): nil
     reports(
         src(
             "local interface Holds",
@@ -129,7 +130,7 @@ function M.aCycleThroughAGenericInstantiationReports()
 end
 
 -- A refinement is a run-time test and an associated type is erased.
-function M.aRefinementNeedsASettledAssociatedSurface()
+function M.aRefinementNeedsASettledAssociatedSurface(): nil
     local shape = src("local interface Shape", "   kind: string", "end")
     reports(
         shape .. src(
@@ -166,7 +167,7 @@ function M.aRefinementNeedsASettledAssociatedSurface()
 end
 
 -- Inherited requirements count, and a derived contract may settle them.
-function M.aDerivedContractMaySettleWhatItInherited()
+function M.aDerivedContractMaySettleWhatItInherited(): nil
     local base = src(
         "local interface Shape",
         "   kind: string",
@@ -199,7 +200,7 @@ end
 
 -- A cycle is the component, not the path it was entered from. Two members of one
 -- cycle, and the two declaration orders, are one fault each way round.
-function M.oneCycleIsOneFaultHoweverItIsEntered()
+function M.oneCycleIsOneFaultHoweverItIsEntered(): nil
     local contracts = src(
         "local interface A",
         "   associated type Left",
@@ -248,7 +249,7 @@ function M.oneCycleIsOneFaultHoweverItIsEntered()
 end
 
 -- Fixed is not the same as settled. `== any` says nothing a run-time test can check.
-function M.aFixedGradualAnswerDoesNotSettleARefinement()
+function M.aFixedGradualAnswerDoesNotSettleARefinement(): nil
     reports(
         src(
             "local interface Shape",

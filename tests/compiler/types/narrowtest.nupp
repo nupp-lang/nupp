@@ -1,15 +1,16 @@
+local loader: any = require
 local testAssert = require("assert")
-local assertions = require("helpers.assertions")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local narrowing = require("nupp.compiler.types.narrowing")
-local T = require("nupp.compiler.types")
-local envMod = require("nupp.compiler.project.env")
+local assertions: any = loader("helpers.assertions")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local narrowing: any = loader("nupp.compiler.types.narrowing")
+local T: any = loader("nupp.compiler.types")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function diagsOf(src)
+local function diagsOf(src: any): (any, any)
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
     local diags = check.check(result, "test.nupp", env)
@@ -27,26 +28,26 @@ end)
 
 local M = {}
 
-function M.narrowingRetainsExplicitOpaqueOwnership()
+function M.narrowingRetainsExplicitOpaqueOwnership(): nil
     local source = T.affine(T.optional(T.string), nil, true)
     local narrowed = narrowing.subtract(source, T.nil_)
     testAssert.eq(narrowed.transferOnly, true, "narrowing erased explicit transfer-only affinity")
     testAssert.eq(T.tostring(narrowed), "affine(string)")
 end
 
-function M.nilCheckNarrowing()
+function M.nilCheckNarrowing(): nil
     assertClean(table.concat({"local s: string?", "if s ~= nil then", "   local t: string = s", "end",}, "\n"))
     assertClean(table.concat({"local s: string?", "if s == nil then", "else", "   local t: string = s", "end",}, "\n"))
     -- without the check it still errors
     testAssert.eq((diagsOf("local s: string?\nlocal t: string = s")), "NUPP2001:2")
 end
 
-function M.truthinessNarrowing()
+function M.truthinessNarrowing(): nil
     assertClean(table.concat({"local s: string?", "if s then", "   local t: string = s", "end",}, "\n"))
     assertClean(table.concat({"local s: string?", "if not s then", "else", "   local t: string = s", "end",}, "\n"))
 end
 
-function M.orDropsAFalseLeftOperand()
+function M.orDropsAFalseLeftOperand(): nil
     -- `cond and nil or x` is the Lua spelling of a conditional; its left side can
     -- only be nil or false, neither of which `or` yields.
     assertClean("local i = 2\nlocal v: string = i == 2 and nil or 's'")
@@ -55,7 +56,7 @@ function M.orDropsAFalseLeftOperand()
     testAssert.eq((diagsOf("local b: boolean = true\nlocal s: string = b or 's'")), "NUPP2001:2")
 end
 
-function M.isNarrowing()
+function M.isNarrowing(): nil
     assertClean(
         table.concat(
             {
@@ -71,7 +72,7 @@ function M.isNarrowing()
     )
 end
 
-function M.elseifAccumulatesElseFacts()
+function M.elseifAccumulatesElseFacts(): nil
     assertClean(
         table.concat(
             {
@@ -89,7 +90,7 @@ function M.elseifAccumulatesElseFacts()
     )
 end
 
-function M.guardClauseNarrowing()
+function M.guardClauseNarrowing(): nil
     assertClean(
         table.concat(
             {"local function f(s: string?): string", "   if not s then return 'default' end", "   return s", "end",},
@@ -104,13 +105,13 @@ function M.guardClauseNarrowing()
     )
 end
 
-function M.andOrRhsNarrowing()
+function M.andOrRhsNarrowing(): nil
     -- the previously-deferred idiom now checks
     assertClean("local s: string?\nlocal t: string = s and s .. '!' or 'none'")
     assertClean("local n: number?\nlocal m: number = n and n + 1 or 0")
 end
 
-function M.andConditionFacts()
+function M.andConditionFacts(): nil
     assertClean(
         table.concat(
             {
@@ -126,7 +127,7 @@ function M.andConditionFacts()
     )
 end
 
-function M.whileNarrowing()
+function M.whileNarrowing(): nil
     assertClean(
         table.concat(
             {"local head: {x: number}?", "while head do", "   local n: number = head.x", "   head = nil", "end",},
@@ -135,13 +136,13 @@ function M.whileNarrowing()
     )
 end
 
-function M.ternaryNarrowing()
+function M.ternaryNarrowing(): nil
     assertClean("local s: string?\nlocal t: string = s ~= nil ? s : 'd'")
 end
 
 -- Every caller of analyzeCond infers the condition first, so a condition the
 -- narrowing pass looked at a second time reported its problems twice.
-function M.conditionIsCheckedOnce()
+function M.conditionIsCheckedOnce(): nil
     testAssert.eq(
         (
             diagsOf(
@@ -169,7 +170,7 @@ function M.conditionIsCheckedOnce()
     )
 end
 
-function M.isTestsAnAliasOfAPrimitiveByItsResolvedType()
+function M.isTestsAnAliasOfAPrimitiveByItsResolvedType(): nil
     assertClean(
         table.concat(
             {
@@ -188,7 +189,7 @@ end
 -- A test whose subject and target share no value answers false on every run, so the
 -- branch it guards is one nothing reaches. `is` sits at the comparison level and `not`
 -- binds tighter, which makes `not v is T` one of the ways to write one.
-function M.isRefusesATestNoValueCouldPass()
+function M.isRefusesATestNoValueCouldPass(): nil
     testAssert.eq(
         (
             diagsOf(
@@ -233,7 +234,7 @@ end
 -- And leaves alone every test whose answer is not settled: a downcast, an alternative
 -- of the union the subject already is, an `any` subject, an unsubstituted binder, and
 -- a target whose runtime test is coarser than the type written.
-function M.isLeavesATestItCannotRuleOut()
+function M.isLeavesATestItCannotRuleOut(): nil
     assertClean(
         table.concat(
             {
@@ -262,7 +263,7 @@ function M.isLeavesATestItCannotRuleOut()
     )
 end
 
-function M.isStillRefusesATypeWithNoRuntimeIdentity()
+function M.isStillRefusesATypeWithNoRuntimeIdentity(): nil
     testAssert.eq(
         (
             diagsOf(
@@ -281,7 +282,7 @@ end
 -- the first as the only way there. The fallback then knows what the test ruled out,
 -- which is the difference between this reading as `string` and as the union it
 -- started from.
-function M.aConjunctionThatCannotBeFalsyOnTheRightNarrowsItsFallback()
+function M.aConjunctionThatCannotBeFalsyOnTheRightNarrowsItsFallback(): nil
     assertClean(
         table.concat(
             {
@@ -300,7 +301,7 @@ end
 
 -- And leaves it alone when the second conjunct could have been the one that failed:
 -- an optional field says nothing about the test beside it.
-function M.aConjunctionWithAFalsyRightSideLeavesItsFallbackAlone()
+function M.aConjunctionWithAFalsyRightSideLeavesItsFallbackAlone(): nil
     testAssert.eq(
         (
             diagsOf(

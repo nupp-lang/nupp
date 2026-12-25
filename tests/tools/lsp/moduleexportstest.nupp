@@ -1,24 +1,25 @@
-local refactor = require("nupp.tools.moduleexports")
-local parser = require("nupp.compiler.syntax.parser")
+local loader: any = require
+local refactor: any = loader("nupp.tools.moduleexports")
+local parser: any = loader("nupp.compiler.syntax.parser")
 local test = require("assert")
-local check = require("helpers.fragment")
-local program = require("program")
+local check: any = loader("helpers.fragment")
+local program: any = loader("program")
 local M = {}
 
-local function convert(source, recordNamespace)
+local function convert(source: any, recordNamespace: any): any
     local result = refactor.plan(source, recordNamespace)
     assert(result.source, result.reason)
     test.eq(#parser.parse(result.source).errors, 0)
     return result.source
 end
 
-function M.moduleNameAndExplicitConstantsConvert()
+function M.moduleNameAndExplicitConstantsConvert(): nil
     local result = convert("module api\nlocal api = {}\nconst api.answer = 42\nexport = api\n")
     test.matches(result, "module api")
     test.matches(result, "export const answer = 42")
 end
 
-function M.functionsTypesAndConstantsKeepTheirNamesAndComments()
+function M.functionsTypesAndConstantsKeepTheirNamesAndComments(): nil
     local result = convert(
         [=[module sample
 local api = {}
@@ -44,7 +45,7 @@ export = api
     test.eq(refactor.plan(result).reason, "no export assignment")
 end
 
-function M.stringsCommentsAndOtherObjectsKeepTheirText()
+function M.stringsCommentsAndOtherObjectsKeepTheirText(): nil
     local result = convert(
         [=[module sample
 local api = {}
@@ -60,7 +61,7 @@ export = api
     test.matches(result, "value%.api")
 end
 
-function M.refusesChangesToIdentityMutationOrBindings()
+function M.refusesChangesToIdentityMutationOrBindings(): nil
     local fixtures = {
         'local api = {}\nfunction api.get(): any return api end\nexport = api',
         'local api = {}\nfunction api.get(): nil end\nexport = setmetatable(api, {})',
@@ -82,7 +83,7 @@ function M.refusesChangesToIdentityMutationOrBindings()
     end
 end
 
-function M.qualifiedTypeMethodsRemainMethods()
+function M.qualifiedTypeMethodsRemainMethods(): nil
     local result = convert(
         [=[module sample
 local api = {}
@@ -98,7 +99,7 @@ export = api
     test.matches(result, "function Point:twice")
 end
 
-function M.promotesLocalFunctionsWithoutChangingTheirBindings()
+function M.promotesLocalFunctionsWithoutChangingTheirBindings(): nil
     local source = [=[module sample
 local api = {}
 --- Count down recursively.
@@ -132,7 +133,7 @@ export = api
     package.loaded.sample = saved
 end
 
-function M.refusesUnsafeLocalFunctionPublication()
+function M.refusesUnsafeLocalFunctionPublication(): nil
     local fixtures = {
         'local before = get\nlocal function get(): nil end\napi.get = get',
         'local function get(): nil end\nlocal before = api.get\napi.get = get',
@@ -151,7 +152,7 @@ function M.refusesUnsafeLocalFunctionPublication()
     end
 end
 
-function M.moduleAliasCanAlsoBeAnExportedMemberName()
+function M.moduleAliasCanAlsoBeAnExportedMemberName(): nil
     local result = convert(
         [=[module sample
 local api = {}
@@ -164,7 +165,7 @@ export = api
     test.matches(result, "return api%(%)")
 end
 
-function M.auditedRecordNamespacePreservesThePublicConstructor()
+function M.auditedRecordNamespacePreservesThePublicConstructor(): nil
     local source = [=[module sample
 local record api
     answer: integer
@@ -203,7 +204,7 @@ export = api
     package.loaded.sample = saved
 end
 
-function M.recordNamespaceRefusesBehaviorAndEscapingIdentity()
+function M.recordNamespaceRefusesBehaviorAndEscapingIdentity(): nil
     local fixtures = {
         {"answer: integer = 1", "", "exported record has behavior beyond named namespace fields"},
         {"answer: integer", "local saved = api", "module value escapes or has a computed member"},
@@ -221,7 +222,7 @@ function M.recordNamespaceRefusesBehaviorAndEscapingIdentity()
 end
 
 -- base-passes: protects the existing nested generic collision check.
-function M.identifiesNestedGenericBindingCollision()
+function M.identifiesNestedGenericBindingCollision(): nil
     local source = [=[module sample
 local api = {}
 function api.item(): integer return 42 end
@@ -236,7 +237,7 @@ export = api
     test.eq(result.reason, "local binding would collide: item")
 end
 
-function M.convertedExportsExecuteWithRecursionAndTypeMethods()
+function M.convertedExportsExecuteWithRecursionAndTypeMethods(): nil
     local source = [=[module sample
 local api = {}
 local closed: integer = 0

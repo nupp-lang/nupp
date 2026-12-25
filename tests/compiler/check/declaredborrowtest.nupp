@@ -1,13 +1,14 @@
+local loader: any = require
 local testAssert = require("assert")
-local diagnosticMod = require("nupp.compiler.diagnostics")
-local environment = require("nupp.compiler.project.env")
-local generics = require("nupp.compiler.types.generics")
-local T = require("nupp.compiler.types")
-local HERE = require("helpers.paths").tests
+local diagnosticMod: any = loader("nupp.compiler.diagnostics")
+local environment: any = loader("nupp.compiler.project.env")
+local generics: any = loader("nupp.compiler.types.generics")
+local T: any = loader("nupp.compiler.types")
+local HERE: any = loader("helpers.paths").tests
 local M, serial = {}, 0
 local sharedEnv = environment.new(HERE .. "/..", {cache = false})
 
-local function checked(source)
+local function checked(source: any): (any, any, any)
     serial = serial + 1
     local name = "declaredborrowcase" .. serial
     local root = HERE .. "/.."
@@ -30,7 +31,7 @@ local function checked(source)
     return table.concat(codes, " "), exports, name
 end
 
-function M.aDefinitionKeepsItsDeclaredSelfBorrow()
+function M.aDefinitionKeepsItsDeclaredSelfBorrow(): nil
     local codes, exports = checked(
         [[
 export record R
@@ -50,7 +51,7 @@ end
     testAssert.eq(exports.types.R.byname.view.paramModes[1], "borrows")
 end
 
-function M.aDefinitionBorrowsItsRenamedExplicitArgument()
+function M.aDefinitionBorrowsItsRenamedExplicitArgument(): nil
     local codes, exports = checked(
         [[
 export record R
@@ -73,7 +74,7 @@ end
     testAssert.eq(bound.borrowsSelf or false, false)
 end
 
-function M.explicitAndDeclaredSourcesShareOneResultObligation()
+function M.explicitAndDeclaredSourcesShareOneResultObligation(): nil
     local codes, exports = checked(
         [[
 export record R
@@ -93,7 +94,7 @@ end
     testAssert.eq(signature.borrowsParam, 1)
 end
 
-function M.aBorrowedResultKeepsItsNonfirstSlot()
+function M.aBorrowedResultKeepsItsNonfirstSlot(): nil
     local codes, exports = checked(
         [[
 export record R
@@ -110,7 +111,7 @@ end
     testAssert.eq(generics.dropSelf(exports.types.R.byname.view).borrowsResult, 2)
 end
 
-function M.aDefinitionCannotMoveTheBorrowToAnotherResultSlot()
+function M.aDefinitionCannotMoveTheBorrowToAnotherResultSlot(): nil
     local codes = checked(
         [[
 export record R
@@ -125,7 +126,7 @@ end
     assert(codes:find("NUPP2621", 1, true), codes)
 end
 
-function M.anUnrelatedOrFreshResultDoesNotSatisfyTheDeclaration()
+function M.anUnrelatedOrFreshResultDoesNotSatisfyTheDeclaration(): nil
     for _, expression in ipairs({"R(value = 1)", "other"}) do
         local codes = checked(
             [[
@@ -142,7 +143,7 @@ function R:view(borrows other: R): R
     end
 end
 
-function M.validDefinitionRefinementsRemainAccepted()
+function M.validDefinitionRefinementsRemainAccepted(): nil
     local codes = checked(
         [[
 local record R
@@ -160,7 +161,7 @@ export = R
     testAssert.eq(codes, "")
 end
 
-function M.addingAReceiverShiftsEveryExplicitBorrowSource()
+function M.addingAReceiverShiftsEveryExplicitBorrowSource(): nil
     local signature = T.func(
         {T.string, T.string},
         {T.string},
@@ -181,7 +182,7 @@ function M.addingAReceiverShiftsEveryExplicitBorrowSource()
     testAssert.eq(bound.borrowsParams[2], 2)
 end
 
-function M.aDefinitionKeepsItsDeclaredExclusiveReceiver()
+function M.aDefinitionKeepsItsDeclaredExclusiveReceiver(): nil
     local codes, exports = checked(
         [[
 export record R
@@ -197,7 +198,7 @@ end
     testAssert.eq(exports.types.R.byname.view.paramModes[1], "exclusive")
 end
 
-function M.anExplicitBorrowCannotReplaceTheDeclaredSource()
+function M.anExplicitBorrowCannotReplaceTheDeclaredSource(): nil
     local codes = checked(
         [[
 export record R
@@ -212,7 +213,7 @@ end
     assert(codes:find("NUPP2619", 1, true), codes)
 end
 
-function M.anUnnamedVariadicSourceCannotEraseTheBorrowObligation()
+function M.anUnnamedVariadicSourceCannotEraseTheBorrowObligation(): nil
     local codes = checked(
         [[
 export record R
@@ -227,7 +228,7 @@ end
     assert(codes:find("NUPP2619", 1, true), codes)
 end
 
-function M.inlineMethodsBorrowTheExplicitArgumentAfterSelf()
+function M.inlineMethodsBorrowTheExplicitArgumentAfterSelf(): nil
     local codes, exports = checked(
         [[
 export record R
@@ -245,7 +246,7 @@ end
     testAssert.eq(exports.types.R.byname.pick.borrowsParam, 2)
 end
 
-function M.checkingAnImplementationKeepsTheCanonicalDeclarationBorrow()
+function M.checkingAnImplementationKeepsTheCanonicalDeclarationBorrow(): nil
     local codes, declarations, name = checked(
         [[
 export record R
@@ -285,7 +286,7 @@ end
     testAssert.eq(consumer, "")
 end
 
-function M.aBorrowedDeclarationAllowsAnOwnershipRefinement()
+function M.aBorrowedDeclarationAllowsAnOwnershipRefinement(): nil
     local codes = checked(
         [[
 local record R
@@ -305,7 +306,7 @@ export = R
     testAssert.eq(codes, "")
 end
 
-function M.aDefinitionKeepsEverySharedDeclaredBorrow()
+function M.aDefinitionKeepsEverySharedDeclaredBorrow(): nil
     for _, result in ipairs({"(R, R)", "(R borrows(self), R borrows(self))"}) do
         local codes, exports = checked(
             [[
@@ -326,7 +327,7 @@ function R:pair(): ]]
     end
 end
 
-function M.everySharedDeclaredResultMustRetainItsSource()
+function M.everySharedDeclaredResultMustRetainItsSource(): nil
     for _, returned in ipairs({"other, self", "self, other"}) do
         local codes = checked(
             [[

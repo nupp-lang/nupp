@@ -1,10 +1,11 @@
+local loader: any = require
 local testAssert = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local cst = require("nupp.compiler.syntax.cst")
-local fmt = require("nupp.tools.fmt")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local cst: any = loader("nupp.compiler.syntax.cst")
+local fmt: any = loader("nupp.tools.fmt")
 
 -- Parses src, asserts clean parse + byte round-trip, returns the result.
-local function clean(src)
+local function clean(src: any): any
     local result = parser.parse(src)
     testAssert.eq(
         #result.errors,
@@ -18,18 +19,18 @@ local function clean(src)
     return result
 end
 
-local function firstStat(src)
+local function firstStat(src: any): any
     return clean(src).root.blocks[1].stats[1]
 end
 
 -- Dump of the type annotation on `local x: <TYPE>`.
-local function typeDump(t)
+local function typeDump(t: any): any
     return cst.dump(firstStat("local x: " .. t).types[1])
 end
 
 local M = {}
 
-function M.localAnnotations()
+function M.localAnnotations(): nil
     local s = firstStat("local x: number = 1")
     testAssert.eq(s.kind, "localStmt")
     testAssert.eq(cst.dump(s.types[1]), "(tname number)")
@@ -41,7 +42,7 @@ function M.localAnnotations()
     testAssert.eq(#s2.names, 3)
 end
 
-function M.typeExpressions()
+function M.typeExpressions(): nil
     testAssert.eq(typeDump("integer?"), "(topt (tname integer) ?)")
     testAssert.eq(typeDump("S*?"), "(topt (tptr (tname S) *) ?)")
     testAssert.eq(typeDump("number | string | nil"), "(tunion (tname number) | (tname string) | (tname nil))")
@@ -58,7 +59,7 @@ function M.typeExpressions()
     testAssert.eq(typeDump("a.b.C<K, V?>"), "(tname a . b . C < (tname K) , (topt (tname V) ?) >)")
 end
 
-function M.functionTypes()
+function M.functionTypes(): nil
     testAssert.eq(
         typeDump("function(number): boolean"),
         "(tfunc function ( (tfuncParam (tname number)) ) : (tname boolean))"
@@ -71,7 +72,7 @@ function M.functionTypes()
     )
 end
 
-function M.functionStatementAnnotations()
+function M.functionStatementAnnotations(): nil
     clean("function f(a: number, ...: string): boolean, {number} return true, {} end")
     clean("local function map<T, U>(xs: {T}, f: function(T): U): {U} return {} end")
     clean("function m.s:go(dt: number) end")
@@ -82,7 +83,7 @@ function M.functionStatementAnnotations()
     testAssert.eq(cst.dump(body.rets[1]), "(tname number)")
 end
 
-function M.recordDeclarations()
+function M.recordDeclarations(): nil
     local src = table.concat(
         {
             "local record Point",
@@ -124,7 +125,7 @@ function M.recordDeclarations()
     testAssert.eq(mixed.entries[2].kind, "indexerDecl")
 end
 
-function M.contractDeclarationsAndInlineMethods()
+function M.contractDeclarationsAndInlineMethods(): nil
     local s = firstStat(
         table.concat(
             {
@@ -146,7 +147,7 @@ function M.contractDeclarationsAndInlineMethods()
     testAssert.eq(s.entries[2].kind, "inlineMethod")
 end
 
-function M.literalUnionAndTypeAlias()
+function M.literalUnionAndTypeAlias(): nil
     local s = firstStat("local type Color = 'red' | 'green' | 'blue'")
     testAssert.eq(s.kind, "typeAlias")
     testAssert.eq(cst.dump(s.value), "(tunion (tliteral 'red') | (tliteral 'green') | (tliteral 'blue'))")
@@ -156,7 +157,7 @@ function M.literalUnionAndTypeAlias()
     assert(#parser.parse("def Legacy = uint32").errors > 0, "the former module alias syntax must be rejected")
 end
 
-function M.declarationVisibility()
+function M.declarationVisibility(): nil
     local private = firstStat("local type Private = string")
     testAssert.eq(private.visibility, "local")
     local exported = firstStat("type Exported = string")
@@ -167,7 +168,7 @@ function M.declarationVisibility()
     testAssert.eq(global.visibility, "global")
 end
 
-function M.contextualKeywordsStayNames()
+function M.contextualKeywordsStayNames(): nil
     -- [CS-5]: none of the introducers are reserved words.
     testAssert.eq(firstStat("local record = 5").kind, "localStmt")
     testAssert.eq(firstStat("local def = 1").kind, "localStmt")
@@ -186,21 +187,21 @@ function M.contextualKeywordsStayNames()
     testAssert.eq(explicit.root.blocks[1].stats[3].kind, "assignStmt")
 end
 
-function M.optionalTypeVsTernary()
+function M.optionalTypeVsTernary(): nil
     -- [CS-8]: 'T?' in type position and '? :' in the initializer coexist.
     local s = firstStat("local x: T? = a ? b : c")
     testAssert.eq(cst.dump(s.types[1]), "(topt (tname T) ?)")
     testAssert.eq(s.exprs[1].kind, "ternary")
 end
 
-function M.castAndIs()
+function M.castAndIs(): nil
     local s = firstStat("local n = x as number + 1")
     testAssert.eq(cst.dump(s.exprs[1]), "(binop (castExpr (name x) as (tname number)) + (number 1))")
     local s2 = firstStat("if v is string then end")
     testAssert.eq(cst.dump(s2.clauses[1].cond), "(isExpr (name v) is (tname string))")
 end
 
-function M.contextualOpsNeedSameLine()
+function M.contextualOpsNeedSameLine(): nil
     -- [CS-6]: across a newline, 'is' stays a plain call statement.
     local r = clean("x = a\nis(b)")
     local stats = r.root.blocks[1].stats
@@ -212,7 +213,7 @@ function M.contextualOpsNeedSameLine()
     clean("f(as, is)")
 end
 
-function M.pragmas()
+function M.pragmas(): nil
     local s = firstStat("@gpu local function hot() end")
     testAssert.eq(s.kind, "pragmaStmt")
     testAssert.eq(s.name.text, "gpu")
@@ -220,8 +221,8 @@ function M.pragmas()
     clean("@nojit function m.f(cb: function(): nil) end")
 end
 
-function M.formattingTypedCode()
-    local function fmt1(src)
+function M.formattingTypedCode(): nil
+    local function fmt1(src: any): any
         return (fmt.format(src))
     end
 

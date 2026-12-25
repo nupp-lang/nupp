@@ -1,12 +1,13 @@
+local loader: any = require
 local testAssert = require("assert")
 -- The one semantic answer about a projection.
 --
 -- Requirements carry identity because a name cannot tell "one contract reached
 -- twice through a diamond" from "two contracts that chose the same name", and those
 -- differ in whether one answer is owed or two, and in what it has to satisfy.
-local T = require("nupp.compiler.types")
-local associated = require("nupp.compiler.types.associated")
-local generics = require("nupp.compiler.types.generics")
+local T: any = loader("nupp.compiler.types")
+local associated: any = loader("nupp.compiler.types.associated")
+local generics: any = loader("nupp.compiler.types.generics")
 
 -- Distinguishable on purpose. Two empty interfaces satisfy each other, so a bound
 -- built from them proves nothing about whether every bound was checked.
@@ -17,7 +18,7 @@ COUNTED.byname = {count = T.integer}
 
 -- A declaration. `requires` is a list of {name, bound}; `answers` maps a name to
 -- {type, kind}; `is` lists the contracts it takes.
-local function decl(name, spec)
+local function decl(name: any, spec: any): any
     local n = T.nominal(name, spec.kind or "interface")
     n.selfType = T.typevar("self", name .. ":self")
     n.supertypes = spec.is or {}
@@ -39,17 +40,17 @@ end
 
 -- An answering site. Only a declaration values are built as resolves an answer, so
 -- every case about what a projection stands for uses one of these.
-local function impl(name, spec)
+local function impl(name: any, spec: any): any
     spec.kind = "record"
     return decl(name, spec)
 end
 
-local function shownBound(result)
+local function shownBound(result: any): any
     return result.bound and T.tostring(result.bound) or "none"
 end
 
 -- Interned members sort by id, so their spelling depends on creation order.
-local function boundHas(result, tag, ...)
+local function boundHas(result: any, tag: any, ...): any
     local bound = result.bound
     assert(bound, "no bound at all")
     testAssert.eq(bound.tag, tag, "bound shape")
@@ -65,7 +66,7 @@ end
 
 local M = {}
 
-function M.requirementsCollectDirectlyAndTransitively()
+function M.requirementsCollectDirectlyAndTransitively(): nil
     local base = decl("Base", {requires = {{"Item"}}})
     local middle = decl("Middle", {is = {base}})
     local leaf = decl("Leaf", {is = {middle}})
@@ -77,7 +78,7 @@ function M.requirementsCollectDirectlyAndTransitively()
 end
 
 -- One requirement reached by two paths is one requirement, so one answer settles it.
-function M.aDiamondDeduplicatesByRequirementIdentity()
+function M.aDiamondDeduplicatesByRequirementIdentity(): nil
     local top = decl("Top", {requires = {{"Item"}}})
     local left = decl("Left", {is = {top}})
     local right = decl("Right", {is = {top}})
@@ -86,7 +87,7 @@ function M.aDiamondDeduplicatesByRequirementIdentity()
 end
 
 -- Two contracts that happen to choose one name are two requirements.
-function M.independentContractsWithOneNameCoalesce()
+function M.independentContractsWithOneNameCoalesce(): nil
     local a = decl("A", {requires = {{"Item", NAMED}}})
     local b = decl("B", {requires = {{"Item", COUNTED}}})
     local taker = decl("Taker", {is = {a, b}})
@@ -98,8 +99,8 @@ end
 -- Fitness is the caller's question: the core lookup is relation-free so that
 -- `relations` can consume it, and `relations.associatedLookup` is where the verdict
 -- comes back with `unfit` filled in.
-function M.anAnswerIsCheckedAgainstEveryBound()
-    local relations = require("nupp.compiler.types.relations")
+function M.anAnswerIsCheckedAgainstEveryBound(): nil
+    local relations = loader("nupp.compiler.types.relations")
     local a = decl("A2", {requires = {{"Item", NAMED}}})
     local b = decl("B2", {requires = {{"Item", COUNTED}}})
     local both = T.intersection({NAMED, COUNTED})
@@ -114,7 +115,7 @@ function M.anAnswerIsCheckedAgainstEveryBound()
     testAssert.eq(associated.lookup(half, "Item").reason, nil, "the core decided fitness, which would be the cycle")
 end
 
-function M.aSingleDefaultIsInherited()
+function M.aSingleDefaultIsInherited(): nil
     local source = decl("Source", {requires = {{"Item"}}, answers = {Item = {type = T.string, kind = "default"}},})
     local taker = impl("Taker2", {is = {source}})
     local found = associated.lookup(taker, "Item")
@@ -122,7 +123,7 @@ function M.aSingleDefaultIsInherited()
     testAssert.eq(T.tostring(found.resolved), "string")
 end
 
-function M.distinctDefaultsConflict()
+function M.distinctDefaultsConflict(): nil
     local a = decl("A3", {requires = {{"Item"}}, answers = {Item = {type = T.string, kind = "default"}},})
     local b = decl("B3", {requires = {{"Item"}}, answers = {Item = {type = T.integer, kind = "default"}},})
     local taker = impl("Taker3", {is = {a, b}})
@@ -134,7 +135,7 @@ function M.distinctDefaultsConflict()
 end
 
 -- Two interfaces defaulting `= self` agree once each is read as the implementor.
-function M.twoSelfDefaultsConvergeOnOneImplementor()
+function M.twoSelfDefaultsConvergeOnOneImplementor(): nil
     local a = decl("A4", {requires = {{"Item"}}})
     a.associatedAnswers = {Item = {type = a.selfType, selfBinder = a.selfType, kind = "default"},}
     local b = decl("B4", {requires = {{"Item"}}})
@@ -145,7 +146,7 @@ function M.twoSelfDefaultsConvergeOnOneImplementor()
     testAssert.eq(found.resolved, taker, "and the answer is the implementor")
 end
 
-function M.aSameDefaultThroughADiamondCountsOnce()
+function M.aSameDefaultThroughADiamondCountsOnce(): nil
     local top = decl("Top2", {requires = {{"Item"}}, answers = {Item = {type = T.string, kind = "default"}},})
     local left = decl("Left2", {is = {top}})
     local right = decl("Right2", {is = {top}})
@@ -155,7 +156,7 @@ function M.aSameDefaultThroughADiamondCountsOnce()
     testAssert.eq(#found.defaults, 1)
 end
 
-function M.anIntersectionHeadCoalescesEveryConstituent()
+function M.anIntersectionHeadCoalescesEveryConstituent(): nil
     local a = decl("A5", {requires = {{"Item", NAMED}}})
     local b = decl("B5", {requires = {{"Item", COUNTED}}})
     local found = associated.lookup(T.intersection({a, b}), "Item")
@@ -163,7 +164,7 @@ function M.anIntersectionHeadCoalescesEveryConstituent()
     boundHas(found, "intersection", NAMED, COUNTED)
 end
 
-function M.aUnionHeadNeedsEveryAlternativeToDeclareIt()
+function M.aUnionHeadNeedsEveryAlternativeToDeclareIt(): nil
     local a = decl("A6", {requires = {{"Item", NAMED}}})
     local b = decl("B6", {requires = {{"Item", COUNTED}}})
     local bare = decl("Bare", {})
@@ -176,7 +177,7 @@ end
 
 -- The answer distributes: each alternative already knows what it answers, so
 -- refusing to say would discard what is known for every value the union can hold.
-function M.aUnionAnswerDistributesAcrossItsAlternatives()
+function M.aUnionAnswerDistributesAcrossItsAlternatives(): nil
     local contract = decl("Holds", {requires = {{"Item"}}})
     local left = impl("Left3", {is = {contract}, answers = {Item = {type = T.string}}})
     local right = impl("Right3", {is = {contract}, answers = {Item = {type = T.integer}}})
@@ -189,7 +190,7 @@ end
 
 -- One alternative that cannot answer decides the union, because the value could be
 -- that one.
-function M.aUnionIsOnlyAsSettledAsItsWeakestAlternative()
+function M.aUnionIsOnlyAsSettledAsItsWeakestAlternative(): nil
     local contract = decl("Holds2", {requires = {{"Item"}}})
     local answered = impl("Answered", {is = {contract}, answers = {Item = {type = T.string}}})
     local unanswered = impl("Unanswered", {is = {contract}})
@@ -201,7 +202,7 @@ function M.aUnionIsOnlyAsSettledAsItsWeakestAlternative()
     testAssert.eq(mixed.resolved, nil, "an opaque alternative resolved anyway")
 end
 
-function M.anUnprojectableHeadIsRefused()
+function M.anUnprojectableHeadIsRefused(): nil
     local unbounded = T.typevar("T", "lookup-test:unbounded")
     testAssert.eq(associated.lookup(unbounded, "Item").reason, "unprojectable")
     testAssert.eq(associated.lookup(T.string, "Item").reason, "unprojectable")
@@ -221,13 +222,13 @@ end
 
 -- `any` is the gradual case, and only reachable by materializing a projection that
 -- was valid where it was written.
-function M.aGradualHeadIsNotAReason()
+function M.aGradualHeadIsNotAReason(): nil
     local found = associated.lookup(T.any, "Item")
     testAssert.eq(found.gradual, true)
     testAssert.eq(found.reason, nil)
 end
 
-function M.aChainedProjectionValidatesAgainstTheFirstBound()
+function M.aChainedProjectionValidatesAgainstTheFirstBound(): nil
     local inner = impl("Inner", {requires = {{"Item"}}, answers = {Item = {type = NAMED}}})
     local outer = decl("Outer", {requires = {{"Step", inner}}})
     local binder = T.typevar("T", "lookup-test:chain")
@@ -240,7 +241,7 @@ function M.aChainedProjectionValidatesAgainstTheFirstBound()
     testAssert.eq(associated.lookup(first, "Missing").reason, "unknown")
 end
 
-function M.boundsFollowGenericInstantiation()
+function M.boundsFollowGenericInstantiation(): nil
     local param = T.typevar("E", "lookup-test:generic")
     local holder = decl("Holder", {requires = {{"Item", param}}})
     holder.typeParams = {param}
@@ -250,7 +251,7 @@ function M.boundsFollowGenericInstantiation()
     good.supertypes = {ofNamed}
     good.associatedAnswers = {Item = {type = NAMED}}
     testAssert.eq(associated.lookup(good, "Item").reason, nil)
-    local relations = require("nupp.compiler.types.relations")
+    local relations = loader("nupp.compiler.types.relations")
     local bad = T.nominal("Bad2", "record")
     bad.supertypes = {ofNamed}
     bad.associatedAnswers = {Item = {type = T.string}}
@@ -261,7 +262,7 @@ end
 -- cannot both be the authority. `generics` may not require `associated` -- that
 -- would close the require graph -- so the two implement the same rules separately,
 -- and this pins them together.
-function M.theNormalizerAndTheQueryAgree()
+function M.theNormalizerAndTheQueryAgree(): nil
     local contract = decl("Agreed", {requires = {{"Item"}}})
     local answered = impl("AgreedRecord", {is = {contract}, answers = {Item = {type = T.string}}})
     local defaulted = decl("AgreedDefault", {

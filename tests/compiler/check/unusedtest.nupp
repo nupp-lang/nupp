@@ -1,23 +1,24 @@
+local loader: any = require
 local testAssert = require("assert")
 -- unused-binding: a `local` this file introduces that nothing reads. The
 -- interesting half is what it declines to say -- a parameter, a loop variable,
 -- an `_`, an owned value with a rule of its own -- since a lint that reported
 -- those would be one a project learned to turn off.
 
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("nupp.compiler.check")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("nupp.compiler.check")
+local envMod: any = loader("nupp.compiler.project.env")
 
 -- Every diagnostic the source produces, with the lint left at its default. This
 -- file asks for the real checker rather than the tests' fragment wrapper, which
 -- turns this lint off for everything that is not about it.
-local function diagnostics(src, config)
+local function diagnostics(src: any, config: any): any
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
     return check.check(result, "test.nupp", envMod.new("."), config or {})
 end
 
-local function lint(src, config)
+local function lint(src: any, config: any): any
     local found = {}
     for _, diag in ipairs(diagnostics(src, config)) do
         if diag.code == "NUPP2507" then
@@ -28,14 +29,14 @@ local function lint(src, config)
     return found
 end
 
-local function assertFlagged(src, label)
+local function assertFlagged(src: any, label: any): any
     local found = lint(src)
     testAssert.eq(#found, 1, (label or "expected one report") .. "\n" .. src)
     testAssert.eq(found[1].lint, "unused-binding", "lint name")
     return found[1]
 end
 
-local function assertQuiet(src, label)
+local function assertQuiet(src: any, label: any): any
     local found = lint(src)
     if #found ~= 0 then
         error(
@@ -49,7 +50,7 @@ end
 
 local M = {}
 
-function M.flagsALocalNothingReads()
+function M.flagsALocalNothingReads(): nil
     local at = assertFlagged(
         [[
 local function shout(text: string): string
@@ -68,7 +69,7 @@ end
 
 -- The other half of missing-require: that lint says a module name is used
 -- without being required, this one says a require binds a name nothing wants.
-function M.aRequireNothingUsesNamesItsModule()
+function M.aRequireNothingUsesNamesItsModule(): nil
     local at = assertFlagged([[
 local strutil = require("strutil")
 
@@ -82,7 +83,7 @@ return 1
     )
 end
 
-function M.flagsALocalFunctionNothingCalls()
+function M.flagsALocalFunctionNothingCalls(): nil
     local at = assertFlagged([[
 local function helper(): number
    return 1
@@ -97,7 +98,7 @@ end
 -- A use written below the declaration is still a use, which is why the
 -- judgement waits for the end of the file rather than for the end of the scope
 -- the binding is in.
-function M.aUseBelowTheDeclarationCounts()
+function M.aUseBelowTheDeclarationCounts(): nil
     assertQuiet(
         [[
 local prefix = "> "
@@ -112,7 +113,7 @@ return shout
     )
 end
 
-function M.readingThroughATypeAnnotationIsAUse()
+function M.readingThroughATypeAnnotationIsAUse(): nil
     assertQuiet(
         [[
 local T = require("nupp.compiler.types")
@@ -127,7 +128,7 @@ return widen
     )
 end
 
-function M.anUnderscoreSaysTheValueIsNotWanted()
+function M.anUnderscoreSaysTheValueIsNotWanted(): nil
     assertQuiet([[
 local _unused = 1
 local _ = 2
@@ -136,7 +137,7 @@ return 3
 ]], "a name beginning with _ is deliberate")
 end
 
-function M.parametersAndLoopVariablesAreNotJudged()
+function M.parametersAndLoopVariablesAreNotJudged(): nil
     assertQuiet(
         [[
 local function handle(event: string, ignored: string): string
@@ -157,7 +158,7 @@ end
 
 -- Writing resolves the name the same way reading does, so it counts. Saying
 -- otherwise is a flow-sensitive question this lint does not ask.
-function M.aWriteCountsAsARead()
+function M.aWriteCountsAsARead(): nil
     assertQuiet([[
 local count = 1
 count = 2
@@ -168,7 +169,7 @@ end
 
 -- An unread owner still performs meaningful cleanup. It is neither forgotten
 -- ownership nor an unused ordinary value, so both diagnostics stay quiet.
-function M.anAutomaticOwnerIsNotUnused()
+function M.anAutomaticOwnerIsNotUnused(): nil
     local codes = {}
     for _, diag in ipairs(
         diagnostics(
@@ -198,14 +199,14 @@ return work
     testAssert.eq(table.concat(codes, " "), "", "automatic cleanup is meaningful use and needs no ownership repair")
 end
 
-function M.retiredFilesCannotSuppressChecking()
+function M.retiredFilesCannotSuppressChecking(): nil
     local result = parser.parse("local helper: number\n", "iface.d.nupp")
     testAssert.eq(result.errors[1].code, "NUPP1002")
     assert(result.errors[1].msg:find("iface.nupp", 1, true))
     assert(check.strictByDefault("iface.d.nupp"))
 end
 
-function M.anAllowSilencesIt()
+function M.anAllowSilencesIt(): nil
     assertQuiet([[
 @allow("unused-binding")
 local prefix = "> "
@@ -220,7 +221,7 @@ return 1
 ]], "and by code, which means the same lint")
 end
 
-function M.aProjectMovesItsLevel()
+function M.aProjectMovesItsLevel(): nil
     testAssert.eq(
         #lint("local prefix = 1\nreturn 2\n", {
             lints = {["unused-binding"] = "off"}
@@ -233,7 +234,7 @@ function M.aProjectMovesItsLevel()
     testAssert.eq(#lint("local prefix = 1\nreturn 2\n", {lints = {suspicious = "off"}}), 0, "and by category")
 end
 
-function M.anFfiIntrinsicCountsAsUsingTheRequire()
+function M.anFfiIntrinsicCountsAsUsingTheRequire(): nil
     -- The intrinsic path recognizes `ffi.new` by the name it was written with
     -- rather than by resolving it, which skips the one place a read is recorded.
     -- The binding looked unread, and codegen emits it, so taking the advice left
@@ -254,7 +255,7 @@ return M
     )
 end
 
-function M.otherFfiEntryPointsCountToo()
+function M.otherFfiEntryPointsCountToo(): nil
     assertQuiet(
         [[
 const ffi = require("ffi")
@@ -275,7 +276,7 @@ end
 -- resolve the module and returned there without inferring anything else, so a
 -- binding whose only reader was inside the call looked unread -- and every
 -- other name in that argument went unresolved with it.
-function M.aRequireArgumentIsAUseOfWhatItReads()
+function M.aRequireArgumentIsAUseOfWhatItReads(): nil
     assertQuiet(
         [[
 local names = require("names")

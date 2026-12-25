@@ -1,16 +1,17 @@
+local loader: any = require
 local testAssert = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
-local cabi = require("nupp.compiler.cinterop.cabi")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local cabi: any = loader("nupp.compiler.cinterop.cabi")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 
 -- Checked exports by source. Each check builds an uncached environment, which means
 -- checking the prelude from source, and most cases only read the one fixture below.
 local checkedSources = {}
 
-local function checked(source)
+local function checked(source: any): (any, any)
     if checkedSources[source] then
         return checkedSources[source][1], checkedSources[source][2]
     end
@@ -48,7 +49,7 @@ return game
 local TARGET = "x86_64-unknown-linux-gnu"
 local M = {}
 
-function M.canonicalIdentityIsNominalAndModuleQualified()
+function M.canonicalIdentityIsNominalAndModuleQualified(): nil
     local exports = checked(SOURCE)
     local position = assert(exports.types.Position)
     local motion = assert(exports.types.Motion)
@@ -60,7 +61,7 @@ function M.canonicalIdentityIsNominalAndModuleQualified()
     testAssert.eq(a.typedef, "nupp_4_game_8_Position")
 end
 
-function M.descriptionCarriesTargetLayoutAndSemanticFingerprints()
+function M.descriptionCarriesTargetLayoutAndSemanticFingerprints(): nil
     local exports = checked(SOURCE)
     local description = assert(cabi.aggregate(exports.types.Motion, TARGET))
     testAssert.eq(description.schema, cabi.ABI)
@@ -73,7 +74,7 @@ function M.descriptionCarriesTargetLayoutAndSemanticFingerprints()
     assert(#description.layoutFingerprint == 64, "layout SHA-256")
 end
 
-function M.headerOrdersByValueDependenciesAndAssertsEveryOffset()
+function M.headerOrdersByValueDependenciesAndAssertsEveryOffset(): nil
     local exports = checked(SOURCE)
     local position = assert(cabi.aggregate(exports.types.Position, TARGET))
     local motion = assert(cabi.aggregate(exports.types.Motion, TARGET))
@@ -87,15 +88,15 @@ function M.headerOrdersByValueDependenciesAndAssertsEveryOffset()
     testAssert.eq(repeated, header, "header output is deterministic")
 end
 
-function M.oneFunctionRecordRendersTypedAndErasedPointers()
+function M.oneFunctionRecordRendersTypedAndErasedPointers(): nil
     local exports = checked(SOURCE)
     local position = exports.types.Position
-    local pointer = require("nupp.compiler.types").ptr(position)
+    local pointer = loader("nupp.compiler.types").ptr(position)
     local signature = cabi.functionRecord(
         "integrate",
         {
             {name = "position", type = pointer, mode = "exclusive"},
-            {name = "dt", type = require("nupp.compiler.types").float32, mode = "plain"},
+            {name = "dt", type = loader("nupp.compiler.types").float32, mode = "plain"},
         },
         nil
     )
@@ -106,16 +107,16 @@ function M.oneFunctionRecordRendersTypedAndErasedPointers()
     testAssert.eq(assert(cabi.prototype(signature, true)), "void integrate(void *, float);")
 end
 
-function M.aPointerToAnArrayKeepsItsParentheses()
+function M.aPointerToAnArrayKeepsItsParentheses(): nil
     -- A pointer to four ints, not four pointers.
-    local T = require("nupp.compiler.types")
+    local T = loader("nupp.compiler.types")
     local row = T.ptr(T.carray(T.int32, 4))
     local rows = T.carray(T.ptr(T.int32), 4)
     testAssert.eq(cabi.declaration(row, "row", "ffi"), "int32_t (*row)[4]")
     testAssert.eq(cabi.declaration(rows, "rows", "ffi"), "int32_t *rows[4]")
 end
 
-function M.aGuardIsAlwaysACIdentifier()
+function M.aGuardIsAlwaysACIdentifier(): nil
     local exports = checked(SOURCE)
     local position = assert(cabi.aggregate(exports.types.Position, TARGET))
     local header = assert(cabi.header({position}, {}, "3d-game.h"))
@@ -127,22 +128,22 @@ function M.aGuardIsAlwaysACIdentifier()
     )
 end
 
-function M.functionRecordsRejectUnmodelledCallingConventions()
+function M.functionRecordsRejectUnmodelledCallingConventions(): nil
     local signature = cabi.functionRecord("callback", {}, nil, false, "stdcall")
     local prototype, why = cabi.prototype(signature)
     testAssert.eq(prototype, nil)
     testAssert.eq(why, "the C function signature has an unsupported calling convention")
 end
 
-function M.layoutAndSemanticChangesAlterThePublishedFingerprints()
+function M.layoutAndSemanticChangesAlterThePublishedFingerprints(): nil
     local first = checked(SOURCE)
-    local changed = checked(SOURCE:gsub("flags: uint32", "flags: uint16"))
+    local changed = checked((SOURCE:gsub("flags: uint32", "flags: uint16")))
     local a = assert(cabi.aggregate(first.types.Motion, TARGET))
     local b = assert(cabi.aggregate(changed.types.Motion, TARGET))
     assert(a.semanticFingerprint ~= b.semanticFingerprint, "field width is semantic")
     assert(a.layoutFingerprint ~= b.layoutFingerprint, "field width changes the ABI")
 
-    local wide = checked(SOURCE:gsub("flags: uint32", "flags: float64"))
+    local wide = checked((SOURCE:gsub("flags: uint32", "flags: float64")))
     local lp64 = assert(cabi.aggregate(wide.types.Motion, TARGET))
     local ilp32 = assert(cabi.aggregate(wide.types.Motion, "i686-unknown-linux-gnu"))
     assert(lp64.layoutFingerprint ~= ilp32.layoutFingerprint, "target is fingerprinted")
@@ -152,7 +153,7 @@ function M.layoutAndSemanticChangesAlterThePublishedFingerprints()
     )
 end
 
-function M.pointerRecursionUsesForwardDeclarations()
+function M.pointerRecursionUsesForwardDeclarations(): nil
     local exports = checked([[
 local game = {}
 struct game.Node
@@ -170,7 +171,7 @@ return game
     assert(forward < body, "the recursive tag is declared before its pointer field")
 end
 
-function M.byValueCyclesAreRejectedBeforeEmission()
+function M.byValueCyclesAreRejectedBeforeEmission(): nil
     local source = [[
 local game = {}
 struct game.Left
@@ -199,9 +200,9 @@ return game
     )
 end
 
-function M.vmForeignSignaturesUseCheckedTypes()
-    local metadata = require("nupp.compiler.vm.metadata")
-    local T = require("nupp.compiler.types")
+function M.vmForeignSignaturesUseCheckedTypes(): nil
+    local metadata = loader("nupp.compiler.vm.metadata")
+    local T = loader("nupp.compiler.types")
     local declaration = {cAbiSignature = cabi.functionRecord("strlen", {{type = T.cstring, mode = "plain"}}, T.uint64)}
     local signature = metadata.foreignSignature(declaration)
     testAssert.eq(signature.params[1].kind, "pointer")

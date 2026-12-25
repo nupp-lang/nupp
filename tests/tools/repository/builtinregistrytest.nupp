@@ -9,18 +9,19 @@
 -- YAML in every program that decodes JSON. Both are read from source, so the
 -- reading is tested on seeded fixtures too: a check that cannot fail proves
 -- nothing.
-local lexer = require("nupp.compiler.syntax.lexer")
-local fs = require("nupp.compiler.fs")
-local builtins = require("nupp.compiler.project.builtins")
-local libraries = require("nupp.compiler.project.libraries")
-local surface = require("nupp.compiler.standardsurface")
+local loader: any = require
+local lexer: any = loader("nupp.compiler.syntax.lexer")
+local fs: any = loader("nupp.compiler.fs")
+local builtins: any = loader("nupp.compiler.project.builtins")
+local libraries: any = loader("nupp.compiler.project.libraries")
+local surface: any = loader("nupp.compiler.standardsurface")
 
-local ROOT = require("helpers.paths").root
-local FIXTURES = require("helpers.paths").absoluteTests .. "/tools/repository/fixtures/builtinregistry"
+local ROOT: any = loader("helpers.paths").root
+local FIXTURES: any = loader("helpers.paths").absoluteTests .. "/tools/repository/fixtures/builtinregistry"
 
 local M = {}
 
-local function read(path)
+local function read(path: any): any
     local file = assert(io.open(path, "rb"), "cannot read " .. path)
     local text = file:read("*a")
     file:close()
@@ -28,7 +29,7 @@ local function read(path)
     return text
 end
 
-local function literal(token)
+local function literal(token: any): any
     if not token or token.kind ~= "string" then
         return nil
     end
@@ -39,7 +40,7 @@ local function literal(token)
 end
 
 -- The lists a registered module has to be in, as sets of module names.
-local function standardLists(root)
+local function standardLists(root: any): any
     local mapText = read(root .. "/src/nupp/compiler/project/carried.nupp")
     local pathMap = {}
     for name in mapText:gmatch('%["([%w_%.]+)"%]%s*=%s*"/') do
@@ -70,7 +71,7 @@ end
 
 -- The concrete modules a pattern names: itself, or every module under it in
 -- `src/`.
-local function concrete(root, pattern)
+local function concrete(root: any, pattern: any): any
     if pattern:sub(-2) ~= ".*" then
         return {pattern}
     end
@@ -92,7 +93,7 @@ local function concrete(root, pattern)
 end
 
 --- Every way `registry` disagrees with the standard lists and `STANDARD`.
-local function listProblems(registry, root, standard)
+local function listProblems(registry: any, root: any, standard: any): any
     local lists = standardLists(root)
     local problems = {}
     local names = {}
@@ -137,7 +138,7 @@ local function listProblems(registry, root, standard)
 end
 
 -- The module a source file is, from its declaration or its path under src/.
-local function moduleOf(text, path)
+local function moduleOf(text: any, path: any): any
     local declared = text:match("\nmodule ([%w_%.]+)") or text:match("^module ([%w_%.]+)")
     if declared then
         return declared
@@ -147,7 +148,7 @@ local function moduleOf(text, path)
     return relative and (relative:gsub("/init$", ""):gsub("/", ".")) or path
 end
 
-local function ownerOf(registry, module)
+local function ownerOf(registry: any, module: any): any
     for name, builtin in pairs(registry) do
         if builtins.owns(builtin, module) then
             return name
@@ -157,7 +158,7 @@ local function ownerOf(registry, module)
     return nil
 end
 
-local function libraryOwnerOf(registry, library)
+local function libraryOwnerOf(registry: any, library: any): any
     for name, builtin in pairs(registry) do
         for _, bound in ipairs(builtin.libraries or {}) do
             if bound.name == library then
@@ -173,11 +174,11 @@ end
 --- a require of one of its modules, static or literal dynamic, a qualified path
 --- through one, an `@requires-dynamically` naming one, and a `cdef` binding one
 --- of its libraries.
-local function reaches(registry, text, path, display)
+local function reaches(registry: any, text: any, path: any, display: any): any
     local own = ownerOf(registry, moduleOf(text, path))
     local found = {}
 
-    local function report(line, what, builtin)
+    local function report(line: any, what: any, builtin: any): any
         if builtin ~= nil and builtin ~= own then
             found[#found + 1] = ("%s:%d %s, which is builtin %s's"):format(display, line, what, builtin)
         end
@@ -231,7 +232,7 @@ local function reaches(registry, text, path, display)
     return found
 end
 
-local function sources(directory)
+local function sources(directory: any): any
     local found = {}
     for _, path in ipairs(fs.listFiles(directory)) do
         if (path:match("%.nupp$") or path:match("%.lua$")) then
@@ -243,7 +244,7 @@ local function sources(directory)
     return found
 end
 
-local function scan(registry, directory)
+local function scan(registry: any, directory: any): any
     local found = {}
     for _, path in ipairs(sources(directory)) do
         local display = path:match("(src/.*)$") or path
@@ -255,7 +256,7 @@ local function scan(registry, directory)
     return found
 end
 
-function M.everyBuiltinIsInTheStandardLists()
+function M.everyBuiltinIsInTheStandardLists(): nil
     local problems = listProblems(builtins.REGISTRY, ROOT, libraries.STANDARD)
     assert(
         #problems == 0,
@@ -263,14 +264,14 @@ function M.everyBuiltinIsInTheStandardLists()
     )
 end
 
-function M.noModuleOutsideABuiltinReachesIt()
+function M.noModuleOutsideABuiltinReachesIt(): nil
     local paths = sources(ROOT .. "/src")
     assert(#paths > 500, "the standard library's sources were not found under " .. ROOT)
     local found = scan(builtins.REGISTRY, ROOT .. "/src")
     assert(#found == 0, "modules outside a builtin reach it:\n  " .. table.concat(found, "\n  "))
 end
 
-function M.everyRegisteredLibraryIsOnOneLineForTheBridgeCheck()
+function M.everyRegisteredLibraryIsOnOneLineForTheBridgeCheck(): nil
     -- scripts/core-bridge reads the registry's `file = "..."` and `notices`
     -- names line by line to refuse staging one beside the bridge.
     local text = read(ROOT .. "/src/nupp/compiler/project/builtins.nupp")
@@ -296,7 +297,7 @@ local SEEDED = {
     },
 }
 
-function M.theListCheckReportsWhatIsMissing()
+function M.theListCheckReportsWhatIsMissing(): nil
     local problems = listProblems(SEEDED, FIXTURES, {nuppseeded = {name = "seeded"}})
     local text = table.concat(problems, "\n")
     assert(text:find("seededbuiltin is missing from the carried.nupp module path map", 1, true), text)
@@ -309,7 +310,7 @@ function M.theListCheckReportsWhatIsMissing()
     assert(not text:find("seededbuiltin.reader is missing from the carried.nupp", 1, true), text)
 end
 
-function M.theScanReportsEachWayOfReachingABuiltin()
+function M.theScanReportsEachWayOfReachingABuiltin(): nil
     local found = scan(SEEDED, FIXTURES .. "/src")
     local text = table.concat(found, "\n")
     local expected = {

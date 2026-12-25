@@ -18,18 +18,19 @@
 -- NUPP_FMT_FUZZ_PROGRAMS to explore for longer. A failure is minimized to the
 -- fewest statements that still fail and printed as a whole file, ready to be
 -- checked into `tests/tools/fmt/corpus/regressions/` as an ordinary case.
-local fmt = require("nupp.tools.fmt")
+local loader: any = require
+local fmt: any = loader("nupp.tools.fmt")
 local formatter = fmt.new()
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
-local parser = require("nupp.compiler.syntax.parser")
+local cst: any = loader("nupp.compiler.syntax.cst")
+local lexer: any = loader("nupp.compiler.syntax.lexer")
+local parser: any = loader("nupp.compiler.syntax.parser")
 
 local SEED = tonumber(os.getenv("NUPP_FMT_FUZZ_SEED") or "") or 20260814
 local PROGRAMS = tonumber(os.getenv("NUPP_FMT_FUZZ_PROGRAMS") or "") or 200
 
 -- A generator of its own rather than `math.random`, so a seed means the same
 -- programs in every process that runs it, whatever else has drawn from the global one.
-local function generator(seed)
+local function generator(seed: any): any
     local state = seed % 2147483647
     if state <= 0 then
         state = state + 2147483646
@@ -82,13 +83,13 @@ local TYPES = {
     "m.Handle"
 }
 
-local function build(next_)
+local function build(next_: any): any
     local pick = function(list)
         return list[next_(#list)]
     end
     local expression
 
-    local function arguments(depth)
+    local function arguments(depth: any): any
         local count = next_(4) - 1
         local parts = {}
         for _ = 1, count do
@@ -140,7 +141,7 @@ local function build(next_)
 
     local statement
 
-    local function block(depth)
+    local function block(depth: any): any
         local parts = {}
         for _ = 1, next_(3) do
             parts[#parts + 1] = statement(depth + 1)
@@ -191,7 +192,7 @@ end
 -- indented at random and separated by a random number of newlines. Keep each laid-out
 -- statement separate so minimization drops only text from the failing input; drawing
 -- fresh whitespace while shrinking can make the printed fixture stop reproducing.
-local function scatter(statements, next_)
+local function scatter(statements: any, next_: any): any
     local chunks = {}
     for _, text in ipairs(statements) do
         chunks[#chunks + 1] = ("\n"):rep(next_(3) - 1) .. (" "):rep(next_(9) - 1) .. text
@@ -200,11 +201,11 @@ local function scatter(statements, next_)
     return chunks
 end
 
-local function sourceOf(chunks)
+local function sourceOf(chunks: any): any
     return table.concat(chunks, "\n") .. "\n"
 end
 
-local function lexed(source)
+local function lexed(source: any): (any, any)
     local all = lexer.lex(source)
     local out = {}
     for _, token in ipairs(all) do
@@ -218,7 +219,7 @@ end
 
 -- What the five claims come to for one source. Returns nil when they hold, and why
 -- when it does not.
-local function failure(source)
+local function failure(source: any): any
     local inputTokens, inputTokenText = lexed(source)
     if lexer.textOf(inputTokens) ~= source then
         return "the lexer did not round-trip the input"
@@ -262,7 +263,7 @@ end
 -- The fewest of these statements that still fails, by dropping one at a time for as
 -- long as dropping keeps the failure. Linear rather than clever: a generated program
 -- is a dozen statements, and a wrong minimization is worse than a slow one.
-local function minimize(chunks, wanted)
+local function minimize(chunks: any, wanted: any): any
     local best = chunks
     local index = 1
     while index <= #best do
@@ -284,7 +285,7 @@ end
 
 local M = {}
 
-function M.formattingIsAFixedPointOnRandomPrograms()
+function M.formattingIsAFixedPointOnRandomPrograms(): nil
     for program = 1, PROGRAMS do
         -- Every program draws from its own stream, so program 137 is the same program
         -- whether the run started at 1 or at 137.

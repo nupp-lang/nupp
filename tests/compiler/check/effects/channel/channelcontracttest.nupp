@@ -1,8 +1,9 @@
+local loader: any = require
 local test = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envmod = require("nupp.compiler.project.env")
-local root = require("helpers.paths").absoluteTests .. "/.."
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envmod: any = loader("nupp.compiler.project.env")
+local root: any = loader("helpers.paths").absoluteTests .. "/.."
 
 local env = envmod.new(root)
 
@@ -11,7 +12,7 @@ module nupp.tests.channelcontract
 local {type Sender, type Receiver} = require("coroutine")
 ]]
 
-local function diagnostics(source)
+local function diagnostics(source: any): any
     local filename = root .. "/src/nupp/tests/channelcontract.nupp"
     local ast = parser.parse(PREFIX .. source, filename)
     test.eq(#ast.errors, 0, ast.errors[1] and ast.errors[1].msg or "syntax")
@@ -25,12 +26,12 @@ local function diagnostics(source)
     return errors
 end
 
-local function clean(source)
+local function clean(source: any): any
     local errors = diagnostics(source)
     test.eq(#errors, 0, errors[1] and errors[1].msg or "contract")
 end
 
-local function refuses(source, code)
+local function refuses(source: any, code: any): any
     local errors = diagnostics(source)
     for _, diagnostic in ipairs(errors) do
         if diagnostic.code == code then
@@ -42,7 +43,7 @@ end
 
 local M = {}
 
-function M.nilIsAMessageAndTheTagNarrowsTheResult()
+function M.nilIsAMessageAndTheTagNarrowsTheResult(): nil
     clean(
         [[
 export function read(borrows receiver: Receiver<integer?>): integer?
@@ -57,7 +58,7 @@ end
     )
 end
 
-function M.endpointsEnforcePayloadTypesAndDirection()
+function M.endpointsEnforcePayloadTypesAndDirection(): nil
     refuses([[
 export function wrong(borrows sender: Sender<integer>): nil
     sender:send("text")
@@ -70,7 +71,7 @@ end
 ]], "NUPP2004")
 end
 
-function M.aMovedEndpointCannotBeUsedAgain()
+function M.aMovedEndpointCannotBeUsedAgain(): nil
     refuses(
         [[
 local function consume(takes sender: Sender<integer>): nil end
@@ -83,7 +84,7 @@ end
     )
 end
 
-function M.tryOperationsNeverSuspend()
+function M.tryOperationsNeverSuspend(): nil
     clean(
         [[
 export function poll(borrows sender: Sender<integer>, borrows receiver: Receiver<integer>): nil
@@ -105,7 +106,7 @@ end
     )
 end
 
-function M.failedTrysendReturnsTheOwnedStorage()
+function M.failedTrysendReturnsTheOwnedStorage(): nil
     clean(
         [[
 export function offer(
@@ -124,7 +125,7 @@ end
     )
 end
 
-function M.aReturnedEndpointMustRetainItsScopeBorrow()
+function M.aReturnedEndpointMustRetainItsScopeBorrow(): nil
     local scope = [[
 local record Scope is own.Closeable
     function close(takes self): nil end
@@ -152,7 +153,7 @@ end
     )
 end
 
-function M.dynamicMessagesCannotEraseAnOwnedPayload()
+function M.dynamicMessagesCannotEraseAnOwnedPayload(): nil
     refuses(
         [[
 export function lose(borrows sender: Sender<any>, takes values: affine(table.Array<int32>, table.Array.destroy)): nil
@@ -163,7 +164,7 @@ end
     )
 end
 
-function M.endpointPayloadTypesCannotWidenThroughAny()
+function M.endpointPayloadTypesCannotWidenThroughAny(): nil
     for _, endpoint in ipairs({"Sender", "Receiver"}) do
         for _, target in ipairs({"number", "any"}) do
             refuses(
@@ -180,7 +181,7 @@ end
     end
 end
 
-function M.aWorkerMayTakeAnEndpointFromItsOwnScope()
+function M.aWorkerMayTakeAnEndpointFromItsOwnScope(): nil
     clean(
         [[
 local owner = coroutine.scope()
@@ -195,7 +196,7 @@ print(child:await())
     )
 end
 
-function M.aWorkerCannotOutliveTheScopeThatOwnsItsEndpoint()
+function M.aWorkerCannotOutliveTheScopeThatOwnsItsEndpoint(): nil
     refuses(
         [[
 local outer = coroutine.scope()
@@ -213,7 +214,7 @@ end
     )
 end
 
-function M.aCooperativeChildMayOwnAnEndpointFromItsScope()
+function M.aCooperativeChildMayOwnAnEndpointFromItsScope(): nil
     clean(
         [[
 local owner = coroutine.scope()
@@ -229,7 +230,7 @@ print(child:await())
     )
 end
 
-function M.aCooperativeChildCannotKeepAnotherScopesEndpoint()
+function M.aCooperativeChildCannotKeepAnotherScopesEndpoint(): nil
     refuses(
         [[
 local outer = coroutine.scope()
@@ -246,7 +247,7 @@ end
     )
 end
 
-function M.endpointsCannotLeaveThroughCooperativeTaskResults()
+function M.endpointsCannotLeaveThroughCooperativeTaskResults(): nil
     refuses(
         [[
 local owner = coroutine.scope()
@@ -259,7 +260,7 @@ end)
     )
 end
 
-function M.endpointsCannotReturnFromAWorkerOrEnterMessages()
+function M.endpointsCannotReturnFromAWorkerOrEnterMessages(): nil
     refuses(
         [[
 local owner = coroutine.scope()
@@ -279,7 +280,7 @@ end
     )
 end
 
-function M.pointerMessagesRemainRefused()
+function M.pointerMessagesRemainRefused(): nil
     refuses(
         [[
 export function wrong(borrows sender: Sender<voidptr>, value: voidptr): nil
@@ -290,7 +291,7 @@ end
     )
 end
 
-function M.borrowedSpansCannotBeSent()
+function M.borrowedSpansCannotBeSent(): nil
     refuses(
         [[
 local spans = require("bytes.span")
@@ -302,7 +303,7 @@ end
     )
 end
 
-function M.theFactoryRejectsUnsupportedPayloadsBeforeUse()
+function M.theFactoryRejectsUnsupportedPayloadsBeforeUse(): nil
     refuses([[
 local owner = coroutine.scope()
 local sender, receiver = owner:channel<voidptr>(1, 64)
