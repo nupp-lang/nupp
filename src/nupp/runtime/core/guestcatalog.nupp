@@ -761,17 +761,6 @@ export function callsite(c: voidptr, fn: voidptr, index: uint64): uint64
     return 0ULL
 end
 
--- The envelope's validated diagnostic rows, or zero for a legacy catalog.
-export function diagnostics(c: voidptr): uint64
-    local rows = native.load64(c, native.fieldOffset<Catalog>("rows"))
-    if rows ~= 0ULL then
-        return rows
-    end
-    local data = native.loadPointer(c, native.fieldOffset<Catalog>("data"))
-
-    return descriptorDiagnostics(data)
-end
-
 -- The diagnostic rows of the validated artifact at `d`, or zero when it
 -- carries none.
 export function descriptorDiagnostics(d: voidptr): uint64
@@ -784,6 +773,17 @@ export function descriptorDiagnostics(d: voidptr): uint64
     end
 
     return native.address(d) + native.load64(d, native.fieldOffset<DescriptorV3>("diagnostics"))
+end
+
+-- The envelope's validated diagnostic rows, or zero for a legacy catalog.
+export function diagnostics(c: voidptr): uint64
+    local rows = native.load64(c, native.fieldOffset<Catalog>("rows"))
+    if rows ~= 0ULL then
+        return rows
+    end
+    local data = native.loadPointer(c, native.fieldOffset<Catalog>("data"))
+
+    return descriptorDiagnostics(data)
 end
 
 -- The identity rows of the validated artifact at `d`, or zero when it
