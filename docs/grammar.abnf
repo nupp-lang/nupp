@@ -208,7 +208,7 @@ field          = "[" exp "]" "=" exp
                / %s"const" Name "=" exp
                / Name "=" exp
                / exp
-fieldsep       = "," / ";"
+fieldsep       = "," / ";"        ; a .nupp file refuses ";" here
 
 ;;; ------------------------------------------------------------------
 ;;; Lexical grammar

@@ -74,6 +74,7 @@ local BINPRI = {
     ["^"] = {14, 13},
 }
 local UNARY_PRI = 12
+local COMPARISONS = {["=="] = true, ["~="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
 local UNOPS = {["not"] = true, ["#"] = true, ["-"] = true, ["~"] = true}
 
 local BLOCK_FOLLOW = {["eof"] = true, ["end"] = true, ["else"] = true, ["elseif"] = true, ["until"] = true,}
@@ -138,6 +139,9 @@ local TOO_DEEP = {}
 --- @raises string when the parser itself fails, which is a bug in the compiler
 export function parse(source: string, filename: string?): ParseResult
     local tokens, errors = lexer.lex(source, filename)
+    -- A `.lua` file keeps Lua's grammar. Every other source, one with no name
+    -- included, follows Nupp's.
+    local nuppRules = filename == nil or filename:sub(-4) ~= ".lua"
     local i: integer = 1
     local hasDeclaredModule = false
     -- Depth counter for the ternary second arm: while > 0, a ":" method-call suffix is
@@ -1934,7 +1938,15 @@ export function parse(source: string, filename: string?): ParseResult
             end
             n.fields[#n.fields + 1] = add(n, f)
             if cur().kind == "," or cur().kind == ";" then
-                add(n, advance())
+                local separator = add(n, advance())
+                if separator.kind == ";" and nuppRules then
+                    errAt(separator, "table fields are separated by ','", "NUPP1005", "write ',' rather than ';'", {
+                        {
+                            title = "use ','",
+                            edits = {{offset = separator.offset, length = #separator.text, newText = ","}}
+                        }
+                    })
+                end
             elseif cur().kind ~= "}" then
                 break
             end
@@ -2450,6 +2462,46 @@ export function parse(source: string, filename: string?): ParseResult
         return n
     end
 
+    --- Refuses `not a == b`, which reads as `not (a == b)` and means `(not a) == b`.
+    --- `negated` is the comparison's unparenthesized left operand and `last` its final
+    --- token, so both readings can be offered as fixes.
+    local function refuseNegatedComparison(negated: Node, operator: string, last: Token?)
+        if not nuppRules or negated.kind ~= "unop" then
+            return
+        end
+        local negation = negated as cst.Unop
+        local op, operand = negation.op, negation.operand
+        if not op or op.kind ~= "not" or not operand then
+            return
+        end
+        local opening, closing = cst.firstToken(operand), cst.lastToken(operand)
+        if not opening or not closing or not last then
+            return
+        end
+        errAt(
+            op,
+            ("'not' applies before '%s', so this compares the negated value"):format(operator),
+            "NUPP1005",
+            ("write not (a %s b), or (not a) %s b when that is meant"):format(operator, operator),
+            {
+                {
+                    title = "negate the comparison",
+                    edits = {
+                        {offset = opening.offset, length = 0, newText = "("},
+                        {offset = last.offset + #last.text, length = 0, newText = ")"},
+                    },
+                },
+                {
+                    title = "compare the negated value",
+                    edits = {
+                        {offset = op.offset, length = 0, newText = "("},
+                        {offset = closing.offset + #closing.text, length = 0, newText = ")"},
+                    },
+                },
+            }
+        )
+    end
+
     --- Operator-precedence parsing down to `limit`.
     local function parseBinexpNested(limit: integer): Node
         local left
@@ -2475,6 +2527,7 @@ export function parse(source: string, filename: string?): ParseResult
                 n.expr = add(n, left)
                 add(n, advance()).contextualOp = true
                 n.type = add(n, parseType())
+                refuseNegatedComparison(left, "is", tokens[i - 1])
                 left = n
             else
                 local pri = BINPRI[cur().kind]
@@ -2489,6 +2542,9 @@ export function parse(source: string, filename: string?): ParseResult
                     n.lhs = add(n, left)
                     n.op = add(n, advance())
                     n.rhs = add(n, parseBinexp(pri[2]))
+                    if COMPARISONS[n.op.kind] then
+                        refuseNegatedComparison(left, n.op.text, tokens[i - 1])
+                    end
                     left = n
                 end
             end
