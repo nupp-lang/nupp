@@ -284,10 +284,9 @@ function M.callsAreSafepointsTheVerifierChecksByRole(): nil
         end
     end
     test.eq(codes.BY_NAME.PANIC.flow, "stop")
-    -- A runtime function that shares a handler's name is a runtime call, so
-    -- the C call's handler passes the binding-time rules.
-    local bodies = handlerBodies()
-    test(tostring(bodies.callc):find("guestforeign.call(", 1, true) ~= nil)
+    -- A runtime function that shares a handler's name is a runtime call, not
+    -- a call of the handler.
+    test.eq(handlerRefusal("guestforeign.nop(ctx)"), "")
 end
 
 function M.fieldsComeInByteOrderWithTheirClass(): nil

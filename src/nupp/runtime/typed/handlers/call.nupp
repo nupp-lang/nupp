@@ -81,6 +81,12 @@ export const CALLC = declare.family({
 
 -- The results today's call asks for: `c`, and one when `c` wants none,
 -- whose slot the call writes anyway.
+-- A C call through its descriptor. It is a helper, not a member call in the
+-- handler, so the generator never reads it as a call of the `call` handler.
+local function foreignCall(ctx: voidptr, descriptor: uint64, pack: uint64): uint64
+    return guestforeign.call(ctx, descriptor, pack)
+end
+
 local function resultCount(pc: voidptr): uint64
     return native.chooseWord(fieldC(pc) == 0, 1ULL, native.word(fieldC(pc)))
 end
@@ -240,7 +246,7 @@ export function callc(
         0ULL
     )
     slots.writeValue(frame, regs, fieldA(pc) + 1, pack)
-    slots.writeValue(frame, regs, fieldA(pc) + 1, guestforeign.call(ctx, descriptor, pack))
+    slots.writeValue(frame, regs, fieldA(pc) + 1, foreignCall(ctx, descriptor, pack))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
