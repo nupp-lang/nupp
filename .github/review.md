@@ -20,8 +20,9 @@ check can find. Read their rows for the commit under review:
 - `scripts/author-checks origin/BASE`, run in the clone at that commit,
   prints the rows that need no compiler in seconds: File size, Spec graph,
   PR body, Links, Paths, Removed exports in docs, History notes, Ticked
-  tasks, Doors, Test strength and Diff coverage. Pass `--body FILE` with
-  the PR body for the body rows.
+  tasks, Unused exports, Deleted names, Deleted cases, Doors, Test strength
+  and Diff coverage. Pass `--body FILE` with the PR body for the body
+  rows.
 - Once CI has run on the commit, the job logs and summaries of its
   `Compiler matrix` run hold the rest: `Author checks` (the same rows, with
   the PR body), `Fast checks` (Duplicates), `Documentation and site` (Doc
