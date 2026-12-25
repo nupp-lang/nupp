@@ -4,11 +4,12 @@ category: Language
 
 # Effect bounds
 
-A call through a callback, a function-typed value or an interface member
-has the effects of what it calls, or of a declared bound, instead of
-unknown effects. A `switch` guard may only observe. The effect vocabulary
-describes the language core, without the Lua terms the tables and
-metatables it modeled leave behind.
+A call through a callback or an interface member has the effects of what
+it calls instead of unknown effects, wherever the checker can see every
+implementation, and the generated API docs say what each export does. A
+`switch` guard may only observe. The effect vocabulary describes the
+language core, without the Lua terms the tables and metatables it modeled
+leave behind.
 
 ```nupp
 local function each<T>(items: Array<T>, visit: function(item: T): nil): nil
@@ -29,16 +30,16 @@ end
 
 - R1. A function's summary includes the effects of each parameter it
   calls, and a call site substitutes the argument's own summary for them.
-- R2. A function type may carry an effect bound. A value fits the type only
-  when its effects are within the bound, and a call through a value of
-  that type has the bound's effects.
-- R3. An interface member may carry an effect bound. A type satisfies the
-  interface only when each member it supplies is within the member's
-  bound, and a call through an interface value has the bound's effects.
-- R4. A bound on an exported declaration is written, and is part of the
-  module's interface and of its image. A private interface or function
-  type without one is bounded by what meets it in its module. An exported
-  one without one stays unbounded.
+- R2. A private or sealed interface is bounded, member by member, by the
+  join of the summaries of the implementations that meet it in its module,
+  and a call through a value of it has that bound's effects. A call through
+  an exported unsealed interface or a function-typed value is unknown,
+  apart from what `@nosuspend function` rules out.
+- R3. An exported function's summary and a sealed interface's bounds are
+  part of the module's interface and of its image.
+- R4. The generated API docs state each export's inferred effects beside
+  its signature, and `nupp lsp inspect` reports a symbol's effects as the
+  working tree has them.
 - R5. A `where` guard may read, allocate and panic, and has no other
   effect.
 - R6. A contract has no `metatables` member, and `shapes` names only a
@@ -66,8 +67,15 @@ unresolved. In the example above, `each` is unknown, so:
 
 The only remedy today is `@nosuspend function` on the parameter, which
 makes `each` reject every suspending callback rather than follow the one it
-is given. A method call through an interface value, such as `reader:read(n)`
-on a `Reader`, loses its effects the same way.
+is given. A method call through an interface value, such as `shape:area()`,
+loses its effects the same way.
+
+Effects stay inferred. Authority, such as the clock, the filesystem or the
+network, is explicit in the rewrite because it is handed in as a value, so
+it is in the signature already. What is inferred is the rest: reads,
+writes, allocation, suspension and panics, which the compiler consumes for
+proofs and placement and a reader relies on only where a region says so.
+No new syntax writes a bound.
 
 ### Callback effects
 
@@ -90,76 +98,99 @@ substituted:
 | --- | --- |
 | A function literal or a resolved function | Its inferred summary |
 | A parameter of the caller | Stays symbolic, so the caller's own callers substitute it |
-| A value of a bounded function type | The type's bound |
-| Anything else | Unknown, as today |
+| A member of a private or sealed interface | That member's bound |
+| Anything else | Unknown, as today, except that a `@nosuspend function` value does not suspend |
 
 A recursive group still converges to one fixed point. A callback that
 `each` stores rather than calls escapes, as any stored argument does, and
-has to fit the bound of wherever it is stored; the later call through that
-field or local has that bound's effects.
+the later call through that field or local has the effects its type
+allows: unknown, or unknown except for suspension when the type is
+`@nosuspend function`.
 
 Every consumer of summaries sees the substituted effects: `@effects`
 verification, the `@noalloc`, `@noraise` and `@nosuspend` regions, the
 discarded-result lint and the escape facts that decide placement.
 
-### Bounds on function types
+### Interface bounds
 
-A function type may carry a complete effect contract:
-
-```nupp
-local type Visitor<T> = @effects(reads = {"item"}) function(item: T): nil
-```
-
-The bound is an upper limit with the same vocabulary and the same complete
-upper bound meaning as `@effects` on a function. Paths are rooted at the
-type's own parameters and at `$capture` for state a closure captures. A
-value fits the type when its summary is within the bound, so a type with a
-smaller bound is a subtype of one with a larger bound, and an unbounded
-function type accepts every function. `@nosuspend function` keeps its
-meaning: a bound on suspension alone, with every other effect allowed.
-
-A call through a value of a bounded type has the bound's effects, where a
-call through an unbounded one is unknown. A callback parameter with a
-bounded type still follows its argument at a direct call site; the bound
-limits what the argument may be.
-
-### Bounds on interface members
-
-An interface member takes the same annotation:
+A call through an interface value has the effects of whichever
+implementation is behind the value. The checker can name them all when
+every implementation is in one module: a private interface is met only
+there, and a
+[sealed interface](../../../docs/learn/language/types/interfaces.md#sealed-interfaces)
+only by types declared there. Each member's bound is the join of those
+implementations' summaries, default methods included, and a call through a
+value of the interface has the member's bound:
 
 ```nupp
-export interface Reader
-    @effects(reads = {"self"}, writes = {"self[*]"}, allocates = true, suspends = true)
-    read: function(self, count: integer): bytes?
+sealed interface Shape
+    area: function(self): f64
+end
+
+local record Circle is Shape
+    radius: f64
+
+    function area(self): f64
+        return math.pi * self.radius * self.radius
+    end
+end
+
+local record Square is Shape
+    side: f64
+
+    function area(self): f64
+        return self.side * self.side
+    end
+end
+
+@noalloc do
+    total = total + shape:area()     -- accepted: no implementation allocates
 end
 ```
 
-A type satisfies `Reader` only when its `read` is within the bound, checked
-where a value meets the interface and at an `is Reader` declaration, as
-`noYield` is checked today. A `read` that writes module state or calls a
-`cdef` does not satisfy it. A default method an interface supplies is held
-to its own member's bound. A call through a `Reader` value has the bound's
-effects.
-
-### Where bounds come from
-
-Inference stops at exports, so an exported interface member or function
-type that should carry a bound writes one. Without one it stays unbounded,
-and a call through it is unknown, which is today's behavior and keeps every
-existing interface valid.
-
-A private interface or function type without a written bound is bounded by
-the join of the summaries of everything that meets it in its module. The
-bound changes when an implementation's body does, and the incremental
+The bound is inferred, so no implementation can exceed it. An
+implementation that starts allocating widens the bound, and a region that
+relied on it is reported at its call, naming that implementation. The
+bound changes whenever an implementation's body does, and the incremental
 checker invalidates the callers that observed it, as it does for any
 summary.
 
-An exported bound is part of the module's interface fact and is written to
-the image's interface section, which
+An exported interface that is not sealed can be implemented in any
+package, so no bound for it is knowable and a call through it stays
+unknown, which is today's behavior and keeps every existing interface
+valid. Sealing an interface is how its owner gives callers its effects. A
+member declared `@nosuspend function` keeps its checked meaning on any
+interface, and is the one guarantee an unsealed interface states.
+
+### Interfaces and images
+
+An exported function's summary already travels to its callers as an
+incremental fact. A sealed interface's bounds join it, and both are written
+to the image's interface section, which
 [typed bytecode](../../design/planning/rewrite-core/typed-bytecode.md#image-format)
-already reserves for signatures with effect bounds, so a dependent build
-reads it without the source. Interfaces in `src/` gain written bounds as
-their owners need them, once a seed that reads them is pinned.
+reserves for signatures with effect bounds, so a dependent build that has
+only the image checks calls through them the same way.
+
+### Effects in the API docs
+
+A signature does not show inferred effects, so an export can start
+suspending or allocating while its signature stays the same. `nupp doc`
+prints each exported function's and each sealed interface member's
+inferred effects beside its signature, in words:
+
+```text
+each(items: Array<T>, visit: function(item: T): nil): nil
+    Reads items. Calls visit. No other effects.
+
+read(path: string): bytes, FsError?
+    External. Allocates. May suspend. May panic.
+```
+
+A summary the checker could not finish says so and names the first call it
+could not follow. The generated docs are where a reader, or an agent, looks
+up what a library function does, and the repository's agent guidance says
+so. While editing, `nupp lsp inspect --json` reports the same summary for
+the symbol at a position, computed from the working tree.
 
 ### Guards
 
@@ -252,9 +283,9 @@ graph TD
   subgraph phase_effect_bounds_calls["effect-bounds-calls Keep effects across indirect calls"]
     effect_bounds_gate["effect-bounds-gate Wait for the throughput gate"]
     effect_bounds_callbacks["effect-bounds-callbacks Substitute callback effects at call sites (R1)"]
-    effect_bounds_function_types["effect-bounds-function-types Bound function types (R2)"]
-    effect_bounds_interfaces["effect-bounds-interfaces Bound interface members (R3, R4)"]
-    effect_bounds_image["effect-bounds-image Carry exported bounds in interfaces and images (R4)"]
+    effect_bounds_interfaces["effect-bounds-interfaces Bound private and sealed interfaces (R2)"]
+    effect_bounds_image["effect-bounds-image Carry summaries and bounds in images (R3)"]
+    effect_bounds_docs["effect-bounds-docs Show inferred effects in docs and inspect (R4)"]
   end
   subgraph phase_effect_bounds_guards["effect-bounds-guards Hold switch guards to an observing bound"]
     effect_bounds_pure_guards["effect-bounds-pure-guards Refuse effectful guards (R5)"]
@@ -264,10 +295,10 @@ graph TD
   end
   spec_editions_and_migration[["spec editions-and-migration"]]
   effect_bounds_gate --> effect_bounds_callbacks
-  effect_bounds_callbacks --> effect_bounds_function_types
-  effect_bounds_function_types --> effect_bounds_interfaces
+  effect_bounds_callbacks --> effect_bounds_interfaces
   effect_bounds_interfaces --> effect_bounds_image
-  effect_bounds_image --> effect_bounds_pure_guards
+  effect_bounds_image --> effect_bounds_docs
+  effect_bounds_docs --> effect_bounds_pure_guards
   effect_bounds_pure_guards --> effect_bounds_vocabulary_retired
   spec_editions_and_migration --> effect_bounds_vocabulary_retired
 ```
@@ -286,31 +317,35 @@ graph TD
       substitutes what the table says, in in-process tests.
     - The design's `each` example is accepted with a non-suspending
       callback and refused with a suspending one, naming the callback.
-    - A stored callback is held to its field's bound, and a recursive
-      higher-order group converges.
+    - A stored callback's later call has its type's effects, and a
+      recursive higher-order group converges.
     - The effects reference describes callback substitution.
-  - [ ] `effect-bounds-function-types` Bound function types (R2)
-    - Door: one-way: `@effects` on a function type is syntax outside packages write.
-    - A function fits a bounded type only within its bound, a narrower
-      bound is a subtype of a wider one, and a call through a bounded
-      value has the bound's effects, in in-process tests.
-    - `@nosuspend function` behaves as before, which the existing suites
-      show.
-  - [ ] `effect-bounds-interfaces` Bound interface members (R3, R4)
-    - Door: one-way: a member bound becomes part of an interface's public contract.
-    - A type whose member exceeds the bound is refused where it meets the
-      interface and at `is`, and a call through an interface value has the
-      member's bound.
-    - A private interface without a written bound is bounded by its
-      module's implementations, and an exported one stays unbounded.
-    - The interfaces reference documents member bounds.
-  - [ ] `effect-bounds-image` Carry exported bounds in interfaces and images (R4)
-    - An exported bound is part of the module's interface fact and the
-      image's interface section, and a dependent build checks a call
-      through it from the image alone, in an in-process test.
-    - Changing an exported bound invalidates its dependents, and changing
-      a private implementation's body invalidates only the callers that
-      observed its bound.
+  - [ ] `effect-bounds-interfaces` Bound private and sealed interfaces (R2)
+    - A call through a private or sealed interface value has each
+      member's joined bound, and the design's `Shape` example is accepted
+      under `@noalloc` and refused, naming the implementation, once one
+      `area` allocates, in in-process tests.
+    - A call through an exported unsealed interface stays unknown, and a
+      `@nosuspend function` member is checked as before, which the
+      existing suites show.
+    - The interfaces reference documents inferred bounds and sealing.
+  - [ ] `effect-bounds-image` Carry summaries and bounds in images (R3)
+    - A sealed interface's bounds are part of the module's interface fact,
+      and both they and exported summaries are in the image's interface
+      section, so a dependent build checks calls through them from the
+      image alone, in an in-process test.
+    - Changing an implementation's body invalidates only the callers that
+      observed a bound it changed.
+  - [ ] `effect-bounds-docs` Show inferred effects in docs and inspect (R4)
+    - Door: one-way: `nupp lsp inspect --json` gains an `effects` field in its published schema, which tools parse.
+    - `nupp doc` prints each exported function's and sealed interface
+      member's effects in the design's words, including the first call an
+      unfinished summary could not follow, in in-process tests.
+    - `nupp lsp inspect --json` reports the symbol's summary from the
+      working tree, and `--schema` describes it.
+    - `AGENTS.md`'s language tools section says to read a library
+      function's effects in the generated docs, and in `lsp inspect` while
+      editing.
 - [ ] `effect-bounds-guards` Hold `switch` guards to an observing bound (**PHASE**)
   - [ ] `effect-bounds-pure-guards` Refuse effectful guards (R5)
     - Door: one-way: refuses `where` guards that programs outside this repository write today.

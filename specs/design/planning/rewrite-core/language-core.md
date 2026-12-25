@@ -421,7 +421,8 @@ yield across a foreign call.
 The [effect system](../../../../docs/learn/language/effects.md) stays inferred,
 with `@effects` as an optional checked contract. The core adds four rules.
 [Effect bounds](../../../todo/language/effect-bounds.md) builds the
-first three and holds `switch` guards to an observing bound;
+first three, with bounds inferred for private and sealed interfaces rather
+than written, and holds `switch` guards to an observing bound;
 [incremental core](../../../todo/compiler/incremental-core.md) interns the
 paths.
 
