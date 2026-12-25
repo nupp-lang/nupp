@@ -17,11 +17,11 @@ const arg2 = io.cli.args
 
 local incremental = require("nupp.compiler.project.incremental")
 
-local cst = require("nupp.compiler.syntax.cst")
 local fs = require("nupp.compiler.fs")
 local envMod = require("nupp.compiler.project.env")
 local fmt = require("nupp.tools.fmt")
 local lexer = require("nupp.compiler.syntax.lexer")
+local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
 local T = require("nupp.compiler.types")
 local annotationMod = require("nupp.compiler.annotations")
 
@@ -51,8 +51,8 @@ local semantic = require("nupp.tools.lsp.semantic")
 local artifactsMod = require("nupp.tools.lsp.artifacts")
 local transportMod = require("nupp.tools.lsp.transport")
 
+local BindingEntry = syntaxtree.BindingEntry
 local enclosingChain = tree.enclosingChain
-local functionSignature = tree.functionSignature
 local lineHunks = text.lineHunks
 local lineStarts = text.lineStarts
 local memberOccurrences = tree.memberOccurrences
@@ -1059,12 +1059,12 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         end
         local member = memberAt(doc, offset)
         if member then
-            local path, memberTok, stat = memberDeclaration(member.moduleName, member.name)
+            local path, memberTok, signature = memberDeclaration(member.moduleName, member.name)
             local documentation = path and memberDocumentation(path, memberTok) or nil
             respond(id, {
                 name = member.name,
                 kind = "function",
-                detail = stat and functionSignature(stat) or nil,
+                detail = signature,
                 documentation = documentation,
                 definition = memberLocation(member),
                 range = tokenRange(doc.text, tok),
@@ -1159,7 +1159,10 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             return
         end
         local offset = offsetAtPosition(doc.text, params.position)
-        local call = offset and signatureAt(doc.result, offset)
+        local call, name, activeParameter = nil, "call", 0
+        if offset then
+            call, name, activeParameter = signatureAt(doc.result, offset)
+        end
         if not call then
             respond(id, json.NULL);
             return
@@ -1170,18 +1173,6 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             return
         end
         local candidates = call.overloadCandidates or {ft}
-        local name = "call"
-        if call.kind == "methodCall" and call.name then
-            name = call.name.text
-        elseif call.obj and call.obj.kind == "name" then
-            name = call.obj.token.text
-        end
-        local activeParameter = 0
-        for _, child in ipairs(call.args or {}) do
-            if cst.isToken(child) and child.kind == "," and child.offset < offset then
-                activeParameter = activeParameter + 1
-            end
-        end
         local signatures = wire.array({})
         local activeSignature: integer = 0
         for candidateIndex, candidate in ipairs(candidates) do
@@ -1257,21 +1248,22 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             local checked = source and s.inc.checkFile(path) or nil
             result = checked and checked.result or nil
         end
-        local entry = nil
+        local sourceName = nil
         if result then
-            tree.walkNodes(result.root, function(node)
-                if not entry
-                    and node.kind == "bindingEntry"
-                    and not node.alias
-                    and node.sourceName
-                    and node.sourceName.offset == declaration.offset
-                then
-                    entry = node
+            local flat = tree.flatOf(result)
+            local syntax = flat.tree
+            for node = 1, syntax.count do
+                if syntax.kinds[node] == BindingEntry.KIND and not BindingEntry.alias(syntax, node) then
+                    local candidate = tree.tokenOf(flat, BindingEntry.sourceName(syntax, node))
+                    if candidate and candidate.offset == declaration.offset then
+                        sourceName = candidate
+                        break
+                    end
                 end
-            end)
+            end
         end
 
-        return entry, source, pathToUri(path)
+        return sourceName, source, pathToUri(path)
     end
 
     local function renameSubject(params)
@@ -1493,9 +1485,8 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             end
             return
         end
-        local patternEntry, patternSource, patternUri = unaliasedPatternDefinition(tok)
-        local patternRange = patternEntry and patternSource and tokenRange(patternSource, patternEntry.sourceName)
-            or nil
+        local patternName, patternSource, patternUri = unaliasedPatternDefinition(tok)
+        local patternRange = patternName and patternSource and tokenRange(patternSource, patternName) or nil
         local changes = {}
         for _, location in ipairs(references(true)) do
             local edits = changes[location.uri]
@@ -1511,7 +1502,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                 #edits + 1
             ] = {
                 range = location.range,
-                newText = declarationEdit and (patternEntry.sourceName.text .. " as " .. newName) or newName,
+                newText = declarationEdit and (patternName.text .. " as " .. newName) or newName,
             }
         end
         local capture = nil

@@ -6,11 +6,24 @@ there while the code is being written, which is exactly when it does not check.
 ]]
 module nupp.tools.lsp.symbols
 
-const {type Funcname} = require("nupp.compiler.syntax.cst")
-
+local lexer = require("nupp.compiler.syntax.lexer")
+local postorder = require("nupp.compiler.syntax.postorder")
+local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
 local wire = require("nupp.tools.lsp.wire")
 local tree = require("nupp.tools.lsp.tree")
 local text = require("nupp.tools.lsp.text")
+
+local Block = syntaxtree.Block
+local Chunk = syntaxtree.Chunk
+local FieldDecl = syntaxtree.FieldDecl
+local FuncStmt = syntaxtree.FuncStmt
+local Funcname = syntaxtree.Funcname
+local InlineMethod = syntaxtree.InlineMethod
+local LocalFuncStmt = syntaxtree.LocalFuncStmt
+local MetamethodDecl = syntaxtree.MetamethodDecl
+local PragmaStmt = syntaxtree.PragmaStmt
+local RecordDecl = syntaxtree.RecordDecl
+local TypeAlias = syntaxtree.TypeAlias
 
 --- An entry of the outline, as the protocol shapes it: what it is called, which
 --- SymbolKind paints it, the span it covers and the span selecting it names, and the
@@ -38,14 +51,16 @@ export const SYMBOL_KINDS = {
 }
 
 --- The members a declaration body holds, as outline children.
-local function declarationChildren(stat, source)
+local function declarationChildren(flat: tree.Flat, stat: integer, source: string)
+    local syntax = flat.tree
     local children = {}
 
-    local function child(nameTok, kind, node)
+    local function child(nameAt: integer?, kind: string, node: integer)
+        local nameTok = tree.tokenOf(flat, nameAt)
         if not nameTok then
             return
         end
-        local from, to = tree.nodeBounds(node or nameTok)
+        local from, to = tree.spanOf(flat, node)
         if not from then
             return
         end
@@ -61,17 +76,21 @@ local function declarationChildren(stat, source)
         }
     end
 
-    for _, entry in ipairs(stat.entries or {}) do
-        if entry.kind == "fieldDecl" then
-            child(entry.name, "field", entry)
-        elseif entry.kind == "inlineMethod" then
-            child(entry.name, "method", entry)
-        elseif entry.kind == "metamethodDecl" then
-            child(entry.name, "method", entry)
+    if syntax.kinds[stat] == RecordDecl.KIND then
+        for _, entry in ipairs(RecordDecl.entries(syntax, stat)) do
+            local kind = syntax.kinds[entry]
+            if kind == FieldDecl.KIND then
+                child(FieldDecl.name(syntax, entry), "field", entry)
+            elseif kind == InlineMethod.KIND then
+                child(InlineMethod.name(syntax, entry), "method", entry)
+            elseif kind == MetamethodDecl.KIND then
+                child(MetamethodDecl.name(syntax, entry), "method", entry)
+            end
         end
     end
 
-    local nominal = stat.resolvedType
+    -- What the checker made of the declaration is on its record.
+    local nominal = (flat.records[stat] as any).resolvedType
     if nominal and nominal.tag == "nominal" then
         local generated: {{
             name: string,
@@ -115,12 +134,14 @@ end
 --- name a reader searches for.
 export function documentSymbols(result: tree.Parse, source: string): {Symbol}
     local found = wire.array({})
+    local flat = tree.flatOf(result)
+    local syntax = flat.tree
 
-    local function emit(stat, nameTok, kind, path)
+    local function emit(stat: integer, nameTok: lexer.Token?, kind: string, path: string?)
         if not nameTok then
             return
         end
-        local from, to = tree.nodeBounds(stat)
+        local from, to = tree.spanOf(flat, stat)
         if not from then
             return
         end
@@ -132,44 +153,58 @@ export function documentSymbols(result: tree.Parse, source: string): {Symbol}
             kind = SYMBOL_KINDS[kind] or SYMBOL_KINDS.variable,
             range = text.spanRange(source, from, to as integer),
             selectionRange = text.tokenRange(source, nameTok),
-            children = declarationChildren(stat, source),
+            children = declarationChildren(flat, stat, source),
         }
     end
 
-    local function qualified(stat)
+    local function qualified(qualifiers: {integer}, name: integer?): string
         local parts = {}
-        for _, tok in ipairs(stat.qualifiers or {}) do
-            parts[#parts + 1] = tok.text
+        for _, at in ipairs(qualifiers) do
+            parts[#parts + 1] = (tree.tokenOf(flat, at) as lexer.Token).text
         end
-        parts[#parts + 1] = stat.name and stat.name.text or "?"
+        local nameTok = tree.tokenOf(flat, name)
+        parts[#parts + 1] = nameTok and nameTok.text or "?"
 
         return table.concat(parts, ".")
     end
 
-    for _, block in ipairs(result.root.blocks or {}) do
-        for _, raw in ipairs(block.stats or {}) do
-            local stat = raw
-            while stat and stat.kind == "pragmaStmt" do
-                stat = stat.stat
+    for _, block in ipairs(Chunk.blocks(syntax, postorder.root(syntax))) do
+        for _, raw in ipairs(Block.stats(syntax, block)) do
+            local stat: integer? = raw
+            while stat and syntax.kinds[stat] == PragmaStmt.KIND do
+                stat = PragmaStmt.stat(syntax, stat)
             end
+            local kind = stat and syntax.kinds[stat]
             if not stat then
                 -- nothing to outline
-            elseif stat.kind == "recordDecl" then
-                emit(stat, stat.name, stat.declKind or "record", qualified(stat))
-            elseif stat.kind == "typeAlias" then
-                emit(stat, stat.name, "type", qualified(stat))
-            elseif stat.kind == "localFuncStmt" then
-                emit(stat, stat.name, "function")
-            elseif stat.kind == "funcStmt" then
-                local holder, member = tree.memberHolder(stat)
-                local fname = stat.name
-                local named = fname as Funcname
-                local nameTok = member or (fname and named.base)
+            elseif kind == RecordDecl.KIND then
+                local keyword = tree.tokenOf(flat, RecordDecl.keyword(syntax, stat))
+                emit(
+                    stat,
+                    tree.tokenOf(flat, RecordDecl.name(syntax, stat)),
+                    keyword and keyword.text or "record",
+                    qualified(RecordDecl.qualifiers(syntax, stat), RecordDecl.name(syntax, stat))
+                )
+            elseif kind == TypeAlias.KIND then
+                emit(
+                    stat,
+                    tree.tokenOf(flat, TypeAlias.name(syntax, stat)),
+                    "type",
+                    qualified(TypeAlias.qualifiers(syntax, stat), TypeAlias.name(syntax, stat))
+                )
+            elseif kind == LocalFuncStmt.KIND then
+                emit(stat, tree.tokenOf(flat, LocalFuncStmt.name(syntax, stat)), "function")
+            elseif kind == FuncStmt.KIND then
+                local holder, member = tree.memberHolder(flat, stat)
+                local fname = FuncStmt.name(syntax, stat)
+                local named = fname and syntax.kinds[fname] == Funcname.KIND
+                local method = named and tree.tokenOf(flat, Funcname.method(syntax, fname as integer))
+                local nameTok = member or (named and tree.tokenOf(flat, Funcname.base(syntax, fname as integer)) or nil)
                 local path = nil
                 if holder and member then
-                    path = holder.text .. (named.method and ":" or ".") .. member.text
+                    path = holder.text .. (method and ":" or ".") .. member.text
                 end
-                emit(stat, nameTok, fname and named.method and "method" or "function", path)
+                emit(stat, nameTok, method and "method" or "function", path)
             end
         end
     end
@@ -185,11 +220,13 @@ end
 --- editor never showed as foldable.
 export function foldableSpans(result: tree.Parse): {{integer}}
     local spans = {}
-    tree.walkNodes(result.root, function(node)
-        if node.kind == "block" or node.kind == "chunk" then
+    local flat = tree.flatOf(result)
+    tree.eachNode(flat, function(node)
+        local kind = flat.tree.kinds[node]
+        if kind == Block.KIND or kind == Chunk.KIND then
             return
         end
-        local from, to = tree.nodeBounds(node)
+        local from, to = tree.spanOf(flat, node)
         if from and to and to > from then
             spans[#spans + 1] = {from, to}
         end
