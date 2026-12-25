@@ -187,7 +187,7 @@ That is edition 1. An edition 2 package counts every position from 0, text
 included: `string.sub` and `string.byte` take 0-based positions, and a function
 that reports a 1-based one, such as `string.find`, is refused. Its strings are
 valid UTF-8, checked where a file, C or a byte value makes one, so binary data
-lives in [](bytes.Buffer) and [](bytes.SharedBytes) rather than a string. See
+lives in a `Buffer` or `SharedBytes` from [](bytes) rather than a string. See
 [Editions](../../projects/build.md#editions).
 
 ## Errors and ownership
