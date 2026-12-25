@@ -952,6 +952,9 @@ export function install(c: state.Checker): state.ExprHandlers
                     parts[#parts + 1] = rt
                 end
             end
+            if op == "or" then
+                c.falseDefault.selection(node, lt, rt)
+            end
             local result = #parts == 0 and T.never or T.union(parts)
             local members = result.tag == "union" and (result as T.Union).members or {result}
             local facts: {[string]: boolean} = {}
