@@ -125,6 +125,10 @@ end
 
 function M.anImporterNeedsTheTreeOfTheModule()
     local modules = checked({{"inlining.shapes", SHAPES}, {"inlining.main", MAIN}})
+    -- As an interface kept on disk gives them: the bodies stay in the source.
+    for _, definition in pairs(modules[1].parsed.moduleExports.valueDefs) do
+        definition.inlineDeclaration = nil
+    end
     local inputs = recordfactory.inputs(modules, "inlining.main")
     for index, input in ipairs(inputs) do
         if input.name == "inlining.shapes" then
