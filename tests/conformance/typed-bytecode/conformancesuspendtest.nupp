@@ -10,21 +10,21 @@
 local test = require("assert")
 local conformance = require("tests.helpers.conformance")
 
--- A program compiled while the suite runs calls the host's snapshot calls
--- as fields of an empty module rather than as the core's library calls, so
--- the snapshot cases fail before they reach a typed frame. Only the guest
--- catalogs built with the core (tests/core/catalog-frame-arrays.nupp) can
--- snapshot a thread today.
+-- The snapshot cases fail before they reach a typed frame. A program
+-- compiled while the suite runs is a module instance, whose requires go
+-- through its environment (nupp.compiler.vm.corechunk), and the core call
+-- modules it may reach that way (nupp.runtime.corecallvalues) leave out
+-- `nupp.runtime.hostcalls`, so its snapshot calls read fields of an empty
+-- module. Only the guest catalogs built with the core
+-- (tests/core/catalog-frame-arrays.nupp) can snapshot a thread today.
 local INTERPRETER = {pending = "core-interpreter"}
 
--- Yields its argument, then yields the pack it is resumed with. A
--- function's arguments start at value slot 1, after the function in slot 0,
--- as a thread's first frame has them.
---
--- The coroutine cases leave their coroutine suspended: a typed function
--- returning from the bottom of a coroutine ends the process (#1079), where
--- one at the bottom of a task or under a call returns.
-const YIELDS_ITS_ARGUMENT: {{any}} = {{"ENTER", 0, 0, 0}, {"YIELD.V", 1, 1}, {"YIELD.V", 2, 1}, {"Ret", 1}}
+-- Yields its argument, then yields the pack it is resumed with, then
+-- returns its argument. A function's arguments start at value slot 1, after
+-- the function in slot 0, as a thread's first frame has them. The carrier
+-- answers an integer, so only slot 1 may be returned: a value of another
+-- kind fails the return's check.
+const YIELDS_ITS_ARGUMENT: {{any}} = {{"ENTER", 0, 0, 0}, {"YIELD.V", 2, 1}, {"YIELD.V", 3, 2}, {"Ret", 1}}
 
 -- Calls `body` only on the main thread, where nothing can be suspended: a
 -- runner that ran the case on another thread would be suspended with it.
@@ -46,14 +46,24 @@ conformance.case(
 local co = coroutine.create(body)
 local _, first = coroutine.resume(co, 7)
 local resumed, second = coroutine.resume(co, 5, 6)
-return {first = first as int64, resumed = resumed as boolean, second = second as {int64}, status = coroutine.status(co)}
+local finished, returned = coroutine.resume(co)
+return {
+    first = first as int64,
+    resumed = resumed as boolean,
+    second = second as {int64},
+    finished = finished as boolean,
+    returned = returned as int64,
+    status = coroutine.status(co)
+}
 ]]
         )
         test.eq(answer.first, 7)
         test(answer.resumed, "the second resume runs it")
         test.eq(answer.second[1], 5)
         test.eq(answer.second[2], 6)
-        test.eq(answer.status, "suspended")
+        test(answer.finished, "the third resume returns from it")
+        test.eq(answer.returned, 7)
+        test.eq(answer.status, "dead")
     end
 )
 
