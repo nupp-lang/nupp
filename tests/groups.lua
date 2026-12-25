@@ -91,7 +91,7 @@ local groups = {
     -- platform runs the leg, the VM's and the core's.
     ["awaits-core"] = {"bundlechanneltest", "bundlededicatedtest"},
     -- Dependency ABI/provisioning only; HTTP/TLS behavior stays in its own suites.
-    ["c-library-pins"] = {"opensslpintest", "libcurlpintest"},
+    ["c-library-pins"] = {"libcurlpintest"},
 
     -- Packaging and release delivery.
     [
@@ -293,7 +293,6 @@ end
 for name in ("targetmanifesttest"):gmatch("%S+") do
     scopes[name] = "delivery"
 end
-scopes.opensslpintest = "delivery"
 scopes.libcurlpintest = "delivery"
 -- The builtin registry, what a core package stages of it and the strip switch.
 scopes.builtinregistrytest = "component"
@@ -962,7 +961,6 @@ local processes = {
         fixedwidthtest = "stdout and stderr",
         importctest = "stdout and stderr",
         libcurlpintest = "stdout and stderr",
-        opensslpintest = "stdout and stderr",
         pedifferentialtest = "stdout and stderr",
         pehandlertest = "stdout and stderr",
         projectfilesystemtest = "stdout and stderr",

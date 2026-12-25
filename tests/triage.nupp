@@ -236,7 +236,7 @@ jsonschematest                | port        | -                     | the standa
 kernelidentitytest            | port        | -                     | the compiler: checked inputs ignore unread bodies and track semantic reads; member reads observe only their modules declarations
 layouttest                    | port        | -                     | C interop: descriptor types use their owning namespaces; assertion helpers are available through the prelude
 lexertest                     | port        | -                     | the parser: trivia arena providers share one contract; packed fields and plain copies
-libcurlpintest                | port        | -                     | shared artifact cache checks its inputs and dependencies; starts a process a direct call can replace
+libcurlpintest                | keep        | -                     | the C library provisioning contracts (tests/tools/toolchain/clibraries.test.mjs), a Node test the suite starts as its subject
 librarytextstest              | retire-with | stencil-tier          | holds the current core's generated library texts, which stencil-tier deletes
 logtest                       | port        | -                     | the standard library: severity contains only emitted levels; writer sink carries the writer ownership
 lspclitest                    | port        | -                     | the tools: Command-line semantic operations, driven through the real launcher; keeps the process starts that test stdout and stderr
@@ -278,7 +278,6 @@ normalizetest                 | port        | -                     | the type s
 nosuspendlooptest             | port        | -                     | the checker: numeric header and body; generic iterator step
 nosuspendtest                 | port        | -                     | the checker: refuses a call that suspends; direct suspend is refused in a nonsuspending region
 nuppsuitetest                 | keep        | -                     | A real Nupp suite keeps the runner's Nupp discovery, compilation, and runtime-loading paths covered by the normal test run
-opensslpintest                | port        | -                     | the compiler: Synthetic cache/verification contracts only; drop the process starts a direct call can replace
 operatortest                  | port        | -                     | the type system: bare literal bit operations use lua integers; integral remainder and floor quotient stay integral
 orexittest                    | port        | -                     | the checker: `or return`, `or break` and `or continue`: the contextual exit suffixes
 overloaddoctest               | port        | -                     | the tools: every overload guide example checks as documented

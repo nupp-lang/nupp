@@ -217,7 +217,6 @@
     {"suite": "nosuspendlooptest", "path": "tests/compiler/check/effects/nosuspendlooptest.lua", "outcome": "failed", "tests": 6, "passed": 5, "failed": 1, "cause": "fragments run on the VM", "first": "annotationErases: fragments run on the VM"},
     {"suite": "nosuspendtest", "path": "tests/compiler/check/effects/nosuspendtest.lua", "outcome": "failed", "tests": 38, "passed": 32, "failed": 6, "cause": "fragments run on the VM", "first": "aBodyAndReleaseFailureAreBothPreserved: fragments run on the VM"},
     {"suite": "nuppsuitetest", "path": "tests/tools/test/nuppsuitetest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
-    {"suite": "opensslpintest", "path": "tests/opensslpintest.lua", "outcome": "passed", "tests": 1, "passed": 1, "failed": 0},
     {"suite": "operatortest", "path": "tests/compiler/types/operatortest.lua", "outcome": "failed", "tests": 17, "passed": 3, "failed": 14, "cause": "does not load: fragments run on the VM", "first": "compoundArithmetic: does not load: fragments run on the VM"},
     {"suite": "optionalmethodcleanuptest", "path": "tests/optionalmethodcleanuptest.lua", "outcome": "passed", "tests": 2, "passed": 2, "failed": 0},
     {"suite": "orexittest", "path": "tests/compiler/check/orexittest.lua", "outcome": "failed", "tests": 39, "passed": 19, "failed": 20, "cause": "fragments run on the VM", "first": "aDoExpressionDoesNotCaptureTheExit: fragments run on the VM"},
