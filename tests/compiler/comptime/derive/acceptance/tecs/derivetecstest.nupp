@@ -1,11 +1,10 @@
-local fixture = require("helpers.deriveacceptance")
-local run = fixture.run
-
-local program = require("helpers.deriveacceptance").program
+local loader: any = require
+local fixture: any = loader("helpers.deriveacceptance")
+local run: any = fixture.run
 
 local M = {}
 
-function M.runsTheExternalTecsMCPRequestCorpus()
+function M.runsTheExternalTecsMCPRequestCorpus(): nil
     local result = run(
         [[
 -- Proving case adapted from tecs.io.mcp.transport.Request. Its private loader.CPtr

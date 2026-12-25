@@ -84,7 +84,7 @@ bundlebuffertest              | keep        | -                     | the tools:
 bundlechanneltest             | port        | -                     | the tools: a stamped binary parks channel waits without blocking sibling tasks; drop the process starts a direct call can replace
 bundleddeclstest              | port        | -                     | the project model: only implemented inspection and library calls are declared; ffi imports expose only the remaining host operations; drop the process starts a direct call can replace
 bundlededicatedtest           | port        | -                     | the tools: a stamped dedicated worker exchanges channels before returning; a coordinated checkpoint restores dedicated workers; drop the process starts a direct call can replace
-bundleforktest                | port        | -                     | the tools: a spawned child forking on a full scope does not deadlock; drop the process starts a direct call can replace
+bundleforktest                | keep        | -                     | the tools: a spawned child forking on a full scope does not deadlock
 bundlelifetimetest            | port        | -                     | the tools: a long lived scope lists only the worker tasks it still owes; drop the process starts a direct call can replace
 bundleprovidertest            | keep        | -                     | the tools: a binary selects one provider for its mixed native closure
 bundleschedulertest           | port        | -                     | the tools: a stamped binary runs structured tasks on the shared scheduler; parked tasks resume from core checkpoints; drop the process starts a direct call can replace
@@ -153,7 +153,7 @@ derivemanifesttest            | port        | -                     | comptime a
 derivematerializetest         | port        | -                     | comptime and derive: rejects sparse recipe arrays; orders boolean view keys deterministically
 deriveprovidertest            | keep        | -                     | comptime and derive: runs the public comptime forwarding recipe end to end
 derivepublicprovidertest      | keep        | -                     | comptime and derive: runs a provider that declares its own member; a package reads its derive data through reflection
-derivetecstest                | port        | -                     | comptime and derive: runs the external tecs mcp request corpus
+derivetecstest                | keep        | -                     | comptime and derive: runs the external tecs mcp request corpus
 derivetest                    | port        | -                     | comptime and derive: constructs fresh mutable defaults; supports nested and bounded generic debug records
 diagnosticgoldentest          | port        | -                     | the tools: Curated diagnostic messages are reviewed as one artifact; drop the process starts a direct call can replace
 digestboundarytest            | keep        | -                     | independent boundary vectors
@@ -358,7 +358,7 @@ projectmoduletest             | port        | -                     | the projec
 projectnativetest             | port        | -                     | the project model: subprocess preserves empty arguments; workspace binary uses its transitive dependency and picks up private edits; drop the process starts a direct call can replace
 projectpathtest               | keep        | -                     | the project model: windows mkdir uses native path and is idempotent; windows absolute paths are not modules under the current root
 projectprocesstest            | keep        | -                     | the project model: isolated process stops at its wall clock deadline; isolated process captures a completed response
-projectsyntaxtest             | port        | -                     | the project model: pkg config flags use shell word quoting without running a shell; shell words reject incomplete quoting and escapes; drop the process starts a direct call can replace
+projectsyntaxtest             | keep        | -                     | the project model: pkg config flags use shell word quoting without running a shell; shell words reject incomplete quoting and escapes
 projecttasktest               | port        | -                     | the project model: named task runs its argv without building by default; named task runs from its configured working directory; drop the process starts a direct call can replace
 projecttest                   | port        | -                     | the project model: a docs task reports where the generator will write; docs task reports its privacy setting; drop the process starts a direct call can replace
 projecttestcommandtest        | port        | -                     | the project model: test command builds then runs argv; test command defaults to bundled runner; keeps the process starts that test exit codes

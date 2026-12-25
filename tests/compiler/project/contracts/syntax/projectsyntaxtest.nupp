@@ -1,16 +1,14 @@
-local fixture = require("helpers.projectfixture")
-local testAssert = fixture.testAssert
-local deps = fixture.deps
-local buildSyntax = fixture.buildSyntax
-local tempProject = fixture.tempProject
-local remove = fixture.remove
-
-local hostSystem = require("helpers.projectfixture").hostSystem
-local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
+local loader: any = require
+local fixture: any = loader("helpers.projectfixture")
+local testAssert: any = fixture.testAssert
+local deps: any = fixture.deps
+local buildSyntax: any = fixture.buildSyntax
+local tempProject: any = fixture.tempProject
+local remove: any = fixture.remove
 
 local M = {}
 
-function M.pkgConfigFlagsUseShellWordQuotingWithoutRunningAShell()
+function M.pkgConfigFlagsUseShellWordQuotingWithoutRunningAShell(): nil
     local words = assert(buildSyntax.shellWords([[-I"include dir" '-DNAME=two words' plain\ flag "" ab"cd"'ef']]))
     testAssert.eq(
         table.concat(words, "\0"),
@@ -21,7 +19,7 @@ function M.pkgConfigFlagsUseShellWordQuotingWithoutRunningAShell()
     testAssert.eq(malformed, nil)
 end
 
-function M.shellWordsRejectIncompleteQuotingAndEscapes()
+function M.shellWordsRejectIncompleteQuotingAndEscapes(): nil
     testAssert.eq(buildSyntax.shellWords("plain\\"), nil, "a trailing escape needs a byte")
     testAssert.eq(buildSyntax.shellWords("'unclosed"), nil, "a single quote needs its closing quote")
     testAssert.eq(buildSyntax.shellWords('"unclosed'), nil, "a double quote needs its closing quote")
@@ -31,13 +29,13 @@ function M.shellWordsRejectIncompleteQuotingAndEscapes()
     testAssert.eq(table.concat(words, "\0"), table.concat({"", "", "ab", "cd"}, "\0"))
 end
 
-function M.makeDepfilesPreserveEscapedPathsAndContinuations()
+function M.makeDepfilesPreserveEscapedPathsAndContinuations(): nil
     local paths = assert(buildSyntax.depfile("nupp_header: one.h two\\ three.h \\\n four\\#five.h one.h # ignored\n"))
     testAssert.eq(table.concat(paths, "\0"), table.concat({"one.h", "two three.h", "four#five.h", "one.h"}, "\0"))
     testAssert.eq(buildSyntax.depfile("not a depfile"), nil)
 end
 
-function M.makeDepfilesHandleEscapedTargetsCommentsAndCrLf()
+function M.makeDepfilesHandleEscapedTargetsCommentsAndCrLf(): nil
     local paths = assert(buildSyntax.depfile("generated\\:header: one\\:name.h two\\#name.h # ignored.h\r\n"))
     testAssert.eq(table.concat(paths, "\0"), "one:name.h\0two#name.h", "only unescaped hash starts a comment")
     local continued = assert(buildSyntax.depfile("header: one.h\\\r\n two.h\r\n"))
@@ -45,7 +43,7 @@ function M.makeDepfilesHandleEscapedTargetsCommentsAndCrLf()
     testAssert.eq(buildSyntax.depfile("header: path\\"), nil, "a trailing dependency escape needs a byte")
 end
 
-function M.buildGlobsTreatDoubleStarAsZeroOrMoreDirectories()
+function M.buildGlobsTreatDoubleStarAsZeroOrMoreDirectories(): nil
     local component = buildSyntax.glob("src/*/file?.nupp")
     assert(component("src/one/file1.nupp"))
     assert(not component("src/one/two/file1.nupp"))

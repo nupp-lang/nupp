@@ -1,12 +1,10 @@
-local fixture = require("helpers.bundlefixture")
-local NUPP = fixture.NUPP
-local tempProject = fixture.tempProject
-local run = fixture.run
-local stampRustHost = fixture.stampRustHost
+local loader: any = require
+local fixture: any = loader("helpers.bundlefixture")
+local NUPP: any = fixture.NUPP
+local tempProject: any = fixture.tempProject
+local run: any = fixture.run
 
-local test = require("helpers.bundlefixture").test
-local EXECUTABLE = require("helpers.bundlefixture").EXECUTABLE
-local BUILT = require("helpers.bundlefixture").BUILT
+local EXECUTABLE: any = loader("helpers.bundlefixture").EXECUTABLE
 
 local M = {}
 
@@ -16,7 +14,7 @@ local M = {}
 -- source"), because the fork waited for a slot only a sibling could free and
 -- every sibling was doing the same. A child now lends its slot to the task it
 -- starts. `taskstest` holds the same for coroutine children; this is the fork.
-function M.aSpawnedChildForkingOnAFullScopeDoesNotDeadlock()
+function M.aSpawnedChildForkingOnAFullScopeDoesNotDeadlock(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -62,7 +60,7 @@ print(total == expected, total)
     assert(builtOk, "the forking binary builds: " .. built)
     local output, ranOk = run(dir, EXECUTABLE)
     assert(ranOk and output:match("^true\t%d+\n$"), "children forking on a full scope all answered: " .. output)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 return M
