@@ -3079,8 +3079,8 @@ export function projectGuest(
             progress("project bundle: reused installed runtime layout\n")
             return {executable = compiled, facts = held.facts, raises = held.raises, chunks = {}}
         end
-        local held = catalogRuntime()
-        return {executable = compiled, scopes = held.scopes, raises = held.raises, chunks = {}}
+        local normal = catalogRuntime()
+        return {executable = compiled, scopes = normal.scopes, raises = normal.raises, chunks = {}}
     end
     local cache = require("nupp.core.sharedcache").directory("kernels")
     local held = runtime("normal", cache, false)

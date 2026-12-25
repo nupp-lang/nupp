@@ -4,7 +4,6 @@ local span = require("bytes.span")
 local indexed = require("bytes.span")
 local heap = table.Array
 local soa = table.Array
-local span = require("bytes.span")
 
 local matrix = {}
 

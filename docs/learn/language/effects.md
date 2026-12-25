@@ -254,25 +254,24 @@ coroutine inheritance, and concurrent combinators, see
 policy](../runtime/concurrency/suspension.md#hosts-supply-scheduling-policy) for who owns the
 scheduling decision a `suspends` contract permits.
 
-## Allocation and raising regions
+## Allocation and raising checks
 
-`@noalloc do ... end` requires every reachable modeled operation to avoid
-VM-managed allocation, and `@noraise do ... end` independently requires that
-no modeled path raises a catchable error. Both are lexical static
-checks and erase to ordinary `do` blocks, with no guard and no protected call.
+`@noalloc` on a function requires every reachable modeled operation in its body
+to avoid VM-managed allocation, and `@noraise` independently requires that no
+modeled path raises a catchable error. Both are lexical static checks and erase
+completely, with no guard and no protected call.
 
 ```nupp
+@noalloc @noraise
 local function quiet(value: uint32): uint32
     return value + 1
 end
 
-local result: uint32 = 0
-@noalloc do
-    @noraise do
-        result = quiet(1)
-    end
-end
+print(quiet(1))
 ```
+
+`@noalloc do ... end` and `@noraise do ... end` check the same thing for a
+block. They are being retired in favor of the function form.
 
 A region that can reach a modeled allocation is reported, and so is one that
 can reach a catchable error path.

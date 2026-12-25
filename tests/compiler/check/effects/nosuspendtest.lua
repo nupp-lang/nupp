@@ -45,6 +45,24 @@ function M.refusesACallThatSuspends()
     assert(refusals[1].msg:find("noisy", 1, true) ~= nil, "it names the callee: " .. refusals[1].msg)
 end
 
+function M.aFunctionCanBeTheRegion()
+    local refusals = diagnose(
+        NOISY .. QUIET .. "@nosuspend\nlocal function f(): nil\n    quiet()\n    noisy()\nend\nreturn f"
+    )
+    testAssert.eq(#refusals, 1, "one refusal")
+    assert(refusals[1].msg:find("noisy", 1, true) ~= nil, "it names the callee: " .. refusals[1].msg)
+end
+
+function M.aNonsuspendingFunctionFitsANonsuspendingSlot()
+    local _, diags = diagnose(
+        QUIET
+        .. "@nosuspend\nlocal function f(): nil\n    quiet()\nend\n"
+        .. "local function run(g: @nosuspend function(): nil): nil\n    g()\nend\n"
+        .. "run(f)"
+    )
+    testAssert.eq(#diags, 0, "the annotation is on the type" .. (diags[1] and (": " .. diags[1].msg) or ""))
+end
+
 function M.directSuspendIsRefusedInANonsuspendingRegion()
     local refusals, diagnostics = diagnose(
         [[

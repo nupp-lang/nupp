@@ -177,9 +177,9 @@ local stood: any = setmetatable(
 )
 const instantiate = luaload.instanceLoader(instancePath)
 collectgarbage("collect")
-local first: any = instantiate(stood)
-local second: any = instantiate(stood)
-if first.bump() == 1 and first.bump() == 2 and second.bump() == 1 and first.now() == 5 then
+local firstMade: any = instantiate(stood)
+local secondMade: any = instantiate(stood)
+if firstMade.bump() == 1 and firstMade.bump() == 2 and secondMade.bump() == 1 and firstMade.now() == 5 then
     score = score + 4194304
 end
 

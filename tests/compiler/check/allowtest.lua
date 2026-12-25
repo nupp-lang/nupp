@@ -237,6 +237,15 @@ local lintFixtures = {
         reports = "return harness.parent(\"a/b\")",
         quiet = source("const harness = require(\"harness\")", "return harness.parent(\"a/b\")"),
     },
+    NUPP2521 = {
+        reports = source(
+            "local function f(enabled: boolean?): boolean",
+            "    return enabled or true",
+            "end",
+            "return f"
+        ),
+        quiet = source("local function f(enabled: boolean?): boolean", "    return enabled ?? true", "end", "return f"),
+    },
 }
 
 local M = {}
@@ -508,6 +517,43 @@ function M.strictUnknownNamesOfferSafeSpellingFixes()
         }),
         "",
         "spelling edit repairs the strict diagnostic"
+    )
+end
+
+function M.falseDefaultReportsOnlyALostFalse()
+    local function codes(src)
+        local out = {}
+        for _, d in ipairs(checkOf(src)) do
+            if d.code == "NUPP2521" then
+                out[#out + 1] = d
+            end
+        end
+
+        return out
+    end
+
+    local HEAD = "local function f(enabled: boolean?, name: string?, c: boolean, flag: boolean, n: integer?): any\n"
+    for _, expression in ipairs({"enabled or true", "c and flag or 1"}) do
+        local found = codes(HEAD .. "    return " .. expression .. "\nend\nreturn f")
+        testAssert.eq(#found, 1, expression)
+        testAssert.eq(found[1].severity, "error", expression)
+    end
+    for _, expression in ipairs({
+        "enabled or false",
+        'name or "x"',
+        "c and n or 1",
+        "c and flag or enabled",
+        "(c and flag) or true",
+        'c and "a" or flag and "b" or "z"',
+        "not (enabled or true)",
+    }) do
+        testAssert.eq(#codes(HEAD .. "    return " .. expression .. "\nend\nreturn f"), 0, expression)
+    end
+    testAssert.eq(#codes(HEAD .. "    if enabled or true then return 1 end\nend\nreturn f"), 0, "a condition")
+    testAssert.eq(
+        #codes(HEAD .. "    @allow(\"false-default\")\n    local v = enabled or true\n    return v\nend\nreturn f"),
+        0,
+        "@allow"
     )
 end
 

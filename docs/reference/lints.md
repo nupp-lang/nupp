@@ -59,6 +59,7 @@ Every lint has a name and a stable code.
 | `prefer-comptime` | `NUPP2518` | performance | off |
 | `one-growable-arena` | `NUPP2519` | suspicious | warning |
 | `inline-module-path` | `NUPP2520` | style | warning |
+| `false-default` | `NUPP2521` | correctness | error |
 
 The name is what you write in configuration and suppressions; the code is what
 survives renaming and what tooling keys on. Either is accepted everywhere.
@@ -628,6 +629,42 @@ be trusted to call the builtin.
 its answer depends on the file alone. To fail a check on this lint without
 moving the project's level, `nupp check --deny inline-module-path` reports it as
 an error for that run.
+
+### `false-default`
+
+`and` and `or` select one of their operands, as in Lua, and the lint leaves that
+alone except where an explicit `false` is silently replaced. `x or d` with `x`
+of a type that may be `false` or `nil`, and a `d` that is always truthy, can
+never be `false`; `??` replaces only `nil`. `c and x or y` with an `x` that may
+be `false`, and a `y` that is always truthy, selects `y` when `x` is `false`;
+`c ? x : y` selects `x`.
+
+::: code-group
+```nupp:fragment [src/false-default.nupp]
+local function verbose(enabled: boolean?): boolean
+    return enabled or true
+end
+
+return verbose
+```
+
+```text [nupp check output]
+src/false-default.nupp:2:20: error: NUPP2521 false-default: `or` replaces an explicit false as well as nil, so this is never false
+ 2 |     return enabled or true
+   |                    ^~
+help: write ?? to replace only nil
+```
+:::
+
+A condition only tests truthiness, which neither shape changes, so `if enabled
+or true then` is not reported. Nor is a right side that may itself be falsy,
+which is boolean logic, nor a chain `a and x or b and y or z`, nor
+`(c and x) or y`, whose parentheses say the grouping is meant.
+
+The cost of that is one gap: `enabled or fallback`, with `enabled: boolean?` and
+`fallback: boolean`, still turns an explicit `false` into `fallback` and is not
+reported, because it reads exactly like the boolean logic the lint leaves alone.
+In this repository every such line was plain logic.
 
 ## Categories
 

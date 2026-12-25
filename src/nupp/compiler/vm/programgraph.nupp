@@ -7,6 +7,7 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local types = require("nupp.compiler.types")
 local analysis = require("nupp.compiler.analysis")
 local graph = require("nupp.compiler.vm.graph")
+local inlineexpansion = require("nupp.compiler.vm.inlineexpansion")
 local construction = require("nupp.compiler.vm.construction")
 local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 local builtinextensions = require("nupp.compiler.builtinextensions")
@@ -988,9 +989,17 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     -- Function statements' own names, which name the locals they assign.
     local forwardNames: {[any]: any} = {}
     for _, input in ipairs(modules) do
+        if input.path ~= nil then
+            sourcePaths[input.path] = input.name
+        end
+        if input.stub == true and input.name ~= nil then
+            p.stubs[input.name] = true
+        end
+    end
+    local inlineFunctions = inlineexpansion.functions(modules)
+    for _, input in ipairs(modules) do
         need(type(input.name) == "string" and type(input.path) == "string", "module source required")
         need(not moduleNames[input.name], "duplicate module " .. input.name)
-        sourcePaths[input.path] = input.name
         if input.stub == true then
             p.stubs[input.name] = true
             if input.dynamicRequires then
@@ -999,6 +1008,11 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         end
         local parsed = need(input.parsed, "checked parse required")
         need(parsed.root and parsed.symbols and parsed.moduleName == input.name, "checked module identity required")
+        inlineexpansion.apply(input, inlineFunctions, function(path: string): nil
+            if input.definitionsOnly ~= true and sourcePaths[path] ~= nil then
+                stubmodules.demand(p, sourcePaths[path])
+            end
+        end)
         -- A record passed where a `Type<T>` is taken (`serde.binding(Show)`)
         -- carries its reflection blueprint, in a module as in a chunk. Each
         -- blueprint holds every declaration its record reaches, so a module
@@ -2686,6 +2700,10 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             for _, taken in ipairs(owner.body.takenParameters) do
                 cleanupToken(owner.body, taken.type, taken.token or cst.firstToken(node) or cst.firstToken(owner.body))
             end
+        end
+        -- Nor is one an `@inline` call gave the block it became.
+        for _, taken in ipairs(node.taken or {}) do
+            cleanupToken(node.binding, taken.owner.type, cst.firstToken(node))
         end
         -- A generic function keeps the pack it leaves without handing on.
         if node == owner.body.body and owner.body.handsPack then

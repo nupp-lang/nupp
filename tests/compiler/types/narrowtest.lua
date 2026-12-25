@@ -51,7 +51,7 @@ function M.orDropsAFalseLeftOperand()
     -- only be nil or false, neither of which `or` yields.
     assertClean("local i = 2\nlocal v: string = i == 2 and nil or \"s\"")
     assertClean("local i = 2\nlocal w: string = (i == 2 and false) or \"s\"")
-    assertClean("local f: false | nil = nil\nlocal s: string = f or \"s\"")
+    assertClean("local f: false | nil = nil\n@allow(\"false-default\")\nlocal s: string = f or \"s\"")
     testAssert.eq((diagsOf("local b: boolean = true\nlocal s: string = b or \"s\"")), "NUPP2001:2")
 end
 
@@ -186,8 +186,7 @@ function M.isTestsAnAliasOfAPrimitiveByItsResolvedType()
 end
 
 -- A test whose subject and target share no value answers false on every run, so the
--- branch it guards is one nothing reaches. `is` sits at the comparison level and `not`
--- binds tighter, which makes `not v is T` one of the ways to write one.
+-- branch it guards is one nothing reaches.
 function M.isRefusesATestNoValueCouldPass()
     testAssert.eq(
         (
@@ -197,7 +196,7 @@ function M.isRefusesATestNoValueCouldPass()
                         "local record Box",
                         "   value: integer",
                         "end",
-                        "local function settled(v: Box | string): boolean return not v is Box end",
+                        "local function settled(v: Box | string): boolean return v is number end",
                     },
                     "\n"
                 )
