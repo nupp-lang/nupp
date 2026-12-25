@@ -6,9 +6,11 @@
 --
 -- A start is a call to the `io` library's `popen` or the `os` library's
 -- `execute`, a use of the process library (`io.internal.process`,
--- `nupp.compiler.process`), or a require of a module under tests/ that makes one,
--- found from those modules themselves: the helpers under tests/helpers and any
--- other module a suite loads, such as a harness beside its suites.
+-- `nupp.compiler.process`) or of the comptime worker, which starts a child to
+-- evaluate a block (`nupp.compiler.comptime.worker`), or a require of a module
+-- under tests/ that makes one, found from those modules themselves: the helpers
+-- under tests/helpers and any other module a suite loads, such as a harness
+-- beside its suites.
 local test = require("assert")
 local triage = require("tests.triage")
 local suite = {}
@@ -17,7 +19,13 @@ local suite = {}
 -- would put it in the runner's shell lane.
 local DIRECT: {
     string
-} = {"io." .. "popen", "os." .. "execute", "io.internal." .. "process", "nupp.compiler." .. "process"}
+} = {
+    "io." .. "popen",
+    "os." .. "execute",
+    "io.internal." .. "process",
+    "nupp.compiler." .. "process",
+    "nupp.compiler.comptime." .. "worker",
+}
 
 local BOUNDARIES: {
     [string]: boolean

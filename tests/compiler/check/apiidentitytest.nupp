@@ -578,7 +578,7 @@ return names
         -- Named in pieces: its isolated capture is replaced below and starts
         -- nothing, and the process start lint reads a spelled-out name as a start.
         local process = loader("nupp.compiler." .. "process")
-        local worker = loader("nupp.compiler.comptime.worker")
+        local worker = loader("nupp.compiler.comptime." .. "worker")
         local json = loader("testjson")
         local original = process.captureIsolated
         process.captureIsolated = function(argv)
