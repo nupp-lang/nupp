@@ -184,6 +184,16 @@ module's interface digest and its symbol, not an image-local index. An
 exact checkpoint restores into the same build. Hot reload maps frames
 across builds through its own migration.
 
+A top-level function's symbol is its declared name, as written:
+`parse`, `M.parse` or `Parser:read`. A nested function or closure has its
+enclosing function's symbol, a `/`, and its 1-based ordinal among that
+function's directly nested functions in source order: the second function
+inside `parse` is `parse/2`, and the first inside that is `parse/2/1`.
+The module's body has the empty symbol, so a function at the top level
+without a declared name is `/N`, counted among all the functions directly
+in the body. A symbol depends only on its enclosing functions, and stays
+the same when the bodies of other functions are edited.
+
 Code compiled by tiers 1 and 2 may hold frames in other forms while it
 runs. It writes the canonical form at suspension or when a snapshot asks,
 as [handlers and staging](handlers-and-staging.md#deopt-and-recovery)
