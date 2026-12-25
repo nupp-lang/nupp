@@ -1,0 +1,898 @@
+module nupp.runtime.typed.handlers.vectorarith
+
+--[==[
+Vector arithmetic and reductions over the vector types
+nupp.runtime.typed.handlers.vector describes: the scalar families over each
+vector type. Integer `ADD`, `SUB` and `MUL` trap when any lane overflows, and
+`WADD` wraps, so a loop the vectorizer rewrites keeps its scalar answer. A
+float32 lane is computed in float64 and rounded back, which gives the float32
+operation's answer (nupp.runtime.typed.handlers.lanes).
+]==]
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const frames = require("nupp.runtime.core.frames")
+const ops = require("nupp.runtime.core.guestops")
+const context = require("nupp.runtime.core.context")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const guestscope = require("nupp.runtime.core.guestscope")
+const values = require("nupp.runtime.vm.values")
+local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+local {VECTOR_BYTES, widenFloat32, narrowFloat64} = require("nupp.runtime.typed.handlers.lanes")
+
+--- `a = b + c` lane by lane: an integer form traps when a lane overflows.
+export const ADD = declare.family({
+    name = "ADD",
+    types = {"I8X16", "I16X8", "I32X4", "I64X2", "F32X4", "F64X2"},
+    operands = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `a = b - c` lane by lane: an integer form traps when a lane overflows.
+export const SUB = declare.family({
+    name = "SUB",
+    types = {"I8X16", "I16X8", "I32X4", "I64X2", "F32X4", "F64X2"},
+    operands = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `a = b * c` lane by lane: an integer form traps when a lane overflows.
+export const MUL = declare.family({
+    name = "MUL",
+    types = {"I8X16", "I16X8", "I32X4", "I64X2", "F32X4", "F64X2"},
+    operands = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `a = b + c` over integer lanes, each wrapping at its width.
+export const WADD = declare.family({
+    name = "WADD",
+    types = {"I8X16", "I16X8", "I32X4", "I64X2"},
+    operands = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `a = b / c` over float lanes.
+export const DIV = declare.family({
+    name = "DIV",
+    types = {"F32X4", "F64X2"},
+    operands = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- The sum of `b`'s lanes into integer slot `a`, in lane order; it traps
+--- when the sum leaves the lanes' range.
+export const REDUCE_ADD_INTEGER = declare.family({
+    name = "REDUCE",
+    types = {"I8X16", "I16X8", "I32X4", "I64X2"},
+    suffix = "ADD",
+    operands = {a = "out i", b = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- The sum of `b`'s lanes into float slot `a`, added in lane order and
+--- rounded to the lanes' width at each step.
+export const REDUCE_ADD_FLOAT = declare.family({
+    name = "REDUCE",
+    types = {"F32X4", "F64X2"},
+    suffix = "ADD",
+    operands = {a = "out f", b = "t"},
+    allocates = false,
+    suspends = false
+})
+
+export function addI8x16(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    for lane = 0, 15 do
+        local at = lane * 1
+        local result = ((native.load8(left, at) ~ 0x80) - 0x80) + ((native.load8(right, at) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, at, native.word(result))
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function addI16x8(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    for lane = 0, 7 do
+        local at = lane * 2
+        local result = ((native.load16(left, at) ~ 0x8000) - 0x8000) + ((native.load16(right, at) ~ 0x8000) - 0x8000)
+        if result < -0x8000 or result > 0x7fff then
+            overflow = true
+        end
+        native.store16(out, at, native.word(result))
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function addI32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    for lane = 0, 3 do
+        local at = lane * 4
+        local result = (native.load32(left, at)) + (native.load32(right, at))
+        if result < -0x80000000 or result > 0x7fffffff then
+            overflow = true
+        end
+        native.store32(out, at, result)
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function addI64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    for lane = 0, 1 do
+        local at = lane * 8
+        local left64 = native.load64(left, at)
+        local right64 = native.load64(right, at)
+        local result = left64 + right64
+        if ((left64 ~ result) & (right64 ~ result)) >> 63ULL ~= 0ULL then
+            overflow = true
+        end
+        native.store64(out, at, result)
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function addF32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    for lane = 0, 3 do
+        local at = lane * 4
+        native.store32(
+            out,
+            at,
+            narrowFloat64(
+                widenFloat32(
+                    native.word(native.load32(left, at)) & 0xffffffffULL
+                ) + widenFloat32(native.word(native.load32(right, at)) & 0xffffffffULL)
+            )
+        )
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function addF64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    for lane = 0, 1 do
+        local at = lane * 8
+        native.storeFloat(out, at, native.loadFloat(left, at) + native.loadFloat(right, at))
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function subI8x16(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    for lane = 0, 15 do
+        local at = lane * 1
+        local result = ((native.load8(left, at) ~ 0x80) - 0x80) - ((native.load8(right, at) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, at, native.word(result))
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function subI16x8(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    for lane = 0, 7 do
+        local at = lane * 2
+        local result = ((native.load16(left, at) ~ 0x8000) - 0x8000) - ((native.load16(right, at) ~ 0x8000) - 0x8000)
+        if result < -0x8000 or result > 0x7fff then
+            overflow = true
+        end
+        native.store16(out, at, native.word(result))
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function subI32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    for lane = 0, 3 do
+        local at = lane * 4
+        local result = (native.load32(left, at)) - (native.load32(right, at))
+        if result < -0x80000000 or result > 0x7fffffff then
+            overflow = true
+        end
+        native.store32(out, at, result)
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function subI64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    for lane = 0, 1 do
+        local at = lane * 8
+        local left64 = native.load64(left, at)
+        local right64 = native.load64(right, at)
+        local result = left64 - right64
+        if ((left64 ~ right64) & (left64 ~ result)) >> 63ULL ~= 0ULL then
+            overflow = true
+        end
+        native.store64(out, at, result)
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function subF32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    for lane = 0, 3 do
+        local at = lane * 4
+        native.store32(
+            out,
+            at,
+            narrowFloat64(
+                widenFloat32(
+                    native.word(native.load32(left, at)) & 0xffffffffULL
+                ) - widenFloat32(native.word(native.load32(right, at)) & 0xffffffffULL)
+            )
+        )
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function subF64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    for lane = 0, 1 do
+        local at = lane * 8
+        native.storeFloat(out, at, native.loadFloat(left, at) - native.loadFloat(right, at))
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function mulI8x16(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    for lane = 0, 15 do
+        local at = lane * 1
+        local result = ((native.load8(left, at) ~ 0x80) - 0x80) * ((native.load8(right, at) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, at, native.word(result))
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function mulI16x8(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    for lane = 0, 7 do
+        local at = lane * 2
+        local result = ((native.load16(left, at) ~ 0x8000) - 0x8000) * ((native.load16(right, at) ~ 0x8000) - 0x8000)
+        if result < -0x8000 or result > 0x7fff then
+            overflow = true
+        end
+        native.store16(out, at, native.word(result))
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function mulI32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    for lane = 0, 3 do
+        local at = lane * 4
+        local result = (native.load32(left, at)) * (native.load32(right, at))
+        if result < -0x80000000 or result > 0x7fffffff then
+            overflow = true
+        end
+        native.store32(out, at, result)
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function mulI64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    for lane = 0, 1 do
+        local at = lane * 8
+        local left64 = native.index(native.load64(left, at))
+        local right64 = native.index(native.load64(right, at))
+        local result = native.word(left64) * native.word(right64)
+        -- The wrapped product divides back to the right operand only when
+        -- it fit; -1 times the least integer is the one case it cannot test.
+        if left64 == -1 then
+            if native.word(right64) == 0x8000000000000000ULL then
+                overflow = true
+            end
+        elseif left64 ~= 0 and native.index(result) // left64 ~= right64 then
+            overflow = true
+        end
+        native.store64(out, at, result)
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function mulF32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    for lane = 0, 3 do
+        local at = lane * 4
+        native.store32(
+            out,
+            at,
+            narrowFloat64(
+                widenFloat32(
+                    native.word(native.load32(left, at)) & 0xffffffffULL
+                ) * widenFloat32(native.word(native.load32(right, at)) & 0xffffffffULL)
+            )
+        )
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function mulF64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    for lane = 0, 1 do
+        local at = lane * 8
+        native.storeFloat(out, at, native.loadFloat(left, at) * native.loadFloat(right, at))
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function waddI8x16(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    for lane = 0, 15 do
+        local at = lane * 1
+        native.store8(
+            out,
+            at,
+            native.word((native.load8(left, at) ~ 0x80) - 0x80 + (native.load8(right, at) ~ 0x80) - 0x80)
+        )
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function waddI16x8(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    for lane = 0, 7 do
+        local at = lane * 2
+        native.store16(
+            out,
+            at,
+            native.word((native.load16(left, at) ~ 0x8000) - 0x8000 + (native.load16(right, at) ~ 0x8000) - 0x8000)
+        )
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function waddI32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    for lane = 0, 3 do
+        local at = lane * 4
+        native.store32(
+            out,
+            at,
+            ((native.load32(left, at) + native.load32(right, at) + 0x80000000) & 0xffffffff) - 0x80000000
+        )
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function waddI64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    for lane = 0, 1 do
+        local at = lane * 8
+        native.store64(out, at, native.load64(left, at) + native.load64(right, at))
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function divF32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    for lane = 0, 3 do
+        local at = lane * 4
+        native.store32(
+            out,
+            at,
+            narrowFloat64(
+                widenFloat32(
+                    native.word(native.load32(left, at)) & 0xffffffffULL
+                ) / widenFloat32(native.word(native.load32(right, at)) & 0xffffffffULL)
+            )
+        )
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function divF64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    for lane = 0, 1 do
+        local at = lane * 8
+        native.storeFloat(out, at, native.loadFloat(left, at) / native.loadFloat(right, at))
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function reduceI8x16Add(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local sum: int64 = 0
+    for lane = 0, 15 do
+        local at = lane * 1
+        sum = sum + (native.load8(source, at) ~ 0x80) - 0x80
+    end
+    if sum < -0x80 or sum > 0x7f then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    slots.writeInteger(frame, ints, fieldA(pc), sum)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function reduceI16x8Add(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local sum: int64 = 0
+    for lane = 0, 7 do
+        local at = lane * 2
+        sum = sum + (native.load16(source, at) ~ 0x8000) - 0x8000
+    end
+    if sum < -0x8000 or sum > 0x7fff then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    slots.writeInteger(frame, ints, fieldA(pc), sum)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function reduceI32x4Add(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local sum: int64 = 0
+    for lane = 0, 3 do
+        local at = lane * 4
+        sum = sum + native.load32(source, at)
+    end
+    if sum < -0x80000000 or sum > 0x7fffffff then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    slots.writeInteger(frame, ints, fieldA(pc), sum)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function reduceI64x2Add(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local left64 = native.load64(source, 0)
+    local right64 = native.load64(source, 8)
+    local sum = left64 + right64
+    if ((left64 ~ sum) & (right64 ~ sum)) >> 63ULL ~= 0ULL then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    slots.writeIntegerBits(frame, ints, fieldA(pc), sum)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function reduceF32x4Add(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local sum = widenFloat32(native.word(native.load32(source, 0)) & 0xffffffffULL)
+    for lane = 1, 3 do
+        local bits = narrowFloat64(sum + widenFloat32(native.word(native.load32(source, lane * 4)) & 0xffffffffULL))
+        sum = widenFloat32(native.word(bits) & 0xffffffffULL)
+    end
+    slots.writeFloat(frame, floats, fieldA(pc), sum)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function reduceF64x2Add(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local sum = native.loadFloat(source, 0)
+    for lane = 1, 1 do
+        sum = sum + native.loadFloat(source, lane * 8)
+    end
+    slots.writeFloat(frame, floats, fieldA(pc), sum)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
