@@ -135,6 +135,32 @@ that is not UTF-8 raises an error there that names `bytes`, where binary data
 belongs. A literal, and a string made from other strings, is text already.
 Edition 1 strings hold any bytes.
 
+### Migrating to edition 2
+
+`nupp migrate --edition 2 [PACKAGE]` rewrites a package, the current directory
+by default, from edition 1 to edition 2. It checks each module by edition 1 and
+rewrites, from the checked types:
+
+- `for i = 1, #t do` to `for i = 0, #t - 1 do`, when every use of `i` in the
+  body is an index of `t`, plus or minus a constant;
+- `t[#t + 1] = v` to the append `t[#t] = v`;
+- a constant position, `#t` and `k + n` or `k - n` used as a position, as an
+  index or as an argument to a library position function, one less;
+- `number` to the type its initializer implies, the long sized names to the
+  short ones, and an empty `{}` to the annotation its use implies, as edition
+  2's fixes for `NUPP2152`, `NUPP2153` and `NUPP2154` write them.
+
+The positions `string.find`, `utf8.decodeat` and `utf8.decodebefore` report
+are left alone where every use of them is a library position or a test of
+whether there was one, since both sides move together. Every other site that
+edition 2 reads differently is reported as a `NUPP2157` warning with its rule
+(`loop`, `position`, `bytes`, `constant` or `manifest`) and its reason, and is
+left as it was: a position held in a name the tool cannot follow, a numeric key
+into a table with no declared type, a string made from bytes, a file read or C,
+and a constant no edition 2 type holds. The manifest takes `edition = 2`, so
+the tool run on its own output finds an edition 2 package and changes nothing.
+`--dry-run` reports the same plan without writing.
+
 ## Targets and outputs
 
 A target names its kind, where execution starts, and the inputs it needs:

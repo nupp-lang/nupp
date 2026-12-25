@@ -854,6 +854,18 @@ return use
         docs = "docs/learn/projects/build.md#editions",
     },
     {
+        code = "NUPP2157",
+        summary = "A site `nupp migrate --edition 2` cannot rewrite",
+        rule = "The edition 2 migration rewrites what it can follow from the checked types "
+        .. "and reports every other site edition 2 reads differently, with its rule and its "
+        .. "reason, leaving it unchanged: a position held in a name it cannot follow, a "
+        .. "numeric key into a table with no declared type, a string made from bytes, a file "
+        .. "read or C, or a constant no edition 2 type holds. Rewrite the site by hand in "
+        .. "edition 2's terms.",
+        related = {"NUPP2152", "NUPP2156"},
+        docs = "docs/learn/projects/build.md#migrating-to-edition-2",
+    },
+    {
         code = "NUPP2154",
         summary = "An empty `{}` in an edition 2 package has no type to take",
         rule = "Edition 2 has no untyped table: a `{}` takes the type its destination expects, "
