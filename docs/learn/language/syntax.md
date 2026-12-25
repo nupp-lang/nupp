@@ -126,7 +126,7 @@ for i in range(3) do
 end
 ```
 
-The count is an integer, read once before the loop starts. `range` is not a
+The count is read once before the loop starts. `range` is not a
 function: it means this only as the whole header of a `for`, and a variable
 named `range` that is in scope is used instead. `for i = first, last` still
 includes both of its bounds.

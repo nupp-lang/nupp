@@ -32,7 +32,7 @@ function M.misuseIsReported()
     test.eq(reports("for i in range() do\nprint(i)\nend"), "NUPP2002")
     test.eq(reports("for i, j in range(3) do\nprint(i)\nend"), "NUPP2002")
     test.eq(reports("for i in range(2.5) do\nprint(i)\nend"), "NUPP2001")
-    test.eq(reports('for i in range("3") do\nprint(i)\nend'), "NUPP2001")
+    test.eq(reports('for i in range("3") do\nprint(i)\nend'), "NUPP2003")
     test.eq(reports("for i in range(3ULL) do\nprint(i)\nend"), "NUPP2001")
     test.eq(reports("for i in range(3LL) do\nprint(i)\nend"), "")
 end

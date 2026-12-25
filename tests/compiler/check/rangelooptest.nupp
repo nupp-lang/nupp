@@ -20,14 +20,15 @@ function M.countsFromZeroToOneLess(): nil
 end
 
 function M.theCountIsReadOnce(): nil
-    local limit, reads = 3, 0
+    local limit: integer = 3
+    local reads = 0
 
     local function count(): integer
         reads += 1
         return limit
     end
 
-    local steps = 0
+    local steps: integer = 0
     for _ in range(count()) do
         limit = 10
         steps += 1
@@ -54,7 +55,7 @@ function M.aRangeInScopeIsUsedInstead(): nil
         return |_: any, at: integer| -> at < n and at + 1 or nil, nil, 0
     end
 
-    local total = 0
+    local total: integer = 0
     for i in range(3) do
         total += i
     end

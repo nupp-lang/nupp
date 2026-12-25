@@ -71,8 +71,9 @@ export function rewrite(c: state.Checker, stat: any): boolean
     return true
 end
 
---- Requires a rewritten loop's count to be a signed integer: one less than an
---- unsigned zero is the largest value there is.
+--- Refuses a rewritten loop's count that is a fraction as written, or unsigned: one
+--- less than an unsigned zero is the largest value there is. A `number` bounds the
+--- loop as it does any counting one, and what is no number the subtraction refused.
 ---
 --- @param c the run's state
 --- @param stat the numeric `for` it became
@@ -83,7 +84,8 @@ export function checkCount(c: state.Checker, stat: any): nil
         return
     end
     local raw = T.unwrapOwnership(counted)
-    if raw.tag ~= "int64" and not relations.isA(raw, T.integer) then
+    local fraction = raw.tag == "literal" and relations.isA(raw, T.number) and not relations.isA(raw, T.integer)
+    if fraction or raw.tag == "uint64" then
         c.diag(
             "NUPP2001",
             cst.firstToken(count),
