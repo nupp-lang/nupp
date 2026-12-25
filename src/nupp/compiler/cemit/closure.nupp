@@ -68,15 +68,22 @@ end
 -- shim's table has it (nupp.core.guestshim).
 export const dispatchTable = guestlayout.dispatchNames
 
--- The dispatched handlers, each derived from the step function
--- (nupp.compiler.pe.handlers) and emitted from its graph as a function of
--- the step module's C, in name order.
+-- The dispatched handlers, each derived from the step function it is an
+-- arm of (nupp.compiler.pe.handlers) and emitted from its graph as a
+-- function of that step module's C, in name order.
 local function derivedHandlers(state: any, units: any, names: {string}): {any}
     local runtime = {catalog = units.catalog, session = units.session}
-    local prefix = state.prefixes[handlers.STEP_MODULE]
     local derived: {any} = {}
     for _, name in ipairs(names) do
-        derived[#derived + 1] = {name = name, cname = prefix .. "_" .. name, graph = handlers.dispatched(runtime, name)}
+        local module = handlers.moduleOf(name)
+        derived[
+            #derived + 1
+        ] = {
+            name = name,
+            module = module,
+            cname = state.prefixes[module] .. "_" .. name,
+            graph = handlers.dispatched(runtime, name)
+        }
     end
     table.sort(derived, function(a: any, b: any): boolean
         return a.name < b.name
@@ -137,6 +144,17 @@ export function load(root: string): (any, any)
     for _, name in ipairs(dispatched) do
         handlerNames[name] = true
     end
+    -- The typed step function's opcodes take the ids the step function
+    -- leaves free.
+    local typed = handlers.typedDispatch({catalog = units.catalog, session = units.session})
+    local typedNames: {string} = {}
+    for name in pairs(typed) do
+        typedNames[#typedNames + 1] = name
+    end
+    table.sort(typedNames)
+    for _, name in ipairs(typedNames) do
+        dispatched[#dispatched + 1] = name
+    end
     for _, fn in ipairs(state.functions) do
         local m = state.modules[fn.scope.name]
         m.functions[#m.functions + 1] = fn
@@ -156,7 +174,7 @@ export function load(root: string): (any, any)
         state.cnames[fn.scope.name .. "." .. fn.name] = state.functionC[fn]
     end
     state.derived = derivedHandlers(state, units, dispatched)
-    state.dispatch = dispatchTable(handlerNames)
+    state.dispatch = dispatchTable(handlerNames, typed)
 
     return state, units
 end

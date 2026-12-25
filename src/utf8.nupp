@@ -15,7 +15,9 @@ codepoint value to its bytes.
 ## Byte offsets
 
 Offsets here are 1-based, so they compose with Lua string positions and with
-`string.sub` on the same text. This is the opposite of the zero-based offsets a
+`string.sub` on the same text in an edition 1 package. An edition 2 package
+counts `string.sub`'s positions from 0, so an offset from here is one more than
+the position it names there. This is the opposite of the zero-based offsets a
 [buffer](bytes.Buffer) uses, because those are offsets into storage rather
 than positions in text.
 
@@ -62,6 +64,11 @@ assert(not utf8.isvalid("\xff"))
 Overlong forms, surrogate halves and codepoints above the maximum are
 malformed even though their lead bytes are well formed, so they are rejected
 on the value rather than on the shape.
+
+In an edition 2 package validation is also where a string is made: the checker
+hands a string built from bytes, read from a file or received from C to
+`checked`, `checkedall`, `checkedc`, `checkedlines` or `checkedvalues`, which
+raise an error naming `bytes` when it is not well-formed UTF-8.
 
 `validprefixlen(value, maxbytes)` returns the length of the largest valid
 prefix no longer than a byte budget, which is what keeps a fixed-width field
@@ -398,6 +405,108 @@ export function isvalid(borrows value: string | Span<uint8>): boolean
     local length = byteLength(source)
 
     return scan(source, length) == length
+end
+
+-- Raises the error a made string that is not text raises, at `level` above the
+-- caller.
+local function refuseText(text: string, level: integer): nil
+    local length = byteLength(text)
+    local valid = scan(text, length)
+    if valid ~= length then
+        error(
+            (
+                "invalid UTF-8 after %d of its %d bytes: edition 2 strings are text; hold binary data in `bytes`"
+            ):format(valid, length),
+            level + 1
+        )
+    end
+end
+
+-- Each value, after any that is a string is checked to be text.
+local function checkedEach(level: integer, ...: any): ...any
+    local count = select("#", ...)
+    local values = {...} as {any}
+    for index = 1, count do
+        local value = values[index]
+        if valueType(value) == "string" then
+            refuseText(value as string, level + 1)
+        end
+    end
+
+    return table.unpack<any>(values, 1, count)
+end
+
+--- Returns a string an edition 2 module made from bytes, once it is
+--- well-formed UTF-8.
+---
+--- Edition 2 strings are valid UTF-8, so the checker passes every string a
+--- module builds from bytes through this where it is made.
+---
+--- ```nupp
+---
+--- assert(utf8.checked("café") == "café")
+--- assert(not pcall(utf8.checked, "\xff"))
+--- ```
+---
+--- @param text the string made
+--- @return the string
+--- @raises string when the string is not well-formed UTF-8, saying where it
+--- stops being one and naming `bytes`, which holds binary data
+export function checked(text: string): string
+    refuseText(text, 2)
+
+    return text
+end
+
+--- Returns a string an edition 2 module received from C, once it is
+--- well-formed UTF-8. A `const char *` that is NULL arrives as nil, which passes.
+---
+--- @param text the string received
+--- @return the string
+--- @raises string when the string is not well-formed UTF-8
+export function checkedc(text: string?): string?
+    if text ~= nil then
+        refuseText(text, 2)
+    end
+
+    return text
+end
+
+--- Returns what an edition 2 module read from a file, once each string in it
+--- is well-formed UTF-8: a read with several formats gives several values.
+---
+--- @param ... the values read
+--- @return the values
+--- @raises string when one of them is a string that is not well-formed UTF-8
+export function checkedall(...: any): ...any
+    return checkedEach(2, ...)
+end
+
+--- Wraps an iterator over a file's lines so that each line it gives is checked
+--- to be well-formed UTF-8, as edition 2 reads one.
+---
+--- @param next the iterator `io.lines` gave
+--- @return an iterator giving the lines `next` gives
+export function checkedlines(next: function(): string?): function(): string?
+    return function(): string?
+        local line = next()
+        if line ~= nil then
+            refuseText(line, 2)
+        end
+
+        return line
+    end
+end
+
+--- Wraps an iterator over a file's values, as an open file's `lines` gives,
+--- so that each string it gives is checked to be well-formed UTF-8.
+---
+--- @param next the iterator a file's `lines` gave
+--- @return an iterator giving what `next` gives
+export function checkedvalues(next: function(): ...any): function(): ...any
+    return function(): ...any
+        return checkedEach(2, next())
+    end
 end
 
 --- Measures the longest well-formed prefix no longer than `maxbytes`.

@@ -1,0 +1,698 @@
+module nupp.build.declarations
+
+--[[
+The generator of the typed core's closed tables (specs/todo/compiler/
+core-interpreter.md, "The generator"). It reads the family files under
+`src/nupp/runtime/typed/handlers/` and their `opcodes.list`, and writes:
+
+- `build/generated/nupp/runtime/typed/step.nupp`, the typed step function:
+  every handler's body under its opcode's arm, with its family's helpers
+  beside it, in the shape of nupp.runtime.core.gueststep, which the handler
+  derivation reads. The runtime build writes it (nupp.core.guestbuild);
+- `src/nupp/core/bytecode/opcodes.nupp`, the compiler's table of every
+  opcode: its number, flow and encoded fields, which the encoder
+  (nupp.compiler.vm.corebytecode), admission's shapes and `nupp bc` read.
+  It is checked in, and a test holds it to this generator.
+
+`generate` is pure over the sources it is given, so the same declarations give
+byte-identical output.
+]]
+
+local families = require("nupp.build.declarations.families")
+local bindingtimes = require("nupp.build.declarations.bindingtimes")
+local numbering = require("nupp.build.declarations.numbering")
+local fs = require("nupp.compiler.fs")
+
+local {type Family} = require("nupp.build.declarations.families")
+local {type Numbering} = require("nupp.build.declarations.numbering")
+
+--- Where the family files and their list are, from the repository root.
+export const FAMILY_DIRECTORY = "src/nupp/runtime/typed/handlers"
+
+export const LIST_NAME = "opcodes.list"
+
+--- Where the runtime's generated modules go, from the repository root: the
+--- runtime build writes them and includes the directory as a source root.
+export const OUTPUT_DIRECTORY = "build/generated"
+
+--- The typed step module, from the repository root.
+export const STEP_PATH = "build/generated/nupp/runtime/typed/step.nupp"
+
+--- The compiler's opcode table, from the repository root. It is checked
+--- in, so the compiler builds from its sources alone, and
+--- tests/core/typed/declarationstest.nupp holds it to the generator.
+export const TABLE_PATH = "src/nupp/core/bytecode/opcodes.nupp"
+
+--- Each operand field's place in an instruction: its byte offset and width.
+export const PLACES: {[string]: {integer}} = {a = {1, 1}, b = {2, 1}, c = {3, 1}, d = {4, 4}, w = {8, 8}}
+
+--- Where execution may go after an instruction.
+export const FLOWS: {[string]: boolean} = {next = true, jump = true, branch = true, stop = true}
+
+-- The register class each type's `t` operands take.
+const TYPE_CLASSES: {[string]: string} = {I = "i", I64 = "i", F = "f", F64 = "f", V = "v"}
+
+--- One operand of an encoded instruction: a register of class `i`, `f` or
+--- `v` it defines (`def`) or reads (`use`), or a jump (`j`), number (`n`)
+--- or constant index (`k`) it reads, at byte `offset`, `bytes` wide.
+export type Field = {
+    class: string,
+    mode: string,
+    offset: integer,
+    bytes: integer
+}
+
+--- One opcode, as the declarations and the list give it.
+export type Opcode = {
+    name: string,
+    number: integer,
+    extended: boolean,
+    family: string,
+    handler: string,
+    flow: string,
+    fields: {Field},
+    allocates: boolean,
+    suspends: boolean
+}
+
+local function fail(message: string): never
+    error("declarations: " .. message, 0)
+end
+
+--- The handler an opcode's arm runs: `ADD.I64` is `addI64`.
+export function handlerName(opcode: string): string
+    local parts: {string} = {}
+    for part in opcode:gmatch("[^%.]+") do
+        if #parts == 0 then
+            parts[1] = part:lower()
+        else
+            parts[#parts + 1] = part:sub(1, 1):upper() .. part:sub(2):lower()
+        end
+    end
+
+    return table.concat(parts)
+end
+
+--- The constant the step module numbers `opcode` under: `ADD.I64` is `ADD_I64`.
+export function constantName(opcode: string): string
+    return (opcode:gsub("%.", "_"))
+end
+
+-- The opcodes one declaration names.
+local function expand(fields: {[string]: any}): {string}
+    local name = fields.name
+    if type(name) ~= "string" then
+        fail("a declaration has no name")
+    end
+    local suffix = fields.suffix and ("." .. fields.suffix) or ""
+    local types = fields.types
+    if types == nil then
+        return {name .. suffix}
+    end
+    local out: {string} = {}
+    for _, t in ipairs(types) do
+        out[#out + 1] = name .. "." .. t .. suffix
+    end
+
+    return out
+end
+
+-- The encoded fields of opcode `name`, from its declaration's operands, in
+-- byte order.
+local function operandFields(path: string, line: integer, name: string, operands: {[string]: string}): {Field}
+    local typeName = name:match("^[^%.]+%.([^%.]+)")
+    local out: {Field} = {}
+    for place, text in pairs(operands) do
+        local at = PLACES[place]
+        if at == nil then
+            fail(("%s:%d: %s has operand %s, not one of a, b, c, d and w"):format(path, line, name, place))
+        end
+        local defines = text:match("^out ") ~= nil
+        local class = defines and text:sub(5) or text
+        if class == "t" then
+            class = typeName and TYPE_CLASSES[typeName] or ""
+            if class == "" then
+                fail(("%s:%d: %s has a `t` operand and no type with a slot class"):format(path, line, name))
+            end
+        end
+        local register = class == "i" or class == "f" or class == "v"
+        local valid = register and at[2] == 1
+            or (class == "j" or class == "k") and place == "d"
+            or class == "n" and not defines
+        if not valid or defines and not register then
+            fail(("%s:%d: %s operand %s cannot hold `%s`"):format(path, line, name, place, text))
+        end
+        out[#out + 1] = {class = class, mode = defines and "def" or "use", offset = at[1], bytes = at[2]}
+    end
+    table.sort(out, function(left: Field, right: Field): boolean
+        return left.offset < right.offset
+    end)
+
+    return out
+end
+
+--- Every opcode of `list`, in number order, checked against `declared`: each
+--- declared opcode is numbered, each numbered one declared, and each has its
+--- handler.
+--- @raises string when a declaration, the list and the handlers disagree
+export function opcodes(declared: {Family}, list: Numbering): {Opcode}
+    local byName: {[string]: Opcode} = {}
+    for _, family in ipairs(declared) do
+        for _, declaration in ipairs(family.declarations) do
+            local fields = declaration.fields
+            local flow = fields.flow or "next"
+            if not FLOWS[flow] then
+                fail(
+                    (
+                        "%s:%d: %s has flow %s, not one of next, jump, branch and stop"
+                    ):format(family.path, declaration.line, tostring(fields.name), tostring(flow))
+                )
+            end
+            for _, name in ipairs(expand(fields)) do
+                if byName[name] ~= nil then
+                    fail(("%s:%d: %s is declared twice"):format(family.path, declaration.line, name))
+                end
+                local entry = list.byName[name]
+                if entry == nil then
+                    fail(("%s:%d: %s has no line in %s"):format(family.path, declaration.line, name, LIST_NAME))
+                end
+                if entry.extended ~= (fields.extended == true) then
+                    fail(
+                        (
+                            "%s:%d: %s is in the %s space of %s"
+                        ):format(
+                            family.path,
+                            declaration.line,
+                            name,
+                            entry.extended and "extended" or "primary",
+                            LIST_NAME
+                        )
+                    )
+                end
+                local handler = handlerName(name)
+                if family.handlers[handler] == nil then
+                    fail(("%s:%d: %s has no handler %s"):format(family.path, declaration.line, name, handler))
+                end
+                byName[
+                    name
+                ] = {
+                    name = name,
+                    number = entry.number,
+                    extended = entry.extended,
+                    family = family.name,
+                    handler = handler,
+                    flow = flow,
+                    fields = operandFields(family.path, declaration.line, name, fields.operands or {}),
+                    allocates = fields.allocates == true,
+                    suspends = fields.suspends == true
+                }
+            end
+        end
+        -- Every exported handler is some opcode's.
+        local names: {string} = {}
+        for name in pairs(family.handlers) do
+            names[#names + 1] = name
+        end
+        table.sort(names)
+        for _, name in ipairs(names) do
+            local found = false
+            for _, declaration in ipairs(family.declarations) do
+                for _, opcode in ipairs(expand(declaration.fields)) do
+                    found = found or handlerName(opcode) == name
+                end
+            end
+            if not found then
+                fail(("%s: %s is exported but is no declared opcode's handler"):format(family.path, name))
+            end
+        end
+    end
+    local out: {Opcode} = {}
+    for _, entry in ipairs(list.entries) do
+        local opcode = byName[entry.name]
+        if opcode == nil then
+            fail(("%s numbers %s, which no family declares"):format(LIST_NAME, entry.name))
+        end
+        out[#out + 1] = opcode
+    end
+
+    return out
+end
+
+-- Each body line indented by `extra` more spaces.
+local function indent(text: string, extra: string): string
+    local lines: {string} = {}
+    for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+        lines[#lines + 1] = line == "" and "" or extra .. line
+    end
+
+    return table.concat(lines, "\n")
+end
+
+-- The body of `opcode`'s handler.
+local function bodyOf(byFamily: {[string]: Family}, opcode: Opcode): string
+    local family = byFamily[opcode.family]
+    local handler = family and family.handlers[opcode.handler]
+    if handler == nil then
+        fail("no handler " .. opcode.handler .. " for " .. opcode.name)
+    end
+
+    return handler.body
+end
+
+local STEP_REQUIRES: {
+    [string]: string
+} = {native = "nupp.runtime.vm.intrinsics", program = "nupp.runtime.vm.program", ops = "nupp.runtime.core.guestops"}
+
+-- Whether byte `byte` may be part of a name.
+local function nameByte(byte: integer?): boolean
+    return byte ~= nil
+        and (byte >= 48 and byte <= 57 or byte >= 65 and byte <= 90 or byte >= 97 and byte <= 122 or byte == 95)
+end
+
+-- `text` with each whole name that `by` holds replaced by what it holds.
+local function replaceNames(text: string, by: {[string]: string}): string
+    local out: {string} = {}
+    local at = 1
+    while at <= #text do
+        local stop = at
+        if nameByte(text:byte(at)) then
+            while nameByte(text:byte(stop + 1)) do
+                stop += 1
+            end
+            local name = text:sub(at, stop)
+            out[#out + 1] = by[name] or name
+        else
+            while stop < #text and not nameByte(text:byte(stop + 1)) do
+                stop += 1
+            end
+            out[#out + 1] = text:sub(at, stop)
+        end
+        at = stop + 1
+    end
+
+    return table.concat(out)
+end
+
+-- The arguments of the call whose `(` is at `open` in `text`, split at its
+-- top-level commas, and the position of its `)`; nil when it does not close.
+local function callArguments(text: string, open: integer): ({string}?, integer?)
+    local arguments: {string} = {}
+    local depth, start = 0, open + 1
+    for at = open, #text do
+        local char = text:sub(at, at)
+        if char == "(" then
+            depth += 1
+        elseif char == ")" then
+            depth -= 1
+            if depth == 0 then
+                local last = text:sub(start, at - 1)
+                if last:find("%S") ~= nil or #arguments > 0 then
+                    arguments[#arguments + 1] = last
+                end
+                return arguments, at
+            end
+        elseif char == "," and depth == 1 then
+            arguments[#arguments + 1] = text:sub(start, at - 1)
+            start = at + 1
+        end
+    end
+
+    return nil, nil
+end
+
+-- `argument` trimmed, in parentheses unless it is one name.
+local function operand(argument: string): string
+    local trimmed = argument:match("^%s*(.-)%s*$") or argument
+    if trimmed:find("^[%a_][%w_]*$") ~= nil then
+        return trimmed
+    end
+
+    return "(" .. trimmed .. ")"
+end
+
+-- `text` with one round of calls of the inline helpers written in place:
+-- each its expression, with the call's arguments for its parameters.
+local function inlineOnce(text: string, inline: {[string]: families.Inline}): string
+    -- In the order of their names, so the step is the same bytes each time.
+    local names: {string} = {}
+    for name in pairs(inline) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        local helper = inline[name] as families.Inline
+        local out: {string} = {}
+        local from = 1
+        while true do
+            local at = text:find(name .. "(", from, true)
+            if at == nil then
+                break
+            end
+            local open = at + #name
+            local arguments, close = callArguments(text, open)
+            if nameByte(text:byte(at - 1)) or arguments == nil or #arguments ~= #helper.params then
+                out[#out + 1] = text:sub(from, open)
+                from = open + 1
+            else
+                local by: {[string]: string} = {}
+                for index, param in ipairs(helper.params) do
+                    by[param] = operand(arguments[index])
+                end
+                out[#out + 1] = text:sub(from, at - 1) .. "(" .. replaceNames(helper.expr, by) .. ")"
+                from = (close as integer) + 1
+            end
+        end
+        out[#out + 1] = text:sub(from)
+        text = table.concat(out)
+    end
+
+    return text
+end
+
+-- `text` with every call of an inline helper written in place, and the
+-- calls their expressions make.
+local function inlined(text: string, inline: {[string]: families.Inline}): string
+    while true do
+        local next = inlineOnce(text, inline)
+        if next == text then
+            return text
+        end
+        text = next
+    end
+end
+
+-- The step module's text.
+local function step(declared: {Family}, all: {Opcode}): string
+    local requires: {[string]: string} = {}
+    for name, module in pairs(STEP_REQUIRES) do
+        requires[name] = module
+    end
+    for _, family in ipairs(declared) do
+        for name, module in pairs(family.requires) do
+            if name ~= "declare" then
+                if requires[name] ~= nil and requires[name] ~= module then
+                    fail(
+                        (
+                            "%s: `%s` is %s here and %s in another family"
+                        ):format(family.path, name, module, requires[name])
+                    )
+                end
+                requires[name] = module
+            end
+        end
+    end
+    local names: {string} = {}
+    for name in pairs(requires) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    local out: {
+        string
+    } = {
+        "module nupp.runtime.typed.step",
+        "",
+        "-- Generated by nupp.build.declarations from the family files under",
+        "-- " .. FAMILY_DIRECTORY .. ". Edit those, not this.",
+        ""
+    }
+    for _, name in ipairs(names) do
+        out[#out + 1] = ("const %s = require(%q)"):format(name, requires[name])
+    end
+    out[#out + 1] = ""
+    local inline: {[string]: families.Inline} = {}
+    for _, family in ipairs(declared) do
+        for name, helper in pairs(family.inline) do
+            inline[name] = helper
+        end
+    end
+    for _, family in ipairs(declared) do
+        for _, helper in ipairs(family.helpers) do
+            -- A binding time is the generator's to check; the step holds the type.
+            out[#out + 1] = (inlined(helper, inline):gsub("declare%.Static<([^<>]*)>", "%1"))
+            out[#out + 1] = ""
+        end
+    end
+    out[#out + 1] = "-- The primary opcodes, as opcodes.list numbers them."
+    local byFamily: {[string]: Family} = {}
+    for _, family in ipairs(declared) do
+        byFamily[family.name] = family
+    end
+    local primary: {Opcode} = {}
+    local extended: {Opcode} = {}
+    for _, opcode in ipairs(all) do
+        if opcode.extended then
+            extended[#extended + 1] = opcode
+        else
+            primary[#primary + 1] = opcode
+            out[#out + 1] = ("export const %s = %d"):format(constantName(opcode.name), opcode.number)
+        end
+    end
+    out[#out + 1] = ""
+    out[#out + 1] = "-- A handler for every opcode above, dispatching on the instruction's opcode"
+    out[#out + 1] = "-- byte. Each derived handler is this function with that byte known."
+    out[
+        #out + 1
+    ] = "export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64"
+    out[#out + 1] = "    local opcode = program.readByte(pc, 0)"
+    for index, opcode in ipairs(primary) do
+        out[#out + 1] = ("    %s opcode == %s then"):format(index == 1 and "if" or "elseif", constantName(opcode.name))
+        if opcode.name == numbering.EXT_NAME and #extended > 0 then
+            out[#out + 1] = "        local extension = program.readByte(pc, 1)"
+            for position, inner in ipairs(extended) do
+                out[
+                    #out + 1
+                ] = ("        %s extension == %d then"):format(position == 1 and "if" or "elseif", inner.number)
+                out[#out + 1] = indent(inlined(bodyOf(byFamily, inner), inline), "        ")
+            end
+            out[#out + 1] = "        end"
+        end
+        out[#out + 1] = indent(inlined(bodyOf(byFamily, opcode), inline), "    ")
+    end
+    out[#out + 1] = "    end"
+    out[#out + 1] = ""
+    out[#out + 1] = "    -- A byte no arm takes: Invalid's handler, which records the invalid"
+    out[#out + 1] = "    -- instruction."
+    out[#out + 1] = "    ops.fail(ctx, frame, pc, ops.INVALID)"
+    out[#out + 1] = ""
+    out[#out + 1] = "    return native.fail()"
+    out[#out + 1] = "end"
+    out[#out + 1] = ""
+
+    return table.concat(out, "\n")
+end
+
+-- The compiler's table module's text.
+local function compilerTable(list: Numbering, all: {Opcode}): string
+    local out: {
+        string
+    } = {
+        "module nupp.core.bytecode.opcodes",
+        "",
+        "-- Generated by nupp.build.declarations from the family files under",
+        "-- " .. FAMILY_DIRECTORY .. ". Edit those, not this.",
+        "",
+        "--- One operand of an encoded instruction (nupp.build.declarations.Field).",
+        "export type Field = {",
+        "    class: string,",
+        "    mode: string,",
+        "    offset: integer,",
+        "    bytes: integer",
+        "}",
+        "",
+        "--- One typed opcode.",
+        "export type Opcode = {",
+        "    name: string,",
+        "    constant: string,",
+        "    number: integer,",
+        "    extended: boolean,",
+        "    flow: string,",
+        "    fields: {Field},",
+        "    allocates: boolean,",
+        "    suspends: boolean",
+        "}",
+        "",
+        "--- The image format version the numbering belongs to.",
+        ("export const FORMAT = %d"):format(list.format),
+        "",
+        "--- Every opcode, in the order opcodes.list numbers them.",
+        "export const LIST: {Opcode} = {"
+    }
+    for index, opcode in ipairs(all) do
+        local fields: {string} = {}
+        for _, field in ipairs(opcode.fields) do
+            fields[
+                #fields + 1
+            ] = (
+                "{class = %q, mode = %q, offset = %d, bytes = %d}"
+            ):format(field.class, field.mode, field.offset, field.bytes)
+        end
+        out[
+            #out + 1
+        ] = (
+            "    {name = %q, constant = %q, number = %d, extended = %s, flow = %q, fields = {%s}, allocates = %s, suspends = %s}%s"
+        ):format(
+            opcode.name,
+            constantName(opcode.name),
+            opcode.number,
+            tostring(opcode.extended),
+            opcode.flow,
+            table.concat(fields, ", "),
+            tostring(opcode.allocates),
+            tostring(opcode.suspends),
+            index < #all and "," or ""
+        )
+    end
+    out[#out + 1] = "}"
+    out[#out + 1] = ""
+    out[#out + 1] = "--- Each opcode by name."
+    out[#out + 1] = "export const BY_NAME: {[string]: Opcode} = {}"
+    out[#out + 1] = "for _, opcode in ipairs(LIST) do"
+    out[#out + 1] = "    BY_NAME[opcode.name] = opcode"
+    out[#out + 1] = "end"
+    out[#out + 1] = ""
+
+    return table.concat(out, "\n")
+end
+
+--- The sources the generator reads, as file names under the family
+--- directory and their text.
+export type Sources = {
+    list: string,
+    families: {[string]: string}
+}
+
+-- Holds every handler to the binding-time rules, with its opcode's
+-- declaration saying whether it may allocate (nupp.build.declarations.bindingtimes).
+local function checkBindingTimes(declared: {Family}, all: {Opcode}): nil
+    local statics: {[string]: {[integer]: boolean}} = {}
+    local handlers: {[string]: boolean} = {}
+    local helpers: {[string]: boolean} = {}
+    for _, family in ipairs(declared) do
+        for name, positions in pairs(family.statics) do
+            statics[name] = positions
+        end
+        for name in pairs(family.handlers) do
+            handlers[name] = true
+        end
+        for name in pairs(family.helperNames) do
+            helpers[name] = true
+        end
+    end
+    local byFamily: {[string]: Family} = {}
+    for _, family in ipairs(declared) do
+        byFamily[family.name] = family
+    end
+    local seen: {[string]: boolean} = {}
+    for _, opcode in ipairs(all) do
+        local family = byFamily[opcode.family]
+        local handler = family and family.handlers[opcode.handler]
+        -- A handler shared by opcodes is checked once for each answer to
+        -- whether they allocate.
+        local key = opcode.handler .. (opcode.allocates and "+" or "-")
+        if family ~= nil and handler ~= nil and not seen[key] then
+            seen[key] = true
+            local others: {[string]: boolean} = {}
+            for name in pairs(handlers) do
+                others[name] = name ~= opcode.handler
+            end
+            bindingtimes.check(family.path, opcode.handler, handler.node, {
+                allocates = opcode.allocates,
+                statics = statics,
+                handlers = others,
+                helpers = helpers
+            })
+        end
+    end
+end
+
+--- Generates every output from `sources`: each output's path from the
+--- repository root, and its text.
+--- @raises string when the declarations, the list and the handlers disagree
+export function generate(sources: Sources): {[string]: string}
+    local list = numbering.read(FAMILY_DIRECTORY .. "/" .. LIST_NAME, sources.list)
+    local files: {string} = {}
+    for file in pairs(sources.families) do
+        files[#files + 1] = file
+    end
+    table.sort(files)
+    local declared: {Family} = {}
+    for _, file in ipairs(files) do
+        local name = file:gsub("%.nupp$", "")
+        declared[#declared + 1] = families.read(name, FAMILY_DIRECTORY .. "/" .. file, sources.families[file] or "")
+    end
+    -- A file of helpers alone comes first, so every family's helpers and
+    -- handlers can call its functions.
+    local ordered: {Family} = {}
+    for _, family in ipairs(declared) do
+        if #family.declarations == 0 then
+            ordered[#ordered + 1] = family
+        end
+    end
+    for _, family in ipairs(declared) do
+        if #family.declarations > 0 then
+            ordered[#ordered + 1] = family
+        end
+    end
+    declared = ordered
+    local all = opcodes(declared, list)
+    checkBindingTimes(declared, all)
+
+    local outputs: {[string]: string} = {[STEP_PATH] = step(declared, all), [TABLE_PATH] = compilerTable(list, all)}
+    -- Formatted as `nupp fmt` writes them, so a checked-in output is one the
+    -- formatter leaves alone.
+    local formatter: any = require("nupp.tools.fmt")
+    for path, text in pairs(outputs) do
+        local formatted, problems = formatter.format(text, path)
+        if #problems > 0 then
+            fail(("%s does not format: %s"):format(path, tostring(problems[1].message or problems[1])))
+        end
+        outputs[path] = formatted
+    end
+
+    return outputs
+end
+
+--- The sources under repository root `root`.
+--- @raises string when a file cannot be read
+export function sourcesAt(root: string): Sources
+    local directory = fs.join(root, FAMILY_DIRECTORY)
+
+    local function read(path: string): string
+        local text, problem = fs.readFile(path)
+        if text == nil then
+            error("declarations: cannot read " .. path .. ": " .. tostring(problem), 0)
+        end
+
+        return text
+    end
+
+    local sources: Sources = {list = read(fs.join(directory, LIST_NAME)), families = {}}
+    for _, path in ipairs(fs.listFiles(directory)) do
+        local name = fs.basename(path)
+        if name:match("%.nupp$") then
+            sources.families[name] = read(path)
+        end
+    end
+
+    return sources
+end
+
+--- Writes output `path`, from the generation of the sources under `root`,
+--- unless it already holds that text, and answers its full path.
+--- @raises string when the sources cannot be read or generated, or the
+--- output cannot be written
+export function write(root: string, path: string): string
+    local outputs = generate(sourcesAt(root))
+    local text = outputs[path]
+    if text == nil then
+        error("declarations: no output " .. path, 0)
+    end
+    local target = fs.join(root, path)
+    fs.mkdir(fs.dirname(target))
+    local wrote, problem = fs.writeFileIfChanged(target, text)
+    if not wrote then
+        error("declarations: cannot write " .. target .. ": " .. tostring(problem), 0)
+    end
+
+    return target
+end

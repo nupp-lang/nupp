@@ -108,6 +108,7 @@ local specializeReceiver = generics.specializeReceiver
 local callexpr: {install: function(state.Checker): state.ExprHandlers} = {}
 
 local editionindex = require("nupp.compiler.check.editionindex")
+local editionutf8 = require("nupp.compiler.check.editionutf8")
 local COMPILER_SURFACES = require("nupp.compiler.check.surfaces").COMPILER_SURFACES
 local RECEIVER_INTRINSICS = require("nupp.compiler.check.receiverintrinsics")
 
@@ -516,6 +517,8 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         if c.edition == 2 then
             -- A library position is 1-based; edition 2's are shifted or refused.
             editionindex.rewriteCall(c, node)
+            -- A string made from bytes, a file or C is checked where it is made.
+            editionutf8.rewriteCall(c, node)
         end
         -- The intrinsic dispatch below asks the same three questions of every call,
         -- what is being called, what it is dotted off, and what was passed, so they
@@ -2115,6 +2118,9 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         end
         local ot = c.infer(receiver)
         if c.edition == 2 then
+            if editionutf8.rewriteMethod(c, node, ot) then
+                return handlers.call(node as any)
+            end
             editionindex.rewriteMethod(c, node, ot)
         end
         -- `o?.:m()` tolerates a nil receiver and `o:m?.()` a nil method; either check

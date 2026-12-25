@@ -1,0 +1,81 @@
+module nupp.core.bytecode.pool
+
+--[[
+A function's constant pool in the image format
+(specs/design/planning/rewrite-core/typed-bytecode.md#constants-and-source-positions):
+typed entries, each a kind and 64 bits. A float's entry is its bits, so a NaN's
+payload and the sign of a zero survive; the ids index the image's own tables.
+
+The pool is a count word, then three words for each entry: its kind's code and
+its value's low and high halves.
+]]
+
+--- The kinds an entry may have, by their code.
+export const KINDS: {string} = {"i64", "f64", "string", "type", "function", "csig"}
+
+--- One entry: its kind and its 64 bits.
+export type Entry = {
+    kind: string,
+    value: integer
+}
+
+const WORD = 0xffffffff
+
+-- Each kind's code.
+const CODES: {[string]: integer} = {}
+for code, kind in ipairs(KINDS) do
+    CODES[kind] = code
+end
+
+-- The ids, which index a table and so are never negative or past 32 bits.
+const IDS: {[string]: boolean} = {string = true, type = true, ["function"] = true, csig = true}
+
+local function fail(message: string): never
+    error("constant pool: " .. message, 0)
+end
+
+--- Appends pool `entries`' words to `out`.
+export function encode(entries: {Entry}, out: {integer}): nil
+    out[#out + 1] = #entries
+    for index, entry in ipairs(entries) do
+        local code = CODES[entry.kind]
+        if code == nil then
+            fail(("entry %d has no kind %s"):format(index, tostring(entry.kind)))
+        end
+        if math.type(entry.value) ~= "integer" then
+            fail(("entry %d is not 64 bits"):format(index))
+        end
+        if IDS[entry.kind] and (entry.value < 0 or entry.value > WORD) then
+            fail(("entry %d is a %s id past 32 bits"):format(index, entry.kind))
+        end
+        out[#out + 1] = code
+        out[#out + 1] = entry.value & WORD
+        out[#out + 1] = (entry.value >> 32) & WORD
+    end
+end
+
+--- The pool at word `at` of `words`, and the position of the word after it.
+export function decode(words: {integer}, at: integer): ({Entry}, integer)
+    local count = words[at]
+    if count == nil or count < 0 then
+        fail(("no count at word %d"):format(at))
+    end
+    local entries: {Entry} = {}
+    at += 1
+    for index = 1, count as integer do
+        local code = words[at]
+        local low = words[at + 1]
+        local high = words[at + 2]
+        if code == nil or low == nil or high == nil then
+            fail(("entry %d is cut short"):format(index))
+        end
+        local kind = KINDS[code as integer]
+        if kind == nil then
+            fail(("entry %d has no kind numbered %d"):format(index, code as integer))
+        end
+        entries[index] = {kind = kind as string, value = (low as integer) | ((high as integer) << 32)}
+        at += 3
+    end
+
+    return entries, at
+end

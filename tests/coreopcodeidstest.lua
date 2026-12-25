@@ -99,8 +99,11 @@ function M.admissionNamesTheShippedIds()
         constants[name] = tonumber(value)
     end
     local shaped = {}
+    -- The typed opcodes it also shapes are the typed interpreter's own.
     for name in text:gmatch("if op == ([%u_]+) then") do
-        shaped[#shaped + 1] = name
+        if name:sub(1, 6) ~= "TYPED_" then
+            shaped[#shaped + 1] = name
+        end
     end
     test.eq(#shaped, #SHIPPED)
     for index, row in ipairs(SHIPPED) do
