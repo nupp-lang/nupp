@@ -1,25 +1,29 @@
-local byteapi = require("bytes")
+local loader: any = require
+-- Files open through an untyped call: the suites hand them to dynamic
+-- callers, as Lua code does.
+local open: any = io.open
+local byteapi: any = loader("bytes")
 
-require("nupp.runtime.standardio")
+loader("nupp.runtime.standardio")
 local test = require("assert")
-local span = require("bytes.span")
-local views = require("io.internal.fileviews")
+local span: any = loader("bytes.span")
+local views: any = loader("io.internal.fileviews")
 local M = {}
 
 -- Byte views share their Lua file's cursor, so they need a file that seeks.
 local function requireseek()
     local path = os.tmpname()
-    local probe = assert(io.open(path, "w+b"))
+    local probe = assert(open(path, "w+b"))
     local seekable = type(probe.seek) == "function"
     probe:close()
     os.remove(path)
     test.suite.requirecapability("io.file.seek", seekable)
 end
 
-local function withFile(text, body)
+local function withFile(text: any, body: any)
     requireseek()
     local path = os.tmpname()
-    local file = assert(io.open(path, "w+b"))
+    local file = assert(open(path, "w+b"))
     local ok, problem = pcall(function()
         assert(file:write(text))
         assert(file:flush())
@@ -35,11 +39,11 @@ local function withFile(text, body)
     end
 end
 
-function M.nativeHandlesKeepLuaMethodsAndOneCursorAcrossViews()
-    withFile("abcdef", function(file)
+function M.nativeHandlesKeepLuaMethodsAndOneCursorAcrossViews(): nil
+    withFile("abcdef", function(file: any)
         test.eq(type(file), "userdata")
         test.eq(io.type(file), "file")
-        local rawRead = getmetatable(file).__index.read
+        local rawRead: any = (getmetatable(file) as any).__index.read
         local reader = file:reader()
         test.eq(reader:read(2), "ab")
         test.eq(rawRead(file, 2), "cd")
@@ -62,8 +66,8 @@ function M.nativeHandlesKeepLuaMethodsAndOneCursorAcrossViews()
     end)
 end
 
-function M.spanAndBufferReadsShareTheNativeCursorAndPreserveOtherBytes()
-    withFile("abcdefghi", function(file)
+function M.spanAndBufferReadsShareTheNativeCursorAndPreserveOtherBytes(): nil
+    withFile("abcdefghi", function(file: any)
         local reader = views.reader(file)
         local storage = byteapi.Buffer.create(4)
         local lease = storage:reserve(4)
@@ -83,13 +87,13 @@ function M.spanAndBufferReadsShareTheNativeCursorAndPreserveOtherBytes()
     end)
 end
 
-function M.spanWritesAndTransfersUseTheSameFileAndByteContracts()
-    withFile("", function(destination)
+function M.spanWritesAndTransfersUseTheSameFileAndByteContracts(): nil
+    withFile("", function(destination: any)
         local writer = views.writer(destination)
         test.eq(writer:writespan(span.fromstring("prefix:")), 7)
         local empty = span.fromstring("")
         test.eq(writer:writespan(empty), 0)
-        withFile(string.rep("payload", 12000), function(source)
+        withFile(string.rep("payload", 12000), function(source: any)
             local reader = views.reader(source)
             test.eq(reader:transferto(writer), 84000)
             test.eq(reader:read(1), "")
@@ -103,8 +107,8 @@ function M.spanWritesAndTransfersUseTheSameFileAndByteContracts()
     end)
 end
 
-function M.closingEitherViewLeavesItsParentAndSiblingOpen()
-    withFile("abc", function(file)
+function M.closingEitherViewLeavesItsParentAndSiblingOpen(): nil
+    withFile("abc", function(file: any)
         local reader = views.reader(file)
         local writer = views.writer(file)
         reader:close()
@@ -124,9 +128,9 @@ function M.closingEitherViewLeavesItsParentAndSiblingOpen()
     end)
 end
 
-function M.anOwnedWriterTakesItsFileAndClosesIt()
+function M.anOwnedWriterTakesItsFileAndClosesIt(): nil
     local path = os.tmpname()
-    local file = assert(io.open(path, "wb"))
+    local file = assert(open(path, "wb"))
     local writer = views.ownedwriter(file)
     assert(writer:write("owned"))
     assert(writer:flush())
@@ -134,12 +138,12 @@ function M.anOwnedWriterTakesItsFileAndClosesIt()
     writer:close()
     test.eq(io.type(file), "closed file", "closing the writer closes the file it took")
     writer:close()
-    local check = assert(io.open(path, "rb"))
+    local check = assert(open(path, "rb"))
     test.eq(check:read("*a"), "owned")
     check:close()
     os.remove(path)
 
-    local borrowedFile = assert(io.open(path, "wb"))
+    local borrowedFile = assert(open(path, "wb"))
     local borrowed = views.writer(borrowedFile)
     borrowed:close()
     test.eq(io.type(borrowedFile), "file", "a borrowed view leaves its file open")
@@ -147,8 +151,8 @@ function M.anOwnedWriterTakesItsFileAndClosesIt()
     os.remove(path)
 end
 
-function M.closedParentsReturnByteErrorsRatherThanLuaClosedFileRaises()
-    withFile("abc", function(file)
+function M.closedParentsReturnByteErrorsRatherThanLuaClosedFileRaises(): nil
+    withFile("abc", function(file: any)
         local reader = views.reader(file)
         local writer = views.writer(file)
         assert(file:close())
@@ -168,13 +172,13 @@ function M.closedParentsReturnByteErrorsRatherThanLuaClosedFileRaises()
     end)
 end
 
-function M.aHeldViewKeepsItsNativeParentAliveAcrossCollection()
+function M.aHeldViewKeepsItsNativeParentAliveAcrossCollection(): nil
     requireseek()
     local path = os.tmpname()
-    local weak = setmetatable({}, {__mode = "v"})
+    local weak: any = setmetatable({}, {__mode = "v"})
     local reader
     local ok, problem = pcall(function()
-        local file = assert(io.open(path, "w+b"))
+        local file = assert(open(path, "w+b"))
         assert(file:write("retained"))
         assert(file:seek("set", 0))
         weak[1] = file
@@ -200,8 +204,8 @@ function M.aHeldViewKeepsItsNativeParentAliveAcrossCollection()
     end
 end
 
-function M.boundedLinesOwnOnlyTheViewAndKeepTheFileUsable()
-    withFile("one\r\n\nlast", function(file)
+function M.boundedLinesOwnOnlyTheViewAndKeepTheFileUsable(): nil
+    withFile("one\r\n\nlast", function(file: any)
         local lines = views.reader(file):lines(4)
         test.eq(lines:read(), "one")
         test.eq(lines:read(), "")
@@ -214,7 +218,7 @@ function M.boundedLinesOwnOnlyTheViewAndKeepTheFileUsable()
         assert(file:seek("set", 0))
         test.eq(file:read("*l"), "one\r")
     end)
-    withFile("oversized\n", function(file)
+    withFile("oversized\n", function(file: any)
         local lines = views.reader(file):lines(4)
         local value, reason = lines:read()
         test.eq(value, nil)

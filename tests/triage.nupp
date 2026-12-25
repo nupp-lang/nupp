@@ -184,8 +184,8 @@ explaintest                   | port        | -                     | the tools:
 ffitest                       | keep        | -                     | integration: new returns the type it was given; a fieldless cdef struct is never allocated
 fieldcodecmaterializetest     | port        | -                     | comptime and derive: materializes a keyed record codec from reflection; passes reflection through a typed comptime helper
 filecomponenttest             | keep        | -                     | the standard library: builds files and line readers in a cold project
-filestest                     | port        | -                     | the standard library: directories are created with their parents; stat rejects non boolean link flags; drop the process starts a direct call can replace
-fileviewstest                 | port        | -                     | the standard library: native handles keep lua methods and one cursor across views; span and buffer reads share the native cursor and preserve other bytes
+filestest                     | keep        | -                     | the standard library: directories are created with their parents; stat rejects non boolean link flags
+fileviewstest                 | keep        | -                     | the standard library: native handles keep lua methods and one cursor across views; span and buffer reads share the native cursor and preserve other bytes
 fixedwidthtest                | port        | -                     | the type system: surface has fixed static results; value refinements require establishment; drop the process starts a direct call can replace
 fmtcacheclitest               | port        | -                     | the tools: the project answer is the same warm as cold; write still rewrites a file already known to be unformatted; keeps the process starts that test exit codes
 fmtclitest                    | port        | -                     | the tools: reports the project files that are not formatted; writes the project and says what it changed; keeps the process starts that test argument parsing
@@ -220,7 +220,7 @@ hashstreamtest                | port        | -                     | hash famil
 hostfacadestest               | keep        | -                     | integration: generator namespace preserves the host random function; system reports executing abi without workers
 hotreloadguaranteetest        | keep        | -                     | integration: One executable index from the public hot-reload promises to the tests that enforce them
 hotreloadtest                 | port        | -                     | integration: The compiler matches a changed module's functions to their running definitions; drop the process starts a direct call can replace
-httpnativetest                | port        | -                     | the standard library: The public HTTP state machine joined to the real native provider and a loopback HTTP/1.1 peer; drop the process starts a direct call can replace
+httpnativetest                | keep        | -                     | the standard library: The public HTTP state machine joined to the real native provider and a loopback HTTP/1.1 peer
 imagebytestest                | retire-with | stencil-tier          | checks the current core's image byte encodings, which stencil-tier deletes
 importctest                   | port        | -                     | C interop: windows source directory stays absolute; import emits typed declarations; drop the process starts a direct call can replace
 incrementaltest               | port        | -                     | the project model: scanned syntax is reusable only for the same source; cached standard members retain each modules effects and dependencies; drop the process starts a direct call can replace
@@ -466,7 +466,7 @@ typeleveltest                 | port        | -                     | the type s
 typeprovidertest              | port        | -                     | comptime and derive: rejects malformed imported type descriptors; canonical type names keep private blueprints and retire preceding keys
 unsignedtexttest              | keep        | -                     | A checked uint64 writes its unsigned decimal wherever text is made of it: tostring and `..` on either side
 unusedtest                    | port        | -                     | the checker: flags a local nothing reads; a require nothing uses names its module
-uritest                       | port        | -                     | the standard library: `io.URI` through the real provider; drop the process starts a direct call can replace
+uritest                       | keep        | -                     | the standard library: `io.URI` through the real provider
 vmalternativeresulttest       | keep        | -                     | the compiler: finite arms keep their identity and actual return counts; methods and fallthrough use the same existing pack transport
 vmasserttest                  | keep        | -                     | the compiler: statement assertions keep truthiness effects and failure message; shadowed assertions still call their function
 vmcolumnarsimdtest            | keep        | -                     | the compiler: column fields use packed descriptors and evaluate arguments once; checked dynamic and packed fields read the named field

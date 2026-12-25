@@ -11,14 +11,18 @@
 -- The launcher's provider is reused when available, and otherwise one is built
 -- for the suite, reached the way a generated program reaches it.
 local test = require("assert")
-local stdlib = require("nupp.compiler.stdlib")
+local loader: any = require
+-- Files open through an untyped call: the suites hand them to dynamic
+-- callers, as Lua code does.
+local open: any = io.open
+local stdlib: any = loader("nupp.compiler.stdlib")
 
 local M = {}
 
 -- The host's own provider, as `io.URI` reaches it: the VM's `url` crate, or
 -- on the native core the portable parser with the host's IDNA mapping.
 local function hostProvider()
-    return require("nupp.io.uri.provider")
+    return loader("nupp.io.uri.provider")
 end
 
 local uri, previous, root
@@ -35,27 +39,27 @@ local function temporaryRoot()
 
     return (
         base:gsub("/$", "")
-    ) .. "/nupp-uri-test-" .. tostring(os.time()) .. "-" .. unique .. "-" .. tostring(math.random(1, 1e9))
+    ) .. "/nupp-uri-test-" .. tostring(os.time()) .. "-" .. unique .. "-" .. tostring(math.random(1, 1000000000))
 end
 
-function M.beforeAll()
+function M.beforeAll(): nil
     installedBootstrap = false
     math.randomseed(os.time())
     root = temporaryRoot()
-    assert(require("nupp.compiler.fs").mkdir(root))
+    assert(loader("nupp.compiler.fs").mkdir(root))
     -- The VM carries its own provider: the facade reaches it the way a VM
     -- program does.
-    uri = require("nupp.runtime.standardio").value
+    uri = loader("nupp.runtime.standardio").value
 end
 
-function M.afterAll()
+function M.afterAll(): nil
     -- Restore only a bootstrap this suite replaced.
     if installedBootstrap then
         _G.nupp = previous
         installedBootstrap = false
     end
     if root then
-        require("helpers.scratchdir").remove(root)
+        loader("helpers.scratchdir").remove(root)
     end
 end
 
@@ -69,7 +73,7 @@ end
 -- Each row is the text, then the normalized form and every component it
 -- answers. `false` is "this component is absent", which a table cannot say
 -- with nil.
-local PARSED = {
+local PARSED: any = {
     {
         "https://EXAMPLE.com/a/../b?q=1",
         "https://example.com/b?q=1",
@@ -176,11 +180,11 @@ local PARSED = {
     {"https://example.com/a?b=1&c=2#frag", "https://example.com/a?b=1&c=2#frag", query = "b=1&c=2", fragment = "frag"},
 }
 
-local COMPONENTS = {"scheme", "authority", "username", "password", "host", "port", "path", "query", "fragment",}
+local COMPONENTS: any = {"scheme", "authority", "username", "password", "host", "port", "path", "query", "fragment",}
 
-function M.rootIoUsesTheCanonicalUriAndNestedComponents()
+function M.rootIoUsesTheCanonicalUriAndNestedComponents(): nil
     local api = ready()
-    local parts = {scheme = "https", host = "example.com", path = "/status"}
+    local parts: any = {scheme = "https", host = "example.com", path = "/status"}
     test.eq(type(api.URI.Components), "table")
     local address = assert(api.URI.of(parts))
     test.eq(address:host(), "example.com")
@@ -192,7 +196,7 @@ function M.rootIoUsesTheCanonicalUriAndNestedComponents()
     test.eq(type(why), "string")
 end
 
-function M.parsingAnswersTheRecordedComponents()
+function M.parsingAnswersTheRecordedComponents(): nil
     local module = ready()
     for _, row in ipairs(PARSED) do
         local value, reason = module.URI.of(row[1])
@@ -214,7 +218,7 @@ end
 
 -- Bad text is an ordinary answer rather than an error, and the reason says
 -- which rule the text broke.
-function M.malformedTextAnswersAReason()
+function M.malformedTextAnswersAReason(): nil
     local module = ready()
     for text, reason in pairs({
         ["http://["] = "invalid IPv6 address",
@@ -230,7 +234,7 @@ function M.malformedTextAnswersAReason()
     end
 end
 
-function M.derivingReplacesOneComponentAtATime()
+function M.derivingReplacesOneComponentAtATime(): nil
     local module = ready()
     local base = assert(module.URI.of("https://user:pass@example.com:8443/api/v1?q=1#top"))
 
@@ -264,7 +268,7 @@ function M.derivingReplacesOneComponentAtATime()
 end
 
 -- One separator between the two, whichever of them wrote it.
-function M.concatenatingAPathAddsOneSeparator()
+function M.concatenatingAPathAddsOneSeparator(): nil
     local module = ready()
     local plain = assert(module.URI.of("https://api.example.com/v1"))
     local slashed = assert(module.URI.of("https://api.example.com/v1/"))
@@ -275,7 +279,7 @@ function M.concatenatingAPathAddsOneSeparator()
     test.eq(plain:concatpath(""), plain, "an empty suffix leaves the URI unchanged")
 end
 
-function M.removingAHostRemovesItsAuthority()
+function M.removingAHostRemovesItsAuthority(): nil
     local module = ready()
     local value = assert(module.URI.of("custom://user:pass@example.com:8080/path"))
     local without = value:withhost(nil)
@@ -288,9 +292,9 @@ end
 -- A component holding a delimiter, or a path shaped like an authority, is
 -- refused rather than assembled into text that reparses with the boundary
 -- somewhere else.
-function M.composingRefusesComponentsThatShiftBoundaries()
+function M.composingRefusesComponentsThatShiftBoundaries(): nil
     local module = ready()
-    local refused = {
+    local refused: any = {
         {{scheme = "https", host = "example.com", path = "status"}, 'path must be empty or begin with "/"'},
         {{scheme = "https", path = "//attacker.com/x"}, 'path cannot begin with "//"'},
         {
@@ -313,7 +317,7 @@ function M.composingRefusesComponentsThatShiftBoundaries()
     end
 
     -- The shapes the rules describe still compose.
-    local accepted = {
+    local accepted: any = {
         {{scheme = "https", host = "example.com", path = "/status"}, "https://example.com/status"},
         {{scheme = "https", host = "example.com", path = ""}, "https://example.com/"},
         {{scheme = "https", host = "example.com"}, "https://example.com/"},
@@ -326,10 +330,10 @@ function M.composingRefusesComponentsThatShiftBoundaries()
     end
 end
 
-function M.resolvingFollowsTheReferenceRules()
+function M.resolvingFollowsTheReferenceRules(): nil
     local module = ready()
     local page = assert(module.URI.of("https://example.com/docs/guide/index.html"))
-    local expected = {
+    local expected: any = {
         {"../images/avatar.png", "https://example.com/docs/images/avatar.png"},
         {"/root.png", "https://example.com/root.png"},
         {"other.html", "https://example.com/docs/guide/other.html"},
@@ -354,10 +358,10 @@ end
 -- non-strict reading resolve it; it used to be parsed on its own, where the
 -- special-scheme parser made `g` the host. `//g` gains the root path every
 -- special-scheme URI normalizes to.
-function M.resolvingFollowsRfc3986Examples()
+function M.resolvingFollowsRfc3986Examples(): nil
     local module = ready()
     local base = assert(module.URI.of("http://a/b/c/d;p?q"))
-    local expected = {
+    local expected: any = {
         {"g:h", "g:h"},
         {"g", "http://a/b/c/g"},
         {"./g", "http://a/b/c/g"},
@@ -415,7 +419,7 @@ end
 -- A `with` argument is one component. A scheme holding more than a scheme, or
 -- a host holding a port, used to be spliced into the text and reparsed, so the
 -- replacement moved the authority.
-function M.derivingRefusesTextThatIsNotTheComponent()
+function M.derivingRefusesTextThatIsNotTheComponent(): nil
     local module = ready()
     local base = assert(module.URI.of("https://example.com/x"))
     for _, scheme in ipairs({"http://evil/", "a:b", "", "1http", "ht tp", "http/"}) do
@@ -449,7 +453,7 @@ end
 
 -- The endpoint says where to go and the receiver says what to ask for, which is
 -- what reroutes a request through a configured address.
-function M.rerootingKeepsThePathQueryAndFragment()
+function M.rerootingKeepsThePathQueryAndFragment(): nil
     local module = ready()
     local request = assert(module.URI.of("https://service.example/v1/items?a=1#f"))
     test.eq(
@@ -462,9 +466,9 @@ function M.rerootingKeepsThePathQueryAndFragment()
     )
 end
 
-function M.portableParserAgreesOnPortableUriComponents()
-    local portable = require("nupp.io.uri.whatwg")
-    local browser = require("nupp.runtime.browser.uri")
+function M.portableParserAgreesOnPortableUriComponents(): nil
+    local portable = loader("nupp.io.uri.whatwg")
+    local browser = loader("nupp.runtime.browser.uri")
     for _, parser in ipairs({portable, browser}) do
         for _, row in ipairs(PARSED) do
             local parts, reason = parser.parse(row[1])
@@ -486,10 +490,10 @@ end
 -- A percent-encoded dot is a dot: WHATWG lists %2e among the dot segments. The
 -- native parser removed `%2e%2e` and the portable one kept it, so a prefix
 -- check on the path held on one target and not the other.
-function M.encodedDotSegmentsAreRemovedByEveryParser()
+function M.encodedDotSegmentsAreRemovedByEveryParser(): nil
     local module = ready()
-    local portable = require("nupp.io.uri.whatwg")
-    local rows = {
+    local portable = loader("nupp.io.uri.whatwg")
+    local rows: any = {
         {"https://ex.com/a/%2e%2e/secret", "/secret"},
         {"https://ex.com/a/%2E%2E/secret", "/secret"},
         {"https://ex.com/a/.%2e/secret", "/secret"},
@@ -512,8 +516,8 @@ function M.encodedDotSegmentsAreRemovedByEveryParser()
     test.eq(assert(page:resolve("..\\..\\secret")):path(), "/secret")
 end
 
-function M.portableParserRefusesMalformedHosts()
-    local portable = require("nupp.io.uri.whatwg")
+function M.portableParserRefusesMalformedHosts(): nil
+    local portable = loader("nupp.io.uri.whatwg")
     for text, reason in pairs({
         ["http://[::::]/"] = "invalid IPv6 address",
         ["http://[1:2:3:4:5:6:7:8:9]/"] = "invalid IPv6 address",
@@ -540,7 +544,7 @@ end
 
 -- The six STDLIB-06 rows. Each provider used to answer them differently; every
 -- provider now answers what the URL Standard does.
-local STANDARD_ROWS = {
+local STANDARD_ROWS: any = {
     {"https://ex.com/a/%2e%2e/secret", "https://ex.com/secret", path = "/secret"},
     {
         "https://ex.com/caf\195\169?q=\195\169",
@@ -554,7 +558,7 @@ local STANDARD_ROWS = {
     {"https://ex.com/a ", "https://ex.com/a", path = "/a"},
 }
 
-local function checkStandardRow(label, parts, reason, row)
+local function checkStandardRow(label: any, parts: any, reason: any, row: any)
     if row[2] == false then
         test.eq(parts, nil, label .. " " .. row[1] .. " is refused")
         assert(reason, label .. " " .. row[1] .. " says why")
@@ -573,10 +577,10 @@ local function checkStandardRow(label, parts, reason, row)
     end
 end
 
-function M.standardRowsAgreeOnEveryProvider()
+function M.standardRowsAgreeOnEveryProvider(): nil
     ready()
     local native = hostProvider()
-    local portable = require("nupp.io.uri.whatwg")
+    local portable = loader("nupp.io.uri.whatwg")
     for _, row in ipairs(STANDARD_ROWS) do
         local parts, reason = native.parse(row[1])
         checkStandardRow("native", parts, reason, row)
@@ -587,10 +591,10 @@ end
 
 -- A special scheme's host that ends in a number is an IPv4 address, in any of
 -- the forms the standard reads: fewer than four parts, hexadecimal, octal.
-function M.ipv4NumberFormsAreAddresses()
+function M.ipv4NumberFormsAreAddresses(): nil
     ready()
     local native = hostProvider()
-    local portable = require("nupp.io.uri.whatwg")
+    local portable = loader("nupp.io.uri.whatwg")
     for text, host in pairs({
         ["http://0x7f.1/"] = "127.0.0.1",
         ["http://127.1/"] = "127.0.0.1",
@@ -614,17 +618,19 @@ end
 -- The portable parser carries no IDNA tables, so a special-scheme host that
 -- needs them is refused with a reason rather than guessed at. A host that is
 -- not a domain is only percent-encoded, as the standard says.
-function M.portableParserRefusesInternationalHosts()
+function M.portableParserRefusesInternationalHosts(): nil
     ready()
     local native = hostProvider()
-    local portable = require("nupp.io.uri.whatwg")
-    for _, text in ipairs({
-        "https://caf\195\169.example/",
-        "https://%C3%A9.example/",
-        "https://xn--caf-dma.example/",
-        "https://XN--CAF-DMA.example/",
-        "https://www.xn--caf-dma.example/",
-    }) do
+    local portable = loader("nupp.io.uri.whatwg")
+    for _, text in ipairs(
+        {
+            "https://caf\195\169.example/",
+            "https://%C3%A9.example/",
+            "https://xn--caf-dma.example/",
+            "https://XN--CAF-DMA.example/",
+            "https://www.xn--caf-dma.example/",
+        } as any
+    ) do
         local parts, reason = portable.parse(text)
         test.eq(parts, nil, text .. " is refused by the portable parser")
         test.eq(reason, "internationalized host needs a host URL parser", text)
@@ -636,12 +642,12 @@ end
 
 -- A page host with its own `URL` is asked, and its canonical text is read back,
 -- so the host's IDNA mapping reaches the components.
-function M.browserHostUrlIsReadBack()
+function M.browserHostUrlIsReadBack(): nil
     local previousHost = rawget(_G, "__nuppBrowser")
     local previousModule = package.loaded["nupp.runtime.browser.uri"]
-    local asked = {}
+    local asked: any = {}
     rawset(_G, "__nuppBrowser", {
-        url = function(text)
+        url = function(text: any)
             asked[#asked + 1] = text
             if text == "https://caf\195\169.example/a b" then
                 return {href = "https://xn--caf-dma.example/a%20b"}
@@ -652,7 +658,7 @@ function M.browserHostUrlIsReadBack()
     })
     package.loaded["nupp.runtime.browser.uri"] = nil
     local ok, problem = pcall(function()
-        local browser = require("nupp.runtime.browser.uri")
+        local browser = loader("nupp.runtime.browser.uri")
         local parts = assert(browser.parse("https://caf\195\169.example/a b"))
         test.eq(parts.text, "https://xn--caf-dma.example/a%20b")
         test.eq(parts.host, "xn--caf-dma.example")
@@ -675,8 +681,8 @@ end
 -- A seeded corpus, read by every provider
 ----------------------------------------------------------------------------
 
-local CORPUS_SCHEMES = {"http", "https", "ws", "wss", "ftp", "file", "foo", "mailto", "HTTP", "sc"}
-local CORPUS_HOSTS = {
+local CORPUS_SCHEMES: any = {"http", "https", "ws", "wss", "ftp", "file", "foo", "mailto", "HTTP", "sc"}
+local CORPUS_HOSTS: any = {
     "example.com",
     "EXAMPLE.com",
     "127.0.0.1",
@@ -699,7 +705,7 @@ local CORPUS_HOSTS = {
     "h.",
     "1.2.3.4.5",
 }
-local CORPUS_PIECES = {
+local CORPUS_PIECES: any = {
     "a",
     "b",
     "/",
@@ -737,18 +743,18 @@ local CORPUS_PIECES = {
     "x y",
 }
 
-local function corpus(seed, count)
+local function corpus(seed: any, count: any)
     local state = seed
 
-    local function pick(n)
+    local function pick(n: any)
         -- The product stays below 2^53, so LuaJIT and the VM draw the same rows.
         state = (state * 48271 + 12345) % 2147483647
         return state % n + 1
     end
 
-    local texts = {}
+    local texts: any = {}
     for index = 1, count do
-        local parts = {CORPUS_SCHEMES[pick(#CORPUS_SCHEMES)], ":"}
+        local parts: any = {CORPUS_SCHEMES[pick(#CORPUS_SCHEMES)], ":"}
         local shape = pick(4)
         if shape <= 2 then
             parts[#parts + 1] = "//" .. CORPUS_HOSTS[pick(#CORPUS_HOSTS)]
@@ -766,18 +772,19 @@ end
 
 -- What a browser's own `URL` answers for each text, or nil where node, whose
 -- URL follows the same standard, is not installed.
-local function hostHrefs(texts, bases)
+local function hostHrefs(texts: any, bases: any)
     local probe = io.popen("node --version 2>/dev/null")
-    local version = probe and probe:read("*a") or ""
+    local version: string = ""
     if probe then
+        version = probe:read("*a") or ""
         probe:close()
     end
     if not version:match("^v%d") then
         return nil
     end
-    local json = require("serde.json")
+    local json = loader("serde.json")
     local path = root .. "/corpus.json"
-    local file = assert(io.open(path, "wb"))
+    local file = assert(open(path, "wb"))
     file:write(json.encodevalue({texts = texts, bases = bases or json.EMPTY_ARRAY}))
     file:close()
     local script = [[
@@ -787,7 +794,7 @@ process.stdout.write(JSON.stringify(texts.map((text, index) => {
 })));
 ]]
     local scriptPath = root .. "/corpus.cjs"
-    file = assert(io.open(scriptPath, "wb"))
+    file = assert(open(scriptPath, "wb"))
     file:write(script)
     file:close()
     local node = assert(io.popen("node '" .. scriptPath .. "' '" .. path .. "'"))
@@ -803,8 +810,8 @@ process.stdout.write(JSON.stringify(texts.map((text, index) => {
     return hrefs
 end
 
-function M.portableFilePathsPreserveRepeatedLeadingSlashes()
-    local portable = require("nupp.io.uri.whatwg")
+function M.portableFilePathsPreserveRepeatedLeadingSlashes(): nil
+    local portable = loader("nupp.io.uri.whatwg")
     local firstText = 'file:////@//">]'
     local first = assert(portable.parse(firstText))
     test.eq(first.text, "file:////@//%22%3E]")
@@ -825,7 +832,7 @@ function M.portableFilePathsPreserveRepeatedLeadingSlashes()
 end
 
 -- Exact frozen-provider differences. Node agrees with the portable parser.
-local FROZEN_PROVIDER_CASES = {
+local FROZEN_PROVIDER_CASES: any = {
     {
         kind = "corpus",
         input = "file://h.b\\/<!\\",
@@ -898,7 +905,7 @@ local FROZEN_PROVIDER_CASES = {
 -- What the host provider answers for a frozen case: the `url` crate's own
 -- reading on the VM, the standard's on the core, whose provider is the
 -- portable parser.
-local function frozenNative(case)
+local function frozenNative(case: any)
     if rawget(_G, "__nupp_load_image") ~= nil then
         return case.native
     end
@@ -906,7 +913,7 @@ local function frozenNative(case)
     return case.portable
 end
 
-local function frozenProviderCase(kind, input, base)
+local function frozenProviderCase(kind: any, input: any, base: any)
     for _, case in ipairs(FROZEN_PROVIDER_CASES) do
         if case.kind == kind and case.input == input and case.base == base then
             return case
@@ -916,10 +923,10 @@ local function frozenProviderCase(kind, input, base)
     return nil
 end
 
-function M.seededCorpusAgreesAcrossProviders()
+function M.seededCorpusAgreesAcrossProviders(): nil
     ready()
     local native = hostProvider()
-    local portable = require("nupp.io.uri.whatwg")
+    local portable = loader("nupp.io.uri.whatwg")
     local texts = corpus(20260929, 3000)
     local hrefs = hostHrefs(texts)
     local refusedInternational = 0
@@ -930,11 +937,11 @@ function M.seededCorpusAgreesAcrossProviders()
         local frozen = frozenProviderCase("corpus", text, false)
         local unavailable = found == nil and reason == "internationalized host needs a host URL parser"
         if frozen then
-            frozenCount = frozenCount + 1
+            frozenCount += 1
             test.eq(expected and expected.text or false, frozenNative(frozen), ("%q frozen native"):format(text))
             test.eq(found and found.text or false, frozen.portable, ("%q frozen portable"):format(text))
         elseif unavailable then
-            refusedInternational = refusedInternational + 1
+            refusedInternational += 1
         else
             test.eq(found and found.text, expected and expected.text, ("%q portable text"):format(text))
             if expected and found then
@@ -957,10 +964,10 @@ end
 
 -- Resolution is the standard's parser with a base on every provider, so the
 -- portable reading of a reference agrees with a browser's.
-function M.seededReferencesResolveAsTheHostDoes()
+function M.seededReferencesResolveAsTheHostDoes(): nil
     local module = ready()
-    local portable = require("nupp.io.uri.whatwg")
-    local bases = {
+    local portable = loader("nupp.io.uri.whatwg")
+    local bases: any = {
         "http://a/b/c/d;p?q",
         "https://example.com/docs/guide/",
         "file:///C:/dir/file",
@@ -969,7 +976,21 @@ function M.seededReferencesResolveAsTheHostDoes()
         "mailto:x@y",
     }
     local references = corpus(424242, 1500)
-    local extra = {"g", "../g", "//g", "\\\\g\\h", "?y", "#s", "", "..", "/./g", "http:g", "foo:g", "C|/x", "..\\x"}
+    local extra: any = {
+        "g",
+        "../g",
+        "//g",
+        "\\\\g\\h",
+        "?y",
+        "#s",
+        "",
+        "..",
+        "/./g",
+        "http:g",
+        "foo:g",
+        "C|/x",
+        "..\\x"
+    }
     for _, value in ipairs(extra) do
         references[#references + 1] = value
     end
@@ -990,7 +1011,7 @@ function M.seededReferencesResolveAsTheHostDoes()
         local frozen = frozenProviderCase("reference", text, baseTexts[index])
         local portableUnavailable = parts == nil and resolved ~= nil and text:find("[\128-\255]")
         if frozen then
-            frozenCount = frozenCount + 1
+            frozenCount += 1
             test.eq(resolved and resolved:tostring() or false, frozenNative(frozen), label .. " frozen native")
             test.eq(parts and parts.text or false, frozen.portable, label .. " frozen portable")
         elseif not portableUnavailable then
@@ -1006,7 +1027,7 @@ function M.seededReferencesResolveAsTheHostDoes()
     end
 end
 
-function M.interningUsesNormalizedKeysAndPromotesCacheHits()
+function M.interningUsesNormalizedKeysAndPromotesCacheHits(): nil
     local uris = ready().URI
     local prefix = "https://cache.example/"
     local hot = assert(uris.of("HTTPS://CACHE.EXAMPLE/hot"))
