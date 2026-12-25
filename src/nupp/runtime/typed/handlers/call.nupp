@@ -87,8 +87,8 @@ local function foreignCall(ctx: voidptr, descriptor: uint64, pack: uint64): uint
     return guestforeign.call(ctx, descriptor, pack)
 end
 
-local function resultCount(pc: voidptr): uint64
-    return native.chooseWord(fieldC(pc) == 0, 1ULL, native.word(fieldC(pc)))
+local function resultCount(wanted: int64): uint64
+    return native.chooseWord(wanted == 0, 1ULL, native.word(wanted))
 end
 
 export function call(
@@ -109,7 +109,7 @@ export function call(
         pc,
         native.word(fieldA(pc)),
         native.word(fieldB(pc)),
-        resultCount(pc),
+        resultCount(fieldC(pc)),
         0ULL
     ) ~= ops.CALL_STARTED then
         return native.fail()
@@ -142,7 +142,7 @@ export function callimport(
         pc,
         native.word(fieldA(pc)),
         native.word(fieldB(pc)),
-        resultCount(pc),
+        resultCount(fieldC(pc)),
         0ULL
     ) ~= ops.CALL_STARTED then
         return native.fail()
@@ -176,7 +176,7 @@ export function callf(
         pc,
         native.word(fieldA(pc)),
         native.word(fieldB(pc)),
-        resultCount(pc),
+        resultCount(fieldC(pc)),
         0ULL
     ) ~= ops.CALL_STARTED then
         return native.fail()
@@ -209,7 +209,7 @@ export function calli(
         pc,
         native.word(fieldA(pc)),
         native.word(fieldB(pc)),
-        resultCount(pc),
+        resultCount(fieldC(pc)),
         0ULL
     ) ~= ops.CALL_STARTED then
         return native.fail()
