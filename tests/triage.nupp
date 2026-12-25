@@ -40,7 +40,7 @@ local RECORD: {string} = {
     -- a to f
     [==[
 absoluteentrytest             | port        | -                     | the tools: `nupp run` must derive an entry file's module identity from the project, independently of how the command line spells its path; keeps the process starts that test argument parsing
-allocatorcontracttest         | port        | -                     | the standard library: growable storage uses both providers; system arena and limit use matching cleanup
+allocatorcontracttest         | keep        | -                     | the standard library: growable storage uses both providers; system arena and limit use matching cleanup
 allowtest                     | port        | -                     | the checker: prelude warnings do not become type errors; every diagnostic carries a severity
 analysisquerytest             | port        | -                     | the project model: its cases
 annotationtest                | port        | -                     | the parser: policy annotations compose across types declarations members and regions; type qualifiers preserve borrowed function results
@@ -143,7 +143,7 @@ declaredmoduletest            | port        | -                     | the projec
 densecstwalktest              | port        | -                     | the compiler: dense children remain stable across analysis and queries
 deriveacceptancetest          | port        | -                     | comptime and derive: replaces compiler configuration boilerplate
 derivediagnostictest          | port        | -                     | comptime and derive: reports provider and schema failures at the declaration; requires resolved provider symbols
-deriveemissiontest            | port        | -                     | comptime and derive: records the exact runtime feature manifest; delimits the runtime from an emitted first line
+deriveemissiontest            | keep        | -                     | comptime and derive: records the exact runtime feature manifest; delimits the runtime from an emitted first line
 deriveexportprovidertest      | keep        | -                     | comptime and derive: attaches a derive through an export wrapper; publishes an exported record as its witness
 deriveexternalprovidertest    | keep        | -                     | comptime and derive: runs a provider naming its own module from outside the project
 deriveidentitytest            | port        | -                     | comptime and derive: rechecking a derived declaration is idempotent; fingerprints debug annotation changes
@@ -341,8 +341,8 @@ processtest                   | port        | -                     | the standa
 programgraphtest              | retire-with | optimizing-tier       | builds the old route's program graph, which optimizing-tier deletes
 projectchecktest              | port        | -                     | the project model: store keeps what it was given and forgets nothing live; check reuses unchanged modules and still reports them; drop the process starts a direct call can replace
 projectclinktest              | port        | -                     | the project model: c dependency links a static closure into its shared library; c dependency names its library relative to the module that loads it; drop the process starts a direct call can replace
-projectcrossaggregatetest     | port        | -                     | the project model: an aggregate build reports every platform refused; drop the process starts a direct call can replace
-projectcrosscontracttest      | port        | -                     | the project model: a binary for a selected platform is refused before building; drop the process starts a direct call can replace
+projectcrossaggregatetest     | keep        | -                     | the project model: an aggregate build reports every platform refused
+projectcrosscontracttest      | keep        | -                     | the project model: a binary for a selected platform is refused before building
 projectctest                  | port        | -                     | the project model: c dependency builds shared library and bindings; c dependency builds static archive; drop the process starts a direct call can replace
 projectexportedlayouttest     | port        | -                     | the project model: exported layout changes invalidate only their readers; drop the process starts a direct call can replace
 projectfilesystemtest         | port        | -                     | the project model: project fixtures write nested paths literally; canonical paths follow links and keep missing ones observable; drop the process starts a direct call can replace
@@ -445,7 +445,7 @@ templateresolutiontest        | port        | -                     | the projec
 templateresourcetest          | port        | -                     | the project templates: every built in template file is staged by the manifest; the built ins are the templates that are there
 templatesandboxtest           | port        | -                     | the project templates: a template cannot rebind the planners libraries; the path check does not ask the shared string library
 templatesubstitutiontest      | keep        | -                     | the project templates: substitution fills declared names; a doubled dollar is a literal opener
-templatetest                  | port        | -                     | the project templates: the app template checks builds tests and runs
+templatetest                  | keep        | -                     | the project templates: the app template checks builds tests and runs
 templatetreetest              | port        | -                     | the project templates: git directories are pruned at every depth; a symlink is reported rather than followed; drop the process starts a direct call can replace
 templatevariabletest          | port        | -                     | the project templates: a declared pattern is enforced in the templates own words; module name is the project name in luacase
 testcachetest                 | port        | -                     | the tools: unchanged passing packages hit and content changes miss; partial failed skipped and recent runs cannot populate the store; drop the process starts a direct call can replace
