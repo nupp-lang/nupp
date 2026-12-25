@@ -830,26 +830,48 @@ local function putWord(h: heap.Heap*, pack: uint64, key: uint64, value: uint64):
     put(h, pack, key, values.TAG_INTEGER | value)
 end
 
--- A frame's integer and float registers, as integers of their bits from
--- `key` on: integers first, then floats. They hold no references.
-local function saveWords(h: heap.Heap*, image: uint64, key: uint64, frame: voidptr): nil
+-- How many words a frame's registers take: one for each integer and float
+-- register and two for each 16-byte vector register.
+local function registerWords(frame: voidptr): uint64
+    return native.load64(
+        frame,
+        native.fieldOffset<frames.Frame>("integerCount")
+    ) + native.load64(
+        frame,
+        native.fieldOffset<frames.Frame>("floatCount")
+    ) + 2ULL * native.load64(frame, native.fieldOffset<frames.Frame>("vectorCount"))
+end
+
+-- Where word `slot` of `frame`'s registers lives: the integer window first,
+-- then the float window, then the vector window a word at a time.
+local function registerWord(frame: voidptr, slot: uint64): voidptr
     local integers = native.load64(frame, native.fieldOffset<frames.Frame>("integerCount"))
-    local count = integers + native.load64(frame, native.fieldOffset<frames.Frame>("floatCount"))
+    local floats = integers + native.load64(frame, native.fieldOffset<frames.Frame>("floatCount"))
+    if slot < integers then
+        return native.offset(
+            native.loadPointer(frame, native.fieldOffset<frames.Frame>("integers")),
+            native.index(slot * 8ULL)
+        )
+    elseif slot < floats then
+        return native.offset(
+            native.loadPointer(frame, native.fieldOffset<frames.Frame>("floats")),
+            native.index((slot - integers) * 8ULL)
+        )
+    end
+
+    return native.offset(
+        native.loadPointer(frame, native.fieldOffset<frames.Frame>("vectors")),
+        native.index((slot - floats) * 8ULL)
+    )
+end
+
+-- A frame's registers, as integers of their bits from `key` on, in
+-- registerWord's order. They hold no references.
+local function saveWords(h: heap.Heap*, image: uint64, key: uint64, frame: voidptr): nil
+    local count = registerWords(frame)
     local slot: uint64 = 0ULL
     while slot < count do
-        local bits: uint64 = 0ULL
-        if slot < integers then
-            bits = native.load64(
-                native.loadPointer(frame, native.fieldOffset<frames.Frame>("integers")),
-                native.index(slot * 8ULL)
-            )
-        else
-            bits = native.load64(
-                native.loadPointer(frame, native.fieldOffset<frames.Frame>("floats")),
-                native.index((slot - integers) * 8ULL)
-            )
-        end
-        local word = ints.make(h, bits)
+        local word = ints.make(h, native.load64(registerWord(frame, slot), 0))
         local mark = collector.scopeOpen(h)
         collector.scopePush(h, word)
         put(h, image, key + slot, word)
@@ -860,27 +882,14 @@ end
 
 -- The registers saveWords wrote, back into `frame`.
 local function restoreWords(image: uint64, key: uint64, frame: voidptr): nil
-    local integers = native.load64(frame, native.fieldOffset<frames.Frame>("integerCount"))
-    local count = integers + native.load64(frame, native.fieldOffset<frames.Frame>("floatCount"))
+    local count = registerWords(frame)
     local slot: uint64 = 0ULL
     while slot < count do
         local word = valueAt(image, key + slot)
         if not ints.isInteger(word) then
             error("snapshot: invalid coroutine register")
         end
-        if slot < integers then
-            native.store64(
-                native.loadPointer(frame, native.fieldOffset<frames.Frame>("integers")),
-                native.index(slot * 8ULL),
-                ints.bitsOf(word)
-            )
-        else
-            native.store64(
-                native.loadPointer(frame, native.fieldOffset<frames.Frame>("floats")),
-                native.index((slot - integers) * 8ULL),
-                ints.bitsOf(word)
-            )
-        end
+        native.store64(registerWord(frame, slot), 0, ints.bitsOf(word))
         slot = slot + 1ULL
     end
 end
@@ -1058,12 +1067,11 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
         then
             error("snapshot: a coroutine frame waits on a call a checkpoint cannot resume")
         end
-        if native.load64(frame, native.fieldOffset<frames.Frame>("vectorCount")) ~= 0ULL
-            or native.load64(frame, native.fieldOffset<frames.Frame>("objectBytes")) ~= 0ULL
+        if native.load64(frame, native.fieldOffset<frames.Frame>("objectBytes")) ~= 0ULL
             or native.load64(frame, native.fieldOffset<frames.Frame>("spillBytes")) ~= 0ULL
             or native.load64(frame, native.fieldOffset<frames.Frame>("cleanupCursor")) ~= 0ULL
         then
-            error("snapshot: a coroutine frame holds vector, object or spill storage")
+            error("snapshot: a coroutine frame holds object or spill storage")
         end
         at = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
         remaining = remaining - 1ULL
@@ -1139,8 +1147,7 @@ local function checkpointInfo(c: voidptr, id: uint64): uint64
         native.loadPointer(c, native.fieldOffset<catalog.Catalog>("infos")),
         native.index(id * native.sizeOf<frames.FunctionInfo>())
     )
-    if native.load64(info, native.fieldOffset<frames.FunctionInfo>("vectorCount")) ~= 0ULL
-        or native.load64(info, native.fieldOffset<frames.FunctionInfo>("objectBytes")) ~= 0ULL
+    if native.load64(info, native.fieldOffset<frames.FunctionInfo>("objectBytes")) ~= 0ULL
         or native.load64(info, native.fieldOffset<frames.FunctionInfo>("spillBytes")) ~= 0ULL
     then
         error("snapshot: unsupported coroutine function frame")
@@ -1178,10 +1185,14 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
         then
             error("snapshot: invalid coroutine frame identity or window")
         end
+        -- Two words of each vector register, as saveWords writes them.
         local registers = native.load64(
             info,
             native.fieldOffset<frames.FunctionInfo>("integerCount")
-        ) + native.load64(info, native.fieldOffset<frames.FunctionInfo>("floatCount"))
+        ) + native.load64(
+            info,
+            native.fieldOffset<frames.FunctionInfo>("floatCount")
+        ) + 2ULL * native.load64(info, native.fieldOffset<frames.FunctionInfo>("vectorCount"))
         local first = SAVED_VALUE_COUNT + 1ULL + wordAt(image, SAVED_VALUE_COUNT)
         local register: uint64 = 0ULL
         while register < registers do
