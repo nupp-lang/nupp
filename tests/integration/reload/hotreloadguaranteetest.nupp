@@ -2,10 +2,8 @@
 -- enforce them. The runner executes every referenced case in its owning suite;
 -- this suite keeps a documentation edit from relying on a renamed or removed
 -- case without replacing its coverage.
-local loader: any = require
-
 local suites: any = {
-    cheadertest = loader("compiler.interop.cheadertest"),
+    cheadertest = require("tests.compiler.interop.cheadertest"),
     hotreloadwatchtest = require("tests.integration.reload.hotreloadwatchtest"),
     hotreloadsessiontest = require("tests.integration.reload.hotreloadsessiontest"),
     hotreloadnativetest = require("tests.integration.reload.hotreloadnativetest"),
