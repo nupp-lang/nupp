@@ -10,14 +10,10 @@
 local test = require("assert")
 local conformance = require("tests.helpers.conformance")
 
--- The snapshot cases fail before they reach a typed frame. A program
--- compiled while the suite runs is a module instance, whose requires go
--- through its environment (nupp.compiler.vm.corechunk), and the core call
--- modules it may reach that way (nupp.runtime.corecallvalues) leave out
--- `nupp.runtime.hostcalls`, so its snapshot calls read fields of an empty
--- module. Only the guest catalogs built with the core
--- (tests/core/catalog-frame-arrays.nupp) can snapshot a thread today.
-local INTERPRETER = {pending = "core-interpreter"}
+-- The snapshot cases checkpoint the coroutine through `nupp.vm.snapshot`,
+-- which a program compiled while the suite runs reaches through its
+-- environment as any module, rather than through the host's own calls,
+-- which only a module built with the core calls.
 
 -- Yields its argument, then yields the pack it is resumed with, then
 -- returns its argument. A function's arguments start at value slot 1, after
@@ -117,11 +113,11 @@ conformance.case(
             conformance.runCode(
                 code,
                 [[
-const hostcalls = require("nupp.runtime.hostcalls")
+const snapshots = require("nupp.vm.snapshot")
 local co = coroutine.create(body)
 local ok, sent = coroutine.resume(co, 7)
 assert(ok and sent == 7 and coroutine.status(co) == "suspended")
-local restored = hostcalls.snapshotrestorethread(hostcalls.snapshotthreadstate(co))
+local restored = snapshots.loadThread(snapshots.saveThread(co))
 assert(restored ~= co and coroutine.status(restored) == "suspended")
 local resumed, answer = coroutine.resume(restored)
 assert(resumed, answer)
@@ -130,8 +126,7 @@ return answer as int64
             ),
             40
         )
-    end,
-    INTERPRETER
+    end
 )
 
 conformance.case(
@@ -163,11 +158,11 @@ conformance.case(
             conformance.runCode(
                 code,
                 [[
-const hostcalls = require("nupp.runtime.hostcalls")
+const snapshots = require("nupp.vm.snapshot")
 local co = coroutine.create(body)
 local ok, sent = coroutine.resume(co, 7)
 assert(ok and sent == 7 and coroutine.status(co) == "suspended")
-local restored = hostcalls.snapshotrestorethread(hostcalls.snapshotthreadstate(co))
+local restored = snapshots.loadThread(snapshots.saveThread(co))
 local resumed, answer = coroutine.resume(restored)
 assert(resumed, answer)
 return answer as int64
@@ -175,8 +170,7 @@ return answer as int64
             ),
             38
         )
-    end,
-    INTERPRETER
+    end
 )
 
 conformance.case("typed-bytecode#suspension", "AWAIT.V parks a task until its driver runs it again", function(): nil
