@@ -1674,6 +1674,52 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
     end
 end
 
+-- The benchmark process suites and the checked guest tier have legs of their
+-- own. Each runs when its surface is selected, also beside a suite-only
+-- change, and in no other leg.
+function M.selectedSurfacesRunInTheirOwnLegs()
+    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    local groups = dofile("tests/groups.lua")
+    local wanted = {
+        linux = {
+            ["tier-up"] = {select = "--case-shards=" .. table.concat(groups["tier-up"], ","), legs = 2},
+            measurement = {select = "--group=measurement", legs = 2},
+        },
+        ["windows-arm64"] = {["tier-up"] = {kind = "win64-tier", select = "", legs = 1}},
+        macos = {},
+    }
+
+    local function owned(legs, surface, plan)
+        local shards = {}
+        for _, leg in ipairs(legs) do
+            if leg.surface == surface then
+                test.eq(leg.kind, plan.kind or "lane")
+                test.eq(leg.select, plan.select)
+                test.eq(leg.shards, plan.legs)
+                test(not shards[leg.shard], leg.id .. " runs once")
+                shards[leg.shard] = true
+            end
+        end
+        test.eq(#shards, plan.legs, surface .. " runs every shard")
+    end
+
+    for _, platform in ipairs(composer.platforms) do
+        for _, leg in ipairs(composer.compose(platform, true, true)) do
+            test(not leg.surface, leg.name .. " runs only when its surface is selected")
+        end
+        for surface, plan in pairs(wanted[platform.key]) do
+            local selected = {[surface] = true}
+            local full = composer.compose(platform, false, false, false, selected)
+            owned(full, surface, plan)
+            test.eq(#full, #composer.compose(platform, false, false) + plan.legs, "no other surface's leg runs")
+            owned(composer.changedSuites(platform, {"filestest"}, groups, selected), surface, plan)
+            if platform.key == "windows-arm64" then
+                owned(composer.compose(platform, false, false, true, selected), surface, plan)
+            end
+        end
+    end
+end
+
 function M.suiteDependenciesKeepLiteralImportsInEveryQuoteForm()
     local policy = dofile("scripts/test-selection.lua")
     local path = "tests/a/leaftest.nupp"
