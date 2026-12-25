@@ -4,10 +4,17 @@ Types as flat arrays (specs/todo/compiler/incremental-core.md, "Flat data").
 Every type the session meets is given a 32-bit ID, and the ID indexes arrays of
 its tag code and its operand range: the IDs of the types it is built from, in
 `operands` from `firsts[id]` for `counts[id]` entries, worked out the first time
-a reader asks for them. Two types have the same
-ID exactly when they have the same `id`, so type equality is an integer
-comparison, and it holds across two tables that materialize one interned type,
-which object identity does not.
+a reader asks for them. Two types have the same ID exactly when they are the same
+type, so type equality is an integer comparison, and it holds across two tables
+that materialize one interned type, which object identity does not.
+
+An ID is found by the table first. A table the session has not met yet takes the
+ID of a type met under the same `id` only when it is that type: the same tag and
+the same fields, a type in a field compared by its own ID, and a nominal type by
+the declaration it was made for. An `id` is a serial of the process that made the
+type, so a type restored from another run can carry the `id` of a different type
+made in this one; it is then given an ID of its own, and the two never share an
+answer the relation cached.
 
 The record types are still what the checker reads. This table is the layer it
 moves onto: the subtyping relation caches its answers by the pair of IDs
@@ -100,8 +107,12 @@ end
 
 --- A session's flat types.
 export type Table = {
-    --- The ID of each type `id` met so far.
-    ids: {[string]: integer},
+    --- The ID of each type table met so far.
+    byTable: {[types.Type]: integer},
+
+    --- The IDs of the types met under each `id`, which is more than one only when
+    --- distinct types carry the same `id`.
+    ids: {[string]: {integer}},
 
     tags: {integer},
     firsts: {integer},
@@ -116,7 +127,18 @@ export type Table = {
 
 --- An empty table.
 export function new(): Table
-    return {ids = {}, tags = {}, firsts = {}, counts = {}, operands = {}, records = {}, count = 0}
+    return {
+        byTable = setmetatable({}, {
+            __mode = "k"
+        }) as {[types.Type]: integer},
+        ids = {},
+        tags = {},
+        firsts = {},
+        counts = {},
+        operands = {},
+        records = {},
+        count = 0,
+    }
 end
 
 -- Whether `value` is a type record rather than a plain table a type holds.
@@ -163,25 +185,97 @@ local function collect(flat: Table, value: any, depth: integer, out: {integer})
     end
 end
 
+local sameType: function(flat: Table, a: types.Type, b: types.Type): boolean
+
+-- Whether two field values are the same: one value, two types with one ID, or two
+-- plain tables, such as a union's members, holding the same values in turn.
+local function sameValue(flat: Table, a: any, b: any, depth: integer): boolean
+    if rawequal(a, b) then
+        return true
+    end
+    if type(a) ~= "table" or type(b) ~= "table" then
+        return false
+    end
+    if isType(a) and isType(b) then
+        -- A type the factory has not published yet has no ID to compare.
+        if (a as types.Type).id == "" or (b as types.Type).id == "" then
+            return false
+        end
+        return idOf(flat, a as types.Type) == idOf(flat, b as types.Type)
+    end
+    if isType(a) or isType(b) or depth == 0 then
+        return false
+    end
+    for key, value in pairs(a) do
+        if not sameValue(flat, value, b[key], depth - 1) then
+            return false
+        end
+    end
+    for key in pairs(b) do
+        if a[key] == nil then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- Whether `b`, a table met under `a`'s `id`, is the type `a` is. A nominal type is
+-- its declaration, so it is the same only as a nominal made for the same one.
+sameType = function(flat: Table, a: types.Type, b: types.Type): boolean
+    if a.tag ~= b.tag then
+        return false
+    end
+    if a.tag == "nominal" then
+        const left, right = a as any, b as any
+        return left.declarationKey ~= nil and left.declarationKey == right.declarationKey and left.name == right.name
+    end
+    for key, value in pairs(a as {[any]: any}) do
+        if key ~= "id" and not sameValue(flat, value, (b as any)[key], 2) then
+            return false
+        end
+    end
+    for key in pairs(b as {[any]: any}) do
+        if (a as any)[key] == nil then
+            return false
+        end
+    end
+
+    return true
+end
+
 --- The ID of `ty`, giving it one, with its tag, the first time.
 ---
 --- @raises string when the table already holds 2^32 - 1 types, or `ty` has an empty
 --- `id`, which only a type the factory has not published yet carries
 idOf = function(flat: Table, ty: types.Type): integer
-    local key = ty.id
-    local found = flat.ids[key]
+    local found = flat.byTable[ty]
     if found then
         return found
     end
+    local key = ty.id
     if key == "" then
         error("types.flat: a type with no id yet has no flat ID", 2)
+    end
+    local named = flat.ids[key]
+    if named then
+        for _, candidate in ipairs(named) do
+            if sameType(flat, flat.records[candidate], ty) then
+                flat.byTable[ty] = candidate
+                return candidate
+            end
+        end
+    else
+        named = {}
+        flat.ids[key] = named
     end
     if flat.count >= MAX_ID then
         error("types.flat: more types than 32-bit IDs", 2)
     end
     const id = flat.count + 1
     flat.count = id
-    flat.ids[key] = id
+    named[#named + 1] = id
+    flat.byTable[ty] = id
     flat.records[id] = ty
     flat.tags[id] = TAG_CODES[ty.tag] or 0
 

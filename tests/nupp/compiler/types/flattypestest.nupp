@@ -1,6 +1,7 @@
 -- Flat types (specs/todo/compiler/incremental-core.md, task incr-types): every
 -- type has a 32-bit ID indexing its tag and operands, two tables for one
--- interned type share it, and the subtyping relation caches by the pair of IDs.
+-- interned type share it, two types that only share an `id` do not, and the
+-- subtyping relation caches by the pair of IDs.
 module nupp.compiler.types.flattypestest
 
 local test = require("assert")
@@ -36,6 +37,25 @@ export function aSecondTableForATypeHasItsId(): nil
     test.truthy(copy ~= union)
     test.eq(flat.id(t, copy), flat.id(t, union))
     test.eq(flat.pairKey(t, copy, types.string), flat.pairKey(t, union, types.string))
+end
+
+export function typesThatOnlyShareAnIdKeepTheirOwnIds(): nil
+    -- A type restored from another run can carry the `id` this process gave a
+    -- different type, as two runs' serials coincide.
+    local t = flat.new()
+    local ints = types.array(types.integer)
+    local strings = materialized(types.array(types.string)) as any
+    strings.id = ints.id
+    test.truthy(flat.id(t, strings) ~= flat.id(t, ints), "a different type under the same id")
+    test.eq(flat.same(t, strings, ints), false)
+    test.eq(flat.id(t, materialized(ints)), flat.id(t, ints), "a copy of the type still shares its ID")
+    local wanted = types.array(types.string)
+    test.eq(relations.isA(ints, wanted), false)
+    test.eq(relations.isA(strings as types.Type, wanted), true, "the relation does not reuse the other type's answer")
+    local first = types.nominal("FlatSame", "record")
+    local second = types.nominal("FlatSame", "record") as any
+    second.id = first.id
+    test.truthy(flat.id(t, second) ~= flat.id(t, first), "a nominal is its own declaration")
 end
 
 export function operandsAreTheTypesATypeIsBuiltFrom(): nil

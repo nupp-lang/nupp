@@ -220,12 +220,13 @@ end
 relations.disjoint = disjoint
 
 --- Results already computed, keyed on the pair of both types' flat IDs
---- (`nupp.compiler.types.flat`), so two tables for one interned type share them.
+--- (`nupp.compiler.types.flat`), so two tables for one interned type share them
+--- and two types that only carry the same `id` do not.
 local cache: {[integer]: boolean | string} = {}
 
 -- The process's flat types, whose IDs key the answers.
 local flatSession = flatTypes.session()
-local flatIds = flatSession.ids
+local flatIds = flatSession.byTable
 
 ----------------------------------------------------------------------------
 -- The answer cache
@@ -2195,8 +2196,8 @@ isA = function(a: Type, b: Type): boolean, string?
     -- share. A type the factory has not published yet has no ID and is not cached.
     local cacheKey: integer? = nil
     if a.id ~= "" and b.id ~= "" then
-        local ia = flatIds[a.id] or flatTypes.id(flatSession, a)
-        local ib = flatIds[b.id] or flatTypes.id(flatSession, b)
+        local ia = flatIds[a] or flatTypes.id(flatSession, a)
+        local ib = flatIds[b] or flatTypes.id(flatSession, b)
         cacheKey = ia * 4294967296 + ib
     end
     local hit: (boolean | string)? = nil
