@@ -1475,7 +1475,7 @@ return use
         wrong = "local function wait(): nil\n    coroutine.yield()\nend\n\n" .. "@nosuspend do\n    wait()\nend\n",
         right = "local function finish(): nil\nend\n\n" .. "@nosuspend do\n    finish()\nend\n",
         related = {"NUPP2602", "NUPP2603"},
-        docs = "docs/learn/runtime/concurrency/suspension.md#non-suspending-regions",
+        docs = "docs/learn/runtime/concurrency/suspension.md#non-suspending-functions",
     },
     {
         code = "NUPP2702",
@@ -1635,7 +1635,7 @@ ENTRIES[
     wrong = "local function build(): nil\n    local values = {}\nend\n\n@noalloc do\n    build()\nend\n",
     right = "local function update(): nil\n    local n = 1\nend\n\n@noalloc do\n    update()\nend\n",
     related = {"NUPP2112", "NUPP2711"},
-    docs = "docs/learn/language/effects.md#allocation-and-raising-regions",
+    docs = "docs/learn/language/effects.md#allocation-and-raising-checks",
 }
 
 ENTRIES[
@@ -1650,7 +1650,7 @@ ENTRIES[
     wrong = "local function fail(): nil\n    error('failed')\nend\n\n@noraise do\n    fail()\nend\n",
     right = "local function finish(): nil\nend\n\n@noraise do\n    finish()\nend\n",
     related = {"NUPP2112", "NUPP2710"},
-    docs = "docs/learn/language/effects.md#allocation-and-raising-regions",
+    docs = "docs/learn/language/effects.md#allocation-and-raising-checks",
 }
 
 ENTRIES[#ENTRIES + 1] = {

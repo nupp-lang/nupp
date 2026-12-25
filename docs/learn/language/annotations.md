@@ -225,11 +225,34 @@ and `(@unsafe pointer)[0]` does not authorize indexing. A `switch`
 expression includes its selector, guards and arms, retaining lazy execution.
 
 Permission ends with the annotated construct and resets in every nested
-function body, including an immediately called literal. Function and type
-declarations, function literals, fields, foreign declarations and whole files
-are unsupported targets. Annotate operations inside functions; write
-`return @unsafe expression` or `yield @unsafe expression` for terminal values.
-GPU kernels reject unsafe operations.
+function body, including an immediately called literal. Type declarations,
+function literals, fields, foreign declarations and whole files are unsupported
+targets. Write `return @unsafe expression` or `yield @unsafe expression` for
+terminal values. GPU kernels reject unsafe operations.
+
+### Unsafe functions
+
+On a function declaration `@unsafe` means something else, as `unsafe fn` does in
+Rust: the caller has to uphold a contract the checker cannot see, so every call
+needs `@unsafe`. The body is checked like any other, so its own unsafe
+operations are still annotated one by one.
+
+```nupp
+@unsafe
+local function first(borrows pointer: int32*): integer
+    return @unsafe pointer[0]
+end
+
+local function read(borrows pointer: int32*): integer
+    return @unsafe first(pointer)
+end
+
+print(read)
+```
+
+The requirement is part of the function's type, written
+`@unsafe function(...)`. A copy of the function still needs `@unsafe` to call,
+and a slot that does not ask for an `@unsafe function` refuses one.
 
 Ownership transfers remain explicit: `@unsafe own.release(owner)` consumes an
 affine obligation without cleanup, and `@unsafe own.adopt<Owner>(raw)` creates

@@ -437,10 +437,12 @@ with `@effects` as an optional checked contract. The core adds four rules.
 4. **Paths are interned.** Effect paths are identifiers interned with the
    module's other names, keyed in the incremental cache like any other fact.
 
-`@noalloc`, `@noraise` and `@nosuspend` keep their meaning. `@nogc do ... end`
-is a new compile-time check: allocation is allowed inside it, but every
-allocation must be placed off the collected heap, and a fallback is a compile
-error with its reason. It adds no runtime behavior.
+`@noalloc`, `@noraise` and `@nosuspend` keep their meaning, written on a
+function rather than a `do` block. `@nogc` on a function is a new compile-time
+check: allocation is allowed in its body, but every allocation must be placed
+off the collected heap, and a fallback is a compile error with its reason. It
+adds no runtime behavior. `@unsafe do ... end` is the one annotated block that
+stays, and `@unsafe` on a function means each call needs `@unsafe`.
 
 ### Predicate refinements
 

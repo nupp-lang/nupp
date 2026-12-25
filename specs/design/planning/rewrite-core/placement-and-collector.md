@@ -69,8 +69,8 @@ Owned storage carries a value the checker proves uniquely owned. Consuming one
 through `takes` and building a value of the same layout reuses its memory, as
 stage A4b of allocation elimination describes.
 
-`@nogc do ... end` is a compile-time check like `@noalloc`. It admits every
-class but the collected heap, so a frame loop may allocate frame and region
+`@nogc` on a function is a compile-time check like `@noalloc`. It admits every
+class but the collected heap, so a frame function may allocate frame and region
 storage and still be refused the moment one site falls back. It changes no
 code. The compiler reports each fallback with its reason, whether or not a
 region asks for the guarantee.

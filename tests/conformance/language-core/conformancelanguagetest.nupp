@@ -486,19 +486,22 @@ local record Box
     value: string
 end
 local keep: Array<Box> = {}
-@nogc do
-    local count: i64 = #keep
+@nogc
+local function count(): i64
+    return #keep
 end
-return #keep
+return count()
 ]]
         local refused = [[
 local record Box
     value: string
 end
 local keep: Array<Box> = {}
-@nogc do
+@nogc
+local function grow(): nil
     keep:push(Box(value = "escapes"))
 end
+grow()
 return #keep
 ]]
         conformance.refuses(accepted, refused)

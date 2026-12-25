@@ -496,8 +496,8 @@ graph TD
   - [ ] `collector-allocation-fast-path` Inline the collected-heap allocation fast path (R12)
     - Stencil and optimized code allocate from the size class's free list inline, and the collection accounting, safepoint and slow-path tests pass with the fast path on.
   - [ ] `collector-fallback-report` Report every collected-heap fallback (R12)
-    - Door: one-way: `@nogc do ... end` becomes public.
-    - The compiler writes the fallback report [collector fallbacks](../performance/performance-gates.md#collector-fallbacks) defines for each idiomatic fixture, and `@nogc` refuses a block in which one site falls back, naming the reason, by an in-process test.
+    - Door: one-way: `@nogc` on a function becomes public.
+    - The compiler writes the fallback report [collector fallbacks](../performance/performance-gates.md#collector-fallbacks) defines for each idiomatic fixture, and `@nogc` refuses a function in which one site falls back, naming the reason, by an in-process test.
   - [ ] `collector-budgets-measured` Measure the collector against its budgets (R12)
     - `bench/collector/run` on both machines records barrier cost with history off and on, minor collection latency and promotion, slice overrun and resident memory, and the phase PR records them.
     - Card size and slice length keep their defaults unless a measured value makes no workload worse on pause, throughput or resident memory, and the record says why for each.
