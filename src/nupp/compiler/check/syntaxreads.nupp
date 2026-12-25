@@ -6,66 +6,21 @@ Syntax reads for checker passes that walk nodes of many kinds, through a run's
 A pass that knows a node's kind reads it through that kind's accessor in
 `nupp.compiler.syntax.syntaxfields`. The statement and control-flow passes read
 fields off nodes whose kind the code around them does not name, so they read
-through `field` here: a production field of an indexed node comes from the
-arrays, and anything else, a record the checker made, a detached rewrite, or an
-attribute or fact the parser or checker left on the record, comes from the
-record as it did before.
+through `field` here, which answers what the record holds, as the view answers
+a production field, and as a record the checker made, a detached rewrite, or an
+attribute or fact the parser or checker left on the record is read.
 ]]
 module nupp.compiler.check.syntaxreads
 
-local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 
 local type View = syntaxview.View
 
--- One production field: where it is in its kind and how it is read.
-local type Entry = {
-    code: integer,
-    list: boolean,
-    token: boolean,
-    accessor: string
-}
-
--- Each kind code's fields, by name.
-local ENTRIES: {{[string]: Entry}} = {}
-for kindCode, fields in ipairs(syntaxtree.FIELDS) do
-    local entries: {[string]: Entry} = {}
-    for code, item in ipairs(fields) do
-        entries[
-            item.name
-        ] = {
-            code = code,
-            list = item.list,
-            token = item.token,
-            accessor = syntaxtree.KIND_NAMES[kindCode] .. "." .. item.name
-        }
-    end
-    ENTRIES[kindCode] = entries
-end
-
---- Field `name` of `record`, read through `view` where it is a production field
---- of an indexed node and from the record otherwise.
+--- Field `name` of `record`. The view answers a production field of an indexed
+--- node with what its record holds, as it answers anything else, so the record
+--- is read directly.
 export function field(view: View?, record: any, name: string): any
-    local index = view and syntaxview.at(view, record)
-    if not index then
-        return record[name]
-    end
-    local kindCode = (view as View).tree.kinds[index]
-    local entry = ENTRIES[kindCode][name]
-    if not entry then
-        return record[name]
-    end
-    if entry.list then
-        if entry.token then
-            return syntaxview.tokens(view as View, record, kindCode, entry.code, name, entry.accessor)
-        end
-        return syntaxview.nodes(view as View, record, kindCode, entry.code, name, entry.accessor)
-    end
-    if entry.token then
-        return syntaxview.token(view as View, record, kindCode, entry.code, name, entry.accessor)
-    end
-
-    return syntaxview.node(view as View, record, kindCode, entry.code, name, entry.accessor)
+    return record[name]
 end
 
 --- The kind of `record`: a node's from the arrays, a token's or an unindexed
