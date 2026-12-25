@@ -387,6 +387,14 @@ conformance.case("language-core#errors", "a failed assert panics with its messag
     )
 end)
 
+-- Today's core reads nil past the end of the array, which the function's
+-- int64 result refuses; it once ended the entry as invalid instead of raising.
+conformance.case("language-core#errors", "an index past the end of an array panics", function(): nil
+    conformance.traps(
+        "local function at(values: {int64}, index: int64): int64\n    return values[index]\nend\nreturn at({1, 2, 3}, 4)\n"
+    )
+end)
+
 conformance.case(
     "language-core#errors",
     "general pcall is retired",
