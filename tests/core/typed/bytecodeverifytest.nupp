@@ -14,8 +14,8 @@ local codesection: any = loader("nupp.core.bytecode.loader")
 local M = {}
 
 -- The real table, and one with the opcodes no family declares yet: one that
--- suspends, one that reads the constant pool, calls, stores, a span's count
--- and an access that cites a bounds fact.
+-- suspends, one that reads the constant pool, stores, a span's count and an
+-- access that cites a bounds fact.
 local CODES = words.opcodeTable()
 
 -- A fixture opcode numbered `number`.
@@ -52,12 +52,6 @@ local FIXTURES = (function(): any
     end
     list[#list + 1] = fixture(200, "YIELD", {}, nil, nil, true)
     list[#list + 1] = fixture(201, "K.POOL", {field("i", "def", 1), field("k", "use", 4)}, nil, "i64")
-    list[
-        #list + 1
-    ] = fixture(202, "CALL", {field("i", "def", 1), field("i", "use", 2), field("k", "use", 4)}, "call", "function")
-    list[
-        #list + 1
-    ] = fixture(203, "CALLC", {field("i", "def", 1), field("i", "use", 2), field("k", "use", 4)}, "callc", "csig")
     list[
         #list + 1
     ] = fixture(204, "STOREF.GC", {field("v", "use", 1), field("v", "use", 2), field("n", "use", 3)}, "store.gc")
@@ -428,24 +422,25 @@ local function refusedIn(image: any, word: integer, why: string): nil
     test(problem:find(why, 1, true) ~= nil, ("%q is not %q"):format(problem, why))
 end
 
--- An image whose first function calls `opcode` with constant `entry`, and
--- whose second takes and gives an integer.
+-- An image whose first function calls `opcode` with constant `entry`: the
+-- callee in value slot 0, one argument after it and one result landing
+-- there. Its second function takes and gives one value.
 local function calling(opcode: string, entry: any, edit: (function(any): nil)?): any
     local caller = framed(
         {
-            {"ENTER", 2, 0, 0},
-            {opcode, 0, 1, 0},
+            {"ENTER", 0, 0, 0},
+            {opcode, 0, 1, 1, 0},
             {"JMP", "@3"}
         },
-        {"raw", "raw"},
+        {"box", "box"},
         function(made: any): nil
             made.pool = {entry}
             made.layout.safepoints = {{position = 1, live = {}}}
         end
     )
-    local callee = framed({{"ENTER", 1, 0, 0}, {"JMP", "@2"}}, {"raw"}, function(made: any): nil
+    local callee = framed({{"ENTER", 0, 0, 0}, {"JMP", "@2"}}, {"box"}, function(made: any): nil
         made.name = "callee"
-        made.signature = {params = {"i"}, results = {"i"}, suspends = false}
+        made.signature = {params = {"v"}, results = {"v"}, suspends = false}
     end)
     local image = {functions = {caller, callee}, imports = {}, csigs = {}}
     if edit ~= nil then
@@ -464,14 +459,14 @@ function M.callsMatchTheSignaturesTheyCall(): nil
             image.functions[2].signature.params = {"f"}
         end),
         1,
-        "passes (i) to a function taking (f)"
+        "passes (v) to a function taking (f)"
     )
     refusedIn(
         calling("CALL", known, function(image: any): nil
             image.functions[2].signature.results = {}
         end),
         1,
-        "takes (i) from a function giving ()"
+        "takes (v) from a function giving ()"
     )
     refusedIn(
         calling("CALL", known, function(image: any): nil
@@ -480,12 +475,15 @@ function M.callsMatchTheSignaturesTheyCall(): nil
         1,
         "calls function 1, which has no signature"
     )
-    -- Ids past the image's functions are its imports.
+    -- Ids past the image's functions are its imports, which CALLIMPORT calls
+    -- and CALL does not.
     local imported = function(image: any): nil
-        image.imports = {{params = {"i"}, results = {"i"}, suspends = false}}
+        image.imports = {{params = {"v"}, results = {"v"}, suspends = false}}
     end
-    test.eq(refusalIn(calling("CALL", {kind = "function", value = 2}, imported)), "")
-    refusedIn(calling("CALL", {kind = "function", value = 3}, imported), 1, "calls function 3 of 2 and 1 imports")
+    test.eq(refusalIn(calling("CALLIMPORT", {kind = "function", value = 2}, imported)), "")
+    refusedIn(calling("CALLIMPORT", {kind = "function", value = 3}, imported), 1, "calls function 3 of 2 and 1 imports")
+    refusedIn(calling("CALL", {kind = "function", value = 2}, imported), 1, "calls function 2 of 2")
+    refusedIn(calling("CALLIMPORT", known, imported), 1, "imports function 1, one of the image's 2")
     -- A call names a function constant, and a call is a safepoint.
     refusedIn(calling("CALL", {kind = "i64", value = 1}), 1, "of kind i64, where CALL reads kind function")
     refusedIn(
@@ -506,33 +504,76 @@ function M.cCallsMatchTheirCSignature(): nil
     test.eq(
         refusalIn(
             calling("CALLC", entry, function(image: any): nil
-                image.csigs = {{params = {"i"}, results = {"i"}, suspends = false}}
+                image.csigs = {{params = {"v"}, results = {"v"}, suspends = false}}
             end)
         ),
         ""
     )
     refusedIn(
         calling("CALLC", entry, function(image: any): nil
-            image.csigs = {{params = {"i", "i"}, results = {"i"}, suspends = false}}
+            image.csigs = {{params = {"v", "v"}, results = {"v"}, suspends = false}}
         end),
         1,
-        "passes (i) to a function taking (i, i)"
+        "passes (v) to a function taking (v, v)"
     )
+end
+
+-- A function that calls with `instruction` over value slots `kinds`, its
+-- safepoint at the call keeping `live`, then reads value slot `read`.
+local function callingThrough(instruction: {any}, kinds: {string}, live: {integer}, read: integer?): any
+    local instructions: {any} = {{"ENTER", 0, 0, 0}, instruction}
+    if read ~= nil then
+        instructions[#instructions + 1] = {"MOV.V", read, read}
+    end
+    instructions[#instructions + 1] = {"JMP", "@" .. #instructions + 1}
+
+    return {
+        functions = {
+            framed(instructions, kinds, function(made: any): nil
+                made.layout.safepoints = {{position = 1, live = live}}
+            end)
+        }
+    }
+end
+
+function M.callsKeepTheirArgumentsAndResultsInTheValueWindow(): nil
+    local kinds = {"box", "box", "box"}
+    -- A function value takes its arguments after it, and its results land
+    -- there: CALLF and CALLI name no constant.
+    test.eq(refusalIn(callingThrough({"CALLF", 0, 2, 1}, kinds, {})), "")
+    test.eq(refusalIn(callingThrough({"CALLI", 0, 1, 2, 4}, kinds, {})), "")
+    refusedIn(
+        callingThrough({"CALLF", 0, 3, 1}, kinds, {}),
+        1,
+        "calls with value slots 0 to 3, past a value window of 3"
+    )
+    refusedIn(callingThrough({"CALLF", 1, 0, 2}, kinds, {}), 1, "calls with value slots 1 to 3")
+    -- Wanting no results still writes the first argument slot.
+    refusedIn(callingThrough({"CALLF", 2, 0, 0}, kinds, {}), 1, "calls with value slots 2 to 3")
+    local unmarked = callingThrough({"CALLF", 0, 1, 1}, kinds, {})
+    unmarked.functions[1].layout.safepoints = {}
+    refusedIn(unmarked, 1, "CALLF has no safepoint record")
+    -- The call defines the slots its results land in, so a read of one after
+    -- it needs no record; a read of the callee does.
+    test.eq(refusalIn(callingThrough({"CALLF", 0, 2, 2}, kinds, {}, 2)), "")
+    test.eq(refusalIn(callingThrough({"CALLF", 0, 1, 1}, kinds, {0}, 0)), "")
+    refusedIn(callingThrough({"CALLF", 0, 1, 1}, kinds, {}, 0), 1, "the safepoint leaves out live value slot 0")
+    refusedIn(callingThrough({"CALLF", 0, 1, 1}, kinds, {}, 2), 1, "the safepoint leaves out live value slot 2")
 end
 
 function M.onlyASuspendingFunctionCallsOneThatMaySuspend(): nil
     local suspending = function(image: any): nil
-        image.imports = {{params = {"i"}, results = {"i"}, suspends = true}}
+        image.imports = {{params = {"v"}, results = {"v"}, suspends = true}}
     end
     local entry = {kind = "function", value = 2}
     refusedIn(
-        calling("CALL", entry, suspending),
+        calling("CALLIMPORT", entry, suspending),
         1,
-        "CALL calls a function that may suspend in a function that may not"
+        "CALLIMPORT calls a function that may suspend in a function that may not"
     )
     test.eq(
         refusalIn(
-            calling("CALL", entry, function(image: any): nil
+            calling("CALLIMPORT", entry, function(image: any): nil
                 suspending(image)
                 image.functions[1].layout.suspends = true
             end)
@@ -733,10 +774,10 @@ end
 function M.theLoaderChecksCallsAgainstTheInterface(): nil
     local image = calling("CALL", {kind = "function", value = 1})
     local words = section(image)
-    local signature = {params = {"i"}, results = {"i"}, suspends = false}
+    local signature = {params = {"v"}, results = {"v"}, suspends = false}
     test.eq(loadRefusal(words, {signatures = {[2] = signature}}), "")
     test(loadRefusal(words):find("verify: 0@1: calls function 1, which has no signature", 1, true) ~= nil)
-    local imported = section(calling("CALL", {kind = "function", value = 2}))
+    local imported = section(calling("CALLIMPORT", {kind = "function", value = 2}))
     test.eq(loadRefusal(imported, {signatures = {[2] = signature}, imports = {signature}}), "")
     test(
         loadRefusal(imported, {

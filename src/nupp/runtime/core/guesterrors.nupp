@@ -261,6 +261,7 @@ const PHRASE_NOINT: uint64 = 22ULL
 const PHRASE_READONLY: uint64 = 23ULL
 const PHRASE_OVERFLOW: uint64 = 24ULL
 const PHRASE_IDIVZERO: uint64 = 25ULL
+const PHRASE_NARROW: uint64 = 26ULL
 
 -- Appends phrase `id`; answers 1 when backing is refused.
 local function appendPhrase(h: heap.Heap*, borrows b: strings.Builder*, id: uint64): uint64
@@ -329,6 +330,11 @@ local function appendPhrase(h: heap.Heap*, borrows b: strings.Builder*, id: uint
             | strings.appendWord(h, b, 0x6f66726570206f74ULL, 8ULL)
             | strings.appendWord(h, b, 0x302f2f6e27206d72ULL, 8ULL)
             | strings.appendWord(h, b, 0x27ULL, 1ULL)
+    elseif id == PHRASE_NARROW then
+        -- "attempt to narrow a "
+        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6f7272616e206f74ULL, 8ULL)
+            | strings.appendWord(h, b, 0x20612077ULL, 4ULL)
     elseif id == PHRASE_OVERFLOW then
         -- "integer overflow"
         return strings.appendWord(h, b, 0x2072656765746e69ULL, 8ULL)
@@ -486,6 +492,10 @@ export function runtimeError(ctx: voidptr): uint64
             refused = appendPhrase(h, builder, PHRASE_OVERFLOW)
         elseif kind == guestscope.FAULT_IDIVZERO then
             refused = appendPhrase(h, builder, PHRASE_IDIVZERO)
+        elseif kind == guestscope.FAULT_NARROW then
+            refused = appendPhrase(h, builder, PHRASE_NARROW)
+                | appendPhrase(h, builder, typePhrase(culprit))
+                | appendPhrase(h, builder, PHRASE_VALUE)
         elseif kind == guestscope.FAULT_COMPARE then
             if typePhrase(culprit) == typePhrase(other) then
                 refused = appendPhrase(h, builder, PHRASE_COMPARETWO)

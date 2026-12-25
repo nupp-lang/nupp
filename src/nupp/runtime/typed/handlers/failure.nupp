@@ -1,0 +1,43 @@
+module nupp.runtime.typed.handlers.failure
+
+--[[
+A panic: the broken invariant `error`, `assert`, a failed checked conversion,
+an overflow or an out-of-bounds index raise
+(specs/design/planning/rewrite-core/language-core.md#errors). It unwinds as
+today's raised errors do: each frame it leaves that holds affine values lands
+the error and runs its cleanups in release order before passing it on, and it
+stops at the task or worker boundary, the only place typed code contains one,
+since typed code has no `pcall`.
+]]
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const ops = require("nupp.runtime.core.guestops")
+const context = require("nupp.runtime.core.context")
+const guestscope = require("nupp.runtime.core.guestscope")
+local {fieldA} = require("nupp.runtime.typed.handlers.fields")
+
+--- Panics with the value in slot `a`, positioned at this instruction as an
+--- `error` at level 1 is.
+export const PANIC = declare.family({
+    name = "PANIC",
+    operands = {a = "v"},
+    flow = "stop",
+    allocates = false,
+    suspends = false
+})
+
+export function panic(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    guestscope.raise(ctx, slots.readValue(frame, regs, fieldA(pc)), 1ULL)
+    ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+    return native.fail()
+end

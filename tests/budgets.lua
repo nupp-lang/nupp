@@ -48,6 +48,10 @@ M.DECLARED = {
         seconds = 53,
         reason = "32.6 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
     },
+    conformancecallstest = {
+        seconds = 45,
+        reason = "24 s through a from-source probe on a local Linux arm64 host on 25 December 2026, loading included"
+    },
     conformancecoveragetest = {
         seconds = 53,
         reason = "32.5 s at most over three hosted Linux arm64 runs on 24 December 2026, loading included"

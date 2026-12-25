@@ -684,6 +684,134 @@ export const LIST: {
         suspends = false,
         role = "plain",
         pool = ""
+    },
+    {
+        name = "CALL",
+        constant = "CALL",
+        number = 61,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "n", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1},
+            {class = "k", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = true,
+        suspends = false,
+        role = "call",
+        pool = "function"
+    },
+    {
+        name = "CALLIMPORT",
+        constant = "CALLIMPORT",
+        number = 62,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "n", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1},
+            {class = "k", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = true,
+        suspends = false,
+        role = "callimport",
+        pool = "function"
+    },
+    {
+        name = "CALLF",
+        constant = "CALLF",
+        number = 63,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "n", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = true,
+        suspends = false,
+        role = "callf",
+        pool = ""
+    },
+    {
+        name = "CALLI",
+        constant = "CALLI",
+        number = 64,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "n", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = true,
+        suspends = false,
+        role = "callf",
+        pool = ""
+    },
+    {
+        name = "CALLC",
+        constant = "CALLC",
+        number = 65,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "n", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1},
+            {class = "k", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = true,
+        suspends = false,
+        role = "callc",
+        pool = "csig"
+    },
+    {
+        name = "PANIC",
+        constant = "PANIC",
+        number = 66,
+        extended = false,
+        flow = "stop",
+        fields = {{class = "v", mode = "use", offset = 1, bytes = 1}},
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "ANYCAST.I64",
+        constant = "ANYCAST_I64",
+        number = 67,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "k", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = "type"
+    },
+    {
+        name = "ANYCAST.F64",
+        constant = "ANYCAST_F64",
+        number = 68,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "f", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "k", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = "type"
     }
 }
 

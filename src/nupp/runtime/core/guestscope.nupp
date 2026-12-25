@@ -299,6 +299,9 @@ export const FAULT_OVERFLOW: uint64 = 12ULL
 --- An integer `//` by zero.
 export const FAULT_IDIVZERO: uint64 = 13ULL
 
+--- An `any` narrowed to a type its box does not hold (typed `ANYCAST`).
+export const FAULT_NARROW: uint64 = 14ULL
+
 -- Services.finalclose: the exit has not begun to finalize every marked
 -- table, is running their finalizers (setmetatable marks no more, as in
 -- Lua's lua_close), or has run them all.
