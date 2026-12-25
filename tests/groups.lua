@@ -813,6 +813,7 @@ packages[
 
 enable("repository", [[
 nupp/compiler
+nupp/digest
 nupp/compiler/queries
 nupp/compiler/s0
 nupp/test

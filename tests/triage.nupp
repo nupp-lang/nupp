@@ -61,7 +61,7 @@ associatedsyntaxtest          | port        | -                     | the checke
 associatedtoolingtest         | port        | -                     | the tools: a copied default keeps its site and reports its answer; an opaque projection reports its bound; drop the process starts a direct call can replace
 authorcheckstest              | port        | -                     | the tools: The author checks (scripts/author-checks.lua), called in process on fixture changes: each check with a change that passes, one that fails, and one whose problem is already on the base
 automaticdestructiontest      | port        | -                     | the checker: repeat conditions can read body owners before cleanup; repeat continue closes each owner once around the condition
-base64test                    | port        | -                     | the standard library: Behavioral tests for binary Base64 encoding
+base64test                    | keep        | -                     | the standard library: Behavioral tests for binary Base64 encoding
 benchprojectstest             | port        | -                     | the tools: Every benchmark project under `bench/` still checks against the tree it sits in; drop the process starts a direct call can replace
 benchrunnertest               | port        | -                     | the tools: the bench runner's process boundary: case listing, selection, suites, replication, the pilot, comparisons, history, baseline schemas and GPU cost files; keeps the process starts that test exit codes
 benchtest                     | port        | -                     | the standard library: bundled benchmark checks with its final names without checkout module roots; every top level nupp benchmark uses the harness
@@ -158,7 +158,7 @@ derivetest                    | port        | -                     | comptime a
 diagnosticgoldentest          | port        | -                     | the tools: Curated diagnostic messages are reviewed as one artifact; drop the process starts a direct call can replace
 digestboundarytest            | keep        | -                     | independent boundary vectors
 digestprovidertest            | port        | -                     | the standard library: bytes root does not initialize storage or algorithm families; bytes context names use canonical keys only
-digesttest                    | port        | -                     | the standard library: Behavioral tests for the compiler's private one-shot SHA-256 implementation
+digesttest                    | keep        | -                     | the standard library: Behavioral tests for the compiler's private one-shot SHA-256 implementation
 discardtest                   | port        | -                     | the checker: flags a pure call whose result is dropped; flags a pure expression short function whose result is dropped
 docheadingstest               | port        | -                     | the tools: repeated headings have unique anchors and matching outline links; separate api descriptions scope their headings and local links
 doclinkstest                  | keep        | -                     | the tools: longer and tilde fences preserve links until their real closer; inline code requires an exact run and labels remain links
