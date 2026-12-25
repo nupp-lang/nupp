@@ -23,18 +23,15 @@ local executable = require("nupp.compiler.vm.coregraphexecutable")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local route = require("nupp.compiler.pe.route")
+local definitionkeys = require("nupp.compiler.vm.definitionkeys")
 
 -- Bumped when a piece's shape or meaning changes. From 4 each owner records
 -- how many values its closures capture, which loading a kept piece checks
--- (nupp.compiler.vm.piececontracts).
-export const FORMAT = "core-piece/4"
+-- (nupp.compiler.vm.piececontracts); from 5 its module records its interface
+-- digest, the empty string where the build records none.
+export const FORMAT = "core-piece/5"
 -- The profile pieces are compiled at: the one whose modules load lazily.
 export const VERSION = 8
--- What an anonymous function's key is spelled from: its owner's name holds a
--- program id, which a key must not.
-const ANONYMOUS = "<function>"
--- The prefix programgraph names an anonymous function by.
-const ANONYMOUS_PREFIX = "<function "
 
 local function need(ok: any, message: string): any
     if not ok then
@@ -43,38 +40,9 @@ local function need(ok: any, message: string): any
     return ok
 end
 
--- Each owner's definition key: its name, its record's for a method, under its
--- lexical parent's key, and an ordinal when names repeat within the module.
--- A key names a function across builds without the ids discovery gives it.
+-- Each owner's definition key (nupp.compiler.vm.definitionkeys).
 export function definitionKeys(p: any): {[any]: string}
-    local result: {[any]: string} = {}
-    -- How many owners of a module had each key so far, by module and key.
-    local seen: {[string]: integer} = {}
-    for _, owner in ipairs(p.owners) do
-        if owner.kind == "module" then
-            result[owner] = ""
-        else
-            local name = owner.name as string
-            if name:sub(1, #ANONYMOUS_PREFIX) == ANONYMOUS_PREFIX then
-                name = ANONYMOUS
-            end
-            local record = p.recordMembers[owner.node]
-            if record ~= nil then
-                name = tostring(record.name) .. ":" .. name
-            end
-            local parent = p.owners[owner.parent + 1]
-            local key = parent.kind == "module" and name or (result[parent] as string) .. "/" .. name
-            local scoped = (owner.scope.name as string) .. "\0" .. key
-            local count = (seen[scoped] or 0) + 1
-            seen[scoped] = count
-            if count > 1 then
-                key = key .. "#" .. tostring(count)
-            end
-            result[owner] = key
-        end
-    end
-
-    return result
+    return definitionkeys.of(p)
 end
 
 -- What building any piece of checked catalog `p` reads: its admission, each
@@ -292,7 +260,7 @@ export function prepare(state: any, index: integer): nil
     state.started[
         index
     ] = {
-        module = {name = module.name, path = module.path},
+        module = {name = module.name, path = module.path, interface = module.interface or ""},
         unit = {
             output = unit.output,
             diagnostics = unit.diagnostics,

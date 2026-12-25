@@ -44,6 +44,7 @@ export const constants = {
     CALL_FIELD = 32,
     CALL_ITERATOR = 64,
     DIAGNOSTIC_NAME_LIMIT = 65536,
+    IDENTITY_WORDS = 2,
     LINE_TRAILER = 3,
     MAGIC = 0x0001007070754E1B,
     RELOCATE_FUNCTION = 1,
@@ -120,6 +121,28 @@ export const fields = {
         "format",
         "diagnostics",
         "diagnosticCount"
+    },
+    DescriptorV4 = {
+        "version",
+        "bytes",
+        "ownerCount",
+        "entry",
+        "records",
+        "signatures",
+        "signatureCount",
+        "contracts",
+        "contractCount",
+        "targets",
+        "instanceBound",
+        "frameDepth",
+        "dispatch",
+        "handlerCount",
+        "moduleCount",
+        "modules",
+        "format",
+        "diagnostics",
+        "diagnosticCount",
+        "identities"
     },
     CallDiagnostic = {"method", "name", "forward"},
     Function = {
@@ -245,6 +268,18 @@ local function revalidate(code: any): nil
     end
 end
 
+-- Whether every function of `functions` names its identity: its module's
+-- interface digest and its symbol, each a string, the empty one included.
+local function identified(functions: {any}): boolean
+    for _, fn in ipairs(functions) do
+        if type(fn.digest) ~= "string" or type(fn.symbol) ~= "string" then
+            return false
+        end
+    end
+
+    return #functions > 0
+end
+
 -- This writes a trusted checked-source artifact, not a native loader token.
 -- `raises` lists the runtime's literal raises ({id, site, literal}), whose
 -- texts a v8 program carries for the errors they raise.
@@ -265,6 +300,12 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
         assert(version == 8 and #code.diagnostics == #calls, "complete checked call diagnostics required")
         descriptorName = "DescriptorV3"
     end
+    -- A v8 program whose functions name their identities carries them in
+    -- the identity envelope, its diagnostics optional there.
+    local identities = version == 8 and identified(code.functions)
+    if identities then
+        descriptorName = "DescriptorV4"
+    end
     local cursor = layouts[descriptorName].size
     local recordOffset = cursor
     cursor += #records * layouts.Function.size
@@ -275,6 +316,10 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
     local diagnosticOffset = cursor
     if code.diagnostics then
         cursor += #calls * layouts.CallDiagnostic.size
+    end
+    local identityOffset = cursor
+    if identities then
+        cursor += #records * constants.IDENTITY_WORDS * WORD_BYTES
     end
     local targetOffset = cursor
     cursor += #records * 8
@@ -353,6 +398,17 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
             if fn.lines and #fn.lines == fn.instructionCount then
                 lineOffsets[index] = cursor
                 cursor += (fn.instructionCount + constants.LINE_TRAILER) * 8
+            end
+        end
+    end
+    if identities then
+        for _, fn in ipairs(code.functions) do
+            for _, text in ipairs({fn.digest, fn.symbol}) do
+                if text ~= "" and stringOffsets[text] == nil then
+                    stringOffsets[text] = cursor
+                    stringOrder[#stringOrder + 1] = text
+                    cursor += 8 + ((#text + 8) // 8) * 8
+                end
             end
         end
     end
@@ -445,6 +501,11 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
         descriptor.format = constants.DIAGNOSTIC_FORMAT
         descriptor.diagnostics = diagnosticOffset
         descriptor.diagnosticCount = #calls
+    elseif identities then
+        descriptor.format, descriptor.diagnostics, descriptor.diagnosticCount = 0, 0, 0
+    end
+    if identities then
+        descriptor.identities = identityOffset
     end
     record(descriptorName, 0, descriptor)
     local scalars = {["true"] = constants.TRUE, ["false"] = constants.FALSE, ["nil"] = constants.NIL}
@@ -569,6 +630,17 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
         )
     end
     run(dispatchOffset, dispatch)
+    if identities then
+        -- Each function's digest and symbol: 0 for the empty string, else
+        -- the pooled string's word.
+        local words: {int64} = {}
+        for _, fn in ipairs(code.functions) do
+            for _, text in ipairs({fn.digest, fn.symbol}) do
+                words[#words + 1] = text == "" and 0 or STRING_CONSTANT | assert(stringOffsets[text])
+            end
+        end
+        run(identityOffset, words)
+    end
     if version >= 8 then
         local raised: {int64} = {#raiseList}
         for _, raising in ipairs(raiseList) do

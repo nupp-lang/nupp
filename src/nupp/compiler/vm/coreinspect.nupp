@@ -52,7 +52,18 @@ export type Function = {
     what: 'chunk' | 'function',
     firstLine: integer?,
     lastLine: integer?,
-    instructions: {Instruction}
+    instructions: {Instruction},
+
+    --- The frame's windows under the typed interpreter: its value slots and
+    --- the integer and float slots its `ENTER` gives. Absent when untyped.
+    slots: Slots?
+}
+
+--- A typed frame's windows, by the kind of slot each holds.
+export type Slots = {
+    value: integer,
+    int: integer,
+    float: integer
 }
 
 --- A row of the text image, and the source line it stands for: `exact` for an
@@ -279,6 +290,11 @@ local function describeFunction(fn: any, owner: any, module: string, rows: {stri
         }
     end
 
+    local slots: Slots? = nil
+    local entry = (fn.instructions as {any})[1]
+    if entry ~= nil and entry[1] == "ENTER" then
+        slots = {value = fn.valueCount as integer, int = entry[2] as integer, float = entry[3] as integer}
+    end
     rows[#rows + 1] = ("function %s %d %d %d"):format((name:gsub("%s", "_")), fn.owner, fn.nparams, fn.valueCount)
     local first = instructions[1]
     if first ~= nil and first.line ~= nil then
@@ -313,7 +329,8 @@ local function describeFunction(fn: any, owner: any, module: string, rows: {stri
         what = isChunk and "chunk" or "function",
         firstLine = firstLine ~= nil and firstLine >= 1 and firstLine or nil,
         lastLine = lastLine ~= nil and lastLine >= 1 and lastLine or nil,
-        instructions = instructions
+        instructions = instructions,
+        slots = slots
     }
 end
 
@@ -393,16 +410,17 @@ end
 ---
 --- @param catalog the catalog `corechunk.describeModule` made of the source
 --- @param path names the source in a refusal
+--- @param typed lists the typed interpreter's form (`nupp bc --core typed`)
 --- @return the listing, or nil and why the core does not lower it
 --- @raises never
-export function list(catalog: any, path: string): (Listing?, Problem?)
+export function list(catalog: any, path: string, typed: boolean?): (Listing?, Problem?)
     -- Lowered as a built program is (`nupp.compiler.pe.route`), and derived as
     -- the chunk `nupp run` loads is, which keeps each function's instructions
     -- and their lines.
     local lowered, code = pcall(function(): any
         local compiled = program.compile(catalog, route.profile())
 
-        return executable.fromChecked(compiled, VERSION, true)
+        return executable.fromChecked(compiled, VERSION, true, typed)
     end)
     if not lowered then
         return nil, {stage = "lower", message = path .. ": " .. tostring(code)}
@@ -432,9 +450,10 @@ end
 --- @param root the project directory the file is checked in
 --- @param path the source file, which names it in errors
 --- @param text the source to list in place of the file's contents
+--- @param typed lists the typed interpreter's form
 --- @return the listing, or nil and why there is none
 --- @raises never
-export function inspect(root: string, path: string, text: string?): (Listing?, Problem?)
+export function inspect(root: string, path: string, text: string?, typed: boolean?): (Listing?, Problem?)
     local source = text
     if source == nil then
         local read, unreadable = fs.readFile(path)
@@ -452,5 +471,5 @@ export function inspect(root: string, path: string, text: string?): (Listing?, P
     -- next listing does not check them again.
     envMod.persist(env)
 
-    return list(catalog, path)
+    return list(catalog, path, typed)
 end

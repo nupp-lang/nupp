@@ -32,6 +32,10 @@ M.DECLARED = {
         seconds = 51,
         reason = "31.8 s alone on a local Linux arm64 host on 24 December 2026, loading included: it compiles the format modules it reaches by name"
     },
+    bytecodeverifytest = {
+        seconds = 57,
+        reason = "35.1 s alone on a local Linux arm64 host on 24 December 2026, loading included: it compiles the format and verifier modules it reaches by name"
+    },
     compressionnativeprovidertest = {
         seconds = 54,
         reason = "33.2 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
@@ -43,6 +47,10 @@ M.DECLARED = {
     conformancebytecodetest = {
         seconds = 53,
         reason = "32.6 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
+    },
+    conformancecallstest = {
+        seconds = 45,
+        reason = "24 s through a from-source probe on a local Linux arm64 host on 25 December 2026, loading included"
     },
     conformancecoveragetest = {
         seconds = 53,
@@ -63,6 +71,18 @@ M.DECLARED = {
     conformanceplacementtest = {
         seconds = 55,
         reason = "34.0 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
+    },
+    conformancescalartest = {
+        seconds = 60,
+        reason = "38.2 s alone on a local Linux arm64 host on 24 December 2026, loading included"
+    },
+    conformancesuspendtest = {
+        seconds = 20,
+        reason = "new on 25 December 2026, before a hosted-runner time: a carrier compile and a chunk load for each of its cases"
+    },
+    conformancevectortest = {
+        seconds = 30,
+        reason = "new on 25 December 2026, before a hosted-runner time: one carrier compile and a chunk load for each of its cases"
     },
     declarationstest = {
         seconds = 60,

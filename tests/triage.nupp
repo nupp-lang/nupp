@@ -102,6 +102,7 @@ bundlesignaturetest           | port        | -                     | the tools:
 bundletest                    | port        | -                     | the tools: one bundle tree carries runs rebuilds and travels alone; a coroutine only task bundle does not acquire workers or time; drop the process starts a direct call can replace
 bundlethreadtest              | port        | -                     | the tools: Worker threads in the core's C bridge (native/corebridge/worker.h): a stamped binary starts instances of itself on threads of their own, each with its own heap, and reads back the replies they leave; drop the process starts a direct call can replace
 bytecodeformattest            | keep        | -                     | the typed image format: every instruction form, EXT and WIDE, constant pools and frame layout tables round-trip
+bytecodeverifytest            | keep        | -                     | the typed image verifier: a valid function passes and one breaking each rule it checks is refused where it breaks it
 cabitest                      | port        | -                     | C interop: canonical identity is nominal and module qualified; description carries target layout and semantic fingerprints
 cachestamptest                | port        | -                     | the project model: What a stored answer is stamped with, and where it is stored; drop the process starts a direct call can replace
 callableconstructiontest      | port        | -                     | the checker: legacy keyword is an unbound identifier; default construction and aliases
@@ -124,11 +125,16 @@ compressionprovidertest       | port        | -                     | the standa
 compressiontest               | keep        | -                     | root namespace retains factory references; builtin formats round trip binary input
 comptimetest                  | port        | -                     | comptime and derive: interns structurally distinct types apart; flattens optional into the union it names; drop the process starts a direct call can replace
 conformancebytecodetest       | keep        | -                     | the typed bytecode contract, a case or more for each of its sections
+conformancecallstest          | keep        | -                     | the typed bytecode contract's call, failure and dynamic-edge opcodes, a case for each declaration of their families
 conformancecoveragetest       | keep        | -                     | holds the conformance suite to every section of the rewrite contracts and every pending case to a member spec
+conformancescalartest         | keep        | -                     | the typed bytecode contract's scalar opcodes, a case for each declaration of the control, arithmetic, compare and convert families
 conformancehandlerstest       | keep        | -                     | the handlers and staging contract, a case or more for each of its sections
 conformanceincrementaltest    | keep        | -                     | the incremental compiler contract, a case or more for each of its sections
 conformancelanguagetest       | keep        | -                     | the language core contract, a case or more for each of its sections
+conformancememorytest         | keep        | -                     | the typed bytecode contract's field, element and allocation opcodes, a case for each declaration of their families
 conformanceplacementtest      | keep        | -                     | the placement and collector contract, a case or more for each of its sections
+conformancesuspendtest        | keep        | -                     | the typed bytecode contract's suspension opcodes, a case for each declaration of their family and the frames they suspend
+conformancevectortest         | keep        | -                     | the typed bytecode contract's vector opcodes, a case for each declaration of the vector families at each vector type
 conststrtest                  | port        | -                     | comptime and derive: a constant type string is read; field types come from the declaration
 contractprojecttest           | port        | -                     | the tools: absolute and relative checks keep diagnostic ranges; captured execution restores print after success and failure; drop the process starts a direct call can replace
 corebuildoutputtest           | port        | -                     | the tools: accepts the complete report with expected progress and marks; accepts the actual build reporter without running a build
@@ -212,6 +218,7 @@ fmttree4test                  | merge       | fmttreetest           | a shard of
 fmttreetest                   | port        | -                     | the tools: every source is formatted part1
 fmttypetest                   | port        | -                     | the tools: supertypes stay on the declaration line; several supertypes still fit on one line
 fmtwidthtest                  | port        | -                     | the tools: internal inner annotation stays tight and at file scope; indent is four spaces
+framerootstest                | keep        | -                     | the typed frame layout table: a collection at a safepoint keeps what each live reference kind reaches, by its storage class
 functioncleanuptest           | port        | -                     | the compiler: Owners released by `affine` cleanups, as a program runs: each case notes the calls it makes, so the order owners are released in is what is held
 ]==],
     -- g to p
@@ -240,6 +247,7 @@ incrementaltest               | port        | -                     | the projec
 indexedassignmenttest         | port        | -                     | the checker: span assignments preserve locations order and tuple adjustment; mixed assignments freeze table receivers before rebinding
 inlinemethodtest              | port        | -                     | the checker: static and instance functions generate distinct forms; parameters beside the receiver survive
 inlinepathtest                | port        | -                     | the checker: The `inline-module-path` lint and the import its fix writes; drop the process starts a direct call can replace
+instantiationstest            | keep        | -                     | generic instantiations lowered once per build, shared across same-layout arguments, cold ones through the dictionary variant
 interfaceimagetest            | port        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
 interntest                    | keep        | -                     | the compiler: sharded intern pools across worker lanes; no interned ID reaches a cache or an image
 intersectiontest              | port        | -                     | the type system: parser gives intersection higher precedence than union; intersections canonicalize and render with precedence
@@ -346,6 +354,7 @@ petieruptest                  | retire-with | stencil-tier          | tiers up a
 peunitstest                   | retire-with | stencil-tier          | builds the runtime's `gueststep` service units, which stencil-tier deletes
 pevarargstest                 | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
 pevectorizetest               | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The graph stage's vectorizer (nupp.compiler.pe.vectorize): a loop that sums an array of integers is entered through a vector loop and answers what it answered, for every count and start, and any other loop is left as it was
+placementtest                 | keep        | -                     | the storage class each allocation site takes, one site per class against the proof that admitted it
 plaincodectest                | port        | -                     | the project model: scalar values cross both codecs without changing their subtype; ordered frames preserve mixed keys and shared binary string maps; drop the process starts a direct call can replace
 pooltest                      | keep        | -                     | table.Pool: retained record instances, cleared on release
 portablefiletest              | port        | -                     | the standard library: portable files read lua formats and retain one logical cursor; portable files reconcile lookahead before writing and flush before reading
@@ -484,6 +493,7 @@ timerstest                    | port        | -                     | integratio
 tlstest                       | port        | -                     | the standard library: omitted authority uses the configured system roots; close returns when the peer has stopped reading; drop the process starts a direct call can replace
 toollayeringtest              | port        | -                     | the tools: The compiler may not depend on the tools built on it
 tracebacktest                 | port        | -                     | the standard library: debug.traceback([thread,] [message [, level]]): the message, then a 'stack traceback:' listing of the levels from `level` outward
+typedrecordstest              | keep        | -                     | the record constructions the typed interpreter builds as typed objects, and the field accesses each lowers to
 typedruntest                  | port        | -                     | the typed interpreter: typed programs answer as untyped ones do, loops stop before their counter wraps, typed division by zero raises
 typedtest                     | port        | -                     | the parser: local annotations; type expressions
 typefactoriestest             | port        | -                     | the standard library: layout only loading does not initialize workgroups or providers; factories remain callable through stored references
@@ -491,6 +501,7 @@ typeleveltest                 | port        | -                     | the type s
 typeprovidertest              | port        | -                     | comptime and derive: rejects malformed imported type descriptors; canonical type names keep private blueprints and retire preceding keys
 unsignedtexttest              | keep        | -                     | A checked uint64 writes its unsigned decimal wherever text is made of it: tostring and `..` on either side
 unusedtest                    | port        | -                     | the checker: flags a local nothing reads; a require nothing uses names its module
+unwindtest                    | keep        | -                     | the typed frame layout table: a panic runs each frame's cleanup records in release order up to its task boundary
 uritest                       | port        | -                     | the standard library: `io.URI` through the real provider; drop the process starts a direct call can replace
 vmalternativeresulttest       | port        | -                     | the compiler: finite arms keep their identity and actual return counts; methods and fallthrough use the same existing pack transport
 vmasserttest                  | port        | -                     | the compiler: statement assertions keep truthiness effects and failure message; shadowed assertions still call their function

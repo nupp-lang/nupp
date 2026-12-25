@@ -183,12 +183,87 @@ return grow(1)
     test(tostring(problem):find("integer overflow", 1, true) ~= nil, tostring(problem))
 end
 
+function M.valuesTypedByTheirVariablesComputeUnboxed()
+    -- A table's element read into an integer variable, a loop-carried sum
+    -- it feeds, and a value that arrives tagged into a typed loop parameter.
+    same(
+        [[
+local values: {integer} = {3, 4, 5}
+local sum: integer = 0
+for index = 1, #values do
+    local value: integer = values[index]
+    sum = sum + value * index
+end
+local scale: float64 = 0.5
+local total: float64 = 0.0
+for index = 1, 4 do
+    local step: float64 = values[1] + 0.0
+    total = total + step * scale * index
+end
+return sum * 1000 + math.floor(total)
+]],
+        26015
+    )
+end
+
+function M.elementsReadDirectlyIntoArithmeticAgree()
+    -- An element added straight to a running total and a string compared
+    -- beside an integer count: their checked kinds follow them through the
+    -- build, so the element and the total compute unboxed and the string is
+    -- never taken for a number.
+    same(
+        [[
+local function sum(t: {integer}): integer
+    local total: integer = 0
+    for i = 1, #t do
+        total = total + t[i] * i
+    end
+    return total
+end
+
+local function count(xs: {string}, wanted: string): integer
+    local n: integer = 0
+    for _, x in ipairs(xs) do
+        if x == wanted then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+return sum({3, 4, 5}) * 100 + count({"a", "b", "a"}, "a")
+]],
+        2602
+    )
+end
+
+function M.registersSharedByLivenessKeepEachValue()
+    -- Values swapped and rotated around a loop: an edge's typed copies read
+    -- every register before they write one.
+    same(
+        [[
+local function rotate(n: integer): integer
+    local a: integer, b: integer, c: integer = 1, 2, 3
+    for _ = 1, n do
+        a, b, c = b, c, a + b
+    end
+    return a * 10000 + b * 100 + c
+end
+
+return rotate(5)
+]],
+        60811
+    )
+end
+
 function M.integerDivisionByZeroRaisesWhatUntypedCodeRaises()
     if not runtimeRunsTyped() then
         return
     end
     for _, operator in ipairs({"//", "%"}) do
-        local source = ("local function divide(a: integer, b: integer): integer\n    return a %s b\nend\n\nreturn divide(1, 0)\n"):format(operator)
+        local source = (
+            "local function divide(a: integer, b: integer): integer\n    return a %s b\nend\n\nreturn divide(1, 0)\n"
+        ):format(operator)
         local typedOk, typedProblem = run(source, true)
         local untypedOk, untypedProblem = run(source, false)
         test.eq(typedOk, false, operator)

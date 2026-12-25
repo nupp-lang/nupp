@@ -361,6 +361,9 @@ export function link(pieces: {any}, entry: string, pathBudget: function(integer)
             end,
             absent
         )
+        -- What a canonical suspended frame names the function by: its
+        -- module's interface digest and its definition key.
+        functions[id].digest, functions[id].symbol = piece.module.interface, owner.key or ""
         if diagnosed then
             for slot = range[1] + 1, range[1] + range[2] do
                 diagnostics[#diagnostics + 1] = piece.diagnostics[slot]

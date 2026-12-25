@@ -7,6 +7,7 @@ local test = require("assert")
 local loader: any = require
 local declarations: any = loader("nupp.build.declarations")
 local numbering: any = loader("nupp.build.declarations.numbering")
+local families: any = loader("nupp.build.declarations.families")
 local fs: any = loader("nupp.compiler.fs")
 
 local M = {}
@@ -203,6 +204,123 @@ function M.operandsTheirPlaceCannotHoldAreRefused(): nil
             families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = typeless}
         }) or ""):find("no type with a slot class", 1, true) ~= nil
     )
+end
+
+-- A sample family of one vector type, NOP.I32X4, with operands `operands`.
+local function vectorFamily(operands: string): string
+    local typed = (FAMILY:gsub('name = "NOP",', 'name = "NOP",\n    types = {"I32X4"},'))
+    local declared = (typed:gsub("operands = {}", operands))
+
+    return (declared:gsub("function nop%(", "function nopI32x4("))
+end
+
+function M.vectorTypesNameVectorRegisters(): nil
+    local vector = vectorFamily('operands = {c = "i"},\n    vectors = {a = "out t", b = "x"}')
+    local outputs: any = declarations.generate({
+        list = HEADER .. "NOP.I32X4\n",
+        families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = vector}
+    })
+    local written = outputs[declarations.TABLE_PATH] as string
+    test(written:find('{class = "x", mode = "def", offset = 1, bytes = 1}', 1, true) ~= nil, written)
+    test(written:find('{class = "x", mode = "use", offset = 2, bytes = 1}', 1, true) ~= nil, written)
+    test(written:find('{class = "i", mode = "use", offset = 3, bytes = 1}', 1, true) ~= nil, written)
+end
+
+function M.vectorRegistersAreDeclaredUnderVectorsAlone(): nil
+    for _, case in ipairs({
+        {'operands = {a = "out t"}', "NOP.I32X4 operand a holds `out t`"},
+        {'operands = {},\n    vectors = {a = "i"}', "NOP.I32X4 operand a holds `i`"},
+        {'operands = {a = "i"},\n    vectors = {a = "t"}', "NOP.I32X4 declares operand a twice"}
+    }) do
+        local problem = refusal({
+            list = HEADER .. "NOP.I32X4\n",
+            families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = vectorFamily(case[1])}
+        }) or ""
+        test(problem:find(case[2], 1, true) ~= nil, problem)
+    end
+end
+
+function M.rolesAndPoolKindsAreTheVerifiersToRead(): nil
+    -- What a role or a constant names reaches the compiler's table.
+    local calling = FAMILY:gsub("operands = {}", "operands = {d = \"k\"},\n    role = \"call\"")
+    local written = declarations.generate({
+        list = HEADER .. "NOP\n",
+        families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = calling}
+    })[declarations.TABLE_PATH]
+    test(written:find("role = \"call\"", 1, true) ~= nil, written)
+    test(written:find("pool = \"function\"", 1, true) ~= nil, written)
+    -- An unknown role, a constant of no kind, and a call through a constant
+    -- that is not a function are refused.
+    local cases = {
+        {"operands = {},\n    role = \"jump\"", "NOP has role jump, which the verifier does not know"},
+        {"operands = {d = \"k\"}", "NOP reads a constant and names no pool kind"},
+        {"operands = {d = \"k\"},\n    pool = \"bytes\"", "of kind bytes, which the pool has no kind of"},
+        {
+            "operands = {d = \"k\"},\n    role = \"callc\",\n    pool = \"function\"",
+            "NOP is a callc, whose constant is a csig entry"
+        }
+    }
+    for _, case in ipairs(cases) do
+        local family = FAMILY:gsub("operands = {}", case[1])
+        local problem = refusal({
+            list = HEADER .. "NOP\n",
+            families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = family}
+        }) or ""
+        test(problem:find(case[2], 1, true) ~= nil, ("%q is not %q"):format(problem, case[2]))
+    end
+end
+
+-- The repository's handlers, by name, with their bodies' text.
+local function handlerBodies(): {[string]: string}
+    local sources = repository()
+    local out: {[string]: string} = {}
+    for file, text in pairs(sources.families) do
+        local name = file:gsub("%.nupp$", "")
+        local family = families.read(name, declarations.FAMILY_DIRECTORY .. "/" .. file, text)
+        for handlerName, handler in pairs(family.handlers) do
+            out[handlerName] = handler.body
+        end
+    end
+
+    return out
+end
+
+function M.onlyAnycastReadsABoxsTypeId(): nil
+    local readers: {string} = {}
+    for name, body in pairs(handlerBodies()) do
+        if body:find("boxedType(", 1, true) ~= nil then
+            readers[#readers + 1] = name
+        end
+    end
+    table.sort(readers)
+    test.eq(table.concat(readers, " "), "anycastF64 anycastI64")
+end
+
+function M.callsAreSafepointsTheVerifierChecksByRole(): nil
+    local codes = loader("nupp.core.bytecode.opcodes")
+    local roles = {
+        CALL = "call function",
+        CALLIMPORT = "callimport function",
+        CALLF = "callf ",
+        CALLI = "callf ",
+        CALLC = "callc csig",
+        ["ANYCAST.I64"] = "plain type",
+        PANIC = "plain "
+    }
+    for name, want in pairs(roles) do
+        local opcode = codes.BY_NAME[name]
+        test(opcode ~= nil, name .. " is in the table")
+        test.eq(opcode.role .. " " .. opcode.pool, want, name)
+        -- A call's callee and counts are operands a, b and c.
+        if want:sub(1, 4) == "call" then
+            test.eq(opcode.allocates, true, name .. " is a safepoint")
+            test.eq(opcode.fields[1].class .. opcode.fields[2].class .. opcode.fields[3].class, "vnn", name)
+        end
+    end
+    test.eq(codes.BY_NAME.PANIC.flow, "stop")
+    -- A runtime function that shares a handler's name is a runtime call, not
+    -- a call of the handler.
+    test.eq(handlerRefusal("guestforeign.nop(ctx)"), "")
 end
 
 function M.fieldsComeInByteOrderWithTheirClass(): nil

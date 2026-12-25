@@ -1,0 +1,1001 @@
+--[[
+Instantiations: the function each call of a generic runs, decided once for the
+whole build
+(specs/design/planning/rewrite-core/typed-bytecode.md#generic-instantiations).
+
+A call of a generic function names an instantiation: the generic and the type
+arguments the checker solved for its binders (`genericBindings` on the call).
+The build lowers each one once, as one of two variants:
+
+| Variant | Taken when | Shared by |
+| --- | --- | --- |
+| Specialized | some site of the instantiation is not cold, and its code fits the build's budget | every instantiation whose type arguments have the same layout, when the body depends on them only by layout; otherwise this one alone |
+| Dictionary | every site is cold, or the specialized code would pass the budget | every such instantiation of the generic: one function taking a dictionary |
+
+A type argument's layout is the slot kinds a value of it takes in a frame
+(nupp.core.bytecode.layout): `raw` for a scalar, `ref.gc` for a reference,
+`box` for `any`, `number` (an integer or a float, so it carries its type) and a
+union of differing layouts, a struct's field layouts in order, and one more
+`raw` slot of presence for an optional scalar or struct.
+
+A body depends on a binder by layout alone when it only moves values of it:
+binds, returns, assigns, stores and reads them as elements, puts them in a
+table constructor, and passes them to a generic that takes them as a binder of
+its own. Any other use reaches something only the type answers -- a method
+table for a method call, an operator, a field's offset, the type id a box or a
+hash needs, truthiness -- and that is a call whose target depends on the type.
+Passing one to a generic the build has a body for depends on the type exactly
+when that generic's body does. A generic the build has no body for, a record
+constructor or a library function, takes its binders by layout.
+
+A site is cold when it can only fail: it is inside the arguments of a call of
+`error`, or it lies in a block that ends by calling `error`.
+
+A call inside a generic's body whose type arguments name that generic's
+binders is open: its instantiation is the one each specialized instantiation
+of the enclosing generic reaches by substituting its own type arguments. One
+reached through more than `DEPTH` such substitutions takes the dictionary
+variant, so a generic that instantiates itself at a growing type ends. A
+dictionary variant's open calls go to the callee's dictionary variant.
+
+The dictionary holds, for each binder, its layout descriptor and what the body
+reaches through it: each method it calls, field it reads and operator it
+applies, its type for every other use, and the dictionary of each generic it
+passes the binder on to.
+]]
+module nupp.compiler.instantiations
+
+const analysis = require("nupp.compiler.analysis")
+const cst = require("nupp.compiler.syntax.cst")
+const types = require("nupp.compiler.types")
+const generics = require("nupp.compiler.types.generics")
+
+--- How many open calls deep an instantiation may be reached before it takes
+--- the dictionary variant.
+export const DEPTH: integer = 8
+
+--- The default code budget: the nodes of every specialized body the build
+--- writes, counted once per variant.
+export const BUDGET: integer = 1000000
+
+--- The variants an instantiation may take.
+export const SPECIALIZED: 'specialized' = "specialized"
+
+export const DICTIONARY: 'dictionary' = "dictionary"
+
+--- A generic function the build has a body for: its analysis record
+--- (nupp.compiler.analysis), its binders in declaration order, the key it is
+--- named by, its size in nodes, and whether its body depends on its binders
+--- beyond their layout, with why.
+export record Generic
+    record: any
+    binders: {any}
+    key: string
+    name: string
+    size: integer
+    depends: boolean
+    reason: string?
+    entries: {Entry}
+end
+
+--- Something the dictionary variant receives for binder `binder`: its
+--- `layout`, a `method` or `field` by name, an `operator` by its spelling,
+--- its `type`, or the `dictionary` of the generic named by `name`.
+export record Entry
+    binder: integer
+    kind: 'layout' | 'method' | 'field' | 'operator' | 'type' | 'dictionary'
+    name: string
+end
+
+--- A call of a generic: the checked call, its generic, its type arguments in
+--- the generic's binder order, and whether it can only fail.
+export record Site
+    call: any
+    generic: Generic
+    arguments: {any}
+    cold: boolean
+end
+
+--- One function the build lowers: a specialized body for one layout or one
+--- set of type arguments, or the generic's dictionary body.
+export record Variant
+    key: string
+    kind: 'specialized' | 'dictionary'
+    generic: Generic
+
+    --- The layout of each binder, for a specialized variant.
+    layouts: {string}
+
+    --- The type arguments of the first instantiation that took it, for a
+    --- specialized variant.
+    arguments: {any}
+
+    --- The variant each open call in the body runs, by call.
+    calls: {[any]: Variant}
+end
+
+--- An instantiation: a generic and its exact type arguments, the variant it
+--- runs and why, the sites that reach it, and, for the dictionary variant,
+--- the value of each of the generic's entries.
+export record Instance
+    key: string
+    generic: Generic
+    arguments: {any}
+    variant: Variant?
+    reason: string
+    sites: {Site}
+    depth: integer
+    dictionary: {string}
+end
+
+--- A build's instantiations: each instance and variant in the order they
+--- were decided, the instance each call outside a generic body runs, and
+--- the generic of each function the build has a body for.
+export record Plan
+    instances: {Instance}
+    variants: {Variant}
+    bySite: {[any]: Instance}
+    generics: {[any]: Generic}
+    used: integer
+    budget: integer
+end
+
+--- A module of the build: its checked tree, the analysis questions bound to
+--- it (nupp.compiler.analysis.Queries), and the name its keys start with.
+export type Module = {
+    root: any,
+    queries: any,
+    name: string
+}
+
+-- The kinds that open a body of their own.
+const NESTED: {
+    [string]: boolean
+} = {
+    localFuncStmt = true,
+    funcStmt = true,
+    inlineMethod = true,
+    constructorDecl = true,
+    funcExpr = true,
+    shortfn = true
+}
+
+-- The kinds whose value a use is asked about.
+const EXPRESSIONS: {
+    [string]: boolean
+} = {
+    name = true,
+    call = true,
+    methodCall = true,
+    safeCall = true,
+    dotIndex = true,
+    bracketIndex = true,
+    safeIndex = true,
+    safeBracket = true,
+    paren = true,
+    ternary = true,
+    castExpr = true,
+    vararg = true,
+    switchExpr = true,
+    doExpr = true,
+    orExitExpr = true
+}
+
+-- The scalar tags, each one raw word.
+const SCALARS: {
+    [string]: boolean
+} = {
+    boolean = true,
+    integer = true,
+    float32 = true,
+    float64 = true,
+    int8 = true,
+    int16 = true,
+    int32 = true,
+    int64 = true,
+    uint8 = true,
+    uint16 = true,
+    uint32 = true,
+    uint64 = true
+}
+
+-- The tags whose values are references.
+const REFERENCES: {
+    [string]: boolean
+} = {
+    string = true,
+    table = true,
+    array = true,
+    map = true,
+    tuple = true,
+    shape = true,
+    func = true,
+    thread = true,
+    userdata = true,
+    metatable = true,
+    typeobject = true
+}
+
+-- The kinds of a type's one-slot layouts that a null reference makes
+-- optional without a presence slot.
+const NULLABLE: {[string]: boolean} = {["ref.gc"] = true, box = true}
+
+-- `t` without the wrappers that do not change how its value is laid out.
+local function bare(t: any): any
+    while t ~= nil do
+        local unwrapped = types.unwrapOwnership(t)
+        if unwrapped ~= t then
+            t = unwrapped
+        elseif t.tag == "literal" or t.tag == "constrained" then
+            t = t.base
+        else
+            return t
+        end
+    end
+
+    return nil
+end
+
+--- The slot kinds a value of type `t` takes, or nil when `t` names a binder
+--- and so has no layout of its own.
+export function layoutOf(t: any): {string}?
+    t = bare(t)
+    if t == nil then
+        return {"box"}
+    end
+    local tag = t.tag
+    if tag == "typevar" then
+        return nil
+    elseif SCALARS[tag] then
+        return {"raw"}
+    elseif REFERENCES[tag] then
+        return {"ref.gc"}
+    elseif tag == "nominal" then
+        if t.declKind ~= "struct" then
+            return {"ref.gc"}
+        end
+        local kinds: {string} = {}
+        for _, field in ipairs(t.fieldOrder or {}) do
+            local inner = layoutOf(t.byname[field])
+            if inner == nil then
+                return nil
+            end
+            for _, kind in ipairs(inner) do
+                kinds[#kinds + 1] = kind
+            end
+        end
+
+        return kinds
+    elseif tag == "union" then
+        local present: {any} = {}
+        local optional = false
+        for _, member in ipairs(t.members) do
+            if bare(member).tag == "nil" then
+                optional = true
+            else
+                present[#present + 1] = member
+            end
+        end
+        if #present ~= 1 then
+            return {"box"}
+        end
+        local inner = layoutOf(present[1])
+        if inner == nil or not optional or #inner == 1 and NULLABLE[inner[1]] then
+            return inner
+        end
+        local kinds: {string} = {}
+        for _, kind in ipairs(inner) do
+            kinds[#kinds + 1] = kind
+        end
+        kinds[#kinds + 1] = "raw"
+
+        return kinds
+    end
+
+    return {"box"}
+end
+
+-- A layout as one word of a key.
+local function spell(kinds: {string}): string
+    return table.concat(kinds, "+")
+end
+
+-- The binder of `binders` that type `t` is, as itself or optional, or nil.
+local function binderOf(t: any, binders: {[any]: integer}): integer?
+    t = bare(t)
+    if t == nil then
+        return nil
+    end
+    if t.tag == "union" and #t.members == 2 then
+        for _, member in ipairs(t.members) do
+            local inner = bare(member)
+            if inner.tag ~= "nil" then
+                t = inner
+            end
+        end
+    end
+
+    return t.tag == "typevar" and binders[t] or nil
+end
+
+-- Whether type `t` names one of `binders` anywhere in it.
+local function mentions(t: any, binders: {[any]: integer}): boolean
+    t = bare(t)
+    if t == nil then
+        return false
+    end
+    local tag = t.tag
+    if tag == "typevar" then
+        return binders[t] ~= nil
+    elseif tag == "array" then
+        return mentions(t.elem, binders)
+    elseif tag == "map" then
+        return mentions(t.key, binders) or mentions(t.value, binders)
+    elseif tag == "union" then
+        for _, member in ipairs(t.members) do
+            if mentions(member, binders) then
+                return true
+            end
+        end
+
+        return false
+    elseif tag == "nominal" then
+        for _, argument in ipairs(t.typeArgs or {}) do
+            if mentions(argument, binders) then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    return types.hasTypevar(t)
+end
+
+-- The binders of the function `record` names, in declaration order.
+local function bindersOf(record: any): {any}
+    local signature = record.body ~= nil and record.body.signatureType or nil
+
+    return signature ~= nil and signature.typeParams or {}
+end
+
+-- The number of nodes under `node`.
+local function sizeOf(node: any): integer
+    if node == nil or cst.isToken(node) then
+        return 0
+    end
+    local count: integer = 1
+    for _, child in ipairs(node) do
+        count = count + sizeOf(child)
+    end
+
+    return count
+end
+
+-- Whether `call` calls the global `error`.
+local function failing(call: any): boolean
+    local callee = call ~= nil and call.kind == "call" and call.obj or nil
+
+    return callee ~= nil
+        and callee.kind == "name"
+        and callee.token ~= nil
+        and callee.token.text == "error"
+        and callee.token.definition == nil
+end
+
+-- Whether block `block` ends by calling `error`.
+local function endsInFailure(block: any): boolean
+    local stats = block.stats or {}
+    local last = stats[#stats]
+
+    return last ~= nil and last.kind == "callStmt" and failing(last.expr)
+end
+
+-- The arguments of a call, without its receiver.
+local function argumentsOf(call: any): {any}
+    local args = call.args
+    if args == nil or args.kind ~= "args" then
+        return {}
+    end
+    if args.table ~= nil then
+        return {args.table}
+    end
+
+    return args.exprs or {}
+end
+
+-- The position of `node` in `list`, or 0.
+local function positionIn(list: {any}?, node: any): integer
+    for index, item in ipairs(list or {}) do
+        if item == node then
+            return index
+        end
+    end
+
+    return 0
+end
+
+-- The questions the plan asks while it decides, kept for the build.
+local record State
+    generics: {[any]: Generic}
+    deciding: {[Generic]: boolean}
+    queries: {[Generic]: any}
+    cold: {[any]: boolean}
+end
+
+-- The generic `call` calls, when the build has a body for it.
+local function calleeOf(state: State, call: any, queries: any): Generic?
+    if call.genericBindings == nil or queries == nil then
+        return nil
+    end
+    local record = queries.callee(call)
+
+    return record ~= nil and state.generics[record.node] or nil
+end
+
+local depend: function(State, Generic): nil
+
+-- What use of the value `node`, whose enclosing nodes are `stack` (the
+-- nearest last), needs from the type of its binder `binder`: nil when it
+-- only moves the value, or the entry it reaches through and why.
+local function use(state: State, generic: Generic, stack: {any}, node: any, binder: integer): (Entry?, string?)
+    local depth = #stack
+    local parent = stack[depth]
+    while parent ~= nil and parent.kind == "paren" do
+        node = parent
+        depth = depth - 1
+        parent = stack[depth]
+    end
+    if parent ~= nil and parent.kind == "namedArg" and parent.value == node then
+        node = parent
+        depth = depth - 1
+        parent = stack[depth]
+    end
+    if parent == nil then
+        return nil, nil
+    end
+    local kind = parent.kind
+    if kind == "returnStmt" or kind == "localStmt" or kind == "callStmt" or kind == "fieldItem" then
+        return nil, nil
+    elseif kind == "assignStmt" then
+        return nil, nil
+    elseif (kind == "fieldNamed" or kind == "fieldBracket") and parent.value == node then
+        return nil, nil
+    elseif kind == "ternary" and parent.cond ~= node then
+        return nil, nil
+    elseif kind == "methodCall" and parent.obj == node then
+        local name = parent.name ~= nil and parent.name.text or "?"
+
+        return Entry(binder = binder, kind = "method", name = name), ("it calls the method %s of it"):format(name)
+    elseif (kind == "dotIndex" or kind == "safeIndex") and parent.obj == node then
+        local name = parent.name ~= nil and parent.name.text or "?"
+        local outer = stack[depth - 1]
+        if outer ~= nil and outer.kind == "call" and outer.obj == parent then
+            return Entry(binder = binder, kind = "method", name = name), ("it calls the method %s of it"):format(name)
+        end
+
+        return Entry(binder = binder, kind = "field", name = name), ("it reads the field %s of it"):format(name)
+    elseif kind == "binop" or kind == "unop" or kind == "compoundAssign" then
+        local op = parent.op ~= nil and parent.op.text or "?"
+
+        return Entry(binder = binder, kind = "operator", name = op), ("it applies %s to it"):format(op)
+    elseif (kind == "call" or kind == "safeCall") and parent.obj == node then
+        return Entry(binder = binder, kind = "operator", name = "call"), "it calls it"
+    elseif kind == "args" then
+        local call = stack[depth - 1]
+        if call ~= nil and positionIn(argumentsOf(call), node) > 0 and call.genericBindings ~= nil then
+            local callee = calleeOf(state, call, state.queries[generic])
+            if callee == nil then
+                return nil, nil
+            end
+            depend(state, callee)
+            if not callee.depends then
+                return nil, nil
+            end
+
+            return Entry(
+                binder = binder,
+                kind = "dictionary",
+                name = callee.key
+            ), ("it passes it to %s, whose body depends on its type"):format(callee.name)
+        end
+
+        return Entry(
+            binder = binder,
+            kind = "type",
+            name = "argument"
+        ), "it passes it to a function that is not generic over it"
+    end
+
+    return Entry(binder = binder, kind = "type", name = kind), ("it uses it as part of a %s"):format(kind)
+end
+
+-- Works out whether `generic`'s body depends on its binders beyond their
+-- layout, and the entries its dictionary holds. A generic that reaches
+-- itself again while deciding is taken not to depend, so a cycle of
+-- generics that only move their values shares.
+depend = function(state: State, generic: Generic): nil
+    if state.deciding[generic] ~= nil then
+        return nil
+    end
+    state.deciding[generic] = true
+    local binders: {[any]: integer} = {}
+    for index, binder in ipairs(generic.binders) do
+        binders[binder] = index
+    end
+    local seen: {[string]: boolean} = {}
+    local entries: {Entry} = {}
+    for index, binder in ipairs(generic.binders) do
+        entries[#entries + 1] = Entry(binder = index, kind = "layout", name = tostring(binder.name))
+    end
+    local stack: {any} = {}
+
+    local function walk(node: any): nil
+        if node == nil or cst.isToken(node) then
+            return nil
+        end
+        if EXPRESSIONS[node.kind] and node.inferredType ~= nil then
+            local binder = binderOf(node.inferredType, binders)
+            if binder ~= nil then
+                local entry, why = use(state, generic, stack, node, binder)
+                if entry ~= nil then
+                    if not generic.depends then
+                        generic.depends, generic.reason = true, why
+                    end
+                    local word = ("%d %s %s"):format(entry.binder, entry.kind, entry.name)
+                    if not seen[word] then
+                        seen[word] = true
+                        entries[#entries + 1] = entry
+                    end
+                end
+            end
+        end
+        stack[#stack + 1] = node
+        for _, child in ipairs(node) do
+            walk(child)
+        end
+        stack[#stack] = nil
+    end
+
+    walk(generic.record.body)
+    generic.entries = entries
+end
+
+-- The type arguments `call` binds, in `generic`'s binder order, each
+-- rebound by `map` when given.
+local function argumentsFor(generic: Generic, call: any, map: {[any]: any}?): {any}
+    local result: {any} = {}
+    for index, binder in ipairs(generic.binders) do
+        local argument = call.genericBindings[binder] or types.any
+        if map ~= nil then
+            argument = generics.rebind(argument, map)
+        end
+        result[index] = argument
+    end
+
+    return result
+end
+
+-- The key of `generic` at exact type arguments `arguments`.
+local function exactKey(generic: Generic, arguments: {any}): string
+    local words: {string} = {}
+    for index, argument in ipairs(arguments) do
+        words[index] = tostring(bare(argument).id)
+    end
+
+    return generic.key .. "<" .. table.concat(words, ",") .. ">"
+end
+
+-- Each argument's layout, or nil when one has none.
+local function layoutsOf(arguments: {any}): {string}?
+    local result: {string} = {}
+    for index, argument in ipairs(arguments) do
+        local kinds = layoutOf(argument)
+        if kinds == nil then
+            return nil
+        end
+        result[index] = spell(kinds)
+    end
+
+    return result
+end
+
+-- The name of type `t` a dictionary value spells.
+local function typeName(t: any): string
+    t = bare(t)
+
+    return t.tag == "nominal" and t.name or t.tag
+end
+
+-- The value of `entry` for an instantiation at `arguments`.
+local function valueOf(entry: Entry, arguments: {any}): string
+    local argument = arguments[entry.binder]
+    local kind = entry.kind
+    if kind == "layout" then
+        return spell(layoutOf(argument) or {"box"})
+    elseif kind == "method" or kind == "field" then
+        return typeName(argument) .. "." .. entry.name
+    elseif kind == "operator" then
+        return typeName(argument) .. " " .. entry.name
+    elseif kind == "dictionary" then
+        return entry.name .. "<" .. typeName(argument) .. ">"
+    end
+
+    return tostring(bare(argument).id)
+end
+
+-- Every open call in `generic`'s body: one whose type arguments name its
+-- binders, in the order the body holds them.
+local function openCalls(state: State, generic: Generic): {any}
+    local binders: {[any]: integer} = {}
+    for index, binder in ipairs(generic.binders) do
+        binders[binder] = index
+    end
+    local found: {any} = {}
+    local queries = state.queries[generic]
+
+    local function walk(node: any): nil
+        if node == nil or cst.isToken(node) then
+            return nil
+        end
+        if node.genericBindings ~= nil and calleeOf(state, node, queries) ~= nil then
+            for _, argument in pairs(node.genericBindings) do
+                if mentions(argument, binders) then
+                    found[#found + 1] = node
+                    break
+                end
+            end
+        end
+        for _, child in ipairs(node) do
+            walk(child)
+        end
+    end
+
+    walk(generic.record.body)
+
+    return found
+end
+
+-- Every generic in module `module` the build has a body for, recorded in
+-- `state`, in the order the module holds them.
+local function collect(state: State, module: Module): nil
+    local functions: {any} = {}
+
+    local function walk(node: any): nil
+        if node == nil or cst.isToken(node) then
+            return nil
+        end
+        if NESTED[node.kind] then
+            functions[#functions + 1] = node
+        end
+        for _, child in ipairs(node) do
+            walk(child)
+        end
+    end
+
+    walk(module.root)
+    local ordinal: {[string]: integer} = {}
+    for _, node in ipairs(functions) do
+        local record = node.effectInfo
+        if record ~= nil and record.node == node and #bindersOf(record) > 0 then
+            local name = cst.functionName(node) or "<function>"
+            local count = (ordinal[name] or 0) + 1
+            ordinal[name] = count
+            local key = module.name .. ":" .. name .. (count > 1 and "#" .. tostring(count) or "")
+            local generic = Generic(
+                record = record,
+                binders = bindersOf(record),
+                key = key,
+                name = name,
+                size = sizeOf(record.body),
+                depends = false,
+                reason = nil,
+                entries = {}
+            )
+            state.generics[node] = generic
+            state.queries[generic] = module.queries
+        end
+    end
+end
+
+-- Every call of a generic in `module` whose type arguments are known
+-- there: each one outside a generic's body, and each inside one that names
+-- none of that generic's binders. Records whether each call of a generic,
+-- open or not, is cold.
+local function sitesOf(state: State, module: Module): {Site}
+    local found: {Site} = {}
+    -- The binders of the generics around the walk, by binder.
+    local open: {[any]: integer} = {}
+
+    local function walk(node: any, cold: boolean): nil
+        if node == nil or cst.isToken(node) then
+            return nil
+        end
+        local enclosing = state.generics[node]
+        local added: {any} = {}
+        if enclosing ~= nil then
+            for index, binder in ipairs(enclosing.binders) do
+                if open[binder] == nil then
+                    open[binder] = index
+                    added[#added + 1] = binder
+                end
+            end
+        end
+        local inner = cold
+        if NESTED[node.kind] then
+            inner = false
+        elseif node.kind == "block" and endsInFailure(node) then
+            inner = true
+        end
+        local generic = calleeOf(state, node, module.queries)
+        if generic ~= nil then
+            state.cold[node] = inner
+            local closed = true
+            for _, argument in pairs(node.genericBindings) do
+                if mentions(argument, open) then
+                    closed = false
+                end
+            end
+            if closed then
+                found[
+                    #found + 1
+                ] = Site(call = node, generic = generic, arguments = argumentsFor(generic, node, nil), cold = inner)
+            end
+        end
+        local args = failing(node) and node.args or nil
+        for _, child in ipairs(node) do
+            walk(child, inner or child == args)
+        end
+        for _, binder in ipairs(added) do
+            open[binder] = nil
+        end
+    end
+
+    walk(module.root, false)
+
+    return found
+end
+
+-- The instance `generic` has at `arguments`, made when first asked.
+local function instanceOf(
+    known: {[string]: Instance},
+    fresh: {Instance},
+    generic: Generic,
+    arguments: {any},
+    depth: integer
+): Instance
+    local key = exactKey(generic, arguments)
+    local instance = known[key]
+    if instance == nil then
+        instance = Instance(
+            key = key,
+            generic = generic,
+            arguments = arguments,
+            variant = nil,
+            reason = "",
+            sites = {},
+            depth = depth,
+            dictionary = {}
+        )
+        known[key] = instance
+        fresh[#fresh + 1] = instance
+    end
+
+    return instance
+end
+
+-- Whether `instance` has a site that is not cold.
+local function hot(instance: Instance): boolean
+    for _, site in ipairs(instance.sites) do
+        if not site.cold then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- Plans every instantiation of the build's `modules`: which variant each
+--- runs, and which functions the build lowers, within code budget `budget`
+--- (`BUDGET` when nil).
+export function plan(modules: {Module}, budget: integer?): Plan
+    local state = State(generics = {}, deciding = {}, queries = {}, cold = {})
+    for _, module in ipairs(modules) do
+        collect(state, module)
+    end
+    local result = Plan(
+        instances = {},
+        variants = {},
+        bySite = {},
+        generics = state.generics,
+        used = 0,
+        budget = budget or BUDGET
+    )
+    local known: {[string]: Instance} = {}
+    local variants: {[string]: Variant} = {}
+    local fresh: {Instance} = {}
+    for _, module in ipairs(modules) do
+        for _, site in ipairs(sitesOf(state, module)) do
+            depend(state, site.generic)
+            local instance = instanceOf(known, fresh, site.generic, site.arguments, 0)
+            instance.sites[#instance.sites + 1] = site
+            result.bySite[site.call] = instance
+        end
+    end
+
+    local function variantFor(key: string, kind: 'specialized' | 'dictionary', instance: Instance): (Variant, boolean)
+        local variant = variants[key]
+        if variant ~= nil then
+            return variant, false
+        end
+        variant = Variant(
+            key = key,
+            kind = kind,
+            generic = instance.generic,
+            layouts = kind == SPECIALIZED and (layoutsOf(instance.arguments) or {}) or {},
+            arguments = kind == SPECIALIZED and instance.arguments or {},
+            calls = {}
+        )
+        variants[key] = variant
+        result.variants[#result.variants + 1] = variant
+
+        return variant, true
+    end
+
+    local dictionaryOf: function(Generic): Variant
+
+    -- The dictionary variant of `generic`, its open calls going to their
+    -- callees' dictionary variants.
+    dictionaryOf = function(generic: Generic): Variant
+        local probe = Instance(
+            key = generic.key,
+            generic = generic,
+            arguments = {},
+            variant = nil,
+            reason = "",
+            sites = {},
+            depth = 0,
+            dictionary = {}
+        )
+        local variant, made = variantFor(generic.key .. "|" .. DICTIONARY, DICTIONARY, probe)
+        if made then
+            for _, call in ipairs(openCalls(state, generic)) do
+                local callee = calleeOf(state, call, state.queries[generic]) as Generic
+                depend(state, callee)
+                variant.calls[call] = dictionaryOf(callee)
+            end
+        end
+
+        return variant
+    end
+
+    -- Gives `instance` the dictionary variant, for `reason`.
+    local function dictionary(instance: Instance, reason: string): nil
+        instance.variant = dictionaryOf(instance.generic)
+        instance.reason = reason
+        for index, entry in ipairs(instance.generic.entries) do
+            instance.dictionary[index] = valueOf(entry, instance.arguments)
+        end
+    end
+
+    while #fresh > 0 do
+        local round = fresh
+        fresh = {}
+        table.sort(round, function(left: Instance, right: Instance): boolean
+            local a, b = #left.sites, #right.sites
+            if a ~= b then
+                return a > b
+            end
+
+            return left.key < right.key
+        end)
+        for _, instance in ipairs(round) do
+            result.instances[#result.instances + 1] = instance
+            local generic = instance.generic
+            local layouts = layoutsOf(instance.arguments)
+            if not hot(instance) then
+                dictionary(instance, "every site is cold")
+            elseif instance.depth > DEPTH then
+                dictionary(instance, ("it is reached through more than %d open calls"):format(DEPTH))
+            elseif layouts == nil then
+                dictionary(instance, "a type argument has no layout of its own")
+            else
+                local shared = not generic.depends
+                local key = shared and generic.key .. "[" .. table.concat(layouts, ",") .. "]" or instance.key
+                local existing = variants[key]
+                if existing == nil and result.used + generic.size > result.budget then
+                    dictionary(instance, "its code would pass the build's budget")
+                else
+                    local variant, made = variantFor(key, SPECIALIZED, instance)
+                    if made then
+                        result.used = result.used + generic.size
+                    end
+                    instance.variant = variant
+                    instance.reason = shared and "it is shared by every instantiation of the same layout"
+                        or (
+                            "it is its type arguments' own, since %s"
+                        ):format(generic.reason or "the body depends on them")
+                    if made then
+                        local map: {[any]: any} = {}
+                        for index, binder in ipairs(generic.binders) do
+                            map[binder] = instance.arguments[index]
+                        end
+                        for _, call in ipairs(openCalls(state, generic)) do
+                            local callee = calleeOf(state, call, state.queries[generic]) as Generic
+                            depend(state, callee)
+                            local arguments = argumentsFor(callee, call, map)
+                            local reached = instanceOf(known, fresh, callee, arguments, instance.depth + 1)
+                            reached.sites[
+                                #reached.sites + 1
+                            ] = Site(
+                                call = call,
+                                generic = callee,
+                                arguments = arguments,
+                                cold = state.cold[call] == true
+                            )
+                        end
+                    end
+                end
+            end
+        end
+    end
+    -- An open call decided after the variant that makes it runs what its
+    -- instance took.
+    for _, variant in ipairs(result.variants) do
+        if variant.kind == SPECIALIZED then
+            local map: {[any]: any} = {}
+            for index, binder in ipairs(variant.generic.binders) do
+                map[binder] = variant.arguments[index]
+            end
+            for _, call in ipairs(openCalls(state, variant.generic)) do
+                local callee = calleeOf(state, call, state.queries[variant.generic]) as Generic
+                local reached = known[exactKey(callee, argumentsFor(callee, call, map))]
+                if reached ~= nil and reached.variant ~= nil then
+                    variant.calls[call] = reached.variant
+                end
+            end
+        end
+    end
+
+    return result
+end
+
+--- Lowers each variant of `plan` once, with `lower`, and returns what it
+--- wrote by variant key: the build's one lowering of every instantiation.
+export function lower(decided: Plan, lowering: function(Variant): any): {[string]: any}
+    local written: {[string]: any} = {}
+    for _, variant in ipairs(decided.variants) do
+        if written[variant.key] == nil then
+            written[variant.key] = lowering(variant)
+        end
+    end
+
+    return written
+end
+
+-- By checked program, its plan. Weak in the program, so a plan lives exactly
+-- as long as the build it describes.
+const planned: {[any]: Plan} = setmetatable({}, {__mode = "k"})
+
+--- The plan of checked program `p`, worked out once however often it is
+--- asked. A module the analysis did not run over has no sites.
+export function of(p: any): Plan
+    local known = planned[p]
+    if known ~= nil then
+        return known
+    end
+    local modules: {Module} = {}
+    for index, module in ipairs(p.modules or {}) do
+        local parsed = module.parsed
+        local queries = parsed ~= nil and analysis.queries(parsed.analysis) or nil
+        if queries ~= nil then
+            modules[
+                #modules + 1
+            ] = {root = parsed.root, queries = queries, name = tostring(module.name or module.path or index)}
+        end
+    end
+    local result = plan(modules, nil)
+    planned[p] = result
+
+    return result
+end

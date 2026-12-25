@@ -1,0 +1,53 @@
+module nupp.compiler.vm.checkedkinds
+
+--[[
+The checked kinds of a graph's values, for the typed interpreter
+(nupp.compiler.vm.coretyping): what the evaluator learned of each value from
+the variable it was read through or the cast that made it, kept beside the
+graph rather than in it, so the default route's graphs, their codec and their
+verifier never see it.
+
+The evaluator records a graph's kinds as it finishes building it, as a function
+that works them out when first asked: only a typed derivation asks. A graph
+copied for a contract (nupp.compiler.vm.coregraphcontracts) keeps its value
+ids, so its copy carries the same kinds.
+
+A kind is `int64` or `float64`, and only where the checked type cannot be nil.
+The checker's types are not yet sound everywhere -- a call past the results it
+gives leaves nil where its checked type says a number -- so a value given a
+class from its kind is unboxed by a checked `UNBOX`, which raises rather than
+misreads, and never assumed.
+]]
+
+-- By graph, the function that answers its values' kinds. Weak in the graph,
+-- so a kind lives exactly as long as the graph it describes.
+const recorded: {[any]: function(): {[integer]: string}} = setmetatable({}, {__mode = "k"})
+
+-- By graph, the kinds once worked out.
+const answered: {[any]: {[integer]: string}} = setmetatable({}, {__mode = "k"})
+
+--- Records that graph `g`'s value kinds are what `kinds` answers.
+export function record(g: any, kinds: function(): {[integer]: string}): nil
+    recorded[g] = kinds
+end
+
+--- Graph `g`'s checked value kinds, by value id: empty when none were recorded.
+export function of(g: any): {[integer]: string}
+    local known = answered[g]
+    if known ~= nil then
+        return known
+    end
+    local kinds = recorded[g]
+    local result: {[integer]: string} = kinds ~= nil and kinds() or {}
+    answered[g] = result
+
+    return result
+end
+
+--- Gives graph `copy`, a copy of `g` with the same value ids, `g`'s kinds.
+export function carry(g: any, copy: any): nil
+    local kinds = recorded[g]
+    if kinds ~= nil then
+        recorded[copy] = kinds
+    end
+end
