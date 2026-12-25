@@ -5,10 +5,8 @@ title: Builtin libraries
 
 # Builtin libraries
 
-Some standard libraries sit on a pinned C library, or are large enough that a
-program that does not use them should not pay for them. Each is registered as
-a builtin, by a name such as `sqlite`. A core binary carries a builtin only
-when the program reaches it, and a build can strip one by name.
+The build includes a builtin library when your program uses it.
+To exclude one explicitly, list it in `without` in the build target.
 
 ## What a program carries
 
@@ -35,7 +33,7 @@ and the hosts that provide it.
 | Builtin | Modules | C library | Hosts |
 | --- | --- | --- | --- |
 | `sqlite` | [`sqlite`](../runtime/data/sqlite.md) and its provider | `nupp_sqlite`, the SQLite amalgamation, with its public-domain notice | the native core |
-| `xml` | `serde.xml` and `serde.xml.*` | none | the native core and the browser |
+| `xml` | `serde.xml` and `serde.xml.*` | none | native builds and the browser host check |
 | `yaml` | `serde.yaml`, `serde.yaml.*` and `nupp.runtime.core.yamlcodec` | libyaml 0.2.6 as `nupp_yaml`, with `libyaml-LICENSE.txt` | the native core |
 
 ## Stripping a builtin

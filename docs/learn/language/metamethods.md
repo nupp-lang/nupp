@@ -6,7 +6,7 @@ title: Metamethods
 # Metamethod contracts
 
 A `metamethod` declaration is a static contract: it tells the checker how an
-operation behaves on a type, while ordinary Lua code installs the function that
+operation behaves on a type, while the program installs the function that
 performs it. Reach for one when a record's callable, indexable, or comparable
 surface is put in place by `setmetatable`, a registrar, or a foreign runtime.
 
@@ -73,7 +73,7 @@ assert(handler("hello") == "Received: hello")
 
 For a record `R`, construction belongs to the metatable of the declaration;
 `R.__call` belongs to its instances. The declaration metatable is protected at
-runtime, including when Lua holds the declaration. Debug APIs that bypass Lua's
+runtime. Debug APIs that bypass
 metatable protection are outside this contract.
 
 ### Factory registrars
@@ -177,10 +177,8 @@ The checker dispatches these contracts:
 | `__bor`, `__band`, `__bxor` | set union, intersection, symmetric difference | left, right |
 
 `__eq` and `__tostring` may also be declared as protocol surface. Equality is
-always a valid Lua operation and always returns `boolean`, so the checker does
-not need a contract to type the expression. Lua additionally requires both
-operands to share the same `__eq` handler identity, which a function type
-cannot express. `__tostring` participates in interface conformance but does not
+always a valid operation and returns `boolean`. The checker can type the
+expression without a contract. `__tostring` participates in interface conformance but does not
 change the static result of `tostring`, which is always `string`.
 
 The `Set<T>` contract adds set membership and iteration and supplies default
@@ -195,7 +193,7 @@ are errors rather than being accepted unconditionally.
 ### Fallback to the right operand
 
 If the left operand has no binary contract, the checker consults the right
-operand, matching Lua's fallback direction. The declared parameters still
+operand. The declared parameters still
 describe the actual left and right values, so a right-hand-only contract types
 both positions rather than treating its receiver as the first parameter
 automatically.
@@ -314,7 +312,7 @@ runtime implementation explicitly.
 
 ## `metatable<T>`
 
-`metatable<T>` is a compiler-known type that erases to an ordinary Lua table.
+`metatable<T>` is a compiler-known type that erases to a table.
 It connects the standard metatable functions to their receiver:
 
 ```nupp:fragment
@@ -329,7 +327,7 @@ local current: metatable<Task>? = getmetatable(task)
 
 It is not the type a record name holds: a record name is `Type<Task>`. A record
 does use that runtime table as the metatable of its instances, but crossing
-into the explicit Lua metatable API takes an explicit assertion:
+into the metatable API takes an explicit assertion:
 
 ```nupp
 local record Task

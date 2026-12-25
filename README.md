@@ -2,51 +2,31 @@
 
 # Nupp
 
-Nupp is a statically typed Lua dialect with its own virtual machine.
-Use `.nupp` for checked code and import plain `.lua` modules from the same
-project.
+Nupp is a statically typed programming language with refinement types,
+[ownership](docs/learn/runtime/ownership/index.md) and a virtual machine
+that can compile hot functions as they run. Nupp also supports
+[ahead-of-time compilation](docs/learn/performance/ahead-of-time/index.md),
+[SIMD](docs/learn/performance/ahead-of-time/simd-programming.md) and
+[GPU compute](docs/learn/performance/ahead-of-time/gpu.md).
 
 ```nupp
-local record Point
-    x: number
-    y: number
+local type Percent = types.range(integer, 0, 100)
+
+local function salePrice(cents: integer, discount: Percent): integer
+    return cents * (100 - discount) // 100
 end
 
-local function scale(point: Point, factor: number): Point
-    return Point(x = point.x * factor, y = point.y * factor)
-end
-
-print(scale(Point(x = 3, y = 4), 2).x)
+print(salePrice(2500, 20))  -- 2000
 ```
 
-## Install
-
-This README describes `main`. To use the current VM, follow the
-[source build instructions](CONTRIBUTING.md) and put the checkout's `bin`
-directory first on `PATH`. The packaged release
-[v0.0.14](https://github.com/nupp-lang/nupp/releases/tag/v0.0.14) predates
-the switch.
-
-For the released compiler on Apple-silicon macOS:
-
-```bash
-brew install nupp-lang/tap/nupp
-```
-
-On 64-bit Windows:
-
-```powershell
-scoop bucket add nupp https://github.com/nupp-lang/scoop-bucket
-scoop install nupp
-```
-
-Linux archives and manual installation options are in the
-[installation guide](docs/getting-started/installation.md).
+The [range](docs/learn/language/types/constrained.md) is inclusive.
+Change `20` to `101` and the compiler rejects the call.
 
 ## Start a project
 
-The built-in application template includes a manifest, a checked module, a
-test, and the tasks that run them:
+For the language documented on `main`, [build from source](CONTRIBUTING.md)
+and put the checkout's `bin` directory first on `PATH`. The
+[packaged release](docs/getting-started/installation.md) predates this VM.
 
 ```bash
 nupp init app hello
@@ -56,27 +36,9 @@ nupp test
 nupp task start
 ```
 
-See [Getting started](docs/getting-started/index.md) for the daily loop
-and the library template. Building Nupp itself from a
-source checkout is documented separately in
-[Contributing to Nupp](CONTRIBUTING.md).
-
-## Language and runtime
-
-- Checked `.nupp` source and plain `.lua` files share one module resolver.
-- Records, structs, interfaces, unions, refinements, generics, and narrowing
-  let the checker catch mismatched calls and missing fields.
-- Affine ownership, borrowing, pinning, and lexical scopes track cleanup and C
-  pointer lifetimes.
-- Suspension, task scopes, and worker pools express waiting and parallel work
-  without changing a function's return type.
-- Comptime evaluation, type computation, reflection, and derives produce
-  checked data and declarations during compilation.
-- The standard library covers files, networking, TLS, HTTP, processes, data
-  formats, hashes, parsing, memory views, GPU storage, and model assets.
-
-The [guides](docs/learn/index.md) cover each area. The complete checking model
-is under [Types](docs/learn/language/types/index.md).
+Edit `hello/src/greeting.nupp` to change the greeting. The
+[tour](docs/getting-started/tour.md) introduces the language and the
+[guides](docs/learn/index.md) cover the standard library and tools.
 
 ## Compilation and deployment
 
@@ -89,5 +51,5 @@ the build writes beside them. See [Distribution](docs/reference/distribution.md)
 Run `nupp check` to find errors, `nupp fmt --write` to format source, and
 `nupp explain CODE` to look up a diagnostic.
 
-See [Tooling](docs/learn/tooling/index.md) for the guided command map and the
-[CLI reference](docs/reference/cli.md) for exact options.
+See [Tooling](docs/learn/tooling/index.md) and the
+[CLI reference](docs/reference/cli.md) for command options.

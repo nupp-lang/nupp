@@ -104,7 +104,7 @@ assert(User ~= user)
 ```
 
 An API that accepts a declared record or struct takes `Type<T>`. A record name
-is never a `metatable<T>`, which remains for an explicit table passed to Lua's
+is never a `metatable<T>`, which remains for an explicit table passed to the
 metatable functions.
 
 ## Serialization bindings

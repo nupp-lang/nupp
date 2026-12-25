@@ -4,9 +4,9 @@ order: 220
 
 # Primitive types
 
-A primitive is a builtin type name that resolves without a declaration. They
-cover Lua's own values, the dynamic and sound ends of the lattice, and the C
-numeric tower.
+Primitive types such as `string` and `integer` need no import. This page
+uses the default language edition. [Edition 2](../../projects/build.md#editions)
+uses explicit numeric widths and zero-based array indexes.
 
 ```nupp
 local name: string = "ada"
@@ -17,7 +17,7 @@ local anything: any = {name, count, ratio}
 
 ## Builtin names
 
-These names, and only these, resolve as bare builtin types:
+These names are available in edition 1.
 
 | Name | Means |
 | --- | --- |
@@ -26,26 +26,26 @@ These names, and only these, resolve as bare builtin types:
 | `never` | The bottom type; fits everything, nothing fits it |
 | `nil` | The nil singleton |
 | `boolean` | true or false |
-| `string` | A Lua string |
-| `number` | A double |
-| `integer` | A number known to be integral |
+| `string` | A sequence of bytes |
+| `number` | An integer or a floating-point value |
+| `integer` | A signed 64-bit integer |
 | `table` | Any table shape; compatible with each in both directions |
 | `thread` | A coroutine |
 | `userdata` | Userdata |
 | `float` | An IEEE binary64 float, also named `float64` |
 | `float64` | An IEEE binary64 float, also named `float` |
-| `float32` | An established binary32 Lua number; widens to `number` |
+| `float32` | An established binary32 value; widens to `number` |
 | `cdata` | Any cdata value |
 | `cstring` | const char * |
 | `voidptr` | void * |
 | `int8` | Signed physical storage; loads as `int32` |
 | `int16` | Signed physical storage; loads as `int32` |
-| `int32` | An established signed 32-bit Lua integer |
-| `int64` | A boxed 64-bit signed integer, as `1LL` |
+| `int32` | An established signed 32-bit integer |
+| `int64` | An alias of `integer` |
 | `uint8` | Unsigned physical storage; loads as `uint32` |
 | `uint16` | Unsigned physical storage; loads as `uint32` |
-| `uint32` | An established unsigned 32-bit Lua integer |
-| `uint64` | A boxed 64-bit unsigned integer, as `1ULL` |
+| `uint32` | An established unsigned 32-bit integer |
+| `uint64` | An unsigned 64-bit integer, as in `1ULL` |
 
 `metatable<T>`, `ctype<T>`, and `carray<T>` use generic angle-bracket syntax.
 `affine(T, cleanup)`, `affine(T)`, and `pinned(T)` are built-in compile-time
@@ -205,29 +205,23 @@ local x: number = 1
 local y: integer = x -- NUPP2001: number is not a integer
 ```
 
-`int64` and `uint64` are boxed 64-bit integers rather than Lua numbers, and they
-stand apart from that lattice. A Lua number does not become one without a
-conversion, one does not widen to `integer` or `number`, and the signed and
-unsigned boxes do not convert into each other. An `LL` or `ULL` literal, a load from a struct field or
-C array, or a `cdef` function's result establishes one, and storing a Lua
-number into an `int64` field converts it the way C does.
+`int64` is another name for `integer`. A signed 64-bit integer can therefore
+be used anywhere a `number` is expected. `uint64` is a separate unsigned type.
 
-```nupp:refused
-local big: int64 = 1LL
-local n: number = big  -- NUPP2001: int64 is not a number
-local x: int64 = 1.5   -- NUPP2001: number is not an int64
+```nupp
+local count: int64 = 42
+local total: integer = count
+local result: number = total
 ```
 
-`+`, `-`, `*`, `%`, and `//` over two integers give an `integer`; `/` and `^`
-always give a `number`. The integer answer for `%` and `//` is a promise about
-the divisor rather than a proof: `7 % 0` is `nan` and `7 // 0` is `inf` at run
-time, and the checker does not follow a divisor back to a value. It types the
-common `index % count` as the integer it is, and leaves a zero divisor to the
-code that produced it.
+For two `integer` operands, `+`, `-`, `*`, `%` and `//` produce an `integer`.
+`/` and `^` produce a floating-point value. Floor division rounds down,
+so `-7 // 2` is `-4` and `-7 % 2` is `1`. Integer `//` and `%` raise an
+error when the divisor is zero.
 
 ### Value refinements
 
-`float32`, `int32`, and `uint32` remain ordinary unboxed Lua numbers, but entering
+`float32`, `int32`, and `uint32` remain numeric types, but entering
 one requires evidence that the value belongs to its set. Exact literals,
 physical loads, refined parameters and results, and the explicit conversions
 establish that evidence:
@@ -240,11 +234,8 @@ local rounded: float32 = math.f32.narrow(0.5)
 ```
 
 The erased assertion `as` may claim one of these types but does not establish
-it, and is reported where the evidence is missing. Ordinary arithmetic over them
-keeps Lua's numeric semantics and produces `number`, so use the
-`math.f32`, `math.i32`, and `math.u32` operations when a
-particular width is part of the calculation. See [](math) for the complete
-operation set.
+it, and is reported where the evidence is missing. Use [fixed-width arithmetic](../../runtime/math.md#fixed-width-arithmetic)
+when the result must keep a particular width.
 
 ### Storage-only widths
 
@@ -302,14 +293,14 @@ Write `A | B` with spaces. `A||B` lexes as the single `||` operator. See
 
 | Form | Means |
 | --- | --- |
-| `{T}` | Lua array, one-based, dense |
+| `{T}` | Dense array, one-based in edition 1 |
 | `{T, U}` | Tuple, fixed positions |
 | `{[K]: V}` | Map with an explicit key type |
 | `{x: T, y: U}` | Inline shape |
 | `T[4]` | C array of fixed length, zero-based |
 | `T[?]` | C array of unspecified length, zero-based |
 
-`{T}` and `T[N]` are different types: one is a Lua table, the other is fixed C
+`{T}` and `T[N]` are different types: one is a table, the other is fixed C
 storage.
 Reading a map yields `V?`, because a key may be absent, while reading an array
 yields `T`:
@@ -410,7 +401,7 @@ local v: function(...: string)
 Parameter names are optional, and a multiple result needs parentheses in type
 position. Parameters are contravariant and results are covariant, as usual. A
 function that takes fewer parameters is usable where more are supplied, because
-ignoring arguments is ordinary Lua. Taking more is an error, since an argument
+a call can supply extra arguments. Taking more is an error, since an argument
 nobody passes reads nil, unless the extra parameter admits nil or the target is
 variadic: then it stands where the target's extra arguments arrive, so it is
 compared against the declared `...: T` and its ownership mode like any other

@@ -1,7 +1,7 @@
 --[==[
 YAML through the pinned libyaml: [](decode) and [](encode) for typed
 [](serde.Binding) values, [](decodevalue), [](decodeall) and [](encodevalue)
-for ordinary Lua values.
+for ordinary values.
 
 ```nupp
 local yaml = serde.yaml
@@ -95,11 +95,11 @@ export type DecodeOptions = {
 --- the same value as `serde.json.NULL`.
 export const NULL: any = marks.NULL
 
---- Marks a Lua table as a sequence, including while it is empty: the same
+--- Marks a table as a sequence, including while it is empty: the same
 --- mark `serde.json.asarray` sets.
 export const asarray = marks.asArray
 
---- Marks a Lua table as a mapping: the same mark `serde.json.asobject` sets.
+--- Marks a table as a mapping: the same mark `serde.json.asobject` sets.
 export const asobject = marks.asObject
 
 --- Whether a value has sequence shape: its mark, or keys 1 through n.
@@ -159,7 +159,7 @@ export function decode<T>(binding: core.Binding<T>, text: string, options: Decod
     return construction.into(binding, tree, locations)
 end
 
---- Decodes one YAML document into plain Lua values: tables marked as
+--- Decodes one YAML document into plain values: tables marked as
 --- sequences and mappings, strings, Booleans, integers and floats.
 ---
 --- A null is dropped, as serde.json drops one, unless `null` is given to
@@ -217,7 +217,7 @@ export function encode<T>(binding: core.Binding<T>, borrows value: T): string
     return writer.document(tree as documents.Document)
 end
 
---- Encodes a Lua value as one YAML document.
+--- Encodes a value as one YAML document.
 ---
 --- `nil` and [](NULL) are null, and a table is a sequence or a mapping by
 --- [](isarray).

@@ -31,11 +31,9 @@ angle to another.
 
 ## Fixed-width arithmetic
 
-`float`, `int32`, and `uint32` are unboxed refinements of Lua numbers. They
-widen to `number` without code, while entering one requires an exact literal, a
-reified load, an explicit conversion, or another established fixed-width value.
-The erased assertion `as` changes a static claim but does not establish the
-value.
+Use `float32` for binary32 arithmetic, `int32` for signed 32-bit integers
+and `uint32` for unsigned ones. An `as` assertion alone cannot establish a
+fixed-width value.
 
 ```nupp
 local flags: uint32 = 0x12
@@ -44,11 +42,9 @@ local rotated = math.u32.rotateleft(flags, 7)
 
 ### Establishing a fixed-width value
 
-The establishing conversions are `math.f32.narrow(number)`,
-`math.i32.wrap(integer)`, and `math.u32.wrap(integer)`. Ordinary
-arithmetic drops these refinements. Use the
-`f32`, `i32`, or `u32` namespace when the operation's width is part of its
-contract:
+Use `math.f32.narrow` to round a number to binary32 and `math.i32.wrap`
+or `math.u32.wrap` to keep the low 32 bits of an integer. The `math.f32`
+operations round each result to binary32.
 
 ```nupp
 local distance = math.f32.narrow(10 / 3)
@@ -56,10 +52,9 @@ local rate = math.f32.narrow(60)
 local speed = math.f32.mul(distance, rate)
 ```
 
-What does survive is being whole. `int32` and `uint32` widen to `integer`, so
-ordinary arithmetic over them gives an `integer`. That is what lets a `uint32`
-cursor index a view as `cursor + 1`. `float` widens to `number` and its
-arithmetic gives one.
+`int32` and `uint32` widen to `integer`. Mixing an established 32-bit value
+with an ordinary `integer` variable loses the narrower type. Use the same
+width for both operands when the result must wrap.
 
 Aliasing a standard member preserves its intrinsic identity. A local that
 merely reuses the name is an ordinary call and receives no fixed-width
@@ -67,18 +62,22 @@ intrinsic treatment.
 
 ### Integer namespaces
 
-`i32` and `u32` wrap modulo 2^32. Calls use Lua numbers in canonical ranges
-rather than allocating scalar cdata, and a shift is Lua's own operator, which
-is logical on a `uint32`:
+`math.i32` and `math.u32` provide arithmetic modulo 2^32. A right shift
+with `>>` fills the high bits with zeros. For example, the top byte of
+`0xffffffff` is `255`.
 
 ```nupp
 local all: uint32 = math.u32.wrap(-1)
 assert(all >> 24 == 255)
 ```
 
-`u32` and `u64` also carry rotations, `popcount`, `trailingzeros` and
-`leadingzeros`. `u64.prefixxor` computes inclusive prefix parity over all
-sixty-four bits.
+For explicit unsigned wraparound, `math.u32.add(4294967295, 1)` returns
+`0`. The functions `math.u32.div` and `math.u32.mod` return zero for a
+zero divisor. Integer `//` and `%` raise an error in that case.
+
+`math.u32` and `math.u64` also provide rotations, `popcount`, `trailingzeros`
+and `leadingzeros`. `math.u64.prefixxor` computes inclusive prefix parity
+over all 64 bits.
 
 ### Binary32 namespace
 

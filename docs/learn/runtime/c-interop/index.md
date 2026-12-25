@@ -681,7 +681,7 @@ storage with `carray` or `nupp.heap`, and read sizes with `types.layoutof`.
 ### C arrays
 
 `carray` allocates a zero-based C array, which is `carray<T>` and distinct from
-the one-based Lua array `{T}`:
+the `{T}` array, which starts at 1 in [edition 1](../../projects/build.md#editions):
 
 ```nupp:fragment
 local points = carray(nativePoint, 16)

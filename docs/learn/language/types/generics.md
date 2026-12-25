@@ -236,8 +236,7 @@ local value = make<string>()
 local selected = holder:pick<integer>()
 ```
 
-The parser commits to call type arguments only when the closing `>` is followed
-immediately by `(`. The ordinary comparison keeps its Lua reading:
+Without a following argument list, `<` and `>` are comparison operators.
 
 ```nupp:fragment
 a < b > c

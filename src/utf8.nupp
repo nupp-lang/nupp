@@ -14,12 +14,10 @@ codepoint value to its bytes.
 
 ## Byte offsets
 
-Offsets here are 1-based, so they compose with Lua string positions and with
-`string.sub` on the same text in an edition 1 package. An edition 2 package
-counts `string.sub`'s positions from 0, so an offset from here is one more than
-the position it names there. This is the opposite of the zero-based offsets a
-[buffer](bytes.Buffer) uses, because those are offsets into storage rather
-than positions in text.
+`decodeat` and `decodebefore` use one-based byte offsets in both editions.
+An offset they return can go directly to `string.sub` in edition 1.
+Subtract one for `string.sub` in edition 2 or for a byte offset in a
+[buffer](bytes.Buffer) in either edition.
 
 ## Decoding a scalar
 

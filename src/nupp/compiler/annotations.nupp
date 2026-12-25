@@ -272,7 +272,7 @@ local BUILTINS = {
         arguments = "none",
         builtin = true,
         targets = {"type"},
-        doc = "Requires a callable type reproducible in another isolated Lua state.",
+        doc = "Requires a callable that can run in a separate worker VM.",
         docsPath = "docs/api.md#annotations",
     },
     {

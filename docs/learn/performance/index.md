@@ -47,11 +47,16 @@ The listing is the same on every machine and needs no warm-up, so it answers
 what a construct lowers to. `nupp bc --json` returns the same listing by
 function, with `backend` set to `"core"`.
 
-## Optimization passes
+## Native execution
 
-The VM can compile hot code while a program runs. The instruction
-listing shows the input to the VM. It does not show which code ran
-natively in a particular execution.
+The VM can use just-in-time (JIT) compilation for hot functions. The
+bytecode listing shows what the VM starts with. Use a benchmark to measure
+the cost of executing it, including any warm-up.
+
+For [ahead-of-time compilation](ahead-of-time/index.md), `@aot` checks a
+function against a restricted set of operations. A
+[GPU kernel](ahead-of-time/gpu.md) also needs a binary target with
+`aot = "require"` and GPU support enabled.
 
 ## Measuring
 

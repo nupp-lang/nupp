@@ -17,7 +17,7 @@ end
 
 | Written | Computed as | Notes |
 | --- | --- | --- |
-| `a + b` on numbers | binary64 | not contracted, not reassociated |
+| `a + b` on binary64 values | binary64 | not contracted, not reassociated |
 | a `float32` field read | binary64 | the physical load widens |
 | a `float32` field write | binary32 | the physical store narrows |
 | `math.f32.add(a, b)` | binary32, one rounding | exact, see below |
@@ -26,8 +26,8 @@ end
 | `uint32` `+`, `-`, `*` on established operands | wrapping uint32 | native unsigned modular arithmetic |
 | `int64` `+`, `-`, `*` in AOT | wrapping int64 | operates as uint64, then converts back |
 | `uint64` `+`, `-`, `*` in AOT | wrapping uint64 | native unsigned modular arithmetic |
-| 64-bit `/`, `%` in AOT | truncating integer division | a zero divisor raises |
-| 64-bit `^`, unary `-` in AOT | wrapping integer power, negation | |
+| Signed `int64` division with `/` | binary64 | `-7LL / 2LL` is `-3.5` |
+| Signed `int64` floor division with `//` | integer | `-7LL // 2LL` is `-4` |
 | a `number` stored into an integer field | truncated through int64 | not `wrap` |
 
 Numeric `for` loops evaluate their start and stop once, in source order, before
@@ -43,10 +43,9 @@ unordered comparisons: `math.min(-0.0, 0.0)` is `-0` and `math.max(0/0, 1)` is
 NaN. The corrected `math.f32` operations have their own target-independent
 contract below. `math.log(value, base)` honors its optional base.
 
-`a % b` is Lua's floored modulo, `a - floor(a / b) * b`, computed operation for
-operation and never contracted. It is not `fmod` moved into the divisor's sign:
-the two differ on the sign of a zero result (`-5 % 5` is `+0`), on an infinite
-divisor (Lua returns NaN), and wherever `a / b` rounds (`1 % 0.1`).
+The remainder has the sign of the divisor when nonzero. For example,
+`-7 % 2` is `1`. A floating-point remainder can expose rounding in the
+operands. For example, `1 % 0.1` is close to `0.1`.
 
 Ordinary floating-point arithmetic assumes round-to-nearest-even. Signed zero
 and numeric NaN behavior are preserved. NaN signaling state, payload bits, and
@@ -58,29 +57,18 @@ Signed wrapping arithmetic operates on the two's-complement bits and wraps.
 The integer instructions it lowers to claim no signed overflow, so an
 overflowing `int32` or `int64` result is defined rather than undefined.
 
-`+`, `-` and `*` between two operands established at one fixed width mean the
-wrapping operation of that width, in an `@aot` body and in the ordinary code
-around it alike: an `int32` accumulator plus an `int32` field read is the
-wrapping signed add of the two, a `uint32` cursor times a literal is the
-wrapping unsigned product, and the checker annotates the operator so ordinary
-code and an `@aot` body compute the same bits. One operand has to be typed
-at the width and both established at it, so an erased `as int32` or a plain
-`integer` beside one still returns `integer`, which an assignment to the width
-then refuses. A `uint8` or `uint16` element read is typed `uint32` but is
-established at `int32` as well, since it holds one; inside an `@aot` body an
-`int32` beside it takes the signed reading, so `carry = carry + bytes[i]` on an
-`int32` carry wraps as the signed add and needs no `wrap`. Division, `%`, `^`
-and unary `-` keep today's rules and return a number.
+Fixed-width arithmetic requires established operands. An `as int32`
+assertion alone cannot establish the width. To request wrapping explicitly,
+use the [integer namespaces](../../runtime/math.md#integer-namespaces).
 
 A comparison between a signed and an unsigned 32-bit integer answers by
 mathematical value, so `-1` stays below `5`. A binary32 value or a `number`
 meeting a 32-bit integer compares in binary64, which holds both exactly.
 
-A 64-bit integer compares with another 64-bit integer, or with a `number`, by
-mathematical value: `-1LL < 5ULL` and `1LL < 1.5` are true, and
-`-1LL == 0xffffffffffffffffULL` is false. `/` and `%` are truncating integer
-division, so `-7LL / 2LL` is -3 and `-7LL % 2LL` is -1, and a zero divisor
-raises `integer division by zero`. `^` is an integer power and unary `-` wraps.
+For signed 64-bit integers, `/` produces a floating-point quotient, `//`
+rounds down and `%` gives the corresponding remainder. Integer `//` and
+`%` raise an error for a zero divisor. Keep both operands at the same
+signedness when comparing 64-bit values.
 
 A `number` stored into an integer field or span element is not `wrap`: it
 truncates toward zero through `int64` and keeps the low bits, so storing `1.9`

@@ -335,7 +335,7 @@ cdef function lookup(borrows key: const char*,
 ```
 
 Both forms allocate and position the C output holder while presenting an
-ordinary Lua multiple return.
+ordinary multiple return.
 
 A declaration that never comes back, because it raises, exits, or loops forever,
 says so with `never` as its return type rather than with an annotation.

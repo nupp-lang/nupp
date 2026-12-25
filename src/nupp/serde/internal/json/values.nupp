@@ -268,7 +268,7 @@ rawset(WriterImpl, "write", writerWrite)
 --- ```
 --- @param text the complete JSON document
 --- @param nullvalue the value used for JSON null, or nil to drop nulls
---- @return the decoded Lua value, or nil when the text is not one document
+--- @return the decoded value, or nil when the text is not one document
 --- @return why the text is not one JSON document, when it is not
 --- @export
 export function decode(text: string, nullvalue: any?): (any, string?)
@@ -297,7 +297,7 @@ end
 --- @param text the complete JSON document
 --- @param shape the fields and array members to materialize
 --- @param nullvalue the value used for JSON null, or nil to drop nulls
---- @return the selected Lua value, or nil when the text cannot be pulled
+--- @return the selected value, or nil when the text cannot be pulled
 --- @return why the text cannot be pulled, when it cannot
 --- @export
 export function pull(text: string, shape: any, nullvalue: any?): (any, string?)
