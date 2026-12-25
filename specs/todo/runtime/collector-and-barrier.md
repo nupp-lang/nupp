@@ -9,11 +9,14 @@ byte, and the collector and snapshot deltas both read it. Objects with no
 references sit in space the collector never scans, start-up data is frozen
 into the image and shared by every worker, full collections mark in slices
 the host schedules, and loops that cannot need a poll have none. This spec
-builds that collector on today's non-moving heap and deletes the paths it
+builds that collector on today's non-moving heap, for what placement and
+[regions](regions.md) leave on it, and deletes the paths it
 keeps only for tables, metatables and `__gc`. It is phase 6 of the
 [core rewrite](../planning/rewrite-core.md#phases), and it builds what
 [placement and collector](../../design/planning/rewrite-core/placement-and-collector.md)
-fixes for the runtime.
+fixes for the runtime. The [snapshot cards spec](snapshot-cards.md) first builds
+the layout descriptions and the snapshot card table, and the
+[`nogc` spec](../compiler/nogc.md) the fallback report.
 
 ```text
 store into a collected object
@@ -57,10 +60,9 @@ collection
 - R10. A program cannot tell when the collector ran: no finalizer runs program
   code, a weak reference clears only at a deterministic point, and no hash,
   order or iteration depends on an address.
-- R11. The barrier gives snapshot deltas what `snapshot-dirty-tracking` and
-  `snapshot-delta-capture` need: dirty cards per capture that a failed capture
-  keeps, dirty page ranges for large buffers and native borrows, freed
-  identities while history is on, and a fresh collector after a restore.
+- R11. Snapshot deltas keep what [snapshot cards](snapshot-cards.md#requirements)
+  give them: this collector's sweep reports freed identities while history is
+  on, and it starts fresh after a restore.
 - R12. Every tier runs the same barrier and safepoints, and the budgets in
   [budgets](../../design/planning/rewrite-core/placement-and-collector.md#budgets)
   hold, including zero collected-heap fallbacks on the hot paths of the
@@ -70,7 +72,7 @@ collection
   section 4 says what this collector does.
 - R14. Everything this spec adds to `src/` uses only what the pinned seed
   understands, as [AGENTS.md](../../../AGENTS.md#the-stage-zero-compiler)
-  requires. `freeze`, `Frozen<T>`, `Weak<T>` and `@nogc` reach the compiler's
+  requires. `freeze`, `Frozen<T>` and `Weak<T>` reach the compiler's
   own sources only a release after they land.
 
 ## Design
@@ -133,24 +135,18 @@ host-scheduled slices; the per-kind child walks, by layout descriptions; the
 | Path | Holds |
 | --- | --- |
 | `src/nupp/runtime/vm/heap.nupp`, `chunks.nupp` | Chunks, size classes, untraced chunks and the card table pointers in the chunk header |
-| `src/nupp/runtime/vm/cards.nupp` | The two card tables, the discard page, and taking and returning snapshot cards for a capture |
-| `src/nupp/runtime/vm/layouts.nupp` | Layout descriptions and the walk every reader shares |
+| `src/nupp/runtime/vm/cards.nupp` | The collector card table, beside the snapshot table snapshot cards keep there |
 | `src/nupp/runtime/vm/collector.nupp` | Minor and full collections, slices and pacing |
-| `src/nupp/runtime/vm/pageranges.nupp` | Page-protected dirty ranges for large buffers and native borrows, over `native/corebridge` |
 | `src/nupp/runtime/vm/sharedarena.nupp` | `freeze`'s shared arenas and their handles |
 | `src/nupp/runtime/vm/weak.nupp` | The one weak-reference primitive |
 | `src/nupp/runtime/typed/frozenregion.nupp` | Mapping the image's frozen region and resolving references into it |
 | `src/nupp/runtime/typed/handlers/field.nupp`, `element.nupp`, `control.nupp` | The store forms each barrier row needs and the polling jump |
 | `src/nupp/core/lower/` | Choosing each store's form, placing polls and writing layout descriptions |
 
-### Layout descriptions and untraced space
+### Untraced space
 
-The lowering writes one layout description per type into the image: size,
-alignment and the offsets of reference fields. A collected object's header
-names its description, and a frame, region or owned object's description comes
-from its slot or its frame layout table. Tracing, worker transfer and snapshot
-walks call one walk over it, so a suspended coroutine's frame and region
-objects are walked as collected ones are.
+Every walk of an object reads its type's
+[layout description](snapshot-cards.md#layout-descriptions).
 
 A type whose description lists no reference is allocated in untraced chunks:
 strings, plain-data structs, and `Array`, `Map` and `Set` of scalars or
@@ -161,7 +157,8 @@ nothing else.
 
 ### The barrier
 
-Each chunk maps two card tables beside its slots, one byte per card, cards
+Each chunk gains a collector card table beside its slots and its
+[snapshot cards](snapshot-cards.md#snapshot-cards), one byte per card, cards
 starting at 512 bytes. A store into a collected object writes the byte of the
 card its field lies in, with no load or test first.
 
@@ -185,8 +182,9 @@ its field type and whether the object was allocated since the last safepoint:
 | Reference into an old collected object | `STOREF.REF.GC` | Yes | Yes |
 | Reference into an object allocated since the last safepoint | `STOREF.REF.NEW` | No | Yes |
 | Scalar or vector into a collected object | `STOREF.I32`, `STOREF.V128` and the rest, collected forms | No | Yes |
-| Any store into frame, region or owned storage | `.FRAME`, `.REGION`, `.OWNED` forms | No | No |
-| Any store into untraced space | `.UNTRACED` forms | No | No: see [snapshot support](#snapshot-support) |
+| Any store into a region | `.REGION` forms | No | Yes |
+| Any store into frame or owned storage | `.FRAME`, `.OWNED` forms | No | No |
+| Any store into untraced space | `.UNTRACED` forms | No | No: see [captures](snapshot-cards.md#captures) |
 
 "Yes" in the snapshot column goes to the discard page while history is off.
 The verifier tracks which slots hold an object allocated since the last
@@ -269,23 +267,11 @@ value moves with no copy. Frozen graphs and the start-up region are shared.
 
 ### Snapshot support
 
-[Snapshot policies](snapshot-policies.md#tasks) builds deltas on this barrier.
-This spec gives it:
-
-- **Cards per capture.** A capture takes the dirty snapshot cards of every
-  chunk and the live objects on them, by identity. An accepted capture clears
-  them, and a failed one puts them back, so a failed capture keeps every mark.
-- **Untraced space.** Stores into it mark no card. Moderate untraced storage
-  is compared byte for byte against the preceding accepted capture, which the
-  snapshot spec does. A large buffer, from 64 KiB to start with and a measured parameter, gets its own pages, which a
-  capture write-protects, and the first write to a page records its 4 KiB range
-  and unprotects it. A writable native borrow dirties its borrowed range when
-  it ends. Wasm has no page protection, so there a large buffer is compared
-  byte for byte too.
-- **Freed identities.** While history is on, the sweep reports the identities
-  it frees since the last capture.
-- **Restore.** A restore starts the collector fresh: every restored object is
-  old, no cycle runs, and both card tables are clear.
+[Snapshot cards](snapshot-cards.md) give [snapshot policies](snapshot-policies.md#tasks)
+its cards, dirty ranges and freed identities, and this collector keeps them
+working: its sweep reports the identities it frees while history is on, and a
+restore starts it fresh, with every restored object old, no cycle running and
+both card tables clear.
 
 ### Measurement
 
@@ -302,7 +288,9 @@ This spec takes over the collector tasks the core rewrite's triage removed
 from the native runtime plan: `memory-stress` as
 `collector-verification-modes`, `generational-gc` and `gc-tuning` as
 `collector-budgets-measured`, and `allocation-fast-path` as
-`collector-allocation-fast-path`.
+`collector-allocation-fast-path`. The budgets are measured last, once
+[regions](regions.md) land, so the collector is sized for what is left on its
+heap.
 
 ### Deleted
 
@@ -339,12 +327,11 @@ The last phase deletes:
 <!-- task-graph -->
 ```mermaid
 graph TD
-  subgraph phase_collector_layouts["collector-layouts Describe types once and split out untraced space"]
-    collector_layout_descriptions["collector-layout-descriptions Walk every storage class by one layout description (R2)"]
-    collector_untraced_space["collector-untraced-space Allocate reference-free objects in untraced chunks (R3)"]
+  subgraph phase_collector_layouts["collector-layouts Split out untraced space"]
+    collector_untraced_space["collector-untraced-space Allocate reference-free objects in untraced chunks (R2, R3)"]
   end
-  subgraph phase_collector_barrier["collector-barrier Replace the barrier with two card tables"]
-    collector_card_tables["collector-card-tables Map a collector and a snapshot card table per chunk (R4)"]
+  subgraph phase_collector_barrier["collector-barrier Find old-to-young references by card"]
+    collector_card_tables["collector-card-tables Map a collector card table beside the snapshot one (R4)"]
     collector_card_minor["collector-card-minor Find old-to-young references through the collector cards (R1, R4)"]
     collector_insertion_grey["collector-insertion-grey Grey stored children while a cycle marks (R4)"]
     collector_barrier_elision["collector-barrier-elision Choose each store's form in the lowering (R5)"]
@@ -369,23 +356,19 @@ graph TD
     collector_no_finalizers["collector-no-finalizers Release native resources without running program code (R10)"]
     collector_address_free_order["collector-address-free-order Keep hashing and iteration free of addresses (R10)"]
   end
-  subgraph phase_collector_snapshot_support["collector-snapshot-support Give snapshot deltas what they need from the barrier"]
-    collector_capture_cards["collector-capture-cards Take snapshot cards per capture and keep them on failure (R11)"]
-    collector_page_ranges["collector-page-ranges Record dirty ranges for large buffers and native borrows (R11)"]
-    collector_freed_identities["collector-freed-identities Report freed identities while history is on (R11)"]
+  subgraph phase_collector_snapshot_support["collector-snapshot-support Keep snapshots working on the new collector"]
     collector_restore_fresh["collector-restore-fresh Start the collector fresh after a restore (R11)"]
-    collector_discard_page_measured["collector-discard-page-measured Measure the discard page against a history test (R4, R12)"]
   end
   subgraph phase_collector_tiers["collector-tiers Hold every tier to the barrier and the budgets"]
     collector_barrier_every_tier["collector-barrier-every-tier Run the same barrier and polls on every tier (R12)"]
     collector_allocation_fast_path["collector-allocation-fast-path Inline the collected-heap allocation fast path (R12)"]
-    collector_fallback_report["collector-fallback-report Report every collected-heap fallback (R12)"]
     collector_budgets_measured["collector-budgets-measured Measure the collector against its budgets (R12)"]
   end
   subgraph phase_collector_deletions["collector-deletions Delete the table, metatable and finalizer collector paths"]
     collector_delete_legacy["collector-delete-legacy Delete finalizers, __mode and the remembered list (R13)"]
   end
-  collector_layout_descriptions --> collector_untraced_space
+  spec_snapshot_cards[["spec snapshot-cards"]]
+  spec_regions[["spec regions"]]
   collector_untraced_space --> collector_card_tables
   collector_card_tables --> collector_card_minor
   collector_card_minor --> collector_insertion_grey
@@ -402,33 +385,28 @@ graph TD
   collector_worker_transfer --> collector_weak_primitive
   collector_worker_transfer --> collector_no_finalizers
   collector_worker_transfer --> collector_address_free_order
-  collector_weak_primitive --> collector_capture_cards
-  collector_no_finalizers --> collector_capture_cards
-  collector_address_free_order --> collector_capture_cards
-  collector_capture_cards --> collector_page_ranges
-  collector_page_ranges --> collector_freed_identities
-  collector_freed_identities --> collector_restore_fresh
-  collector_restore_fresh --> collector_discard_page_measured
-  collector_discard_page_measured --> collector_barrier_every_tier
+  collector_weak_primitive --> collector_restore_fresh
+  collector_no_finalizers --> collector_restore_fresh
+  collector_address_free_order --> collector_restore_fresh
+  collector_restore_fresh --> collector_barrier_every_tier
   collector_barrier_every_tier --> collector_allocation_fast_path
-  collector_allocation_fast_path --> collector_fallback_report
-  collector_fallback_report --> collector_budgets_measured
+  collector_allocation_fast_path --> collector_budgets_measured
   collector_budgets_measured --> collector_delete_legacy
+  spec_snapshot_cards --> collector_untraced_space
+  spec_regions --> collector_budgets_measured
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
-- [ ] `collector-layouts` Describe types once and split out untraced space (**PHASE**)
-  - [ ] `collector-layout-descriptions` Walk every storage class by one layout description (R2)
-    - The image carries one layout description per type, and an in-process test walks a frame, a region and a collected object of the same type and finds the same references through the one walk.
-    - Tracing, worker transfer and snapshot walks of typed objects call that walk, and `childwalk.nupp` and `objectwalk.nupp` serve only today's object kinds.
-  - [ ] `collector-untraced-space` Allocate reference-free objects in untraced chunks (R3)
+- [ ] `collector-layouts` Split out untraced space (**PHASE**)
+  - [ ] `collector-untraced-space` Allocate reference-free objects in untraced chunks (R2, R3)
+    - Depends on spec: `snapshot-cards`
     - Strings, plain-data structs and `Array`, `Map` and `Set` of scalars land in untraced chunks, and an in-process test shows a full collection over 100,000 of them reads none of their bytes, counted by `gcstats`, and frees them once unreachable.
     - An `Array<Entity>` is traced through its reference fields alone, and its scalar fields are never read by the collector.
-- [ ] `collector-barrier` Replace the barrier with two card tables (**PHASE**)
-  - [ ] `collector-card-tables` Map a collector and a snapshot card table per chunk (R4)
-    - Each chunk maps both tables at one byte per 512-byte card, and an in-process test reads the expected card bytes after a store of each collected form.
+- [ ] `collector-barrier` Find old-to-young references by card (**PHASE**)
+  - [ ] `collector-card-tables` Map a collector card table beside the snapshot one (R4)
+    - Each chunk maps the collector table at one byte per 512-byte card, and an in-process test reads the expected card bytes of both tables after a store of each collected form.
     - With history and the start-up base off, every chunk's snapshot pointer names the one discard page, and an in-process test turning history on maps real tables without losing a collector mark.
     - A minor collection clears only the collector table and a capture only the snapshot table, and an interleaved in-process test of both loses no mark of either.
   - [ ] `collector-card-minor` Find old-to-young references through the collector cards (R1, R4)
@@ -476,31 +454,20 @@ graph TD
     - Native resources release through internal release functions, and an in-process test that collects files, processes and native allocations counts no program frame entered during the sweep.
   - [ ] `collector-address-free-order` Keep hashing and iteration free of addresses (R10)
     - An identity hash comes from a per-heap counter, and an in-process test shows a map keyed by records iterating in the same order from two heaps whose chunks sit at different addresses.
-- [ ] `collector-snapshot-support` Give snapshot deltas what they need from the barrier (**PHASE**)
-  - [ ] `collector-capture-cards` Take snapshot cards per capture and keep them on failure (R11)
-    - A capture takes every chunk's dirty snapshot cards and the identities of the live objects on them, an accepted capture clears them, and a failed one puts them back, each shown by an in-process test.
-    - Scalar, vector and reference stores into a collected object each reach the next capture's cards, shown by an in-process test per form.
-  - [ ] `collector-page-ranges` Record dirty ranges for large buffers and native borrows (R11)
-    - A buffer from 64 KiB gets its own pages, and after a capture write-protects them, the first write to a page records its 4 KiB range, shown by an in-process test on Linux, macOS and Windows.
-    - A writable native borrow dirties its borrowed range when it ends, and where page protection is unavailable, as on Wasm, a large buffer falls back to byte comparison, each by an in-process test.
-  - [ ] `collector-freed-identities` Report freed identities while history is on (R11)
-    - While history is on, the sweep reports each identity it frees since the last capture, and with history off it records none, each by an in-process test.
+- [ ] `collector-snapshot-support` Keep snapshots working on the new collector (**PHASE**)
   - [ ] `collector-restore-fresh` Start the collector fresh after a restore (R11)
+    - While history is on, the new collector's minor and full sweeps report each identity they free, by an in-process test.
     - After a restore every object is old, no cycle runs and both card tables are clear, and a minor collection right after it frees no restored object, by an in-process test.
-  - [ ] `collector-discard-page-measured` Measure the discard page against a history test (R4, R12)
-    - `bench/collector/run` on both machines records the parser, checker and game workloads with the discard page and with a history-flag test, the phase PR records both, and the faster stays.
 - [ ] `collector-tiers` Hold every tier to the barrier and the budgets (**PHASE**)
   - [ ] `collector-barrier-every-tier` Run the same barrier and polls on every tier (R12)
     - A randomized in-process test shows typed, vector, native-borrow and reference writes reaching the snapshot cards and page ranges on the interpreter, stencil code and optimized code alike.
     - Stencil and optimized code poll at the same sites the lowering placed, shown by the same safepoint tests run on each tier.
   - [ ] `collector-allocation-fast-path` Inline the collected-heap allocation fast path (R12)
     - Stencil and optimized code allocate from the size class's free list inline, and the collection accounting, safepoint and slow-path tests pass with the fast path on.
-  - [ ] `collector-fallback-report` Report every collected-heap fallback (R12)
-    - Door: one-way: `@nogc` on a function becomes public.
-    - The compiler writes the fallback report [collector fallbacks](../performance/performance-gates.md#collector-fallbacks) defines for each idiomatic fixture, and `@nogc` refuses a function in which one site falls back, naming the reason, by an in-process test.
   - [ ] `collector-budgets-measured` Measure the collector against its budgets (R12)
+    - Depends on spec: `regions`
     - `bench/collector/run` on both machines records barrier cost with history off and on, minor collection latency and promotion, slice overrun and resident memory, and the phase PR records them.
-    - Card size and slice length keep their defaults unless a measured value makes no workload worse on pause, throughput or resident memory, and the record says why for each.
+    - Card size, slice length and the discard page keep their defaults unless a measured value makes no workload worse on pause, throughput or resident memory, and the record says why for each.
     - `bench/gates/run --gate collector-fallbacks` passes on both machines.
 - [ ] `collector-deletions` Delete the table, metatable and finalizer collector paths (**PHASE**)
   - [ ] `collector-delete-legacy` Delete finalizers, `__mode` and the remembered list (R13)

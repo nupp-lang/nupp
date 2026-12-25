@@ -73,7 +73,7 @@ function:
 | `vec` | One lane group of a vector, two or four aligned slots | No |
 | `ref.gc` | A reference to a collected object | Yes |
 | `ref.frame` | A reference to an object in this frame's storage | As a root range |
-| `ref.region` | A reference into a region the frame holds | As a root range |
+| `ref.region` | A reference into a region the frame holds or borrows from | As a root range |
 | `ref.owned` | An owned value the frame must release | No |
 | `box` | An `any` value: a reference to a box carrying its type id | Yes |
 
@@ -99,7 +99,7 @@ alone. Representative families:
 | Field access | `LOADF.I32 a, b, offset`, `STOREF.REF.GC a, offset, c` |
 | Element access | `SPANGET.F32`, `SPANSET.I64`, each with `.BOUNDS` or a fact citation |
 | Calls | `CALL` to a known function, `CALLI` through an interface method table slot, `CALLF` through a function value, `CALLIMPORT`, `CALLC` with a C signature id |
-| Allocation | `NEW.FRAME`, `NEW.REGION`, `NEW.OWNED`, `NEW.GC`, each with a type id |
+| Allocation | `NEW.FRAME`, `NEW.REGION`, `NEW.OWNED`, `NEW.GC`, each with a type id. `NEW.REGION` also names its region: a handle, an object in it, or the result destination |
 | Suspension | `YIELD`, `AWAIT`, permitted only in a function flagged as suspending |
 | Failure | `PANIC`, which unwinds to the task or worker boundary |
 | Dynamic edge | `ANYBOX` wraps a typed value with its type id, and `ANYCAST` narrows an `any` to a type, checked against the box's type id. Nothing else reads an `any`, so field access and calls run on the narrowed value |
@@ -158,11 +158,15 @@ bytecode does, by
 [partial escape analysis](handlers-and-staging.md#tier-2), but never
 fewer.
 
+A function that returns a fresh value takes a result destination, the storage
+its caller chose, and the allocations that reach only the result go there.
+
 A store opcode names its destination's storage class. The verifier
 rejects a store of a `ref.frame`, `ref.region` or `ref.owned` slot into
 a collected object, which is the
 [pointer-direction rule](placement-and-collector.md#pointer-direction)
-checked on bytecode, plugins included.
+checked on bytecode, plugins included. It also rejects a store from one region
+into another, unless the value stored is the handle of an owned region.
 
 ### Suspension
 

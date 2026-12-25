@@ -49,13 +49,15 @@ replaces.
 | [Language core](../../design/planning/rewrite-core/language-core.md) | Numbers and untyped constants, 0-based indexing, `T?`, UTF-8 strings and `bytes`, nominal records and structs, structural interfaces, the method protocol, collections, errors, closures, module state, effects, refinements, comptime |
 | [Typed bytecode](../../design/planning/rewrite-core/typed-bytecode.md) | Instruction encoding, typed opcodes, frame layouts, generics, placement opcodes, debug tables, versioning, verification, the image format |
 | [Handlers and staging](../../design/planning/rewrite-core/handlers-and-staging.md) | Handlers as the one semantics, static and dynamic values, `assume`, builder functions, the interpreter, specialized opcodes, stencils, the optimizing tier, deoptimization, profile-guided ahead-of-time builds |
-| [Placement and collector](../../design/planning/rewrite-core/placement-and-collector.md) | Placement classes, the pointer-direction rule, the shared barrier, untraced storage, the frozen start-up region, incremental collection on a time budget, unobservable collection |
+| [Placement and collector](../../design/planning/rewrite-core/placement-and-collector.md) | Placement classes, `@nogc`, regions, the pointer-direction rule, the shared barrier, untraced storage, the frozen start-up region, incremental collection on a time budget, unobservable collection |
 | [Incremental compiler](../../design/planning/rewrite-core/incremental-compiler.md) | Queries per declaration, early cutoff, flat interned data, arenas, parallel checking, per-function code units and image patching |
 
 ### Gates
 
 A gate is a hard stop. The phase that owns it lands only when it passes,
-and new language and runtime features wait for the throughput gate. A
+and new language and runtime features wait for the throughput gate, except
+`@nogc` and `Region<T>`, which decide where the code the gate measures puts its
+objects. A
 throughput or latency bar is a ratio against a reference implementation of
 the same program run on the same machine.
 [Performance gates](../performance/performance-gates.md#toolchains) names
@@ -76,7 +78,8 @@ The gates run on two machines: an Apple M5 Pro and one x86-64 Linux host.
 
 ### Phases
 
-Phases land in order. Each one ends at its exit and deletes what the new
+Phases land in order, except that 3b starts once phase 3's interpreter lands
+and runs beside phases 4 and 5. Each one ends at its exit and deletes what the new
 core has replaced by then.
 
 | Phase | Work | Exit |
@@ -85,6 +88,7 @@ core has replaced by then.
 | 1 | New edition in the current compiler, seed release, repository-wide flip | The repository is on the new edition |
 | 2 | Conformance suite in Nupp, Lua tests retired or ported, runner ported, suite budgets | The suite is smaller, faster and in Nupp |
 | 3 | Typed bytecode, handlers, generated interpreter, placement in bytecode, comptime on the interpreter, incremental queries | The conformance suite passes on the interpreter |
+| 3b | Placement for every allocation, the fallback report, `@nogc`, snapshot cards, `Region<T>`, a Tecs frame with rewind, programs with no collector | A Tecs frame rewinds under `@nogc` |
 | 4 | Clang-built stencils on both architectures, dev builds from stencils, the compiler built by the new core | Rebuild gate |
 | 5 | Optimizing tier from staged handlers, partial escape analysis, profile-guided ahead-of-time builds, the arm64 owned backend | Throughput checkpoint, then the throughput and native throughput gates on both machines |
 | 6 | Shared barrier, untraced storage, frozen region, time-sliced collection, safepoint elision | Tail-latency gate and zero collector fallbacks |
@@ -122,9 +126,9 @@ the waits its own spec names are met.
 
 | Stage | Specs | Why this place |
 | --- | --- | --- |
-| 1 | rewrite-core and its member specs: performance-gates, editions-and-migration, test-suite-reset, then core-interpreter, incremental-core, stencil-tier, optimizing-tier, owned-backend-arm64 and collector-and-barrier as their phases write them | Every later task runs on the new core and is measured by its gates. |
+| 1 | rewrite-core and its member specs: performance-gates, editions-and-migration, test-suite-reset, then core-interpreter, incremental-core, nogc, snapshot-cards, regions, stencil-tier, optimizing-tier, owned-backend-arm64 and collector-and-barrier as their phases write them | Every later task runs on the new core and is measured by its gates. |
 | 2 | nupp-text-patterns (except specialization), snapshot-policies (except dirty tracking and delta capture), nupp-language-contract's library and diagnostic tasks, associated-types-adoption, nupp-workspaces, nupp-api-on-main, nupp-direct-module-exports, os-filesystem, compression, copy-reduction | They do not depend on the route being replaced. |
-| 3 | vectorization, x64-register-allocation, nupp-text-patterns specialization, parallel-game-storage worker-lane jobs, simd-and-wasm-packs, math-everyday-geometry, task-queues-and-progress, workers-and-channels | They wait to be re-pointed at the optimizing tier and the new collector. |
+| 3 | vectorization, x64-register-allocation, nupp-text-patterns specialization, parallel-game-storage worker-lane jobs, simd-and-wasm-packs, math-everyday-geometry, task-queues-and-progress, workers-and-channels, error-handling, effect-bounds, imports, write-tracking | They wait to be re-pointed at the optimizing tier and the new collector, or are language features, which wait for the throughput gate. |
 
 device-track has no stage. Take it whenever someone is free for it.
 
@@ -134,9 +138,12 @@ These are the waits between specs beyond each member spec's own:
 - core-interpreter and incremental-core run beside editions-and-migration and
   test-suite-reset. The lowering reads whichever edition a package declares,
   and the interpreter runs the conformance cases that exist when it starts.
+- nogc and snapshot-cards wait on core-interpreter. regions waits on both, and
+  its game phase on snapshot-policies.
 - snapshot-policies' `snapshot-dirty-tracking` and `snapshot-delta-capture`
-  wait on collector-and-barrier, which builds the barrier they mark. A note
-  in its Design says so until collector-and-barrier exists.
+  wait on snapshot-cards, which marks what each store changes.
+- collector-and-barrier starts on snapshot-cards, and measures its budgets
+  only once regions lands.
 - nupp-text-patterns' regex specialization, parallel-game-storage,
   vectorization and x64-register-allocation wait on optimizing-tier where
   they named graph-stage, compiled-tiers or `guest-aot`.
@@ -154,7 +161,13 @@ graph TD
   stencil_tier --> owned_backend_arm64["owned-backend-arm64"]
   optimizing_tier --> collector_and_barrier["collector-and-barrier"]
   owned_backend_arm64 --> collector_and_barrier
-  collector_and_barrier --> snapshot_policies["snapshot-policies deltas"]
+  core_interpreter --> nogc["nogc"]
+  core_interpreter --> snapshot_cards["snapshot-cards"]
+  nogc --> regions["regions"]
+  snapshot_cards --> regions
+  snapshot_cards --> snapshot_policies["snapshot-policies deltas"]
+  snapshot_policies --> regions
+  regions --> collector_and_barrier
   optimizing_tier --> stage_three["stage 3 specs"]
 ```
 
@@ -172,7 +185,7 @@ is deleted, not kept as a pointer.
 | vectorization, x64-register-allocation | Wait on rewrite-core, and are rewritten against the optimizing tier's graph first. Register allocation is re-scoped to the allocator that release builds need on both architectures. |
 | nupp-language-contract | Revised. Its requirement to keep tables, dynamic values and protected calls, and its `.lua` input, give way to the language core. Its library and diagnostic tasks continue. |
 | nupp-runtime-contracts, vm-snapshots-rewind-tecs | Kept as the records of the current core, which source comments cite. The contracts replace their bytecode, value, collector and dirty-tracking sections when the current core is deleted. |
-| snapshot-policies | Continues, except `snapshot-dirty-tracking` and `snapshot-delta-capture`, which wait on collector-and-barrier. |
+| snapshot-policies | Continues, except `snapshot-dirty-tracking` and `snapshot-delta-capture`, which wait on snapshot-cards. |
 | nupp-text-patterns | Rewritten as text matching: the string helpers and `regex` on UTF-8 strings, the retirement of Lua patterns at edition 2, and regex specialization, which waits on rewrite-core. |
 | parallel-game-storage, simd-and-wasm-packs | Their waits on graph-stage, compiled-tiers and `guest-aot` wait on rewrite-core until optimizing-tier exists, then move to it. Specialization tasks pause. |
 | compiler-checks | Deleted. Its goal is folded into test-suite-reset. |
@@ -273,6 +286,11 @@ graph TD
   subgraph phase_core_collector_plan["core-collector-plan Write the collector and barrier spec"]
     core_collector_plan["core-collector-plan Write the collector and barrier spec"]
   end
+  subgraph phase_core_regions_gate["core-regions-gate Keep a game frame off the collected heap"]
+    core_nogc_landed["core-nogc-landed Land the fallback report and @nogc"]
+    core_snapshot_cards_landed["core-snapshot-cards-landed Land snapshot cards"]
+    core_regions_landed["core-regions-landed Land regions"]
+  end
   subgraph phase_core_latency_gate["core-latency-gate Pass the tail-latency gate"]
     core_collector_landed["core-collector-landed Land the collector and barrier"]
     core_scheduler_scaling["core-scheduler-scaling Keep the server's cost flat in parked tasks"]
@@ -288,6 +306,9 @@ graph TD
   spec_optimizing_tier[["spec optimizing-tier"]]
   spec_owned_backend_arm64[["spec owned-backend-arm64"]]
   spec_collector_and_barrier[["spec collector-and-barrier"]]
+  spec_nogc[["spec nogc"]]
+  spec_snapshot_cards[["spec snapshot-cards"]]
+  spec_regions[["spec regions"]]
   core_contracts_approval --> core_spec_triage
   core_spec_triage --> core_baselines
   core_baselines --> core_edition
@@ -309,7 +330,10 @@ graph TD
   core_optimizing_landed --> core_arm64_landed
   core_arm64_landed --> core_throughput_measured
   core_throughput_measured --> core_collector_plan
-  core_collector_plan --> core_collector_landed
+  core_collector_plan --> core_nogc_landed
+  core_nogc_landed --> core_snapshot_cards_landed
+  core_snapshot_cards_landed --> core_regions_landed
+  core_regions_landed --> core_collector_landed
   core_collector_landed --> core_scheduler_scaling
   core_scheduler_scaling --> core_latency_measured
   core_latency_measured --> core_structure_pass
@@ -328,6 +352,9 @@ graph TD
   spec_owned_backend_arm64 --> core_arm64_landed
   core_collector_plan --> spec_collector_and_barrier
   spec_collector_and_barrier --> core_collector_landed
+  spec_nogc --> core_nogc_landed
+  spec_snapshot_cards --> core_snapshot_cards_landed
+  spec_regions --> core_regions_landed
 ```
 <!-- /task-graph -->
 
@@ -399,6 +426,16 @@ graph TD
   - Writes spec: `specs/todo/runtime/collector-and-barrier.md`
   - The spec has `## Requirements`, `## Design` and `## Tasks`, and builds the shared barrier, untraced storage, the frozen start-up region, time-sliced collection and safepoint elision the placement contract fixes.
   - Its tasks include what `snapshot-dirty-tracking` and `snapshot-delta-capture` need from the barrier.
+- [ ] `core-regions-gate` Keep a game frame off the collected heap (**PHASE**)
+  - [ ] `core-nogc-landed` Land the fallback report and `@nogc`
+    - Depends on spec: `nogc`
+    - The fallback report covers every kind of allocation, and `@nogc` refuses a function that can reach a fallback.
+  - [ ] `core-snapshot-cards-landed` Land snapshot cards
+    - Depends on spec: `snapshot-cards`
+    - A capture on today's collector names what changed since the last one.
+  - [ ] `core-regions-landed` Land regions
+    - Depends on spec: `regions`
+    - A Tecs frame runs under `@nogc` with rewind, and a target builds with no collector.
 - [ ] `core-latency-gate` Pass the tail-latency gate (**PHASE**)
   - [ ] `core-collector-landed` Land the collector and barrier
     - Depends on spec: `collector-and-barrier`
