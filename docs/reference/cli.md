@@ -2252,7 +2252,8 @@ Commands:
   fixpoint         Verify a byte-identical self-hosting rebuild.
   run              Compile and run a Nupp or Lua program.
   import-c         Generate typed Nupp bindings from a C header.
-  migrate          Migrates annotated Lua or retired serialization APIs.
+  migrate          Migrates annotated Lua, retired serialization APIs, or a
+                   package's edition.
   export-c         Export canonical C declarations for Nupp structs.
   lsp              Language-server and semantic source operations.
   version          Print the compiler version.
