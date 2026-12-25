@@ -365,7 +365,7 @@ projecttasktest               | port        | -                     | the projec
 projecttest                   | port        | -                     | the project model: a docs task reports where the generator will write; docs task reports its privacy setting; drop the process starts a direct call can replace
 projecttestcommandtest        | port        | -                     | the project model: test command builds then runs argv; test command defaults to bundled runner; keeps the process starts that test exit codes
 providerconformancetest       | keep        | -                     | integration: scalar bitops match signed word vectors; json preserves markers and generic arrays
-publicclitest                 | port        | -                     | the standard library: runs the public option stream; runs a program requiring the process module from the repository root; keeps the process starts that test argument parsing
+publicclitest                 | keep        | -                     | the standard library: runs the public option stream; runs a program requiring the process module from the repository root; keeps the process starts that test argument parsing
 ]==],
     -- q to y
     [==[
@@ -440,12 +440,12 @@ taskfailuretest               | keep        | -                     | the standa
 taskstest                     | port        | -                     | the standard library: inspection copies a live wait and keeps the final outcome; inspection includes nested scopes without retaining settled children; drop the process starts a direct call can replace
 templategametest              | keep        | -                     | the project templates: a game shaped manifest needs no fields the build does not have
 templatelibtest               | keep        | -                     | the project templates: the lib template checks builds and tests; the source defines the library interface
-templatemanifesttest          | port        | -                     | the project templates: a manifest declares variables with patterns; the sandbox refuses every way out; drop the process starts a direct call can replace
+templatemanifesttest          | keep        | -                     | the project templates: a manifest declares variables with patterns; the sandbox refuses every way out
 templatepathtest              | port        | -                     | the project templates: a value holding a separator is refused by name; two files becoming one path is refused; drop the process starts a direct call can replace
-templateremotetest            | port        | -                     | the project templates: a remote scaffolds identically to the same tree on disk; a remote template can live in a subdirectory; drop the process starts a direct call can replace
+templateremotetest            | keep        | -                     | the project templates: a remote scaffolds identically to the same tree on disk; a remote template can live in a subdirectory
 templateresolutiontest        | keep        | -                     | the project templates: a bare name is a built in; no argument is the default template
 templateresourcetest          | keep        | -                     | the project templates: every built in template file is staged by the manifest; the built ins are the templates that are there
-templatesandboxtest           | port        | -                     | the project templates: a template cannot rebind the planners libraries; the path check does not ask the shared string library
+templatesandboxtest           | keep        | -                     | the project templates: a template cannot rebind the planners libraries; the path check does not ask the shared string library
 templatesubstitutiontest      | keep        | -                     | the project templates: substitution fills declared names; a doubled dollar is a literal opener
 templatetest                  | keep        | -                     | the project templates: the app template checks builds tests and runs
 templatetreetest              | keep        | -                     | the project templates: git directories are pruned at every depth; a symlink is reported rather than followed

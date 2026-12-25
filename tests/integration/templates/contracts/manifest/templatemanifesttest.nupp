@@ -1,10 +1,11 @@
-local fixture = require("helpers.templatefixture")
+local loader: any = require
+local fixture: any = loader("helpers.templatefixture")
 local testAssert = fixture.testAssert
 local template = fixture.template
 
 local M = {}
 
-function M.aManifestDeclaresVariablesWithPatterns()
+function M.aManifestDeclaresVariablesWithPatterns(): nil
     local manifest = assert(
         template.manifest(
             [[
@@ -17,8 +18,8 @@ function M.aManifestDeclaresVariablesWithPatterns()
     testAssert.eq(manifest.variables.who.default, "world", "and the default")
 end
 
-function M.theSandboxRefusesEveryWayOut()
-    local reaches = {
+function M.theSandboxRefusesEveryWayOut(): nil
+    local reaches: any = {
         io = [[return {description = io.open("/etc/passwd") and "x"}]],
         os = [[return {description = tostring(os.execute("true"))}]],
         require = [[require("nupp.compiler.fs") return {}]],
@@ -32,7 +33,7 @@ function M.theSandboxRefusesEveryWayOut()
     end
 end
 
-function M.aTemplateThatLoopsIsRefusedRatherThanWaitedFor()
+function M.aTemplateThatLoopsIsRefusedRatherThanWaitedFor(): nil
     local manifest, err = template.manifest("while true do end", "template.lua")
     testAssert.eq(manifest, nil, "a loop returns no manifest")
     assert(err:find("too long", 1, true), err)
@@ -40,18 +41,24 @@ function M.aTemplateThatLoopsIsRefusedRatherThanWaitedFor()
     testAssert.eq(recovered.description, "after the loop", "the next manifest keeps running")
 end
 
-function M.anUnknownFieldIsRefusedByName()
+function M.anUnknownFieldIsRefusedByName(): nil
     local _, err = template.manifest([[return {hooks = {"rm -rf /"}}]], "template.lua")
     assert(err:find("hooks", 1, true), err)
     assert(err:find("not a template field", 1, true), err)
 end
 
-function M.manifestFieldsKeepTheirDeclaredTypes()
-    for _, case in ipairs({
-        {text = [[return {description = 7}]], field = "description", kind = "string"},
-        {text = [[return {variables = {x = {default = false}}}]], field = "variables.x.default", kind = "string"},
-        {text = [[return {variables = {x = {required = "yes"}}}]], field = "variables.x.required", kind = "boolean"},
-    }) do
+function M.manifestFieldsKeepTheirDeclaredTypes(): nil
+    for _, case in ipairs(
+        {
+            {text = [[return {description = 7}]], field = "description", kind = "string"},
+            {text = [[return {variables = {x = {default = false}}}]], field = "variables.x.default", kind = "string"},
+            {
+                text = [[return {variables = {x = {required = "yes"}}}]],
+                field = "variables.x.required",
+                kind = "boolean"
+            },
+        } as any
+    ) do
         local manifest, err = template.manifest(case.text, "template.lua")
         testAssert.eq(manifest, nil, case.field .. " is refused")
         assert(err:find(case.field, 1, true), err)
@@ -59,7 +66,7 @@ function M.manifestFieldsKeepTheirDeclaredTypes()
     end
 end
 
-function M.manifestListsMustBeDense()
+function M.manifestListsMustBeDense(): nil
     for _, field in ipairs({"raw", "after"}) do
         local manifest, err = template.manifest("return {" .. field .. " = {[2] = 'x'}}", "template.lua")
         testAssert.eq(manifest, nil, field .. " with a hole is refused")
@@ -67,18 +74,18 @@ function M.manifestListsMustBeDense()
     end
 end
 
-function M.anUnknownStepIsRefusedWithTheStepsThereAre()
+function M.anUnknownStepIsRefusedWithTheStepsThereAre(): nil
     local _, err = template.manifest([[return {after = {"deploy"}}]], "template.lua")
     assert(err:find("deploy", 1, true), err)
     assert(err:find("build", 1, true), "the complaint lists the steps: " .. err)
 end
 
-function M.derivedVariablesCannotBeDeclared()
+function M.derivedVariablesCannotBeDeclared(): nil
     local _, err = template.manifest([[return {variables = {moduleName = {}}}]], "template.lua")
     assert(err:find("derived", 1, true), err)
 end
 
-function M.nameCannotBeGivenADefault()
+function M.nameCannotBeGivenADefault(): nil
     local _, err = template.manifest([[return {variables = {name = {default = "x"}}}]], "template.lua")
     assert(err:find("cannot have a default", 1, true), err)
 end

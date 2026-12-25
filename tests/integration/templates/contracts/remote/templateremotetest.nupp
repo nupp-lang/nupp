@@ -1,4 +1,5 @@
-local fixture = require("helpers.templatefixture")
+local loader: any = require
+local fixture: any = loader("helpers.templatefixture")
 local testAssert = fixture.testAssert
 local template = fixture.template
 local NUPP = fixture.NUPP
@@ -12,7 +13,7 @@ local repository = fixture.repository
 
 local M = {}
 
-function M.aRemoteScaffoldsIdenticallyToTheSameTreeOnDisk()
+function M.aRemoteScaffoldsIdenticallyToTheSameTreeOnDisk(): nil
     local dir, url = repository({
         ["template.lua"] = [[return {variables = {who = {default = "world"}}}]],
         ["src/main.nupp"] = 'print("hello ${who} from ${name}")',
@@ -22,7 +23,7 @@ function M.aRemoteScaffoldsIdenticallyToTheSameTreeOnDisk()
     assert(template.write(assert(template.plan({kind = "directory", path = dir}, fromDisk, {name = "sample"}))))
 
     local scratch = tempDirectory()
-    assert(require("nupp.compiler.fs").mkdir(scratch))
+    assert(loader("nupp.compiler.fs").mkdir(scratch))
     local source = assert(template.resolve(url))
     assert(template.fetch(source, scratch))
     assert(source.commit and #source.commit == 40, "the fetch resolved a commit")
@@ -37,15 +38,15 @@ function M.aRemoteScaffoldsIdenticallyToTheSameTreeOnDisk()
     remove(fetched)
 end
 
-function M.aRemoteTemplateCanLiveInASubdirectory()
+function M.aRemoteTemplateCanLiveInASubdirectory(): nil
     local dir, url = repository({
         ["templates/game/template.lua"] = "return {}",
         ["templates/game/main.nupp"] = 'print("${name}")',
         ["README.md"] = "the repository, not the template",
     })
     local scratch = tempDirectory()
-    assert(require("nupp.compiler.fs").mkdir(scratch))
-    local source = {kind = "remote", url = url, subdir = "templates/game"}
+    assert(loader("nupp.compiler.fs").mkdir(scratch))
+    local source: any = {kind = "remote", url = url, subdir = "templates/game"}
     assert(template.fetch(source, scratch))
     local into = tempDirectory()
     local plan = assert(template.plan(source, into, {name = "mygame"}))
@@ -56,10 +57,10 @@ function M.aRemoteTemplateCanLiveInASubdirectory()
     remove(into)
 end
 
-function M.aTreeThatIsNotATemplateIsRefusedAfterFetching()
+function M.aTreeThatIsNotATemplateIsRefusedAfterFetching(): nil
     local dir, url = repository({["README.md"] = "not a template"})
     local scratch = tempDirectory()
-    assert(require("nupp.compiler.fs").mkdir(scratch))
+    assert(loader("nupp.compiler.fs").mkdir(scratch))
     local fetched, err = template.fetch({kind = "remote", url = url}, scratch)
     testAssert.eq(fetched, nil, "a repository without a manifest is not a template")
     assert(err:find("template.lua", 1, true), err)
@@ -67,13 +68,13 @@ function M.aTreeThatIsNotATemplateIsRefusedAfterFetching()
     remove(scratch)
 end
 
-function M.aRemoteTemplateNeverCausesItsOwnManifestToBeLoaded()
+function M.aRemoteTemplateNeverCausesItsOwnManifestToBeLoaded(): nil
     -- The executable form of the boundary. The scaffolded `nupp.lua` writes a
     -- sentinel when it is loaded, and `check` is what loads it. A local template
     -- gets that step and a fetched one does not, so the sentinel is the evidence
     -- that a fetched tree ran nothing.
     local sentinel = tempDirectory()
-    local files = {
+    local files: any = {
         ["template.lua"] = [[return {after = {"check"}}]],
         [
             "nupp.lua"
@@ -94,7 +95,7 @@ function M.aRemoteTemplateNeverCausesItsOwnManifestToBeLoaded()
     testAssert.eq(#localPlan.dropped, 0, "with nothing dropped")
 
     local scratch = tempDirectory()
-    assert(require("nupp.compiler.fs").mkdir(scratch))
+    assert(loader("nupp.compiler.fs").mkdir(scratch))
     local source = assert(template.resolve(url))
     assert(template.fetch(source, scratch))
     local remotePlan = assert(template.plan(source, tempDirectory()))
@@ -114,13 +115,13 @@ function M.aRemoteTemplateNeverCausesItsOwnManifestToBeLoaded()
     os.remove(sentinel)
 end
 
-function M.gitIsTheOneStepARemoteKeeps()
+function M.gitIsTheOneStepARemoteKeeps(): nil
     local dir, url = repository({
         ["template.lua"] = [[return {after = {"git", "check", "build", "test"}}]],
         ["a.txt"] = "x",
     })
     local scratch = tempDirectory()
-    assert(require("nupp.compiler.fs").mkdir(scratch))
+    assert(loader("nupp.compiler.fs").mkdir(scratch))
     local source = assert(template.resolve(url))
     assert(template.fetch(source, scratch))
     local plan = assert(template.plan(source, tempDirectory()))
