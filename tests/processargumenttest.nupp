@@ -1,14 +1,15 @@
-local parser = require("nupp.compiler.syntax.parser")
-local checker = require("nupp.compiler.check")
-local environment = require("nupp.compiler.project.env")
-local program = require("nupp.compiler.vm.programgraph")
-local route = require("nupp.compiler.pe.route")
-local executable = require("nupp.compiler.vm.coregraphexecutable")
-local contracts = require("nupp.compiler.vm.coregraphcontracts")
-local recordfactory = require("helpers.recordfactory")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local checker: any = loader("nupp.compiler.check")
+local environment: any = loader("nupp.compiler.project.env")
+local program: any = loader("nupp.compiler.vm.programgraph")
+local route: any = loader("nupp.compiler.pe.route")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+local contracts: any = loader("nupp.compiler.vm.coregraphcontracts")
+local recordfactory: any = loader("helpers.recordfactory")
 local M = {}
 
-local function refuses(f, text)
+local function refuses(f: any, text: any)
     local ok, message = pcall(f)
     assert(not ok, "accepted forged diagnostic metadata")
     assert(tostring(message):find(text, 1, true), tostring(message))
@@ -19,7 +20,7 @@ end
 -- name as a start.
 local PROCESS = 'io.internal.' .. 'process'
 
-local function processForwarding(moduleName, recordName, swapped)
+local function processForwarding(moduleName: any, recordName: any, swapped: any)
     moduleName = moduleName or PROCESS
     recordName = recordName or 'Process'
     local env = environment.new('.', {memoryOnly = true, cache = false, nativeCompilerServices = false})
@@ -44,7 +45,7 @@ end
         assert(d.severity ~= 'error', d.msg)
     end
     local resolve = env.resolveModuleExports
-    env.resolveModuleExports = function(self, name)
+    env.resolveModuleExports = function(self: any, name: any)
         return name == fileName and exports or resolve(self, name)
     end
     local path = '=argument_process.nupp'
@@ -70,30 +71,28 @@ end
     return program.compile(p, route.profile())
 end
 
-function M.onlyIssuedProcessRecordAndExactFileImportForwardErrors()
+function M.onlyIssuedProcessRecordAndExactFileImportForwardErrors(): nil
     local input = processForwarding()
     local _, rows = contracts.normalize(input, 8)
     local count = 0
     for _, row in ipairs(rows) do
         if row.forward ~= 0 then
-            count = count + 1
+            count += 1
             assert(row.forward == 1 and row.name == '?' and not row.method)
         end
     end
     assert(count == 1, count)
-    for _, spec in ipairs({
-        {'nupp.core.callarguments', 'Process', false},
-        {PROCESS, 'Other', false},
-        {PROCESS, 'Process', true}
-    }) do
-        local _, negative = contracts.normalize(processForwarding(unpack(spec)), 8)
+    for _, spec in ipairs(
+        {{'nupp.core.callarguments', 'Process', false}, {PROCESS, 'Other', false}, {PROCESS, 'Process', true}} as any
+    ) do
+        local _, negative = contracts.normalize(processForwarding(table.unpack(spec)), 8)
         for _, row in ipairs(negative) do
             assert(row.forward == 0)
         end
     end
 end
 
-function M.processForwardingRejectsChangedCalleeAndMissingImportSite()
+function M.processForwardingRejectsChangedCalleeAndMissingImportSite(): nil
     local input = processForwarding()
     local output = executable.fromChecked(input, 8)
     local call

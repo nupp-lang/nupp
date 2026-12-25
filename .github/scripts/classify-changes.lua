@@ -214,7 +214,7 @@ local rules = {
     {"^src/nupp/compiler/process%.nupp$", {"windows-pr"}},
     {"^src/nupp/compiler/bundled", {"windows-pr"}},
     {"^tests/stdlib/io/process/", {"windows-pr"}},
-    {"^tests/processargumenttest%.lua$", {"windows-pr"}},
+    {"^tests/processargumenttest%.nupp$", {"windows-pr"}},
     {"^tests/compiler/project/contracts/process/", {"windows-pr"}},
     {"^tests/helpers/bundlefixture%.lua$", {"windows-pr"}},
     {"^tests/tools/packaging/bundle/", {"windows-pr"}},

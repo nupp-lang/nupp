@@ -140,7 +140,7 @@ declarationstest              | keep        | -                     | the typed 
 declarationwitnessestest      | port        | -                     | the checker: interface witnesses preserve nominal capabilities; annotation sources normalize equivalent paths
 declaredborrowtest            | port        | -                     | the checker: a definition keeps its declared self borrow; a definition borrows its renamed explicit argument
 declaredmoduletest            | port        | -                     | the project model: parses checks and runs declared exports; a value carrying export is refused beside an export assignment; drop the process starts a direct call can replace
-densecstwalktest              | port        | -                     | the compiler: dense children remain stable across analysis and queries
+densecstwalktest              | retire-with | incremental-core      | checks the record-tree syntax children, which incremental-core deletes (incr-delete-record-syntax)
 deriveacceptancetest          | keep        | -                     | comptime and derive: replaces compiler configuration boilerplate
 derivediagnostictest          | port        | -                     | comptime and derive: reports provider and schema failures at the declaration; requires resolved provider symbols
 deriveemissiontest            | keep        | -                     | comptime and derive: records the exact runtime feature manifest; delimits the runtime from an emitted first line
@@ -333,7 +333,7 @@ portableiocontractstest       | keep        | -                     | upload bod
 prefercomptimetest            | port        | -                     | comptime and derive: reports closed runtime work with the computed result; offers an api preserving comptime fix
 preludecachetest              | port        | -                     | the project model: The cached prelude has to be the checked prelude; drop the process starts a direct call can replace
 privateexporttest             | port        | -                     | the checker: warns when an exported record reaches a private record; walks function signatures and containers
-processargumenttest           | port        | -                     | the compiler: only issued process record and exact file import forward errors; process forwarding rejects changed callee and missing import site; drop the process starts a direct call can replace
+processargumenttest           | keep        | -                     | the compiler: only issued process record and exact file import forward errors; process forwarding rejects changed callee and missing import site
 processcompat_test            | keep        | -                     | The tecs Process surface, using the shared popen command argument
 processfiletest               | keep        | -                     | the standard library: read formats and eof match lua files across chunk boundaries; numeric reads match lua and preserve unread input
 processnativetest             | keep        | -                     | the standard library: The public process state machine joined to the real native provider; keeps the process starts that test signals

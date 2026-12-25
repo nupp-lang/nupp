@@ -238,7 +238,7 @@
     {"suite": "prefercomptimetest", "path": "tests/compiler/comptime/prefercomptimetest.lua", "outcome": "failed", "tests": 7, "passed": 6, "failed": 1, "cause": "fragments run on the VM", "first": "offersAnApiPreservingComptimeFix: fragments run on the VM"},
     {"suite": "preludecachetest", "path": "tests/compiler/project/preludecachetest.lua", "outcome": "failed", "tests": 8, "passed": 6, "failed": 2, "cause": "uncarried module: nupp.compiler.types", "first": "aStoredPreludeFromAnotherIdentityIsNotRestored: expected \"shared ids: 0\", got nil: the writer's own arena is consistent:"},
     {"suite": "privateexporttest", "path": "tests/compiler/check/privateexporttest.lua", "outcome": "passed", "tests": 9, "passed": 9, "failed": 0},
-    {"suite": "processargumenttest", "path": "tests/processargumenttest.lua", "outcome": "passed", "tests": 2, "passed": 2, "failed": 0},
+    {"suite": "processargumenttest", "path": "tests/processargumenttest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "processcallstest", "path": "tests/processcallstest.lua", "outcome": "passed", "tests": 2, "passed": 2, "failed": 0},
     {"suite": "processcompat_test", "path": "tests/stdlib/io/process/processcompat_test.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "processfiletest", "path": "tests/stdlib/io/process/processfiletest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
