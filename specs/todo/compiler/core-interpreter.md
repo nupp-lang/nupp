@@ -363,6 +363,8 @@ graph TD
   subgraph phase_interp_conformance["interp-conformance Pass the conformance suite on the new interpreter"]
     interp_conformance_run["interp-conformance-run Run every case on the new core (R6)"]
     interp_specialized["interp-specialized Rewrite monomorphic sites to specialized opcodes"]
+    interp_random_programs["interp-random-programs Check the interpreter on generated programs (R6)"]
+    interp_hostile_images["interp-hostile-images Check the verifier on altered images (R5)"]
     interp_measured["interp-measured Measure the interpreter against today's (R8)"]
   end
   subgraph phase_interp_comptime["interp-comptime Run comptime on the new interpreter"]
@@ -395,7 +397,9 @@ graph TD
   interp_dispatch --> interp_conformance_run
   interp_new_instruction --> interp_conformance_run
   interp_conformance_run --> interp_specialized
-  interp_specialized --> interp_measured
+  interp_specialized --> interp_random_programs
+  interp_random_programs --> interp_hostile_images
+  interp_hostile_images --> interp_measured
   interp_measured --> interp_frozen_encoding
   interp_frozen_encoding --> interp_comptime_entry
   interp_comptime_entry --> interp_queries
@@ -443,6 +447,14 @@ graph TD
     - `./bin/nupp test --group=conformance --core typed` compiles each suite with the new lowering and runs it in-process on the new interpreter, and every case passes or is `pending` on a later member spec.
   - [ ] `interp-specialized` Rewrite monomorphic sites to specialized opcodes
     - A `CALLI` and an `ANYCAST` site that see one receiver type run their specialized opcode, and a miss rewrites them back, each in an in-process test.
+  - [ ] `interp-random-programs` Check the interpreter on generated programs (R6)
+    - The check generates programs with records that own and log their `close` in blocks, loops, early returns, `break`, moves and a call's second or later result, `uint64` values and literals above the largest `int64`, and native units with 8 to 64 bit signed and unsigned fields written from more than one width, and runs each on the new interpreter against results it derives independently: each exit closes the remaining owners once in reverse order, and unsigned order, division and text match integer fixtures.
+    - A fault inside the compiler fails, a refusal fails unless its construct is listed as refused, a pull request takes its first seed from the head commit and prints it, a merge group runs the committed corpus and seeds 1 to 300, and a failure is shrunk and printed as a corpus file.
+    - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
+  - [ ] `interp-hostile-images` Check the verifier on altered images (R5)
+    - The check reads the admitted opcodes from the generated tables, loads images that between them hold every one, and fails by name on an opcode no image holds.
+    - One past each bound the verifier checks is refused before execution, and an image at the bound loads and finishes, raises or ends as an invalid program, with the guard patterns around its stacks and arrays unchanged, on Linux.
+    - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
   - [ ] `interp-measured` Measure the interpreter against today's (R8)
     - `bench/gates/run --report throughput-checkpoint` with `AWFY_NUPP_CORE=typed` on both machines shows the new interpreter at or below today's guest interpreter by geometric mean, and the phase PR records both reports.
 - [ ] `interp-comptime` Run comptime on the new interpreter (**PHASE**)
@@ -456,3 +468,4 @@ graph TD
 - [ ] `interp-deletions` Delete the all-known evaluator (**PHASE**)
   - [ ] `interp-delete-interpret` Delete `pe/interpret.nupp` and the comptime evaluator (R9)
     - `pe/interpret.nupp`, `comptime/execute.nupp`, the comptime worker and its protocol, `quote` and the `comptime` hook of `vm/taggedprofile.nupp` are gone, `pe/evaluate.nupp` folds through the comptime entry, and `nupp fixpoint --runtime core` passes.
+    - The `Differential` job is gone with `pecappeddifferentialtest`, and `.github/review.md` names `interp-random-programs`'s leg in its place.
