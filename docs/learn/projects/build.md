@@ -113,12 +113,17 @@ result, whose fix declares one.
 Edition 2 counts positions from 0. `a[0]` is an array's or a tuple's first
 element, `a[#a - 1]` its last and `a[#a] = v` appends, while `#a` still counts the elements and the
 storage is the one edition 1 reads, so an array crosses between the editions
-unchanged. `for i, v in ipairs(a)` binds `i` from 0, and the positions passed
-to `table.insert`, `table.remove`, `table.move`, `table.concat`, `select`,
-`string.sub`, `string.byte` and `utf8.codepoint` count from 0, with a negative
-constant still counting from the end. A function whose result is a position,
-`string.find`, `string.index`, `string.rindex`, `utf8.offset`, `utf8.codes`
-or `ipairs` outside a loop header, is refused (`NUPP2156`). A position held as
+unchanged. `for i, v in ipairs(a)` binds `i` from 0, as does the iterator
+`ipairs(a)` returns elsewhere, and the positions passed to `table.insert`,
+`table.remove`, `table.move`, `table.concat`, `table.unpack`, `select`,
+`string.sub`, `string.byte`, `string.find`, `string.match`, `utf8.codepoint`,
+`utf8.decodeat` and `utf8.decodebefore` count from 0, with a negative constant
+still counting from the end. What `string.find`, `utf8.decodeat` and
+`utf8.decodebefore` report counts from 0 too, so a match `string.find` reports
+is the range `string.sub` reads. A constant pattern with a position capture,
+`()`, whose answer would count from 1, is refused (`NUPP2156`), as are
+`string.index`, `string.rindex`, `utf8.offset` and `utf8.codes` until the
+library has them. A position held as
 an integer does not cross an edition boundary: an edition 1 offset passed to
 edition 2 code is one off.
 
