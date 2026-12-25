@@ -580,7 +580,7 @@ local function enable(profile, paths)
 end
 
 enable("pure", [[
-stdlib/io/cache
+nupp/io/cache
 ]])
 enable(
     "repository",
@@ -807,6 +807,7 @@ packages[
 ] = {cache = false, reason = "Local generator rocks also read external LuaRocks configuration."}
 
 enable("repository", [[
+nupp/compiler
 nupp/compiler/s0
 nupp/test
 ]])

@@ -6,13 +6,13 @@ local M = {}
 
 -- Past the pooled backings' largest size, so each table's array part is
 -- mapped by itself.
-local WORDS = 4097
-local TABLES = 5000
+const WORDS = 4097
+const TABLES = 5000
 
-function M.manyLiveLargeTablesKeepTheirValues()
-    local held = {}
+function M.manyLiveLargeTablesKeepTheirValues(): nil
+    local held: {{integer}} = {}
     for i = 1, TABLES do
-        local t = {}
+        local t: {integer} = {}
         for j = 1, WORDS do
             t[j] = j
         end

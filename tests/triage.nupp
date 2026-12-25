@@ -65,12 +65,12 @@ base64test                    | port        | -                     | the standa
 benchprojectstest             | port        | -                     | the tools: Every benchmark project under `bench/` still checks against the tree it sits in; drop the process starts a direct call can replace
 benchrunnertest               | port        | -                     | the tools: the bench runner's process boundary: case listing, selection, suites, replication, the pilot, comparisons, history, baseline schemas and GPU cost files; keeps the process starts that test exit codes
 benchtest                     | port        | -                     | the standard library: bundled benchmark checks with its final names without checkout module roots; every top level nupp benchmark uses the harness
-bigbackingstest               | port        | -                     | integration: A program may hold many more large tables than the runtime once kept page mappings for: on the core each array part past 4,096 words is a mapping of its own, and the ledger used to refuse the 4,097th
+bigbackingstest               | keep        | -                     | integration: A program may hold many more large tables than the runtime once kept page mappings for: on the core each array part past 4,096 words is a mapping of its own, and the ledger used to refuse the 4,097th
 binderidentitytest            | port        | -                     | the type system: string domain constants render non string values; shadowed binders do not collide
 bindingpatterntest            | port        | -                     | the checker: syntax round trips and records aliases and annotations; source and fields evaluate once from left to right
 bitsettest                    | port        | -                     | the standard library: Behavioral tests for bytes.Bitset
 bootstraptest                 | port        | -                     | the tools: The repository must remain runnable when the ignored build tree is absent; keeps the process starts that test exit codes
-boundedcachetest              | port        | -                     | the standard library: promotion and replacement preserve the eviction order; independent caches do not share keys or evictions
+boundedcachetest              | keep        | -                     | the standard library: promotion and replacement preserve the eviction order; independent caches do not share keys or evictions
 bufferapitest                 | port        | -                     | the standard library: lua consumers see unread length and text; buffer readers consume without taking the buffer
 buildprogressclitest          | port        | -                     | the tools: a build is quiet when nobody is watching; progress always reports to standard error; keeps the process starts that test stdout and stderr
 buildprogresstest             | port        | -                     | the tools: the host wall clock reports epoch milliseconds; durations read as milliseconds then seconds
@@ -108,7 +108,7 @@ cliargtest                    | port        | -                     | the standa
 clibrarypathstest             | port        | -                     | the tools: `scripts/c-library-paths` and the standard bindings that ask it (`nupp.compiler.project.libraries`) build only the library a program binds; drop the process starts a direct call can replace
 clidoctest                    | port        | -                     | the tools: The CLI page, held to what the binary prints; keeps the process starts that test stdout and stderr
 clitest                       | port        | -                     | the tools: The derived command registry and shared terminal policy; keeps the process starts that test argument parsing
-compilerbackendtest           | port        | -                     | the compiler: compression facade requires its catalog backend; backend prerequisite does not change import effects
+compilerbackendtest           | keep        | -                     | the compiler: compression facade requires its catalog backend; backend prerequisite does not change import effects
 compressiondifferentialtest   | port        | -                     | the standard library: Differential compression coverage
 compressionnativeprovidertest | keep        | -                     | independent block kinds match the facade at one byte boundaries; independent stream vectors match whole value decompress
 compressionprovidertest       | port        | -                     | the standard library: compression names use canonical keys only; decoder eof can fill more than one output span
@@ -271,7 +271,7 @@ nativeunittest                | retire-with | optimizing-tier       | builds the
 nativevoidleaftest            | retire-with | optimizing-tier       | checks the old route's native leaf calls, which optimizing-tier deletes
 netnativetest                 | port        | -                     | the standard library: the module example connects its own peer; a half close is the end in one direction only; drop the process starts a direct call can replace
 nettest                       | port        | -                     | the standard library: public network import does not initialize tls; a quiet connection is not the end
-neutralpolicytest             | port        | -                     | lowering: every audited boundary has an explicit neutral policy
+neutralpolicytest             | keep        | -                     | lowering: every audited boundary has an explicit neutral policy
 nominaleffectpublicationtest  | port        | -                     | the checker: fresh pool applications keep finalized effects; restored pool effects match fresh source without replacing members
 normalizetest                 | port        | -                     | the type system: one hop reduces; many hops reduce to a fixed point
 nosuspendlooptest             | port        | -                     | the checker: numeric header and body; generic iterator step
