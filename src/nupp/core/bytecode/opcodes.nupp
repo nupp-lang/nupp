@@ -654,6 +654,36 @@ export const LIST: {
         suspends = false,
         role = "plain",
         pool = ""
+    },
+    {
+        name = "POPCNT.I32",
+        constant = "POPCNT_I32",
+        number = 55,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "POPCNT.I64",
+        constant = "POPCNT_I64",
+        number = 57,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
     }
 }
 

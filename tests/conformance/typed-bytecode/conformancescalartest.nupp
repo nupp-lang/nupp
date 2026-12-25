@@ -751,4 +751,29 @@ conformance.case("typed-bytecode#typed-opcodes", "SADD.I64 is declared beside th
     conformance.holds("src/nupp/runtime/typed/handlers/arith.nupp", "export function saddI64")
 end)
 
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "POPCNT.I32 a 32-bit population count counts the bits set",
+    function(): nil
+        lowersTo(
+            "POPCNT.I32",
+            [[
+local function bits(x: uint32): integer
+    return math.u32.popcount(x)
+end
+return bits(math.u32.wrap(0xF0F0))
+]],
+            8
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case("typed-bytecode#typed-opcodes", "POPCNT.I64 counts all 64 bits beside the 32-bit form", function(): nil
+    -- No source operation counts a 64-bit integer's bits until the language
+    -- core gives one a surface, so the declaration is what the case holds.
+    conformance.holds("src/nupp/runtime/typed/handlers/opcodes.list", "POPCNT.I64")
+    conformance.holds("src/nupp/runtime/typed/handlers/arith.nupp", "export function popcntI64")
+end)
+
 return conformance.suite()

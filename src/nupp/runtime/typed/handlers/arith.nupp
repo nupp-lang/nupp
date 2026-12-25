@@ -97,6 +97,16 @@ export const NEG = declare.family({
     suspends = false
 })
 
+--- `a = ` the number of bits set in `b`: its low 32 bits for `I32`, all 64
+--- for `I64`.
+export const POPCNT = declare.family({
+    name = "POPCNT",
+    types = {"I32", "I64"},
+    operands = {a = "out i", b = "i"},
+    allocates = false,
+    suspends = false
+})
+
 export function addI64(
     pc: declare.Static<voidptr>,
     regs: voidptr,
@@ -368,6 +378,34 @@ export function negF64(
     frame: voidptr
 ): uint64
     slots.writeFloat(frame, floats, fieldA(pc), -slots.readFloat(frame, floats, fieldB(pc)))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function popcntI32(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local operand = slots.readIntegerBits(frame, ints, fieldB(pc)) & 0xffffffffULL
+    slots.writeIntegerBits(frame, ints, fieldA(pc), native.popcount(operand))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function popcntI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local operand = slots.readIntegerBits(frame, ints, fieldB(pc))
+    slots.writeIntegerBits(frame, ints, fieldA(pc), native.popcount(operand))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
