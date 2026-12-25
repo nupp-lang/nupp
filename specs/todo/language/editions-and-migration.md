@@ -317,7 +317,7 @@ graph TD
     - A flagged site is a diagnostic with its rule, its reason and its
       position, and `--json` reports the same records.
     - Running the tool on its own output changes nothing.
-  - [ ] `edition-dry-run` Count the sites the flip leaves to hand work
+  - [x] `edition-dry-run` Count the sites the flip leaves to hand work
     - `bench/edition-migration/dry-run.md` records, for the whole
       repository, rewritten and flagged sites by rule and by top-level
       directory, with the command that produced them.
