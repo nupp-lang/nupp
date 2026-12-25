@@ -60,13 +60,13 @@ graph TD
 
 ## Tasks
 
-- [ ] `modules-implicit` Make the module line optional (**PHASE**)
-  - [ ] `modules-implicit-checker` Read every `.nupp` file as a declared module named after its path
+- [x] `modules-implicit` Make the module line optional (**PHASE**)
+  - [x] `modules-implicit-checker` Read every `.nupp` file as a declared module named after its path
     - A file with no `module` line exports with `export` and gets grouped cycle checking.
     - The 321 files without a `module` line still check, run and pass their suites.
-  - [ ] `modules-return-value` Accept `return value` as the module value
+  - [x] `modules-return-value` Accept `return value` as the module value
     - `return value` ends a file that has a `module` line or erased exports, and is its module value.
-  - [ ] `modules-global-plumbing` Remove the project-global index
+  - [x] `modules-global-plumbing` Remove the project-global index
     - `resolveProjectType`, `resolveProjectValue`, the header's global entries and `NUPP2102`/`NUPP2104` are gone, with their tests.
 - [ ] `modules-drop-lines` Remove module lines and reserve `cdef` (**PHASE**)
   - [ ] `modules-pin` Move the stage-zero pin past `modules-implicit`
