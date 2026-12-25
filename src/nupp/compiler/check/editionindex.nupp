@@ -236,6 +236,10 @@ local function shiftArguments(view: syntaxview.View, args: any, positions: Posit
             local shifted = plusOne(view, argument)
             replaceChild(view, args, argument, shifted)
             exprs[index] = shifted
+            -- `exprs` is the view's copy; the lowering reads the record's list.
+            if args.exprs then
+                args.exprs[index] = shifted
+            end
         end
     end
 end

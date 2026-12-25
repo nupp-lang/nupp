@@ -574,6 +574,9 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             local ordinary = syntaxview.read(c.view, callArgs, "ordinaryTypeArg")
             syntaxview.detach(c.view, callArgs)
             callArgs.typeArg = nil
+            -- The view reads a list as a fresh copy, so the rewrite goes to the
+            -- record's own list, the one the lowering reads.
+            argExprs = callArgs.exprs or {}
             argExprs[1] = ordinary
             for position, child in ipairs(syntaxview.items(c.view, callArgs)) do
                 if child == original then
