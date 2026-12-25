@@ -4660,14 +4660,28 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     -- What the checker says each value is, for a typed derivation to class it
     -- by (nupp.compiler.vm.checkedkinds): a number of one kind that cannot be
     -- nil. Worked out only when one asks.
+    -- The types name the values the build handed out, which finishing it
+    -- forwarded, carried and renumbered; a value two of them make kinds
+    -- disagree about keeps none.
     local types = ev.types
+    local finalIds = builder.finalIds(b)
     checkedkinds.record(g, function(): {[integer]: string}
         local kinds: {[integer]: string} = {}
+        local disputed: {[integer]: boolean} = {}
         for value, t in pairs(types) do
             local kind = not nullableType(t) and typeKind(t) or nil
             if kind == "int64" or kind == "float64" then
-                kinds[value as integer] = kind as string
+                for _, id in ipairs(finalIds(value as integer)) do
+                    local held = kinds[id]
+                    if held ~= nil and held ~= kind then
+                        disputed[id] = true
+                    end
+                    kinds[id] = kind as string
+                end
             end
+        end
+        for id in pairs(disputed) do
+            kinds[id] = nil
         end
 
         return kinds

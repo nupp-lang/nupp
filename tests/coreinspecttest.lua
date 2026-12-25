@@ -122,6 +122,36 @@ function M.aTypedListingUnboxesWhatItsTypesSayAreNumbers()
     end
 end
 
+function M.aTypedLoopKeepsItsCheckedKindsThroughTheBuild()
+    -- Finishing a graph forwards, carries and renumbers its values; the kinds
+    -- the checker gave them follow, so an element read and the sum it feeds
+    -- stay integers rather than landing on other values.
+    local source = table.concat(
+        {
+            "local function sum(t: {integer}): integer",
+            "    local total: integer = 0",
+            "    for i = 1, #t do",
+            "        total = total + t[i]",
+            "    end",
+            "    return total",
+            "end",
+            "",
+            "return sum",
+            ""
+        },
+        "\n"
+    )
+    local typed, problem = inspected({["sample.nupp"] = source}, "sample.nupp", nil, nil, true)
+    assert(typed, problem and problem.message)
+    local ops = {}
+    for _, ins in ipairs(named(typed.functions, "sum").instructions) do
+        ops[ins.op] = (ops[ins.op] or 0) + 1
+    end
+    test.eq(ops.Add, nil, "the running total is added as an integer")
+    assert(ops["ADD.I64"], "the element joins the total by a typed add")
+    assert(ops["UNBOX.I"], "the element read is unboxed where it is added")
+end
+
 function M.aLoopBodyInstructionIsOnItsSourceLine()
     local result, problem = inspected({["sample.nupp"] = SOURCE}, "sample.nupp")
     assert(result, problem and problem.message)
