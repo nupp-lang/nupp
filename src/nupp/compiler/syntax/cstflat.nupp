@@ -1,0 +1,164 @@
+--[[
+The postorder arrays of a parse (specs/todo/compiler/incremental-core.md,
+"Flat data").
+
+`fromParse` writes a parse's record tree into a `postorder.Tree` over the flat
+tokens of the same tokens, beside the record tree rather than in place of it,
+so a pass can move onto the accessors in `nupp.compiler.syntax.syntaxtree`
+while the rest still read records.
+
+A record's tokens are in its array part, and so are the nodes its named fields
+point at, in source order. A field whose values are all children of the node
+that names them, in the order the children were written and claimed by no
+earlier field, is kept as their roles. Any other field is kept in the tree's
+`links`, which is where a token one node names but another holds goes, and a
+second field naming the same child. A token error recovery inserted has no
+flat token and reads as absent.
+]]
+module nupp.compiler.syntax.cstflat
+
+local cst = require("nupp.compiler.syntax.cst")
+local lexer = require("nupp.compiler.syntax.lexer")
+local parser = require("nupp.compiler.syntax.parser")
+local postorder = require("nupp.compiler.syntax.postorder")
+local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
+
+local type Token = lexer.Token
+
+local function isToken(x: cst.Child): x is Token
+    return (x as Token).trivia ~= nil
+end
+
+-- The values of field `field` of `record`, which is one value or a list of them.
+local function valuesOf(record: cst.Node, field: syntaxtree.Field): {any}
+    const value = (record as any)[field.name]
+    if value == nil then
+        return {}
+    end
+    if field.list then
+        return value as {any}
+    end
+
+    return {value}
+end
+
+-- Whether `indices` are in ascending order, which is source order for both nodes
+-- and tokens.
+local function ascending(indices: {integer}): boolean
+    for index = 2, #indices do
+        if indices[index] <= indices[index - 1] then
+            return false
+        end
+    end
+
+    return true
+end
+
+--- The postorder arrays of `parsed`, over the flat tokens of its tokens.
+---
+--- @raises string when a record's `kind` has no production, which is a production
+--- file falling behind the parser
+export function fromParse(parsed: parser.ParseResult): postorder.Tree
+    const indexOf: {[Token]: integer} = {}
+    const flat = lexer.flatOf(parsed.source, parsed.tokens, indexOf)
+    const tree = postorder.new(flat, syntaxtree.KIND_NAMES)
+    const nodeIndex: {[cst.Node]: integer} = {}
+    const records: {cst.Node} = {}
+    const parentOf: {[integer]: integer} = {}
+    const owner: {[Token]: cst.Node} = {}
+    local cursor: integer = 1
+
+    local function walk(record: cst.Node, isRoot: boolean): integer
+        const mark = postorder.open(tree)
+        local first: integer? = nil
+        local stop: integer? = nil
+        local kids: {integer} = {}
+        for _, item in ipairs(record) do
+            if isToken(item) then
+                owner[item] = record
+                const at = indexOf[item]
+                if at then
+                    first = first or at - item.triviaCount
+                    stop = at + 1
+                    cursor = at + 1
+                end
+            else
+                const kid = walk(item, false)
+                kids[#kids + 1] = kid
+                if tree.ends[kid] > tree.firsts[kid] then
+                    first = first or tree.firsts[kid]
+                    stop = tree.ends[kid]
+                end
+            end
+        end
+        const kind = syntaxtree.KIND_CODES[record.kind]
+        if kind == nil then
+            error(("cstflat: no production for kind %s"):format(tostring(record.kind)), 0)
+        end
+        local from = first or cursor
+        local to = stop or from
+        if isRoot then
+            from, to = 1, flat.count + 1
+        end
+        const node = postorder.close(tree, mark, kind, from, to)
+        for _, kid in ipairs(kids) do
+            parentOf[kid] = node
+        end
+        nodeIndex[record] = node
+        records[node] = record
+
+        return node
+    end
+
+    const root = parsed.root
+    for _, item in ipairs(root.innerAnnotations or {}) do
+        owner[item] = root
+    end
+    walk(root, true)
+
+    for node = 1, tree.count do
+        const record = records[node]
+        for code, field in ipairs(syntaxtree.FIELDS[tree.kinds[node]]) do
+            const indices: {integer} = {}
+            local structural = true
+            for _, value in ipairs(valuesOf(record, field)) do
+                if field.token then
+                    const at = indexOf[value as Token]
+                    if at then
+                        indices[#indices + 1] = at
+                        if owner[value as Token] ~= record or tree.tokenRoles[at] ~= 0 then
+                            structural = false
+                        end
+                    end
+                else
+                    const at = nodeIndex[value as cst.Node]
+                    if at then
+                        indices[#indices + 1] = at
+                        if parentOf[at] ~= node or tree.roles[at] ~= 0 then
+                            structural = false
+                        end
+                    else
+                        -- A node the field names that is not in the tree, such as a
+                        -- return pack whose types were spliced into the function.
+                        structural = false
+                    end
+                end
+            end
+            if structural and ascending(indices) then
+                const roles = field.token and tree.tokenRoles or tree.roles
+                for _, at in ipairs(indices) do
+                    roles[at] = code
+                end
+            else
+                tree.links[node * postorder.FIELD_LIMIT + code] = indices
+            end
+        end
+    end
+
+    return tree
+end
+
+--- The postorder arrays of `source`.
+export function parse(source: string, filename: string?): postorder.Tree
+    return fromParse(parser.parse(source, filename))
+end

@@ -1027,6 +1027,15 @@ function lexer.flat(source: string, filename: string?): lexer.Flat, {lexer.LexEr
         error("lexer.flat: a source past 4 GiB does not fit 32-bit offsets", 2)
     end
     local tokens, errors = lexer.lex(source, filename)
+
+    return lexer.flatOf(source, tokens), errors
+end
+
+--- The flat tokens of `source`, from the tokens `lex` read from it.
+---
+--- When `indexOf` is given, it is filled with the flat index of each token, which
+--- is how a tree built over `tokens` finds its tokens in the flat arrays.
+function lexer.flatOf(source: string, tokens: {lexer.Token}, indexOf: {[lexer.Token]: integer}?): lexer.Flat
     local char = string.char
     local kinds: {string} = {}
     local starts: {integer} = {}
@@ -1042,6 +1051,9 @@ function lexer.flat(source: string, filename: string?): lexer.Flat, {lexer.LexEr
         n = n + 1
         kinds[n] = char(FLAT_KIND_CODES[tok.kind] as integer)
         starts[n] = tok.offset
+        if indexOf then
+            indexOf[tok] = n
+        end
     end
     local lineStarts: {integer} = {1}
     local at = find(source, "\n", 1, true)
@@ -1050,7 +1062,7 @@ function lexer.flat(source: string, filename: string?): lexer.Flat, {lexer.LexEr
         at = find(source, "\n", at + 1, true)
     end
 
-    return {source = source, kinds = table.concat(kinds), starts = starts, lineStarts = lineStarts, count = n}, errors
+    return {source = source, kinds = table.concat(kinds), starts = starts, lineStarts = lineStarts, count = n}
 end
 
 --- The kind code of flat token `index`.

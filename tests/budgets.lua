@@ -160,6 +160,10 @@ M.DECLARED = {
         seconds = 55,
         reason = "34.1 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
     },
+    syntaxtreetest = {
+        seconds = 30,
+        reason = "new on 25 December 2026, before a hosted-runner time: 16.9 s in a dev container, 9.3 s of it loading"
+    },
     testprocesslinttest = {
         seconds = 57,
         reason = "35.6 s at most over four hosted Linux arm64 runs on 24 December 2026, loading included"
