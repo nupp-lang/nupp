@@ -257,7 +257,7 @@ moduleexportstest             | keep        | -                     | the tools:
 narrowingtest                 | keep        | -                     | the type system: a whole single type survives subtraction; the else of an exhaustive is chain keeps the last member
 narrowtest                    | keep        | -                     | the type system: narrowing retains explicit opaque ownership; nil check narrowing
 nativecatalogbudgettest       | retire-with | optimizing-tier       | budgets the old route's native catalog, which optimizing-tier deletes
-nativecodecabittest           | port        | -                     | the compiler: checked declarations match the measured darwin c layouts
+nativecodecabittest           | keep        | -                     | the compiler: checked declarations match the measured darwin c layouts
 nativefloatingcontracttest    | retire-with | optimizing-tier       | checks the old route's native floating-point contract, which optimizing-tier deletes
 nativeforeignmodetest         | retire-with | optimizing-tier       | checks the old route's native foreign parameter modes, which optimizing-tier deletes
 nativefoundationstest         | keep        | -                     | integration: Whole-plan acceptance with native compilation absent: one ordinary system-shaped source exercises every independent foundation and answers what it computed
@@ -425,7 +425,7 @@ specializationcontracttest    | retire-with | optimizing-tier       | checks the
 spiinterfacetest              | keep        | -                     | the standard library: generic pack contracts compare by their parameter positions; generic provider ctypes retain their binder identity
 spirepresentationtest         | keep        | -                     | integration: facades retain selected representation members; missing storage structs use the table fallback
 sqliteclosuretest             | keep        | -                     | the tools: The builtin closure harness (`builtinclosure.lua`) for SQLite: a program that does not reach `sqlite` carries none of its modules, its library, its notice or a symbol of SQLite's; one that does carries them all; and stripping it, or building for a host that cannot provide it, fails naming the chain
-sqlitefacadetest              | port        | -                     | the standard library: What the sqlite library does before it calls SQLite: the arguments it refuses, the error it raises rendered and named, and the checker refusing a statement that would outlive its connection; drop the process starts a direct call can replace
+sqlitefacadetest              | keep        | -                     | the standard library: What the sqlite library does before it calls SQLite: the arguments it refuses, the error it raises rendered and named, and the checker refusing a statement that would outlive its connection
 sqliteheadertest              | keep        | -                     | the tools: The SQLite declarations the native core binds by hand (`nupp.runtime.core.sqlitecodec`) against the pinned header, as `nupp import-c` reads it
 standardostest                | keep        | -                     | the standard library: file operations remain usable without a clock provider; preserves the host table and caches immutable system info
 standardtabletest             | keep        | -                     | the standard library: keeps the host table and existing move; forced absence preserves overlap destination and missing values
@@ -456,7 +456,7 @@ taskstest                     | keep        | -                     | the standa
 templategametest              | keep        | -                     | the project templates: a game shaped manifest needs no fields the build does not have
 templatelibtest               | keep        | -                     | the project templates: the lib template checks builds and tests; the source defines the library interface
 templatemanifesttest          | keep        | -                     | the project templates: a manifest declares variables with patterns; the sandbox refuses every way out
-templatepathtest              | port        | -                     | the project templates: a value holding a separator is refused by name; two files becoming one path is refused; drop the process starts a direct call can replace
+templatepathtest              | keep        | -                     | the project templates: a value holding a separator is refused by name; two files becoming one path is refused
 templateremotetest            | keep        | -                     | the project templates: a remote scaffolds identically to the same tree on disk; a remote template can live in a subdirectory
 templateresolutiontest        | keep        | -                     | the project templates: a bare name is a built in; no argument is the default template
 templateresourcetest          | keep        | -                     | the project templates: every built in template file is staged by the manifest; the built ins are the templates that are there

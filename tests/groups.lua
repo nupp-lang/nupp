@@ -944,7 +944,6 @@ local processes = {
         templategametest = "exit codes",
         templatelibtest = "exit codes",
         templatemanifesttest = "exit codes",
-        templatepathtest = "exit codes",
         templateremotetest = "exit codes",
         templateresourcetest = "exit codes",
         templatesandboxtest = "exit codes",

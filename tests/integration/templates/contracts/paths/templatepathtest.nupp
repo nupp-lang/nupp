@@ -1,15 +1,19 @@
-local fixture = require("helpers.templatefixture")
-local testAssert = fixture.testAssert
-local template = fixture.template
-local write = fixture.write
-local tempDirectory = fixture.tempDirectory
-local remove = fixture.remove
-local templateDirectory = fixture.templateDirectory
-local planRefuses = fixture.planRefuses
+-- The paths a template's plan writes: a value holding a separator, two files
+-- becoming one path, and the destinations a plan may write into.
+local loader: any = require
+local plans: any = loader("helpers.templateplan")
+local fs: any = loader("nupp.compiler.fs")
+local testAssert = plans.testAssert
+local template = plans.template
+local write = plans.write
+local tempDirectory = plans.tempDirectory
+local remove = plans.remove
+local templateDirectory = plans.templateDirectory
+local planRefuses = plans.planRefuses
 
 local M = {}
 
-function M.aValueHoldingASeparatorIsRefusedByName()
+function M.aValueHoldingASeparatorIsRefusedByName(): nil
     planRefuses(
         {["template.lua"] = [[return {variables = {sub = {default = "a/b"}}}]], ["${sub}.txt"] = "x",},
         "a separator in a value produces no plan",
@@ -17,7 +21,7 @@ function M.aValueHoldingASeparatorIsRefusedByName()
     )
 end
 
-function M.twoFilesBecomingOnePathIsRefused()
+function M.twoFilesBecomingOnePathIsRefused(): nil
     planRefuses(
         {
             ["template.lua"] = [[return {variables = {a = {default = "same"}}}]],
@@ -29,22 +33,22 @@ function M.twoFilesBecomingOnePathIsRefused()
     )
 end
 
-function M.aDestinationIsFreeWhenItHoldsNothingButGit()
+function M.aDestinationIsFreeWhenItHoldsNothingButGit(): nil
     local dir = templateDirectory({["template.lua"] = "return {}", ["a.txt"] = "x"})
     local source = {kind = "directory", path = dir}
 
     local empty = tempDirectory()
-    assert(require("nupp.compiler.fs").mkdir(empty))
+    assert(fs.mkdir(empty))
     assert(template.plan(source, empty), "init accepts a directory somebody has already made")
 
     local withGit = tempDirectory()
-    assert(require("nupp.compiler.fs").mkdir(withGit .. "/.git"))
+    assert(fs.mkdir(withGit .. "/.git"))
     assert(template.plan(source, withGit), "a directory holding only .git is the ordinary case")
 
     local occupied = tempDirectory()
-    assert(require("nupp.compiler.fs").mkdir(occupied))
+    assert(fs.mkdir(occupied))
     write(occupied .. "/something.txt", "x")
-    local no, occupiedErr = template.plan(source, occupied)
+    local no: any, occupiedErr: any = template.plan(source, occupied)
     testAssert.eq(no, nil, "a directory with a file in it is refused")
     assert(occupiedErr:find("not empty", 1, true), occupiedErr)
 

@@ -1,0 +1,67 @@
+-- The checked C declarations of the compression and crypto codecs, laid out
+-- for aarch64-apple-darwin, against the sizes and offsets measured there.
+local loader: any = require
+local fs: any = loader("nupp.compiler.fs")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local checker: any = loader("nupp.compiler.check")
+local environment: any = loader("nupp.compiler.project.env")
+local metadata: any = loader("nupp.compiler.vm.metadata")
+local M = {}
+local ROOT: string = loader("helpers.paths").absoluteTests .. "/.."
+
+local SPECIFICATIONS: any = {
+    {
+        "compressioncodec",
+        "ZStream",
+        112,
+        {next_in = 0, avail_in = 8, total_in = 16, next_out = 24, avail_out = 32, total_out = 40, state = 56},
+    },
+    {"cryptocodec", "Parameter", 40, {key = 0, data_type = 8, data = 16, data_size = 24, return_size = 32}},
+    {"cryptocodec", "Parameters", 80, {digest = 0, terminator = 40}},
+}
+
+--- The declaration named NAME among PARSED's top-level statements.
+local function declared(parsed: any, name: string): any
+    for _, block in ipairs(parsed.root.blocks) do
+        for _, node in ipairs(block.stats) do
+            if node.name and node.name.text == name then
+                return node
+            end
+        end
+    end
+
+    return nil
+end
+
+function M.checkedDeclarationsMatchTheMeasuredDarwinCLayouts(): nil
+    for _, spec in ipairs(SPECIFICATIONS) do
+        local name = "nupp.runtime.core." .. spec[1]
+        local path = ROOT .. "/src/nupp/runtime/core/" .. spec[1] .. ".nupp"
+        local parsed = parser.parse(assert(fs.readFile(path)), path)
+        assert(#parsed.errors == 0, "codec source must parse")
+        local env = environment.new(ROOT, {cache = false, nativeCompilerServices = false, config = {include = {"src"}}})
+        for _, diagnostic in ipairs(checker.check(parsed, path, env, {moduleName = name})) do
+            assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        end
+        local declaration = declared(parsed, spec[2])
+        assert(declaration, "missing checked C declaration: " .. spec[2])
+        local layout = metadata.structLayout(declaration, "aarch64-apple-darwin")
+        assert(
+            layout.supported and layout.size == spec[3] and layout.alignment == 8,
+            "C ABI layout mismatch: " .. spec[2]
+        )
+        local remaining: any = {}
+        for field, offset in pairs(spec[4]) do
+            remaining[field] = offset
+        end
+        for _, field in ipairs(layout.fields) do
+            if remaining[field.name] ~= nil then
+                assert(field.offset == remaining[field.name], "C ABI field mismatch: " .. field.name)
+                remaining[field.name] = nil
+            end
+        end
+        assert(next(remaining) == nil, "missing measured C ABI field")
+    end
+end
+
+return M
