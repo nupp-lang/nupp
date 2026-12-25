@@ -127,9 +127,10 @@ local function display(): string
 end
 
 --- Compiles `source` as a program, under the rules a project check holds
---- source to: the chunk, or nil and the compiler's message.
-local function compile(source: string, path: string): (string?, string?)
-    local module = (path:gsub("%.nupp$", ""))
+--- source to: the chunk, or nil and the compiler's message. `module` names
+--- it, by default after its path.
+local function compile(source: string, path: string, module: string?): (string?, string?)
+    module = module or (path:gsub("%.nupp$", ""))
 
     return carried("nupp.compiler.vm.corechunk").compileProgram(source, path, "@" .. path, module, nil, nil, true)
 end
@@ -201,7 +202,12 @@ local function carrier(main: string): string
     end
     local executable = carried("nupp.compiler.vm.coregraphexecutable")
     executable.useTyped(true)
-    local ok, bytes, problem = pcall(compile, CARRIER .. main, display())
+    -- A carrier is named in the `nupp` namespace, so its program may call the
+    -- runtime's internal modules a case drives a task or a snapshot by, which
+    -- exist only as the core's own library calls.
+    local path = display()
+    local module = "nupp.conformance." .. (path:gsub("%.nupp$", ""))
+    local ok, bytes, problem = pcall(compile, CARRIER .. main, path, module)
     executable.useTyped(false)
     if not ok then
         error(bytes, 0)
@@ -218,8 +224,9 @@ end
 --- program `main` after it returns, by default what `body(1)` does: how a
 --- case reaches an opcode no source lowers to yet. Each instruction is one
 --- nupp.compiler.vm.corebytecode encodes, such as `{"ADD.I32X4", 2, 0, 1}`;
---- the first is `ENTER` and the last returns. Value slot 0 holds the
---- function's one argument, and `BOX.I 0` and `Ret 0` may answer through it.
+--- the first is `ENTER` and the last returns. Value slot 1 holds the
+--- function's one argument, after the function in slot 0, which `BOX.I 0`
+--- and `Ret 0` may answer through once it is written.
 ---
 --- @raises string when the code does not fit the carrier or what it raises
 export function runCode(code: {{any}}, main: string?): any
