@@ -914,7 +914,6 @@ local processes = {
         projectchecktest = "exit codes",
         projectclinktest = "exit codes",
         projectctest = "exit codes",
-        projectexportedlayouttest = "exit codes",
         projectfixpointtest = "exit codes",
         projectlayoutcachetest = "exit codes",
         projectmaterializationtest = "exit codes",

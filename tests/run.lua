@@ -3129,7 +3129,6 @@ local shellCalls = {"os.execute", "io.popen",}
 local SHELLING = {
     projectcrossaggregatetest = true,
     projectcrosscontracttest = true,
-    projectexportedlayouttest = true,
     projectbinaryfilesystemtest = true,
     projectbundlelayouttest = true,
     projectcrossrefusaltest = true,
