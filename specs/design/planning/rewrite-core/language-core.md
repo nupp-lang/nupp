@@ -421,7 +421,9 @@ yield across a foreign call.
 The [effect system](../../../../docs/learn/language/effects.md) stays inferred,
 with `@effects` as an optional checked contract. The core adds four rules.
 [Effect bounds](../../../todo/language/effect-bounds.md) builds the
-first two and holds `switch` guards to an observing bound.
+first three and holds `switch` guards to an observing bound;
+[incremental core](../../../todo/compiler/incremental-core.md) interns the
+paths.
 
 1. **Interface methods and function types carry effect bounds.** A bound is an
    upper limit on the effects of any implementation. A record satisfies an
@@ -444,6 +446,8 @@ first two and holds `switch` guards to an observing bound.
 is a new compile-time check: allocation is allowed inside it, but every
 allocation must be placed off the collected heap, and a fallback is a compile
 error with its reason. It adds no runtime behavior.
+[Collector and barrier](../../../todo/runtime/collector-and-barrier.md) builds
+it.
 
 ### Predicate refinements
 

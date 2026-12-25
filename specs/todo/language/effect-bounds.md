@@ -6,7 +6,9 @@ category: Language
 
 A call through a callback, a function-typed value or an interface member
 has the effects of what it calls, or of a declared bound, instead of
-unknown effects. A `switch` guard may only observe.
+unknown effects. A `switch` guard may only observe. The effect vocabulary
+describes the language core, without the Lua terms the tables and
+metatables it modeled leave behind.
 
 ```nupp
 local function each<T>(items: Array<T>, visit: function(item: T): nil): nil
@@ -39,6 +41,11 @@ end
   one without one stays unbounded.
 - R5. A `where` guard may read, allocate and panic, and has no other
   effect.
+- R6. A contract has no `metatables` member, and `shapes` names only a
+  length change of an `Array`, `Map` or `Set`.
+- R7. A builtin's effects come from its resolved declaration, never from
+  its name, and a trusted contract is written only on a `cdef`
+  declaration.
 
 ## Design
 
@@ -185,6 +192,45 @@ error: a `where` guard may not write `$capture[*]`: `record` writes it
 The check reuses the summaries and the region machinery `@nosuspend`
 already uses. A guard that needs an effect moves it into the arm.
 
+### The Lua vocabulary
+
+The effect model was built over tables and metatables, and edition 2
+retires both. Three of its terms describe only them.
+
+- **`metatables`.** Protocol methods are declared in their type and bound
+  at compile time, so nothing can change a value's metatable. The member is
+  refused in a contract, with a fix that deletes it.
+- **`shapes` on tables.** An untyped table could gain and lose keys and
+  move its array boundary. A record or struct has a fixed set of fields, so
+  writing one is a `writes` fact only. `shapes` remains for the one change
+  that is still a shape change: an `Array`, `Map` or `Set` growing or
+  shrinking. `shapes` on any other path is refused.
+- **Builtins by name.** The analysis recognizes `type`, `tonumber`,
+  `select`, `rawequal`, `rawget`, `rawlen`, `ipairs`, `pairs`, `next`,
+  `error`, `assert` and `coroutine.yield` by name, so a local of the same
+  name can be mistaken for the builtin. Each builtin's effects come instead
+  from its declaration: an intrinsic's contract is part of the compiler's
+  table of intrinsics, keyed by the declaration's identity, and an ordinary
+  library function is summarized from its body like any other. A local
+  named `pairs` is an ordinary call.
+
+A trusted contract states what the checker cannot see, which is foreign
+code. The effects reference shows one on a bodyless `.d.nupp` binding, a
+clock declared `@effects(external = true)`. That trust moves to the `cdef`
+declaration of the foreign function, and a `.d.nupp` binding that names a
+Nupp value is summarized from that value's body. An `@effects` contract on
+a bodyless `.d.nupp` binding is refused.
+
+### Built elsewhere
+
+The language core's other effect changes have owners already.
+[Incremental core](../compiler/incremental-core.md) interns effect paths
+with the module's other names and keys them in the cache like any other
+fact. [Collector and barrier](../runtime/collector-and-barrier.md)
+adds `@nogc do ... end`, which admits allocation only where the lowering
+places it off the collected heap, because placement is decided in the
+lowering, not by the checker.
+
 ### Out of scope
 
 Termination proofs are not part of this spec. Refinements are a fixed set
@@ -196,7 +242,9 @@ that does not arise.
 
 These are language features, which
 [rewrite-core](../planning/rewrite-core.md#gates) holds until its
-throughput gate passes, so the first task waits on that gate.
+throughput gate passes, so the first task waits on that gate. Retiring the
+Lua vocabulary also waits for edition 2 to be the only edition, since edition
+1 modules still use tables and metatables.
 
 <!-- task-graph -->
 ```mermaid
@@ -211,11 +259,17 @@ graph TD
   subgraph phase_effect_bounds_guards["effect-bounds-guards Hold switch guards to an observing bound"]
     effect_bounds_pure_guards["effect-bounds-pure-guards Refuse effectful guards (R5)"]
   end
+  subgraph phase_effect_bounds_vocabulary["effect-bounds-vocabulary Retire the Lua effect vocabulary"]
+    effect_bounds_vocabulary_retired["effect-bounds-vocabulary-retired Describe only the language core's effects (R6, R7)"]
+  end
+  spec_editions_and_migration[["spec editions-and-migration"]]
   effect_bounds_gate --> effect_bounds_callbacks
   effect_bounds_callbacks --> effect_bounds_function_types
   effect_bounds_function_types --> effect_bounds_interfaces
   effect_bounds_interfaces --> effect_bounds_image
   effect_bounds_image --> effect_bounds_pure_guards
+  effect_bounds_pure_guards --> effect_bounds_vocabulary_retired
+  spec_editions_and_migration --> effect_bounds_vocabulary_retired
 ```
 <!-- /task-graph -->
 
@@ -267,3 +321,16 @@ graph TD
     - The diagnostic has an `explain` entry and the switch reference
       states the rule.
     - Every guard in `src/` and `tests/` passes the check.
+- [ ] `effect-bounds-vocabulary` Retire the Lua effect vocabulary (**PHASE**)
+  - [ ] `effect-bounds-vocabulary-retired` Describe only the language core's effects (R6, R7)
+    - Depends on spec: `editions-and-migration`
+    - Door: one-way: removes the `metatables` member and `.d.nupp` trusted contracts that packages outside this repository write.
+    - A contract naming `metatables`, `shapes` on a path that is not an
+      `Array`, `Map` or `Set`, or `@effects` on a bodyless `.d.nupp`
+      binding is refused with a fix and an `explain` entry, in
+      in-process tests.
+    - A local named after a builtin is an ordinary call, and each builtin
+      the design lists has its effects from its declaration, in
+      in-process tests.
+    - The effects reference describes only the remaining vocabulary, and
+      its trusted contract examples are on `cdef` declarations.
