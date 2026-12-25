@@ -398,15 +398,15 @@ end
 -- dropped null included. I-JSON forbids it, and last-wins let a first
 -- occurrence of the wrong type past a schema that only saw the second.
 local DUPLICATES: any = {
-    {'{"a":1,"a":2}', 8},
-    {'{"a":1, "a" :2}', 9},
-    {'{"a":null,"a":2}', 11},
-    {'{"a":1,"a":null}', 8},
-    {'{"a":null,"a":null}', 11},
-    {'{"id":"x","id":1}', 11},
-    {'[{"a":1},{"b":{"c":1,"c":2}}]', 22},
-    {'{"a\\u0062":1,"ab":2}', 14},
-    {'{"a":{"x":1},"b":{"x":1},"a":0}', 26},
+    {"{\"a\":1,\"a\":2}", 8},
+    {"{\"a\":1, \"a\" :2}", 9},
+    {"{\"a\":null,\"a\":2}", 11},
+    {"{\"a\":1,\"a\":null}", 8},
+    {"{\"a\":null,\"a\":null}", 11},
+    {"{\"id\":\"x\",\"id\":1}", 11},
+    {"[{\"a\":1},{\"b\":{\"c\":1,\"c\":2}}]", 22},
+    {"{\"a\\u0062\":1,\"ab\":2}", 14},
+    {"{\"a\":{\"x\":1},\"b\":{\"x\":1},\"a\":0}", 26},
 }
 
 function M.duplicateMemberNamesAreRefusedByEveryProvider(): nil
@@ -440,10 +440,10 @@ function M.duplicateMemberNamesAreRefusedByEveryProvider(): nil
             end
         end
         -- The same name in two objects is two members.
-        local value = provider.decode('[{"a":1},{"a":2},{"a":null},{"a":3}]')
+        local value = provider.decode("[{\"a\":1},{\"a\":2},{\"a\":null},{\"a\":3}]")
         test.eq(value[1].a, 1, name)
         test.eq(value[4].a, 3, name)
-        test.eq(provider.decode('{"a":{"a":{"a":1}}}').a.a.a, 1, name)
+        test.eq(provider.decode("{\"a\":{\"a\":{\"a\":1}}}").a.a.a, 1, name)
     end
 end
 
@@ -452,7 +452,7 @@ function M.falsePullShapesDropValues(): nil
         local empty = provider.pull("[1,2,3]", provider.arrayof(false))
         local encode = provider == json and provider.encodevalue or provider.encode
         assert(encode(empty) == "[]")
-        local object = provider.pull('{"keep":1,"drop":2}', {keep = true, drop = false})
+        local object = provider.pull("{\"keep\":1,\"drop\":2}", {keep = true, drop = false})
         assert(object.keep == 1 and object.drop == nil)
     end
 end

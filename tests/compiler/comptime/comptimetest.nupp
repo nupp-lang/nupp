@@ -567,7 +567,7 @@ end
 
 function M.compilerTypeIntrinsicsRequireTheTypesNamespace(): nil
     for _, name in ipairs({"reflect", "sizeof", "alignof", "offsetof"}) do
-        local argument = name == "offsetof" and 'int32, "value"' or "int32"
+        local argument = name == "offsetof" and "int32, \"value\"" or "int32"
         local codes = errorsOf(("return comptime do return %s(%s) end"):format(name, argument))
         -- "reflect" also names a module of this repository, reported at the same
         -- position; diagnostics at one position have no order to rely on.
@@ -611,7 +611,7 @@ return comptime do return types.offsetof(Value, "missing") end
         layoutEnv("x86_64-unknown-linux-gnu")
     )
     testAssert.eq(unknown[1].code, "NUPP2419", "unknown field")
-    assert(unknown[1].msg:find('no field "missing"', 1, true), unknown[1].msg)
+    assert(unknown[1].msg:find("no field \"missing\"", 1, true), unknown[1].msg)
 
     local _, dynamic = compile(
         [[
@@ -772,7 +772,7 @@ function M.reachesTheAllowlistedLibraries(): nil
     testAssert.eq(
         run(
             "comptimetest.reachesTheAllowlistedLibraries.fragment_1",
-            'return comptime do return string.rep("-", 3) end'
+            "return comptime do return string.rep(\"-\", 3) end"
         ),
         "---",
         "string.rep"
@@ -788,7 +788,7 @@ function M.reachesTheAllowlistedLibraries(): nil
     testAssert.eq(
         run(
             "comptimetest.reachesTheAllowlistedLibraries.fragment_3",
-            'return comptime do return table.concat({"a", "b"}, ",") end'
+            "return comptime do return table.concat({\"a\", \"b\"}, \",\") end"
         ),
         "a,b",
         "table.concat"
@@ -809,7 +809,7 @@ function M.reachesTheAllowlistedLibraries(): nil
         "bitwise AND"
     )
     testAssert.eq(
-        run("comptimetest.reachesTheAllowlistedLibraries.fragment_6", 'return comptime do return ("x"):upper() end'),
+        run("comptimetest.reachesTheAllowlistedLibraries.fragment_6", "return comptime do return (\"x\"):upper() end"),
         "X",
         "a string method"
     )
@@ -1029,8 +1029,8 @@ function M.aTypeFunctionArgumentCarriesBytesNoEncodingWouldRead(): nil
     -- reach `string.find`'s type function, which is evaluated in the worker.
     source:write(
         "local find = string.find\nlocal pattern\n"
-        .. "if _VERSION == 'Lua 5.1' then\n  pattern = '[^\\32-\\255]'\n"
-        .. "else\n  pattern = '[\\0-\\31]'\nend\n"
+        .. "if _VERSION == \"Lua 5.1\" then\n  pattern = \"[^\\32-\\255]\"\n"
+        .. "else\n  pattern = \"[\\0-\\31]\"\nend\n"
         .. "local function search(text) return find(text, pattern) end\nreturn search\n"
     )
     source:close()
@@ -1561,7 +1561,7 @@ end
 function M.reportsInsideTheBlockWithOrdinaryChecking(): nil
     -- The body is checked by the ordinary machinery, so a type error in it is the
     -- diagnostic it would be anywhere else rather than an evaluation failure.
-    local codes = errorsOf('return comptime do local n: integer = "x" return n end')
+    local codes = errorsOf("return comptime do local n: integer = \"x\" return n end")
     testAssert.eq(codes[1], "NUPP2001", "an ordinary type error inside the block")
 end
 

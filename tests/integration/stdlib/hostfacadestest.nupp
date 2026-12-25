@@ -396,10 +396,10 @@ end
 
 function M.suspensionProvidersPublishCompleteTurnBudgetsOrNone(): nil
     local load = loader("helpers.providerstate").instance(
-        {['nupp.suspension'] = true, ['nupp.suspension.selected'] = true},
-        {['nupp.runtime.target'] = {dialect = "luajit", host = "native"},},
+        {["nupp.suspension"] = true, ["nupp.suspension.selected"] = true},
+        {["nupp.runtime.target"] = {dialect = "luajit", host = "native"},},
         {
-            ['nupp.runtime.bindings.suspension'] = function()
+            ["nupp.runtime.bindings.suspension"] = function()
                 return {
                     priority = 1,
                     installdriver = function()
@@ -424,10 +424,10 @@ end
 
 function M.suspensionProvidersPublishTheirDriverSeam(): nil
     local load = loader("helpers.providerstate").instance(
-        {['nupp.suspension'] = true, ['nupp.suspension.selected'] = true},
-        {['nupp.runtime.target'] = {dialect = "luajit", host = "native"},},
+        {["nupp.suspension"] = true, ["nupp.suspension.selected"] = true},
+        {["nupp.runtime.target"] = {dialect = "luajit", host = "native"},},
         {
-            ['nupp.runtime.bindings.suspension'] = function()
+            ["nupp.runtime.bindings.suspension"] = function()
                 return {
                     priority = 1,
                     installdriver = function()

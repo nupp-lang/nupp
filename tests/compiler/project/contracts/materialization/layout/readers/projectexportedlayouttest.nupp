@@ -24,6 +24,7 @@ local function build(dir: string): any
     return stats
 end
 
+-- base-passes: moved from `projectexportedlayouttest.lua`, with this suite's helpers.
 function M.exportedLayoutChangesInvalidateOnlyTheirReaders(): nil
     local dir = tostring(
         fixture.tempProject({

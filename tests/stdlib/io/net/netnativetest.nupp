@@ -780,9 +780,9 @@ local function linkLocalAddress()
     if MACOS then
         return text:find("fe80::1%lo0", 1, true) and "fe80::1%lo0" or nil
     end
-    local interface, address = text:match("%d+:%s+(%S+)%s+inet6%s+(fe80:[%x:]+)")
+    local iface, address = text:match("%d+:%s+(%S+)%s+inet6%s+(fe80:[%x:]+)")
 
-    return interface and (address .. "%" .. interface) or nil
+    return iface and (address .. "%" .. iface) or nil
 end
 
 function M.aLinkLocalPeerCanBeAnswered(): nil

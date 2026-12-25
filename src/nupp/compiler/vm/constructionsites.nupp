@@ -24,7 +24,7 @@ const placement = require("nupp.compiler.placement")
 --- One field of a constructed record: its name and the word it takes.
 export record Field
     name: string
-    kind: 'I64' | 'F64' | 'V'
+    kind: "I64" | "F64" | "V"
 end
 
 --- A construction a graph value made: its record's name, its fields in

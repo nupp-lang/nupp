@@ -322,7 +322,7 @@ local function guestFixtures(): {[string]: string}
     local text = assert(read(ROOT .. "/src/nupp/core/guestbuild.nupp"), "guestbuild.nupp is missing")
     local fixtures: {[string]: string} = {}
     for name, body in text:gmatch("\n    (%w+) = (%b{})") do
-        local fixture = body:match('fixture = "([^"]+)"')
+        local fixture = body:match("fixture = \"([^\"]+)\"")
         if fixture ~= nil then
             if body:find("rooted = true", 1, true) then
                 fixtures[name] = fixture .. ".nupp"
@@ -427,7 +427,10 @@ local function writeCosts(path: string, costs: {[string]: number}): nil
     for index, id in ipairs(ids) do
         lines[index] = ("    %s: %d"):format(json.encodevalue(id), math.ceil(costs[id] as number))
     end
-    write(path, ('{\n  "schema": %d,\n  "seconds": {\n%s\n  }\n}\n'):format(COSTS_SCHEMA, table.concat(lines, ",\n")))
+    write(
+        path,
+        ("{\n  \"schema\": %d,\n  \"seconds\": {\n%s\n  }\n}\n"):format(COSTS_SCHEMA, table.concat(lines, ",\n"))
+    )
 end
 
 if options.costs then
@@ -851,23 +854,23 @@ end
 local function encodeInventory(table_: {Row}): string
     local out: {string} = {}
     out[#out + 1] = "{\n"
-    out[#out + 1] = ('  "schema": %d,\n'):format(INVENTORY_SCHEMA)
+    out[#out + 1] = ("  \"schema\": %d,\n"):format(INVENTORY_SCHEMA)
     out[
         #out + 1
-    ] = '  "about": ' .. encodeString(
+    ] = "  \"about\": " .. encodeString(
         "Core guest and unit regression baseline (nr-w1-inventory), not core acceptance. "
         .. "Regenerate with ./bin/nupp run tests/core/guests/acceptance.nupp --inventory; "
         .. "a failing row names the open task that owns it."
     ) .. ",\n"
-    out[#out + 1] = ('  "jobTimeout": %d,\n'):format(options.timeout)
-    out[#out + 1] = '  "rows": [\n'
+    out[#out + 1] = ("  \"jobTimeout\": %d,\n"):format(options.timeout)
+    out[#out + 1] = "  \"rows\": [\n"
     for index, row in ipairs(table_) do
-        local fields: {string} = {'"id": ' .. encodeString(row.id), '"status": ' .. encodeString(row.status)}
+        local fields: {string} = {"\"id\": " .. encodeString(row.id), "\"status\": " .. encodeString(row.status)}
         if row.owner ~= nil then
-            fields[#fields + 1] = '"owner": ' .. encodeString(row.owner as string)
+            fields[#fields + 1] = "\"owner\": " .. encodeString(row.owner as string)
         end
         if row.source ~= nil then
-            fields[#fields + 1] = '"source": ' .. encodeString(row.source as string)
+            fields[#fields + 1] = "\"source\": " .. encodeString(row.source as string)
         end
         local line = "    {" .. table.concat(fields, ", ")
         if #row.failures > 0 then
@@ -875,7 +878,7 @@ local function encodeInventory(table_: {Row}): string
             for _, failure in ipairs(row.failures) do
                 failures[#failures + 1] = "\n      " .. encodeString(failure)
             end
-            line = line .. ', "failures": [' .. table.concat(failures, ",") .. "\n    ]"
+            line = line .. ", \"failures\": [" .. table.concat(failures, ",") .. "\n    ]"
         end
         out[#out + 1] = line .. "}" .. (index < #table_ and "," or "") .. "\n"
     end

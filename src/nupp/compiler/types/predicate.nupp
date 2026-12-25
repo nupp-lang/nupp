@@ -148,7 +148,7 @@ local function literalOf(node: cst.Node?): string?, any
     if kind == "string" and node.token then
         local text = node.token.text
         local quote = text:sub(1, 1)
-        if quote ~= '"' and quote ~= "'" then
+        if quote ~= "\"" and quote ~= "'" then
             return nil
         end -- a long string
         return text, lexer.stringValue(text) or text:sub(2, -2)
@@ -1059,7 +1059,7 @@ function predicate.render(node: predicate.Node?, subject: string): string
             and inner.op == "cmp"
             and ("#%s %s %s"):format(target, inner.cmp or "==", inner.literal or "nil")
             or predicate.render(inner, "#" .. target)
-        return ('(type(%s) == "string" and %s)'):format(target, comparison)
+        return ("(type(%s) == \"string\" and %s)"):format(target, comparison)
     end
 
     -- Reaching through a field guards the step before it, because the test runs against

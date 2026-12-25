@@ -142,8 +142,8 @@ end
 semantic.semanticKindMap = {
     namespace = "namespace",
     type = "type",
-    struct = "struct",
-    interface = "interface",
+    ["struct"] = "struct",
+    ["interface"] = "interface",
     typeParameter = "typeParameter",
     parameter = "parameter",
     variable = "variable",
@@ -240,7 +240,7 @@ function semantic.syntaxKinds(result: semantic.Parse): {[lexer.Token]: string}
         ["record"] = true,
         ["interface"] = true,
         ["struct"] = true,
-        ["global"] = true,
+        ["sealed"] = true,
         ["is"] = true,
         ["where"] = true,
     }
@@ -256,7 +256,10 @@ function semantic.syntaxKinds(result: semantic.Parse): {[lexer.Token]: string}
                 or nil
             )
             for _, child in ipairs(tree.ownTokens(flat, node)) do
-                if child.kind == "name" and child ~= name and DECLARATION_WORDS[child.text] then
+                if (child.kind == "name" or child.kind == child.text)
+                    and child ~= name
+                    and DECLARATION_WORDS[child.text]
+                then
                     mark(child, keywordType)
                 end
             end
@@ -460,7 +463,7 @@ function semantic.install(s: semantic.Session): semantic.Api
                 or tok.kind == "istringClose"
             then
                 kind = not embedded[tok] and "string" or nil
-            elseif lexer.KEYWORDS[tok.kind] then
+            elseif lexer.KEYWORDS[tok.kind] or lexer.RESERVED[tok.kind] then
                 kind = semantic.keywordType
             elseif tok.kind == "name" then
                 kind = syntax[tok]

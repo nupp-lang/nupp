@@ -18,7 +18,7 @@ on:
         default: ''
   push:
     branches: [main, core-dev]
-    paths: &inputs
+    paths:
       - '.github/workflows/sdl3.yml'
       - 'scripts/sdl3'
       - 'scripts/sdl3-linux-build'
@@ -41,9 +41,6 @@ on:
       - 'src/nupp/runtime/bindings/gamepad.nupp'
       - 'src/io/gamepad/**'
       - 'src/nupp/gamepad/**'
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths: *inputs
 permissions:
   contents: read
 concurrency:

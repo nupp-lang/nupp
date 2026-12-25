@@ -13,6 +13,7 @@ local function counter(hooks: any): any
     return {resources = {hooks}}
 end
 
+-- base-passes: moved from `snapshotresourcetest.lua`, with this suite's helpers.
 function M.resourcesRestoreOnceWithAliasesAndCycles(): nil
     local calls = 0
     local options = counter({
@@ -41,6 +42,7 @@ function M.resourcesRestoreOnceWithAliasesAndCycles(): nil
     test.eq(snapshot.loadData(snapshot.saveData(value)).count, 42)
 end
 
+-- base-passes: moved from `snapshotresourcetest.lua`, with this suite's helpers.
 function M.restoreFailureDiscardsStagedResourcesInReverse(): nil
     local discarded: {string} = {}
     local options = counter({
@@ -67,6 +69,7 @@ function M.restoreFailureDiscardsStagedResourcesInReverse(): nil
     test.eq(table.concat(discarded, ","), "second,first")
 end
 
+-- base-passes: moved from `snapshotresourcetest.lua`, with this suite's helpers.
 function M.rejectedCandidateDiscardsItsResource(): nil
     local released = false
     local options = counter({

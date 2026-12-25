@@ -172,7 +172,7 @@ function M.identicalProjectsReuseTheProgramBeforeLowering(): nil
         write(loader("nupp.compiler.fs").fromShell(unrelated) .. "/generated.lua", "return 42")
         local again, progress = build("longer-copy")
         assert(again == first and progress:find("0 modules lowered", 1, true), progress)
-        write(dir .. "/longer-copy/src/main.nupp", 'print("different")\n')
+        write(dir .. "/longer-copy/src/main.nupp", "print(\"different\")\n")
         local changed, rebuild = build("longer-copy")
         assert(changed ~= first and not rebuild:find("0 modules lowered", 1, true), rebuild)
         assert(build("longer-copy", "NUPP_GUEST_PIECE_STORE=0") == changed)
@@ -299,8 +299,8 @@ function M.theBridgeRefusesToStageABuiltinsLibrary(): nil
                 "-- A seeded registry for the bridge's refusal.",
                 "export const REGISTRY = {",
                 "    seeded = {",
-                '        modules = {"seeded"},',
-                '        libraries = {{name = "nuppseeded", file = "nupp_seeded", notices = {"seeded-LICENSE.txt"}}},',
+                "        modules = {\"seeded\"},",
+                "        libraries = {{name = \"nuppseeded\", file = \"nupp_seeded\", notices = {\"seeded-LICENSE.txt\"}}},",
                 "    },",
                 "}",
                 "",

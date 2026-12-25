@@ -78,28 +78,28 @@ function M.cliWatchCommitsAndKeepsTheLastGoodGeneration(): nil
     end
 
     local versionTwo = string.format("%q", watched("return 2"))
-    local rejected = string.format("%q", watched("return 'bad'"))
+    local rejected = string.format("%q", watched("return \"bad\""))
     local structural = string.format("%q", "local marker: integer = 1\n" .. watched("return 3"))
     withProject(
         {
-            ["nupp.lua"] = "return { include = { 'src' } }\n",
+            ["nupp.lua"] = "return { include = { \"src\" } }\n",
             ["writer.lua"] = WRITER,
             ["src/watched.nupp"] = watched("return 1"),
             [
                 "main.nupp"
             ] = table.concat(
                 {
-                    "local watched = require('watched')",
-                    "local write = require('writer')",
+                    "local watched = require(\"watched\")",
+                    "local write = require(\"writer\")",
                     "debug.reload.poll()",
                     "print(watched.value())",
-                    "write('src/watched.nupp', " .. versionTwo .. ")",
+                    "write(\"src/watched.nupp\", " .. versionTwo .. ")",
                     "debug.reload.poll()",
                     "print(watched.value())",
-                    "write('src/watched.nupp', " .. rejected .. ")",
+                    "write(\"src/watched.nupp\", " .. rejected .. ")",
                     "debug.reload.poll()",
                     "print(watched.value())",
-                    "write('src/watched.nupp', " .. structural .. ")",
+                    "write(\"src/watched.nupp\", " .. structural .. ")",
                     "debug.reload.poll()",
                     "print(watched.value())",
                     "",
@@ -131,16 +131,16 @@ function M.cliWatchPatchesUnderARunningLoop(): nil
     local function program(message: any, nextVersion: any)
         return table.concat(
             {
-                "local write = require('writer')",
+                "local write = require(\"writer\")",
                 "local function message(): string",
-                "   return '" .. message .. "'",
+                "   return \"" .. message .. "\"",
                 "end",
                 "local function main(): nil",
                 "   for round = 1, 2 do",
                 "      debug.reload.poll()",
                 "      print(message())",
                 "      if round == 1 then",
-                "         write('main.nupp', " .. nextVersion .. ")",
+                "         write(\"main.nupp\", " .. nextVersion .. ")",
                 "      end",
                 "   end",
                 "end",
@@ -152,7 +152,7 @@ function M.cliWatchPatchesUnderARunningLoop(): nil
     end
 
     -- The program writes its own next version, in which only the bodies differ.
-    local second = program("version two", "''")
+    local second = program("version two", "\"\"")
     local first = program("version one", string.format("%q", second))
     withProject({["writer.lua"] = WRITER, ["main.nupp"] = first}, function(dir: any)
         local status, output, stderr = runWatch(nupp, dir)
@@ -199,7 +199,7 @@ print(restored.lookup)
 ]]
     withProject(
         {
-            ["nupp.lua"] = "return {include = {'src'}}\n",
+            ["nupp.lua"] = "return {include = {\"src\"}}\n",
             ["writer.lua"] = WRITER,
             ["src/watched.nupp"] = generation(1),
             ["main.nupp"] = program:format(string.format("%q", generation(2)), string.format("%q", generation(3))),
@@ -245,7 +245,7 @@ end
 print(watched.withLiteral(2))
 ]]
     local files: any = {
-        ["nupp.lua"] = "return {include = {'src'}}\n",
+        ["nupp.lua"] = "return {include = {\"src\"}}\n",
         ["writer.lua"] = WRITER,
         ["src/dependency.nupp"] = "module dependency\nexport function value(): integer return 5 end\n",
         ["src/watched.nupp"] = generation(1),
@@ -270,7 +270,7 @@ do local scope = coroutine.scope(1) ;
     print(scope:work(10, watched.value):await())
 end
 ]]
-    ):format(string.format("%q", generation(2)), string.format("%q", generation('"bad"')))
+    ):format(string.format("%q", generation(2)), string.format("%q", generation("\"bad\"")))
     withProject(files, function(dir: any)
         local status, output, stderr = runWatch(nupp, dir)
         testAssert.eq(status, 0, "worker launched after native reload: " .. stderr)
@@ -313,6 +313,7 @@ print(work(3))
     )
 end
 
+-- base-passes: moved from `hotreloadtest.lua`, with this suite's helpers.
 function M.cliWatchRequiresRestartForMappedNativeReplacement(): nil
     local nupp = watchCommand()
     if not nupp then
@@ -350,8 +351,8 @@ function M.cliWatchRequiresRestartForMappedNativeReplacement(): nil
                 dir .. "/main.nupp",
                 table.concat(
                     {
-                        "cdef function hot_native_value(): int32 from 'mini'",
-                        "local replace = require('replace')",
+                        "cdef function hot_native_value(): int32 from \"mini\"",
+                        "local replace = require(\"replace\")",
                         "debug.reload.poll()",
                         "print(hot_native_value())",
                         ("replace(%q, %q)"):format(replacement, current),
@@ -375,12 +376,12 @@ function M.sessionTracksPreprocessedHeaderClosure(): nil
     end
     local dir = temporaryProject({
         ["nested.h"] = "typedef int hot_nested_value;\n",
-        ["api.h"] = '#include "nested.h"\nhot_nested_value hot_nested(void);\n',
+        ["api.h"] = "#include \"nested.h\"\nhot_nested_value hot_nested(void);\n",
         [
             "main.nupp"
         ] = table.concat(
             {
-                "local api = cheader('api.h', nil, 'preprocess')",
+                "local api = cheader(\"api.h\", nil, \"preprocess\")",
                 "local function value(): integer return api.hot_nested() end",
                 "return value",
             },
@@ -408,11 +409,11 @@ function M.headerDependencyClosureGrowsAndShrinksAfterNoChange(): nil
     if os.execute("cc --version >/dev/null 2>&1") ~= 0 then
         return loader("assert").suite.skip("cc is unavailable")
     end
-    local withInclude = '#include "nested.h"\nint hot_closure(void);\n'
+    local withInclude = "#include \"nested.h\"\nint hot_closure(void);\n"
     local dir = temporaryProject({
         ["nested.h"] = "/* contributes no declarations */\n",
         ["api.h"] = withInclude,
-        ["main.nupp"] = "local api = cheader('api.h', nil, 'preprocess')\nreturn api.hot_closure\n",
+        ["main.nupp"] = "local api = cheader(\"api.h\", nil, \"preprocess\")\nreturn api.hot_closure\n",
     })
     local sourcePath = dir .. "/main.nupp"
     local fs = loader("nupp.compiler.fs")

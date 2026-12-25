@@ -8,7 +8,7 @@ local contractproject: any = loader("helpers.contractproject")
 local M = {}
 
 local function project(source: string, body: function(instance: any, root: string): nil): nil
-    local root = tostring(scratchdir.holding({["nupp.lua"] = 'return {include = {"."}}\n', ["main.nupp"] = source}))
+    local root = tostring(scratchdir.holding({["nupp.lua"] = "return {include = {\".\"}}\n", ["main.nupp"] = source}))
     local ok, problem = pcall(body, contractproject.open(root), root)
     scratchdir.remove(root)
     if not ok then
@@ -16,6 +16,7 @@ local function project(source: string, body: function(instance: any, root: strin
     end
 end
 
+-- base-passes: moved from `contractprojecttest.lua`, with this suite's helpers.
 function M.absoluteAndRelativeChecksKeepDiagnosticRanges(): nil
     project("local value: string = 42\nreturn value\n", function(instance: any, root: string): nil
         local accepted, relative = instance.check({"main.nupp"})
@@ -29,13 +30,17 @@ function M.absoluteAndRelativeChecksKeepDiagnosticRanges(): nil
     end)
 end
 
+-- base-passes: moved from `contractprojecttest.lua`, with this suite's helpers.
 function M.capturedExecutionRestoresPrintAfterSuccessAndFailure(): nil
     local original: any = print
-    project('print("one", nil, 3)\n', function(instance: any, _: string): nil
+    project("print(\"one\", nil, 3)\n", function(instance: any, _: string): nil
         test.eq(instance.run("main.nupp", true), "one\tnil\t3\n")
         test(rawequal(print, original), "print is restored after a run")
     end)
-    project('print("before failure")\nerror("intentional fixture failure")\n', function(instance: any, _: string): nil
+    project("print(\"before failure\")\nerror(\"intentional fixture failure\")\n", function(
+        instance: any,
+        _: string
+    ): nil
         local ok, problem = pcall(instance.run, "main.nupp", true)
         test.eq(ok, false)
         test.matches(tostring(problem), "intentional fixture failure")

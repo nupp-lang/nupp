@@ -236,7 +236,7 @@ function parallelcheck.readFacts(
                 local seen = found[name]
                 if seen == nil then
                     found[name] = facts
-                elseif seen.interface ~= facts.interface or not sameNames(seen.reads, facts.reads) then
+                elseif seen["interface"] ~= facts["interface"] or not sameNames(seen.reads, facts.reads) then
                     refused[name] = true
                 end
                 for _, read in ipairs(facts.reads or {}) do
@@ -1407,7 +1407,7 @@ function parallelcheck.run(input: any): (any?, string?)
         elseif coreProgram ~= nil then
             acceptCorePieces(request, answer)
         end
-        local produced = answer.interface
+        local produced = answer["interface"]
         if produced ~= nil then
             completedBundles = completedBundles + 1
             produced.order = completedBundles
@@ -1421,7 +1421,7 @@ function parallelcheck.run(input: any): (any?, string?)
                 local name = sources[path].name
                 local found = answer.coreChanges and answer.coreChanges[name]
                 factsChanged[name] = found == nil or found.facts
-                changed = changed or found == nil or found.interface
+                changed = changed or found == nil or found["interface"]
             end
             for _, path in ipairs(components[component]) do
                 tainted[sources[path].name] = changed

@@ -687,6 +687,80 @@ function M.body(c, ctx)
     return {problems = problems}
 end
 
+-- Where the rewrite contracts, the conformance suites and the landing order
+-- live, as `tests/helpers/conformance.nupp` reads them.
+local CONTRACT = "^specs/design/planning/rewrite%-core/([^/]+)%.md$"
+local LANDING_ORDER = "specs/todo/planning/rewrite-core.md"
+local NON_NORMATIVE = {["rejected-alternatives"] = true, sources = true, ["changes-to-existing-records"] = true}
+
+-- The anchors of the headings below `lines`' `## Design`, in order.
+local function normative(lines)
+    local out, inDesign = {}, false
+    local fenced = markdown.fenced(lines)
+    for n, line in ipairs(lines) do
+        local hashes, heading = line:match("^(#+)%s+(.-)%s*$")
+        if hashes and not fenced[n] then
+            if hashes == "##" then
+                inDesign = heading == "Design"
+            elseif #hashes > 2 and inDesign and not NON_NORMATIVE[markdown.slug(heading)] then
+                out[#out + 1] = markdown.slug(heading)
+            end
+        end
+    end
+
+    return out
+end
+
+--- The conformance suites still cover the rewrite contracts a change edits.
+--- `conformancecoveragetest` holds the whole suite to this, but it needs the
+--- compiler, and a change to specs alone builds none: without this row it
+--- passes, and the next change to source fails.
+function M.conformance(c, ctx)
+    local problems, contracts, order = {}, {}, false
+    for _, file in ipairs(c.files) do
+        contracts[#contracts + 1] = file.path and file.path:match(CONTRACT)
+        order = order or file.path == LANDING_ORDER
+    end
+    if #contracts == 0 and not order then
+        return {problems = problems}
+    end
+    local listing, _, stopped = change.grep(
+        c,
+        ctx.run,
+        "-n -I -E -e " .. change.quote('"[a-z-]+#[a-z0-9-]+"|pending = "'),
+        "tests/conformance"
+    )
+    if stopped then
+        ctx.skip("the conformance cases")
+
+        return {problems = problems}
+    end
+    for _, contract in ipairs(contracts) do
+        for _, section in ipairs(
+            normative(headLines(c, "specs/design/planning/rewrite-core/" .. contract .. ".md") or {})
+        ) do
+            local anchor = contract .. "#" .. section
+            if not listing:find('"' .. anchor .. '"', 1, true) then
+                problems[#problems + 1] = anchor .. " has no conformance case (tests/conformance/" .. contract .. ")"
+            end
+        end
+    end
+    if order then
+        local row = (c.head(LANDING_ORDER) or ""):match("\n| 1 | rewrite%-core and its member specs: ([^|]+)|") or ""
+        local members = {}
+        for name in row:gsub(" as their phases.*", ""):gmatch("[a-z0-9%-]+") do
+            members[name] = true
+        end
+        for path, n, name in listing:gmatch('([^\n:]+):(%d+):[^\n]-pending = "([^"\n]+)"') do
+            if not members[name] then
+                problems[#problems + 1] = ("%s:%s: %s is not a member spec in %s"):format(path, n, name, LANDING_ORDER)
+            end
+        end
+    end
+
+    return {problems = problems}
+end
+
 --- The rows, in order.
 function M.checks()
     return {
@@ -697,6 +771,7 @@ function M.checks()
         {name = "Removed exports in docs", bound = 10, check = M.exportsInDocs},
         {name = "History notes", bound = 5, check = M.history},
         {name = "Ticked tasks", bound = 10, check = M.ticked},
+        {name = "Conformance cases", bound = 10, check = M.conformance},
     }
 end
 

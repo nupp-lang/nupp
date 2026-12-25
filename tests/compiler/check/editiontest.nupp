@@ -85,10 +85,10 @@ function M.editionTwoSpellsSizedTypesShort(): nil
 end
 
 function M.aTypeThePackageDeclaresWithABuiltinsLongNameIsThatTypeInEditionTwo(): nil
-    local alias = "local type int32 = string\nlocal name: int32 = 'x'\nreturn name\n"
+    local alias = "local type int32 = string\nlocal name: int32 = \"x\"\nreturn name\n"
     testAssert.eq(#withCode(alias, 2, "NUPP2153"), 0, "no short name is offered for the package's own int32")
     noErrors(alias, 2, "edition 2 reads it as the package's alias")
-    local numbered = "local type number = string\nlocal n: number = 'x'\nreturn n\n"
+    local numbered = "local type number = string\nlocal n: number = \"x\"\nreturn n\n"
     testAssert.eq(#withCode(numbered, 2, "NUPP2152"), 0, "a declared number is no retired number")
     noErrors(numbered, 2, "and is the package's type")
     testAssert.eq(
@@ -199,7 +199,7 @@ end
 -- Run a source as a module of a package of `edition`, through the compiler `nupp
 -- run` uses, which checks it again by that package's edition.
 local function run(src: any, edition: any): ...any
-    local dir = tempProject({["nupp.lua"] = 'return {include = {"."}, edition = ' .. edition .. "}\n"})
+    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}, edition = " .. edition .. "}\n"})
     local path = fs.join(dir, "main.nupp")
     local result = parser.parse(src, path)
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
@@ -380,13 +380,13 @@ function M.aStringReadFromAFileIsCheckedInEditionTwo(): nil
 
     local function reading(path: any, how: any): any
         return (
-            'local f = assert(io.open(%q, "rb"))\nlocal got = %s\nf:close()\nreturn tostring(got)\n'
+            "local f = assert(io.open(%q, \"rb\"))\nlocal got = %s\nf:close()\nreturn tostring(got)\n"
         ):format(path, how)
     end
 
-    testAssert.eq(run(reading(text, 'f:read("a")'), 2), "caf\195\169\n", "a file of text reads")
-    testAssert.eq(run(reading(binary, 'f:read("a")'), 1), "a\255\n", "edition 1 reads any bytes")
-    for _, how in ipairs({'f:read("a")', 'f:read("l", "l")', 'f:lines()()'}) do
+    testAssert.eq(run(reading(text, "f:read(\"a\")"), 2), "caf\195\169\n", "a file of text reads")
+    testAssert.eq(run(reading(binary, "f:read(\"a\")"), 1), "a\255\n", "edition 1 reads any bytes")
+    for _, how in ipairs({"f:read(\"a\")", "f:read(\"l\", \"l\")", "f:lines()()"}) do
         local problem = raised(reading(binary, how), 2)
         testAssert(problem and problem:find("invalid UTF-8", 1, true), how .. " refuses binary data in edition 2")
     end
@@ -434,7 +434,7 @@ function M.thePackageManifestChoosesTheEdition(): nil
 
     local function codes(manifestExtra: any): any
         local dir = tempProject({
-            ["nupp.lua"] = 'return {include = {"src"}' .. manifestExtra .. "}\n",
+            ["nupp.lua"] = "return {include = {\"src\"}" .. manifestExtra .. "}\n",
             ["src/main.nupp"] = source,
         })
         local found = {}
@@ -455,7 +455,7 @@ end
 
 function M.onlyThePackagesOwnModulesTakeItsEdition(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return {include = {"src"}, edition = 2}\n',
+        ["nupp.lua"] = "return {include = {\"src\"}, edition = 2}\n",
         ["src/main.nupp"] = "return 1\n"
     })
     local env = envMod.new(dir, {config = {include = {"src"}, edition = 2}})

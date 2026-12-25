@@ -10,6 +10,7 @@ local program: any = loader("program")
 local HERE = tostring(loader("helpers.paths").tests)
 local M = {}
 
+-- base-passes: moved from `nativefoundationstest.lua`, with this suite's helpers.
 function M.ordinaryTecsShapedSourceRuns(): nil
     local path = HERE .. "/fixtures/native_foundations.nupp"
     local input = io.open(path, "rb")

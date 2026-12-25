@@ -149,7 +149,7 @@ end
 local duplicate = failure("name: x\nservers:\n  - host: a\n  - host: b\n    host: c\n")
 local syntax = failure("a: [1, 2\n")
 if duplicate ~= nil
-    and duplicate.path == '$["servers"][2]["host"]'
+    and duplicate.path == "$[\"servers\"][2][\"host\"]"
     and duplicate.line == 5
     and duplicate.column == 5
     and duplicate.byte == 45

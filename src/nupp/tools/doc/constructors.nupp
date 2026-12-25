@@ -295,7 +295,7 @@ function constructors.examples(text)
                 local name = title:gsub("%s+#+%s*$", ""):lower()
                 if name == "examples" or name == "example" then
                     inExamples, exampleDepth = true, #hashes
-                    goto continue
+                    goto continued
                 elseif inExamples and #hashes <= exampleDepth then
                     inExamples = false
                 end
@@ -309,7 +309,7 @@ function constructors.examples(text)
         elseif not fence and marker then
             fence = marker
         end
-        ::continue::
+        ::continued::
     end
 
     return table.concat(body, "\n"):match("^%s*(.-)%s*$"), table.concat(examples, "\n"):match("^%s*(.-)%s*$")
@@ -320,7 +320,7 @@ function constructors.example(member, module)
     local suffix = owner:sub(#module.name + 1)
     local call = owner
     if owner == module.name or suffix:sub(1, 1) == "." then
-        call = 'require("' .. module.name .. '")' .. suffix
+        call = "require(\"" .. module.name .. "\")" .. suffix
     end
     local arguments = {}
     for _, param in ipairs(member.params) do

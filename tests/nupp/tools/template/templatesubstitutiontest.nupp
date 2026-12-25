@@ -17,6 +17,7 @@ function M.aDoubledDollarIsALiteralOpener(): nil
     )
 end
 
+-- base-passes: moved from `templatesubstitutiontest.lua`, with this suite's helpers.
 function M.anUndeclaredNameIsRefusedWithItsFile(): nil
     local got, err = template.substitute("${nope}", {name = "x"}, "src/main.nupp")
     test.eq(got, nil, "an undeclared name substitutes to nothing")

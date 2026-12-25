@@ -24,6 +24,7 @@ local function staged(): {[string]: boolean}
     return sources
 end
 
+-- base-passes: moved from `templateresourcetest.lua`, with this suite's helpers.
 function M.everyBuiltInTemplateFileIsStagedByTheManifest(): nil
     -- The resource list in nupp.lua is written by hand, and a template file added
     -- without a line there is one every released binary quietly lacks. This is
@@ -52,6 +53,7 @@ function M.everyBuiltInTemplateFileIsStagedByTheManifest(): nil
     )
 end
 
+-- base-passes: moved from `templateresourcetest.lua`, with this suite's helpers.
 function M.theBuiltInsAreTheTemplatesThatAreThere(): nil
     local names: any = template.builtins()
     test.eq(#names, 2, "two built-ins ship")

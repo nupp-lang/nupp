@@ -212,7 +212,7 @@ local function listed(source: any): any
     local dir = os.tmpname()
     os.remove(dir)
     assert(fs.mkdir(dir))
-    assert(fs.writeFile(dir .. "/nupp.lua", 'return {include = {"."}}\n'))
+    assert(fs.writeFile(dir .. "/nupp.lua", "return {include = {\".\"}}\n"))
     local ok, result, problem = pcall(coreinspect.inspect, dir, dir .. "/test.nupp", source)
     removeTree(dir)
     assert(ok, tostring(result))
@@ -253,7 +253,7 @@ function M.associatedDeclarationsEraseCompletely(): nil
     local withThem = listed(table.concat(lines, "\n") .. "\n")
     local without = listed(table.concat(blanked, "\n") .. "\n")
 
-    local BLUEPRINT = '; "NUPPSAV1'
+    local BLUEPRINT = "; \"NUPPSAV1"
     local blueprints = 0
     testAssert.eq(#withThem, #without, "an associated declaration made a function")
     for index, fn in ipairs(withThem) do
@@ -290,7 +290,7 @@ local function generate(src: any): any
 end
 
 function M.anInterfacesAssociatedDeclarationsLeaveTheChunkUnchanged(): nil
-    local interface = {
+    local iface = {
         "local interface Reader",
         "    associated type Item",
         "    associated type Error = string",
@@ -304,10 +304,10 @@ function M.anInterfacesAssociatedDeclarationsLeaveTheChunkUnchanged(): nil
         "return Lines",
     }
     local blanked = {}
-    for j, line in ipairs(interface) do
+    for j, line in ipairs(iface) do
         blanked[j] = line:find("associated type", 1, true) and (" "):rep(#line) or line
     end
-    local withThem = generate(table.concat(interface, "\n") .. "\n")
+    local withThem = generate(table.concat(iface, "\n") .. "\n")
     local without = generate(table.concat(blanked, "\n") .. "\n")
 
     testAssert.eq(withThem, without, "an associated declaration reached the output")

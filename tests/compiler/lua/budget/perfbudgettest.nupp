@@ -233,7 +233,7 @@ local function moduleGraph(dir: any, count: any): any
         lines[#lines + 1] = "    return total\nend\n"
         writeFile(("%s/src/m%d.nupp"):format(dir, i), table.concat(lines, "\n"))
     end
-    writeFile(dir .. "/nupp.lua", 'return {include = {"src"}}\n')
+    writeFile(dir .. "/nupp.lua", "return {include = {\"src\"}}\n")
 end
 
 --- Bytes the checker allocates checking every module of a `count`-module graph, with
@@ -322,14 +322,14 @@ function M.anEditRechecksOnlyWhatItCanReach(): nil
     writeFile(main, original .. "\nlocal function private(): number\n    return 1\nend\n_ = private\n")
     local body = compiledModules(dir)
     writeFile(main, original .. "\nexport function added(): number\n    return 2\nend\n")
-    local interface = compiledModules(dir)
+    local iface = compiledModules(dir)
     loader("helpers.scratchdir").remove(dir)
 
     assert(cold == 12, "the first check checks every module: " .. tostring(cold))
     assert(unchanged == 0, "an unchanged project checks nothing: " .. tostring(unchanged))
     assert(body == 1, "a private edit checks one module: " .. tostring(body))
     -- m0 is imported by m1 and m2 and by nothing else directly.
-    assert(interface == 3, "an export edit checks the module and its two importers: " .. tostring(interface))
+    assert(iface == 3, "an export edit checks the module and its two importers: " .. tostring(iface))
 end
 
 -- What a program stamped into a binary weighs. The host is the VM's interpreter-only
@@ -343,10 +343,10 @@ function M.aStampedHelloWorldStaysSmall(): nil
     local dir = temporary()
     writeFile(
         dir .. "/nupp.lua",
-        'return {include = {"src"}, build = {default = "app", targets = {app = {\n'
-        .. '   kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build",\n}}}}\n'
+        "return {include = {\"src\"}, build = {default = \"app\", targets = {app = {\n"
+        .. "   kind = \"binary\", stub = \"nupp\", entries = {\"main\"}, outDir = \"build\",\n}}}}\n"
     )
-    writeFile(dir .. "/src/main.nupp", 'print("hello")\n')
+    writeFile(dir .. "/src/main.nupp", "print(\"hello\")\n")
     local out = buildOutput(dir, "build")
     local windows = package.config:sub(1, 1) == "\\"
     local binary = readFile(dir .. (windows and "/build/app.exe" or "/build/app"))
@@ -364,8 +364,8 @@ function M.aVectorProgramRunsFromItsBinary(): nil
     local dir = temporary()
     writeFile(
         dir .. "/nupp.lua",
-        'return {include = {"src"}, build = {default = "app", targets = {app = {\n'
-        .. '   kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build",\n}}}}\n'
+        "return {include = {\"src\"}, build = {default = \"app\", targets = {app = {\n"
+        .. "   kind = \"binary\", stub = \"nupp\", entries = {\"main\"}, outDir = \"build\",\n}}}}\n"
     )
     writeFile(
         dir .. "/src/main.nupp",

@@ -1082,7 +1082,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             path = input.path,
             chunk = owner.id,
             parsed = parsed,
-            interface = input.stub ~= true and input.interface or nil
+            ["interface"] = input.stub ~= true and input["interface"] or nil
         }
         p.modules[#p.modules + 1], moduleNames[input.name] = module, module
         for _, alias in ipairs(graph.coremodulenames(input.name)) do

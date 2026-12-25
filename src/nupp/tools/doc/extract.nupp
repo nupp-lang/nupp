@@ -326,7 +326,7 @@ local function quotedAt(text: string, limit: integer): boolean
             elseif char == quote then
                 quote = nil
             end
-        elseif char == "'" or char == '"' then
+        elseif char == "'" or char == "\"" then
             quote = char
         elseif char == "[" then
             local equals = text:sub(cursor):match("^%[(=*)%[")
@@ -1560,7 +1560,7 @@ local function assignedExports(stat, info, moduleLocal, bindings, includePrivate
         return
     end
     local owner, member = exports.targetNames(stat.targets[1])
-    if not owner or not member or not (stat.isConst or info.tags.export or info.tags.public) then
+    if not owner or not member or not (stat.isConst or info.tags["export"] or info.tags.public) then
         return
     end
     local target = owner .. "." .. member
@@ -1570,7 +1570,7 @@ local function assignedExports(stat, info, moduleLocal, bindings, includePrivate
     end
     if owner == moduleLocal then
         append(target, field and field.type)
-    elseif info.tags.export or info.tags.public then
+    elseif info.tags["export"] or info.tags.public then
         for _, alias in ipairs(bindings.aliases[owner] or {}) do
             if includePrivate or not privateName(alias) then
                 append(moduleLocal .. "." .. alias .. "." .. member, field and field.type)
@@ -1614,7 +1614,11 @@ declarationItem = function(
     end
     local lines = docLines(documented)
     local info = parseDoc(lines)
-    local public = everyDeclaration or namespaceContract or explicitlyExported or info.tags.export or info.tags.public
+    local public = everyDeclaration
+        or namespaceContract
+        or explicitlyExported
+        or info.tags["export"]
+        or info.tags.public
     local kind, name, signature, itemComptimeKind
     local binding
     if stat.kind == "funcStmt" or stat.kind == "localFuncStmt" then
@@ -2256,7 +2260,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
                     or nil
                 local argument = args and args.exprs and args.exprs[1]
                 local literal = argument and argument.kind == "string" and argument.token and argument.token.text or nil
-                local imported = literal and (literal:match('^"(.*)"$') or literal:match("^'(.*)'$")) or nil
+                local imported = literal and (literal:match("^\"(.*)\"$") or literal:match("^'(.*)'$")) or nil
                 for _, entry in ipairs(imported and stat.pattern or {}) do
                     local from = entry.sourceName and entry.sourceName.text
                     local bound = entry.alias and entry.alias.text or from
@@ -2279,7 +2283,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
                         local argument = args and args.exprs and args.exprs[1]
                         if argument and argument.kind == "string" and argument.token then
                             local literal = argument.token.text
-                            local imported = literal:match('^"(.*)"$') or literal:match("^'(.*)'$")
+                            local imported = literal:match("^\"(.*)\"$") or literal:match("^'(.*)'$")
                             if imported then
                                 result.imports[binding.text] = imported
                             end
@@ -2330,7 +2334,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
                 and stat.types[1]
                 or nil
             local shapeName = shape and stat.kind == "localStmt" and stat.names[1].text or nil
-            local shapePublic = opts.includePrivate or namespaceContract or info.tags.export or info.tags.public
+            local shapePublic = opts.includePrivate or namespaceContract or info.tags["export"] or info.tags.public
             if info.tags["local"] then
                 shapePublic = opts.includePrivate
             end

@@ -260,6 +260,9 @@ type lexer.LexError = {
     filename: string?,
     help: string?,
 
+    --- Edits that correct the source, in the shape a checker diagnostic carries.
+    fixes: any?,
+
     --- Always absent: a syntax error is an error. Declared so a lexical error reads
     --- as a diagnostic that carries no severity of its own.
     severity: nil
@@ -273,6 +276,20 @@ for word in (
     KEYWORDS[word] = true
 end
 lexer.KEYWORDS = KEYWORDS
+
+-- Words a `.nupp` file reserves on top of Lua's. A `.lua` file keeps them as names, so
+-- plain Lua that uses one as a variable or a field still reads as it always did.
+local RESERVED: {[string]: boolean} = {}
+for word in ("continue export global interface sealed struct switch"):gmatch("%S+") do
+    RESERVED[word] = true
+end
+lexer.RESERVED = RESERVED
+
+--- Whether `filename` is held to Nupp's rules rather than plain Lua's. Only a `.lua`
+--- file is plain Lua: a `.nupp` file, and source with no file name, follow Nupp's.
+function lexer.nuppRules(filename: string?): boolean
+    return filename == nil or filename:sub(-4) ~= ".lua"
+end
 
 -- Longest-match operator table, grouped by length.
 local OPS4: {[string]: boolean} = {["~>>="] = true}
@@ -540,6 +557,30 @@ function lexer.retiredSource(filename: string?): lexer.LexError?
     }
 end
 
+--- The double-quoted spelling of a single-quoted string token: the same bytes, with
+--- each `\'` written plainly and each bare `"` escaped.
+function lexer.doubleQuoted(text: string): string
+    local body = text:sub(2, -2)
+    local out: {string} = {}
+    local at = 1
+    while at <= #body do
+        local ch = body:sub(at, at)
+        if ch == "\\" then
+            local escaped = body:sub(at + 1, at + 1)
+            out[#out + 1] = escaped == "'" and "'" or ch .. escaped
+            at = at + 2
+        elseif ch == "\"" then
+            out[#out + 1] = "\\\""
+            at = at + 1
+        else
+            out[#out + 1] = ch
+            at = at + 1
+        end
+    end
+
+    return "\"" .. table.concat(out) .. "\""
+end
+
 function lexer.lex(source: string, filename: string?): {lexer.Token}, {lexer.LexError}
     local tokens: {lexer.Token} = {}
     local errors: {lexer.LexError} = {}
@@ -547,6 +588,7 @@ function lexer.lex(source: string, filename: string?): {lexer.Token}, {lexer.Lex
     if retired then
         errors[1] = retired
     end
+    local nuppRules = lexer.nuppRules(filename)
     local arena = lexer.arena(source)
     local packed = tokenarena.new(source, arena)
     local appendToken, lineStarts = packed.append, packed.starts
@@ -590,6 +632,30 @@ function lexer.lex(source: string, filename: string?): {lexer.Token}, {lexer.Lex
             col = c,
             msg = msg,
             filename = filename
+        }
+    end
+
+    -- A `.nupp` string is written in double quotes; a single-quoted one is refused,
+    -- with the double-quoted spelling of the same bytes as its fix.
+    local function singleQuoted(offset: integer, l: integer, c: integer)
+        local text = sub(source, offset, pos - 1)
+        errors[
+            #errors + 1
+        ] = {
+            code = "NUPP1001",
+            offset = offset,
+            length = pos - offset,
+            line = l,
+            col = c,
+            msg = "strings are written in double quotes",
+            filename = filename,
+            help = "write " .. lexer.doubleQuoted(text),
+            fixes = {
+                {
+                    title = "use double quotes",
+                    edits = {{offset = offset, length = pos - offset, newText = lexer.doubleQuoted(text)}},
+                }
+            },
         }
     end
 
@@ -873,7 +939,7 @@ function lexer.lex(source: string, filename: string?): {lexer.Token}, {lexer.Lex
                 pos = pos + 1
             until not isNameChar(byte(source, pos))
             text = sub(source, start, pos - 1)
-            kind = KEYWORDS[text] and text or "name"
+            kind = (KEYWORDS[text] or nuppRules and RESERVED[text]) and text or "name"
         elseif isDigit(ch) or (ch == 46 and isDigit(byte(source, pos + 1))) then
             local endpos, ok = scanNumber()
             pos = endpos
@@ -888,6 +954,9 @@ function lexer.lex(source: string, filename: string?): {lexer.Token}, {lexer.Lex
             pos = endpos
             if terminated then
                 kind = "string"
+                if ch == 39 and nuppRules then
+                    singleQuoted(start, l, c)
+                end
             else
                 kind = "error"
                 addError(start, l, c, "unterminated string")
@@ -943,7 +1012,7 @@ function lexer.lex(source: string, filename: string?): {lexer.Token}, {lexer.Lex
                 -- A byte from 0x80 up is spelled in hex: the message is valid UTF-8
                 -- whatever the source is, so a JSON report can carry it.
                 local bad = sub(source, start, start)
-                local shown = byte(bad) >= 128 and ('"\\x%02X"'):format(byte(bad)) or ("%q"):format(bad)
+                local shown = byte(bad) >= 128 and ("\"\\x%02X\""):format(byte(bad)) or ("%q"):format(bad)
                 addError(start, l, c, "unexpected character " .. shown)
             end
         end
@@ -962,9 +1031,9 @@ end
 -- Flat tokens
 ----------------------------------------------------------------------------
 
---- Every kind a flat token can have, by its code. The trivia kinds come first, at
---- the codes the trivia arena stores, then the kinds of today's tokens with the
---- keywords and operators in byte order, so a code means the same in every file.
+--- Every kind a flat token can have, by its code. The trivia kinds come first, at the
+--- codes the trivia arena stores, then the kinds of today's tokens with the keywords,
+--- reserved words and operators in byte order, so a code means the same in every file.
 local FLAT_KIND_NAMES: {string} = {}
 
 for _, name in ipairs(TRIVIA_KIND_NAMES) do
@@ -973,7 +1042,7 @@ end
 for _, name in ipairs({"eof", "name", "number", "string", "error", "istringOpen", "istringMid", "istringClose"}) do
     FLAT_KIND_NAMES[#FLAT_KIND_NAMES + 1] = name
 end
-for _, words in ipairs({KEYWORDS, OPS1, OPS2, OPS3, OPS4}) do
+for _, words in ipairs({KEYWORDS, RESERVED, OPS1, OPS2, OPS3, OPS4}) do
     local sorted: {string} = {}
     for word in pairs(words) do
         if CUSTOMARY[word] == nil then

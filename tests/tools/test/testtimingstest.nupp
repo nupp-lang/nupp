@@ -53,7 +53,7 @@ return M
             ):format(name, name)
         )
     end
-    write(dir .. "/tests/groups.lua", 'return {pair = {"alphatest", "betatest"}, greek = {"*test"}}\n')
+    write(dir .. "/tests/groups.lua", "return {pair = {\"alphatest\", \"betatest\"}, greek = {\"*test\"}}\n")
 
     return dir
 end
@@ -67,7 +67,7 @@ end
 local function suitesIn(dir: any): (any, any)
     local recorded = read(dir .. "/build/.nupp-test-times.json") or ""
     local names = {}
-    for name in recorded:gmatch('"(%a+test)"') do
+    for name in recorded:gmatch("\"(%a+test)\"") do
         names[name] = true
     end
 
@@ -106,8 +106,8 @@ function M.aRecordThatIsNotADurationIsIgnored(): nil
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/build"))
     write(
         dir .. "/build/.nupp-test-times.json",
-        '{"suites":{"alphatest":"slow","betatest":[1],"gammatest":5},'
-        .. '"cases":{"alphatest":"slow","betatest":{"passes":{}}}}\n'
+        "{\"suites\":{\"alphatest\":\"slow\",\"betatest\":[1],\"gammatest\":5},"
+        .. "\"cases\":{\"alphatest\":\"slow\",\"betatest\":{\"passes\":{}}}}\n"
     )
     local output, status = shell(
         (
@@ -173,7 +173,7 @@ end
 
 function M.aGroupMemberThatMatchesNothingIsRefused(): nil
     local dir = project()
-    write(dir .. "/tests/groups.lua", 'return {stale = {"deltatest"}}\n')
+    write(dir .. "/tests/groups.lua", "return {stale = {\"deltatest\"}}\n")
     local output, status = runner(dir, "--list-suites --group=stale")
     test.eq(status, 2, "a group naming a missing suite should be refused: " .. output)
     test.matches(output, "which matches no suite")

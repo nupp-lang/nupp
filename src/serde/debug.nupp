@@ -11,7 +11,7 @@ local record Login
     password: string
 end
 assert(debug.render(debug.binding(Login), Login(user = "ada", password = "x"))
-    == 'Login { user = "ada", password = <redacted> }')
+    == [=[Login { user = "ada", password = <redacted> }]=])
 ```
 
 The text is for people, not for reading back: it has no decoder and its

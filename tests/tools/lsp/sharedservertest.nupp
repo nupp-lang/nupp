@@ -29,7 +29,7 @@ local LIB = table.concat(
 local MAIN = table.concat({"local lib = require(\"lib\")", "local answer = lib.double(21)", "print(answer)", "",}, "\n")
 
 local function project(): ...any
-    return scratchdir.holding({["nupp.lua"] = 'return {include = {"."}}\n', ["lib.nupp"] = LIB, ["main.nupp"] = MAIN})
+    return scratchdir.holding({["nupp.lua"] = "return {include = {\".\"}}\n", ["lib.nupp"] = LIB, ["main.nupp"] = MAIN})
 end
 
 local function serve(dir: any, options: any): ...any

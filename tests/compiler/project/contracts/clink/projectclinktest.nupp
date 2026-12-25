@@ -29,7 +29,7 @@ return {
    build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
 }
 ]],
-        ["src/main.nupp"] = "local tiny = require('tiny')\nreturn tiny.tiny_add(2, 3)\n",
+        ["src/main.nupp"] = "local tiny = require(\"tiny\")\nreturn tiny.tiny_add(2, 3)\n",
         ["native/tiny.h"] = "int tiny_add(int a, int b);\n",
         ["native/base.c"] = "int base_add(int a, int b) { return a + b; }\n",
         [
@@ -60,7 +60,7 @@ function M.cDependencyNamesItsLibraryRelativeToTheModuleThatLoadsIt(): nil
 
     local binding = read(dir .. "/out/generated/tiny.nupp")
     assert(
-        binding:find('from "@lib/' .. libraryName("tiny") .. '"', 1, true),
+        binding:find("from \"@lib/" .. libraryName("tiny") .. "\"", 1, true),
         "the binding names the library relative to the output tree: " .. binding
     )
     assert(not binding:find(dir, 1, true), "and the build directory does not appear in it: " .. binding)
@@ -98,7 +98,7 @@ return {
     })
     testAssert.eq(project.build(dir), 0)
     local binding = read(dir .. "/out/generated/tiny.nupp")
-    assert(binding:find('from "m"', 1, true), "a platform library name is left exactly as it was: " .. binding)
+    assert(binding:find("from \"m\"", 1, true), "a platform library name is left exactly as it was: " .. binding)
     remove(dir)
 end
 
@@ -127,7 +127,7 @@ return {
             "src/main.nupp"
         ] = table.concat(
             {
-                "local tiny = require('tiny')",
+                "local tiny = require(\"tiny\")",
                 "local tripled: int32 = tiny.tiny_triple(14)",
                 "local clamped: int32 = tiny.TINY_CLAMP(20, 2, 8)",
                 "tiny.TINY_IGNORE(clamped)",

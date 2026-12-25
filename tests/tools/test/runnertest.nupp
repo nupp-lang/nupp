@@ -122,8 +122,8 @@ function M.windowsShellRemainsAvailableWhenASuiteReplacesPopen(): nil
     end
     args.execute = processIo.popen
 
-    local pipe = popen("printf 'piece report'", "r")
-    test.eq(read(temporary .. ".sh"), "printf 'piece report'\n")
+    local pipe = popen("printf \"piece report\"", "r")
+    test.eq(read(temporary .. ".sh"), "printf \"piece report\"\n")
     test.eq(pipe:read("*a"), "piece report")
     pipe:_drop()
     test.eq(pipe:close(), true)
@@ -132,7 +132,7 @@ function M.windowsShellRemainsAvailableWhenASuiteReplacesPopen(): nil
     test.eq(received[1][2], temporary .. ".sh")
     test.eq(received[2], "r")
     test.eq(io.open(temporary .. ".sh", "rb"), nil)
-    test.eq(execute("printf 'piece report'"), 0)
+    test.eq(execute("printf \"piece report\""), 0)
     test(executed:find("C:/Program Files/Git/bin/bash.exe", 1, true))
 end
 
@@ -231,7 +231,7 @@ function M.discoversNestedLuaAndNuppSuitesWithoutRunningFixtures(): nil
     assert(fs.mkdir(dir .. "/tests/stdlib/table"))
     assert(fs.mkdir(dir .. "/tests/compiler/check"))
     assert(fs.mkdir(dir .. "/src"))
-    write(dir .. "/nupp.lua", 'return {include = {"src"}, build = {entries = {"main"}}}\n')
+    write(dir .. "/nupp.lua", "return {include = {\"src\"}, build = {entries = {\"main\"}}}\n")
     write(dir .. "/src/main.nupp", "return true\n")
     write(dir .. "/tests/roottest.lua", "return {root = function() assert(1 + 1 == 2) end}\n")
     write(dir .. "/tests/stdlib/table/nestedluatest.lua", "return {nested = function() assert(2 + 2 == 4) end}\n")
@@ -258,8 +258,8 @@ return M
         "build"
     }) do
         assert(fs.mkdir(dir .. "/tests/stdlib/" .. name .. "/nested"))
-        write(dir .. "/tests/stdlib/" .. name .. "/nested/ignoredtest.lua", 'error("fixture must not load")\n')
-        write(dir .. "/tests/stdlib/" .. name .. "/nested/ignoredtest.nupp", 'error("fixture must not compile")\n')
+        write(dir .. "/tests/stdlib/" .. name .. "/nested/ignoredtest.lua", "error(\"fixture must not load\")\n")
+        write(dir .. "/tests/stdlib/" .. name .. "/nested/ignoredtest.nupp", "error(\"fixture must not compile\")\n")
     end
 
     for _, jobs in ipairs({1, 2}) do
@@ -281,7 +281,7 @@ return M
             test(#report.shards > 0, "nested suites ran through parallel workers")
         else
             test.eq(#report.shards, 0, "a one-job run stays serial")
-            test.matches(read(dir .. "/build/.nupp-test-times.json"), '"nestedluatest"', "timings are persisted")
+            test.matches(read(dir .. "/build/.nupp-test-times.json"), "\"nestedluatest\"", "timings are persisted")
         end
     end
     loader("helpers.scratchdir").remove(dir)
@@ -314,7 +314,7 @@ function M.classifiesNestedSuitesFromTheirActualSources(): nil
     local deeper = dir .. "/tests/nested/deeper"
     assert(fs.mkdir(deeper))
     write(deeper .. "/puretest.lua", "return {passes = function() end}\n")
-    write(deeper .. "/shelltest.lua", "return {passes = function() os.execute('exit 0') end}\n")
+    write(deeper .. "/shelltest.lua", "return {passes = function() os.execute(\"exit 0\") end}\n")
     write(deeper .. "/isolatedtest.lua", "return {passes = function() package.loaded.sentinel = nil end}\n")
     test.eq(run(dir, "--lane=shared --list-suites"), "puretest\n")
     test.eq(run(dir, "--lane=shell --list-suites"), "shelltest\n")
@@ -327,7 +327,7 @@ function M.bundledRunnerCarriesStructuredCasesFixturesAndExactReruns(): nil
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/src"))
-    write(dir .. "/nupp.lua", 'return {include = {"src"}, build = {entries = {"main"}}}\n')
+    write(dir .. "/nupp.lua", "return {include = {\"src\"}, build = {entries = {\"main\"}}}\n")
     write(dir .. "/src/main.nupp", "return true\n")
     local fixtureKey = "runner-" .. (dir:match("([^/\\]+)$") or "fixture"):gsub("[^A-Za-z0-9._-]", "-")
     write(
@@ -700,7 +700,7 @@ return {
     write(fixtureSlot("invalid-stale") .. ".lock", "not-a-timestamp\n")
     assert(os.execute("touch -t 200001010000 " .. string.format("%q", fixtureSlot("invalid-stale") .. ".lock")) == 0)
     write(fixtureSlot("fresh-fixture") .. ".lock", "not-a-timestamp\n")
-    write(fixtureSlot("wrong-shape") .. "/.nupp-fixture.json", '"not fixture metadata"\n')
+    write(fixtureSlot("wrong-shape") .. "/.nupp-fixture.json", "\"not fixture metadata\"\n")
     write(fixtureSlot("malformed") .. "/.nupp-fixture.json", "{not-json\n")
 
     local output, invocation = capturedRun(
@@ -892,7 +892,7 @@ return {
     test.eq(read(dir .. "/case-ran"), "ran")
     test.eq(read(dir .. "/after-ran"), "ran")
 
-    write(dir .. "/tests/invalidnametest.lua", 'return {[""] = function() end}\n')
+    write(dir .. "/tests/invalidnametest.lua", "return {[\"\"] = function() end}\n")
     local invalidOutput, invalid = capturedRun(
         ("cd %q && NUPP_TEST_BUILD=%q %q invalidnametest --list-cases 2>&1"):format(dir, dir .. "/build", RUNNER)
     )
@@ -952,7 +952,7 @@ end
 -- queued after it: it fails alone, as one `<load>` record a rerun takes whole.
 function M.aSuiteThatDoesNotLoadFailsAlone(): nil
     local dir = copiedRunner()
-    write(dir .. "/tests/aloadtest.lua", 'error("suite load sentinel")\n')
+    write(dir .. "/tests/aloadtest.lua", "error(\"suite load sentinel\")\n")
     write(dir .. "/tests/bafterloadtest.lua", "return {runs = function() end}\n")
     local output, invocation = capturedRun(
         (
@@ -1024,7 +1024,7 @@ return M
     )
     -- A lone suite runs in the runner's own process, so a second one makes the
     -- run hand the lane to workers.
-    write(dir .. "/tests/quietshelltest.lua", 'return {passes = function() assert(os.execute("exit 0") == 0) end}\n')
+    write(dir .. "/tests/quietshelltest.lua", "return {passes = function() assert(os.execute(\"exit 0\") == 0) end}\n")
 
     local command = (
         "cd %q && NUPP_TEST_BUILD=%q %q shellingtest quietshelltest --lane=shell --jobs=2 --json --timings=0 --no-color 2>/dev/null"
@@ -1080,7 +1080,7 @@ function M.meetsTheOtherExecutor()
 end
 return M
 ]=]
-        ):format(shell and 'assert(os.execute("exit 0") == 0)' or "", marker, other)
+        ):format(shell and "assert(os.execute(\"exit 0\") == 0)" or "", marker, other)
     end
 
     write(dir .. "/tests/shellingtest.lua", suite(shellMarker, sharedMarker, true))
@@ -1173,7 +1173,7 @@ end
 return M
 ]=]
     for _, name in ipairs({"firstregistrytest", "secondregistrytest", "thirdregistrytest"}) do
-        write(dir .. "/tests/" .. name .. ".lua", 'local test = require("assert")\n' .. suite)
+        write(dir .. "/tests/" .. name .. ".lua", "local test = require(\"assert\")\n" .. suite)
     end
 
     local output, invocation = capturedRun(
@@ -1236,7 +1236,7 @@ end
 function M.aNuppSuiteLoadsCarriedAndCheckedProjectModules(): nil
     local dir = copiedRunner()
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/src"))
-    write(dir .. "/nupp.lua", 'return {include = {"src"}}\n')
+    write(dir .. "/nupp.lua", "return {include = {\"src\"}}\n")
     write(
         dir .. "/src/createvalue.lua",
         [[
@@ -1351,12 +1351,15 @@ end
 function M.aRerunRefusesAReportOfAnotherSchemaVersion(): nil
     local path = os.tmpname()
     for _, case in ipairs({
-        {'"schemaVersion":0,', "is a test report of schema version 0"},
+        {"\"schemaVersion\":0,", "is a test report of schema version 0"},
         {"", "has no schema version"},
     }) do
         write(
             path,
-            "{" .. case[1] .. '"tests":[{"id":"reruntest/fails","suite":"reruntest","name":"fails","status":"failed"}]}'
+            "{" .. case[
+                1
+            ]
+            .. "\"tests\":[{\"id\":\"reruntest/fails\",\"suite\":\"reruntest\",\"name\":\"fails\",\"status\":\"failed\"}]}"
         )
         local output, invocation = runRepositoryRunner(("--rerun=%s --timings=0"):format(path))
         test.eq(invocation.status, 2, "a report of another schema version was rerun" .. evidence(invocation))
@@ -1413,7 +1416,7 @@ return M
     )
     -- A lone suite runs in the runner's own process, so a cheap second one makes
     -- the run hand the lane to workers.
-    write(dir .. "/tests/quickshelltest.lua", 'return {quick = function() assert(os.execute("exit 0") == 0) end}\n')
+    write(dir .. "/tests/quickshelltest.lua", "return {quick = function() assert(os.execute(\"exit 0\") == 0) end}\n")
     write(
         dir .. "/build/.nupp-test-times.json",
         [[
@@ -1602,8 +1605,8 @@ end}
     local selections = {
         {args = "--jobs=1", marker = "", json = false},
         {args = "--jobs=1 --json", marker = "", json = true},
-        {args = "--jobs=2 --json", marker = '-- os.execute("true")\n', json = true},
-        {args = "--jobs=2 --json", marker = '-- require("io.internal.process")\n', json = true},
+        {args = "--jobs=2 --json", marker = "-- os.execute(\"true\")\n", json = true},
+        {args = "--jobs=2 --json", marker = "-- require(\"io.internal.process\")\n", json = true},
     }
     for _, selection in ipairs(selections) do
         write(dir .. "/tests/aearlytest.lua", selection.marker .. failure)
@@ -1651,8 +1654,8 @@ function M.internalNuppSuitesKeepTheirPackageNamespace(): nil
     local fs = loader("nupp.compiler.fs")
     assert(fs.mkdir(dir .. "/src/nupp"))
     assert(fs.mkdir(dir .. "/tests/nupp/test"))
-    write(dir .. "/nupp.lua", 'return {include = {"src"}}\n')
-    write(dir .. "/src/nupp/fixture.nupp", '@!internal\nmodule nupp.fixture\nexport const answer: integer = 42\n')
+    write(dir .. "/nupp.lua", "return {include = {\"src\"}}\n")
+    write(dir .. "/src/nupp/fixture.nupp", "@!internal\nmodule nupp.fixture\nexport const answer: integer = 42\n")
     write(
         dir .. "/tests/nupp/test/ownedtest.nupp",
         [[
@@ -2004,7 +2007,7 @@ local function runnerProject(suite: any, source: any): any
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
 
     write(dir .. "/tests/" .. suite .. ".lua", source)
-    write(dir .. "/tests/quiettest.lua", '-- require("io.internal.process")\nreturn {passes = function() end}\n')
+    write(dir .. "/tests/quiettest.lua", "-- require(\"io.internal.process\")\nreturn {passes = function() end}\n")
 
     return dir
 end
@@ -2280,7 +2283,7 @@ function M.scopesKeepDeliveryExplicitAndRejectUnassignedSuites(): nil
     write(path, read(ROOT .. "/tests/run.lua"))
     write(dir .. "/tests/unittest.lua", "return {passes = function() end}\n")
     write(dir .. "/tests/shiptest.lua", "return {ships = function() end}\n")
-    write(dir .. "/tests/groups.lua", 'return {}, {scopes = {unittest = "unit", shiptest = "delivery"}}\n')
+    write(dir .. "/tests/groups.lua", "return {}, {scopes = {unittest = \"unit\", shiptest = \"delivery\"}}\n")
     local json = loader("testjson")
     local ordinary = json.decode(runJson(dir, "--jobs=1 --fresh --json"))
     test.eq(ordinary.total, 1)
@@ -2290,7 +2293,7 @@ function M.scopesKeepDeliveryExplicitAndRejectUnassignedSuites(): nil
     test.eq(delivery.tests[1].scope, "delivery")
     test.eq(json.decode(runJson(dir, "--scope=all --jobs=1 --json")).total, 2)
     test.eq(json.decode(runJson(dir, "--scope=unit --jobs=1 --json")).total, 1)
-    write(dir .. "/tests/groups.lua", 'return {}, {scopes = {unittest = "unit"}}\n')
+    write(dir .. "/tests/groups.lua", "return {}, {scopes = {unittest = \"unit\"}}\n")
     test.matches(run(dir, "--list-suites"), "shiptest has no valid scope")
     os.remove(dir .. "/tests/groups.lua")
     test.eq(json.decode(runJson(dir, "--jobs=1 --json")).total, 2)
@@ -2310,7 +2313,7 @@ function M.scopeGlobsAndGroupExclusionsHoldTheirMembers(): nil
     write(dir .. "/tests/petwotest.lua", "return {passes = function() end}\n")
     write(
         dir .. "/tests/groups.lua",
-        'return {}, {scopes = {unittest = "unit", petwotest = "delivery"}, scopeGlobs = {["pe*test"] = "component"}}\n'
+        "return {}, {scopes = {unittest = \"unit\", petwotest = \"delivery\"}, scopeGlobs = {[\"pe*test\"] = \"component\"}}\n"
     )
     local json = loader("testjson")
     local component = json.decode(runJson(dir, "--scope=component --jobs=1 --fresh --json"))
@@ -2319,15 +2322,15 @@ function M.scopeGlobsAndGroupExclusionsHoldTheirMembers(): nil
     test.eq(json.decode(runJson(dir, "--scope=delivery --jobs=1 --json")).total, 1)
     write(
         dir .. "/tests/groups.lua",
-        'return {pe = {"pe*test", "!petwotest"}, stray = {"pe*test", "!unittest"}}, '
-        .. '{scopes = {unittest = "unit", peonetest = "unit", petwotest = "unit"}, '
-        .. 'scopeGlobs = {["zz*test"] = "unit"}}\n'
+        "return {pe = {\"pe*test\", \"!petwotest\"}, stray = {\"pe*test\", \"!unittest\"}}, "
+        .. "{scopes = {unittest = \"unit\", peonetest = \"unit\", petwotest = \"unit\"}, "
+        .. "scopeGlobs = {[\"zz*test\"] = \"unit\"}}\n"
     )
     test.matches(run(dir, "--list-suites"), "scopes zz%*test, which matches no suite")
     write(
         dir .. "/tests/groups.lua",
-        'return {pe = {"pe*test", "!petwotest"}, stray = {"pe*test", "!unittest"}}, '
-        .. '{scopes = {unittest = "unit", peonetest = "unit", petwotest = "unit"}}\n'
+        "return {pe = {\"pe*test\", \"!petwotest\"}, stray = {\"pe*test\", \"!unittest\"}}, "
+        .. "{scopes = {unittest = \"unit\", peonetest = \"unit\", petwotest = \"unit\"}}\n"
     )
     test.eq(run(dir, "--scope=all --group=pe --list-suites"):match("^%s*(.-)%s*$"), "peonetest")
     test.matches(run(dir, "--group=stray --list-suites"), "excludes unittest, which it does not hold")
@@ -2343,16 +2346,16 @@ function M.runtimeRequirementsHoldBackWhatTheEngineCannotRun(): nil
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
-    write(dir .. "/tests/vmonlytest.lua", 'error("a held-back suite was loaded")\n')
-    write(dir .. "/tests/coreonlytest.lua", 'error("a held-back suite was loaded")\n')
+    write(dir .. "/tests/vmonlytest.lua", "error(\"a held-back suite was loaded\")\n")
+    write(dir .. "/tests/coreonlytest.lua", "error(\"a held-back suite was loaded\")\n")
     write(
         dir .. "/tests/mixedtest.lua",
-        'return {vmcase = function() error("a held-back case ran") end, '
-        .. 'corecase = function() error("a held-back case ran") end, plain = function() end}\n'
+        "return {vmcase = function() error(\"a held-back case ran\") end, "
+        .. "corecase = function() error(\"a held-back case ran\") end, plain = function() end}\n"
     )
     write(
         dir .. "/tests/groups.lua",
-        "return {}, {scopes = {vmonlytest = 'unit', coreonlytest = 'unit', mixedtest = 'unit'}, runtimes = {"
+        "return {}, {scopes = {vmonlytest = \"unit\", coreonlytest = \"unit\", mixedtest = \"unit\"}, runtimes = {"
         .. "vmonlytest = {runtime = 'vm', reason = 'vm reason'}, "
         .. "coreonlytest = {runtime = 'core', reason = 'core reason'}, "
         .. "['mixedtest/vmcase'] = {runtime = 'vm', reason = 'vm case'}, "
@@ -2378,7 +2381,7 @@ function M.runtimeRequirementsHoldBackWhatTheEngineCannotRun(): nil
     test.eq(byId[other .. "onlytest/<load>"].status, "failed")
     write(
         dir .. "/tests/groups.lua",
-        "return {}, {scopes = {vmonlytest = 'unit', coreonlytest = 'unit', mixedtest = 'unit'}, runtimes = {"
+        "return {}, {scopes = {vmonlytest = \"unit\", coreonlytest = \"unit\", mixedtest = \"unit\"}, runtimes = {"
         .. "gonetest = {runtime = 'vm', reason = 'stale'}}}\n"
     )
     test.matches(run(dir, "--list-suites"), "gonetest, which names no suite")

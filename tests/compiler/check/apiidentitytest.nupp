@@ -289,14 +289,14 @@ export const answer: integer = 17
 export type Debug = nupp.__Debug
 @comptime
 export function debug(info: types.derive.Info): types.derive.Result<types.Debug>
-    return types.derive.implement{
+    return types.derive.implement({
         methods = {
-            debug = types.derive.forward{
+            debug = types.derive.forward({
                 helper = types.derive.helper(types, "render"),
                 arguments = {types.derive.receiver()},
-            },
+            }),
         },
-    }
+    })
 end
 export function render(value: any): string return "ready" end
 ]],
@@ -407,7 +407,7 @@ return #names
             local images = loader("nupp.compiler.project.interfaceimage")
             local path = env.rootDir .. "/src/types.nupp"
             local encoded, encodeProblem = images.encode(
-                {types = {path = path, interface = {type = env.resolveModule(env, "types")}, exports = exports,}},
+                {types = {path = path, ["interface"] = {type = env.resolveModule(env, "types")}, exports = exports,}},
                 {projectPaths = {path}}
             )
             assert(encoded, encodeProblem)
@@ -620,7 +620,7 @@ function M.formattedLuaDeclarationHelpersCloseImportedNamespaces(): nil
     local source = assert(bundled.source("/prelude/libraries.nupp"))
     local parsed = parser.parse(source, "libraries.nupp")
     local wanted = {__NuppPatternClassEnd = true, __NuppPatternCaptures = true, __NuppFindResults = true}
-    local pieces = {'const types2 = require("types")'}
+    local pieces = {"const types2 = require(\"types\")"}
 
     local function collect(node: any): any
         if node.kind == "localFuncStmt" and node.name and wanted[node.name.text] then
@@ -814,10 +814,10 @@ export function info(format: string, value: integer?): nil end
 ]], function(env)
         local missingModules = {}
         for _, source in ipairs({
-            'local logger = debug.log\nlogger.info("value=%d", 1)',
-            'local logger = require("debug.log")\nlocal alias = logger\nalias.info("value=%d", 1)',
-            'debug.log.info("value=%d", 1)',
-            'local logger = require("debug.log")\nlogger.info("value=%d", 1)',
+            "local logger = debug.log\nlogger.info(\"value=%d\", 1)",
+            "local logger = require(\"debug.log\")\nlocal alias = logger\nalias.info(\"value=%d\", 1)",
+            "debug.log.info(\"value=%d\", 1)",
+            "local logger = require(\"debug.log\")\nlogger.info(\"value=%d\", 1)",
         }) do
             local code, errors, parsed = compile(source, env)
             test.eq(errors, "", errors)
@@ -838,7 +838,7 @@ debug.log.info("value=%d", 1)
         )
         test.eq(errors, "", errors)
         test.eq(parsed.root.blocks[1].stats[2].expr.logIntrinsic, nil)
-        local _, aliasErrors, alias = compile('local info = require("debug.log").info\ninfo("value=%d", 1)', env)
+        local _, aliasErrors, alias = compile("local info = require(\"debug.log\").info\ninfo(\"value=%d\", 1)", env)
         test.eq(aliasErrors, "", aliasErrors)
         test.eq(alias.root.blocks[1].stats[2].expr.logIntrinsic, nil)
         test.eq(#missingModules, 0, table.concat(missingModules, "\n"))
@@ -994,7 +994,7 @@ return value
             {
                 facade = {
                     path = path,
-                    interface = {type = env.resolveModule(env, "coroutine.workers.contracts")},
+                    ["interface"] = {type = env.resolveModule(env, "coroutine.workers.contracts")},
                     exports = facade,
                 }
             },
@@ -1007,9 +1007,9 @@ return value
         test.eq(restored.exports.comptimeFunctions.submitted.identity, origin.comptimeFunctions.Parameters.identity)
         test.eq(restored.exports.valueDefs.answer.comptimeOnly, true)
         local fresh = finalEnv(env.rootDir)
-        fresh.loaded["coroutine.workers.contracts"] = {type = restored.interface.type, exports = restored.exports}
+        fresh.loaded["coroutine.workers.contracts"] = {type = restored["interface"].type, exports = restored.exports}
         local _, runtimeError = compile(
-            'local api = require("coroutine.workers.contracts")\nreturn api.answer()',
+            "local api = require(\"coroutine.workers.contracts\")\nreturn api.answer()",
             fresh
         )
         assert(runtimeError:find("NUPP2421", 1, true), runtimeError)
@@ -1019,8 +1019,8 @@ end
 function M.exportedComptimeAliasesKeepRuntimeRefusalsAndOrdinaryShadows(): nil
     withComptimeFacade(function(env)
         for _, source in ipairs({
-            'local api = require("coroutine.workers.contracts")\nreturn api.submitted',
-            'local api = require("coroutine.workers.contracts")\nreturn api.answer()',
+            "local api = require(\"coroutine.workers.contracts\")\nreturn api.submitted",
+            "local api = require(\"coroutine.workers.contracts\")\nreturn api.answer()",
         }) do
             local _, errors = compile(source, env)
             assert(errors:find("NUPP2421", 1, true), errors)

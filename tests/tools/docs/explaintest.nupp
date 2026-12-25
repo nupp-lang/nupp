@@ -61,13 +61,13 @@ local function reportedFor(aot: any, edition: any): any
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     if aot then
         manifest:write(
-            'return {include = {"."}, build = {targets = {aot = {kind = "modules", '
-            .. 'aot = "require", aotTarget = "aarch64-apple-darwin"}}}}\n'
+            "return {include = {\".\"}, build = {targets = {aot = {kind = \"modules\", "
+            .. "aot = \"require\", aotTarget = \"aarch64-apple-darwin\"}}}}\n"
         )
     elseif edition == 2 then
-        manifest:write('return {include = {"."}, edition = 2}\n')
+        manifest:write("return {include = {\".\"}, edition = 2}\n")
     else
-        manifest:write('return {include = {"."}}\n')
+        manifest:write("return {include = {\".\"}}\n")
     end
     manifest:close()
     -- A missing require is visible only when the project really contains the
@@ -134,7 +134,7 @@ local function workspaceCodes(entry: any, which: any): any
 
     local function writeProject(name: any, dependencies: any, path: any, source: any): any
         local base = fs.join(root, name)
-        local manifest = ('return {name = "%s", include = {"src"}, dependencies = {%s}}'):format(name, dependencies)
+        local manifest = ("return {name = \"%s\", include = {\"src\"}, dependencies = {%s}}"):format(name, dependencies)
         assert(fs.writeFile(fs.join(base, "nupp.lua"), manifest))
         assert(fs.writeFile(fs.join(base, "src/" .. path), source))
     end
@@ -248,7 +248,7 @@ function M.everyCodeTheCompilerCanEmitHasAReference(): nil
     ) do
         local text = fs.readFile(path) or ""
         if not text:find("\0", 1, true) then
-            for code in text:gmatch('"(NUPP%d%d%d%d)"') do
+            for code in text:gmatch("\"(NUPP%d%d%d%d)\"") do
                 codes[code] = true
             end
         end

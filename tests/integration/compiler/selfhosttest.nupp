@@ -19,7 +19,7 @@ function M.privateRecordFieldsBelongToTheirCanonicalModule(): nil
             "function m.read<T>(secret: m.Secret<T>): T",
             "   return secret.value",
             "end",
-            "local secret = m.Secret(value = 7, label = 'seven')",
+            "local secret = m.Secret(value = 7, label = \"seven\")",
             "local value: number = m.read(secret)",
             "print(value)",
             "return m",
@@ -104,10 +104,10 @@ end
 -- reads as nil, which is what makes `missing: boolean?` optional.
 function M.aNilAdmittingFieldIsOptional(): nil
     local shape = "local type Tok = {kind: string, missing: boolean?}\n"
-    testAssert.eq(diagsOf(shape .. 'local t: Tok = {kind = "name"}'), "")
-    testAssert.eq(diagsOf(shape .. 'local t: Tok = {kind = "n", missing = true}'), "")
+    testAssert.eq(diagsOf(shape .. "local t: Tok = {kind = \"name\"}"), "")
+    testAssert.eq(diagsOf(shape .. "local t: Tok = {kind = \"n\", missing = true}"), "")
     -- a field that does not admit nil is still required
-    testAssert.eq(diagsOf("local type R = {kind: string, n: integer}\n" .. 'local r: R = {kind = "n"}'), "NUPP2001")
+    testAssert.eq(diagsOf("local type R = {kind: string, n: integer}\n" .. "local r: R = {kind = \"n\"}"), "NUPP2001")
 end
 
 -- A record that is also a sequence declares `{T}` among its fields. The CST
@@ -118,8 +118,8 @@ function M.aRecordCanHaveAnArrayPart(): nil
         diagsOf(
             decl .. "\n" .. table.concat(
                 {
-                    'local n = Node(kind = "if")',
-                    'n[1] = Node(kind = "x")',
+                    "local n = Node(kind = \"if\")",
+                    "n[1] = Node(kind = \"x\")",
                     "n[#n + 1] = n[1]",
                     "local k: string = n[1].kind",
                     "for _, child in ipairs(n) do print(child.kind) end",
@@ -131,7 +131,7 @@ function M.aRecordCanHaveAnArrayPart(): nil
         "index, length, append and ipairs all work"
     )
     -- and the element type is enforced
-    testAssert.eq(diagsOf(decl .. '\nlocal n = Node(kind = "if")\nn[1] = 5'), "NUPP2001")
+    testAssert.eq(diagsOf(decl .. "\nlocal n = Node(kind = \"if\")\nn[1] = 5"), "NUPP2001")
 end
 
 -- `x is T` as a return type says the function answers whether its parameter
@@ -335,12 +335,12 @@ end
 function M.aModuleAliasResolvesTypes(): nil
     local src = table.concat(
         {
-            'local L = require("nupp.compiler.syntax.lexer")',
+            "local L = require(\"nupp.compiler.syntax.lexer\")",
             "local function kindOf(t: L.Token): string",
             "    return t.kind",
             "end",
-            'print(kindOf({kind = "name", text = "x", offset = 1, line = 1,'
-            .. ' col = 1, trivia = L.arena(""), triviaFirst = 1, triviaCount = 0}))',
+            "print(kindOf({kind = \"name\", text = \"x\", offset = 1, line = 1,"
+            .. " col = 1, trivia = L.arena(\"\"), triviaFirst = 1, triviaCount = 0}))",
         },
         "\n"
     )
@@ -359,16 +359,18 @@ function M.writingNilRemovesAContainerEntry(): nil
                     "local xs: {integer} = {1, 2, 3}",
                     "xs[3] = nil",
                     "local m: {[string]: integer} = {}",
-                    'm["k"] = nil',
+                    "m[\"k\"] = nil",
                 },
                 "\n"
             )
         ),
         ""
     )
-    testAssert.eq(diagsOf('local xs: {integer} = {1}\nxs[1] = "no"'), "NUPP2001", "a wrong type is still wrong")
+    testAssert.eq(diagsOf("local xs: {integer} = {1}\nxs[1] = \"no\""), "NUPP2001", "a wrong type is still wrong")
     testAssert.eq(
-        diagsOf(table.concat({"local record R", "    x: integer", "end", "local r = R(x = 1)", 'r["x"] = nil',}, "\n")),
+        diagsOf(
+            table.concat({"local record R", "    x: integer", "end", "local r = R(x = 1)", "r[\"x\"] = nil",}, "\n")
+        ),
         "NUPP2004",
         "a record is not bracket-indexable to begin with"
     )

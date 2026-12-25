@@ -112,7 +112,7 @@ export function install(s: Session): Api
         if entry and entry.source == source then
             return entry.tokens
         end
-        local tokens = lexer.lex(source)
+        local tokens = lexer.lex(source, filename)
         s.lexed[filename] = {source = source, tokens = tokens}
 
         return tokens

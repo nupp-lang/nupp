@@ -135,9 +135,9 @@ function M.aRefinementNeedsASettledAssociatedSurface(): nil
     reports(
         shape .. src(
             "local interface Bare is Shape",
-            "   kind: 'bare'",
+            "   kind: \"bare\"",
             "   associated type Item",
-            "   satisfies |self| -> self.kind == 'bare'",
+            "   satisfies |self| -> self.kind == \"bare\"",
             "end",
             "return Bare"
         ),
@@ -146,9 +146,9 @@ function M.aRefinementNeedsASettledAssociatedSurface(): nil
     reports(
         shape .. src(
             "local interface Defaulted is Shape",
-            "   kind: 'defaulted'",
+            "   kind: \"defaulted\"",
             "   associated type Item = string",
-            "   satisfies |self| -> self.kind == 'defaulted'",
+            "   satisfies |self| -> self.kind == \"defaulted\"",
             "end",
             "return Defaulted"
         ),
@@ -157,9 +157,9 @@ function M.aRefinementNeedsASettledAssociatedSurface(): nil
     clean(
         shape .. src(
             "local interface Fixed is Shape",
-            "   kind: 'fixed'",
+            "   kind: \"fixed\"",
             "   associated type Item == string",
-            "   satisfies |self| -> self.kind == 'fixed'",
+            "   satisfies |self| -> self.kind == \"fixed\"",
             "end",
             "return Fixed"
         )
@@ -179,8 +179,8 @@ function M.aDerivedContractMaySettleWhatItInherited(): nil
     reports(
         base .. src(
             "local interface Loose is Bare",
-            "   kind: 'loose'",
-            "   satisfies |self| -> self.kind == 'loose'",
+            "   kind: \"loose\"",
+            "   satisfies |self| -> self.kind == \"loose\"",
             "end",
             "return Loose"
         ),
@@ -189,9 +189,9 @@ function M.aDerivedContractMaySettleWhatItInherited(): nil
     clean(
         base .. src(
             "local interface Settled is Bare",
-            "   kind: 'settled'",
+            "   kind: \"settled\"",
             "   associated type Item == string",
-            "   satisfies |self| -> self.kind == 'settled'",
+            "   satisfies |self| -> self.kind == \"settled\"",
             "end",
             "return Settled"
         )
@@ -256,9 +256,9 @@ function M.aFixedGradualAnswerDoesNotSettleARefinement(): nil
             "   kind: string",
             "end",
             "local interface Gradual is Shape",
-            "   kind: 'gradual'",
+            "   kind: \"gradual\"",
             "   associated type Item == any",
-            "   satisfies |self| -> self.kind == 'gradual'",
+            "   satisfies |self| -> self.kind == \"gradual\"",
             "end",
             "return Gradual"
         ),

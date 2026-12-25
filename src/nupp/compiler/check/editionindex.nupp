@@ -79,7 +79,7 @@ local SHIFTED: {
 }
 
 --- The module whose functions move the positions a library function reports.
-const POSITIONS = '"utf8"'
+const POSITIONS = "\"utf8\""
 
 --- The functions whose results are positions, by library and name: the
 --- `utf8` function their call is passed through.
@@ -196,9 +196,9 @@ const MODULES: {[string]: string} = {utf8 = "utf8"}
 --- or a module, by its root name or by a local bound to it, as
 --- `local text = require("utf8")` is.
 local function libraryNamed(c: state.Checker, node: any): string?
-    local global = globalNamed(c, node)
-    if global then
-        return global
+    local globalValue = globalNamed(c, node)
+    if globalValue then
+        return globalValue
     end
     local view = c.view
     local token = node and S.kind(view, node) == "name" and S.field(view, node, "token") or nil
@@ -344,15 +344,15 @@ export function rewriteCall(c: state.Checker, node: any): nil
     if not callee then
         return
     end
-    local global = globalNamed(c, callee)
-    if global == "ipairs" and not node.editionLoopHeader then
+    local globalValue = globalNamed(c, callee)
+    if globalValue == "ipairs" and not node.editionLoopHeader then
         -- Outside a loop header the iterator is a value, so the one that counts
         -- from 0 is called instead.
         local iterate = syntax.libraryMember(firstToken(view, callee), POSITIONS, ITERATE)
         replaceChild(view, node, callee, iterate)
         node.obj = iterate
         return
-    elseif global == "select" then
+    elseif globalValue == "select" then
         local args = S.field(view, node, "args")
         local exprs = args and S.field(view, args, "exprs")
         local first = exprs and exprs[1]

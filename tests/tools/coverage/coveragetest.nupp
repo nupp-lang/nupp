@@ -62,7 +62,7 @@ local function coverageReportRunsAndWritesBrowsableArtifacts(): any
     assert(index:find("--bg:#0d1117", 1, true), "coverage report uses dark theme")
     assert(index:find(".nuppdoc-token-keyword", 1, true), "coverage CSS styles syntax")
     assert(
-        index:find("href='files/src/nupp/tools/coverage.nupp/index.html'", 1, true),
+        index:find("href=\"files/src/nupp/tools/coverage.nupp/index.html\"", 1, true),
         "coverage index links to a file page"
     )
     local filePage = read(out .. "/files/src/nupp/tools/coverage.nupp/index.html")
@@ -87,7 +87,7 @@ local function coverageReportRunsAndWritesBrowsableArtifacts(): any
     )
     local toolsPage = read(out .. "/directories/src/nupp/tools/index.html")
     assert(
-        toolsPage:find("href='../../../../files/src/nupp/tools/coverage.nupp/index.html'", 1, true),
+        toolsPage:find("href=\"../../../../files/src/nupp/tools/coverage.nupp/index.html\"", 1, true),
         "directory summaries link to file pages"
     )
     local query = assert(
@@ -105,7 +105,7 @@ local function coverageReportRunsAndWritesBrowsableArtifacts(): any
     assert(index:find("td>.status{margin-right:.45rem}", 1, true), "table status dots leave room before filenames")
     local tree = assert(index:match("<nav class=tree>(.-)</nav>"), "coverage tree")
     assert(not tree:find("class='status", 1, true), "file tree omits status circles")
-    assert(tree:find("class='file partial'", 1, true), "file tree colors coverage state")
+    assert(tree:find("class=\"file partial\"", 1, true), "file tree colors coverage state")
     assert(not tree:find("class=badge", 1, true), "file tree omits percentage badges")
     assert(index:find("class=sidebar-resizer role=separator", 1, true), "sidebar is resizable")
     assert(index:find("data-key=missedLines", 1, true), "missed lines are sortable")

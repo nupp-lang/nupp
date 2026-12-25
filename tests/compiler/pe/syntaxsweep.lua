@@ -117,7 +117,7 @@ end]]},
     {"place", "local place: $T = $V"},
     {"dplace", "local dplace: any = nil"},
     {"O", "local record O\n    id: integer\nend"},
-    {"close", "local function close(takes o: O): nil\n    say('closed', o.id)\nend"},
+    {"close", "local function close(takes o: O): nil\n    say(\"closed\", o.id)\nend"},
     {"open", "local function open(id: integer): affine(O, close)\n    return O(id = id)\nend"},
     {"lend", "local function lend(borrows o: O): $T\n    return o.id > 0 and held or held\nend"},
     {"use", "local function use(borrows o: O): integer\n    return o.id\nend"},
@@ -127,21 +127,21 @@ end]]},
     },
     {
         "spoil",
-        "local function spoil(takes o: affine(O, close)): integer\n    error('spoilt', 0)\n    own.drop(o)\n    return 0\nend"
+        "local function spoil(takes o: affine(O, close)): integer\n    error(\"spoilt\", 0)\n    own.drop(o)\n    return 0\nend"
     },
     {
         "handed",
         "local function handed<A..., R...>(b: boolean, scoped f: function(A...): R..., ...: A...): R...\n"
-        .. "    if b then\n        error('kept', 0)\n    end\n    return f(...)\nend"
+        .. "    if b then\n        error(\"kept\", 0)\n    end\n    return f(...)\nend"
     },
     -- What a generic function below is given to call, with an integer or an owner.
     {"gReturns", "local function gReturns(n: integer): integer\n    return n + 1\nend"},
-    {"gRaises", "local function gRaises(n: integer): integer\n    error('raised', 0)\n    return n\nend"},
+    {"gRaises", "local function gRaises(n: integer): integer\n    error(\"raised\", 0)\n    return n\nend"},
     {"gSeveral", "local function gSeveral(n: integer): (integer, integer)\n    return n + 1, n + 2\nend"},
     {"gYields", "local function gYields(n: integer): integer\n    coroutine.yield(n)\n    return n + 1\nend"},
     {
         "gYieldsRaises",
-        "local function gYieldsRaises(n: integer): integer\n    coroutine.yield(n)\n    error('raised', 0)\n    return n\nend"
+        "local function gYieldsRaises(n: integer): integer\n    coroutine.yield(n)\n    error(\"raised\", 0)\n    return n\nend"
     },
     {
         "oReturns",
@@ -149,7 +149,7 @@ end]]},
     },
     {
         "oRaises",
-        "local function oRaises(takes o: affine(O, close)): integer\n    error('raised', 0)\n    own.drop(o)\n    return 1\nend"
+        "local function oRaises(takes o: affine(O, close)): integer\n    error(\"raised\", 0)\n    own.drop(o)\n    return 1\nend"
     },
     {
         "oSeveral",
@@ -164,7 +164,7 @@ end]]},
     {
         "oYieldsRaises",
         "local function oYieldsRaises(takes o: affine(O, close)): integer\n    local n = o.id\n"
-        .. "    own.drop(o)\n    coroutine.yield(n)\n    error('raised', 0)\n    return 1\nend"
+        .. "    own.drop(o)\n    coroutine.yield(n)\n    error(\"raised\", 0)\n    return 1\nend"
     },
     -- Generic functions, by what each does before it calls what it is given. One
     -- told to `stop` raises there.
@@ -175,11 +175,11 @@ end]]},
     {
         "gGuard",
         "local function gGuard<A..., R...>(stop: boolean, f: function(A...): R..., ...: A...): R...\n"
-        .. "    if stop then\n        error('stopped', 0)\n    end\n    return f(...)\nend"
+        .. "    if stop then\n        error(\"stopped\", 0)\n    end\n    return f(...)\nend"
     },
     {
         "gCheck",
-        "local function gCheck(stop: boolean): nil\n    if stop then\n        error('stopped', 0)\n    end\nend"
+        "local function gCheck(stop: boolean): nil\n    if stop then\n        error(\"stopped\", 0)\n    end\nend"
     },
     {
         "gCalls",
@@ -200,31 +200,31 @@ end]]},
     {
         "gPlainOuter",
         "local function gPlainOuter<A..., R...>(stop: boolean, f: function(A...): R..., ...: A...): R...\n"
-        .. "    if off() then\n        error('outer', 0)\n    end\n    return gPlain(stop, f, ...)\nend"
+        .. "    if off() then\n        error(\"outer\", 0)\n    end\n    return gPlain(stop, f, ...)\nend"
     },
     {
         "gGuardOuter",
         "local function gGuardOuter<A..., R...>(stop: boolean, f: function(A...): R..., ...: A...): R...\n"
-        .. "    if off() then\n        error('outer', 0)\n    end\n    return gGuard(stop, f, ...)\nend"
+        .. "    if off() then\n        error(\"outer\", 0)\n    end\n    return gGuard(stop, f, ...)\nend"
     },
     {
         "gCallsOuter",
         "local function gCallsOuter<A..., R...>(stop: boolean, f: function(A...): R..., ...: A...): R...\n"
-        .. "    if off() then\n        error('outer', 0)\n    end\n    return gCalls(stop, f, ...)\nend"
+        .. "    if off() then\n        error(\"outer\", 0)\n    end\n    return gCalls(stop, f, ...)\nend"
     },
     {
         "gNestsOuter",
         "local function gNestsOuter<A..., R...>(stop: boolean, f: function(A...): R..., ...: A...): R...\n"
-        .. "    if off() then\n        error('outer', 0)\n    end\n    return gNests(stop, f, ...)\nend"
+        .. "    if off() then\n        error(\"outer\", 0)\n    end\n    return gNests(stop, f, ...)\nend"
     },
     {
         "gFaultsOuter",
         "local function gFaultsOuter<A..., R...>(stop: boolean, f: function(A...): R..., ...: A...): R...\n"
-        .. "    if off() then\n        error('outer', 0)\n    end\n    return gFaults(stop, f, ...)\nend"
+        .. "    if off() then\n        error(\"outer\", 0)\n    end\n    return gFaults(stop, f, ...)\nend"
     },
     {
         "why",
-        "local function why(e: any): any\n    return type(e) == 'string' and e:find('index', 1, true) and 'stopped' or e\nend"
+        "local function why(e: any): any\n    return type(e) == \"string\" and e:find(\"index\", 1, true) and \"stopped\" or e\nend"
     },
     {"noise", 'local noise = ""'},
     {"peek", "local function peek(borrows o: O): $T?\n    return o.id > 0 and held or nil\nend"},
@@ -280,7 +280,7 @@ M.OPERANDS = {
     {"madeCall", "maker()()"},
     {"fieldCall", "box.f()"},
     {"fieldMany", "box.many()", differs = true},
-    {"indexCall", "box['f']()"},
+    {"indexCall", "box[\"f\"]()"},
     {"stringCall", 'id "ab"', classes = {str = true}},
     {"tableCall", "id {3, 4}", classes = {tab = true}},
     {"pcallResult", "select(2, pcall(dyn))"},
@@ -351,9 +351,9 @@ M.OPERANDS = {
     {"constructCdef", "CP(3, 1.5)", classes = {rec = true}, differs = true},
     {"constructH", "H(v = held)", classes = {int = true}, differs = true},
     {"foreign", "labs(-3)", classes = {int = true}},
-    {"foreignUnsigned", "strlen('abc')", classes = {int = true}, differs = true},
+    {"foreignUnsigned", "strlen(\"abc\")", classes = {int = true}, differs = true},
     {"foreignCast", "labs(-3) as integer", classes = {int = true}},
-    {"foreignMany", "memcmp('ab', 'ab', 2)", classes = {int = true}, differs = true},
+    {"foreignMany", "memcmp(\"ab\", \"ab\", 2)", classes = {int = true}, differs = true},
     {"unsigned", "3ULL", classes = {int = true}, differs = true},
     {"signed", "3LL", classes = {int = true}},
     {"nil", "nil", classes = {int = true}, differs = true, leaves = true},
@@ -409,19 +409,19 @@ M.PLACES = {
     {"statementArgument", "same($E) say(1)"},
     {"statementMethodArgument", "h:pass($E) say(1)"},
     {"foreignArgument", "say(labs($E))", classes = {int = true}},
-    {"foreignLast", "say(memcmp('ab', 'ac', $E) < 0)", classes = {int = true}},
+    {"foreignLast", "say(memcmp(\"ab\", \"ac\", $E) < 0)", classes = {int = true}},
     {"foreignFirst", "say(memcmp($E, 'ac', 2) < 0)", classes = {str = true}},
     {"protectedArgument", "say(pcall(id, $E))"},
     {"tostringArgument", "say(#tostring($E) > 0)"},
     {"typeArgument", "say(type($E))"},
     {"selectArgument", "say(select(1, $E))"},
-    {"selectCount", "say(select('#', $E))"},
+    {"selectCount", "say(select(\"#\", $E))"},
     {"packArgument", "say(table.pack($E).n)"},
     {"maxArgument", "say(math.max(1, $E))", classes = number},
     {"floorArgument", "say(math.floor($E))", classes = number},
     {"assertArgument", "say(assert($E))"},
     {"errorArgument", "say(pcall(function(): nil error($E, 0) end))"},
-    {"repArgument", "say(('a'):rep($E))", classes = {int = true}},
+    {"repArgument", "say((\"a\"):rep($E))", classes = {int = true}},
     {"lenArgument", "say(string.len($E))", classes = {str = true}},
     {"yieldArgument", "say(coroutine.wrap(function(): any coroutine.yield($E) end)())"},
     {"callee", "say(($E)(1))", classes = {fn = true}},
@@ -459,7 +459,7 @@ M.PLACES = {
     {"tableLast", "say(#{1, $E})"},
     {"tableNamed", "say(({v = $E}).v)"},
     {"tableKey", "say(({[$E] = 1}) ~= nil)"},
-    {"tableValue", "say(({['k'] = $E}).k)"},
+    {"tableValue", "say(({[\"k\"] = $E}).k)"},
     {"returned", "say((function(...: any): any return $E end)(held))"},
     {"returnedMany", "say((function(...: any): ...any return $E end)(held))"},
     {"returnedTyped", "say((function(...: any): $T return $E end)(held))"},
@@ -491,7 +491,7 @@ M.PLACES = {
     {"compound", "local a: $T = held a += $E say(a)", classes = number},
     {"compoundField", "shape.n = 1 shape.n += $E say(shape.n)", classes = {int = true}},
     {"compoundKey", "slots[3] = 1 slots[$E] += 1 say(slots[3])", classes = {int = true}, odd = true},
-    {"compoundConcat", "local a: string = 'z' a ..= $E say(a)", classes = {str = true}},
+    {"compoundConcat", "local a: string = \"z\" a ..= $E say(a)", classes = {str = true}},
     {"compoundCoalesce", "local a: any = nil a ??= $E say(a)"},
     {"addLeft", "say($E + 1)", classes = number},
     {"addRight", "say(1 + $E)", classes = number},
@@ -509,7 +509,7 @@ M.PLACES = {
     {"lessLeft", "say($E < 5)", classes = number},
     {"lessRight", "say(5 < $E)", classes = number},
     {"concatLeft", "say($E .. 'z')", classes = {int = true, str = true}},
-    {"concatRight", "say('z' .. $E)", classes = {int = true, str = true}},
+    {"concatRight", "say(\"z\" .. $E)", classes = {int = true, str = true}},
     {"negated", "say(- $E)", classes = number},
     {"complemented", "say(~$E)", classes = {int = true}},
     {"inverted", "say(not $E)"},
@@ -538,7 +538,7 @@ M.PLACES = {
     {"forValues", "for k, w in next, {5}, $E do say(k, w) break end", odd = true},
     {"interpolated", "say(`z${$E}z`)", classes = {int = true, str = true, num = true, bool = true}},
     {"switchValue", "say(switch $E do case 3 -> 1 else -> 2 end)", classes = {int = true}},
-    {"switchText", "say(switch $E do case 'ab' -> 1 else -> 2 end)", classes = {str = true}},
+    {"switchText", "say(switch $E do case \"ab\" -> 1 else -> 2 end)", classes = {str = true}},
     {"switchType", "say(switch $E as any do case is integer -> 1 case is string -> 2 else -> 3 end)"},
     {"switchGuard", "say(switch one() do case 1 where $E -> 1 else -> 2 end)"},
     {"switchResult", "say(switch one() do case 1 -> $E else -> nil end)"},
@@ -601,7 +601,7 @@ M.STATEMENTS = {
     {"safeAssign", "box?.q = 1 box.w = nil say(box.q)"},
     {"swap", "local a, b = 1, 2 a, b = b, a say(a, b)"},
     {"closure", "local n = 0 local f = function(): nil n += 1 end f() f() say(n)"},
-    {"protected", "say(pcall(function(): nil error('no', 0) end))"},
+    {"protected", "say(pcall(function(): nil error(\"no\", 0) end))"},
     {"owner", "local o = open(1) say(o.id)"},
     {"ownerDropped", "local o = open(1) own.drop(o) say(1)"},
     {"ownerMoved", "local o = open(1) say(consume(o))"},
@@ -868,7 +868,7 @@ function M.generics()
         ) .. tostring(stop) .. ", " .. (owner == "none" and "g" or "o") .. f .. ", " .. given .. ")"
         local body = "local h = open(9) say(h.id) " .. (
             owner == "named" and "local p = open(4) " or ""
-        ) .. (tail and "return " .. call or "local r = " .. call .. " say('back') return r")
+        ) .. (tail and "return " .. call or "local r = " .. call .. " say(\"back\") return r")
         local made = "function(): ...any " .. body .. " end"
         -- What it says, as the program should.
         local said = {"1,9"}

@@ -35,7 +35,7 @@ export struct Sites
     count: uint64
     outside: Site
     dropped: Site
-    sealed: boolean
+    isSealed: boolean
 end
 
 -- The diagnostic entry keeps its original dispatch table just past the
@@ -178,8 +178,8 @@ export function reserve(sites: Sites*, kind: uint64): uint64
         if owner == 0ULL then
             return base + native.word(native.fieldOffset<Sites>("outside"))
         end
-        if sites.count >= sites.capacity // 2ULL and not sites.sealed then
-            sites.sealed = not grow(sites)
+        if sites.count >= sites.capacity // 2ULL and not sites.isSealed then
+            sites.isSealed = not grow(sites)
         end
         local lost = base + native.word(native.fieldOffset<Sites>("dropped"))
         if sites.capacity == 0ULL then
@@ -189,7 +189,7 @@ export function reserve(sites: Sites*, kind: uint64): uint64
         local found = native.pointer(address) as Site*
         local site = operationAt(address)
         if site.record == 0ULL then
-            if sites.sealed then
+            if sites.isSealed then
                 return lost
             end
             copy(native.address(site as voidptr), native.address(active as voidptr), native.sizeOf<Operation>())

@@ -22,7 +22,7 @@ local function project(): ...any
         file:close()
     end
 
-    write("nupp.lua", 'return {include = {"src"}, outDir = "build"}\n')
+    write("nupp.lua", "return {include = {\"src\"}, outDir = \"build\"}\n")
     write("src/first.nupp", source("first"))
     write("src/second.nupp", source("second"))
     write("build/third.nupp", source("third"))
@@ -63,8 +63,8 @@ function M.schemaAndEmptyResultsAreMachineReadable(): nil
     local output = capture(dir, "duplicates --json --min-tokens=1000")
     local report = json.decode(output)
     assert(report.ok and #report.groups == 0)
-    assert(output:match('"groups"%s*:%s*%[%s*%]'))
-    assert(output:match('"diagnostics"%s*:%s*%[%s*%]'))
+    assert(output:match("\"groups\"%s*:%s*%[%s*%]"))
+    assert(output:match("\"diagnostics\"%s*:%s*%[%s*%]"))
 end
 
 function M.invalidOptionsAndIncompleteAuditsFail(): nil
@@ -121,7 +121,7 @@ function M.lspUsesUnsavedBuffersAndAddsUTF16Locations(): nil
     local dispatch = session(dir)
     local uri = text.pathToUri(dir .. "/src/second.nupp")
     -- The non-ASCII comment tests that locations come from the current buffer.
-    local changed = '-- heading\n' .. source("second"):gsub("local total", "--[[😀]] local total", 1)
+    local changed = "-- heading\n" .. source("second"):gsub("local total", "--[[😀]] local total", 1)
     dispatch(nil, "textDocument/didOpen", {
         textDocument = {uri = uri, languageId = "nupp", version = 1, text = changed}
     })

@@ -162,11 +162,11 @@ end
 function M.constructionChecking(): nil
     assertClean(VEC .. "local v = Vec2(1, 2)")
     assertClean(VEC .. "local v = Vec2()")
-    testAssert.eq((diagsOf(VEC .. "local v = Vec2 {x = 1, y = 2}")), "NUPP2202:5")
+    testAssert.eq((diagsOf(VEC .. "local v = Vec2({x = 1, y = 2})")), "NUPP2202:5")
     testAssert.eq((diagsOf(VEC .. "local v = Vec2(x = 1, y = 2)")), "NUPP2202:5 NUPP2202:5")
-    testAssert.eq((diagsOf(VEC .. "local v = Vec2('no')")), "NUPP2202:5")
+    testAssert.eq((diagsOf(VEC .. "local v = Vec2(\"no\")")), "NUPP2202:5")
     testAssert.eq((diagsOf(VEC .. "local v = Vec2(1, 2, 3)")), "NUPP2202:5")
-    testAssert.eq((diagsOf(VEC .. "local v = Vec2('a', 2)")), "NUPP2202:5")
+    testAssert.eq((diagsOf(VEC .. "local v = Vec2(\"a\", 2)")), "NUPP2202:5")
     -- the instance types as the nominal
     assertClean(VEC .. "local v: Vec2 = Vec2(1, 2)")
     testAssert.eq((diagsOf(VEC .. "local n: number = Vec2(1)")), "NUPP2001:5")
@@ -452,13 +452,13 @@ function M.anInterfaceDefaultFromAnotherModuleReachesTheStructByName(): nil
     file:write(sized)
     file:close()
     loader("nupp.compiler.vm.corechunk").checkingRoot(root)
-    local interface = compile(sized, "structsized.nupp", "structsized")
+    local iface = compile(sized, "structsized.nupp", "structsized")
     local preloaded = package.preload.structsized
     package.preload.structsized = function()
-        return program.run(interface, "structsized")
+        return program.run(iface, "structsized")
     end
     local consumerEnv = envMod.new(HERE .. "/..", {memoryOnly = true, cache = false, nativeCompilerServices = false})
-    consumerEnv.loaded.structsized = {type = loader("nupp.compiler.types").any, exports = interface.moduleExports}
+    consumerEnv.loaded.structsized = {type = loader("nupp.compiler.types").any, exports = iface.moduleExports}
     local source = table.concat(
         {
             "local {type Sized} = require(\"structsized\")",

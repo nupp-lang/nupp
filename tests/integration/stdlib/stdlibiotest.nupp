@@ -61,7 +61,7 @@ print(address:host(), address is io.URI, valid, reason, kind, options.stderr, co
         assert(diagsOf("local value: io." .. name .. " = nil as any") ~= "", "retired io type remains: " .. name)
     end
     local methods = effectsOf(
-        "local function resolve(value: io.URI): io.URI local result = assert(value:resolve('/next')); return result end"
+        "local function resolve(value: io.URI): io.URI local result = assert(value:resolve(\"/next\")); return result end"
     )
     assert(methods["runtime.uri"], "URI method use carries its lazy factory even without a local parse")
     local getters = effectsOf("local function host(value: io.URI): string? return value:host() end")
@@ -109,7 +109,7 @@ print(path:filename(), io.sep())
 ]=]
     )
     assertClean(
-        "const {type Path} = require('io')\nconst {Path} = require('io')\nlocal path: Path = Path.of('src')\nprint(path)"
+        "const {type Path} = require(\"io\")\nconst {Path} = require(\"io\")\nlocal path: Path = Path.of(\"src\")\nprint(path)"
     )
     assert(
         #check.check(parser.parse("io.open({})", "bad-path.nupp"), "bad-path.nupp", envMod.new(HERE .. "/..")) > 0,
@@ -131,13 +131,13 @@ function M.nativeFeaturesAreResolvedEffects(): nil
         "qualified nominals do not leak into the ambient type namespace"
     )
 
-    local json = effectsOf("local json = require('serde.json')")
-    assert(json["native.json"], "require('serde.json') records its JSON effect")
+    local json = effectsOf("local json = require(\"serde.json\")")
+    assert(json["native.json"], "require(\"serde.json\") records its JSON effect")
 
-    local test = effectsOf("local test = require('assert')")
-    assert(test["runtime.test"], "require('assert') carries the assertion module")
+    local test = effectsOf("local test = require(\"assert\")")
+    assert(test["runtime.test"], "require(\"assert\") carries the assertion module")
 
-    local process = effectsOf("local process = require('io')\nlocal child = process.popen({'true'})")
+    local process = effectsOf("local process = require(\"io\")\nlocal child = process.popen({\"true\"})")
     assert(process["runtime.process"], "structured popen records its process dependency")
     assert(not process["native.process"], "provider choice follows target catalog resolution")
     local workers = effectsOf(
@@ -154,27 +154,27 @@ function M.nativeFeaturesAreResolvedEffects(): nil
     )
     assert(not shadowed["native.sha256"], "a local bytes table is not the global facility")
 
-    local shadowedIOSource = "local io = {sep = function(): string return '/' end}\nio.sep()"
+    local shadowedIOSource = "local io = {sep = function(): string return \"/\" end}\nio.sep()"
     assertClean(shadowedIOSource)
     local shadowedIO = effectsOf(shadowedIOSource)
     assert(not shadowedIO["runtime.path"] and not shadowedIO["native.path"], "a local io is not the global facility")
 
     local shadowedRequire = effectsOf(
-        table.concat({"local require = function(_) return {} end", "require('serde.json')",}, "\n")
+        table.concat({"local require = function(_) return {} end", "require(\"serde.json\")",}, "\n")
     )
     assert(not shadowedRequire["native.json"], "a local require is not the native module loader")
 
     local expected: any = {
         ["serde.json.encodevalue({answer = 42})"] = "native.json",
-        ["serde.json.pull('{}', {answer = true})"] = "native.json",
-        ["utf8.len('hello')"] = "runtime.data_utf8",
-        ["bytes.Buffer.create('hello')"] = "runtime.io_internal_bytes",
+        ["serde.json.pull(\"{}\", {answer = true})"] = "native.json",
+        ["utf8.len(\"hello\")"] = "runtime.data_utf8",
+        ["bytes.Buffer.create(\"hello\")"] = "runtime.io_internal_bytes",
         ["coroutine.sleep(0)"] = "runtime.time",
         [
-            "coroutine.suspend('ready', function(resume: function(integer)): function()? resume(42) return nil end)"
+            "coroutine.suspend(\"ready\", function(resume: function(integer)): function()? resume(42) return nil end)"
         ] = "runtime.suspension",
         [
-            "local co = coroutine; co.suspend('ready', function(resume: function(integer)): function()? resume(42) return nil end)"
+            "local co = coroutine; co.suspend(\"ready\", function(resume: function(integer)): function()? resume(42) return nil end)"
         ] = "runtime.suspension",
         ["coroutine.sleepuntil(0)"] = "runtime.time",
         ["coroutine.wakeat(0,function(ok: boolean): nil end)"] = "runtime.time",
@@ -182,7 +182,7 @@ function M.nativeFeaturesAreResolvedEffects(): nil
         ["math.vec2.len(3, 4)"] = "stdlib.math",
         ["math.quat.len(0, 0, 0, 1)"] = "stdlib.math",
         ["io.sep()"] = "runtime.path",
-        ["io.URI.of('https://example.com')"] = "runtime.uri",
+        ["io.URI.of(\"https://example.com\")"] = "runtime.uri",
         ["os.uuid(7)"] = "runtime.uuid",
         ["os.info()"] = "runtime.system",
         ["os.host.attached()"] = "runtime.host",
@@ -200,8 +200,8 @@ function M.nativeFeaturesAreResolvedEffects(): nil
     assertClean(
         table.concat(
             {
-                "const {type Path} = require('io')",
-                "local source: io.Path = io.Path.of('src', 'main.nupp')",
+                "const {type Path} = require(\"io\")",
+                "local source: io.Path = io.Path.of(\"src\", \"main.nupp\")",
                 "local components: io.URI.Components = nil as any",
                 "local URIOf: function(",
                 "    value: string | io.URI.Components",
@@ -226,15 +226,15 @@ function M.nativeFeaturesAreResolvedEffects(): nil
     local typeOnly = effectsOf(
         table.concat(
             {
-                "const {type Path} = require('io')",
-                "local function describe(p: Path?): string return p == nil and 'none' or 'some' end",
+                "const {type Path} = require(\"io\")",
+                "local function describe(p: Path?): string return p == nil and \"none\" or \"some\" end",
                 "print(describe(nil))",
             },
             "\n"
         )
     )
     assert(next(typeOnly) == nil, "a type-only import selects no feature")
-    local mixed = effectsOf("const {type Path, sep as separator} = require('io')\nprint(separator)")
+    local mixed = effectsOf("const {type Path, sep as separator} = require(\"io\")\nprint(separator)")
     assert(mixed["runtime.path"], "a pattern that also selects a value still uses the module")
 end
 
@@ -242,8 +242,8 @@ function M.processViewsSatisfyTheSharedContracts(): nil
     assertClean(
         table.concat(
             {
-                "local process = require('io')",
-                "local child = assert(process.popen({'true'}))",
+                "local process = require(\"io\")",
+                "local child = assert(process.popen({\"true\"}))",
                 "local running = child",
                 "print(running.pid)",
             },
@@ -253,13 +253,13 @@ function M.processViewsSatisfyTheSharedContracts(): nil
     assertClean(
         table.concat(
             {
-                "local process = require('io')",
+                "local process = require(\"io\")",
                 "local function useStreams(borrows child: process.Process): nil",
                 "    local input = own.borrow(child.stdin)",
                 "    local output = own.borrow(child.stdout)",
                 "    assert(input ~= nil and output ~= nil)",
                 "    local function useReader(borrows value: io.Reader) value:read(1) end",
-                "    local function useWriter(borrows value: io.Writer) value:write('x') end",
+                "    local function useWriter(borrows value: io.Writer) value:write(\"x\") end",
                 "    local reader = output:asreader()",
                 "    local writer = input:aswriter()",
                 "    useReader(reader)",
@@ -274,7 +274,7 @@ function M.processViewsSatisfyTheSharedContracts(): nil
             diagsOf(
                 table.concat(
                     {
-                        "local process = require('io')",
+                        "local process = require(\"io\")",
                         "local function leak(borrows child: process.Process): nil",
                         "    local output = own.borrow(child.stdout)",
                         "    assert(output ~= nil)",
@@ -293,7 +293,7 @@ function M.processViewsSatisfyTheSharedContracts(): nil
         (
             diagsOf(
                 table.concat(
-                    {"local process = require('io')", "local impossible: process.ReaderView = nil as any",},
+                    {"local process = require(\"io\")", "local impossible: process.ReaderView = nil as any",},
                     "\n"
                 )
             )
@@ -437,7 +437,7 @@ function M.applicationResourcesHideLifecycleAndTransportMachinery(): nil
     ) do
         local diagnostics = diagsOf(
             (
-                'const api = require(%q)\nlocal function expose(borrows value: api.%s): nil\nlocal hidden = value.%s\nend\n'
+                "const api = require(%q)\nlocal function expose(borrows value: api.%s): nil\nlocal hidden = value.%s\nend\n"
             ):format(example[1], example[2], example[3])
         )
         assert(
@@ -478,7 +478,7 @@ function M.suspensionRecordsHideProviderState(): nil
         for _, spelling in ipairs({field, "_" .. field}) do
             local diagnostics = diagsOf(
                 (
-                    'const suspension = require("%s")\nlocal function peek(borrows value: suspension.%s): nil\nlocal hidden = value.%s\nend\n'
+                    "const suspension = require(\"%s\")\nlocal function peek(borrows value: suspension.%s): nil\nlocal hidden = value.%s\nend\n"
                 ):format(module, record, spelling)
             )
             assert(
@@ -511,7 +511,7 @@ end
     for _, example in ipairs({{"ScalarReader", "_pending"}, {"ScalarWriter", "_buffer"}} as any) do
         local diagnostics = diagsOf(
             (
-                'const io = require("io")\nlocal function leak(borrows value: io.%s): nil\nlocal state = value.%s\nend'
+                "const io = require(\"io\")\nlocal function leak(borrows value: io.%s): nil\nlocal state = value.%s\nend"
             ):format(example[1], example[2])
         )
         assert(
@@ -527,7 +527,7 @@ end
             "io.internal.files.messages"
         } as any
     ) do
-        local diagnostics = diagsOf(('local hidden = require(%q)'):format(name))
+        local diagnostics = diagsOf(("local hidden = require(%q)"):format(name))
         assert(diagnostics:find("NUPP2144", 1, true), name .. " must reject application imports: " .. diagnostics)
     end
 end

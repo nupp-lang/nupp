@@ -16,7 +16,7 @@ local M = {}
 -- that says so must go on saying so.
 function M.theProjectAnswerIsTheSameWarmAsCold(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return { include = { "src" } }\n',
+        ["nupp.lua"] = "return { include = { \"src\" } }\n",
         ["src/messy.nupp"] = UNFORMATTED,
         ["src/tidy.nupp"] = FORMATTED,
     })
@@ -62,7 +62,7 @@ end
 -- `--write` cannot act on a stored "not formatted": it needs the formatted
 -- bytes, which a verdict is not. It has to format the file anyway.
 function M.writeStillRewritesAFileAlreadyKnownToBeUnformatted(): nil
-    local dir = tempProject({["nupp.lua"] = 'return { include = { "src" } }\n', ["src/messy.nupp"] = UNFORMATTED,})
+    local dir = tempProject({["nupp.lua"] = "return { include = { \"src\" } }\n", ["src/messy.nupp"] = UNFORMATTED,})
     local _, reportedOk = run(dir, "fmt")
     assert(not reportedOk, "the verdict is recorded by the reporting run")
     local out, ok = run(dir, "fmt -w")
@@ -79,7 +79,7 @@ end
 function M.leavesModulePathsToTheChecker(): nil
     local source = "module app\n\nexport function count(): lib.tools.Count\n    return lib.tools.count()\nend\n"
     local dir = tempProject({
-        ["nupp.lua"] = 'return { include = {"src"} }\n',
+        ["nupp.lua"] = "return { include = {\"src\"} }\n",
         [
             "src/lib/tools.nupp"
         ] = "module lib.tools\n\nexport type Count = integer\n\nexport function count(): integer\n    return 1\nend\n",
@@ -98,8 +98,8 @@ end
 -- the project changes no answer about a file that did not change.
 function M.verdictsSurviveAProjectAddingAModule(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return { include = {"src"} }\n',
-        ["src/app.nupp"] = 'return library.tools.count()\n',
+        ["nupp.lua"] = "return { include = {\"src\"} }\n",
+        ["src/app.nupp"] = "return library.tools.count()\n",
     })
     local first, initiallyFormatted = run(dir, "fmt --check src/app.nupp")
     assert(initiallyFormatted, first)

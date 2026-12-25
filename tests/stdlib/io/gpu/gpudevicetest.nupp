@@ -194,7 +194,7 @@ function M.recordsAreJsonAndKeepHostAndGpuTimesDistinct(): nil
     assert(row.sourceFile == "a\"b\\c.nupp")
     assert(row.gpuMs == json.NULL)
     assert(row.hostMs == 1.0 and row.sequence == 1 and row.context == 7 and row.target == "gpu")
-    assert(line:find('"gpuMs":null', 1, true), line)
+    assert(line:find("\"gpuMs\":null", 1, true), line)
 end
 
 function M.narrowBuffersMoveBytesThatEndPartwayThroughAWordWhenAvailable(): nil

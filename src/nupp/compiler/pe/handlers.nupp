@@ -68,7 +68,7 @@ export type Runtime = {
 -- constant or a primitive, or nil when it is neither.
 local function externals(d: any): any
     return function(e: any): any
-        if e.global then
+        if e["global"] then
             -- `error(message)`: the raise the native lowering makes of it.
             if e.name ~= "error" then
                 return nil

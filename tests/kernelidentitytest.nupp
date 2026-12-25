@@ -23,13 +23,13 @@ end
 function M.checkedInputsIgnoreUnreadBodiesAndTrackSemanticReads(): nil
     fixture(function(root: any, write: any)
         local lexer = "module nupp.compiler.syntax.lexer\nexport function scan(): integer return 1 end\n"
-        local dependency = "module dep\nexport type Scalar = integer\nexport type Indexed = Shared\n"
+        local dependency = "module dep\nlocal shared = require(\"shared\")\nexport type Scalar = integer\nexport type Indexed = shared.Shared\n"
         local generator = [[
 local gen = {}
 @comptime function gen.Shape(T: type): type return types.optional(T) end
 return gen
 ]]
-        local declaration = "global record Shared\n    value: integer\nend\n"
+        local declaration = "module shared\nexport record Shared\n    value: integer\nend\n"
         write("src/nupp/compiler/syntax/lexer.nupp", lexer)
         write("src/dep.nupp", dependency)
         write("src/gen.nupp", generator)
@@ -37,8 +37,8 @@ return gen
         write(
             "src/main.nupp",
             [[
-local dep = require('dep')
-local gen = require('gen')
+local dep = require("dep")
+local gen = require("gen")
 local value: gen.Shape(integer) = nil
 local dependency: dep.Scalar? = nil
 local shared: dep.Indexed? = nil
@@ -60,9 +60,9 @@ return value, dependency, shared
             for _, dependency in ipairs(project.projectDependencies(root .. "/src/dep.nupp")) do
                 indexed = indexed or dependency.name == "projectEntries" and dependency.key == "Shared"
             end
-            assert(indexed, "the imported module must observe the global declaration")
+            assert(indexed, "the imported module must observe the declaration it names")
             for _, dependency in ipairs(project.projectDependencies(path)) do
-                assert(dependency.key ~= "Shared", "the root must not directly observe the global declaration")
+                assert(dependency.key ~= "Shared", "the root must not directly observe that declaration")
             end
 
             return assert(inputs.digest(project, {path}, stable({target = "aarch64-apple-darwin", config = config})))
@@ -117,8 +117,8 @@ end
 
 function M.checkedExternalInputsIncludeAbsentCandidates(): nil
     fixture(function(root: any, write: any)
-        write("src/imported.nupp", "local header = cheader('observed.h')\nreturn header\n")
-        write("src/main.nupp", "local imported = require('imported')\nreturn imported\n")
+        write("src/imported.nupp", "local header = cheader(\"observed.h\")\nreturn header\n")
+        write("src/main.nupp", "local imported = require(\"imported\")\nreturn imported\n")
         local path = root .. "/src/main.nupp"
 
         local function key()
@@ -186,7 +186,7 @@ function M.nativeUnitPublishesOnlyADetachedFingerprint(): nil
                 ["nupp.core.sharedcache"] = {
                     get = function(_: any, cacheKey: any)
                         selectedKey = cacheKey
-                        return '{"allocation":{}}'
+                        return "{\"allocation\":{}}"
                     end,
                     touch = function()
                     end,
@@ -224,12 +224,12 @@ function M.nativeUnitPublishesOnlyADetachedFingerprint(): nil
             return assert(selectedKey)
         end
 
-        local sealed = checked()
-        assert(sealed.cacheFingerprint())
-        local beforeEdit = allocationKey(sealed)
+        local sealedKernel = checked()
+        assert(sealedKernel.cacheFingerprint())
+        local beforeEdit = allocationKey(sealedKernel)
         write("src/model.nupp", "module model\nexport function value(): uint64 return 3ULL end\n")
-        assert(sealed.cacheFingerprint() == nil, "a changed sealed snapshot cannot publish a reusable key")
-        assert(allocationKey(sealed) == beforeEdit, "selection uses the source checked by the existing session")
+        assert(sealedKernel.cacheFingerprint() == nil, "a changed sealed snapshot cannot publish a reusable key")
+        assert(allocationKey(sealedKernel) == beforeEdit, "selection uses the source checked by the existing session")
         assert(allocationKey(checked()) ~= beforeEdit, "a newly checked edit has its own allocation key")
     end)
 end
@@ -240,9 +240,9 @@ function M.unverifiablePrivateInputsDisableKernelReuse(): nil
             assert(fs.mkdir(root .. "/" .. path))
         end
         assert(fs.mkdir(root .. "/src/test"))
-        write("src/nupp/core/unitrunner.nupp", 'return require("nupp.compiler." .. name)\n')
+        write("src/nupp/core/unitrunner.nupp", "return require(\"nupp.compiler.\" .. name)\n")
         write("src/nupp/compiler/syntax/lexer.nupp", "return 1\n")
-        write("src/nupp/compiler/computed.nupp", 'return require("test.outside")\n')
+        write("src/nupp/compiler/computed.nupp", "return require(\"test.outside\")\n")
         write("src/test/outside.nupp", "return 1\n")
         write("tests/core/units/nupp.lua", "return {}\n")
         local authorized = true
@@ -299,9 +299,9 @@ function M.unverifiablePrivateInputsDisableKernelReuse(): nil
             return "checked-data"
         end
 
-        write("src/nupp/compiler/computed.nupp", 'return require("test.outside") -- changed compiler code\n')
+        write("src/nupp/compiler/computed.nupp", "return require(\"test.outside\") -- changed compiler code\n")
         assert(kernel.keyed(root, checked) ~= narrow, "uncarried computed compiler code remains an executable input")
-        write("src/nupp/compiler/computed.nupp", 'return require("test.outside")\n')
+        write("src/nupp/compiler/computed.nupp", "return require(\"test.outside\")\n")
         write("src/test/outside.nupp", "return 2\n")
         assert(kernel.keyed(root, checked) ~= narrow, "computed compiler modules retain outside literal dependencies")
         write("src/test/outside.nupp", "return 1\n")

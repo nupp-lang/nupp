@@ -70,6 +70,6 @@ for _, value in ipairs({first, second}) do
     assert(value.unknown[1].attributes[1].field.namespaceUri == "urn:unknown")
     assert(value.unknown[1].attributes[1].value == "yes")
 end
-assert(not pcall(decode, '<Root xmlns="urn:known"><id>A</id><id>B</id></Root>'))
-assert(not pcall(decode, '<Root xmlns="urn:known">mixed<id>A</id></Root>'))
+assert(not pcall(decode, "<Root xmlns=\"urn:known\"><id>A</id><id>B</id></Root>"))
+assert(not pcall(decode, "<Root xmlns=\"urn:known\">mixed<id>A</id></Root>"))
 print("XML assembly assigns interleaved lists once and retains expanded unknown identities")

@@ -197,7 +197,7 @@ local function closure(entries: any)
             local path = "src/" .. name:gsub("%.", "/")
             local text = readable(path .. ".nupp") or readable(path .. "/init.nupp")
             if text ~= nil then
-                for required in text:gmatch('require%("([%w%.]+)"%)') do
+                for required in text:gmatch("require%(\"([%w%.]+)\"%)") do
                     queue[#queue + 1] = required
                 end
             end

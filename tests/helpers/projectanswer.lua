@@ -16,7 +16,7 @@ local function answerFrom(dir)
     )
     assert(replaced == 1, "the manifest builds main: " .. manifest)
     fixture.write(dir .. "/nupp.lua", program)
-    fixture.write(dir .. "/src/answer.nupp", "print('VALUE ' .. tostring(require('main')))\n")
+    fixture.write(dir .. "/src/answer.nupp", "print(\"VALUE \" .. tostring(require(\"main\")))\n")
     local diagnostics = {}
     local built = fixture.project.build(dir, {diagnostics = diagnostics})
     fixture.write(dir .. "/nupp.lua", manifest)

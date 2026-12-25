@@ -38,7 +38,7 @@ function M.capabilityDescriptorsRejectUnknownAndDuplicateEntries(): nil
     local entry = assert(capabilities.find(record, "provider", "generator", "codegen"))
     testAssert.eq(entry.entry, "provider.codegen", "the selected entry is returned")
 
-    write(dir .. "/capabilities.json", '{"schema":2,"capabilities":[],"extra":true}\n')
+    write(dir .. "/capabilities.json", "{\"schema\":2,\"capabilities\":[],\"extra\":true}\n")
     local _, unknown = capabilities.find(record, "provider", "generator", "codegen")
     assert(unknown:find("unknown key extra", 1, true), unknown)
 

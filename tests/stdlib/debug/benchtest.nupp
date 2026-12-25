@@ -783,16 +783,18 @@ function M.aBaselineWithASchemaThisVersionCannotReadIsRefused(): nil
     local bench = loader("debug.bench")
     testAssert.eq(bench.schema, 5, "records are written at schema 5")
     for _, schema in ipairs({2, 3, 4, 5}) do
-        local document, refused = bench.decode(('{"schema":%d,"cases":[]}'):format(schema), "b.json")
+        local document, refused = bench.decode(("{\"schema\":%d,\"cases\":[]}"):format(schema), "b.json")
         assert(document ~= nil and refused == nil, "schema " .. schema .. " reads as a baseline")
     end
-    local _, older = bench.decode('{"schema":2,"cases":[]}', "b.json", 3)
+    local _, older = bench.decode("{\"schema\":2,\"cases\":[]}", "b.json", 3)
     assert(older ~= nil and older:find("has schema 2", 1, true) ~= nil, "a reader's oldest schema holds")
     for text, expected in pairs({
-        ['{"schema":6,"cases":[]}'] = "nupp: baseline b.json has schema 6; this bench reads schema 5, and 2 through 4",
-        ['{"schema":1.5}'] = "has schema 1.5",
-        ['{"cases":[]}'] = "has schema none",
-        ['[1, 2]'] = "nupp: baseline b.json is not a bench record",
+        [
+            "{\"schema\":6,\"cases\":[]}"
+        ] = "nupp: baseline b.json has schema 6; this bench reads schema 5, and 2 through 4",
+        ["{\"schema\":1.5}"] = "has schema 1.5",
+        ["{\"cases\":[]}"] = "has schema none",
+        ["[1, 2]"] = "nupp: baseline b.json is not a bench record",
         ["not json"] = "is not a bench record",
     }) do
         local document, refused = bench.decode(text, "b.json")
@@ -903,7 +905,7 @@ function M.splitRssReadsTimeReports(): nil
     testAssert.eq(own, "warning: own line\n", "and the report is cut from the child's output")
 
     own, bytes = runner.splitRss(
-        '\tCommand being timed: "nupp run x"\n\tUser time (seconds): 0.05\n\tMaximum resident set size (kbytes): 43200\n\tExit status: 0\n',
+        "\tCommand being timed: \"nupp run x\"\n\tUser time (seconds): 0.05\n\tMaximum resident set size (kbytes): 43200\n\tExit status: 0\n",
         linux
     )
     testAssert.eq(bytes, 43200 * 1024, "GNU time reports kilobytes")
@@ -966,7 +968,7 @@ end
 function M.schema4AdapterPreservesEmptyArraysAndMissingObservations(): nil
     local recordio = loader("nupp.bench.internal.record")
     local serde = loader("serde.json")
-    local wire = serde.decodevalue('{"schema":4,"cases":[],"benchmarks":[],"comparisons":[]}')
+    local wire = serde.decodevalue("{\"schema\":4,\"cases\":[],\"benchmarks\":[],\"comparisons\":[]}")
     local public = recordio.read(wire)
     assert(serde.isarray(public.cases) and serde.isarray(public.benchmarks) and serde.isarray(public.comparisons))
     local encoded = serde.encodevalue(recordio.write(public))

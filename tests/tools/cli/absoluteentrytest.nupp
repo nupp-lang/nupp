@@ -29,11 +29,12 @@ local function capture(dir: string, argv: {string}): string
     return tostring(output)
 end
 
+-- base-passes: moved from `absoluteentrytest.lua`, with this suite's helpers.
 function M.runKeepsEntryModuleIdentityForAnAbsolutePath(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return {include = {"src"}}\n',
-        ["src/example/main.nupp"] = 'local value = require("example.internal.value")\nprint(value)\n',
-        ["src/example/internal/value.nupp"] = 'return "inside"\n',
+        ["nupp.lua"] = "return {include = {\"src\"}}\n",
+        ["src/example/main.nupp"] = "local value = require(\"example.internal.value\")\nprint(value)\n",
+        ["src/example/internal/value.nupp"] = "return \"inside\"\n",
     })
     test.eq(capture(dir, {"run", "src/example/main.nupp"}), "inside\n", "the package may import its internal module")
     test.eq(
@@ -47,10 +48,11 @@ function M.runKeepsEntryModuleIdentityForAnAbsolutePath(): nil
     scratchdir.remove(dir)
 end
 
+-- base-passes: moved from `absoluteentrytest.lua`, with this suite's helpers.
 function M.runPassesEveryArgumentToTheEntry(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return {include = {"src"}}\n',
-        ["src/main.nupp"] = 'print(select("#", ...), ...)\nprint(io.cli.args[0], io.cli.args[1])\n',
+        ["nupp.lua"] = "return {include = {\"src\"}}\n",
+        ["src/main.nupp"] = "print(select(\"#\", ...), ...)\nprint(io.cli.args[0], io.cli.args[1])\n",
     })
     local actual = capture(dir, {"run", "src/main.nupp", "one", "two words", ""})
     scratchdir.remove(dir)

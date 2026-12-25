@@ -60,7 +60,7 @@ local function scratchRoot(): any
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
-    manifest:write('return {include = {"."}}\n')
+    manifest:write("return {include = {\".\"}}\n")
     manifest:close()
     scratch = dir
 
@@ -315,7 +315,7 @@ local function projectUsingShared(): any
         writeInto(
             dir,
             "use" .. index .. ".nupp",
-            'local shared = require("shared")\n\n' .. "local n: integer = shared.value()\n\nreturn n\n"
+            "local shared = require(\"shared\")\n\n" .. "local n: integer = shared.value()\n\nreturn n\n"
         )
     end
 
@@ -593,7 +593,7 @@ function M.anAbsolutePathUnderARelativeRootReusesItsGraph(): nil
     local relative = "build/lsp-root-probe"
     local dir = pwd .. "/" .. relative
     loader("helpers.scratchdir").remove(dir)
-    writeInto(dir, "nupp.lua", 'return {include = {"src"}}\n')
+    writeInto(dir, "nupp.lua", "return {include = {\"src\"}}\n")
     writeInto(dir, "src/inside.nupp", "local inside = {}\n\nreturn inside\n")
     writeInto(dir, "probe.nupp", "local value = 1\nreturn value\n")
     local host = stubHost()
@@ -621,66 +621,6 @@ function M.anAbsolutePathUnderARelativeRootReusesItsGraph(): nil
     )
 end
 
-function M.projectExportDefinitionAndCompletion(): nil
-    local projectDir = os.tmpname()
-    os.remove(projectDir)
-    assert(loader("nupp.compiler.fs").mkdir(projectDir))
-    local modelPath = projectDir .. "/model.nupp"
-    local modelFile = assert(io.open(modelPath, "wb"))
-    modelFile:write("local record ProjectRecord\n   id: uint32\nend\n")
-    modelFile:close()
-    local usePath = projectDir .. "/use.nupp"
-    local source = "local value: ProjectRecord\n"
-    local uri = fileUri(usePath)
-    local out = runSession(
-        {
-            {jsonrpc = "2.0", id = 1, method = "initialize", params = {}},
-            {
-                jsonrpc = "2.0",
-                method = "textDocument/didOpen",
-                params = {
-                    textDocument = {
-                        uri = fileUri(modelPath),
-                        languageId = "nupp",
-                        version = 1,
-                        text = "global record ProjectRecord\n   id: uint32\nend\n"
-                    }
-                }
-            },
-            {
-                jsonrpc = "2.0",
-                method = "textDocument/didOpen",
-                params = {textDocument = {uri = uri, languageId = "nupp", version = 1, text = source}}
-            },
-            {
-                jsonrpc = "2.0",
-                id = 10,
-                method = "textDocument/definition",
-                params = {textDocument = {uri = uri}, position = {line = 0, character = 16}}
-            },
-            {
-                jsonrpc = "2.0",
-                id = 11,
-                method = "textDocument/completion",
-                params = {textDocument = {uri = uri}, position = {line = 0, character = #source - 1}}
-            },
-            {jsonrpc = "2.0", id = 2, method = "shutdown"},
-            {jsonrpc = "2.0", method = "exit"},
-        },
-        projectDir
-    )
-    loader("helpers.scratchdir").remove(projectDir)
-
-    local location = responseWithId(out, 10).result
-    assert(location.uri == fileUri(modelPath), "project definition URI")
-    assert(location.range.start.line == 0 and location.range.start.character == 14, "project definition range")
-    local labels = {}
-    for _, item in ipairs(responseWithId(out, 11).result) do
-        labels[item.label] = true
-    end
-    assert(labels.ProjectRecord, "exported type completion")
-end
-
 function M.comptimeHoverAndCompletionExposeOnlyEvaluatorState(): nil
     local projectDir = makeDir()
     local path = projectDir .. "/main.nupp"
@@ -693,7 +633,7 @@ function M.comptimeHoverAndCompletionExposeOnlyEvaluatorState(): nil
             "end",
             "const RESULT = comptime do",
             "   local inside = 3",
-            "   local rendered = table.concat({tostring(helper(inside))}, '')",
+            "   local rendered = table.concat({tostring(helper(inside))}, \"\")",
             "   return rendered",
             "end",
             "return RESULT",
@@ -1007,7 +947,7 @@ function M.hoverAndInspectExposeAutomaticCleanup(): nil
             "local function close_handle(value: Handle)",
             "end",
             "local function open_handle(): affine(Handle, close_handle)",
-            "   return Handle(name = 'a')",
+            "   return Handle(name = \"a\")",
             "end",
             "local function work()",
             "   local handle = open_handle()",
@@ -1075,7 +1015,8 @@ function M.republishesDependentDiagnostics(): nil
     local consumerUri = fileUri(projectDir .. "/consumer.nupp")
     local consumer = table.concat(
         {
-            "local function read(item: Shared): number",
+            "local model = require(\"model\")",
+            "local function read(item: model.Shared): number",
             "   local value: number = item.value",
             "   return value",
             "end",
@@ -1094,7 +1035,7 @@ function M.republishesDependentDiagnostics(): nil
                         uri = modelUri,
                         languageId = "nupp",
                         version = 1,
-                        text = "global record Shared\n   value: number\nend\n"
+                        text = "local model = {}\nrecord model.Shared\n   value: number\nend\nreturn model\n"
                     }
                 }
             },
@@ -1108,7 +1049,9 @@ function M.republishesDependentDiagnostics(): nil
                 method = "textDocument/didChange",
                 params = {
                     textDocument = {uri = modelUri, version = 2},
-                    contentChanges = {{text = "global record Shared\n   value: string\nend\n",}}
+                    contentChanges = {
+                        {text = "local model = {}\nrecord model.Shared\n   value: string\nend\nreturn model\n",}
+                    }
                 }
             },
             {
@@ -1116,7 +1059,9 @@ function M.republishesDependentDiagnostics(): nil
                 method = "textDocument/didChange",
                 params = {
                     textDocument = {uri = modelUri, version = 3},
-                    contentChanges = {{text = "global record Shared\n   value: number\nend\n",}}
+                    contentChanges = {
+                        {text = "local model = {}\nrecord model.Shared\n   value: number\nend\nreturn model\n",}
+                    }
                 }
             },
             {jsonrpc = "2.0", id = 2, method = "shutdown"},
@@ -1147,7 +1092,7 @@ function M.diagnosticsLifecycle(): nil
                     uri = uri,
                     languageId = "nupp",
                     version = 7,
-                    text = "local x: number = 'oops'\nreturn x\n",
+                    text = "local x: number = \"oops\"\nreturn x\n",
                 }
             }
         },
@@ -1162,12 +1107,12 @@ function M.diagnosticsLifecycle(): nil
         {jsonrpc = "2.0", id = 2, method = "shutdown"},
         {jsonrpc = "2.0", method = "exit"},
     })
-    assertContains(out, '"serverInfo"', "initialize response")
+    assertContains(out, "\"serverInfo\"", "initialize response")
     assertContains(out, "nupp-lsp", "server name")
     assertContains(out, "NUPP2001", "type diagnostic published")
     assertContains(out, "publishDiagnostics", "publish notification")
     -- the didChange fix must publish an EMPTY diagnostics list
-    assertContains(out, '"diagnostics":[]', "clean after fix")
+    assertContains(out, "\"diagnostics\":[]", "clean after fix")
     -- An editor that has typed on since drops diagnostics found in older text,
     -- so each publication names the version it was found in.
     local versions = {}
@@ -1193,8 +1138,8 @@ function M.theLaunchRootAndTheClientFolderAreOneFolder(): nil
     local real = io.popen("cd '" .. made .. "' && { pwd -W 2>/dev/null || pwd -P; }")
     local dir = real:read("*l")
     real:close()
-    writeInto(dir, "nupp.lua", 'return {include = {"."}}\n')
-    writeInto(dir, "a.nupp", 'local b = require("b")\nreturn b + 1\n')
+    writeInto(dir, "nupp.lua", "return {include = {\".\"}}\n")
+    writeInto(dir, "a.nupp", "local b = require(\"b\")\nreturn b + 1\n")
     writeInto(dir, "b.nupp", "return 1\n")
     local uri = fileUri(dir .. "/a.nupp")
     local input = {}
@@ -1209,7 +1154,7 @@ function M.theLaunchRootAndTheClientFolderAreOneFolder(): nil
                     uri = uri,
                     languageId = "nupp",
                     version = 1,
-                    text = 'local b = require("b")\nreturn b + 1\n'
+                    text = "local b = require(\"b\")\nreturn b + 1\n"
                 }
             }
         },
@@ -1263,7 +1208,7 @@ function M.aDocumentOutsideTheWorkspaceIsStillChecked(): nil
                     uri = uri,
                     languageId = "nupp",
                     version = 1,
-                    text = "local x: number = 'oops'\nreturn x\n",
+                    text = "local x: number = \"oops\"\nreturn x\n",
                 }
             }
         },
@@ -1289,12 +1234,28 @@ function M.aDocumentOutsideTheWorkspaceIsStillChecked(): nil
     assert(#published[#published] == 0, "and rechecked when it changes")
 end
 
+-- A use in one file reports a declaration in another, so the related location
+-- has to name that other file.
 function M.crossFileDiagnosticsPublishRelatedInformation(): nil
     local projectDir = makeDir()
-    writeInto(projectDir, "nupp.lua", 'return {include = {"."}}\n')
-    writeInto(projectDir, "a.nupp", "global record Shared end\n")
-    writeInto(projectDir, "b.nupp", "global record Shared end\n")
-    local source = "local value: Shared?\nreturn value\n"
+    writeInto(projectDir, "nupp.lua", "return {include = {\".\"}}\n")
+    writeInto(
+        projectDir,
+        "model.nupp",
+        table.concat(
+            {
+                "local model = {}",
+                "@deprecated(reason = \"renamed\", replacement = \"current\")",
+                "function model.legacy(): integer",
+                "   return 1",
+                "end",
+                "return model",
+                "",
+            },
+            "\n"
+        )
+    )
+    local source = "local model = require(\"model\")\nreturn model.legacy()\n"
     writeInto(projectDir, "use.nupp", source)
     local uri = fileUri(projectDir .. "/use.nupp")
     local out = runSession(
@@ -1311,16 +1272,27 @@ function M.crossFileDiagnosticsPublishRelatedInformation(): nil
                 method = "textDocument/didOpen",
                 params = {textDocument = {uri = uri, languageId = "nupp", version = 1, text = source}}
             },
+            {
+                jsonrpc = "2.0",
+                id = 10,
+                method = "textDocument/definition",
+                params = {textDocument = {uri = uri}, position = {line = 1, character = 15}}
+            },
             {jsonrpc = "2.0", id = 2, method = "shutdown"},
             {jsonrpc = "2.0", method = "exit"},
         },
         projectDir
     )
+    local modelUri = fileUri(projectDir .. "/model.nupp")
     local published = diagnosticsFor(out, uri)
     local diagnostic = published[1] and published[1][1]
-    assert(diagnostic and diagnostic.code == "NUPP2102", "ambiguous type is published")
-    assert(#(diagnostic.relatedInformation or {}) == 2, "both declarations reach LSP related information")
+    assert(diagnostic and diagnostic.code == "NUPP2513", "the deprecated use is published")
+    local related = diagnostic.relatedInformation or {}
+    assert(#related == 1, "the declaration reaches LSP related information")
+    assert(related[1].location.uri == modelUri, "and is located in the file that declares it")
     assert(diagnostic.message:find("help:", 1, true), "LSP message preserves repair help")
+    local location = responseWithId(out, 10).result
+    assert(location and location.uri == modelUri, "the definition is in the file that declares it")
     loader("helpers.scratchdir").remove(projectDir)
 end
 
@@ -1340,7 +1312,7 @@ function M.definitionLocations(): nil
             -- considers it to
             "local copy = p",
             -- positions count UTF-16 units, and the emoji is two of them
-            "local emoji = '😀'; local value = emoji",
+            "local emoji = \"😀\"; local value = emoji",
         },
         "\n"
     )
@@ -1600,9 +1572,8 @@ function M.languageFeaturesAndCdefTooling(): nil
     assert(labels.cdef, "cdef keyword completion")
     assert(labels.const, "const keyword completion")
     assert(not labels.new, "new is no longer a keyword completion")
-    assert(labels.continue, "continue keyword completion")
+    assert(labels["continue"], "continue keyword completion")
     assert(labels.type, "type keyword and Lua function completion")
-    assert(labels.global, "global keyword completion")
     assert(labels.cstring and labels.voidptr, "C interop type completion")
     assert(labels.pinned and labels.retains and labels.releases, "managed-pointer contract completion")
     assert(labels.metamethod and labels.where, "contract syntax completion")
@@ -1709,7 +1680,7 @@ function M.keywordsAnnotationsAndCommentsHaveTheirSemanticKinds(): nil
                     "   metamethod __call: function(self): self",
                     "   function run()",
                     "      yields (number) resumes (boolean): string",
-                    "      return 'ok'",
+                    "      return \"ok\"",
                     "   end",
                     "end",
                 },
@@ -1760,7 +1731,10 @@ function M.keywordsAnnotationsAndCommentsHaveTheirSemanticKinds(): nil
         },
         {
             name = "embedded-string.nupp",
-            source = table.concat({'@syntax("json")', "local config = dedent [[", "{\"enabled\": true}", "]]",}, "\n"),
+            source = table.concat(
+                {"@syntax(\"json\")", "local config = dedent [[", "{\"enabled\": true}", "]]",},
+                "\n"
+            ),
         },
         {
             name = "doc-comment-demo.nupp",
@@ -1937,7 +1911,7 @@ function M.deprecatedApisReachHoverCompletionAndSemanticTokens(): nil
     local uri = fileUri(scratchRoot() .. "/deprecated-demo.nupp")
     local source = table.concat(
         {
-            '@deprecated(reason = "kept for compatibility", replacement = "current")',
+            "@deprecated(reason = \"kept for compatibility\", replacement = \"current\")",
             "local function legacy(): integer return 1 end",
             "local value = legacy()",
             "return value",
@@ -2021,7 +1995,7 @@ function M.builtinAnnotationHoverLinksToDocsWithNoFabricatedDefinition(): nil
         },
         {
             name = "syntax-value-demo.nupp",
-            source = '@syntax(value = "json")\nlocal data = [[{}]]\nreturn data\n',
+            source = "@syntax(value = \"json\")\nlocal data = [[{}]]\nreturn data\n",
             position = {line = 0, character = 10},
             blurbs = {"value:", "embedded language name"},
             link = "https://nupp.org/api#annotation-syntax",
@@ -2066,7 +2040,7 @@ function M.annotationTypeReferencesHaveDefinitions(): nil
     local uri = fileUri(scratchRoot() .. "/annotation-ref-demo.nupp")
     local source = table.concat(
         {
-            '@annotation(targets = {"record"})',
+            "@annotation(targets = {\"record\"})",
             "record relatesTo",
             "   @annotationvalue",
             "   @ref",
@@ -2410,7 +2384,7 @@ function M.renamesAcrossFilesTheEditorHasNotOpened(): nil
     local projectDir = os.tmpname()
     os.remove(projectDir)
     assert(loader("nupp.compiler.fs").mkdir(projectDir))
-    local declaration = "global record Point\n   x: number\nend\n"
+    local declaration = "local model = {}\nrecord model.Point\n   x: number\nend\nreturn model\n"
 
     local function writeFile(name: any, text: any): any
         local file = assert(io.open(projectDir .. "/" .. name, "wb"))
@@ -2419,8 +2393,9 @@ function M.renamesAcrossFilesTheEditorHasNotOpened(): nil
     end
 
     writeFile("model.nupp", declaration)
-    writeFile("opened.nupp", "local a: Point\n")
-    writeFile("closed.nupp", "local b: Point\n")
+    local opened = "local model = require(\"model\")\nlocal a: model.Point\n"
+    writeFile("opened.nupp", opened)
+    writeFile("closed.nupp", "local model = require(\"model\")\nlocal b: model.Point\n")
     -- A file that never spells the name is skipped without being checked, so it
     -- must also stay out of the result.
     writeFile("unrelated.nupp", "local c: number = 1\n")
@@ -2442,7 +2417,7 @@ function M.renamesAcrossFilesTheEditorHasNotOpened(): nil
                         uri = fileUri(projectDir .. "/opened.nupp"),
                         languageId = "nupp",
                         version = 1,
-                        text = "local a: Point\n"
+                        text = opened
                     }
                 }
             },
@@ -2451,7 +2426,7 @@ function M.renamesAcrossFilesTheEditorHasNotOpened(): nil
                 jsonrpc = "2.0",
                 id = 10,
                 method = "textDocument/rename",
-                params = {textDocument = {uri = modelUri}, position = {line = 0, character = 14}, newName = "Spot"}
+                params = {textDocument = {uri = modelUri}, position = {line = 1, character = 13}, newName = "Spot"}
             },
             {
                 jsonrpc = "2.0",
@@ -2459,7 +2434,7 @@ function M.renamesAcrossFilesTheEditorHasNotOpened(): nil
                 method = "textDocument/references",
                 params = {
                     textDocument = {uri = modelUri},
-                    position = {line = 0, character = 14},
+                    position = {line = 1, character = 13},
                     context = {includeDeclaration = false}
                 }
             },
@@ -2551,13 +2526,13 @@ function M.completionAfterAModuleDotOffersOnlyItsMembers(): nil
             {
                 "local util = {}",
                 "",
-                '@deprecated(replacement = "util.CurrentHandle")',
+                "@deprecated(replacement = \"util.CurrentHandle\")",
                 "record util.Handle",
                 "    id: uint32",
                 "end",
                 "",
                 "--- Doubles a number.",
-                '@deprecated(reason = "use the precise operation", replacement = "util.preciseDouble")',
+                "@deprecated(reason = \"use the precise operation\", replacement = \"util.preciseDouble\")",
                 "function util.double(x: number): number",
                 "    return x * 2",
                 "end",
@@ -2571,8 +2546,8 @@ function M.completionAfterAModuleDotOffersOnlyItsMembers(): nil
             "\n"
         ) .. "\n"
     )
-    local opened = 'local util = require("util")\n\nlocal y = util.double(1)\n'
-    local typing = 'local util = require("util")\n\nlocal y = util.\n'
+    local opened = "local util = require(\"util\")\n\nlocal y = util.double(1)\n"
+    local typing = "local util = require(\"util\")\n\nlocal y = util.\n"
     local uri = fileUri(projectDir .. "/use.nupp")
     local out = runSession(
         {
@@ -2772,12 +2747,12 @@ function M.completionOffersCdefMembersAndRequirePaths(): nil
         {
             "cdef function magnitude(value: int32): int32",
             "local value = ffi.C.magnitude(1)",
-            'local math = require("lib.math")',
+            "local math = require(\"lib.math\")",
         },
         "\n"
     ) .. "\n"
     local cTyping = source:gsub("ffi%.C%.magnitude%(1%)", "ffi.C.")
-    local requireTyping = source:gsub('require%("lib%.math"%)', 'require("lib.')
+    local requireTyping = source:gsub("require%(\"lib%.math\"%)", "require(\"lib.")
     local uri = fileUri(projectDir .. "/main.nupp")
     local out = runSession(
         {
@@ -2844,7 +2819,7 @@ function M.completionInATypePositionOffersOnlyTypes(): nil
             "    x: number",
             "end",
             "",
-            "global record Marker",
+            "local record Marker",
             "    n: integer",
             "end",
             "",
@@ -2913,7 +2888,7 @@ function M.completionInATypePositionOffersOnlyTypes(): nil
     for _, item in ipairs(responseWithId(out, 11).result) do
         elsewhere[item.label] = true
     end
-    assert(elsewhere.Marker, "a global is offered in another file: it can be written as it is")
+    assert(not elsewhere.Marker, "another file's local is not offered: it would not resolve")
     assert(not elsewhere.Point, "a member's bare name is not offered there: it would not resolve")
 end
 
@@ -2966,7 +2941,7 @@ local UTIL = table.concat(
 -- project, the same way they do for a typed declaration: a use in a file nobody
 -- opened is a use the rename has to reach.
 function M.plainModuleMembersNavigateAndRenameAcrossTheProject(): nil
-    local use = 'local util = require("util")\n\nlocal y = util.double(3)\n'
+    local use = "local util = require(\"util\")\n\nlocal y = util.double(3)\n"
     local useUri: any = nil
     local out = withFiles(
         {
@@ -2976,7 +2951,7 @@ function M.plainModuleMembersNavigateAndRenameAcrossTheProject(): nil
             -- table, so it must not be swept up by the text filter.
             [
                 "other.nupp"
-            ] = 'local m = {}\n\nfunction m.double(x: number): number\n' .. "    return x\nend\n\nreturn m\n",
+            ] = "local m = {}\n\nfunction m.double(x: number): number\n" .. "    return x\nend\n\nreturn m\n",
         },
         function(projectDir)
             local uri = fileUri(projectDir .. "/use.nupp")
@@ -3132,14 +3107,14 @@ end
 function M.initializeAdoptsTheClientsWorkspaceFolders(): nil
     local rootDir = makeDir()
     local otherDir = makeDir()
-    writeInto(otherDir, "nupp.lua", 'return { include = { "src" } }\n')
+    writeInto(otherDir, "nupp.lua", "return { include = { \"src\" } }\n")
     writeInto(
         otherDir,
         "src/shared.nupp",
         "local shared = {}\n\nrecord shared.Token\n   id: uint32\nend\n\n" .. "return shared\n"
     )
 
-    local use = 'local shared = require("shared")\n\nlocal t: shared.Token?\nreturn t\n'
+    local use = "local shared = require(\"shared\")\n\nlocal t: shared.Token?\nreturn t\n"
     writeInto(rootDir, "use.nupp", use)
     local uri = fileUri(rootDir .. "/use.nupp")
     local out = runSession(
@@ -3195,7 +3170,7 @@ function M.workspaceFolderChangesAreAppliedToTheOpenSession(): nil
         "shared.nupp",
         "local shared = {}\n\nrecord shared.Token\n   id: uint32\nend\n\n" .. "return shared\n"
     )
-    local use = 'local shared = require("shared")\n\nlocal t: shared.Token?\nreturn t\n'
+    local use = "local shared = require(\"shared\")\n\nlocal t: shared.Token?\nreturn t\n"
     writeInto(rootDir, "use.nupp", use)
     local uri = fileUri(rootDir .. "/use.nupp")
 
@@ -3264,16 +3239,16 @@ end
 function M.eachFolderIsReadUnderItsOwnConfiguration(): nil
     local rootDir = makeDir()
     local otherDir = makeDir()
-    writeInto(rootDir, "nupp.lua", 'return { lints = { exhaustiveness = "off" } }\n')
+    writeInto(rootDir, "nupp.lua", "return { lints = { exhaustiveness = \"off\" } }\n")
     local source = table.concat(
         {
-            'local type Color = "red" | "green" | "blue"',
+            "local type Color = \"red\" | \"green\" | \"blue\"",
             "",
             "local function name(color: Color): string",
-            '   if color == "red" then',
-            '      return "red"',
+            "   if color == \"red\" then",
+            "      return \"red\"",
             "   end",
-            '   return "other"',
+            "   return \"other\"",
             "end",
             "",
             "return name",
@@ -3387,12 +3362,12 @@ end
 -- without the editor ever opening it.
 function M.watchedFileCreationJoinsTheProject(): nil
     local rootDir = makeDir()
-    local declaration = "global record Point\n   x: number\nend\n"
+    local declaration = "local model = {}\nrecord model.Point\n   x: number\nend\nreturn model\n"
     writeInto(rootDir, "model.nupp", declaration)
     local modelUri = fileUri(rootDir .. "/model.nupp")
     local references = {
         textDocument = {uri = modelUri},
-        position = {line = 0, character = 14},
+        position = {line = 1, character = 13},
         context = {includeDeclaration = false}
     }
 
@@ -3408,7 +3383,7 @@ function M.watchedFileCreationJoinsTheProject(): nil
             -- Written while the server is already running, so nothing but the
             -- notification can put it in the project.
             function()
-                writeInto(rootDir, "late.nupp", "local b: Point\n")
+                writeInto(rootDir, "late.nupp", "local model = require(\"model\")\nlocal b: model.Point\n")
             end,
             {
                 jsonrpc = "2.0",
@@ -3441,7 +3416,7 @@ function M.watchedFileChangeRechecksOpenDependents(): nil
     end
 
     writeModel("Point")
-    local use = 'local model = require("model")\n\nlocal p: model.Point?\nreturn p\n'
+    local use = "local model = require(\"model\")\n\nlocal p: model.Point?\nreturn p\n"
     writeInto(rootDir, "use.nupp", use)
     local uri = fileUri(rootDir .. "/use.nupp")
 
@@ -3484,7 +3459,7 @@ function M.watchedFileDeletionLeavesTheProject(): nil
         "model.nupp",
         "local model = {}\n\nrecord model.Point\n   x: number\nend\n\n" .. "return model\n"
     )
-    local use = 'local model = require("model")\n\nlocal p: model.Point?\nreturn p\n'
+    local use = "local model = require(\"model\")\n\nlocal p: model.Point?\nreturn p\n"
     writeInto(rootDir, "use.nupp", use)
     local uri = fileUri(rootDir .. "/use.nupp")
 
@@ -3773,8 +3748,8 @@ end
 -- turns method-call parenthesization off reaches the editor too.
 function M.formattingHonorsAManifestThatTurnsMethodParensOff(): nil
     local projectDir = makeDir()
-    writeInto(projectDir, "nupp.lua", 'return { fmt = { methodParens = false } }\n')
-    local source = "obj:m{a = 1}\n"
+    writeInto(projectDir, "nupp.lua", "return { fmt = { methodParens = false } }\n")
+    local source = "obj:m({a = 1})\n"
     local uri = fileUri(projectDir .. "/sugar.nupp")
     local out = runSession(
         {
@@ -3868,7 +3843,7 @@ local OUTLINE = table.concat(
         "    end",
         "end",
         "",
-        "type shapes.Colour = 'red' | 'blue'",
+        "type shapes.Colour = \"red\" | \"blue\"",
         "",
         "function shapes.origin(): shapes.Point",
         "    return shapes.Point(x = 0, y = 0)",
@@ -4459,18 +4434,18 @@ end
 -- where an editor gets the import, offered at any one of the paths it rewrites.
 function M.codeActionImportsInlineModulePaths(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
+    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
     assert(loader("nupp.compiler.fs").mkdir(projectDir .. "/app"))
     writeFile(
         projectDir .. "/app/files.nupp",
         "module app.files\n\nexport function read(path: string): string\n    return path\nend\n"
     )
-    local source = 'local first = app.files.read("a")\n\nreturn first .. app.files.read("b")\n'
+    local source = "local first = app.files.read(\"a\")\n\nreturn first .. app.files.read(\"b\")\n"
     local actions, _, rewritten, diagnostics = codeActionSession(
         projectDir,
         "main.nupp",
         source,
-        positionOf(source, 'app.files.read("b")'),
+        positionOf(source, "app.files.read(\"b\")"),
         "import module paths"
     )
     loader("helpers.scratchdir").remove(projectDir)
@@ -4478,8 +4453,8 @@ function M.codeActionImportsInlineModulePaths(): nil
     assert(#actions == 1 and actions[1].kind == "quickfix", "one quick fix for the path under the cursor")
     assert(actions[1].diagnostics[1].code == "NUPP2520", "the action carries the lint's diagnostic")
     assert(
-        rewritten == 'const files = require("app.files")\n\nlocal first = files.read("a")\n\n'
-        .. 'return first .. files.read("b")\n',
+        rewritten == "const files = require(\"app.files\")\n\nlocal first = files.read(\"a\")\n\n"
+        .. "return first .. files.read(\"b\")\n",
         rewritten
     )
     assert(diagnostics and #diagnostics == 0, "the rewritten file checks clean")
@@ -4511,10 +4486,9 @@ function M.codeActionOffersEveryVisibilityADeclarationCouldHave(): nil
         )
         titles[#titles + 1] = action.title
     end
-    assert(#titles == 3, "three ways out: " .. table.concat(titles, ", "))
+    assert(#titles == 2, "two ways out: " .. table.concat(titles, ", "))
     assertContains(table.concat(titles, "|"), "attach it to shapes")
     assertContains(table.concat(titles, "|"), "mark it local")
-    assertContains(table.concat(titles, "|"), "mark it global")
     assertContains(rewritten, "record shapes.Point", "the member is attached")
     assertContains(rewritten, "--- A module of shapes.", "the header comment is untouched")
     assert(diagnostics and #diagnostics == 0, "the rewritten file checks clean")
@@ -4716,7 +4690,7 @@ end
 -- that said nothing gets none, even if it asks for them anyway.
 function M.codeLensesAreEmptyForAClientThatNamedNoCommand(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
+    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
     local lenses, _, capabilities = artifactSession(
         projectDir,
         "silent.nupp",
@@ -4731,7 +4705,7 @@ end
 
 function M.artifactDiscoveryNamesTheFunctionTheCursorIsIn(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
+    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
     local result = artifactSession(projectDir, "inspect.nupp", ARTIFACT_SOURCE, "nupp/artifacts", {
         position = positionOf(ARTIFACT_SOURCE, "total = total")
     })
@@ -4750,7 +4724,7 @@ end
 -- with the kinds and no enclosing function rather than with nothing.
 function M.artifactDiscoveryOutsideAFunctionStillOffersTheFile(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
+    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
     local result = artifactSession(projectDir, "outside.nupp", ARTIFACT_SOURCE, "nupp/artifacts", {
         position = positionOf(ARTIFACT_SOURCE, "return scale")
     })
@@ -4764,7 +4738,7 @@ end
 -- documented.
 function M.theImageArtifactMapsItsRowsToSourceLines(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
+    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
     local result = artifactSession(projectDir, "lowered.nupp", ARTIFACT_SOURCE, "nupp/artifact", {kind = "image"})
     loader("helpers.scratchdir").remove(projectDir)
     assert(result.available, "the file lowers: " .. json.encode(result.unavailable or {}))
@@ -4784,9 +4758,11 @@ end
 -- the editor another, and the artifact has to be the editor's.
 function M.artifactsLowerTheBufferRatherThanTheFileOnDisk(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
-    writeFile(projectDir .. "/unsaved.nupp", "return 'onDisk'\n")
-    local result = artifactSession(projectDir, "unsaved.nupp", "return 'inBuffer'\n", "nupp/artifact", {kind = "image"})
+    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
+    writeFile(projectDir .. "/unsaved.nupp", "return \"onDisk\"\n")
+    local result = artifactSession(projectDir, "unsaved.nupp", "return \"inBuffer\"\n", "nupp/artifact", {
+        kind = "image"
+    })
     loader("helpers.scratchdir").remove(projectDir)
     assert(result.available, "the buffer lowers")
     assertContains(result.text, "inBuffer", "the buffer's text is what was lowered")
@@ -4797,8 +4773,8 @@ end
 -- buffer too, and says which backend lowered it.
 function M.theBytecodeArtifactListsTheBufferOnTheCore(): nil
     local projectDir = scratchdir.make()
-    writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
-    writeFile(projectDir .. "/unsaved.nupp", "return 'onDisk'\n")
+    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
+    writeFile(projectDir .. "/unsaved.nupp", "return \"onDisk\"\n")
     local result = artifactSession(projectDir, "unsaved.nupp", ARTIFACT_SOURCE, "nupp/artifact", {kind = "bytecode"})
     scratchdir.remove(projectDir)
     assert(result.available, "the buffer lowers: " .. json.encode(result.unavailable or {}))
@@ -4817,7 +4793,7 @@ end
 -- from an empty document shows an empty document.
 function M.anUnresolvableArtifactSaysWhyRatherThanComingBackEmpty(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
+    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
     local result = artifactSession(projectDir, "broken.nupp", "local value: integer = \n", "nupp/artifact", {
         kind = "image"
     })
@@ -4830,7 +4806,7 @@ end
 
 function M.anUnknownArtifactKindIsRefusedByName(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
+    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
     local result = artifactSession(projectDir, "kind.nupp", ARTIFACT_SOURCE, "nupp/artifact", {kind = "wgsl"})
     loader("helpers.scratchdir").remove(projectDir)
     test.eq(result.available, false)
@@ -4842,7 +4818,7 @@ end
 -- carries the client's own command, not one this server invented.
 function M.codeLensesOfferOneInspectPerFunction(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
+    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
     local source = ARTIFACT_SOURCE:gsub(
         "return scale\n",
         "local function second(): integer\n    return 1\nend\n\nreturn scale, second\n"
@@ -5164,7 +5140,7 @@ function M.signatureHelpHighlightsTheVarargTail(): nil
             "local function join(first: string, ...: string): string",
             "   return first",
             "end",
-            'local value = join("a", "b", "c")',
+            "local value = join(\"a\", \"b\", \"c\")",
             "return value",
         },
         "\n"
@@ -5211,7 +5187,7 @@ function M.aDidChangeBurstAppliesTheLastFullText(): nil
             params = {
                 textDocument = {uri = uri, version = 2},
                 contentChanges = {
-                    {text = "local a: number = 'oops'\nreturn a\n"},
+                    {text = "local a: number = \"oops\"\nreturn a\n"},
                     {text = "local a: number = 2\nreturn a\n"},
                 }
             }
@@ -5231,7 +5207,7 @@ end
 
 function M.artifactDiscoveryNamesGpuKernel(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
+    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
     local answer = artifactSession(
         projectDir,
         "kernel.nupp",

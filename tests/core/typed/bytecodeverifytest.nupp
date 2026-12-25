@@ -819,8 +819,8 @@ local function section(image: any): {integer}
 end
 
 -- What loading `words` raises, or "" when it admits them.
-local function loadRefusal(words: {integer}, interface: any?): string
-    local ok, problem = pcall(codesection.load, FIXTURES, words, interface)
+local function loadRefusal(words: {integer}, iface: any?): string
+    local ok, problem = pcall(codesection.load, FIXTURES, words, iface)
     if ok then
         return ""
     end

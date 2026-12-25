@@ -341,7 +341,7 @@ end
 function M.theSeedProbeIsCopiedBeforeRuntimeExeExists(): nil
     local script = assert(readFile(ROOT .. "/scripts/toolchain"))
     local body = assert(script:match("\ncore_seed_install%(%) {\n(.-)\n}\n"), "core_seed_install is gone")
-    local probe = assert(body:find('cp -RP "$seed_staged/." "$seed_probe/"', 1, true), "the probe copy is gone")
+    local probe = assert(body:find("cp -RP \"$seed_staged/.\" \"$seed_probe/\"", 1, true), "the probe copy is gone")
     local first = assert(body:find("/runtime.exe", 1, true), "runtime.exe is no longer made")
     assert(probe < first, "the probe is copied after runtime.exe exists")
 end
@@ -372,7 +372,7 @@ function M.aPackagedCoreSeedInstallsColdAndRuns(): nil
     local installed = out:match("([^\n]+)\n?$")
     assert(installed == dir .. "/toolchain/core-seed/" .. seed.sha256, "the seed did not install: " .. out)
     assert(readFile(installed .. "/compiler.bundle") == readFile(dir .. "/pair/compiler.bundle"))
-    assert(readFile(installed .. "/manifest.json"):find('"format": "nupp-core-seed-1"', 1, true))
+    assert(readFile(installed .. "/manifest.json"):find("\"format\": \"nupp-core-seed-1\"", 1, true))
     assert(install("/nonexistent", seed.sha256) == out, "the installed seed is not reused from the cache")
     loader("helpers.scratchdir").remove(dir)
 end
@@ -412,16 +412,16 @@ function M.coreCompilerGenerationsAreSharedBySources(): nil
         {
             "#!/bin/sh",
             "set -eu",
-            'out=$4; mkdir -p "$out"',
+            "out=$4; mkdir -p \"$out\"",
             ("count=$(cat '%s/builds' 2>/dev/null || echo 0); echo $((count + 1)) > '%s/builds'"):format(dir, dir),
-            ('printf "%%s\\n" "$3" >> %q'):format(dir .. "/builders"),
+            ("printf \"%%s\\n\" \"$3\" >> %q"):format(dir .. "/builders"),
             -- The source tree is unchanged if its deletions are staged mid-build.
-            ('if [ -f "%s/stage" ]; then git -C "%s/b" add -u -- src/removed.nupp; fi'):format(dir, dir),
+            ("if [ -f \"%s/stage\" ]; then git -C \"%s/b\" add -u -- src/removed.nupp; fi"):format(dir, dir),
             -- The builder `lacks` holds bundles a source that is gone.
-            ('if [ "$(cat "$3")" = "$(cat \'%s/lacks\' 2>/dev/null)" ]; then'):format(dir),
-            '    echo "guest build: missing source src/gone.nupp" >&2; exit 1',
+            ("if [ \"$(cat \"$3\")\" = \"$(cat '%s/lacks' 2>/dev/null)\" ]; then"):format(dir),
+            "    echo \"guest build: missing source src/gone.nupp\" >&2; exit 1",
             "fi",
-            'printf "NUPPCORE%s" "$(cat "$(dirname "$0")/../src/a.nupp")" > "$out/compiler.bundle"',
+            "printf \"NUPPCORE%s\" \"$(cat \"$(dirname \"$0\")/../src/a.nupp\")\" > \"$out/compiler.bundle\"",
             ("cp '%s/%s' \"$out/%s\""):format(dir, RUNTIME_FILE, RUNTIME_FILE),
             "",
         },
@@ -666,11 +666,11 @@ local function buildASecondStage(pinned: any, handoff: any, repair: any): any
             {
                 "#!/bin/sh",
                 "set -eu",
-                'out=$4; mkdir -p "$out"',
-                'if [ -e "$2.refuse" ]; then echo "bad catalog" > "$out/.catalog-facts-incompatible"; fi',
-                'if [ ! -e "$2.omit" ]; then echo "facts" > "$out/catalog-facts"; fi',
-                ('printf "%%s\\n" "$3" >> %q'):format(dir .. "/builders"),
-                'printf "NUPPCORE built by %s" "$(cat "$3")" > "$out/compiler.bundle"',
+                "out=$4; mkdir -p \"$out\"",
+                "if [ -e \"$2.refuse\" ]; then echo \"bad catalog\" > \"$out/.catalog-facts-incompatible\"; fi",
+                "if [ ! -e \"$2.omit\" ]; then echo \"facts\" > \"$out/catalog-facts\"; fi",
+                ("printf \"%%s\\n\" \"$3\" >> %q"):format(dir .. "/builders"),
+                "printf \"NUPPCORE built by %s\" \"$(cat \"$3\")\" > \"$out/compiler.bundle\"",
                 ("cp '%s' \"$out/%s\""):format(runtime, RUNTIME_FILE),
                 "",
             },

@@ -1747,7 +1747,7 @@ local function described(result: any, catalog: any): nil
     local keys = catalog and definitionkeys.of(catalog) or {}
     local digests: {[string]: string} = {}
     for _, module in ipairs(catalog and catalog.modules or {}) do
-        digests[module.name] = module.interface or ""
+        digests[module.name] = module["interface"] or ""
     end
     for _, fn in ipairs(result.functions) do
         local owner = owners[(fn.owner as integer) + 1]

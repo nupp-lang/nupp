@@ -21,6 +21,7 @@ end
 -- what the call wrote, so an unchecked construction is one lowered as the
 -- call it was spelled as. Entries standing after a computed key used to go
 -- unchecked.
+-- base-passes: moved from `generatedloadtest.lua`, with this suite's helpers.
 function M.constructionsAfterAComputedKeyAreLowered(): nil
     local result = checked(
         [[

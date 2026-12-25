@@ -124,16 +124,16 @@ function M.theReadingFindsEachShapeOfEdge(): nil
         return #reaches(text, "src/nupp/compiler/example.nupp")
     end
 
-    assert(count('local cli = require("nupp.tools.cli")') > 0, "a literal require")
-    assert(count('local ok = pcall(require, "nupp.tools.fmt")') > 0, "a protected require")
-    assert(count('const {type Config} = require("nupp.tools.build.manifest")') > 0, "a type-only import")
-    assert(count('return require("nupp.tools." .. name)') > 0, "a computed name inside the tools")
-    assert(count('return require("nupp." .. name)') > 0, "a computed name that could reach them")
+    assert(count("local cli = require(\"nupp.tools.cli\")") > 0, "a literal require")
+    assert(count("local ok = pcall(require, \"nupp.tools.fmt\")") > 0, "a protected require")
+    assert(count("const {type Config} = require(\"nupp.tools.build.manifest\")") > 0, "a type-only import")
+    assert(count("return require(\"nupp.tools.\" .. name)") > 0, "a computed name inside the tools")
+    assert(count("return require(\"nupp.\" .. name)") > 0, "a computed name that could reach them")
     assert(count("return require(name)") > 0, "a name with no literal at all")
-    assert(count('local stamp = {"nupp.tools.fmt"}') > 0, "a module named as data")
-    assert(count('return require("nupp.compiler." .. name)') == 0, "a computed name inside the compiler")
-    assert(count('local check = require("nupp.compiler.check")') == 0, "an edge inside the compiler")
-    assert(count('local worker = "/build/nupp/tools/main.lua"') == 0, "a path is not a module")
+    assert(count("local stamp = {\"nupp.tools.fmt\"}") > 0, "a module named as data")
+    assert(count("return require(\"nupp.compiler.\" .. name)") == 0, "a computed name inside the compiler")
+    assert(count("local check = require(\"nupp.compiler.check\")") == 0, "an edge inside the compiler")
+    assert(count("local worker = \"/build/nupp/tools/main.lua\"") == 0, "a path is not a module")
 end
 
 -- Core sources may use the checked graph frontend, but never the frozen tools.
@@ -198,15 +198,15 @@ function M.theCoreBoundaryReadingRejectsFrozenImports(): nil
     end
 
     for _, name in ipairs({"legacylower", "legacyemit", "legacyimage", "convert"}) do
-        assert(count('local tool = require("nupp.compiler.vm.' .. name .. '")') > 0, name)
+        assert(count("local tool = require(\"nupp.compiler.vm." .. name .. "\")") > 0, name)
     end
-    assert(count('return pcall(require, "nupp.compiler.vm.legacylower")') > 0, "protected import")
-    assert(count('return require("nupp.compiler.vm." .. name)') > 0, "computed compiler module")
-    assert(count('return require(name)') > 0, "unproven dynamic import")
-    assert(count('const {type Tool} = require("nupp.compiler.vm.legacylower")') > 0, "type-only import")
-    assert(count('const graph = require("nupp.compiler.vm.graph")') == 0, "shared graph")
-    assert(count('local arm = require("nupp.compiler.s0.arm64")') == 0, "owned backend")
-    assert(count('-- require("nupp.compiler.vm.legacylower")') == 0, "comments are not imports")
+    assert(count("return pcall(require, \"nupp.compiler.vm.legacylower\")") > 0, "protected import")
+    assert(count("return require(\"nupp.compiler.vm.\" .. name)") > 0, "computed compiler module")
+    assert(count("return require(name)") > 0, "unproven dynamic import")
+    assert(count("const {type Tool} = require(\"nupp.compiler.vm.legacylower\")") > 0, "type-only import")
+    assert(count("const graph = require(\"nupp.compiler.vm.graph\")") == 0, "shared graph")
+    assert(count("local arm = require(\"nupp.compiler.s0.arm64\")") == 0, "owned backend")
+    assert(count("-- require(\"nupp.compiler.vm.legacylower\")") == 0, "comments are not imports")
 end
 
 return M

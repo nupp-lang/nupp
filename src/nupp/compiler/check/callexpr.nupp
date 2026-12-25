@@ -183,14 +183,14 @@ local function stringFormatIntrinsic(c, callee): boolean
     end
     local base = syntaxview.read(c.view, callee, "obj")
     local token = base and F.NameExpr.is(c.view, base) and F.NameExpr.token(c.view, base) or nil
-    local global = c.env and c.env.globals and c.env.globals.string
+    local globalValue = c.env and c.env.globals and c.env.globals.string
     local resolved = token and c.lookupEntry(token.text) or nil
 
     return token ~= nil
         and token.text == "string"
-        and global ~= nil
+        and globalValue ~= nil
         and resolved ~= nil
-        and resolved.definition == global.definition
+        and resolved.definition == globalValue.definition
 end
 
 local function debugFormatPlan(format: string): any
@@ -1656,7 +1656,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             local selectorText = selectorToken and selectorToken.text or ""
             local counts = selector
                 and F.StringLit.is(c.view, selector)
-                and (selectorText == '"#"' or selectorText == "'#'")
+                and (selectorText == "\"#\"" or selectorText == "'#'")
             local selected: integer? = nil
             if selector and F.NumberLit.is(c.view, selector) then
                 selected = tonumber((selectorText:gsub("_", ""))) as integer

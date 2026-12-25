@@ -361,7 +361,10 @@ put({}, "k", 1)
     testAssert.eq(known.summary.reads.p, nil, "the assigned table itself is not")
     testAssert.eq(known.summary.writes["p[*]"], true, "and it is written")
 
-    local contracted = parser.parse('@effects(reads = {"v"}, writes = {"p[*]"}, shapes = {"p"})\n' .. src, "test.nupp")
+    local contracted = parser.parse(
+        "@effects(reads = {\"v\"}, writes = {\"p[*]\"}, shapes = {\"p\"})\n" .. src,
+        "test.nupp"
+    )
     local diags = check.check(contracted, "test.nupp", sharedEnv, {})
     local found: any
     for _, diag in ipairs(diags) do
@@ -369,7 +372,7 @@ put({}, "k", 1)
             found = diag.msg
         end
     end
-    assert(found and found:find('reads = "q"', 1, true), "a contract without the key is refused: " .. tostring(found))
+    assert(found and found:find("reads = \"q\"", 1, true), "a contract without the key is refused: " .. tostring(found))
 end
 
 function test.calleeUsesTheSelectedConstructorSummary()

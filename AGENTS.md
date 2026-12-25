@@ -172,7 +172,7 @@ call for direct inspection. Compiler changes still select broadly.
 
 `.githooks/pre-push` refuses a push carrying source `nupp fmt` would rewrite, or
 a module path spelled inline that the `inline-module-path` lint would turn into an
-import, asking only about the files that push adds or changes. CI holds the whole
+import, asking only about the files that push adds or changes. The nightly run holds the whole
 tree to the same lint with `nupp check --deny inline-module-path`. `scripts/worktree` points
 `core.hooksPath` at it; an existing checkout enables it once with
 
@@ -184,7 +184,7 @@ It is the one CI failure that never needs judgement — there is a single
 formatted spelling and `nupp fmt --write` produces it — and the one most worth
 catching here, because several worktrees land on one trunk through one merge
 queue, and a queued run that fails on it holds up the PRs behind it. `git push
---no-verify` skips it; CI still asks.
+--no-verify` skips it, and then only the nightly run asks.
 
 C is laid out as PUC-Rio Lua's own C is (`.clang-format`): two-space
 indentation, braces on the line that opens them, `else` on the line after the
@@ -194,7 +194,7 @@ braced block, even a single statement. Within a function, a blank line goes befo
 `for`, `while`, `switch` and `do`, and before each `return` that follows other
 statements, except where the statement opens or closes its block
 (`.uncrustify.cfg`). `scripts/format-c --write` writes both, the hook refuses a
-push carrying C it would rewrite, and CI's first job checks the same whenever
+push carrying C it would rewrite, and `required-ci` checks the same whenever
 C or the formatting setup changed. `scripts/lint-c` holds the same files to a
 pinned clang-tidy (`.clang-tidy`, which gives the reason for each check it
 leaves out), in that job and in the hook for the C a push changes; suppress a
@@ -256,49 +256,38 @@ on `PATH` or uses the executable named by `CBMC`. See
   virtual machine or a remote host. Look for a local skill or README describing
   that machine's setup; how to set one up is machine-specific and stays out of
   this repository. Run the suites that cover the change on each platform it can
-  reach. CI does not run macOS for a push: a change is tested on a Mac before
-  it is pushed, and the nightly run is the backstop. Add the `ci:macos`
-  label to the PR to ask for it anyway. A pull request that changes the
-  runtime, the C bridge, child processes or bundles runs a Windows subset on
-  its own, and the `ci:windows` label asks for that subset on any other pull
-  request. A change that cannot behave
+  reach. CI builds and tests nothing for a pull request, on any platform; the
+  nightly run is the backstop. A change that cannot behave
   differently, such as most checker, compiler and library work, does not need
   this. A failure that appears only
   under emulation (x86-64 on ARM, for one) is checked against CI before the
   code is changed for it.
 - `./bin/nupp fixpoint` verifies that the compiler image rebuilds itself
   byte-identically, starting from the pinned stage-zero image. CI runs it
-  on trunk pushes, nightly and on dispatch, not for pull requests or task
-  branches, so run it locally before pushing a change to compiler sources.
-  Those runs, and merge-queue runs outside Windows, also skip the
-  compiler's second build with its own lowering: the fixpoint checks it,
-  and trunk and nightly runs build it.
-- What CI runs for a change is decided by `.github/scripts/classify-changes.lua`
-  from the paths it touches, and `required-ci` is the single status that
-  summarizes the run. A path no rule classifies selects the general jobs.
-  A pull request or task-branch run keeps only the Linux checks; macOS,
-  Windows and the fixpoint run in the merge queue on the commit it lands.
-  A pull request that changes the runtime, the C bridge, processes or bundles
-  also runs a Windows subset (legs marked `pr` in
-  `.github/scripts/compose-integration-matrix.lua`), and `required-ci` waits
-  on it.
-  The trunk push of a commit whose queue run passed keeps only the compiler
-  builds, fast checks and fixpoint receipt that save the trunk's caches.
-  The C proofs run only when a covered C source or header changes.
-  `tests/tools/repository/cichangeclassifiertest.nupp` and
-  `.github/ci-coverage.json` hold the classifier, the workflow and the test
-  groups to one account of what is covered.
+  only in the nightly run, so run it locally before pushing a change to
+  compiler sources.
+- A pull request and the merge queue run only `.github/workflows/checks.yml`:
+  the author checks, the CI coverage map and C formatting. It takes seconds,
+  builds nothing, and is the `required-ci` status. The local run is what shows
+  a change works, on each platform it can reach.
+- `.github/workflows/compiler.yml` runs everything else each night on `main`:
+  every suite on every platform, the fixpoint, the external corpus, the
+  benchmark runner, the GPU adapters and the C proofs. Its failures are listed
+  in one issue, "Nightly failures"; fix them forward. Start it by hand with
+  `gh workflow run compiler.yml --ref BRANCH`, as for a compiler release.
+- `.github/scripts/classify-changes.lua` names the surfaces a path reaches,
+  which is how `scripts/test-changed` and `scripts/validate-local` pick what to
+  run. `tests/tools/repository/cichangeclassifiertest.nupp` and
+  `.github/ci-coverage.json` hold the classifier, the nightly workflow and the
+  test groups to one account of what is covered.
 - Land finished work through a pull request into `main`. A ruleset holds
   `main` to a merge queue, so a direct push to it is refused. Push your
   branch by name, open its PR, and queue it at once with
-  `gh pr merge N --repo nupp-lang/nupp --auto`. The queue runs CI on
-  the PR merged with everything ahead of it and merges it when
-  `required-ci` passes. Whoever holds the thread fixes a red `main`
-  forward. The run you did here still comes first, which is why
-  "run the suites that cover what changed" above is the part worth being
-  strict about -- a queued run that fails drops the PR and delays the ones
-  behind it, and it is the slow way to learn something a focused local run
-  already knew.
+  `gh pr merge N --repo nupp-lang/nupp --auto`. The queue runs the short
+  checks on the PR merged with everything ahead of it and merges it when
+  `required-ci` passes. Nothing after your local run catches a broken suite
+  before it is on `main`, so be strict about "run the suites that cover what
+  changed" above.
 - The PR's author queues it as soon as the local run passes on the platforms
   the change can reach. Nobody else is waiting to merge it. A PR left open,
   unqueued, for a run on its branch to turn green is how ten of them came to
@@ -386,12 +375,11 @@ Keep acceptance checks, local validation, CI, holds and manual decisions.
   says.
 - `main` requires every review thread to be resolved. Once the push
   that fixes a finding is up, reply on its thread and resolve it.
-- A PR that touches macOS-specific paths, or that has `ci:macos`,
-  runs on this repository's Mac lane, since CI runs no macOS for a branch.
+- A PR that touches macOS-specific paths runs on this repository's Mac lane,
+  since CI runs no macOS for a branch.
   Other lanes take the rest.
-- The red base step counts only a failing `required-ci` on a `main` push.
-  A failing nightly or measurements run gets its own fix and stops no other
-  work.
+- The red base step has no `main` push run to read. A failing nightly or
+  measurements run gets its own fix and stops no other work.
 
 ## Avoozl settings
 

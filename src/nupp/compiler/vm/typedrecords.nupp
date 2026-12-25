@@ -39,7 +39,7 @@ end
 --- `store` and `load` write and read field `offset` as a `word`, and `skip`
 --- emits nothing.
 export record Access
-    kind: 'new' | 'store' | 'load' | 'skip'
+    kind: "new" | "store" | "load" | "skip"
     object: Object
     offset: integer
     word: string

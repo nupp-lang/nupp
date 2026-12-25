@@ -23,6 +23,7 @@ local function reported(source: string, name: string): string
     return table.concat(actual, " ")
 end
 
+-- base-passes: moved from `overloaddoctest.lua`, with this suite's helpers.
 function M.everyOverloadGuideExampleChecksAsDocumented(): nil
     local file = io.open(ROOT .. "/docs/learn/language/types/overloads.md", "rb")
     if file == nil then

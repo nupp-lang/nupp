@@ -12,7 +12,7 @@ local PROJECT_PATHS = {"/project/producer.nupp", "/project/consumer.nupp", "/pro
 
 local function semantic(name: any, exported: any): any
     return {
-        interface = {
+        ["interface"] = {
             type = T.shape({
                 {name = "value", read = exported}
             }),
@@ -952,7 +952,7 @@ end
     testAssert.eq(#parsed.errors, 0, "producer syntax")
     local diagnostics, moduleType, exports = check.check(parsed, path, env, {moduleName = "producer"})
     testAssert.eq(#diagnostics, 0, "producer diagnostics")
-    local semantics = {producer = {interface = {type = moduleType}, exports = exports, path = path}}
+    local semantics = {producer = {["interface"] = {type = moduleType}, exports = exports, path = path}}
     local image = assert(encode(semantics))
     local decoded = assert(interfaceimage.decode(image)).producer
     local resolve = env.resolveModuleExports
@@ -999,7 +999,7 @@ function M.inferredRetentionSurvivesWorkerInterfacesAndImportCalls(): nil
             assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
         end
 
-        return {interface = {type = moduleType}, exports = exports, path = filename}
+        return {["interface"] = {type = moduleType}, exports = exports, path = filename}
     end
 
     local producer = checked(
@@ -1068,7 +1068,7 @@ function M.refusesUnsupportedWrittenDefaults(): nil
     testAssert.eq(#parsed.errors, 0, "producer syntax")
     local diagnostics, moduleType, exports = check.check(parsed, path, env, {moduleName = "producer"})
     testAssert.eq(#diagnostics, 0, "producer diagnostics")
-    local image, problem = encode({producer = {interface = {type = moduleType}, exports = exports, path = path}})
+    local image, problem = encode({producer = {["interface"] = {type = moduleType}, exports = exports, path = path}})
     testAssert.eq(image, nil, "an unsupported default refuses the whole interface")
     assert(problem:find("unsupported generic default", 1, true), problem)
 end

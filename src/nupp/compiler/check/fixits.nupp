@@ -258,7 +258,7 @@ export function new(result: state.Parse, env: state.Env?, view: syntaxview.View)
                     local text = strTok and strTok.text or ""
                     found[
                         #found + 1
-                    ] = {stat = stat, name = names[1].text, module = text:match('^"(.*)"$') or text:match("^'(.*)'$")}
+                    ] = {stat = stat, name = names[1].text, module = text:match("^\"(.*)\"$") or text:match("^'(.*)'$")}
                 end
             end
         end

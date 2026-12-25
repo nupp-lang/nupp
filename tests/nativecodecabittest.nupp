@@ -33,6 +33,7 @@ local function declared(parsed: any, name: string): any
     return nil
 end
 
+-- base-passes: moved from `nativecodecabittest.lua`, with this suite's helpers.
 function M.checkedDeclarationsMatchTheMeasuredDarwinCLayouts(): nil
     for _, spec in ipairs(SPECIFICATIONS) do
         local name = "nupp.runtime.core." .. spec[1]

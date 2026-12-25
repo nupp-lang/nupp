@@ -1147,7 +1147,7 @@ end
 function M.aNarrowUnsignedLoadAccumulatesIntoASignedWidthInsideGpu(): nil
     local body = table.concat(
         {
-            'local span = require("bytes.span")',
+            "local span = require(\"bytes.span\")",
             "@gpu",
             "local function sum(borrows input: span.Span<uint8>, factor: int32): int32",
             "   local carry: int32 = 0",

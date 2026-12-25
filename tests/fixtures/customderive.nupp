@@ -17,24 +17,22 @@ function labels.derive(info: types.derive.Info): types.derive.Result<any>
         return derive2.error("Label can be derived only for records", info.reference)
     end
 
-    return derive2.implement{
+    return derive2.implement({
         methods = {
-            label = derive2.member{
+            label = derive2.member({
                 signature = types2.functiontype(
                     types2.pack({
                         info.ownertype
                     }),
-                    types2.pack({
-                        types2.string
-                    })
+                    types2.pack({types2.string})
                 ),
-                forward = derive2.forward{
+                forward = derive2.forward({
                     helper = derive2.helper(labels, "render"),
                     arguments = {derive2.constant(info.name)},
-                },
-            },
+                }),
+            }),
         },
-    }
+    })
 end
 
 @derive(labels.derive)

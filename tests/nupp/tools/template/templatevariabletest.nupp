@@ -22,14 +22,18 @@ local function refusal(read: template.Manifest, supplied: {[string]: string}?): 
     return tostring(err)
 end
 
+-- base-passes: moved from `templatevariabletest.lua`, with this suite's helpers.
 function M.aDeclaredPatternIsEnforcedInTheTemplatesOwnWords(): nil
-    local read = manifest('return {variables = {name = {pattern = "^[a-z]+$", invalid = "lowercase only, please"}}}')
+    local read = manifest(
+        "return {variables = {name = {pattern = \"^[a-z]+$\", invalid = \"lowercase only, please\"}}}"
+    )
     local values, err = template.values(read, "Not Lower", "d")
     test.eq(values, nil, "a value outside the pattern is refused")
     test.eq(err, "lowercase only, please", "in the template's own sentence")
     test(template.values(read, "fine", "d") ~= nil, "and a matching one is not")
 end
 
+-- base-passes: moved from `templatevariabletest.lua`, with this suite's helpers.
 function M.moduleNameIsTheProjectNameInLuacase(): nil
     local values = template.values(manifest("return {}"), "my-lib", "somewhere/my-lib")
     if values == nil then
@@ -40,13 +44,15 @@ function M.moduleNameIsTheProjectNameInLuacase(): nil
     test.eq(values.directory, "somewhere/my-lib", "the directory is the destination")
 end
 
+-- base-passes: moved from `templatevariabletest.lua`, with this suite's helpers.
 function M.settingADerivedNameIsRefusedRatherThanIgnored(): nil
     local err = refusal(manifest("return {}"), {name = "other"})
     test(err:find("derived from the project name", 1, true) ~= nil, err)
 end
 
+-- base-passes: moved from `templatevariabletest.lua`, with this suite's helpers.
 function M.aRequiredVariableWithNoValueSaysWhatItIsFor(): nil
-    local err = refusal(manifest('return {variables = {author = {required = true, description = "who wrote it"}}}'))
+    local err = refusal(manifest("return {variables = {author = {required = true, description = \"who wrote it\"}}}"))
     test(err:find("who wrote it", 1, true) ~= nil, err)
     test(err:find("--set author=", 1, true) ~= nil, err)
 end

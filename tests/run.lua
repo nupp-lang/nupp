@@ -3108,9 +3108,9 @@ local PROCESS_ISOLATED = {
 
 local processCalls = {
     'require("nupp.workers")',
-    "require('nupp.workers')",
+    "require(\"nupp.workers\")",
     'require("io.internal.process")',
-    "require('io.internal.process')",
+    "require(\"io.internal.process\")",
     -- Reaching into the loader is process-shaped whether or not a process is
     -- started. A suite that clears a module to prove it loads lazily, injects a
     -- loader, or writes a global through `rawset` is mutating what every other

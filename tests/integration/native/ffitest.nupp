@@ -118,8 +118,8 @@ function M.theCNamespaceHoldsWhatThisFileDeclared(): nil
         diagsOf(
             table.concat(
                 {
-                    'local ffi = require("ffi")',
-                    'ffi.cdef[[int nuppProbeDeclared(int);]]',
+                    "local ffi = require(\"ffi\")",
+                    "ffi.cdef([[int nuppProbeDeclared(int);]])",
                     "local n: integer = ffi.C.nuppProbeDeclared(1)",
                 },
                 "\n"
@@ -131,7 +131,7 @@ function M.theCNamespaceHoldsWhatThisFileDeclared(): nil
 
     testAssert.eq(
         diagsOf(
-            table.concat({'local ffi = require("ffi")', "local n: integer = ffi.C.nuppProbeNeverDeclared(1)",}, "\n")
+            table.concat({"local ffi = require(\"ffi\")", "local n: integer = ffi.C.nuppProbeNeverDeclared(1)",}, "\n")
         ),
         "NUPP2004",
         "a symbol this file never declared is not"
@@ -145,8 +145,8 @@ function M.anotherProgramsDeclarationsAreNotVisible(): nil
         diagsOf(
             table.concat(
                 {
-                    'local ffi = require("ffi")',
-                    'ffi.cdef[[int nuppLeakProbe(int);]]',
+                    "local ffi = require(\"ffi\")",
+                    "ffi.cdef([[int nuppLeakProbe(int);]])",
                     "local n: integer = ffi.C.nuppLeakProbe(1)",
                 },
                 "\n"
@@ -157,7 +157,7 @@ function M.anotherProgramsDeclarationsAreNotVisible(): nil
     )
 
     testAssert.eq(
-        diagsOf(table.concat({'local ffi = require("ffi")', "local n: integer = ffi.C.nuppLeakProbe(1)",}, "\n")),
+        diagsOf(table.concat({"local ffi = require(\"ffi\")", "local n: integer = ffi.C.nuppLeakProbe(1)",}, "\n")),
         "NUPP2004",
         "a program that declared nothing does not"
     )
@@ -168,8 +168,8 @@ function M.checkingTheSameSourceTwiceKeepsItsDeclarations(): nil
     -- nothing new. The names have to come back anyway.
     local source = table.concat(
         {
-            'local ffi = require("ffi")',
-            'ffi.cdef[[int nuppRepeatProbe(int);]]',
+            "local ffi = require(\"ffi\")",
+            "ffi.cdef([[int nuppRepeatProbe(int);]])",
             "local n: integer = ffi.C.nuppRepeatProbe(1)",
         },
         "\n"
@@ -185,8 +185,8 @@ function M.aGuardedCdefStillDeclares(): nil
         diagsOf(
             table.concat(
                 {
-                    'local ffi = require("ffi")',
-                    'pcall(ffi.cdef, "int nuppGuardedProbe(int);")',
+                    "local ffi = require(\"ffi\")",
+                    "pcall(ffi.cdef, \"int nuppGuardedProbe(int);\")",
                     "local n: integer = ffi.C.nuppGuardedProbe(1)",
                 },
                 "\n"
@@ -202,9 +202,9 @@ function M.ffiLoadCarriesTheSameNamespace(): nil
         diagsOf(
             table.concat(
                 {
-                    'local ffi = require("ffi")',
-                    'ffi.cdef[[int nuppLoadProbe(int);]]',
-                    'local lib = ffi.load("probe")',
+                    "local ffi = require(\"ffi\")",
+                    "ffi.cdef([[int nuppLoadProbe(int);]])",
+                    "local lib = ffi.load(\"probe\")",
                     "local n: integer = lib.nuppLoadProbe(1)",
                 },
                 "\n"
@@ -218,8 +218,8 @@ function M.ffiLoadCarriesTheSameNamespace(): nil
         diagsOf(
             table.concat(
                 {
-                    'local ffi = require("ffi")',
-                    'local lib = ffi.load("probe")',
+                    "local ffi = require(\"ffi\")",
+                    "local lib = ffi.load(\"probe\")",
                     "local n: integer = lib.nuppUndeclaredThroughLoad(1)",
                 },
                 "\n"
@@ -232,13 +232,13 @@ end
 
 function M.unsignedBytePointerCastsAreIndexableUnderUnsafe(): nil
     -- "unsigned char *" and "uint8_t *" name the bytes of a value, not text
-    local V = P .. "\nlocal ffi = require('ffi')\nlocal v = P(1.0, 2.0)\n"
+    local V = P .. "\nlocal ffi = require(\"ffi\")\nlocal v = P(1.0, 2.0)\n"
     testAssert.eq(
         diagsOf(
             V .. table.concat(
                 {
-                    "local raw = ffi.cast('unsigned char*', v)",
-                    "local raw2 = ffi.cast('uint8_t*', v)",
+                    "local raw = ffi.cast(\"unsigned char*\", v)",
+                    "local raw2 = ffi.cast(\"uint8_t*\", v)",
                     "@unsafe do",
                     "   local a: uint32 = raw[0]",
                     "   local b: uint32 = raw2[4]",
@@ -250,13 +250,13 @@ function M.unsignedBytePointerCastsAreIndexableUnderUnsafe(): nil
         ),
         ""
     )
-    testAssert.eq(diagsOf(V .. "local raw = ffi.cast('unsigned char*', v)\nlocal a = raw[0]"), "NUPP2604")
+    testAssert.eq(diagsOf(V .. "local raw = ffi.cast(\"unsigned char*\", v)\nlocal a = raw[0]"), "NUPP2604")
     testAssert.eq(
-        diagsOf(V .. "local raw = ffi.cast('unsigned char*', v)\n@unsafe do\n   raw[0] = 300\nend"),
+        diagsOf(V .. "local raw = ffi.cast(\"unsigned char*\", v)\n@unsafe do\n   raw[0] = 300\nend"),
         "NUPP2001"
     )
     -- a plain char pointer is still text
-    testAssert.eq(diagsOf(V .. "local text = ffi.cast('const char*', v)\nlocal s: cstring = text"), "")
+    testAssert.eq(diagsOf(V .. "local text = ffi.cast(\"const char*\", v)\nlocal s: cstring = text"), "")
 end
 
 return M

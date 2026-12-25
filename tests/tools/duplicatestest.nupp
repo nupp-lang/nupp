@@ -45,8 +45,8 @@ end
 
 function M.findsSectionsInsideDifferentLargerFunctions(): nil
     local report = audit({
-        ["a.nupp"] = fn("first", 'print("first")\n' .. BODY),
-        ["b.nupp"] = fn("second", 'warn("second")\n' .. BODY),
+        ["a.nupp"] = fn("first", "print(\"first\")\n" .. BODY),
+        ["b.nupp"] = fn("second", "warn(\"second\")\n" .. BODY),
     })
     assert(#report.groups == 1)
     assert(report.groups[1].occurrences[1].kind == "block")
@@ -54,7 +54,7 @@ function M.findsSectionsInsideDifferentLargerFunctions(): nil
 end
 
 function M.keepsMembersGlobalsTypesAndLiteralValues(): nil
-    local body = 'local result: string = api.read(value)\nreturn result .. "suffix"\n'
+    local body = "local result: string = api.read(value)\nreturn result .. \"suffix\"\n"
     for _, other in ipairs({
         body:gsub("read", "write"),
         body:gsub("api", "other"),
@@ -88,7 +88,7 @@ function M.includesThirdCopiesWhenTwoShareALongerPrefix(): nil
     local report = audit({
         ["a.nupp"] = fn("first", common .. "return twice\n"),
         ["b.nupp"] = fn("second", common .. "return twice\n"),
-        ["c.nupp"] = fn("third", common .. 'print("other")\n')
+        ["c.nupp"] = fn("third", common .. "print(\"other\")\n")
     })
     assert(#report.groups == 2)
     assert(#report.groups[1].occurrences == 2)
@@ -145,7 +145,7 @@ function M.budgetAndOutputLimitAreExplicit(): nil
         {
             ["a.nupp"] = fn("first", common .. "return twice\n"),
             ["b.nupp"] = fn("second", common .. "return twice\n"),
-            ["c.nupp"] = fn("third", common .. 'print("other")\n')
+            ["c.nupp"] = fn("third", common .. "print(\"other\")\n")
         },
         {minTokens = 10, minLines = 2, maxGroups = 1}
     )
@@ -204,7 +204,7 @@ function M.rejectsMalformedOptions(): nil
 end
 
 function M.snippetLimitPreservesMultibyteCharacters(): nil
-    local body = 'return "' .. string.rep("x", 1991) .. '😀tail"\n'
+    local body = "return \"" .. string.rep("x", 1991) .. "😀tail\"\n"
     local report = audit({["a.nupp"] = fn("first", body), ["b.nupp"] = fn("second", body)}, {
         minTokens = 2,
         minLines = 1

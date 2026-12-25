@@ -759,7 +759,7 @@ function expr.install(c: state.Checker): nil
         local at: any = F.OrExitExpr.exitToken(c.view, node) or node
         local dynamic: any = node
         if c.result.declaredModuleName and #c.retStack == 0 then
-            c.diag("NUPP1002", at, "a declared module exports declarations and has no top-level return")
+            c.diag("NUPP1002", at, "a module returns its value once, at the end of the file")
             return
         end
         if c.constructorFieldStack[#c.constructorFieldStack] then
@@ -1496,56 +1496,6 @@ function expr.install(c: state.Checker): nil
                         )
                         node.ownershipCaptureReported = true
                     end
-                end
-            end
-            if entry and entry.globalModule and entry.globalModule ~= c.result.moduleName then
-                c.result.implicitSideEffects[entry.globalModule] = true
-            end
-            if not entry and c.env and c.env.resolveProjectValue then
-                local valueType, valueDef, valueErr, sideEffectModule, conflicts = c.env.resolveProjectValue(
-                    c.env,
-                    c.filename,
-                    nameText
-                )
-                if valueType then
-                    -- A global struct's ctype is created by the module that declares
-                    -- it, so reaching the name means that module has to have been
-                    -- loaded.
-                    if sideEffectModule then
-                        c.result.implicitSideEffects[sideEffectModule] = true
-                    end
-                    c.markToken(nameTok, valueDef, valueType, valueDef and valueDef.kind or "variable")
-                    return valueType
-                elseif valueErr then
-                    local related, seen = {}, {}
-                    for _, conflict in ipairs(conflicts or {}) do
-                        local definition = conflict.definition
-                        local key = definition
-                            and (
-                                tostring(
-                                    definition.filename
-                                ) .. ":" .. tostring(definition.token and definition.token.offset)
-                            )
-                            or tostring(conflict)
-                        if not seen[key] then
-                            seen[key] = true
-                            local item = c.related(definition, "conflicting global value declared here")
-                            if item then
-                                related[#related + 1] = item
-                            end
-                        end
-                    end
-                    c.diag(
-                        "NUPP2104",
-                        node,
-                        ("ambiguous global %q; a project global must be unique"):format(nameText),
-                        nil,
-                        {
-                            related = related,
-                            help = "make all but one declaration local or attach " .. "them to their module tables"
-                        }
-                    )
-                    return T.any
                 end
             end
             c.markToken(

@@ -4,6 +4,7 @@ local check = require("assert")
 local bounded = require("io.internal.boundedcache")
 local M = {}
 
+-- base-passes: moved from `boundedcachetest.lua`, with this suite's helpers.
 function M.promotionAndReplacementPreserveTheEvictionOrder(): nil
     local cache = bounded.create<string>(2)
     cache:put("first", "one")
@@ -18,6 +19,7 @@ function M.promotionAndReplacementPreserveTheEvictionOrder(): nil
     check.eq(cache:get("first"), "replacement")
 end
 
+-- base-passes: moved from `boundedcachetest.lua`, with this suite's helpers.
 function M.independentCachesDoNotShareKeysOrEvictions(): nil
     local paths, uris = bounded.create<string>(1), bounded.create<string>(1)
     paths:put("same", "path")
@@ -29,6 +31,7 @@ function M.independentCachesDoNotShareKeysOrEvictions(): nil
     check.eq(paths:get("other"), "next")
 end
 
+-- base-passes: moved from `boundedcachetest.lua`, with this suite's helpers.
 function M.zeroCapacityRetainsNoEntry(): nil
     local cache = bounded.create<string>(0)
     cache:put("first", "one")

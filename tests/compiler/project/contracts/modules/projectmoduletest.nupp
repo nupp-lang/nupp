@@ -8,7 +8,7 @@ local M = {}
 
 function M.moduleChecksAgainstPartialCycleInterfacesAreCheckedAgain(): nil
     local files = {
-        ["nupp.lua"] = 'return {include = {"."}}\n',
+        ["nupp.lua"] = "return {include = {\".\"}}\n",
         [
             "m.nupp"
         ] = [[
@@ -74,15 +74,15 @@ end
 -- `MessageBus`, not a second one.
 function M.recheckingACarriedModuleKeepsItsTypes(): nil
     local files = {
-        ["nupp.lua"] = 'return {include = {"."}}\n',
+        ["nupp.lua"] = "return {include = {\".\"}}\n",
         [
             "latebus.nupp"
-        ] = 'module latebus\n\nconst events = require("events")\n\n'
+        ] = "module latebus\n\nconst events = require(\"events\")\n\n"
         .. "export function make(bus: events.MessageBus<integer>): string\n"
-        .. '    return bus:count() == 0 and "empty" or "full"\nend\n',
+        .. "    return bus:count() == 0 and \"empty\" or \"full\"\nend\n",
         [
             "main.nupp"
-        ] = 'const events = require("events")\nconst latebus = require("latebus")\n\n'
+        ] = "const events = require(\"events\")\nconst latebus = require(\"latebus\")\n\n"
         .. "const bus: events.MessageBus<integer> = events.MessageBus()\nprint(latebus.make(bus))\n",
     }
     local dir = tempProject(files)
@@ -114,7 +114,7 @@ function M.recheckingACarriedModuleKeepsItsTypes(): nil
 end
 
 function M.moduleSourceChecksReuseOnlyMatchingSourceAndContext(): nil
-    local dir = tempProject({["nupp.lua"] = 'return {include = {"."}}\n'})
+    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n"})
     local env = compilerEnv.new(dir, {cache = false})
     local path = dir .. "/sample.nupp"
     local source = "module sample\nexport const value: integer = 1\n"
@@ -152,7 +152,7 @@ function M.moduleSourceChecksReuseOnlyMatchingSourceAndContext(): nil
 end
 
 function M.bundledSourcesShareTheirPendingAndCompletedExports(): nil
-    local dir = tempProject({["nupp.lua"] = 'return {include = {"."}}\n'})
+    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n"})
     local env = compilerEnv.new(dir, {cache = false})
     local loaded = assert(env.bundled.types, "the types facade checks through its bundled dependency cycle")
     assert(loaded == env.loadedPaths.types, "the bundled cache and lifecycle share one completed record")
@@ -178,8 +178,8 @@ end
 
 function M.warmingBundledMetadataPreservesProjectModulePrecedence(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return {include = {"."}}\n',
-        ["ffi.nupp"] = 'module ffi\nexport const projectOnly = "project"\n',
+        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        ["ffi.nupp"] = "module ffi\nexport const projectOnly = \"project\"\n",
     })
     local env = compilerEnv.new(dir, {cache = false})
     local bundled = assert(env.bundled.ffi)
@@ -193,7 +193,7 @@ end
 
 function M.malformedBundledDeclarationsAreRefusedInBothProfiles(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local dir = tempProject({["nupp.lua"] = 'return {include = {"."}}\n'})
+    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n"})
     local environments = {
         compilerEnv.new(dir, {
             cache = false
@@ -223,7 +223,7 @@ function M.malformedBundledDeclarationsAreRefusedInBothProfiles(): nil
 end
 
 function M.moduleSourceCheckFailuresReleaseTheirPendingEntry(): nil
-    local dir = tempProject({["nupp.lua"] = 'return {include = {"."}}\n'})
+    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n"})
     local env = compilerEnv.new(dir, {cache = false})
     local path = dir .. "/sample.nupp"
     local source = "module sample\nexport const value: integer = 1\n"
@@ -249,9 +249,12 @@ function M.moduleSourceCheckFailuresReleaseTheirPendingEntry(): nil
         not replaced and env.loaded.sample == completed and env.loadedPaths[path] == completed,
         "a thrown replacement restores the completed record it temporarily owned"
     )
-    local _, broken = compilerEnv.checkModuleSource(env, path, "module sample\nexport const value: integer = 'bad'\n", {
-        moduleName = "sample"
-    })
+    local _, broken = compilerEnv.checkModuleSource(
+        env,
+        path,
+        "module sample\nexport const value: integer = \"bad\"\n",
+        {moduleName = "sample"}
+    )
     assert(#broken > 0 and not env.loaded.sample.inProgress, "diagnostic failures complete their module record")
     local _, recovered = compilerEnv.checkModuleSource(env, path, source, {moduleName = "sample"})
     testAssert.eq(#recovered, 0, "corrected source can replace the failed check")

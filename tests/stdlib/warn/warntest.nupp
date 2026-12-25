@@ -91,7 +91,7 @@ function M.checkedGlobalAndRequireShareOneFunction(): nil
     local program: any = loader("program")
     local root: string = loader("helpers.paths").tests .. "/.."
     local env: any = loader("nupp.compiler.project.env").new(root)
-    local source = 'local direct = warn\nlocal imported = require("warn")\nreturn direct == imported'
+    local source = "local direct = warn\nlocal imported = require(\"warn\")\nreturn direct == imported"
     local parsed: any = parser.parse(source, "warning-identity.nupp")
     test.eq(#parsed.errors, 0)
     local diagnostics: any = checker.check(parsed, "warning-identity.nupp", env)
@@ -100,7 +100,7 @@ function M.checkedGlobalAndRequireShareOneFunction(): nil
     test.eq(program.run(parsed, "warning-identity"), true)
 
     local shadowed: any = parser.parse(
-        'local warn = function(message: string): string return message end\nreturn warn("local")',
+        "local warn = function(message: string): string return message end\nreturn warn(\"local\")",
         "warning-shadow.nupp"
     )
     test.eq(#checker.check(shadowed, "warning-shadow.nupp", env), 0)

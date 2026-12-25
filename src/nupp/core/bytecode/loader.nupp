@@ -5,7 +5,7 @@ The loader's admission of an image's code section
 (specs/design/planning/rewrite-core/typed-bytecode.md#verification-and-trust):
 it decodes each function's words, constant pool, frame layout table and cited
 facts, and admits the functions only once nupp.core.bytecode.verify has
-verified every one of them against the others and the image's interface.
+verified every one of them against the others and the image's iface.
 
 The section is a function count word, then for each function: its code's word
 count and words, its pool (nupp.core.bytecode.pool), its frame layout table
@@ -109,12 +109,12 @@ export function decode(section: {integer}): {verify.Function}
 end
 
 --- Admits the code section `section` under the opcode table `codes`: its
---- functions, once each has been verified against `interface`.
+--- functions, once each has been verified against `iface`.
 ---
 --- @raises string `verify: FUNCTION@WORD: why` for a function that breaks a
 --- rule, or a decoding failure
-export function load(codes: words.Table, section: {integer}, interface: Interface?): verify.Image
-    local given: Interface = interface or {}
+export function load(codes: words.Table, section: {integer}, iface: Interface?): verify.Image
+    local given: Interface = iface or {}
     local functions = decode(section)
     local signatures = given.signatures or {}
     for index, fn in ipairs(functions) do

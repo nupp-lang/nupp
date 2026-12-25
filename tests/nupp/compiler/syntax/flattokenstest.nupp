@@ -26,7 +26,8 @@ export function triviaAreTokensOfTheirOwnKinds(): nil
     )
     test.eq(described("\239\187\191#!/bin/nupp\nx"), "bom@1 hashbang@4 name@16 eof@17")
     test.eq(described(""), "eof@1")
-    test.eq(described("a && !b"), "name@1 whitespace@2 and@3 whitespace@5 not@6 name@7 eof@8")
+    test.eq(described("a and not b"), "name@1 whitespace@2 and@3 whitespace@6 not@7 whitespace@10 name@11 eof@12")
+    test.eq(described("export switch"), "export@1 whitespace@7 switch@8 eof@14")
 end
 
 export function everyKindFitsAByteAndTriviaComeFirst(): nil
@@ -42,7 +43,7 @@ end
 
 export function flatTokensMatchTheTokenTables(): nil
     local source = "local t = {a = 1, [[s]], `x${y}`}\n--[[ long\ncomment ]] return t?.a ?? 0x1F\n$bad\n"
-    local tokens = lexer.lex(source)
+    local tokens = lexer.lex(source, filename)
     local flat, errors = lexer.flat(source)
     test.eq(#errors, 1, "flat reports the errors lex does")
     local at: integer = 0

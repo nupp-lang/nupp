@@ -234,7 +234,7 @@ function M.methodsAreHoisted(): nil
                     "    n: integer",
                     "end",
                     "function W:a(): integer",
-                    "    return self:b('no')",
+                    "    return self:b(\"no\")",
                     "end",
                     "function W:b(x: integer): integer",
                     "    return x",
@@ -277,7 +277,7 @@ function M.moduleFunctionsAreHoisted(): nil
                 {
                     "local m = {}",
                     "function m.first(): integer",
-                    "    return m.second('wrong')",
+                    "    return m.second(\"wrong\")",
                     "end",
                     "function m.second(value: integer): integer",
                     "    return value",
@@ -296,7 +296,7 @@ function M.moduleFunctionsAreHoisted(): nil
         diagsOf(
             table.concat(
                 {
-                    "local T = require('nupp.compiler.types')",
+                    "local T = require(\"nupp.compiler.types\")",
                     "local type Type = T.Type",
                     "local m = {}",
                     "function m.first(value: Type): Type",
@@ -319,7 +319,7 @@ function M.moduleFunctionsAreHoisted(): nil
                     "local m = {}",
                     "if true then",
                     "    function m.first(): integer",
-                    "        return m.second('wrong')",
+                    "        return m.second(\"wrong\")",
                     "    end",
                     "    function m.second(value: integer): integer",
                     "        return value",
@@ -360,21 +360,21 @@ end
 -- that dispatches on `kind` is checked against the vocabulary rather than
 -- trusted with it: reading a field belonging to another kind is an error.
 function M.perKindNodesAreADiscriminatedUnion(): nil
-    local cstModule = "local cst = require('nupp.compiler.syntax.cst')\n"
+    local cstModule = "local cst = require(\"nupp.compiler.syntax.cst\")\n"
     testAssert.eq(
         diagsOf(
             cstModule .. table.concat(
                 {
                     "local function describe(n: cst.Node): string",
                     "    local kind = n.kind",
-                    "    if kind == 'binop' then",
+                    "    if kind == \"binop\" then",
                     "        local op = n.op",
-                    "        return op and op.text or '?'",
-                    "    elseif kind == 'name' then",
+                    "        return op and op.text or \"?\"",
+                    "    elseif kind == \"name\" then",
                     "        local token = n.token",
-                    "        return token and token.text or '?'",
+                    "        return token and token.text or \"?\"",
                     "    end",
-                    "    return '?'",
+                    "    return \"?\"",
                     "end",
                 },
                 "\n"
@@ -389,10 +389,10 @@ function M.perKindNodesAreADiscriminatedUnion(): nil
             cstModule .. table.concat(
                 {
                     "local function describe(n: cst.Node): string",
-                    "    if n.kind == 'name' then",
-                    "        return n.lhs and 'x' or 'y'",
+                    "    if n.kind == \"name\" then",
+                    "        return n.lhs and \"x\" or \"y\"",
                     "    end",
-                    "    return '?'",
+                    "    return \"?\"",
                     "end",
                 },
                 "\n"

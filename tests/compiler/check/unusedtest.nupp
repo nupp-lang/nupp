@@ -75,7 +75,7 @@ local strutil = require("strutil")
 
 return 1
 ]])
-    testAssert.eq(at.msg, 'nothing reads strutil after requiring "strutil"')
+    testAssert.eq(at.msg, "nothing reads strutil after requiring \"strutil\"")
     testAssert.eq(
         at.help,
         "delete the require, or call require without binding its result when loading it is intentional",

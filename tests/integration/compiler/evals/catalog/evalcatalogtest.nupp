@@ -4,6 +4,7 @@
 local test = require("assert")
 local M = {}
 
+-- base-passes: moved from `evalcatalogtest.lua`, with this suite's helpers.
 function M.keepsRunnableDiagnosticsInTheConcurrentCorpusScan(): nil
     local loader: any = require
     local project = loader("helpers.contractproject").open(loader("helpers.paths").root)

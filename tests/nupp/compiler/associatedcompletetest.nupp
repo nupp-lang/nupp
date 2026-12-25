@@ -22,6 +22,7 @@ end
 -- Members reached through an opaque projection come from its bound, and are
 -- read as the projection: a `self`-returning member shows `T.Item`, not the
 -- contract.
+-- base-passes: moved from `associatedcompletetest.lua`, with this suite's helpers.
 function M.membersThroughAnOpaqueProjectionKeepTheProjectionAsReceiver(): nil
     local cloneable = T.nominal("Cloneable4", "interface")
     local cloneableSelf = T.typevar("self", "Cloneable4:self")

@@ -144,8 +144,8 @@ return (Parent(
 )):debug()
 ]=]
     )
-    local expected = 'Parent { first = Child { label = "a" }, rest = {Child { label = "b" }}, '
-        .. 'pair = {Child { label = "c" }, 1LL}, byName = {["only"] = Child { label = "d" }} }'
+    local expected = "Parent { first = Child { label = \"a\" }, rest = {Child { label = \"b\" }}, "
+        .. "pair = {Child { label = \"c\" }, 1LL}, byName = {[\"only\"] = Child { label = \"d\" }} }"
     assert(result == expected, result)
 end
 
@@ -165,7 +165,7 @@ local noop = function(): nil end
 return (Policies(shown = "yes", callback = noop, secretCallback = noop)):debug()
 ]=]
     )
-    assert(result == 'Policies { shown = "yes", secretCallback = <redacted> }', result)
+    assert(result == "Policies { shown = \"yes\", secretCallback = <redacted> }", result)
 end
 
 function M.typedExtensionKeysKeepTheirValueType(): nil
@@ -220,7 +220,7 @@ return {same = binding == serde.binding(User), encoded = encoded,
 ]]
     )
     assert(result.same and result.nominal)
-    assert(result.encoded == '{"id":41,"active":false,"name":null}', result.encoded)
+    assert(result.encoded == "{\"id\":41,\"active\":false,\"name\":null}", result.encoded)
     assert(result.id == 41 and result.active == false and result.name == nil)
 end
 
@@ -236,16 +236,16 @@ end
 local binding = serde.binding(Value)
 local rejected = 0
 for _, input in ipairs({
-    '{"id":0}', '{"id":-1,"active":true}', '{"id":4294967296,"active":true}',
-    '{"id":1.5,"active":true}', '{"id":"1","active":true}',
-    '{"id":1,"active":true,"id":2}', '{"id":1,"active":true,"extra":0}',
-    '{"id":1,"active":true} trailing', '{"id":1,"active":true,}',
+    "{\"id\":0}", "{\"id\":-1,\"active\":true}", "{\"id\":4294967296,\"active\":true}",
+    "{\"id\":1.5,\"active\":true}", "{\"id\":\"1\",\"active\":true}",
+    "{\"id\":1,\"active\":true,\"id\":2}", "{\"id\":1,\"active\":true,\"extra\":0}",
+    "{\"id\":1,\"active\":true} trailing", "{\"id\":1,\"active\":true,}",
 } as any) do
     local ok, problem = pcall(json.decode, binding, input)
     assert(not ok and tostring(problem) ~= "")
     rejected += 1
 end
-local first = json.decode(binding, '{"id":4294967295,"active":false}')
+local first = json.decode(binding, "{\"id\":4294967295,\"active\":false}")
 return {rejected = rejected, max = first.id}
 ]=]
     )
@@ -282,7 +282,7 @@ local value = json.decode(binding, bytes)
 return {bytes = bytes, y = value.y}
 ]]
     )
-    assert(result.bytes == '{"x":1.25,"y":2.5,"z":5}' and result.y == 2.5, result.bytes)
+    assert(result.bytes == "{\"x\":1.25,\"y\":2.5,\"z\":5}" and result.y == 2.5, result.bytes)
 end
 
 function M.recursiveContainersRestoreNominalValues(): nil
@@ -301,7 +301,7 @@ return {bytes = bytes, leaf = restored.children[1].name,
     nominal = getmetatable(restored.children[1]) == Node}
 ]]
     )
-    assert(result.bytes == '{"name":"root","children":[{"name":"leaf","children":[]}]}', result.bytes)
+    assert(result.bytes == "{\"name\":\"root\",\"children\":[{\"name\":\"leaf\",\"children\":[]}]}", result.bytes)
     assert(result.leaf == "leaf" and result.nominal)
 end
 
@@ -320,15 +320,15 @@ local selected = serde.binding(User, serde.Options(fields = {
     labels = serde.FieldOptions(omitempty = true),
 }, unknownmembers = "ignore"))
 local value = User(userId = 7)
-local first = json.decode(selected, '{"id":1,"extra":[null,true]}')
-local second = json.decode(selected, '{"id":2}')
+local first = json.decode(selected, "{\"id\":1,\"extra\":[null,true]}")
+local second = json.decode(selected, "{\"id\":2}")
 first.labels[1] = "changed"
 return {selected = json.encode(selected, value), ordinary = json.encode(serde.binding(User), value),
     secret = second.secret, fresh = #second.labels == 0}
 ]]
     )
-    assert(result.selected == '{"id":7}' and result.secret == "private" and result.fresh)
-    assert(result.ordinary == '{"userId":7,"secret":"private","labels":[]}', result.ordinary)
+    assert(result.selected == "{\"id\":7}" and result.secret == "private" and result.fresh)
+    assert(result.ordinary == "{\"userId\":7,\"secret\":\"private\",\"labels\":[]}", result.ordinary)
 end
 
 function M.debugDoesNotAuthorizeOrRestrictSerialization(): nil
@@ -346,8 +346,8 @@ local value = Credentials(user = "Ada", password = "secret")
 return {shown = value:debug(), bytes = json.encode(serde.binding(Credentials), value)}
 ]]
     )
-    assert(result.shown == 'Credentials { user = "Ada", password = <redacted> }', result.shown)
-    assert(result.bytes == '{"user":"Ada","password":"secret"}', result.bytes)
+    assert(result.shown == "Credentials { user = \"Ada\", password = <redacted> }", result.shown)
+    assert(result.bytes == "{\"user\":\"Ada\",\"password\":\"secret\"}", result.bytes)
 end
 
 function M.bufferAndEmbeddedWriterKeepTheirBoundaries(): nil
@@ -370,7 +370,7 @@ writer:close()
 return {first = first, embedded = buffer:tostring()}
 ]]
     )
-    assert(result.first == 'prefix:{"id":7}' and result.embedded == '[{"id":8},{"id":9}]')
+    assert(result.first == "prefix:{\"id\":7}" and result.embedded == "[{\"id\":8},{\"id\":9}]")
 end
 
 -- The expected bytes are what LuaJIT's string.buffer writes for the same value.
@@ -500,8 +500,8 @@ assert(access.fields[1].typeindex > 0 and access.fields[1].hasdefault)
 assert(access.parameters[1].typeindex > 0)
 assert(access:constructionerror() == nil)
 local binding = serde.binding(Entry, serde.Options(naming = "snakecase", unknownmembers = "reject"))
-local value = json.decode(binding, '{"enabled":false}')
-assert(not value.enabled and json.encode(binding, value) == '{"enabled":false}')
+local value = json.decode(binding, "{\"enabled\":false}")
+assert(not value.enabled and json.encode(binding, value) == "{\"enabled\":false}")
 local boolean = document.bool(true)
 assert(boolean.kind == "bool" and boolean:bool())
 local token = document.numbertoken("1e400")

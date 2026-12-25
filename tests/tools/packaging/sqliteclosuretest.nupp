@@ -24,6 +24,7 @@ local function available(): boolean
     return true
 end
 
+-- base-passes: moved from `sqliteclosuretest.lua`, with this suite's helpers.
 function M.sqliteIsCarriedOnlyWhereItIsReached(): nil
     if not available() then
         return
@@ -50,6 +51,7 @@ function M.sqliteIsCarriedOnlyWhereItIsReached(): nil
     )
 end
 
+-- base-passes: moved from `sqliteclosuretest.lua`, with this suite's helpers.
 function M.aBrowserTargetThatReachesItFailsNamingTheHost(): nil
     if not available() then
         return

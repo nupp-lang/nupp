@@ -14,7 +14,7 @@ local function fixture(run: any): any
     fs.mkdir(root .. "/tests/helpers")
     fs.writeFile(
         root .. "/tests/one/alphatest.lua",
-        'local h = require("helpers.helper")\nreturn {passes = function() assert(h) end}\n'
+        "local h = require(\"helpers.helper\")\nreturn {passes = function() assert(h) end}\n"
     )
     fs.writeFile(root .. "/tests/one/fixture", "first")
     fs.writeFile(root .. "/tests/helpers/helper.lua", "return true\n")
@@ -107,11 +107,11 @@ function M.opaqueInputsStayUncachedAndNestedPackagesAreIndependent(): nil
         local _, second = opened(options)
         test.eq(first.key, second.key)
         for _, source in ipairs({
-            'require("helper" .. "name")',
-            'local r = require; r("helper")',
-            'os.execute("false")',
-            'io.popen("env")',
-            'dofile("another.lua")'
+            "require(\"helper\" .. \"name\")",
+            "local r = require; r(\"helper\")",
+            "os.execute(\"false\")",
+            "io.popen(\"env\")",
+            "dofile(\"another.lua\")"
         }) do
             fs.writeFile(root .. "/tests/one/alphatest.lua", source)
             test.eq(next(assert(cacheModule.open(options)).packages), nil, source)
@@ -222,7 +222,7 @@ function M.closedContractsInvalidateFixturesGeneratedArtifactsAndChildPrograms()
         assert(loader("nupp.runtime.filesystem").chmod(root .. "/child", 493))
         fs.writeFile(
             root .. "/tests/one/alphatest.lua",
-            'return {passes = function() local child = io.popen("child"); assert(child) end}\n'
+            "return {passes = function() local child = io.popen(\"child\"); assert(child) end}\n"
         )
         local policy = options.policies.one
         policy.closed, policy.compiled = true, root .. "/src"
@@ -366,7 +366,7 @@ function M.realRunnerReusesPackagesAcrossSelectionsAndRerunsOnlyChangedPackages(
         fs.writeFile(root .. "/tests/two/betatest.lua", "return {passes = function() assert(true) end}\n")
         fs.writeFile(
             root .. "/tests/groups.lua",
-            'return {pair = {"alphatest", "betatest"}}, {packages = {one = {cache = true}, two = {cache = true}}}\n'
+            "return {pair = {\"alphatest\", \"betatest\"}}, {packages = {one = {cache = true}, two = {cache = true}}}\n"
         )
 
         local function age(path: any): any
@@ -480,7 +480,7 @@ end
 function M.sourceAnalysisIsReusedByContentWhilePackagesInvalidateIndependently(): nil
     fixture(function(root, options, results, suites)
         fs.mkdir(root .. "/tests/two")
-        fs.writeFile(root .. "/tests/two/betatest.lua", 'return {passes = function() end}\n')
+        fs.writeFile(root .. "/tests/two/betatest.lua", "return {passes = function() end}\n")
         options.catalog[2] = {name = "betatest", path = "two/betatest.lua"}
         options.selected[2] = {name = "betatest"}
         -- Share one declared input contract, keeping separate package results.
@@ -499,7 +499,7 @@ function M.sourceAnalysisIsReusedByContentWhilePackagesInvalidateIndependently()
             local warm = assert(cacheModule.open(options))
             assert(warm.packages.one.hit and warm.packages.two.hit)
             test.eq(parses, 0, "unchanged source analysis comes from the content store")
-            fs.writeFile(root .. "/tests/one/alphatest.lua", 'require("helpers.missing")\nreturn {}\n')
+            fs.writeFile(root .. "/tests/one/alphatest.lua", "require(\"helpers.missing\")\nreturn {}\n")
             local changed = assert(cacheModule.open(options))
             assert(parses > 0, "changed source must be analyzed again")
             test.eq(changed.packages.one, nil, "an unresolved new dependency cannot reuse a passing result")

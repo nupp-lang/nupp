@@ -1119,7 +1119,6 @@ The text table has no code column; `--json` includes `code`, `default`, and
 
 ```text [nupp lints]
 lint                            category     level    summary
-customary-operator              style        warning  a customary operator where Lua has a word
 deprecated                      suspicious   warning  use of an API marked deprecated
 discarded-result                suspicious   warning  a call with nothing to do but return has its result dropped
 else-if                         style        warning  a conditional chain written as separate ifs
@@ -1254,10 +1253,10 @@ Options:
 ```text [nupp explain NUPP2119]
 NUPP2119  A declaration does not say where it lives
 
-A declaration is file-local (`local`), a member of a table (`record m.R`), or a
-project global (`global`). Plain Lua would have made it a global silently; Nupp
-asks instead, because a name that means one thing here and another elsewhere is
-worth one word to prevent.
+A declaration is file-local (`local`), exported from its module (`export`), or
+a member of a table (`record m.R`). Plain Lua would have made it a global
+silently; Nupp asks instead, because a name that means one thing here and
+another elsewhere is worth one word to prevent.
 
 Reports it:
 

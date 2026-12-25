@@ -186,7 +186,7 @@ function M.rejectsUnexpectedOutputInsteadOfDroppingIt(): nil
     for _, line in ipairs({"nupp: cache warning", "error: bad compiler input", "  unknown progress text", ""}) do
         test.eq(accepts(output():gsub("built dist", line .. "\nbuilt dist", 1)), false)
     end
-    test.eq(accepts(output():gsub('"ok":true', '"ok":invalid')), false)
+    test.eq(accepts(output():gsub("\"ok\":true", "\"ok\":invalid")), false)
     test.eq(accepts(output():gsub("1.123 compiler", "1.123 arbitrary\n1.123 compiler")), false)
 end
 

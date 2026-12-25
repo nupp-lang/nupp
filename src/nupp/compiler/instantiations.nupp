@@ -59,9 +59,9 @@ export const DEPTH: integer = 8
 export const BUDGET: integer = 1000000
 
 --- The variants an instantiation may take.
-export const SPECIALIZED: 'specialized' = "specialized"
+export const SPECIALIZED: "specialized" = "specialized"
 
-export const DICTIONARY: 'dictionary' = "dictionary"
+export const DICTIONARY: "dictionary" = "dictionary"
 
 --- A generic function the build has a body for: its analysis record
 --- (nupp.compiler.analysis), its binders in declaration order, the key it is
@@ -83,7 +83,7 @@ end
 --- its `type`, or the `dictionary` of the generic named by `name`.
 export record Entry
     binder: integer
-    kind: 'layout' | 'method' | 'field' | 'operator' | 'type' | 'dictionary'
+    kind: "layout" | "method" | "field" | "operator" | "type" | "dictionary"
     name: string
 end
 
@@ -100,7 +100,7 @@ end
 --- set of type arguments, or the generic's dictionary body.
 export record Variant
     key: string
-    kind: 'specialized' | 'dictionary'
+    kind: "specialized" | "dictionary"
     generic: Generic
 
     --- The layout of each binder, for a specialized variant.
@@ -824,7 +824,7 @@ export function plan(modules: {Module}, budget: integer?): Plan
         end
     end
 
-    local function variantFor(key: string, kind: 'specialized' | 'dictionary', instance: Instance): (Variant, boolean)
+    local function variantFor(key: string, kind: "specialized" | "dictionary", instance: Instance): (Variant, boolean)
         local variant = variants[key]
         if variant ~= nil then
             return variant, false

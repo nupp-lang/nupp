@@ -573,13 +573,7 @@ local profiles = {
     evaluations = contract({"evals"}),
     -- The flat token suite reprints every .nupp file in the repository, so
     -- every tree that holds one is an input.
-    everysource = contract({
-        "tests",
-        "bench",
-        "evals",
-        "vm",
-        "editors"
-    }),
+    everysource = contract({"tests", "bench", "evals", "vm", "editors"}),
     -- The conformance suite reads the rewrite contracts, the rewrite plan's
     -- member specs and the tree whose files the pending cases look for.
     conformance = contract({
@@ -833,7 +827,7 @@ enable(
 nupp/compiler
 nupp/digest
 nupp/serde/yaml
-nupp/tools/build
+nupp/tools/bundle
 nupp/tools/cli
 nupp/tools/template
 nupp/compiler/intern

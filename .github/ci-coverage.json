@@ -320,7 +320,7 @@
           ]
         },
         {
-          "name": "Run the benchmark runner suite",
+          "name": "Run the compiler suite",
           "platforms": ["linux"],
           "groups": ["measurement"],
           "guarantees": [
@@ -328,7 +328,7 @@
           ]
         },
         {
-          "name": "Run the Linux checked guest tier suite",
+          "name": "Run the compiler suite",
           "platforms": ["linux"],
           "groups": ["tier-up"],
           "guarantees": [
@@ -444,6 +444,16 @@
         {
           "name": "Record the run",
           "guarantees": ["queue time, execution time, conclusion and revision are retained"]
+        }
+      ]
+    },
+    "report": {
+      "platforms": ["linux"],
+      "selectedBy": "always",
+      "steps": [
+        {
+          "name": "Update the issue",
+          "guarantees": ["one open issue lists the jobs the last nightly run failed"]
         }
       ]
     }

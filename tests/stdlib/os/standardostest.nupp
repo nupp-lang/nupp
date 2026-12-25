@@ -317,8 +317,8 @@ function M.fileMutationsAcceptPathTypesAndRetainTheirRuntimeFeatures(): nil
     local root = loader("helpers.paths").tests .. "/.."
     for _, source in ipairs(
         {
-            'local path: io.Path = io.Path.of("tree")\nreturn os.remove(path, true)',
-            'local from: io.Path = assert(os.appdir("data"))\nreturn os.rename(from, from:join("new"))',
+            "local path: io.Path = io.Path.of(\"tree\")\nreturn os.remove(path, true)",
+            "local from: io.Path = assert(os.appdir(\"data\"))\nreturn os.rename(from, from:join(\"new\"))",
         } as any
     ) do
         local parsed = parser.parse(source, "file-mutations.nupp")
@@ -339,7 +339,7 @@ function M.temporaryNamesReportDeprecation(): nil
         {
             "return os.tmpname()",
             "local system = os\nreturn system.tmpname()",
-            'local system = require("os")\nreturn system.tmpname()',
+            "local system = require(\"os\")\nreturn system.tmpname()",
             "const {tmpname} = os\nreturn tmpname()",
         } as any
     ) do
@@ -351,7 +351,7 @@ function M.temporaryNamesReportDeprecation(): nil
             assert(diagnostic.msg:find("manual cleanup", 1, true))
         end
     end
-    local source = "local os = {tmpname = function(): string return 'local' end}\nreturn os.tmpname()"
+    local source = "local os = {tmpname = function(): string return \"local\" end}\nreturn os.tmpname()"
     local parsed = parser.parse(source, "shadowed-temporary-name.nupp")
     local env = environment()
     test.eq(#checker.check(parsed, "shadowed-temporary-name.nupp", env), 0)
@@ -362,7 +362,7 @@ function M.filesystemFunctionsTypeAsTheirTuplesAndIterators(): nil
     local checker = loader("helpers.fragment")
     local root = loader("helpers.paths").tests .. "/.."
     local accepted: any = {
-        'local kind, size, modified, readonly, err = os.stat("a")\n'
+        "local kind, size, modified, readonly, err = os.stat(\"a\")\n"
         .. "if kind ~= nil then\n"
         .. "    local k: os.FileKind = kind\n"
         .. "    print(k, size, modified, readonly)\n"
@@ -370,13 +370,13 @@ function M.filesystemFunctionsTypeAsTheirTuplesAndIterators(): nil
         .. "    local e: io.Error? = err\n"
         .. "    print(e)\n"
         .. "end",
-        'for name, kind in os.list("src") do\n    local n: string = name\n    local k: os.FileKind = kind\n    print(n, k)\nend',
-        'local kind: os.FileKind? = os.stat("a", nofollow = true)\nprint(kind)',
-        'local kind: os.FileKind? = os.stat("a", false)\nprint(kind)',
-        'local present: boolean?, err: io.Error? = os.exists("a")\nprint(present, err)',
-        'local matches: {io.Path}? = os.glob("src/*.nupp")\nprint(matches)',
-        'os.setappid("example", "notes")\nlocal data: io.Path = assert(os.appdir("data"))\nlocal file = assert(io.open(data:join("notes.txt"), "w"))\nprint(file)',
-        'local scratch = assert(os.mktemp(nil, ".json"))\nprint(scratch:tostring())\nscratch:close()',
+        "for name, kind in os.list(\"src\") do\n    local n: string = name\n    local k: os.FileKind = kind\n    print(n, k)\nend",
+        "local kind: os.FileKind? = os.stat(\"a\", nofollow = true)\nprint(kind)",
+        "local kind: os.FileKind? = os.stat(\"a\", false)\nprint(kind)",
+        "local present: boolean?, err: io.Error? = os.exists(\"a\")\nprint(present, err)",
+        "local matches: {io.Path}? = os.glob(\"src/*.nupp\")\nprint(matches)",
+        "os.setappid(\"example\", \"notes\")\nlocal data: io.Path = assert(os.appdir(\"data\"))\nlocal file = assert(io.open(data:join(\"notes.txt\"), \"w\"))\nprint(file)",
+        "local scratch = assert(os.mktemp(nil, \".json\"))\nprint(scratch:tostring())\nscratch:close()",
     }
     for _, source in ipairs(accepted) do
         local parsed = parser.parse(source, "filesystem-surface.nupp")
@@ -388,15 +388,15 @@ function M.filesystemFunctionsTypeAsTheirTuplesAndIterators(): nil
     for _, source in ipairs(
         {
             "os.info().fs.glob = false",
-            'os.info().platform = "changed"',
-            'os.stat("a", nofollow = "yes")',
-            'os.lstat("a")',
-            'os.fscaps()',
+            "os.info().platform = \"changed\"",
+            "os.stat(\"a\", nofollow = \"yes\")",
+            "os.lstat(\"a\")",
+            "os.fscaps()",
             "local old: os.AppPath = nil",
-            'os.appdir("documents")',
-            'local present: boolean = os.exists("a")',
-            'local info = io.files.info("a")',
-            'print(os.userdir, os.setreadonly)',
+            "os.appdir(\"documents\")",
+            "local present: boolean = os.exists(\"a\")",
+            "local info = io.files.info(\"a\")",
+            "print(os.userdir, os.setreadonly)",
         } as any
     ) do
         local parsed = parser.parse(source, "filesystem-refused.nupp")

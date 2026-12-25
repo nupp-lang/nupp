@@ -2310,17 +2310,17 @@ end
 
 function M.dynamicStringReadsInitializeCanonicalLibraryOnce()
     for _, source in ipairs({
-        "local function use(value: any): any return value:sub(2) end; return use('abc')",
-        "return getmetatable('abc')",
-        "local get=getmetatable; local a=get('abc'); return a==getmetatable('def')",
-        "local get=_G.getmetatable; return get('abc')"
+        "local function use(value: any): any return value:sub(2) end; return use(\"abc\")",
+        "return getmetatable(\"abc\")",
+        "local get=getmetatable; local a=get(\"abc\"); return a==getmetatable(\"def\")",
+        "local get=_G.getmetatable; return get(\"abc\")"
     }) do
         stringmetagraph(source)
     end
 end
 
 function M.stringMetatableDependencyRejectsChangedModule()
-    local p, load = stringmetagraph("return getmetatable('abc')")
+    local p, load = stringmetagraph("return getmetatable(\"abc\")")
     load.node.qualifiedModule = "changed.module"
     refuses(
         function()
@@ -2331,7 +2331,7 @@ function M.stringMetatableDependencyRejectsChangedModule()
 end
 
 function M.stringMetatableDependencyRejectsChangedTarget()
-    local p, load = stringmetagraph("return getmetatable('abc')")
+    local p, load = stringmetagraph("return getmetatable(\"abc\")")
     load.target = p.entry
     refuses(
         function()

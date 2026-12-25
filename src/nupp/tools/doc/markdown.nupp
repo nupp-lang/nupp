@@ -307,7 +307,7 @@ local function markdownForms(out, forms, name, path, level, lua)
             names[#names + 1] = param.name
         end
         local title = form.title or codeSpan(name .. "(" .. table.concat(names, ", ") .. ")")
-        out[#out + 1] = '<a id="' .. path .. '.form-' .. tostring(index) .. '"></a>'
+        out[#out + 1] = "<a id=\"" .. path .. ".form-" .. tostring(index) .. "\"></a>"
         out[#out + 1] = heading(level) .. " " .. title .. ((form.lua or lua and not explicitLua) and " _Lua_" or "")
         out[#out + 1] = ""
         out[#out + 1] = "```nupp"
@@ -352,7 +352,7 @@ local function markdownMemberSummary(out, members, heading, title, path, superty
     end
     for _, member in ipairs(members) do
         if member.name == (title or "Members"):lower() then
-            out[#out + 1] = '<a id="' .. path .. '.members-overview"></a>'
+            out[#out + 1] = "<a id=\"" .. path .. ".members-overview\"></a>"
             break
         end
     end
@@ -421,7 +421,7 @@ local function renderMarkdownMembers(out, members, level)
         local restore = typeContext(member.path, member.typeargs)
         local path = overloadAnchor(member.path, seen)
         out[#out + 1] = "::: api-item " .. path
-        out[#out + 1] = '<a id="' .. path .. '"></a>'
+        out[#out + 1] = "<a id=\"" .. path .. "\"></a>"
         out[
             #out + 1
         ] = hName .. " `" .. member.name .. "` _" .. memberKind(
@@ -485,7 +485,7 @@ local function renderMarkdownItem(out, item, level, bodyOnly, path)
     local h, hSub = heading(level), heading(level + 1)
     if not bodyOnly then
         out[#out + 1] = "::: api-item " .. (path or item.path)
-        out[#out + 1] = '<a id="' .. (path or item.path) .. '"></a>'
+        out[#out + 1] = "<a id=\"" .. (path or item.path) .. "\"></a>"
         out[
             #out + 1
         ] = h .. " `" .. item.name .. "` _" .. displayKind(
@@ -569,7 +569,7 @@ function markdown.items(
             local heading = "`" .. item.name .. "` _" .. displayKind(item) .. "_" .. (item.lua and " _Lua_" or "")
             local old = stringsMod.headingId(heading)
             if old ~= item.path then
-                out[#out + 1] = '<span id="' .. old .. '"></span>'
+                out[#out + 1] = "<span id=\"" .. old .. "\"></span>"
             end
         end
         renderMarkdownItem(out, item, level or 3, false, overloadAnchor(item.path, seen))
@@ -723,7 +723,7 @@ function markdown.render(
         for _, item in ipairs(module.items) do
             rootDeclaration = rootDeclaration or item.path == module.name
         end
-        out[#out + 1] = '<a id="' .. module.name .. (rootDeclaration and "-module" or "") .. '"></a>'
+        out[#out + 1] = "<a id=\"" .. module.name .. (rootDeclaration and "-module" or "") .. "\"></a>"
         out[#out + 1] = "# `" .. module.name .. "`"
         out[#out + 1] = ""
         -- An overview is what the author wanted said here, so it replaces the line that
@@ -747,7 +747,7 @@ function markdown.render(
             if #group.items > 0 then
                 out[#out + 1] = "::: api-group"
                 if group.path == module.name then
-                    out[#out + 1] = '<a id="' .. group.path .. '-group"></a>'
+                    out[#out + 1] = "<a id=\"" .. group.path .. "-group\"></a>"
                 end
                 out[#out + 1] = "## " .. group.title
                 out[#out + 1] = ""

@@ -6,6 +6,7 @@ local policy = require("nupp.compiler.neutralpolicy")
 
 local M = {}
 
+-- base-passes: moved from `neutralpolicytest.lua`, with this suite's helpers.
 function M.everyAuditedBoundaryHasAnExplicitNeutralPolicy(): nil
     local decisions: any = policy
     for _, name in ipairs(policy.required) do

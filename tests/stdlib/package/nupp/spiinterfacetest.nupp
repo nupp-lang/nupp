@@ -120,7 +120,7 @@ function M.bundledAliasesShareStagedNominalTypes(): nil
     local dir = os.tmpname()
     os.remove(dir)
     assert(fs.mkdir(dir .. "/src/string"))
-    assert(fs.writeFile(dir .. "/nupp.lua", 'return {include = {"src"}}'))
+    assert(fs.writeFile(dir .. "/nupp.lua", "return {include = {\"src\"}}"))
     assert(fs.mkdir(dir .. "/src/nupp/test"))
     local main = dir .. "/src/nupp/test/aliases.nupp"
     assert(
@@ -167,7 +167,7 @@ function M.modulesKeepDistinctNominalMethodSlots(): nil
     local dir = os.tmpname()
     os.remove(dir)
     assert(fs.mkdir(dir))
-    assert(fs.writeFile(dir .. "/nupp.lua", 'return {include = {"."}}'))
+    assert(fs.writeFile(dir .. "/nupp.lua", "return {include = {\".\"}}"))
     for _, name in ipairs({"left", "right"}) do
         assert(fs.writeFile(dir .. "/" .. name .. ".nupp", "module " .. name .. "\nexport record Value\nend\n"))
     end
@@ -215,7 +215,7 @@ function M.providerIdentityAndGenericsSurviveModuleCaches(): nil
     os.remove(dir)
     assert(fs.mkdir(dir))
     local files: any = {
-        ["nupp.lua"] = 'return {include = {"."}}',
+        ["nupp.lua"] = "return {include = {\".\"}}",
         [
             "contract.nupp"
         ] = [[

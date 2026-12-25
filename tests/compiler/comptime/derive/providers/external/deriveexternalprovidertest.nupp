@@ -9,6 +9,7 @@ local incli: any = loader("helpers.incli")
 local scratchdir: any = loader("helpers.scratchdir")
 local M = {}
 
+-- base-passes: moved from `deriveexternalprovidertest.lua`, with this suite's helpers.
 function M.runsAProviderNamingItsOwnModuleFromOutsideTheProject(): nil
     local input = io.open(tostring(fixture.STRICT.custom), "rb")
     if input == nil then

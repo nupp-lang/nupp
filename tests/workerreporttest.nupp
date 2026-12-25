@@ -40,7 +40,7 @@ local function fixtureProject()
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/build"))
-    write(dir .. "/tests/run.lua", 'error("the internal CLI loaded the fixture runner")\n')
+    write(dir .. "/tests/run.lua", "error(\"the internal CLI loaded the fixture runner\")\n")
 
     return dir
 end
@@ -81,7 +81,7 @@ local function noisyWorkerSuite(failing: any, hookFailure: any)
     return [[
 for _, argument in ipairs(arg) do
     if argument:match("^%-%-queue=") or argument:match("^%-%-shard=") then
-        io.stdout:write('q {"not":"the report"}\n')
+        io.stdout:write("q {\"not\":\"the report\"}\n")
         break
     end
 end
@@ -97,11 +97,11 @@ function M.case()
     assert(os.execute("exit 0") == 0)
     ]]
         .. (
-            failing and 'error("transport case failure")' or ''
+            failing and "error(\"transport case failure\")" or ""
         ) .. [[
 end
 ]] .. (
-            failing and hookFailure ~= false and 'function M.afterAll() error("transport hook failure") end\n' or ''
+            failing and hookFailure ~= false and "function M.afterAll() error(\"transport hook failure\") end\n" or ""
         ) .. [[
 return M
 ]]
@@ -153,7 +153,7 @@ end
 local function seedWholeNoiseSuites(dir: any)
     write(
         dir .. "/build/.nupp-test-times.json",
-        '{"suites":{"noisepasstest":1,"noisefailtest":1},"cases":{"noisepasstest":{"case":1},"noisefailtest":{"case":1}}}'
+        "{\"suites\":{\"noisepasstest\":1,\"noisefailtest\":1},\"cases\":{\"noisepasstest\":{\"case\":1},\"noisefailtest\":{\"case\":1}}}"
     )
 end
 
@@ -195,7 +195,7 @@ local function transportRunner(fresh: any)
     for _, path in ipairs(workerArtifactsIn(dir, "out")) do
         noise = noise .. read(path)
     end
-    test.matches(noise, 'q {"not":"the report"}')
+    test.matches(noise, "q {\"not\":\"the report\"}")
     test(#workerArtifactsIn(dir, "json") >= 2, "each child retained its complete report")
     test(#workerArtifactsIn(dir, "err") >= 2, "each child retained its stderr")
     if fresh then
@@ -235,35 +235,35 @@ function M.workerReportsRejectMissingMalformedAndAbnormalChildren(): nil
             } as any
         ) do
             local dir = fixtureProject()
-            write(dir .. "/tests/alphatest.lua", 'return {case = function() assert(os.execute("exit 0") == 0) end}\n')
-            write(dir .. "/tests/betatest.lua", 'return {case = function() assert(os.execute("exit 0") == 0) end}\n')
+            write(dir .. "/tests/alphatest.lua", "return {case = function() assert(os.execute(\"exit 0\") == 0) end}\n")
+            write(dir .. "/tests/betatest.lua", "return {case = function() assert(os.execute(\"exit 0\") == 0) end}\n")
             local wrapper = dir .. "/worker.sh"
             local document = mode == "malformed" and "{not-json"
                 or mode == "shape" and "{}"
                 or mode == "containers"
-                and '{"schemaVersion":1,"ok":true,"total":0,"passed":0,"failed":0,"skipped":0,"notExecuted":0,"durationMs":0,"tests":{},"suites":{}}'
+                and "{\"schemaVersion\":1,\"ok\":true,\"total\":0,\"passed\":0,\"failed\":0,\"skipped\":0,\"notExecuted\":0,\"durationMs\":0,\"tests\":{},\"suites\":{}}"
                 or mode == "counts"
-                and '{"schemaVersion":1,"ok":true,"total":0,"passed":1,"failed":0,"skipped":0,"notExecuted":0,"durationMs":0,"tests":[],"suites":[]}'
-                or '{"schemaVersion":1,"ok":true,"total":0,"passed":0,"failed":0,"skipped":0,"notExecuted":0,"durationMs":0,"tests":[],"suites":[]}'
+                and "{\"schemaVersion\":1,\"ok\":true,\"total\":0,\"passed\":1,\"failed\":0,\"skipped\":0,\"notExecuted\":0,\"durationMs\":0,\"tests\":[],\"suites\":[]}"
+                or "{\"schemaVersion\":1,\"ok\":true,\"total\":0,\"passed\":0,\"failed\":0,\"skipped\":0,\"notExecuted\":0,\"durationMs\":0,\"tests\":[],\"suites\":[]}"
             local badMetrics: any = {
                 ["metric-array"] = "{}",
                 ["metric-row"] = "[false]",
-                ["metric-name"] = '[{"name":"","value":1}]',
-                ["metric-value"] = '[{"name":"transport","value":"bad"}]',
-                ["metric-unit"] = '[{"name":"transport","value":1,"unit":false}]',
+                ["metric-name"] = "[{\"name\":\"\",\"value\":1}]",
+                ["metric-value"] = "[{\"name\":\"transport\",\"value\":\"bad\"}]",
+                ["metric-unit"] = "[{\"name\":\"transport\",\"value\":1,\"unit\":false}]",
             }
             if badMetrics[mode] then
-                document = '{"schemaVersion":1,"ok":true,"total":1,"passed":1,"failed":0,"skipped":0,"notExecuted":0,"durationMs":0,"tests":[{"id":"alphatest/case","suite":"alphatest","name":"case","status":"passed","durationMs":0,"metrics":'
+                document = "{\"schemaVersion\":1,\"ok\":true,\"total\":1,\"passed\":1,\"failed\":0,\"skipped\":0,\"notExecuted\":0,\"durationMs\":0,\"tests\":[{\"id\":\"alphatest/case\",\"suite\":\"alphatest\",\"name\":\"case\",\"status\":\"passed\",\"durationMs\":0,\"metrics\":"
                     .. badMetrics[
                         mode
-                    ] .. '}],"suites":[]}'
+                    ] .. "}],\"suites\":[]}"
             end
             write(
                 wrapper,
-                '#!/bin/sh\nfor argument in "$@"; do\ncase "$argument" in --worker-report=*) report=${argument#--worker-report=};; esac\ndone\n'
+                "#!/bin/sh\nfor argument in \"$@\"; do\ncase \"$argument\" in --worker-report=*) report=${argument#--worker-report=};; esac\ndone\n"
                 .. (
                     mode ~= "missing" and ("printf '%%s' %s >\"$report\"\n"):format(shellWord(document)) or ""
-                ) .. 'printf \'q bad-child\\n\'\n' .. (
+                ) .. "printf \"q bad-child\\n\"\n" .. (
                     mode == "signal" and "kill -KILL $$\n" or mode == "exit" and "exit 2\n" or "exit 0\n"
                 )
             )
@@ -271,7 +271,7 @@ function M.workerReportsRejectMissingMalformedAndAbnormalChildren(): nil
             write(
                 dir .. "/tests/groups.lua",
                 (
-                    "rawset(_G, '__NUPP_TEST_RUNNER_COMMAND', %q)\nreturn {fixture = {'alphatest', 'betatest'}}\n"
+                    "rawset(_G, \"__NUPP_TEST_RUNNER_COMMAND\", %q)\nreturn {fixture = {\"alphatest\", \"betatest\"}}\n"
                 ):format(shellWord(wrapper))
             )
             local args = "--group=fixture --lane=shell --jobs=2 --json"
@@ -363,7 +363,7 @@ end
 
 function M.explicitWorkerReportRequiresAUsableUniquePath(): nil
     local dir = fixtureProject()
-    write(dir .. "/tests/quiettest.lua", 'return {passes = function() end}\n')
+    write(dir .. "/tests/quiettest.lua", "return {passes = function() end}\n")
     for _, arguments in ipairs({"--worker-report=", "--worker-report=a --worker-report=b", "--worker-report=a"}) do
         local output, invocation = capturedRun(
             (
@@ -381,7 +381,7 @@ function M.explicitWorkerReportRequiresAUsableUniquePath(): nil
     )
     test(invocation.status ~= 0, "an explicit report write failure cannot pass" .. evidence(invocation))
     test.eq((io.open as any)(path, "rb"), nil)
-    test.eq(output:find('"schemaVersion"', 1, true), nil, "no silent stdout report fallback")
+    test.eq(output:find("\"schemaVersion\"", 1, true), nil, "no silent stdout report fallback")
     loader("helpers.scratchdir").remove(dir)
 end
 
@@ -390,7 +390,7 @@ function M.internalCliWorkersUseTheCarriedReportTransport(): nil
         local dir = fixtureProject()
         seedWholeNoiseSuites(dir)
         -- Both paths must use the compiler's carried runner, not the fixture copy.
-        write(dir .. "/tests/run.lua", 'error("the internal CLI loaded the copied runner")\n')
+        write(dir .. "/tests/run.lua", "error(\"the internal CLI loaded the copied runner\")\n")
         write(dir .. "/tests/noisepasstest.lua", noisyWorkerSuite(false))
         write(dir .. "/tests/noisefailtest.lua", noisyWorkerSuite(true))
         local reportPath = dir .. "/private report.json"
@@ -410,7 +410,7 @@ function M.internalCliWorkersUseTheCarriedReportTransport(): nil
             ):format(shellWord(dir), env, shellWord(dir .. "/build"), NUPP, shellWord(reportPath), arguments)
         )
         test.eq(invocation.status, 1, "only the intentional failures fail" .. evidence(invocation))
-        test.eq(output:find('"schemaVersion"', 1, true), nil, "the private report was not written on stdout")
+        test.eq(output:find("\"schemaVersion\"", 1, true), nil, "the private report was not written on stdout")
         local report = decode(read(reportPath))
         test.eq(report.total, 3)
         test.eq(report.passed, 1)

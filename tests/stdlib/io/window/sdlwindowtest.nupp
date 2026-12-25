@@ -85,7 +85,7 @@ local function closureOf(entries: any)
             seen[name] = true
             local text = read(name)
             if text ~= nil then
-                for required in text:gmatch('require[%s%(,]*"([%w_%.]+)"') do
+                for required in text:gmatch("require[%s%(,]*\"([%w_%.]+)\"") do
                     pending[#pending + 1] = required
                 end
             end

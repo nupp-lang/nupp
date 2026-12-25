@@ -77,17 +77,17 @@ export function parse(node: cst.Node?, lookup: Lookup): T.ConstTerm?, string?
         return T.constOp(node.op.kind, {operand})
     elseif node.kind == "binop" and node.op then
         local allowed = {
-            ['+'] = true,
-            ['-'] = true,
-            ['*'] = true,
-            ['//'] = true,
-            ['%'] = true,
-            ['=='] = true,
-            ['~='] = true,
-            ['<'] = true,
-            ['<='] = true,
-            ['>'] = true,
-            ['>='] = true
+            ["+"] = true,
+            ["-"] = true,
+            ["*"] = true,
+            ["//"] = true,
+            ["%"] = true,
+            ["=="] = true,
+            ["~="] = true,
+            ["<"] = true,
+            ["<="] = true,
+            [">"] = true,
+            [">="] = true
         }
         if not allowed[node.op.kind] then
             return nil, ("operator %q is not in the const expression grammar"):format(node.op.kind)

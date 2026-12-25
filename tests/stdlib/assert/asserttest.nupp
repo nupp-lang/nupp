@@ -19,7 +19,7 @@ function M.describesDifferentValues(): nil
     local err = test.raises(function()
         test.eq("actual", "expected")
     end)
-    test.matches(err, 'expected "expected", got "actual"')
+    test.matches(err, "expected \"expected\", got \"actual\"")
 end
 
 function M.describesFalsyAssertions(): nil
@@ -68,7 +68,7 @@ function M.comparesStructuresAndReportsTheFirstPath(): nil
     local err = test.raises(function()
         test.deepeq(actual, expected)
     end)
-    test.matches(err, 'at value%[2%]%.code: want "NUPP2114", got "NUPP2002"')
+    test.matches(err, "at value%[2%]%.code: want \"NUPP2114\", got \"NUPP2002\"")
 
     for _ = 1, 50 do
         local ordered = test.raises(function()
@@ -256,8 +256,8 @@ function M.checksNilTruthinessAndType(): nil
     local problem = test.raises(function()
         test.istype(1, "string")
     end)
-    test.matches(problem, '"string"')
-    test.matches(problem, '"number"')
+    test.matches(problem, "\"string\"")
+    test.matches(problem, "\"number\"")
 end
 
 function M.failsAtTheCaller(): nil
