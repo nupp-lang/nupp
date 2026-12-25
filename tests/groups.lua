@@ -640,7 +640,6 @@ integration/templates/contracts/resolution
 integration/templates/contracts/resources
 integration/templates/contracts/sandbox
 integration/templates/contracts/tree
-integration/templates/contracts/variables
 nupp/runtime
 stdlib
 stdlib/assert
@@ -946,7 +945,6 @@ local processes = {
         templatesandboxtest = "exit codes",
         templatetest = "exit codes",
         templatetreetest = "exit codes",
-        templatevariabletest = "exit codes",
         testtimingstest = "exit codes",
         -- An external tool's answer is the subject: a C compiler, node, git, nm,
         -- pkg-config, a reference Lua or a toolchain script.

@@ -86,7 +86,7 @@ bundleddeclstest              | port        | -                     | the projec
 bundlededicatedtest           | port        | -                     | the tools: a stamped dedicated worker exchanges channels before returning; a coordinated checkpoint restores dedicated workers; drop the process starts a direct call can replace
 bundleforktest                | port        | -                     | the tools: a spawned child forking on a full scope does not deadlock; drop the process starts a direct call can replace
 bundlelifetimetest            | port        | -                     | the tools: a long lived scope lists only the worker tasks it still owes; drop the process starts a direct call can replace
-bundleprovidertest            | port        | -                     | the tools: a binary selects one provider for its mixed native closure; drop the process starts a direct call can replace
+bundleprovidertest            | keep        | -                     | the tools: a binary selects one provider for its mixed native closure
 bundleschedulertest           | port        | -                     | the tools: a stamped binary runs structured tasks on the shared scheduler; parked tasks resume from core checkpoints; drop the process starts a direct call can replace
 bundlescopetest               | port        | -                     | the tools: task scopes own and cancel worker tasks; drop the process starts a direct call can replace
 bundlesignaturetest           | port        | -                     | the tools: mach o packaging replaces the stub signature with a signable layout
@@ -202,7 +202,7 @@ functioncleanuptest           | port        | -                     | the compil
     -- g to p
     [==[
 gamepadtest                   | port        | -                     | the standard library: io.gamepad on the deterministic provider: the slot table, the typed events at a slot's address, the level queries, and the handle's lifecycle
-generatedloadtest             | port        | -                     | integration: Programs that lower from what the checker resolved rather than from what they wrote
+generatedloadtest             | keep        | -                     | integration: Programs that lower from what the checker resolved rather than from what they wrote
 geometryapitest               | port        | -                     | the standard library: The proposed `math.geometry` API, checked before the library is built: the example in tests/fixtures/geometry-api declares the everyday-geometry spec's types, families, returned and destination forms and alias rules, reads back their layouts, and runs the worked examples of its conventions and exceptional inputs against their expected results
 geometrycontrolstest          | keep        | -                     | the standard library: The geometry controls: the Tecs camera matrices, scalar dot and cross chains, and batch point and bounds transforms, written as game code writes them today and run against their current outputs
 gpudevicetest                 | port        | -                     | the standard library: The native GPU device over wgpu-native: its range, handle and SPIR-V checks, the cost output, and, where the machine has an adapter, real dispatches
@@ -447,7 +447,7 @@ templatesandboxtest           | port        | -                     | the projec
 templatesubstitutiontest      | keep        | -                     | the project templates: substitution fills declared names; a doubled dollar is a literal opener
 templatetest                  | keep        | -                     | the project templates: the app template checks builds tests and runs
 templatetreetest              | port        | -                     | the project templates: git directories are pruned at every depth; a symlink is reported rather than followed; drop the process starts a direct call can replace
-templatevariabletest          | port        | -                     | the project templates: a declared pattern is enforced in the templates own words; module name is the project name in luacase
+templatevariabletest          | keep        | -                     | the project templates: a declared pattern is enforced in the templates own words; module name is the project name in luacase
 testcachetest                 | port        | -                     | the tools: unchanged passing packages hit and content changes miss; partial failed skipped and recent runs cannot populate the store; drop the process starts a direct call can replace
 testprocesslinttest           | keep        | -                     | reports the process starts outside the CLI allowlist in `tests/groups.lua`
 testrunnertest                | keep        | -                     | the tools: worker command quotes shell metacharacters in the compiler path
