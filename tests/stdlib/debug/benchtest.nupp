@@ -1,4 +1,5 @@
 local testAssert = require("assert")
+local loader: any = require
 -- The nupp.bench surface: the harness conventions and the comparison rules, which
 -- baselines compare and what a comparison only reports. The two that matter are that
 -- the record's schema keys a baseline -- an older record is an inconclusive one -- and
@@ -7,15 +8,15 @@ local testAssert = require("assert")
 --
 -- The Lua generator's `keep` sink intrinsic and the Lua optimizer's allocation account
 -- went with that backend; the VM lowers `keep` as the call it is written as.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
-local json = require("testjson")
-local files = require("io.internal.files")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local json: any = loader("testjson")
+local files: any = loader("io.internal.files")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 
-local function read(path)
+local function read(path: any)
     local file = assert(io.open(path, "rb"))
     local content = file:read("*a")
     file:close()
@@ -28,8 +29,8 @@ local M = {}
 -- One check against the bundled library alone, without the checkout's module roots,
 -- carries both the harness and its final public names: a full project check is the
 -- expensive part of this suite, so the two share it.
-function M.bundledBenchmarkChecksWithItsFinalNamesWithoutCheckoutModuleRoots()
-    local bench = require("debug.bench")
+function M.bundledBenchmarkChecksWithItsFinalNamesWithoutCheckoutModuleRoots(): nil
+    local bench = loader("debug.bench")
     testAssert.eq(bench.oldest, 2)
     testAssert.eq(rawget(bench, "SCHEMA"), nil)
     testAssert.eq(rawget(bench, "OLDEST_BASELINE_SCHEMA"), nil)
@@ -62,8 +63,8 @@ bench.report()
     assert(envMod.resolveModule(standalone, "debug.bench"))
 end
 
-function M.everyTopLevelNuppBenchmarkUsesTheHarness()
-    local paths = {}
+function M.everyTopLevelNuppBenchmarkUsesTheHarness(): nil
+    local paths: any = {}
     for index, path in ipairs(assert(files.glob(HERE .. "/../bench/*.nupp"))) do
         paths[index] = path:tostring()
     end
@@ -78,11 +79,11 @@ end
 -- A record and a baseline of one schema compare. Records used to carry the optimizer's
 -- execution profile, and once nothing wrote one every comparison said "execution
 -- profile differs; nothing is comparable": the gate was off and read like a pass.
-function M.aBaselineOfTheSameSchemaCompares()
-    local bench = require("debug.bench")
-    local compiler = {version = "0.0.0", digest = "aaaaaaaaaaaaaaaaaaaa"}
-    local baseline = {schema = bench.schema, compiler = compiler, cases = {{name = "parse", kind = "case", n = 4}}}
-    local record = {
+function M.aBaselineOfTheSameSchemaCompares(): nil
+    local bench = loader("debug.bench")
+    local compiler: any = {version = "0.0.0", digest = "aaaaaaaaaaaaaaaaaaaa"}
+    local baseline: any = {schema = bench.schema, compiler = compiler, cases = {{name = "parse", kind = "case", n = 4}}}
+    local record: any = {
         schema = bench.schema,
         compiler = compiler,
         cases = {{name = "parse", kind = "case", n = 4}, {name = "emit", kind = "case", n = 2}},
@@ -93,7 +94,7 @@ function M.aBaselineOfTheSameSchemaCompares()
     testAssert.eq(notes[1], "emit: no baseline", "a case the baseline lacks is said to have none")
 
     -- A compiler change is reported and never stops the comparison.
-    local moved = {
+    local moved: any = {
         schema = bench.schema,
         compiler = {version = "0.0.1", digest = "bbbbbbbbbbbbbbbbbbbb"},
         cases = record.cases
@@ -111,15 +112,15 @@ end
 
 -- An older record still reads as a baseline, and an inconclusive one. A schema four
 -- record named the optimization level it timed, which no longer exists.
-function M.anOlderSchemaBaselineIsInconclusive()
-    local bench = require("debug.bench")
-    local older = {
+function M.anOlderSchemaBaselineIsInconclusive(): nil
+    local bench = loader("debug.bench")
+    local older: any = {
         schema = bench.schema - 1,
         executionProfile = {optLevel = 1, disabled = ""},
         allocationSites = {{file = "a.nupp", kind = "table", line = 1, col = 1}},
         cases = {},
     }
-    local record = {schema = bench.schema, cases = {{name = "parse", kind = "case", n = 4}}}
+    local record: any = {schema = bench.schema, cases = {{name = "parse", kind = "case", n = 4}}}
     local failures, notes = bench.compare(record, older)
     testAssert.eq(#failures, 0, "an older baseline fails nothing")
     testAssert.eq(#notes, 1, table.concat(notes, "\n"))
@@ -127,8 +128,8 @@ function M.anOlderSchemaBaselineIsInconclusive()
     assert(notes[1]:find("schema " .. (bench.schema - 1), 1, true) ~= nil, "and names the schema: " .. notes[1])
 end
 
-function M.duplicateBenchmarkNamesAreRejected()
-    local bench = require("debug.bench")
+function M.duplicateBenchmarkNamesAreRejected(): nil
+    local bench = loader("debug.bench")
     bench.case("duplicate-name", function()
     end)
     local ok, err = pcall(function()
@@ -139,8 +140,8 @@ function M.duplicateBenchmarkNamesAreRejected()
     assert(tostring(err):find("duplicate benchmark", 1, true) ~= nil, "the duplicate is explained")
 end
 
-function M.formatsHumanResultsAsPerOperationScores()
-    local bench = require("debug.bench")
+function M.formatsHumanResultsAsPerOperationScores(): nil
+    local bench = loader("debug.bench")
     local rendered = bench.format({
         cases = {
             {name = "parse", kind = "case", n = 4, rounds = 7, medianms = 0.000004, allocatedkb = 0.5,},
@@ -167,8 +168,8 @@ note: 1 fork per benchmark. p25-p99 is within-process spread, NOT a confidence
     )
 end
 
-function M.formatsSuiteAllocationAsBytesPerRepresentedOperation()
-    local bench = require("debug.bench")
+function M.formatsSuiteAllocationAsBytesPerRepresentedOperation(): nil
+    local bench = loader("debug.bench")
     local rendered = bench.format({
         cases = {
             {
@@ -191,8 +192,8 @@ end
 -- A single-fork table must never present its spread as an interval. The column heading
 -- and the note are the whole defence against a reader treating one process's quartiles
 -- as an error bar, so both are asserted rather than left to review.
-function M.singleForkTableRefusesToCallItsSpreadAnInterval()
-    local bench = require("debug.bench")
+function M.singleForkTableRefusesToCallItsSpreadAnInterval(): nil
+    local bench = loader("debug.bench")
     local rendered = bench.format({
         cases = {
             {
@@ -219,8 +220,8 @@ end
 
 -- The replicated table carries the coverage it attained, and the attained value for ten
 -- forks is the sign test's, not the one that was asked for.
-function M.replicatedTableReportsAttainedCoverage()
-    local bench = require("debug.bench")
+function M.replicatedTableReportsAttainedCoverage(): nil
+    local bench = loader("debug.bench")
     local rendered = bench.format(
         {
             cases = {
@@ -251,8 +252,8 @@ end
 
 -- A benchmark whose interval was withheld says so in the column rather than leaving it
 -- blank, because a blank reads as "no change" to anyone skimming.
-function M.withheldIntervalIsNamedInTheTable()
-    local bench = require("debug.bench")
+function M.withheldIntervalIsNamedInTheTable(): nil
+    local bench = loader("debug.bench")
     local rendered = bench.format(
         {
             cases = {
@@ -275,9 +276,9 @@ function M.withheldIntervalIsNamedInTheTable()
     assert(rendered:find("unstable") ~= nil, "a withheld interval is labelled unstable")
 end
 
-function M.formatsComparativeSuitesWithBaselineRatios()
-    local bench = require("debug.bench")
-    local record = {
+function M.formatsComparativeSuitesWithBaselineRatios(): nil
+    local bench = loader("debug.bench")
+    local record: any = {
         cases = {
             {
                 name = "map.lookup.table:size=100",
@@ -375,14 +376,14 @@ end
 -- support a 95% claim and why the harness refuses to print one.
 ----------------------------------------------------------------------------
 
-local function closeTo(got, want, tolerance, label)
+local function closeTo(got: any, want: any, tolerance: any, label: any)
     if math.abs(got - want) > (tolerance or 1e-9) then
         error(("%s:\n  want: %.10f\n  got:  %.10f"):format(label or "mismatch", want, got), 2)
     end
 end
 
-function M.signTestCoverageIsExactAtEverySize()
-    local statistics = require("nupp.bench.internal.statistics")
+function M.signTestCoverageIsExactAtEverySize(): nil
+    local statistics = loader("nupp.bench.internal.statistics")
     -- The widest interval the observations allow, and what it actually attains.
     closeTo(statistics.medianCoverage(3, 1), 0.75, 1e-12, "n=3 spans 75%")
     closeTo(statistics.medianCoverage(5, 1), 0.9375, 1e-12, "n=5 spans 93.75%")
@@ -392,8 +393,8 @@ function M.signTestCoverageIsExactAtEverySize()
     closeTo(statistics.medianCoverage(20, 6), 0.9586105, 1e-6, "n=20 at k=6")
 end
 
-function M.selectedOrderStatisticIsTheNarrowestThatStillCovers()
-    local statistics = require("nupp.bench.internal.statistics")
+function M.selectedOrderStatisticIsTheNarrowestThatStillCovers(): nil
+    local statistics = loader("nupp.bench.internal.statistics")
     -- Below six, no interval over the observations reaches 95% at all, so there is
     -- nothing to select and the harness must not invent one.
     testAssert.eq(statistics.selectK(3, 0.95), 0, "three observations support no 95% interval")
@@ -404,14 +405,14 @@ function M.selectedOrderStatisticIsTheNarrowestThatStillCovers()
     testAssert.eq(statistics.selectK(20, 0.95), 6, "twenty at k=6")
 end
 
-function M.noIntervalBelowTheMinimumForkCount()
-    local statistics = require("nupp.bench.internal.statistics")
-    local nine = {}
+function M.noIntervalBelowTheMinimumForkCount(): nil
+    local statistics = loader("nupp.bench.internal.statistics")
+    local nine: any = {}
     for index = 1, 9 do
         nine[index] = index + 0.0
     end
     testAssert.eq(statistics.medianInterval(nine), nil, "nine forks yield no interval")
-    local ten = {}
+    local ten: any = {}
     for index = 1, 10 do
         ten[index] = index + 0.0
     end
@@ -423,10 +424,10 @@ function M.noIntervalBelowTheMinimumForkCount()
     closeTo(interval.attainedCoverage, 0.978515625, 1e-12, "the coverage reported is the one attained")
 end
 
-function M.outliersAreClassifiedWithoutMovingTheEstimate()
-    local statistics = require("nupp.bench.internal.statistics")
-    local clean = {10.0, 10.1, 9.9, 10.2, 9.8, 10.0, 10.1, 9.9, 10.0, 10.1}
-    local planted = {}
+function M.outliersAreClassifiedWithoutMovingTheEstimate(): nil
+    local statistics = loader("nupp.bench.internal.statistics")
+    local clean: any = {10.0, 10.1, 9.9, 10.2, 9.8, 10.0, 10.1, 9.9, 10.0, 10.1}
+    local planted: any = {}
     for index, value in ipairs(clean) do
         planted[index] = value
     end
@@ -449,12 +450,12 @@ end
 -- p = 0.00035 with a level that moved 2.5%, which withheld its interval and forced
 -- every verdict about it to inconclusive over a movement nobody would act on. That is
 -- the same error the verdict rule has a margin to avoid, so this has one too.
-function M.aTrendNeedsMagnitudeAndNotOnlySignificance()
-    local statistics = require("nupp.bench.internal.statistics")
+function M.aTrendNeedsMagnitudeAndNotOnlySignificance(): nil
+    local statistics = loader("nupp.bench.internal.statistics")
 
     -- A long, very slightly falling series: unmistakable to the test, worth nothing to
     -- a reader. Detectable and negligible at the same time is the case that matters.
-    local negligible = {}
+    local negligible: any = {}
     for index = 1, 400 do
         negligible[index] = 100.0 - index * 0.0025
     end
@@ -464,7 +465,7 @@ function M.aTrendNeedsMagnitudeAndNotOnlySignificance()
     testAssert.eq(slight.verdict, "no-trend-detected", "so it is not reported as trending")
 
     -- The same shape with a movement worth acting on.
-    local material = {}
+    local material: any = {}
     for index = 1, 400 do
         material[index] = 100.0 - index * 0.05
     end
@@ -476,7 +477,7 @@ function M.aTrendNeedsMagnitudeAndNotOnlySignificance()
 
     -- Magnitude without significance is noise that happened to end where it started
     -- from, and must not be reported either.
-    local noisy = {}
+    local noisy: any = {}
     for index = 1, 400 do
         noisy[index] = 100.0 + ((index * 37) % 41) * 1.0
     end
@@ -484,7 +485,7 @@ function M.aTrendNeedsMagnitudeAndNotOnlySignificance()
     testAssert.eq(jitter.verdict, "no-trend-detected", "an unstructured series is not a trend")
 
     -- Either direction is a trend, and its sign is carried by tau as well.
-    local rising = {}
+    local rising: any = {}
     for index = 1, 200 do
         rising[index] = 50.0 + index * 0.1
     end
@@ -495,8 +496,8 @@ function M.aTrendNeedsMagnitudeAndNotOnlySignificance()
     testAssert.eq(statistics.trend({1.0, 2.0, 3.0}).verdict, "unknown", "too few samples to test is its own answer")
 end
 
-function M.benjaminiHochbergAdjustsAcrossTheFamily()
-    local statistics = require("nupp.bench.internal.statistics")
+function M.benjaminiHochbergAdjustsAcrossTheFamily(): nil
+    local statistics = loader("nupp.bench.internal.statistics")
     local adjusted = statistics.benjaminiHochberg({0.001, 0.008, 0.039, 0.041, 0.042})
     closeTo(adjusted[1], 0.005, 1e-9, "the smallest scales by five")
     closeTo(adjusted[2], 0.020, 1e-9, "the second scales by five halves")
@@ -509,10 +510,10 @@ function M.benjaminiHochbergAdjustsAcrossTheFamily()
     end
 end
 
-function M.verdictsSeparateEquivalenceFromIgnorance()
-    local statistics = require("nupp.bench.internal.statistics")
+function M.verdictsSeparateEquivalenceFromIgnorance(): nil
+    local statistics = loader("nupp.bench.internal.statistics")
 
-    local function interval(low, upper)
+    local function interval(low: any, upper: any)
         return {low = low, upper = upper, k = 2, attainedCoverage = 0.978515625}
     end
 
@@ -543,9 +544,9 @@ function M.verdictsSeparateEquivalenceFromIgnorance()
     testAssert.eq(statistics.verdict(nil, 0.02, 0.001), "inconclusive", "no interval is always inconclusive")
 end
 
-function M.pairedSignificanceIgnoresZerosAndHandlesTiedRanks()
-    local statistics = require("nupp.bench.internal.statistics")
-    local zeros = {}
+function M.pairedSignificanceIgnoresZerosAndHandlesTiedRanks(): nil
+    local statistics = loader("nupp.bench.internal.statistics")
+    local zeros: any = {}
     for index = 1, 12 do
         zeros[index] = 0
     end
@@ -554,16 +555,16 @@ function M.pairedSignificanceIgnoresZerosAndHandlesTiedRanks()
 
     -- Independently enumerate every sign assignment. Rank by counting smaller
     -- and equal magnitudes, rather than sorting or using the implementation's DP.
-    local function exact(values)
+    local function exact(values: any)
         local ranks, total, observed = {}, 0, 0
         for index, value in ipairs(values) do
             local smaller, equal = 0, 0
             for _, other in ipairs(values) do
                 if math.abs(other) < math.abs(value) then
-                    smaller = smaller + 1
+                    smaller += 1
                 end
                 if math.abs(other) == math.abs(value) then
-                    equal = equal + 1
+                    equal += 1
                 end
             end
             local rank = smaller + (equal + 1) / 2
@@ -582,17 +583,17 @@ function M.pairedSignificanceIgnoresZerosAndHandlesTiedRanks()
                 end
             end
             if sum <= lower then
-                count = count + 1
+                count += 1
             end
         end
 
         return math.min(1, 2 * count / 2 ^ #values)
     end
 
-    for _, values in ipairs({{1, -1, 2, 2, -2, 3}, {1, 1, 1, -1, 2, 2}, {-1, 1, -1, 1}}) do
+    for _, values in ipairs({{1, -1, 2, 2, -2, 3}, {1, 1, 1, -1, 2, 2}, {-1, 1, -1, 1}} as any) do
         local expected = exact(values)
         testAssert.eq(statistics.pairedPValue(values), expected, "ties use their sign-permutation distribution")
-        local reversed = {}
+        local reversed: any = {}
         for index = #values, 1, -1 do
             reversed[#reversed + 1] = -values[index]
         end
@@ -604,15 +605,15 @@ function M.pairedSignificanceIgnoresZerosAndHandlesTiedRanks()
     end
 end
 
-function M.unpairedPValuesCorrectTheirVarianceForTies()
-    local statistics = require("nupp.bench.internal.statistics")
+function M.unpairedPValuesCorrectTheirVarianceForTies(): nil
+    local statistics = loader("nupp.bench.internal.statistics")
     local found = statistics.unpairedPValue({1, 2, 2}, {2, 2, 3})
     closeTo(found, 0.1967056, 1e-6, "four tied observations reduce the rank-sum variance")
 end
 
-function M.pairedShiftIsDistributionFreeAndBracketsItsEstimate()
-    local statistics = require("nupp.bench.internal.statistics")
-    local differences = {}
+function M.pairedShiftIsDistributionFreeAndBracketsItsEstimate(): nil
+    local statistics = loader("nupp.bench.internal.statistics")
+    local differences: any = {}
     for index = 1, 12 do
         differences[index] = 0.10 + (index % 3) * 0.01
     end
@@ -622,12 +623,12 @@ function M.pairedShiftIsDistributionFreeAndBracketsItsEstimate()
     assert(shift.low <= estimate and estimate <= shift.upper, "the interval brackets the estimate")
     assert(shift.low > 0.0, "a consistently positive shift excludes zero")
     assert(shift.attainedCoverage >= 0.95, "the reported coverage clears the target")
-    local short = {0.1, 0.2, 0.3}
+    local short: any = {0.1, 0.2, 0.3}
     testAssert.eq(statistics.pairedShift(short), nil, "three pairs support no interval")
 end
 
-function M.forkCountRecommendationFollowsObservedVariance()
-    local statistics = require("nupp.bench.internal.statistics")
+function M.forkCountRecommendationFollowsObservedVariance(): nil
+    local statistics = loader("nupp.bench.internal.statistics")
     -- A quiet benchmark needs the floor; a noisy one needs far more, which is the whole
     -- reason the count is derived rather than fixed.
     testAssert.eq(
@@ -648,10 +649,10 @@ end
 
 -- Allocation is measured once per fork, so the merged figure is the median fork's
 -- rather than the first one's presented as though it represented the run.
-function M.mergedAllocationIsTheMedianFork()
-    local runner = require("nupp.tools.benchrunner")
+function M.mergedAllocationIsTheMedianFork(): nil
+    local runner = loader("nupp.tools.benchrunner")
 
-    local function fork(allocated)
+    local function fork(allocated: any)
         return {
             compiler = {version = "0.0.0", digest = "aaaa"},
             cases = {{name = "x", kind = "suite", medianMs = 0.001, allocatedKb = allocated, samplesMs = {1.0},},},
@@ -666,14 +667,14 @@ end
 
 -- An interval needs enough processes to support it, and a process that never settled
 -- cannot contribute to one at all. Both refusals name themselves.
-function M.mergeWithholdsIntervalsItCannotSupport()
-    local runner = require("nupp.tools.benchrunner")
+function M.mergeWithholdsIntervalsItCannotSupport(): nil
+    local runner = loader("nupp.tools.benchrunner")
 
-    local function fork(median, trend)
+    local function fork(median: any, trend: any)
         return {cases = {{name = "x", kind = "suite", medianMs = median, samplesMs = {median}, trend = trend,},},}
     end
 
-    local few = {}
+    local few: any = {}
     for index = 1, 5 do
         few[index] = fork(0.000001 * index, "no-trend-detected")
     end
@@ -681,7 +682,7 @@ function M.mergeWithholdsIntervalsItCannotSupport()
     testAssert.eq(scarce.summary.intervalWithheld, "below-minimum-forks", "five forks cannot support an interval")
     testAssert.eq(scarce.summary.intervalLowMs, nil, "and none is invented")
 
-    local many = {}
+    local many: any = {}
     for index = 1, 12 do
         many[index] = fork(0.000001 * index, "no-trend-detected")
     end
@@ -690,7 +691,7 @@ function M.mergeWithholdsIntervalsItCannotSupport()
     assert(settled.summary.intervalLowMs ~= nil, "and it is present")
     assert(settled.summary.intervalCoverage >= 0.95, "reporting the coverage it attained")
 
-    local trending = {}
+    local trending: any = {}
     for index = 1, 12 do
         trending[index] = fork(0.000001 * index, "trend")
     end
@@ -708,11 +709,11 @@ end
 -- earned. The median landed in the gap between the two clusters and read about 18%
 -- below the real cost, because half the samples excluded work their own allocations
 -- caused. Nothing in a score, a spread or a trend test says that is happening.
-function M.concentrationCatchesAMedianThatDescribesNoSample()
-    local statistics = require("nupp.bench.internal.statistics")
+function M.concentrationCatchesAMedianThatDescribesNoSample(): nil
+    local statistics = loader("nupp.bench.internal.statistics")
 
     -- One rate, some noise: nearly everything sits near the middle.
-    local tight = {}
+    local tight: any = {}
     for index = 1, 40 do
         tight[index] = 100.0 + (index % 4) * 0.5
     end
@@ -726,7 +727,7 @@ function M.concentrationCatchesAMedianThatDescribesNoSample()
     -- gap. What goes wrong in practice is that it lands in a thinly populated region
     -- between the clusters, and an even split would instead put it squarely on one of
     -- them and concentrate fine.
-    local split = {}
+    local split: any = {}
     for index = 1, 18 do
         split[#split + 1] = 20.0 + (index % 3) * 0.4
     end
@@ -752,20 +753,20 @@ end
 
 -- A scattered benchmark is reported by name with the number behind the judgement, so
 -- the reader can disagree with the threshold rather than only with the verdict.
-function M.mergeReportsAScatteredBenchmark()
-    local runner = require("nupp.tools.benchrunner")
+function M.mergeReportsAScatteredBenchmark(): nil
+    local runner = loader("nupp.tools.benchrunner")
 
-    local function fork(samples)
+    local function fork(samples: any)
         return {
             cases = {{name = "x", kind = "suite", medianMs = 0.00008, samplesMs = samples, concentration = 0.09,},},
         }
     end
 
-    local samples = {}
+    local samples: any = {}
     for index = 1, 40 do
         samples[index] = (index % 2 == 0) and 0.00000002 or 0.00000014
     end
-    local forks = {}
+    local forks: any = {}
     for index = 1, 3 do
         forks[index] = fork(samples)
     end
@@ -778,8 +779,8 @@ end
 -- ER-022: any JSON used to decode as a baseline. The schema is checked where a
 -- baseline is read, and the refusal names the record's schema and the ones this
 -- version reads.
-function M.aBaselineWithASchemaThisVersionCannotReadIsRefused()
-    local bench = require("debug.bench")
+function M.aBaselineWithASchemaThisVersionCannotReadIsRefused(): nil
+    local bench = loader("debug.bench")
     testAssert.eq(bench.schema, 5, "records are written at schema 5")
     for _, schema in ipairs({2, 3, 4, 5}) do
         local document, refused = bench.decode(('{"schema":%d,"cases":[]}'):format(schema), "b.json")
@@ -801,8 +802,8 @@ function M.aBaselineWithASchemaThisVersionCannotReadIsRefused()
 end
 
 -- A checksum is text so two runtimes rendering one number differently still agree.
-function M.checksumTextRendersWholeNumbersAsIntegers()
-    local bench = require("debug.bench")
+function M.checksumTextRendersWholeNumbersAsIntegers(): nil
+    local bench = loader("debug.bench")
     testAssert.eq(bench.checksumtext(832040), "832040", "a whole number is an integer")
     testAssert.eq(bench.checksumtext(3.0), "3", "an integral float is the same integer")
     testAssert.eq(bench.checksumtext(-7), "-7", "and so is a negative one")
@@ -812,10 +813,10 @@ end
 
 -- The one deterministic counter a baseline gates: a case that computed a different
 -- answer is a failure, where a case without one, on either side, is not compared.
-function M.aChecksumIsGatedAgainstTheBaseline()
-    local bench = require("debug.bench")
+function M.aChecksumIsGatedAgainstTheBaseline(): nil
+    local bench = loader("debug.bench")
 
-    local function record(checksum)
+    local function record(checksum: any)
         return {schema = bench.schema, cases = {{name = "fib", kind = "case", n = 1, checksum = checksum}}}
     end
 
@@ -830,10 +831,10 @@ end
 
 -- Forks of one benchmark either agree on the checksum or the run fails; the summary
 -- carries the agreed value, and the peak memory the median fork's.
-function M.mergeCarriesAgreedChecksumsAndFailsDisagreement()
-    local runner = require("nupp.tools.benchrunner")
+function M.mergeCarriesAgreedChecksumsAndFailsDisagreement(): nil
+    local runner = loader("nupp.tools.benchrunner")
 
-    local function fork(checksum, rss, againstFirst)
+    local function fork(checksum: any, rss: any, againstFirst: any)
         return {
             maxRssBytes = rss,
             againstFirst = againstFirst,
@@ -864,10 +865,10 @@ end
 
 -- Noninferiority is the one-sided question a replacement answers: not slower than the
 -- margin, whatever else the interval says.
-function M.noninferiorityIsOneSided()
-    local statistics = require("nupp.bench.internal.statistics")
+function M.noninferiorityIsOneSided(): nil
+    local statistics = loader("nupp.bench.internal.statistics")
 
-    local function interval(low, upper)
+    local function interval(low: any, upper: any)
         return {low = low, upper = upper, k = 2, attainedCoverage = 0.978515625}
     end
 
@@ -881,14 +882,14 @@ end
 
 -- A child's peak resident set comes from `time`, read off its standard error and cut
 -- out of what is passed on as the child's own.
-function M.splitRssReadsTimeReports()
-    local runner = require("nupp.tools.benchrunner")
-    local macos = {
+function M.splitRssReadsTimeReports(): nil
+    local runner = loader("nupp.tools.benchrunner")
+    local macos: any = {
         header = "^%s*[%d.]+ real%s+[%d.]+ user%s+[%d.]+ sys\n",
         pattern = "(%d+)%s+maximum resident set size",
         scale = 1,
     }
-    local linux = {
+    local linux: any = {
         header = "^%s*Command being timed:",
         pattern = "Maximum resident set size %(kbytes%):%s*(%d+)",
         scale = 1024,
@@ -913,12 +914,12 @@ function M.splitRssReadsTimeReports()
     testAssert.eq(own, "only the child spoke\n", "and the output is untouched")
 end
 
-function M.schema4AdaptersTranslateOnlyMeasurementSlots()
-    local recordio = require("nupp.bench.internal.record")
-    local bench = require("debug.bench")
-    local codec = require("serde.json")
-    local payload = {medianMs = "user value", samplesMs = {9, 8}, caseName = "user case"}
-    local measurement = {
+function M.schema4AdaptersTranslateOnlyMeasurementSlots(): nil
+    local recordio = loader("nupp.bench.internal.record")
+    local bench = loader("debug.bench")
+    local codec = loader("serde.json")
+    local payload: any = {medianMs = "user value", samplesMs = {9, 8}, caseName = "user case"}
+    local measurement: any = {
         name = "x",
         kind = "suite",
         medianMs = 1.25,
@@ -932,7 +933,7 @@ function M.schema4AdaptersTranslateOnlyMeasurementSlots()
         parameters = payload,
         extension = payload
     }
-    local wire = {
+    local wire: any = {
         schema = 4,
         cases = {measurement},
         metadata = payload,
@@ -955,16 +956,16 @@ function M.schema4AdaptersTranslateOnlyMeasurementSlots()
     testAssert.eq(decoded.cases[1].medianMs, nil)
     testAssert.deepeq(recordio.write(decoded), codec.decodevalue(json.encode(wire)))
     for schema = 2, 3 do
-        local legacy = {schema = schema, cases = {{name = "x", medianSec = 2}}}
+        local legacy: any = {schema = schema, cases = {{name = "x", medianSec = 2}}}
         local accepted = assert(bench.decode(json.encode(legacy), "old.json"))
         testAssert.eq(accepted.cases[1].medianms, nil, "older seconds are not relabeled milliseconds")
         testAssert.eq(accepted.cases[1].medianSec, 2)
     end
 end
 
-function M.schema4AdapterPreservesEmptyArraysAndMissingObservations()
-    local recordio = require("nupp.bench.internal.record")
-    local serde = require("serde.json")
+function M.schema4AdapterPreservesEmptyArraysAndMissingObservations(): nil
+    local recordio = loader("nupp.bench.internal.record")
+    local serde = loader("serde.json")
     local wire = serde.decodevalue('{"schema":4,"cases":[],"benchmarks":[],"comparisons":[]}')
     local public = recordio.read(wire)
     assert(serde.isarray(public.cases) and serde.isarray(public.benchmarks) and serde.isarray(public.comparisons))
@@ -974,7 +975,7 @@ function M.schema4AdapterPreservesEmptyArraysAndMissingObservations()
     local absent = recordio.read({schema = 4, cases = {{name = "x"}}})
     testAssert.eq(absent.cases[1].abortsites, nil, "unobserved is distinct from an empty observation")
     testAssert.eq(recordio.write(absent).cases[1].abortSites, nil)
-    local odd = {schema = 4, cases = {7}, benchmarks = {false, 9}, comparisons = {3}}
+    local odd: any = {schema = 4, cases = {7}, benchmarks = {false, 9}, comparisons = {3}}
     testAssert.deepeq(recordio.write(recordio.read(odd)), odd, "the adapter does not add schema validation")
 end
 

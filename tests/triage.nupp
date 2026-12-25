@@ -64,7 +64,7 @@ automaticdestructiontest      | port        | -                     | the checke
 base64test                    | keep        | -                     | the standard library: Behavioral tests for binary Base64 encoding
 benchprojectstest             | port        | -                     | the tools: Every benchmark project under `bench/` still checks against the tree it sits in; drop the process starts a direct call can replace
 benchrunnertest               | port        | -                     | the tools: the bench runner's process boundary: case listing, selection, suites, replication, the pilot, comparisons, history, baseline schemas and GPU cost files; keeps the process starts that test exit codes
-benchtest                     | port        | -                     | the standard library: bundled benchmark checks with its final names without checkout module roots; every top level nupp benchmark uses the harness
+benchtest                     | keep        | -                     | the standard library: bundled benchmark checks with its final names without checkout module roots; every top level nupp benchmark uses the harness
 bigbackingstest               | keep        | -                     | integration: A program may hold many more large tables than the runtime once kept page mappings for: on the core each array part past 4,096 words is a mapping of its own, and the ledger used to refuse the 4,097th
 binderidentitytest            | port        | -                     | the type system: string domain constants render non string values; shadowed binders do not collide
 bindingpatterntest            | port        | -                     | the checker: syntax round trips and records aliases and annotations; source and fields evaluate once from left to right
@@ -272,7 +272,7 @@ nativerefusaltest             | retire-with | optimizing-tier       | checks wha
 nativetablestest              | retire-with | collector-and-barrier | holds the current core's tables, metatables included, to the runtime contracts, which collector-and-barrier deletes
 nativeunittest                | retire-with | optimizing-tier       | builds the old route's native units, which optimizing-tier deletes
 nativevoidleaftest            | retire-with | optimizing-tier       | checks the old route's native leaf calls, which optimizing-tier deletes
-netnativetest                 | port        | -                     | the standard library: the module example connects its own peer; a half close is the end in one direction only; drop the process starts a direct call can replace
+netnativetest                 | keep        | -                     | the standard library: the module example connects its own peer; a half close is the end in one direction only
 nettest                       | keep        | -                     | the standard library: public network import does not initialize tls; a quiet connection is not the end
 neutralpolicytest             | keep        | -                     | lowering: every audited boundary has an explicit neutral policy
 nominaleffectpublicationtest  | port        | -                     | the checker: fresh pool applications keep finalized effects; restored pool effects match fresh source without replacing members

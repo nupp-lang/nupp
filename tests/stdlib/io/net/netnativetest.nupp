@@ -1,21 +1,22 @@
 local testAssert = require("assert")
+local loader: any = require
 -- Real sockets, against the Rust-backed provider.
 --
 -- The other half of `nettest.nupp`: that one drives the state machine with a fake
 -- platform, and this one checks that the platform means what the state machine
 -- assumes. Everything here is loopback and an ephemeral port, so nothing depends
 -- on a fixed port being free or on anything outside this machine.
-local net = require("io.net")
-local io_ = require("io")
+local net: any = loader("io.net")
+local io_: any = loader("io")
 local test = require("assert")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 
 -- Runs Nupp `source` as a program on the VM, through `nupp run` on a copy
 -- under build/: its exit status and what it wrote.
-local function runOnVm(root, name, source)
+local function runOnVm(root: any, name: any, source: any)
     local directory = root .. "/build/doc-examples"
-    assert(require("nupp.compiler.fs").mkdir(directory))
+    assert(loader("nupp.compiler.fs").mkdir(directory))
     local path = directory .. "/" .. name:gsub("[^%w]", "_") .. ".nupp"
     local file = assert(io.open(path, "wb"))
     file:write(source, "\n")
@@ -27,7 +28,7 @@ local function runOnVm(root, name, source)
     return tonumber(output:match("__exit__:(%d+)%s*$")), (output:gsub("__exit__:%d+%s*$", ""))
 end
 
-local HOST = require("nupp.compiler.targetlayout").hostKey() or ""
+local HOST: any = loader("nupp.compiler.targetlayout").hostKey() or ""
 local WINDOWS = package.config:sub(1, 1) == "\\"
 local MACOS = HOST:find("apple-darwin", 1, true) ~= nil
 
@@ -44,17 +45,17 @@ end
 
 local M = {}
 
-function M.theModuleExampleConnectsItsOwnPeer()
+function M.theModuleExampleConnectsItsOwnPeer(): nil
     local path = HERE .. "/../src/io/net/init.nupp"
     local file = assert(io.open(path, "rb"))
     local source = file:read("*a")
     file:close()
     local example = assert(source:match("```nupp\n(.-)\n```"), "the module has an opening example")
-    local parser = require("nupp.compiler.syntax.parser")
+    local parser = loader("nupp.compiler.syntax.parser")
     local parsed = parser.parse(example, "net-doc-example.nupp")
     test.eq(#parsed.errors, 0)
-    local env = require("nupp.compiler.project.env").new(HERE .. "/..")
-    for _, diagnostic in ipairs(require("helpers.fragment").check(parsed, "net-doc-example.nupp", env)) do
+    local env = loader("nupp.compiler.project.env").new(HERE .. "/..")
+    for _, diagnostic in ipairs(loader("helpers.fragment").check(parsed, "net-doc-example.nupp", env)) do
         assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
     end
     local status, output = runOnVm(HERE .. "/..", "net-doc-example", example)
@@ -62,7 +63,7 @@ function M.theModuleExampleConnectsItsOwnPeer()
     test.eq(output, "x\n")
 end
 
-function M.aHalfCloseIsTheEndInOneDirectionOnly()
+function M.aHalfCloseIsTheEndInOneDirectionOnly(): nil
     -- The three-state read, against a real peer: after the client half-closes the
     -- server reads empty, and the server can still write back.
     local listener, client, served = pair()
@@ -77,9 +78,9 @@ function M.aHalfCloseIsTheEndInOneDirectionOnly()
 end
 
 -- base-passes: ports the pending read check to the existing native socket provider.
-function M.aQuietStreamParksUntilItsPeerWrites()
+function M.aQuietStreamParksUntilItsPeerWrites(): nil
     local listener, client, served = pair()
-    local suspensionHost = require("coroutine.host")
+    local suspensionHost = loader("coroutine.host")
     local wrote = false
     local installation = suspensionHost.install({
         canpark = function()
@@ -87,7 +88,7 @@ function M.aQuietStreamParksUntilItsPeerWrites()
         end,
         shutdown = function()
         end,
-        park = function(_, waiting, cancel)
+        park = function(_: any, waiting: any, cancel: any)
             local started = os.clock()
             if not wrote then
                 assert(not waiting:ready(), "the read is pending before the peer writes")
@@ -116,7 +117,7 @@ function M.aQuietStreamParksUntilItsPeerWrites()
     testAssert.eq(data, "ping")
 end
 
-function M.aLargeValueCrossesInPieces()
+function M.aLargeValueCrossesInPieces(): nil
     -- Larger than the send bound and larger than one read, so both the write
     -- loop and the read loop have to come back for the rest.
     local listener = assert(net.listen({host = "127.0.0.1", port = 0}))
@@ -124,16 +125,16 @@ function M.aLargeValueCrossesInPieces()
     local served = assert(listener:accept())
 
     local payload = ("abcdefgh"):rep(32768)
-    local tasks = require("coroutine")
+    local tasks: any = require("coroutine")
     -- Let the peer drain the receive window while the writer sends.
-    local received = tasks.run(function(scope)
+    local received = tasks.run(function(scope: any)
         scope:spawn(function()
             assert(client:write(payload), "a 256 KiB value is written whole")
             assert(client:shutdownwrite(), "and the sending half is ended")
         end)
 
         return scope:spawn(function()
-            local parts = {}
+            local parts: any = {}
             while true do
                 local chunk = assert(served:read(65536))
                 if #chunk == 0 then
@@ -150,10 +151,10 @@ function M.aLargeValueCrossesInPieces()
     listener:close()
 end
 
-function M.aMalformedReadIntoConsumesNothingFromAConnection()
+function M.aMalformedReadIntoConsumesNothingFromAConnection(): nil
     local listener, client, served = pair()
     assert(client:write("kept bytes"), "the client writes")
-    local destination = require("bytes").Buffer.create()
+    local destination = loader("bytes").Buffer.create()
     test.raises(
         function()
             served:readinto(destination, -1, 4)
@@ -176,7 +177,7 @@ function M.aMalformedReadIntoConsumesNothingFromAConnection()
     listener:close()
 end
 
-function M.closingTheWriterViewEndsOneDirection()
+function M.closingTheWriterViewEndsOneDirection(): nil
     local listener, client, served = pair()
     local writer = client:aswriter()
     assert(writer:write("last"), "the view writes")
@@ -192,7 +193,7 @@ function M.closingTheWriterViewEndsOneDirection()
     listener:close()
 end
 
-function M.connectingNowhereReportsWhy()
+function M.connectingNowhereReportsWhy(): nil
     -- Port 1 on the loopback is refused rather than filtered, so this fails fast
     -- instead of depending on a timeout.
     local stream, why = net.connect({host = "127.0.0.1", port = 1})
@@ -202,13 +203,13 @@ function M.connectingNowhereReportsWhy()
     assert(("connect: " .. why):find(why.message, 1, true) ~= nil, "and it joins text as its message")
 end
 
-function M.aNameThatDoesNotResolveReportsWhy()
+function M.aNameThatDoesNotResolveReportsWhy(): nil
     local stream, why = net.connect({host = "invalid.invalid.example.test", port = 80,})
     testAssert.eq(stream, nil, "an unresolvable name answers nil")
     assert(why ~= nil, "and says why")
 end
 
-function M.bindingAPrivilegedPortReportsWhyRatherThanRaising()
+function M.bindingAPrivilegedPortReportsWhyRatherThanRaising(): nil
     -- Port 1 needs privilege this test does not have, which is the ordinary
     -- refusal path. Skipped where the test happens to be running as root.
     local listener, why = net.listen({host = "127.0.0.1", port = 1})
@@ -219,7 +220,7 @@ function M.bindingAPrivilegedPortReportsWhyRatherThanRaising()
     assert(why ~= nil, "a refused bind says why rather than raising")
 end
 
-function M.manyConnectionsAreAcceptedInTurn()
+function M.manyConnectionsAreAcceptedInTurn(): nil
     local listener = assert(net.listen({host = "127.0.0.1", port = 0}))
     local bound = listener:port()
     local clients, servers = {}, {}
@@ -230,7 +231,7 @@ function M.manyConnectionsAreAcceptedInTurn()
     for index = 1, 8 do
         servers[index] = assert(listener:accept())
     end
-    local seen = {}
+    local seen: any = {}
     for index = 1, 8 do
         seen[assert(servers[index]:read(16))] = true
     end
@@ -242,7 +243,7 @@ function M.manyConnectionsAreAcceptedInTurn()
     listener:close()
 end
 
-function M.aClosedConnectionRefusesRatherThanCrashing()
+function M.aClosedConnectionRefusesRatherThanCrashing(): nil
     local listener, client, served = pair()
     served:close()
     local got, why = served:read(8)
@@ -262,9 +263,9 @@ local function datagrams()
     return a, b
 end
 
-function M.aDatagramCrossesWithItsPeer()
+function M.aDatagramCrossesWithItsPeer(): nil
     local a, b = datagrams()
-    local buffer = require("bytes").Buffer.create(2048)
+    local buffer = loader("bytes").Buffer.create(2048)
     assert(a:sendto({host = "127.0.0.1", port = b:port()}, "ping"), "a sends")
     local message = assert(b:receivefrom(buffer, 2048))
     testAssert.eq(message.len, 4, "b receives the whole datagram")
@@ -276,11 +277,11 @@ function M.aDatagramCrossesWithItsPeer()
     a:close()
 end
 
-function M.aDatagramLargerThanTheStorageIsReportedTruncated()
+function M.aDatagramLargerThanTheStorageIsReportedTruncated(): nil
     -- Against a real socket, because this is the one a protocol must not get
     -- wrong: parsing the first part of a larger message nobody sent.
     local a, b = datagrams()
-    local buffer = require("bytes").Buffer.create(2048)
+    local buffer = loader("bytes").Buffer.create(2048)
     assert(a:sendto({host = "127.0.0.1", port = b:port()}, ("x"):rep(600)), "a sends 600 bytes")
     local message = assert(b:receivefrom(buffer, 100))
     testAssert.eq(message.len, 100, "b takes what it offered room for")
@@ -290,9 +291,9 @@ function M.aDatagramLargerThanTheStorageIsReportedTruncated()
     a:close()
 end
 
-function M.anEmptyDatagramArrivesAsAMessage()
+function M.anEmptyDatagramArrivesAsAMessage(): nil
     local a, b = datagrams()
-    local buffer = require("bytes").Buffer.create(2048)
+    local buffer = loader("bytes").Buffer.create(2048)
     assert(a:sendto({host = "127.0.0.1", port = b:port()}, ""), "a sends an empty datagram")
     local message = assert(b:receivefrom(buffer, 2048))
     testAssert.eq(message.len, 0, "which arrives as zero bytes")
@@ -303,15 +304,15 @@ function M.anEmptyDatagramArrivesAsAMessage()
     a:close()
 end
 
-function M.datagramsKeepTheirBoundaries()
+function M.datagramsKeepTheirBoundaries(): nil
     -- The property that makes this a message transport rather than a stream one:
     -- three sends are three receives, never one run of bytes.
     local a, b = datagrams()
-    local buffer = require("bytes").Buffer.create(2048)
+    local buffer = loader("bytes").Buffer.create(2048)
     for index = 1, 3 do
         assert(a:sendto({host = "127.0.0.1", port = b:port()}, ("m%d"):format(index)), "each send is its own datagram")
     end
-    local seen = {}
+    local seen: any = {}
     for _ = 1, 3 do
         local message = assert(b:receivefrom(buffer, 2048))
         testAssert.eq(message.len, 2, "each receive is one whole message")
@@ -325,7 +326,7 @@ function M.datagramsKeepTheirBoundaries()
     a:close()
 end
 
-function M.sendingNowhereReportsWhyRatherThanRaising()
+function M.sendingNowhereReportsWhyRatherThanRaising(): nil
     local a = assert(net.bind({host = "127.0.0.1", port = 0}))
     -- Port zero is not a destination; the platform refuses it.
     local sent, why = a:sendto({host = "127.0.0.1", port = 0}, "nowhere")
@@ -337,7 +338,7 @@ function M.sendingNowhereReportsWhyRatherThanRaising()
     a:close()
 end
 
-function M.aConnectGivesUpOnItsDeadline()
+function M.aConnectGivesUpOnItsDeadline(): nil
     -- A blackholed address: the handshake goes out and nothing ever answers, so
     -- without a deadline this hangs. 203.0.113.0/24 is reserved for documentation
     -- and is not routed, which is what makes it reliably silent.
@@ -349,7 +350,7 @@ function M.aConnectGivesUpOnItsDeadline()
     assert(os.clock() - started < 10, "well before anything else would time it out")
 end
 
-function M.aConnectDeadlineStartsWhenTheConnectionDoes()
+function M.aConnectDeadlineStartsWhenTheConnectionDoes(): nil
     -- Work outside the reactor must not make the next connection's freshly armed
     -- deadline look as though it has already passed.
     local listener, client, served = pair()
@@ -369,7 +370,7 @@ function M.aConnectDeadlineStartsWhenTheConnectionDoes()
     listener:close()
 end
 
-function M.loadBalancingReuseIsRefusedCleanlyWhereItIsUnsupported()
+function M.loadBalancingReuseIsRefusedCleanlyWhereItIsUnsupported(): nil
     -- macOS and Windows have no load-balancing port reuse, and the provider
     -- refuses it rather than giving different semantics. Either answer is
     -- correct here; what must not happen is a raise or a silent downgrade.
@@ -387,7 +388,7 @@ function M.loadBalancingReuseIsRefusedCleanlyWhereItIsUnsupported()
 end
 
 -- A socket path under the system temporary directory, unique to this run.
-local function socketPath(label)
+local function socketPath(label: any)
     if WINDOWS then
         test.suite.skip("Unix domain sockets are unavailable on Windows")
     end
@@ -399,7 +400,7 @@ local function socketPath(label)
     return base .. "nupp-net-" .. label .. "-" .. tostring(os.time()) .. ".sock"
 end
 
-function M.aUnixSocketCarriesBytesAndHalfClosesLikeATcpOne()
+function M.aUnixSocketCarriesBytesAndHalfClosesLikeATcpOne(): nil
     -- Bytes cross a filesystem name as they do a port, and the three-state read
     -- is a property of the module, not of TCP: a quiet Unix stream must park, and
     -- only a peer's half-close may read as the end.
@@ -423,7 +424,7 @@ function M.aUnixSocketCarriesBytesAndHalfClosesLikeATcpOne()
     os.remove(path)
 end
 
-function M.aUnixListenerHasNoPort()
+function M.aUnixListenerHasNoPort(): nil
     local path = socketPath("noport")
     os.remove(path)
     local listener = assert(net.listen({path = path}))
@@ -432,13 +433,13 @@ function M.aUnixListenerHasNoPort()
     os.remove(path)
 end
 
-function M.connectingToAPathThatIsNotThereReportsWhy()
+function M.connectingToAPathThatIsNotThereReportsWhy(): nil
     local stream, why = net.connect({path = socketPath("absent")})
     testAssert.eq(stream, nil, "a connect to a name nobody is listening on answers nil")
     assert(why ~= nil, "and says why")
 end
 
-function M.namingBothFormsIsAMistakeAtTheCallSite()
+function M.namingBothFormsIsAMistakeAtTheCallSite(): nil
     -- A listener binds an address or a filesystem name. Naming both says two
     -- different things at once, so it is refused where it is written rather than
     -- one of them being silently preferred.
@@ -456,7 +457,7 @@ function M.namingBothFormsIsAMistakeAtTheCallSite()
     testAssert.eq(connectBoth, false, "connecting is the same")
 end
 
-function M.aConnectionKnowsWhoIsAtTheOtherEnd()
+function M.aConnectionKnowsWhoIsAtTheOtherEnd(): nil
     -- What a server needs for logging, rate limiting and access control, and
     -- what a listener cannot infer: it knows the address it bound and nothing
     -- about who reached it.
@@ -471,7 +472,7 @@ function M.aConnectionKnowsWhoIsAtTheOtherEnd()
     listener:close()
 end
 
-function M.aUnixConnectionHasNoPeerAddress()
+function M.aUnixConnectionHasNoPeerAddress(): nil
     local path = socketPath("nopeer")
     os.remove(path)
     local listener = assert(net.listen({path = path}))
@@ -484,7 +485,7 @@ function M.aUnixConnectionHasNoPeerAddress()
     os.remove(path)
 end
 
-function M.socketOptionsAreSetOnRealConnections()
+function M.socketOptionsAreSetOnRealConnections(): nil
     local listener, client, served = pair()
     assert(served:setnodelay(true), "Nagle can be turned off")
     assert(served:setnodelay(false), "and back on")
@@ -498,7 +499,7 @@ function M.socketOptionsAreSetOnRealConnections()
     listener:close()
 end
 
-function M.optionsOnAClosedConnectionReportRatherThanCrash()
+function M.optionsOnAClosedConnectionReportRatherThanCrash(): nil
     local listener, client, served = pair()
     served:close()
     local ok, why = served:setnodelay(true)
@@ -508,7 +509,7 @@ function M.optionsOnAClosedConnectionReportRatherThanCrash()
     listener:close()
 end
 
-function M.datagramOptionsAreSet()
+function M.datagramOptionsAreSet(): nil
     local socket = assert(net.bind({host = "0.0.0.0", port = 0}))
     assert(socket:setbroadcast(true), "broadcast can be allowed")
     assert(socket:setmulticastttl(1), "a hop limit can be set")
@@ -520,7 +521,7 @@ function M.datagramOptionsAreSet()
     socket:close()
 end
 
-function M.aMulticastGroupCanBeJoinedAndLeft()
+function M.aMulticastGroupCanBeJoinedAndLeft(): nil
     local socket = assert(net.bind({host = "0.0.0.0", port = 0}))
     -- 239.0.0.0/8 is administratively scoped and safe to use on a LAN. Joining
     -- can legitimately fail on a machine with no multicast-capable interface, so
@@ -534,7 +535,7 @@ function M.aMulticastGroupCanBeJoinedAndLeft()
     socket:close()
 end
 
-function M.linesComeOffAConnectionThroughTheSharedReader()
+function M.linesComeOffAConnectionThroughTheSharedReader(): nil
     -- The thing text protocols do all day, and it works over a socket because it
     -- is written against Reader rather than against sockets.
     local listener, client, served = pair()
@@ -556,7 +557,7 @@ function M.linesComeOffAConnectionThroughTheSharedReader()
     listener:close()
 end
 
-function M.flushWaitsForAcceptedBytesToLeave()
+function M.flushWaitsForAcceptedBytesToLeave(): nil
     -- `write` completes when the platform takes the bytes, which is not when it
     -- has sent them. A caller that writes, flushes and closes must not lose what
     -- was still queued, because closing cancels queued writes.
@@ -575,7 +576,7 @@ function M.flushWaitsForAcceptedBytesToLeave()
     listener:close()
 end
 
-function M.aSendBoundOfZeroIsRefused()
+function M.aSendBoundOfZeroIsRefused(): nil
     -- Zero satisfies the declared type and makes every write wait on a condition
     -- that can never hold, so it is refused where it is written.
     local ok = pcall(function()
@@ -588,7 +589,7 @@ function M.aSendBoundOfZeroIsRefused()
     testAssert.eq(negative, false, "and so is a negative one")
 end
 
-function M.moreThanTheReceiveBoundStillArrivesWhole()
+function M.moreThanTheReceiveBoundStillArrivesWhole(): nil
     -- Past the receive high-water mark this stops asking the platform for more
     -- until the program has taken what it has. Every byte must still arrive: the
     -- bound is backpressure, not a limit on how much may be received.
@@ -633,7 +634,7 @@ function M.moreThanTheReceiveBoundStillArrivesWhole()
     listener:close()
 end
 
-function M.connectingFallsBackToAWorkingAddress()
+function M.connectingFallsBackToAWorkingAddress(): nil
     -- `localhost` resolves to ::1 and then 127.0.0.1 on an ordinary machine. A
     -- listener bound only to 127.0.0.1 therefore refuses the first address and
     -- accepts the second, which is the case the retry exists for -- and the case
@@ -658,17 +659,17 @@ end
 -- exactly that split, so the source is scripted rather than served. An
 -- `endless` source never ends: asking it for more is a line reader buffering
 -- past its bound rather than refusing at it.
-local function chunkedReader(chunks, endless)
+local function chunkedReader(chunks: any, endless: any)
     local at, held = 0, ""
     return {
-        lines = require("nupp.io.internal.bytes").Reader.lines,
-        read = function(_self, count)
+        lines = loader("nupp.io.internal.bytes").Reader.lines,
+        read = function(_self: any, count: any)
             if held == "" then
                 if at >= #chunks then
                     assert(not endless, "the line reader asked for more after passing its limit")
                     return ""
                 end
-                at = at + 1
+                at += 1
                 held = chunks[at]
             end
             -- A chunk larger than the request arrives over several reads, as a
@@ -678,14 +679,14 @@ local function chunkedReader(chunks, endless)
 
             return answer
         end,
-        close = function(_self)
+        close = function(_self: any)
         end,
     }
 end
 
 -- Each row is the chunks a stream arrives in, the limit, and the lines read
 -- before the end; `refused` rows are instead answered "longer than the limit".
-local LINE_LIMITS = {
+local LINE_LIMITS: any = {
     -- Neither terminator byte belongs to the line, so counting the carriage
     -- return against the limit would refuse a line of exactly the allowed length.
     {"exact limit with CRLF", {("y"):rep(64) .. "\r\n"}, 64, lines = {("y"):rep(64)}},
@@ -704,7 +705,7 @@ local LINE_LIMITS = {
     {"CR within the limit at the end", {"abcd\r"}, 5, lines = {"abcd\r"}},
 }
 
-function M.lineLimitsHoldWhereverTheStreamSplits()
+function M.lineLimitsHoldWhereverTheStreamSplits(): nil
     for _, row in ipairs(LINE_LIMITS) do
         local label, chunks, limit = row[1], row[2], row[3]
         local lines = chunkedReader(chunks, row.endless):lines(limit)
@@ -720,7 +721,7 @@ function M.lineLimitsHoldWhereverTheStreamSplits()
     end
 end
 
-function M.aBorrowedWriterFlushesTheSameQueue()
+function M.aBorrowedWriterFlushesTheSameQueue(): nil
     -- The view writes into the connection's queue, so it has to be able to wait
     -- on it: a writer that reported success while bytes were queued would let a
     -- caller release the connection and cancel them.
@@ -742,7 +743,7 @@ function M.aBorrowedWriterFlushesTheSameQueue()
     listener:close()
 end
 
-function M.aPartiallyConsumedStreamStillDeliversEverything()
+function M.aPartiallyConsumedStreamStillDeliversEverything(): nil
     -- Correctness through a window far smaller than what arrives. Whether the
     -- buffer behind it stays bounded is a property of the allocation and is
     -- asserted where the capacity can be seen, in the provider's own harness;
@@ -784,7 +785,7 @@ local function linkLocalAddress()
     return interface and (address .. "%" .. interface) or nil
 end
 
-function M.aLinkLocalPeerCanBeAnswered()
+function M.aLinkLocalPeerCanBeAnswered(): nil
     -- N-4: a datagram from a link-local peer names its interface only through
     -- the scope it arrived with, so the reply has to carry it back.
     local zoned = linkLocalAddress()
@@ -793,7 +794,7 @@ function M.aLinkLocalPeerCanBeAnswered()
     end
     local a = assert(net.bind({host = "::", port = 0}))
     local b = assert(net.bind({host = "::", port = 0}))
-    local buffer = require("bytes").Buffer.create(64)
+    local buffer = loader("bytes").Buffer.create(64)
     assert(a:sendto({host = zoned, port = b:port()}, "ping"), "a sends to its own link-local address")
     local message = assert(b:receivefrom(buffer, 64))
     testAssert.eq(buffer:readstring(0, message.len), "ping", "b receives it")
@@ -807,13 +808,13 @@ function M.aLinkLocalPeerCanBeAnswered()
     a:close()
 end
 
-function M.streamSpansPreservePayloadAndEndOfStream()
+function M.streamSpansPreservePayloadAndEndOfStream(): nil
     local listener, client, server = pair()
-    local payload = require("bytes").Buffer.create("native spans")
+    local payload = loader("bytes").Buffer.create("native spans")
     assert(client:writespan(payload:span()) == 12)
     assert(client:flush())
     assert(client:shutdownwrite())
-    local result = require("bytes").Buffer.create()
+    local result = loader("bytes").Buffer.create()
     local lease = result:reserve(32)
     local output = lease:span()
     local total = 0
@@ -836,11 +837,11 @@ function M.streamSpansPreservePayloadAndEndOfStream()
 end
 
 -- base-passes: pins the lease contract across the direct TCP read.
-function M.streamReadLeasesCommitPartialProgressAndPreserveBytesOnFailure()
+function M.streamReadLeasesCommitPartialProgressAndPreserveBytesOnFailure(): nil
     local listener, client, server = pair()
     assert(client:write("abc"))
     assert(client:shutdownwrite())
-    local output = require("bytes").Buffer.create("prefix")
+    local output = loader("bytes").Buffer.create("prefix")
     local total = 0
     while total < 3 do
         local count, reason = server:readinto(output:reserve(12))
