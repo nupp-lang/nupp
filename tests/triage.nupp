@@ -217,7 +217,7 @@ guestrunnerfilestest          | retire-with | test-suite-reset      | a Lua suit
 guestrunnerproviderstest      | retire-with | test-suite-reset      | a Lua suite with a helper chunk the core guests' testrunner case runs on the core, which the runner port (suite-reset-runner-port) replaces
 guestshardtest                | keep        | -                     | the tools: its cases
 handlerordertest              | keep        | -                     | An xpcall's message handler runs where the error was raised, before the frames on its way destroy the affine values they own, as Lua calls it before the stack unwinds; the frames then destroy them, and the protected call answers what the handler made of the error
-hashstreamtest                | port        | -                     | hash families keep separate algorithm catalogs; descriptors are reusable and do not retain mac keys; 117 s on the reference runner, over the 60 s cap
+hashstreamtest                | keep        | -                     | hash families keep separate algorithm catalogs; descriptors are reusable and do not retain mac keys
 hostfacadestest               | keep        | -                     | integration: generator namespace preserves the host random function; system reports executing abi without workers
 hotreloadguaranteetest        | keep        | -                     | integration: One executable index from the public hot-reload promises to the tests that enforce them
 hotreloadnativetest           | keep        | -                     | integration: a hot-reload session tracks raw FFI declarations, derive provider files, C headers and pinned native libraries
