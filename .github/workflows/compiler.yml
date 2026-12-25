@@ -9,7 +9,7 @@ name: Compiler matrix
 #
 #   gh workflow run compiler.yml --ref BRANCH
 #
-# A scheduled run keeps one open issue, "Nightly failures", listing the jobs
+# A run on main keeps one open issue, "Nightly failures", listing the jobs
 # that failed. A failure is a bug and blocks the next release.
 on:
   workflow_dispatch:
@@ -2758,7 +2758,7 @@ jobs:
   report:
     name: Report the nightly failures
     needs: required-ci
-    if: always() && github.event_name == 'schedule' && needs.required-ci.result != 'skipped'
+    if: always() && github.ref == 'refs/heads/main' && needs.required-ci.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
