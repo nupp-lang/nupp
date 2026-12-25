@@ -399,7 +399,9 @@ sdlgamepadtest                | keep        | -                     | the standa
 sdlpumptest                   | keep        | -                     | the standard library: The windowless pump of the SDL runtime module, against a live SDL3 library: the events subsystem with no video, a user event pushed into the queue, and the tasks that share the main thread's scheduler
 sdlruntimetest                | keep        | -                     | the standard library: The SDL runtime module: routing, the lifecycle keeper, and, where NUPP_SDL3_LIBRARY names SDL3, a pump of the events subsystem with no video
 sdlwindowtest                 | keep        | -                     | the standard library: The SDL3 window provider
-selfhosttest                  | port        | -                     | integration: private record fields belong to their canonical module; forward generic nominals preserve their applications
+selfhostdeclarationstest      | keep        | -                     | integration: the compiler's own declarations hoist, nested and qualified types resolve through their owners, and per-kind nodes form a discriminated union
+selfhostnarrowingtest         | keep        | -                     | integration: the narrowing the compiler's own sources need survives joins, keeps type parameters and follows aliased discriminants
+selfhosttest                  | keep        | -                     | integration: the record features the compiler needed to describe itself: private fields, nominal applications, identity tests, optional fields and maps
 sendabletest                  | port        | -                     | the checker: accepts a member of a module; refuses a private function
 serdecontracttest             | keep        | -                     | the standard library: the serde contract package's programs run and its negative fixtures are refused; keeps the process starts a fresh runtime needs
 serdetest                     | keep        | -                     | the standard library: read plans preserve recursive descriptions and reject duplicate names; public namespaces keep one json identity and respect local shadowing

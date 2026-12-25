@@ -1,0 +1,44 @@
+--[[
+The self-hosting suites' fragment checker: one environment rooted at the
+checkout, shared by every suite that loads it, and the parse, check and run
+steps over it.
+]]
+module tests.helpers.selfhostcheck
+
+local loader: any = require
+local testAssert: any = loader("assert")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local fragment: any = loader("helpers.fragment")
+local program: any = loader("program")
+local envMod: any = loader("nupp.compiler.project.env")
+local HERE: any = loader("helpers.paths").tests
+
+--- The shared environment.
+export const env: any = envMod.new(HERE .. "/..")
+
+--- `src` parsed, failing on any syntax error.
+export function parse(src: any): any
+    local result: any = parser.parse(src, "test.nupp")
+    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
+    return result
+end
+
+--- The codes of the diagnostics `src` reports, joined by spaces.
+export function diagsOf(src: any, opts: any): string
+    local out: {string} = {}
+    for j, d in ipairs(fragment.check(parse(src), "test", env, opts or {moduleName = "nupp.compiler.fixture"})) do
+        out[j] = d.code
+    end
+
+    return table.concat(out, " ")
+end
+
+--- Checks `src` and runs it. Lowering reads hints the checker leaves on type
+--- nodes (a record's runtime table, a struct's ctype), so it runs after
+--- checking, as in a real build.
+export function run(src: any): ...any
+    local result = parse(src)
+    fragment.check(result, "test.nupp", env)
+
+    return program.run(result, "test", "test.nupp")
+end

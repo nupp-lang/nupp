@@ -291,7 +291,7 @@
     {"suite": "scalaradapterstest", "path": "tests/stdlib/io/scalaradapterstest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "scalaraliastest", "path": "tests/scalaraliastest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "scalartypeoftest", "path": "tests/scalartypeoftest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
-    {"suite": "selfhosttest", "path": "tests/integration/compiler/selfhosttest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
+    {"suite": "selfhosttest", "path": "tests/integration/compiler/selfhosttest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "sendabletest", "path": "tests/compiler/check/effects/sendabletest.lua", "outcome": "passed", "tests": 13, "passed": 13, "failed": 0},
     {"suite": "serdecontracttest", "path": "tests/stdlib/serde/serdecontracttest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "serdetest", "path": "tests/stdlib/serde/serdetest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
