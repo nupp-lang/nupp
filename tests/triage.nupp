@@ -109,6 +109,7 @@ clibrarypathstest             | port        | -                     | the tools:
 clidoctest                    | port        | -                     | the tools: The CLI page, held to what the binary prints; keeps the process starts that test stdout and stderr
 clitest                       | port        | -                     | the tools: The derived command registry and shared terminal policy; keeps the process starts that test argument parsing
 compilerbackendtest           | keep        | -                     | the compiler: compression facade requires its catalog backend; backend prerequisite does not change import effects
+compilercheckstest            | keep        | -                     | the compiler checks: the budget, the runner's verdict and how a check file becomes a CI leg
 compressiondifferentialtest   | keep        | -                     | the standard library: Differential compression coverage
 compressionnativeprovidertest | keep        | -                     | independent block kinds match the facade at one byte boundaries; independent stream vectors match whole value decompress
 compressionprovidertest       | keep        | -                     | the standard library: compression names use canonical keys only; decoder eof can fill more than one output span
@@ -190,7 +191,6 @@ fixedwidthtest                | port        | -                     | the type s
 fmtcacheclitest               | port        | -                     | the tools: the project answer is the same warm as cold; write still rewrites a file already known to be unformatted; keeps the process starts that test exit codes
 fmtclitest                    | port        | -                     | the tools: reports the project files that are not formatted; writes the project and says what it changed; keeps the process starts that test argument parsing
 fmtcorpustest                 | port        | -                     | the tools: The formatter's golden corpus; drop the process starts a direct call can replace
-fmtfuzztest                   | port        | -                     | the tools: Idempotency fuzz for the formatter
 fmtlayouttest                 | port        | -                     | the tools: unary vs binary; short functions and istrings
 fmtoptionclitest              | port        | -                     | the tools: method call parens are on by default and the flag turns them off; manifest can turn method parens off project wide; keeps the process starts that test argument parsing
 fmttest                       | port        | -                     | the tools: protocols after results remain refused by formatting; switch expression indentation

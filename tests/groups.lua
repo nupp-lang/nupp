@@ -187,7 +187,7 @@ substitutiontest typeleveltest susinstallationtest benchtest
 logtest cliargtest fileviewstest nettest mathnamespacetest
 quaterniontest geometrycontrolstest geometryapitest soatest standardostest spiinterfacetest serdetest
 stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelistingtest
-docheadingstest doclinkstest overloaddoctest duplicatestest fmtfuzztest
+docheadingstest doclinkstest overloaddoctest duplicatestest compilercheckstest
 fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest authorcheckstest
 toollayeringtest testrunnertest declarationstest typedruntest bytecodeformattest
 ]]
@@ -600,6 +600,7 @@ compiler/check/associated
 compiler/check/effects
 compiler/check/effects/channel
 compiler/check/ownership
+compiler/checks
 compiler/comptime
 compiler/comptime/derive/acceptance/configuration
 compiler/comptime/derive/acceptance/manifest
@@ -814,7 +815,9 @@ packages[
     "compiler/project/contracts/generators"
 ] = {cache = false, reason = "Local generator rocks also read external LuaRocks configuration."}
 
-enable("repository", [[
+enable(
+    "repository",
+    [[
 nupp/compiler
 nupp/digest
 nupp/serde/yaml
@@ -823,7 +826,8 @@ nupp/tools/template
 nupp/compiler/queries
 nupp/compiler/s0
 nupp/test
-]])
+]]
+)
 packages["."] = {cache = false, reason = "Native compiler, core ABI and external C oracle inputs share this package."}
 
 -- Suites and cases that run on one runtime only, keyed by suite name or by

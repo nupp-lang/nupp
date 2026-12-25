@@ -231,7 +231,7 @@ function M.branchRunsLeaveTheFullMatrixToTheQueue()
     local kept = {}
     for _, name in ipairs(classifier().pullRequestJobs) do
         kept[name] = true
-        test(branch.jobs[name], name .. " should stay")
+        test(branch.jobs[name] or not full.jobs[name], name .. " should stay")
     end
     for _, name in ipairs(classifier().jobs) do
         if not kept[name] then

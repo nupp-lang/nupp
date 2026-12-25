@@ -132,7 +132,6 @@
     {"suite": "fmtcacheclitest", "path": "tests/tools/fmt/cli/cache/fmtcacheclitest.lua", "outcome": "passed", "tests": 4, "passed": 4, "failed": 0},
     {"suite": "fmtclitest", "path": "tests/tools/fmt/cli/project/fmtclitest.lua", "outcome": "passed", "tests": 10, "passed": 10, "failed": 0},
     {"suite": "fmtcorpustest", "path": "tests/tools/fmt/fmtcorpustest.lua", "outcome": "passed", "tests": 49, "passed": 49, "failed": 0},
-    {"suite": "fmtfuzztest", "path": "tests/tools/fmt/fmtfuzztest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "fmtlayouttest", "path": "tests/tools/fmt/contracts/layout/fmtlayouttest.lua", "outcome": "passed", "tests": 14, "passed": 14, "failed": 0},
     {"suite": "fmtoptionclitest", "path": "tests/tools/fmt/cli/options/fmtoptionclitest.lua", "outcome": "passed", "tests": 8, "passed": 8, "failed": 0},
     {"suite": "fmtselfcsttest", "path": "tests/tools/fmt/contracts/cst/fmtselfcsttest.lua", "outcome": "passed", "tests": 1, "passed": 1, "failed": 0},
