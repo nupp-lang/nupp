@@ -969,7 +969,6 @@ local processes = {
         testcachetest = "stdout and stderr",
         uritest = "stdout and stderr",
         windowtest = "stdout and stderr",
-        xmlconformancetest = "stdout and stderr",
         -- A child is killed or times out.
         parallelchecktest = "signals",
         projectprocesstest = "signals",

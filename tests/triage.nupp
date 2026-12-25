@@ -498,7 +498,7 @@ workersupporttest             | keep        | -                     | the standa
 worktreetest                  | keep        | -                     | the tools: helper seeds only reusable worktree state; keeps the process starts that test exit codes
 xmlcodecdecodetest            | keep        | -                     | The typed XML codec's decoding: member matching in and out of order, skipping, attributes, scalars from their lexical forms, the Smithy XML binding defaults, serde's options, and the binding path
 xmlcodecencodetest            | keep        | -                     | The typed XML codec's encoding: escaping, attributes, namespaces, the Smithy binding defaults, and round trips over seeded random values
-xmlconformancetest            | port        | -                     | The W3C XML Conformance Test Suite (xmlts20130923) in the strict mode; starts a process a direct call can replace
+xmlconformancetest            | keep        | -                     | The W3C XML Conformance Test Suite (xmlts20130923) in the strict mode
 xmldifferentialtest           | keep        | -                     | Differential fuzz of the default mode against the strict mode, over seeded byte and structure mutations of a corpus
 xmlencodingtest               | keep        | -                     | The encoding option: UTF-16 by byte-order mark or declaration, ISO-8859-1, Windows-1252 and US-ASCII transcoded to UTF-8, for strings and chunks, and the errors for what it cannot honor
 xmlfeedstest                  | keep        | -                     | Feeds with namespaces on: Torznab caps and search results, RSS 2.0 with content:encoded, Atom, Media RSS and Dublin Core, as trees and as typed records
