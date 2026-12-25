@@ -104,7 +104,7 @@
     {"suite": "digestprovidertest", "path": "tests/stdlib/bytes/digestprovidertest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "digesttest", "path": "tests/nupp/digest/digesttest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "discardtest", "path": "tests/compiler/check/discardtest.lua", "outcome": "passed", "tests": 12, "passed": 12, "failed": 0},
-    {"suite": "docheadingstest", "path": "tests/tools/docs/docheadingstest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
+    {"suite": "docheadingstest", "path": "tests/nupp/tools/doc/docheadingstest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "doclinkstest", "path": "tests/nupp/tools/doc/doclinkstest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "doctest", "path": "tests/tools/docs/doctest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "doexpressiontest", "path": "tests/compiler/check/doexpressiontest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},

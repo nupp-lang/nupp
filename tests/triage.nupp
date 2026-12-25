@@ -160,7 +160,7 @@ digestboundarytest            | keep        | -                     | independen
 digestprovidertest            | port        | -                     | the standard library: bytes root does not initialize storage or algorithm families; bytes context names use canonical keys only
 digesttest                    | keep        | -                     | the standard library: Behavioral tests for the compiler's private one-shot SHA-256 implementation
 discardtest                   | port        | -                     | the checker: flags a pure call whose result is dropped; flags a pure expression short function whose result is dropped
-docheadingstest               | port        | -                     | the tools: repeated headings have unique anchors and matching outline links; separate api descriptions scope their headings and local links
+docheadingstest               | keep        | -                     | the tools: repeated headings have unique anchors and matching outline links; separate api descriptions scope their headings and local links
 doclinkstest                  | keep        | -                     | the tools: longer and tilde fences preserve links until their real closer; inline code requires an exact run and labels remain links
 doctest                       | port        | -                     | the tools: checkout markdown copies the exact bytes; stable json preserves nested sentinels and rejects object indexes; drop the process starts a direct call can replace
 doexpressiontest              | port        | -                     | the checker: early yield and nested expressions; lazy operands and falsy results
