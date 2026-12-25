@@ -372,15 +372,16 @@ local function sizeOf(node: any): integer
     return count
 end
 
--- Whether `call` calls the global `error`.
+-- Whether `call` calls `error`: by that name, with the type of a call that
+-- never returns, which a local function of the same name does not have.
 local function failing(call: any): boolean
     local callee = call ~= nil and call.kind == "call" and call.obj or nil
+    if callee == nil or callee.kind ~= "name" or callee.token == nil or callee.token.text ~= "error" then
+        return false
+    end
+    local result = bare(call.inferredType)
 
-    return callee ~= nil
-        and callee.kind == "name"
-        and callee.token ~= nil
-        and callee.token.text == "error"
-        and callee.token.definition == nil
+    return result ~= nil and result.tag == "never"
 end
 
 -- Whether block `block` ends by calling `error`.

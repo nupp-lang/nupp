@@ -229,7 +229,7 @@ end
 function M.anInstantiationPastTheBudgetTakesTheDictionaryVariant(): nil
     local source = PRELUDE
         .. [[
-print(first({1}), first({1}), first({"x"}), first({m.Pair(left = 1, right = 2)}))
+print(first({1}), first({1}), first({1}), first({"x"}), first({"y"}), first({m.Pair(left = 1, right = 2)}))
 return m
 ]]
     local unbounded = planOf(source, nil)
@@ -267,17 +267,20 @@ return m
     test.eq(heads.variant.calls[open], integers.variant, "which runs first's variant at integer")
 end
 
+-- `nest` prints its value, so each type argument takes a variant of its own;
+-- one that only moved it would end at the variant every array shares.
 function M.aGenericThatGrowsItsArgumentEndsInTheDictionaryVariant(): nil
     local plan = planOf(
         PRELUDE
         .. [[
-local function nest<T>(value: T, depth: integer): integer
+function m.nest<T>(value: T, depth: integer): integer
+    print(value)
     if depth == 0 then
         return 0
     end
-    return nest({value}, depth - 1)
+    return m.nest({value}, depth - 1)
 end
-print(nest(1, 3))
+print(m.nest(1, 3))
 return m
 ]]
     )
