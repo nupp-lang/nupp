@@ -7,7 +7,7 @@ local write = fixture.write
 local read = fixture.read
 local tempProject = fixture.tempProject
 local remove = fixture.remove
-local answerFrom = fixture.answerFrom
+local answerFrom = require("helpers.projectanswer").answerFrom
 
 local hostSystem = require("helpers.projectfixture").hostSystem
 local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources

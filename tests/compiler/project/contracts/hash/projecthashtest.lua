@@ -1,7 +1,6 @@
 local fixture = require("helpers.projectfixture")
 local testAssert = fixture.testAssert
 local hash = fixture.hash
-local process = fixture.process
 local remove = fixture.remove
 
 local hostSystem = require("helpers.projectfixture").hostSystem

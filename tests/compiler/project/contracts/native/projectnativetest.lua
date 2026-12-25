@@ -1,6 +1,6 @@
 local fixture = require("helpers.projectfixture")
 local testAssert = fixture.testAssert
-local process = fixture.process
+local process = require("nupp.compiler.process")
 local nativeStage = fixture.nativeStage
 local fs = fixture.fs
 local compilerEnv = fixture.compilerEnv

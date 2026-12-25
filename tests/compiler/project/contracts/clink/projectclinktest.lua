@@ -1,14 +1,13 @@
 local fixture = require("helpers.projectfixture")
 local testAssert = fixture.testAssert
 local project = fixture.project
-local process = fixture.process
 local read = fixture.read
 local exists = fixture.exists
 local tempProject = fixture.tempProject
 local remove = fixture.remove
 local elsewhere = fixture.elsewhere
 local libraryName = fixture.libraryName
-local answerFrom = fixture.answerFrom
+local answerFrom = require("helpers.projectanswer").answerFrom
 local callingProject = fixture.callingProject
 
 local hostSystem = require("helpers.projectfixture").hostSystem

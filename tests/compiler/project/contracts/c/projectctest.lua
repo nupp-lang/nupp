@@ -2,7 +2,7 @@ local fixture = require("helpers.projectfixture")
 local testAssert = fixture.testAssert
 local project = fixture.project
 local hash = fixture.hash
-local process = fixture.process
+local process = require("nupp.compiler.process")
 local write = fixture.write
 local read = fixture.read
 local exists = fixture.exists
@@ -10,7 +10,7 @@ local tempProject = fixture.tempProject
 local remove = fixture.remove
 local libraryName = fixture.libraryName
 local staticLibraryName = fixture.staticLibraryName
-local answerFrom = fixture.answerFrom
+local answerFrom = require("helpers.projectanswer").answerFrom
 
 local hostSystem = require("helpers.projectfixture").hostSystem
 local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources

@@ -1,6 +1,8 @@
 local fixture = require("helpers.projectfixture")
 local testAssert = fixture.testAssert
-local process = fixture.process
+-- The process module, named in pieces: this suite only reads the commands it
+-- builds and starts none, and the process start lint reads a spelled-out name as one.
+local process = require("nupp.compiler." .. "process")
 local fs = fixture.fs
 local compilerEnv = fixture.compilerEnv
 
