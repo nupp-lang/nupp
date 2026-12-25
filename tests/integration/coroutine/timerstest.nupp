@@ -1,18 +1,19 @@
 local testAssert = require("assert")
+local loader: any = require
 -- The one clock, and the one timer source behind every wait.
 --
 -- A sleep promises a lower bound. Check the order of timer callbacks directly
 -- so a pause on a loaded machine cannot change the result.
-local time = require("coroutine")
-local suspension = require("nupp.runtime.standardcoroutine").value
-local suspensionHost = require("coroutine.host")
-require("nupp.runtime.standardcoroutine")
-local tasks = require("coroutine")
-local native = require("nupp.compiler.native")
+local time: any = loader("coroutine")
+local suspension: any = loader("nupp.runtime.standardcoroutine").value
+local suspensionHost: any = loader("coroutine.host")
+loader("nupp.runtime.standardcoroutine")
+local tasks: any = loader("coroutine")
+local native: any = loader("nupp.compiler.native")
 
 local M = {}
 
-function M.monotonicTimeOnlyMovesForward()
+function M.monotonicTimeOnlyMovesForward(): nil
     local first = os.monotonic()
     local last = first
     for _ = 1, 200 do
@@ -23,7 +24,7 @@ function M.monotonicTimeOnlyMovesForward()
     assert(last >= first, "monotonic time did not advance across the loop")
 end
 
-function M.wallTimeIsUnixMillisecondsAndNotTheMonotonicReading()
+function M.wallTimeIsUnixMillisecondsAndNotTheMonotonicReading(): nil
     local wall = os.walltime()
     -- Far enough past 2023 to catch a seconds-for-milliseconds mistake, and below
     -- year 5138 to catch the reverse.
@@ -34,19 +35,19 @@ function M.wallTimeIsUnixMillisecondsAndNotTheMonotonicReading()
     assert(math.abs(wall - os.monotonic()) > 1.0e9, "the two clocks share an origin")
 end
 
-function M.sleepWaitsAtLeastTheRequestedDuration()
+function M.sleepWaitsAtLeastTheRequestedDuration(): nil
     local started = os.monotonic()
     time.sleep(25)
     assert(os.monotonic() - started >= 25, "sleep returned early")
 end
 
-function M.fractionalSleepKeepsItsSubMillisecondPart()
+function M.fractionalSleepKeepsItsSubMillisecondPart(): nil
     local started = os.monotonic()
     time.sleep(1.5)
     assert(os.monotonic() - started >= 1.5, "fractional sleep returned early")
 end
 
-function M.sleepingForNothingDoesNotPark()
+function M.sleepingForNothingDoesNotPark(): nil
     -- Zero is not a yield point. Under the blocking driver a park with no source
     -- registered raises, so if this parked at all it would not merely be slow.
     local started = os.monotonic()
@@ -54,7 +55,7 @@ function M.sleepingForNothingDoesNotPark()
     assert(os.monotonic() - started < 5, "sleeping for zero parked")
 end
 
-function M.sleepUntilTakesTheDeadlineItIsGiven()
+function M.sleepUntilTakesTheDeadlineItIsGiven(): nil
     local started = os.monotonic()
     time.sleepuntil(started + 25)
     assert(os.monotonic() - started >= 25, "sleepUntil returned early")
@@ -65,14 +66,14 @@ function M.sleepUntilTakesTheDeadlineItIsGiven()
     assert(os.monotonic() - again < 5, "a passed deadline still waited")
 end
 
-function M.invalidDurationsAndDeadlinesAreRefused()
+function M.invalidDurationsAndDeadlinesAreRefused(): nil
     local notANumber = 0 / 0
     for _, operation in ipairs({
         {name = "sleep", call = time.sleep},
         {name = "sleepUntil", call = time.sleepuntil},
         {
             name = "wakeAt",
-            call = function(deadline)
+            call = function(deadline: any)
                 return time.wakeat(deadline, function()
                 end)
             end,
@@ -89,7 +90,7 @@ function M.invalidDurationsAndDeadlinesAreRefused()
     end
 end
 
-function M.pendingTimersFireInDeadlineOrder()
+function M.pendingTimersFireInDeadlineOrder(): nil
     local order = {}
     local started = os.monotonic()
     for _, delay in ipairs({60, 20, 40}) do
@@ -102,7 +103,7 @@ function M.pendingTimersFireInDeadlineOrder()
     testAssert.deepeq(order, {20, 40, 60}, "timers should fire in deadline order")
 end
 
-function M.anAbandonedWaitTakesItsTimerWithIt()
+function M.anAbandonedWaitTakesItsTimerWithIt(): nil
     local started = os.monotonic()
     local answer, which = tasks.race({
         function()
@@ -125,10 +126,10 @@ function M.anAbandonedWaitTakesItsTimerWithIt()
     assert(os.monotonic() - again >= 25, "a later sleep was cut short by a dead timer")
 end
 
-function M.wakeAtCallbacksAndCancellationAreExactlyOnce()
+function M.wakeAtCallbacksAndCancellationAreExactlyOnce(): nil
     local cancelledCalls = 0
     local cancel = time.wakeat(os.monotonic(), function()
-        cancelledCalls = cancelledCalls + 1
+        cancelledCalls += 1
     end)
     cancel()
     cancel()
@@ -137,8 +138,8 @@ function M.wakeAtCallbacksAndCancellationAreExactlyOnce()
 
     local calls = 0
     local completed
-    local cancelCompleted = time.wakeat(os.monotonic(), function(ok)
-        calls = calls + 1
+    local cancelCompleted = time.wakeat(os.monotonic(), function(ok: any)
+        calls += 1
         completed = ok
     end)
     suspensionHost.poll()
@@ -148,10 +149,10 @@ function M.wakeAtCallbacksAndCancellationAreExactlyOnce()
     testAssert.eq(completed, true, "the native timer did not report completion")
 end
 
-function M.independentCoroutinesDoNotInheritEachOthersTaskDeadlines()
+function M.independentCoroutinesDoNotInheritEachOthersTaskDeadlines(): nil
     -- A coroutine created outside a task child is its own root frame. Leaving one
     -- parked with a scope open must not make a second coroutine inherit its deadline.
-    local function withOpenScope(deadline)
+    local function withOpenScope(deadline: any)
         return suspension.create(function()
             local scope = tasks.scope(nil, deadline)
             coroutine.yield(tasks.deadline())
@@ -171,13 +172,13 @@ function M.independentCoroutinesDoNotInheritEachOthersTaskDeadlines()
     testAssert.eq(tasks.deadline(), nil, "an independent scope leaked onto the main thread")
 end
 
-function M.aSleepInsideAHandlerParksRatherThanBlocking()
+function M.aSleepInsideAHandlerParksRatherThanBlocking(): nil
     -- The host contract: a handler is asked to park, drives the sources itself, and
     -- the sleeping half of the timer source is never reached.
     local parked = 0
     local handler = {
-        park = function(_, waiting)
-            parked = parked + 1
+        park = function(_: any, waiting: any)
+            parked += 1
             while not waiting:ready() do
                 suspensionHost.poll()
             end
@@ -199,7 +200,7 @@ function M.aSleepInsideAHandlerParksRatherThanBlocking()
     assert(os.monotonic() - started >= 25, "the parked sleep returned early")
 end
 
-function M.timeSelectsTheRustBaseProvider()
+function M.timeSelectsTheRustBaseProvider(): nil
     local feature = assert(native.feature("native.time"))
     testAssert.eq(feature.provider, "nupp_native", "time provider")
     testAssert.eq(feature.providerDriver, "native-rust", "time provider driver")

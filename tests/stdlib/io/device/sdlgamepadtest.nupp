@@ -4,15 +4,16 @@
 -- is attached to the machine. Without the library the cases are skipped, and
 -- NUPP_REQUIRE_SDL3 makes that a failure.
 local assertions = require("assert")
-local gamepad = require("io.gamepad")
-local bindings = require("nupp.runtime.bindings.gamepad")
-local sdl = require("nupp.runtime.provider.sdl")
-local sdlgamepad = require("nupp.runtime.provider.sdlgamepad")
-local sdlruntime = require("nupp.runtime.provider.sdlruntime")
+local loader: any = require
+local gamepad: any = loader("io.gamepad")
+local bindings: any = loader("nupp.runtime.bindings.gamepad")
+local sdl: any = loader("nupp.runtime.provider.sdl")
+local sdlgamepad: any = loader("nupp.runtime.provider.sdlgamepad")
+local sdlruntime: any = loader("nupp.runtime.provider.sdlruntime")
 
 local M = {}
 
-local function set(name)
+local function set(name: any)
     local value = os.getenv(name)
     return value ~= nil and value ~= ""
 end
@@ -24,7 +25,7 @@ local function live()
     end
 end
 
-function M.withNoPadAttachedItInitializesWithNoVideoSubsystemAndReportsNoPads()
+function M.withNoPadAttachedItInitializesWithNoVideoSubsystemAndReportsNoPads(): nil
     live()
     -- The provider the build binds is what `io.gamepad.open` uses unless a test
     -- installed the deterministic one, which another suite in this process may have.
@@ -49,27 +50,31 @@ function M.withNoPadAttachedItInitializesWithNoVideoSubsystemAndReportsNoPads()
 end
 
 -- A backend with pads the test names: id to name. It records what it was asked.
-local function backend(names)
+local function backend(names: any)
     local fake = {opened = {}, closed = {}, axes = {}, buttons = {}}
-    function fake.open(id)
+    function fake.open(id: any)
         fake.opened[#fake.opened + 1] = id
         return names[id]
     end
-    function fake.close(id)
+
+    function fake.close(id: any)
         fake.closed[#fake.closed + 1] = id
     end
-    function fake.axis(id, index)
+
+    function fake.axis(id: any, index: any)
         return fake.axes[id .. ":" .. index] or 0
     end
-    function fake.button(id, index)
+
+    function fake.button(id: any, index: any)
         return fake.buttons[id .. ":" .. index] or false
     end
+
     return fake
 end
 
 -- Runs `body` with the handle `provider` opens, and closes it however `body` ends,
 -- so one failing case leaves nothing open for the next.
-local function using(provider, body)
+local function using(provider: any, body: any)
     local pads = provider.open()
     local ok, problem = pcall(body, pads)
     pads:close()
@@ -79,30 +84,40 @@ local function using(provider, body)
 end
 
 -- Pushes `event` and drains the queue, so its source has run when this returns.
-local function deliver(event)
+local function deliver(event: any)
     sdl.pushevent(event)
     sdlruntime.pump()
 end
 
-local function added(id)
+local function added(id: any)
     return sdl.gamepaddeviceevent(sdl.EVENT_GAMEPAD_ADDED, id)
 end
 
-local function removed(id)
+local function removed(id: any)
     return sdl.gamepaddeviceevent(sdl.EVENT_GAMEPAD_REMOVED, id)
 end
 
-function M.padsAreOpenedOnAddedAndClosedOnRemovedAndTakeTheLowestSlots()
+function M.padsAreOpenedOnAddedAndClosedOnRemovedAndTakeTheLowestSlots(): nil
     live()
     local fake = backend({[7] = "seven", [9] = "nine", [11] = "eleven"})
-    using(sdlgamepad.create(fake), function(pads)
+    using(sdlgamepad.create(fake), function(pads: any)
         local seen = {}
-        pads.events:observe(1, gamepad.Connected, function(event)
-            seen[#seen + 1] = "connected " .. event.slot .. " " .. event.name
-        end, "connected")
-        pads.events:observe(1, gamepad.Disconnected, function(event)
-            seen[#seen + 1] = "disconnected " .. event.slot
-        end, "disconnected")
+        pads.events:observe(
+            1,
+            gamepad.Connected,
+            function(event: any)
+                seen[#seen + 1] = "connected " .. event.slot .. " " .. event.name
+            end,
+            "connected"
+        )
+        pads.events:observe(
+            1,
+            gamepad.Disconnected,
+            function(event: any)
+                seen[#seen + 1] = "disconnected " .. event.slot
+            end,
+            "disconnected"
+        )
         deliver(added(7))
         deliver(added(9))
         assert(pads:get(1).name == "seven" and pads:get(2).name == "nine")
@@ -122,22 +137,37 @@ function M.padsAreOpenedOnAddedAndClosedOnRemovedAndTakeTheLowestSlots()
     assert(#fake.closed == 3, "closing closes every pad still open")
 end
 
-function M.buttonAndAxisEventsBecomeTypedEventsAtTheSlotsAddress()
+function M.buttonAndAxisEventsBecomeTypedEventsAtTheSlotsAddress(): nil
     live()
     local fake = backend({[7] = "seven", [9] = "nine"})
-    using(sdlgamepad.create(fake), function(pads)
+    using(sdlgamepad.create(fake), function(pads: any)
         deliver(added(7))
         deliver(added(9))
         local seen = {}
-        pads.events:observe(2, gamepad.ButtonDown, function(event)
-            seen[#seen + 1] = "down " .. event.slot .. " " .. event.button
-        end, "down")
-        pads.events:observe(2, gamepad.ButtonUp, function(event)
-            seen[#seen + 1] = "up " .. event.slot .. " " .. event.button
-        end, "up")
-        pads.events:observe(2, gamepad.AxisMoved, function(event)
-            seen[#seen + 1] = ("axis %d %s %.3f"):format(event.slot, event.axis, event.value)
-        end, "axis")
+        pads.events:observe(
+            2,
+            gamepad.ButtonDown,
+            function(event: any)
+                seen[#seen + 1] = "down " .. event.slot .. " " .. event.button
+            end,
+            "down"
+        )
+        pads.events:observe(
+            2,
+            gamepad.ButtonUp,
+            function(event: any)
+                seen[#seen + 1] = "up " .. event.slot .. " " .. event.button
+            end,
+            "up"
+        )
+        pads.events:observe(
+            2,
+            gamepad.AxisMoved,
+            function(event: any)
+                seen[#seen + 1] = ("axis %d %s %.3f"):format(event.slot, event.axis, event.value)
+            end,
+            "axis"
+        )
         fake.buttons["9:0"] = true
         deliver(sdl.gamepadbuttonevent(sdl.EVENT_GAMEPAD_BUTTON_DOWN, 9, 0))
         deliver(sdl.gamepadbuttonevent(sdl.EVENT_GAMEPAD_BUTTON_UP, 9, 25))
@@ -166,10 +196,10 @@ function M.buttonAndAxisEventsBecomeTypedEventsAtTheSlotsAddress()
     end)
 end
 
-function M.aPadThatWasRemovedAnswersAtRest()
+function M.aPadThatWasRemovedAnswersAtRest(): nil
     live()
     local fake = backend({[7] = "seven"})
-    using(sdlgamepad.create(fake), function(pads)
+    using(sdlgamepad.create(fake), function(pads: any)
         deliver(added(7))
         local pad = pads:get(1)
         fake.buttons["7:0"] = true
@@ -180,17 +210,18 @@ function M.aPadThatWasRemovedAnswersAtRest()
     end)
 end
 
-function M.theProviderRoutesOnlyTheGamepadEventsItReads()
+function M.theProviderRoutesOnlyTheGamepadEventsItReads(): nil
     live()
     using(sdlgamepad.create(backend({})), function()
         assert(sdlruntime.dispatch(sdl.newevent(sdl.EVENT_GAMEPAD_AXIS_MOTION)))
         assert(sdlruntime.dispatch(sdl.newevent(sdl.EVENT_GAMEPAD_REMOVED)))
-        -- `SDL_EVENT_GAMEPAD_REMAPPED`, the next gamepad event, is left to another source.
+        -- `SDL_EVENT_GAMEPAD_REMAPPED`, the next gamepad event, is left to another
+        -- source.
         assert(not sdlruntime.dispatch(sdl.newevent(sdl.EVENT_GAMEPAD_REMOVED + 1)))
     end)
 end
 
-function M.aSecondOpenWhileOneIsOpenRaises()
+function M.aSecondOpenWhileOneIsOpenRaises(): nil
     live()
     local provider = sdlgamepad.create(backend({}))
     using(provider, function()

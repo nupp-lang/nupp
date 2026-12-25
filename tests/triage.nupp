@@ -201,7 +201,7 @@ functioncleanuptest           | port        | -                     | the compil
 ]==],
     -- g to p
     [==[
-gamepadtest                   | port        | -                     | the standard library: io.gamepad on the deterministic provider: the slot table, the typed events at a slot's address, the level queries, and the handle's lifecycle
+gamepadtest                   | keep        | -                     | the standard library: io.gamepad on the deterministic provider: the slot table, the typed events at a slot's address, the level queries, and the handle's lifecycle
 generatedloadtest             | keep        | -                     | integration: Programs that lower from what the checker resolved rather than from what they wrote
 geometryapitest               | keep        | -                     | the standard library: The proposed `math.geometry` API, checked before the library is built: the example in tests/fixtures/geometry-api declares the everyday-geometry spec's types, families, returned and destination forms and alias rules, reads back their layouts, and runs the worked examples of its conventions and exceptional inputs against their expected results
 geometrycontrolstest          | keep        | -                     | the standard library: The geometry controls: the Tecs camera matrices, scalar dot and cross chains, and batch point and bounds transforms, written as game code writes them today and run against their current outputs
@@ -376,7 +376,7 @@ referencetest                 | port        | -                     | the tools:
 reflectionnamestest           | port        | -                     | the standard library: accepts only known metadata positions without changing private inputs; comptime canonical keys preserve descriptor and user value identity
 reflectiontest                | port        | -                     | the type system: serializes recursive types as acyclic indexed graphs; reflects associated requirements and their answers
 reifiablerecordtest           | port        | -                     | the checker: its cases
-resultliststest               | port        | -                     | integration: A call last in a list gives every result it has, whichever call it is: a table constructor, an argument list, a return, an assignment and a generic for take all of pcall's, xpcall's and select's as they take a function's
+resultliststest               | keep        | -                     | integration: A call last in a list gives every result it has, whichever call it is: a table constructor, an argument list, a return, an assignment and a generic for take all of pcall's, xpcall's and select's as they take a function's
 runnertest                    | port        | -                     | the tools: The runner is itself a command-line program; keeps the process starts that test exit codes
 runtimereflectiontest         | port        | -                     | lowering: construction keeps stored callbacks and omits methods; records expose type witnesses and lazy descriptors
 runtimetest                   | port        | -                     | integration: cli run loads a carried root without a compiled library; cli run checks cycle modules again in either require order; drop the process starts a direct call can replace
@@ -390,7 +390,7 @@ scalaradapterstest            | keep        | -                     | the standa
 scalaraliastest               | keep        | -                     | the compiler: reassigned scalar aliases use their current function; nested writes invalidate captured scalar identities
 scalartypeoftest              | retire-with | optimizing-tier       | checks scalar type tests in the old route's graph, which optimizing-tier deletes
 sdlbindingstest               | keep        | -                     | the standard library: The SDL3 bindings: their layouts held to the pinned headers, the 3.4.0 floor, and that loading them opens no SDL3 library
-sdlgamepadtest                | port        | -                     | the standard library: io.gamepad on the SDL3 provider, against a live SDL3 library: the gamepad subsystem starts with no video subsystem, and SDL3's gamepad events, pushed into its queue, become slots and typed events
+sdlgamepadtest                | keep        | -                     | the standard library: io.gamepad on the SDL3 provider, against a live SDL3 library: the gamepad subsystem starts with no video subsystem, and SDL3's gamepad events, pushed into its queue, become slots and typed events
 sdlpumptest                   | keep        | -                     | the standard library: The windowless pump of the SDL runtime module, against a live SDL3 library: the events subsystem with no video, a user event pushed into the queue, and the tasks that share the main thread's scheduler
 sdlruntimetest                | keep        | -                     | the standard library: The SDL runtime module: routing, the lifecycle keeper, and, where NUPP_SDL3_LIBRARY names SDL3, a pump of the events subsystem with no video
 sdlwindowtest                 | port        | -                     | the standard library: The SDL3 window provider
@@ -427,7 +427,7 @@ structtest                    | port        | -                     | the checke
 substitutiontest              | port        | -                     | the type system: nominal arguments retain their cleanup identity during inference; generic method calls keep the enclosing result binder
 suitebudgetstest              | keep        | -                     | holds each suite to the time budget `tests/budgets.lua` gives it
 suitetriagetest               | keep        | -                     | holds `tests/triage.nupp` to the suites on disk
-susinstallationtest           | port        | -                     | the standard library: an ordinary scope installs and restores; ordinary call checks the handler
+susinstallationtest           | keep        | -                     | the standard library: an ordinary scope installs and restores; ordinary call checks the handler
 sustest                       | port        | -                     | the standard library: cancellation helpers share the task and provider identity; public surface keeps scheduling on host
 switchtest                    | port        | -                     | the parser: an any selector needs its else; static cases are exhaustive and run
 tableintrinsictest            | port        | -                     | lowering: table move preserves overlap and destination identity; table move keeps empty missing and nonpositive key ranges
@@ -453,7 +453,7 @@ testprocesslinttest           | keep        | -                     | reports th
 testrunnertest                | keep        | -                     | the tools: worker command quotes shell metacharacters in the compiler path
 testtimingstest               | port        | -                     | the tools: Selection and timing persistence, exercised through a real runner in a temporary project rather than against this repository's own suite: what these cases assert is what the file on disk says after a run, and running them here would mean rewriting the timings the rest of this run is packed from; drop the process starts a direct call can replace
 tier2test                     | port        | -                     | lowering: literal union members assign directly; literal unions remain strings
-timerstest                    | port        | -                     | integration: monotonic time only moves forward; wall time is unix milliseconds and not the monotonic reading
+timerstest                    | keep        | -                     | integration: monotonic time only moves forward; wall time is unix milliseconds and not the monotonic reading
 tlstest                       | port        | -                     | the standard library: omitted authority uses the configured system roots; close returns when the peer has stopped reading; drop the process starts a direct call can replace
 toollayeringtest              | port        | -                     | the tools: The compiler may not depend on the tools built on it
 tracebacktest                 | keep        | -                     | the standard library: debug.traceback([thread,] [message [, level]]): the message, then a 'stack traceback:' listing of the levels from `level` outward

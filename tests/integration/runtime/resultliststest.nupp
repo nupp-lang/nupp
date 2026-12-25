@@ -2,6 +2,11 @@
 -- table constructor, an argument list, a return, an assignment and a generic
 -- for take all of pcall's, xpcall's and select's as they take a function's.
 local test = require("assert")
+-- The checker's signatures for these cannot name every result list the cases
+-- build, and the cases are about the lists themselves.
+local pcall: any = pcall
+local select: any = select
+local pairs: any = pairs
 local M = {}
 
 local function three()
@@ -12,11 +17,11 @@ local function count(...)
     return select("#", ...)
 end
 
-local function handler(message)
+local function handler(message: any)
     return "handled: " .. tostring(message)
 end
 
-function M.aTableTakesEveryResultOfItsLastCall()
+function M.aTableTakesEveryResultOfItsLastCall(): nil
     local t = {three()}
     test.eq(#t, 3)
     test.eq(t[3], 3)
@@ -31,7 +36,7 @@ function M.aTableTakesEveryResultOfItsLastCall()
     test.eq(named.n, 0)
 end
 
-function M.aTableTakesEveryResultOfPcallAndXpcall()
+function M.aTableTakesEveryResultOfPcallAndXpcall(): nil
     local protected = {pcall(three)}
     test.eq(#protected, 4)
     test.eq(protected[1], true)
@@ -61,8 +66,8 @@ function M.aTableTakesEveryResultOfPcallAndXpcall()
     test.eq(after[5], 3)
 end
 
-function M.selectGivesEveryValueFromItsIndexOn()
-    local function from(index, ...)
+function M.selectGivesEveryValueFromItsIndexOn(): nil
+    local function from(index: any, ...)
         return {select(index, ...)}
     end
 
@@ -81,9 +86,14 @@ function M.selectGivesEveryValueFromItsIndexOn()
     local counted = {select(index, "a", "b", "c")}
     test.eq(#counted, 1)
     test.eq(counted[1], 3)
-    local ok, problem = pcall(function(...)
-        return {select(-4, ...)}
-    end, "a", "b", "c")
+    local ok, problem = pcall(
+        function(...)
+            return {select(-4, ...)}
+        end,
+        "a",
+        "b",
+        "c"
+    )
     test.eq(ok, false)
     assert(tostring(problem):find("bad argument #1 to 'select'", 1, true), tostring(problem))
 end
@@ -91,7 +101,7 @@ end
 -- select over pcall's results: the checker types each of pcall's answers,
 -- and a chunk calls select through its environment because its arguments
 -- make a call, so every list still takes all it gives.
-function M.selectOverPcallGivesEveryValueInEveryList()
+function M.selectOverPcallGivesEveryValueInEveryList(): nil
     test.eq(count(select(2, pcall(three))), 3)
     test.eq(select("#", select(2, pcall(three))), 3)
     test.eq(select("#", pcall(three)), 4)
@@ -111,7 +121,7 @@ function M.selectOverPcallGivesEveryValueInEveryList()
     test.eq(select(-1, pcall(three)), 3)
 end
 
-function M.assignmentsAndReturnsTakeEverySelectedValue()
+function M.assignmentsAndReturnsTakeEverySelectedValue(): nil
     local a, b = select(2, three())
     test.eq(a, 2)
     test.eq(b, 3)
@@ -136,7 +146,7 @@ function M.assignmentsAndReturnsTakeEverySelectedValue()
     test.eq(count(protected()), 4)
 end
 
-function M.aLibraryCallWithOneResultFillsTheRestWithNil()
+function M.aLibraryCallWithOneResultFillsTheRestWithNil(): nil
     local upper, none = string.upper("x")
     test.eq(upper, "X")
     test.eq(none, nil)
@@ -149,7 +159,7 @@ function M.aLibraryCallWithOneResultFillsTheRestWithNil()
     test.eq(more, nil)
 end
 
-function M.argumentListsTakeEveryResultOfTheirLastCall()
+function M.argumentListsTakeEveryResultOfTheirLastCall(): nil
     test.eq(count(pcall(three)), 4)
     test.eq(count(xpcall(three, handler)), 4)
     test.eq(count(0, select(2, three())), 3)
@@ -157,11 +167,14 @@ function M.argumentListsTakeEveryResultOfTheirLastCall()
     test.eq(string.format("%s %s", select(2, three())), "2 3")
 end
 
-function M.aGenericForTakesEveryResultOfPcall()
+function M.aGenericForTakesEveryResultOfPcall(): nil
     local seen = {}
-    for key, value in select(2, pcall(function()
-        return pairs({10})
-    end)) do
+    for key, value in select(
+        2,
+        pcall(function()
+            return pairs({10})
+        end)
+    ) do
         seen[#seen + 1] = key .. "=" .. value
     end
     test.eq(#seen, 1)
