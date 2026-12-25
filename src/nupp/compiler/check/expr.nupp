@@ -2204,10 +2204,10 @@ function expr.install(c: state.Checker): nil
             or callee and callee.kind == "dotIndex" and callee.name and callee.name.definition
             or nil
         local summaries = c.facts.summaries()
-        local syntactic, calleeKnown = mutationSummaries.callEffects(summaries, node)
+        local syntactic, calleeKnown = mutationSummaries.callEffects(c.view, summaries, node)
         local mutation: any = definition or entry and (entry.definition or entry) or {}
         local checked = entry and entry.mutationSummaryKnown or mutation.mutationSummaryKnown or false
-        local key = not isMethod and mutationSummaries.keyOf(callee) or nil
+        local key = not isMethod and mutationSummaries.keyOf(c.view, callee) or nil
         -- A declaration from elsewhere: a builtin, or a function another file
         -- checked. A field holding a function value is not that; whatever was
         -- stored there is unknown here.
@@ -2305,6 +2305,7 @@ function expr.install(c: state.Checker): nil
         -- What the syntactic pass says the call writes, as paths from the bindings
         -- at this call site.
         mutationSummaries.eachWrite(
+            c.view,
             summaries,
             node,
             function(writtenKey, below)

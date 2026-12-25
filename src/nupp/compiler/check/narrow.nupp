@@ -20,6 +20,10 @@ local mutation = require("nupp.compiler.check.mutation")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
+local S = require("nupp.compiler.check.syntaxreads")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+
+local type View = syntaxview.View
 
 --- The byte a path separates its segments with.
 const DOT = 46
@@ -176,10 +180,10 @@ export type Ops = {
 
 --- Narrows every name bound from one correlated pack to what the surviving
 --- `arms` hold at its slot: the names the group binds, and the copies made of them.
-local function correlateGroup(into: {[string]: Type}, arms: {T.Pack}, group: any): nil
-    for index, sibling in pairs(group.names) do
+local function correlateGroup(view: View, into: {[string]: Type}, arms: {T.Pack}, group: any): nil
+    for index, sibling in pairs(S.field(view, group, "names")) do
         local members = {}
-        for _, arm in ipairs(arms) do
+        for _, arm in ipairs(S.items(view, arms)) do
             members[#members + 1] = T.packAt(arm, index) or T.nil_
         end
         if #members > 0 then
@@ -188,11 +192,11 @@ local function correlateGroup(into: {[string]: Type}, arms: {T.Pack}, group: any
     end
     for _, copy in ipairs(group.extraNames or {}) do
         local members = {}
-        for _, arm in ipairs(arms) do
+        for _, arm in ipairs(S.items(view, arms)) do
             members[#members + 1] = T.packAt(arm, copy.index) or T.nil_
         end
         if #members > 0 then
-            into[copy.name] = T.union(members)
+            into[S.field(view, copy, "name")] = T.union(members)
         end
     end
 end
@@ -202,6 +206,7 @@ end
 --- @param c the run's state
 --- @return the operations the walk calls
 export function install(c: state.Checker): Ops
+    local view = c.view
     local facts = {}
 
     function facts.mergeFacts(a, b)
@@ -223,15 +228,15 @@ export function install(c: state.Checker): Ops
     --- The key narrowing tracks a reference under: a name, or a chain of field accesses
     --- rooted at one. Anything computed has no key.
     function facts.pathKey(node: Node): string?
-        if node.kind == "name" then
-            return node.token and node.token.text or nil
+        if S.kind(view, node) == "name" then
+            return S.field(view, node, "token") and S.field(view, node, "token").text or nil
         end
-        if node.kind == "dotIndex" or node.kind == "safeIndex" then
+        if S.kind(view, node) == "dotIndex" or S.kind(view, node) == "safeIndex" then
             -- `a?.b` reads the field `a.b` names when there is one, so what a test
             -- of it proves lands on that path.
-            local base = facts.pathKey(node.obj)
-            if base and node.name then
-                return base .. "." .. node.name.text
+            local base = facts.pathKey(S.field(view, node, "obj"))
+            if base and S.field(view, node, "name") then
+                return base .. "." .. S.field(view, node, "name").text
             end
         end
 
@@ -245,29 +250,29 @@ export function install(c: state.Checker): Ops
     --- `record types.Prim`.
     c.funcOwner = function(fname: cst.Funcname): string?, lexer.Token?
         local names: {lexer.Token} = {}
-        for _, child in ipairs(fname) do
-            if cst.isToken(child) and child.kind == "name" then
+        for _, child in ipairs(S.items(view, fname)) do
+            if cst.isToken(child) and S.kind(view, child) == "name" then
                 names[#names + 1] = child
             end
         end
-        if fname.method then
+        if S.field(view, fname, "method") then
             -- the method token is in the array part too, and is not the owner
             table.remove(names)
             if #names == 0 then
                 return nil, nil
             end
             local parts = {}
-            for j, tok in ipairs(names) do
+            for j, tok in ipairs(S.items(view, names)) do
                 parts[j] = tok.text
             end
-            return table.concat(parts, "."), fname.method
+            return table.concat(parts, "."), S.field(view, fname, "method")
         end
         if #names < 2 then
             return nil, nil
         end
         local member = table.remove(names)
         local parts = {}
-        for j, tok in ipairs(names) do
+        for j, tok in ipairs(S.items(view, names)) do
             parts[j] = tok.text
         end
 
@@ -347,18 +352,18 @@ export function install(c: state.Checker): Ops
                 return narrowed
             end
         end
-        if node.kind == "name" then
-            return c.lookupVar(node.token.text)
+        if S.kind(view, node) == "name" then
+            return c.lookupVar(S.field(view, node, "token").text)
         end
-        if node.kind == "dotIndex" then
-            local baseT = c.refType(node.obj)
+        if S.kind(view, node) == "dotIndex" then
+            local baseT = c.refType(S.field(view, node, "obj"))
             if baseT then
-                return c.fieldType(baseT, node.name.text)
+                return c.fieldType(baseT, S.field(view, node, "name").text)
             end
         end
-        if node.kind == "safeIndex" and node.name then
-            local baseT = c.refType(node.obj)
-            local ft = baseT and c.fieldType(subtract(baseT, T.nil_), node.name.text) or nil
+        if S.kind(view, node) == "safeIndex" and S.field(view, node, "name") then
+            local baseT = c.refType(S.field(view, node, "obj"))
+            local ft = baseT and c.fieldType(subtract(baseT, T.nil_), S.field(view, node, "name").text) or nil
             if ft then
                 return T.optional(ft)
             end
@@ -515,7 +520,7 @@ export function install(c: state.Checker): Ops
         for _, copy in ipairs(copiesOf(key)) do
             targets[#targets + 1] = copy.path
         end
-        for _, target in ipairs(targets) do
+        for _, target in ipairs(S.items(view, targets)) do
             if belowOnly then
                 facts.clearNarrowedBelow(target)
             else
@@ -542,7 +547,7 @@ export function install(c: state.Checker): Ops
     --- about to run again forgets only what a visible binding roots.
     local function planSets(sets: {mutation.WriteSet}, forCall: boolean): {Plan}
         local plans: {Plan} = {}
-        for _, set in ipairs(sets) do
+        for _, set in ipairs(S.items(view, sets)) do
             local root, index = set.root, set.index
             local hasWhole, hasBelow = next(index.whole) ~= nil, next(index.below) ~= nil
             local visible = (hasWhole or hasBelow and not forCall) and c.lookupEntry(root) ~= nil
@@ -648,7 +653,7 @@ export function install(c: state.Checker): Ops
 
         -- Whether some copy was made from beneath `key`.
         local function copiedBelow(key: string): boolean
-            for _, copy in ipairs(copies) do
+            for _, copy in ipairs(S.items(view, copies)) do
                 if beneath(copy.from, key) then
                     return true
                 end
@@ -659,8 +664,8 @@ export function install(c: state.Checker): Ops
 
         for key in pairs(whole) do
             if c.lookupEntry(key:match("^[^.]+") or key) then
-                for _, copy in ipairs(copies) do
-                    if copy.name == key or copy.from == key or beneath(copy.from, key) then
+                for _, copy in ipairs(S.items(view, copies)) do
+                    if S.field(view, copy, "name") == key or copy.from == key or beneath(copy.from, key) then
                         return false
                     end
                 end
@@ -672,7 +677,7 @@ export function install(c: state.Checker): Ops
                     return false
                 end
                 for _, copy in ipairs(copiesOf(key)) do
-                    if copiedBelow(copy.name) then
+                    if copiedBelow(S.field(view, copy, "name")) then
                         return false
                     end
                 end
@@ -680,9 +685,9 @@ export function install(c: state.Checker): Ops
                 return false
             end
         end
-        for _, plan in ipairs(plans) do
+        for _, plan in ipairs(S.items(view, plans)) do
             local root, index = plan.set.root, plan.set.index
-            for _, copy in ipairs(copies) do
+            for _, copy in ipairs(S.items(view, copies)) do
                 if beneath(copy.from, root)
                     and mutation.touches(index, "", copy.from:sub(#root + 1), plan.whole, plan.below)
                 then
@@ -690,7 +695,7 @@ export function install(c: state.Checker): Ops
                 end
             end
             if forCall then
-                for _, spelling in ipairs(plan.spellings) do
+                for _, spelling in ipairs(S.items(view, plan.spellings)) do
                     if spelling.belowCopy and copiedBelow(spelling.belowCopy as string) then
                         return false
                     end
@@ -709,10 +714,10 @@ export function install(c: state.Checker): Ops
             if narrowed then
                 for key in pairs(narrowed) do
                     local reached = false
-                    for _, plan in ipairs(plans) do
+                    for _, plan in ipairs(S.items(view, plans)) do
                         local index = plan.set.index
-                        for _, spelling in ipairs(plan.spellings) do
-                            local base = spelling.base
+                        for _, spelling in ipairs(S.items(view, plan.spellings)) do
+                            local base = S.field(view, spelling, "base")
                             if beneath(key, base)
                                 and mutation.touches(
                                     index,
@@ -743,7 +748,7 @@ export function install(c: state.Checker): Ops
     local summaries: mutation.Summaries? = nil
     function facts.summaries()
         if not summaries then
-            summaries = mutation.prescan(c.result and c.result.root or nil)
+            summaries = mutation.prescan(view, c.result and c.result.root or nil)
         end
 
         return summaries as mutation.Summaries
@@ -754,13 +759,13 @@ export function install(c: state.Checker): Ops
             return
         end
         local sets: {mutation.WriteSet} = {}
-        local whole, below = mutation.writtenRoots(facts.summaries(), block, sets)
+        local whole, below = mutation.writtenRoots(view, facts.summaries(), block, sets)
         local plans: {Plan}? = nil
         if #sets > 0 then
             plans = planSets(sets, false)
             if not copiesStand(whole, below, plans as {Plan}, false) then
                 plans = nil
-                for _, set in ipairs(sets) do
+                for _, set in ipairs(S.items(view, sets)) do
                     mutation.spell(set.root, set.index, function(key: string, under: boolean): nil
                         if under then
                             below[key] = true
@@ -845,8 +850,8 @@ export function install(c: state.Checker): Ops
         end
 
         return function()
-            for _, item in ipairs(restore) do
-                local entry, map, key = item.entry, item.map, item.key
+            for _, item in ipairs(S.items(view, restore)) do
+                local entry, map, key = item.entry, item.map, S.field(view, item, "key")
                 if entry then
                     entry.t = item.t
                 elseif map and key then
@@ -898,7 +903,7 @@ export function install(c: state.Checker): Ops
             -- copy of anything beneath one of its own copies.
             facts.clearAliasesBelow(key)
             for _, copy in ipairs(copiesOf(key)) do
-                facts.clearAliasesBelow(copy.name)
+                facts.clearAliasesBelow(S.field(view, copy, "name"))
             end
         end
         c.callMutationRoots = nil
@@ -942,7 +947,7 @@ export function install(c: state.Checker): Ops
         if not cleared
             or not next(cleared.whole)
             and not next(cleared.below)
-            and not next(cleared.entries)
+            and not next(S.field(view, cleared, "entries"))
             and not (cleared.sets and cleared.sets[1])
         then
             return map
@@ -970,7 +975,12 @@ export function install(c: state.Checker): Ops
                 end
             end
             local entry = c.lookupEntry(plain:match("^[^.]+") or plain)
-            if entry and (cleared.entries[entry] or entry.definition and cleared.entries[entry.definition]) then
+            if entry
+                and (
+                    S.field(view, cleared, "entries")[entry]
+                    or entry.definition and S.field(view, cleared, "entries")[entry.definition]
+                )
+            then
                 keep = false
             end
             if keep then
@@ -991,16 +1001,20 @@ export function install(c: state.Checker): Ops
     --- @return the key of the base, what it holds where the test passed, and where it
     ---     failed
     function facts.discriminantBase(refNode: Node, literals: {Type}): string?, Type?, Type?
-        local discNode: any = refNode.kind == "dotIndex" and refNode or nil
-        if refNode.kind == "name" and refNode.token then
-            local entry = c.lookupEntry(refNode.token.text)
+        local discNode: any = S.kind(view, refNode) == "dotIndex" and refNode or nil
+        if S.kind(view, refNode) == "name" and S.field(view, refNode, "token") then
+            local entry = c.lookupEntry(S.field(view, refNode, "token").text)
             discNode = entry and entry.aliasNode or nil
         end
-        if not discNode or discNode.kind ~= "dotIndex" or not discNode.obj or not discNode.name then
+        if not discNode
+            or S.kind(view, discNode) ~= "dotIndex"
+            or not S.field(view, discNode, "obj")
+            or not S.field(view, discNode, "name")
+        then
             return nil, nil, nil
         end
-        local baseKey = facts.pathKey(discNode.obj)
-        local heldT = c.refType(discNode.obj)
+        local baseKey = facts.pathKey(S.field(view, discNode, "obj"))
+        local heldT = c.refType(S.field(view, discNode, "obj"))
         -- A borrowed union of struct pointers is still the union it narrows
         -- as; the qualifier is kept on what the test leaves.
         local baseT = heldT and T.unwrapOwnership(heldT) or nil
@@ -1019,10 +1033,10 @@ export function install(c: state.Checker): Ops
         end
 
         local kept, dropped = {}, {}
-        for _, m in ipairs(baseT.members) do
-            local ft = c.fieldType(m, discNode.name.text)
+        for _, m in ipairs(S.items(view, baseT.members)) do
+            local ft = c.fieldType(m, S.field(view, discNode, "name").text)
             local admits = false
-            for _, litT in ipairs(literals) do
+            for _, litT in ipairs(S.items(view, literals)) do
                 if ft and isA(litT, ft) then
                     admits = true
                     break
@@ -1052,12 +1066,12 @@ export function install(c: state.Checker): Ops
         if not node then
             return false
         end
-        if node.kind == "paren" then
-            return alwaysTruthy(node.expr)
+        if S.kind(view, node) == "paren" then
+            return alwaysTruthy(S.field(view, node, "expr"))
         end
         -- A written value answers for itself. Every Lua value but `nil` and `false` is
         -- truthy, so a number, a string, or a table written in place is one.
-        local kind = node.kind
+        local kind = S.kind(view, node)
         if kind == "number"
             or kind == "string"
             or kind == "dedentString"
@@ -1081,11 +1095,11 @@ export function install(c: state.Checker): Ops
     --- What testing `cond` proves, on each side of the test.
     function facts.analyzeCond(cond: Node): Facts
         local none = {t = {}, f = {}}
-        local kind = cond.kind
+        local kind = S.kind(view, cond)
         if kind == "paren" then
-            return facts.analyzeCond(cond.expr)
+            return facts.analyzeCond(S.field(view, cond, "expr"))
         elseif kind == "name" then
-            local name = cond.token and cond.token.text or ""
+            local name = S.field(view, cond, "token") and S.field(view, cond, "token").text or ""
             local vt = c.lookupVar(name)
             if vt then
                 local out = {t = {}, f = {}}
@@ -1111,8 +1125,8 @@ export function install(c: state.Checker): Ops
                             falseArms[#falseArms + 1] = arm
                         end
                     end
-                    correlateGroup(out.t, trueArms, group)
-                    correlateGroup(out.f, falseArms, group)
+                    correlateGroup(view, out.t, trueArms, group)
+                    correlateGroup(view, out.f, falseArms, group)
                 end
                 return out
             end
@@ -1135,13 +1149,13 @@ export function install(c: state.Checker): Ops
             end
             return none
         elseif kind == "call" then
-            local argsNode = cond.args
-            local args = argsNode and argsNode.kind == "args" and argsNode.exprs or {}
+            local argsNode = S.field(view, cond, "args")
+            local args = argsNode and S.kind(view, argsNode) == "args" and S.field(view, argsNode, "exprs") or {}
             -- `ffi.istype<T>(v)` is a type test spelled as a call
-            local callee = cond.obj
-            if callee and callee.kind == "dotIndex" then
-                local typeArg = callee.ffiTypeArg
-                local member = callee.name
+            local callee = S.field(view, cond, "obj")
+            if callee and S.kind(view, callee) == "dotIndex" then
+                local typeArg = S.field(view, callee, "ffiTypeArg")
+                local member = S.field(view, callee, "name")
                 if typeArg and member and member.text == "istype" then
                     local first = args[1]
                     local key = first and facts.pathKey(first)
@@ -1164,25 +1178,25 @@ export function install(c: state.Checker): Ops
             local ft = cond.calleeType as Type?
             local predicate = ft and ft.tag == "func" and ft.predicate or nil
             if predicate then
-                local arg = args[predicate.param]
+                local arg = args[S.field(view, predicate, "param")]
                 local key = arg and facts.pathKey(arg)
                 if key and arg then
                     local vt = c.refType(arg)
                     local out = {t = {}, f = {}}
-                    out.t[key] = predicate.type
+                    out.t[key] = S.field(view, predicate, "type")
                     if vt then
-                        out.f[key] = subtract(vt, predicate.type)
+                        out.f[key] = subtract(vt, S.field(view, predicate, "type"))
                     end
                     return out
                 end
             end
             return none
         elseif kind == "isExpr" then
-            local key = cond.expr and facts.pathKey(cond.expr)
+            local key = S.field(view, cond, "expr") and facts.pathKey(S.field(view, cond, "expr"))
             -- resolved once by the `is` handler, which ran before this did
             local target = cond.typeTestTarget as Type?
             if key and target then
-                local vt = c.refType(cond.expr)
+                local vt = c.refType(S.field(view, cond, "expr"))
                 local out = {t = {}, f = {}}
                 out.t[key] = target
                 if vt then
@@ -1191,11 +1205,15 @@ export function install(c: state.Checker): Ops
                 return out
             end
             return none
-        elseif kind == "unop" and cond.op and cond.op.kind == "not" and cond.operand then
-            local inner = facts.analyzeCond(cond.operand)
+        elseif kind == "unop"
+            and S.field(view, cond, "op")
+            and S.kind(view, S.field(view, cond, "op")) == "not"
+            and S.field(view, cond, "operand")
+        then
+            local inner = facts.analyzeCond(S.field(view, cond, "operand"))
             return {t = inner.f, f = inner.t}
         elseif kind == "binop" then
-            local opTok, lhs, rhs = cond.op, cond.lhs, cond.rhs
+            local opTok, lhs, rhs = S.field(view, cond, "op"), S.field(view, cond, "lhs"), S.field(view, cond, "rhs")
             if not opTok or not lhs or not rhs then
                 return none
             end
@@ -1203,9 +1221,9 @@ export function install(c: state.Checker): Ops
             if op == "==" or op == "~=" then
                 -- x == nil / x ~= nil (either operand order)
                 local nameNode, nilNode
-                if rhs.kind == "nilExpr" then
+                if S.kind(view, rhs) == "nilExpr" then
                     nameNode, nilNode = lhs, rhs
-                elseif lhs.kind == "nilExpr" then
+                elseif S.kind(view, lhs) == "nilExpr" then
                     nameNode, nilNode = rhs, lhs
                 end
                 if nilNode then
@@ -1218,16 +1236,16 @@ export function install(c: state.Checker): Ops
                         -- nil result says nothing about which step was nil.
                         local step: any = nameNode
                         local safe = false
-                        while step and (step.kind == "dotIndex" or step.kind == "safeIndex") do
-                            if step.kind == "safeIndex" and step.obj then
-                                local baseKey = facts.pathKey(step.obj)
-                                local baseT = c.refType(step.obj)
+                        while step and (S.kind(view, step) == "dotIndex" or S.kind(view, step) == "safeIndex") do
+                            if S.kind(view, step) == "safeIndex" and S.field(view, step, "obj") then
+                                local baseKey = facts.pathKey(S.field(view, step, "obj"))
+                                local baseT = c.refType(S.field(view, step, "obj"))
                                 if baseKey and baseT then
                                     neNil[baseKey] = subtract(baseT, T.nil_)
                                 end
                                 safe = true
                             end
-                            step = step.obj
+                            step = S.field(view, step, "obj")
                         end
                         if safe then
                             eqNil = {}
@@ -1246,15 +1264,19 @@ export function install(c: state.Checker): Ops
                 -- nothing, so the one fact is the one the test adds and the other
                 -- branch goes on claiming nothing. Only `unknown`: `any` is gradual
                 -- and a declared type is what `is` narrows.
-                local typeCall = lhs.kind == "call" and lhs or rhs.kind == "call" and rhs or nil
+                local typeCall = S.kind(view, lhs) == "call" and lhs or S.kind(view, rhs) == "call" and rhs or nil
                 local typeName = typeCall == lhs and rhs or lhs
-                if typeCall and typeName and typeName.kind == "string" then
-                    local typeCallee = typeCall.obj
-                    local typeTok = typeCallee and typeCallee.kind == "name" and typeCallee.token or nil
+                if typeCall and typeName and S.kind(view, typeName) == "string" then
+                    local typeCallee = S.field(view, typeCall, "obj")
+                    local typeTok = typeCallee
+                        and S.kind(view, typeCallee) == "name"
+                        and S.field(view, typeCallee, "token")
+                        or nil
                     local typeGlobal = c.env and c.env.globals and c.env.globals.type or nil
                     local typeEntry = typeTok and typeTok.text == "type" and c.lookupEntry("type") or nil
-                    local typeArgs = typeCall.args
-                    local subjects = typeArgs and typeArgs.kind == "args" and typeArgs.exprs or {}
+                    local typeArgs = S.field(view, typeCall, "args")
+                    local subjects = typeArgs and S.kind(view, typeArgs) == "args" and S.field(view, typeArgs, "exprs")
+                        or {}
                     local subject = #subjects == 1 and subjects[1] or nil
                     local subjectKey = subject and facts.pathKey(subject) or nil
                     if subjectKey
@@ -1278,24 +1300,24 @@ export function install(c: state.Checker): Ops
                 -- and, when the base is a union, keeps only the members whose field
                 -- could hold it.
                 local refNode, litNode
-                if rhs.kind == "string"
-                    or rhs.kind == "number"
-                    or rhs.kind == "trueExpr"
-                    or rhs.kind == "falseExpr"
+                if S.kind(view, rhs) == "string"
+                    or S.kind(view, rhs) == "number"
+                    or S.kind(view, rhs) == "trueExpr"
+                    or S.kind(view, rhs) == "falseExpr"
                 then
                     refNode, litNode = lhs, rhs
-                elseif lhs.kind == "string"
-                    or lhs.kind == "number"
-                    or lhs.kind == "trueExpr"
-                    or lhs.kind == "falseExpr"
+                elseif S.kind(view, lhs) == "string"
+                    or S.kind(view, lhs) == "number"
+                    or S.kind(view, lhs) == "trueExpr"
+                    or S.kind(view, lhs) == "falseExpr"
                 then
                     refNode, litNode = rhs, lhs
                 end
                 -- a test on a copied discriminant is a test on the field it was copied
                 -- from, so narrow through to the original
                 local aliasNode
-                if refNode and refNode.kind == "name" then
-                    local refTok = refNode.token
+                if refNode and S.kind(view, refNode) == "name" then
+                    local refTok = S.field(view, refNode, "token")
                     local e = refTok and c.lookupEntry(refTok.text)
                     aliasNode = e and e.aliasNode or nil
                 end
@@ -1307,19 +1329,19 @@ export function install(c: state.Checker): Ops
                     -- Numeric equality does not change an operand's numeric
                     -- subtype or give an erased operand an unsigned reading.
                     local function equalityFact(original)
-                        if litNode.kind ~= "number" or not original then
+                        if S.kind(view, litNode) ~= "number" or not original then
                             return litT
                         end
                         local raw = T.unwrapOwnership(original)
-                        if litT.tag == "literal" and litT.base == raw then
+                        if litT.tag == "literal" and S.field(view, litT, "base") == raw then
                             return litT
                         end
                         if raw.tag == "union" then
                             local members = {}
-                            for _, member in ipairs(raw.members) do
+                            for _, member in ipairs(S.items(view, raw.members)) do
                                 local base = T.unwrapOwnership(member)
                                 while base.tag == "literal" do
-                                    base = base.base
+                                    base = S.field(view, base, "base")
                                 end
                                 if base.tag == "nil" then
                                     -- Equality with a numeric literal excludes nil.
@@ -1364,8 +1386,8 @@ export function install(c: state.Checker): Ops
                         end
                     end
                     out.t[key] = equalityFact(refT)
-                    if refNode.kind == "name" and refNode.token then
-                        local entry = c.lookupEntry(refNode.token.text)
+                    if S.kind(view, refNode) == "name" and S.field(view, refNode, "token") then
+                        local entry = c.lookupEntry(S.field(view, refNode, "token").text)
                         if entry
                             and entry.coroutineStatusName
                             and litT.tag == "literal"
@@ -1385,8 +1407,8 @@ export function install(c: state.Checker): Ops
                                     rejected[#rejected + 1] = arm
                                 end
                             end
-                            correlateGroup(out.t, selected, group)
-                            correlateGroup(out.f, rejected, group)
+                            correlateGroup(view, out.t, selected, group)
+                            correlateGroup(view, out.f, rejected, group)
                         end
                     end
                     -- what the value can still hold once this member is ruled out

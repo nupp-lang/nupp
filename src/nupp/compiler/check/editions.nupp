@@ -54,7 +54,7 @@ end
 --- implies.
 local function reportTables(c: state.Checker): nil
     for _, pending in ipairs(c.untypedTables) do
-        local annotation = editiontables.annotation(pending)
+        local annotation = editiontables.annotation(c.view, pending)
         local edit = c.edits.replaceToken(pending.name, pending.name.text .. ": " .. annotation)
         c.diag(
             "NUPP2154",
