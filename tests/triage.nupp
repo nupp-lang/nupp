@@ -109,7 +109,7 @@ clibrarypathstest             | port        | -                     | the tools:
 clidoctest                    | port        | -                     | the tools: The CLI page, held to what the binary prints; keeps the process starts that test stdout and stderr
 clitest                       | port        | -                     | the tools: The derived command registry and shared terminal policy; keeps the process starts that test argument parsing
 compilerbackendtest           | keep        | -                     | the compiler: compression facade requires its catalog backend; backend prerequisite does not change import effects
-compressiondifferentialtest   | port        | -                     | the standard library: Differential compression coverage
+compressiondifferentialtest   | keep        | -                     | the standard library: Differential compression coverage
 compressionnativeprovidertest | keep        | -                     | independent block kinds match the facade at one byte boundaries; independent stream vectors match whole value decompress
 compressionprovidertest       | keep        | -                     | the standard library: compression names use canonical keys only; decoder eof can fill more than one output span
 compressiontest               | keep        | -                     | root namespace retains factory references; builtin formats round trip binary input
@@ -408,7 +408,7 @@ simdreducertest               | port        | -                     | integratio
 snapshotrecordtest            | keep        | -                     | record graphs keep methods typed references and cycles; table graphs preserve shared and protected metatables
 snapshotresourcetest          | keep        | -                     | the standard library: resources restore once with aliases and cycles; restore failure discards staged resources in reverse
 snapshotstoragetest           | keep        | -                     | numeric storage restores values and keeps views on one owner; string backed storage stays read only after restore
-soatest                       | port        | -                     | the standard library: allocator follows the layout and buffer growth; direct fields and whole rows keep value semantics
+soatest                       | keep        | -                     | the standard library: allocator follows the layout and buffer growth; direct fields and whole rows keep value semantics
 spanloweringtest              | port        | -                     | lowering: removed span members are unknown members; a lookalike indexed type cannot enter the trusted range
 specializationcontracttest    | retire-with | optimizing-tier       | checks the old route's specialization contract, which optimizing-tier deletes
 spiinterfacetest              | keep        | -                     | the standard library: generic pack contracts compare by their parameter positions; generic provider ctypes retain their binder identity
@@ -428,7 +428,7 @@ substitutiontest              | port        | -                     | the type s
 suitebudgetstest              | keep        | -                     | holds each suite to the time budget `tests/budgets.lua` gives it
 suitetriagetest               | keep        | -                     | holds `tests/triage.nupp` to the suites on disk
 susinstallationtest           | keep        | -                     | the standard library: an ordinary scope installs and restores; ordinary call checks the handler
-sustest                       | port        | -                     | the standard library: cancellation helpers share the task and provider identity; public surface keeps scheduling on host
+sustest                       | keep        | -                     | the standard library: cancellation helpers share the task and provider identity; public surface keeps scheduling on host
 switchtest                    | port        | -                     | the parser: an any selector needs its else; static cases are exhaustive and run
 tableintrinsictest            | port        | -                     | lowering: table move preserves overlap and destination identity; table move keeps empty missing and nonpositive key ranges
 taggedtransporttest           | retire-with | optimizing-tier       | checks tagged transport in the old route's graph, which optimizing-tier deletes

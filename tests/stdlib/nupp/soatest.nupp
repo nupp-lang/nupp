@@ -1,22 +1,23 @@
 local testAssert = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local program = require("program")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local program: any = loader("program")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local nextFragment = 0
 
-local function compile(source)
-    nextFragment = nextFragment + 1
+local function compile(source: any)
+    nextFragment += 1
     local name = "soa-test-" .. nextFragment
     local path = name .. ".nupp"
     local parsed = parser.parse(source, path)
     testAssert.eq(#parsed.errors, 0, "syntax errors")
     local diagnostics = check.check(parsed, path, env, {moduleName = name})
-    local errors = {}
+    local errors: any = {}
     for _, diagnostic in ipairs(diagnostics or {}) do
         if diagnostic.severity == "error" then
             errors[#errors + 1] = diagnostic
@@ -26,7 +27,7 @@ local function compile(source)
     return errors, parsed, name, path
 end
 
-local function runs(source)
+local function runs(source: any)
     local errors, parsed, name, path = compile(source)
     testAssert.eq(#errors, 0, errors[1] and (errors[1].code .. ": " .. errors[1].msg) or "check")
 
@@ -35,7 +36,7 @@ end
 
 -- The runtime operations the core listing of what `runs` ran calls by name:
 -- each is a string constant of the function that calls it.
-local function dispatch(parsed, name, path, ...)
+local function dispatch(parsed: any, name: any, path: any, ...)
     local image = program.listing(parsed, name, path).image
     for index = 1, select("#", ...) do
         local operation = select(index, ...)
@@ -43,9 +44,9 @@ local function dispatch(parsed, name, path, ...)
     end
 end
 
-local function codes(source)
+local function codes(source: any)
     local errors = compile(source)
-    local out = {}
+    local out: any = {}
     for _, diagnostic in ipairs(errors) do
         out[#out + 1] = diagnostic.code
     end
@@ -69,12 +70,12 @@ end
 
 local M = {}
 
-function M.allocatorFollowsTheLayoutAndBufferGrowth()
-    local root = require("helpers.paths").absoluteTests .. "/fixtures/allocator-storage"
-    require("helpers.contractproject").open(root).run("src/main.nupp")
+function M.allocatorFollowsTheLayoutAndBufferGrowth(): nil
+    local root = loader("helpers.paths").absoluteTests .. "/fixtures/allocator-storage"
+    loader("helpers.contractproject").open(root).run("src/main.nupp")
 end
 
-function M.directFieldsAndWholeRowsKeepValueSemantics()
+function M.directFieldsAndWholeRowsKeepValueSemantics(): nil
     local value, parsed, name, path = runs(
         PRELUDE
         .. [[
@@ -99,7 +100,7 @@ return rows[1].x + rows[2].x + copied.x + rows.x[4]
     dispatch(parsed, name, path, "getField", "setField", "get", "set")
 end
 
-function M.countBoundedLoopsUseCheckedColumnOperations()
+function M.countBoundedLoopsUseCheckedColumnOperations(): nil
     local value, parsed, name, path = runs(
         PRELUDE
         .. [[
@@ -122,7 +123,7 @@ return particles:read()[1].x + particles:read()[1].y
     dispatch(parsed, name, path, "getField", "setField")
 end
 
-function M.nestedCountBoundedLoopsPreserveColumnUpdates()
+function M.nestedCountBoundedLoopsPreserveColumnUpdates(): nil
     local value, parsed, name, path = runs(
         PRELUDE
         .. [[
@@ -147,7 +148,7 @@ return particles:read()[1].x + particles:read()[1].y
     dispatch(parsed, name, path, "getField", "setField")
 end
 
-function M.aCommonRangeRelatesSoAAndContiguousViews()
+function M.aCommonRangeRelatesSoAAndContiguousViews(): nil
     local value, parsed, name, path = runs(
         PRELUDE
         .. [[
@@ -175,7 +176,7 @@ return particles:read()[3].x
     dispatch(parsed, name, path, "getField", "setField")
 end
 
-function M.scopedDirectFieldsKeepTheirResults()
+function M.scopedDirectFieldsKeepTheirResults(): nil
     local value = runs(
         PRELUDE
         .. [[
@@ -194,7 +195,7 @@ return value
     testAssert.eq(value, 2.5, "scoped direct-field result")
 end
 
-function M.compoundAssignmentEvaluatesTheIndexOnce()
+function M.compoundAssignmentEvaluatesTheIndexOnce(): nil
     local value = runs(
         PRELUDE
         .. [[
@@ -216,7 +217,7 @@ return calls * 10 + particles:read()[1].x
     testAssert.eq(value, 17, "one index evaluation and one store")
 end
 
-function M.layoutReflectionDescribesEveryColumn()
+function M.layoutReflectionDescribesEveryColumn(): nil
     local facts = runs(
         PRELUDE
         .. [[
@@ -242,7 +243,7 @@ return {
     testAssert.eq(facts.total, 64, "four columns of four floats")
 end
 
-function M.aStructKeepsItsAoSLayoutBesideSoAStorage()
+function M.aStructKeepsItsAoSLayoutBesideSoAStorage(): nil
     local value = runs(
         PRELUDE
         .. [[
@@ -271,7 +272,7 @@ return aos:read()[1].x == 1
     testAssert.eq(value, true, "ordinary and column storage coexist")
 end
 
-function M.nestedStructsAndFixedArraysRemainSingleColumns()
+function M.nestedStructsAndFixedArraysRemainSingleColumns(): nil
     local facts = runs(
         [[
 local soa = table.Array
@@ -302,7 +303,7 @@ return {
     testAssert.eq(facts.secondBytes, 24, "two fixed arrays")
 end
 
-function M.comptimeReflectionPublishesSoAFieldHandles()
+function M.comptimeReflectionPublishesSoAFieldHandles(): nil
     local value = runs(
         PRELUDE
         .. [[
@@ -322,7 +323,7 @@ return reflected
     testAssert.eq(value, true, "semantic SoA reflection")
 end
 
-function M.fieldProjectionIsTypedAndSiblingColumnsCanBeWritten()
+function M.fieldProjectionIsTypedAndSiblingColumnsCanBeWritten(): nil
     local value = runs(
         PRELUDE
         .. [[
@@ -346,7 +347,7 @@ return xs[1] + rows[1].y
     testAssert.eq(value, 8, "typed sibling field spans")
 end
 
-function M.fieldTokensCarrySemanticColumnInspectionFacts()
+function M.fieldTokensCarrySemanticColumnInspectionFacts(): nil
     local errors, parsed = compile(
         PRELUDE
         .. [[
@@ -358,7 +359,7 @@ print(direct, projected)
 ]]
     )
     testAssert.eq(#errors, 0, "tooling source checks")
-    local found = {}
+    local found: any = {}
     for _, token in ipairs(parsed.tokens) do
         if token.soaColumn then
             found[token.soaColumn.identity] = token.soaColumn
@@ -369,7 +370,7 @@ print(direct, projected)
     testAssert.eq(found["Particle.dy"].ordinal, 4, "projected field identity")
 end
 
-function M.literalBracketsReachColumnsThatCollideWithViewMembers()
+function M.literalBracketsReachColumnsThatCollideWithViewMembers(): nil
     local value = runs(
         [[
 local soa = table.Array
@@ -394,7 +395,7 @@ return values:read()["slice"][1]
 end
 
 -- base-passes: CPU functions already retain column field facts.
-function M.functionsRetainSemanticUnitStrideFieldFacts()
+function M.functionsRetainSemanticUnitStrideFieldFacts(): nil
     local errors, parsed = compile(
         PRELUDE
         .. [[
@@ -408,10 +409,10 @@ return advance
 ]]
     )
     testAssert.eq(#errors, 0, errors[1] and (errors[1].code .. ": " .. errors[1].msg) or "SoA source")
-    local fields = {}
-    local seen = {}
+    local fields: any = {}
+    local seen: any = {}
 
-    local function walk(node)
+    local function walk(node: any)
         if type(node) ~= "table" or seen[node] then
             return
         end
@@ -429,7 +430,7 @@ return advance
     testAssert.eq(fields.dx, 3, "dx unit-stride field identity")
 end
 
-function M.writableSlicesKeepOffsetsAndBorrowBarriers()
+function M.writableSlicesKeepOffsetsAndBorrowBarriers(): nil
     local value = runs(
         PRELUDE
         .. [[
@@ -451,7 +452,7 @@ return rows[1].x + tail[1].x + tail[2].x
     testAssert.eq(value, 44.5, "shared and writable slice offsets")
 end
 
-function M.columnarSlicesKeepTheirRowOffsets()
+function M.columnarSlicesKeepTheirRowOffsets(): nil
     local value, parsed, name, path = runs(
         PRELUDE
         .. [[
@@ -472,7 +473,7 @@ return particles:read()[3].x
     dispatch(parsed, name, path, "slice", "setField")
 end
 
-function M.fieldProjectionsUseTheSelectedColumn()
+function M.fieldProjectionsUseTheSelectedColumn(): nil
     local value, parsed, name, path = runs(
         PRELUDE
         .. [[
@@ -500,7 +501,7 @@ return total
     dispatch(parsed, name, path, "fieldBySlot", "slice")
 end
 
-function M.fieldWiseCopyMovesRowsWithoutMaterializingThem()
+function M.fieldWiseCopyMovesRowsWithoutMaterializingThem(): nil
     local value = runs(
         PRELUDE
         .. [[
@@ -525,7 +526,7 @@ return rows[2].x + rows[3].y + rows[4].dy
     testAssert.eq(value, 19, "every copied field reaches its destination row")
 end
 
-function M.fieldProjectionRequiresAResolvedStoredField()
+function M.fieldProjectionRequiresAResolvedStoredField(): nil
     testAssert.eq(
         codes(
             PRELUDE
@@ -594,7 +595,7 @@ print(xs ~= nil)
     )
 end
 
-function M.zeroCountsAndBoundsAreChecked()
+function M.zeroCountsAndBoundsAreChecked(): nil
     local value = runs(
         PRELUDE
         .. [[
@@ -640,7 +641,7 @@ end
 -- used to pass it and the column store truncated it onto the view's first
 -- row, outside a slice. Every row index, slice bound and copy range must
 -- refuse NaN and a fraction, and leave the rows as they were.
-function M.nanAndFractionalRowIndexesAreRefused()
+function M.nanAndFractionalRowIndexesAreRefused(): nil
     local value = runs(
         PRELUDE
         .. [[
@@ -700,7 +701,7 @@ return "accepted " .. table.concat(accepted, ",") .. "; rows " .. rows[1].x .. r
     testAssert.eq(value, true, "NaN and fractional SoA indexes")
 end
 
-function M.sharedRowsRejectWrites()
+function M.sharedRowsRejectWrites(): nil
     testAssert.eq(
         codes(
             PRELUDE
@@ -728,7 +729,7 @@ rows[1] = Particle(1, 2, 3, 4)
     )
 end
 
-function M.nonStructElementsAreRejectedAtTheCall()
+function M.nonStructElementsAreRejectedAtTheCall(): nil
     testAssert.eq(
         codes(
             [[
@@ -760,7 +761,7 @@ local function advance(exclusive rows: span.WriteSpan<Particle, "columnar">, dt:
 end
 ]]
 
-function M.vmColumnsKeepFieldIdentityAndExplicitVectors()
+function M.vmColumnsKeepFieldIdentityAndExplicitVectors(): nil
     local value, parsed, name, path = runs(
         DIRECT
         .. [[
@@ -779,7 +780,7 @@ return {rows[1].x, rows[3].x, rows[1].y, rows[3].y, rows[3].dx, rows[3].dy}
     local body = program.listing(parsed, name, path).image:match("\nfunction advance .-\nend\n")
     assert(body, "the kernel is listed by name")
     assert(body:find("\n  lines ", 1, true), "vector body retains source lines")
-    local fields = {}
+    local fields: any = {}
     for _, token in ipairs(parsed.tokens) do
         if token.soaColumn then
             fields[token.soaColumn.identity] = token.soaColumn.ordinal
@@ -789,7 +790,7 @@ return {rows[1].x, rows[3].x, rows[1].y, rows[3].y, rows[3].dx, rows[3].dy}
     testAssert.eq(fields["Particle.dy"], 4)
 end
 
-function M.sharedColumnarViewsMayOverlap()
+function M.sharedColumnarViewsMayOverlap(): nil
     local value = runs(
         PRELUDE
         .. [[
@@ -805,7 +806,7 @@ return counts(rows, 5, rows)
     testAssert.eq(value, 9, "shared aliases keep both counts and the scalar argument")
 end
 
-function M.dynamicNativeRowFieldsRemainATypeError()
+function M.dynamicNativeRowFieldsRemainATypeError(): nil
     testAssert.eq(
         codes(
             PRELUDE
@@ -822,7 +823,7 @@ return read
     )
 end
 
-function M.columnarCursorBoundsUseTheViewCount()
+function M.columnarCursorBoundsUseTheViewCount(): nil
     local value = runs(
         PRELUDE
         .. [[
@@ -841,7 +842,7 @@ return {read(rows, 0), read(rows, 2), read(rows, 3)}
     testAssert.deepeq(value, {7, 9, -1}, "the first, final, and out-of-range cursors use one row extent")
 end
 
-function M.columnarBitfieldsRemainAnAllocationError()
+function M.columnarBitfieldsRemainAnAllocationError(): nil
     local errors = compile(
         [[
 local struct Packed
@@ -854,7 +855,7 @@ return values
     assert(#errors > 0, "bitfields must not acquire an independent column layout")
 end
 
-function M.consumedColumnarOwnersCannotBeReadAgain()
+function M.consumedColumnarOwnersCannotBeReadAgain(): nil
     local errors = compile(
         PRELUDE
         .. [[
@@ -866,7 +867,7 @@ return particles:read()
     assert(#errors > 0, "a consumed columnar allocation must not lend another view")
 end
 
-function M.affineColumnarAliasesPreserveAuthoredArguments()
+function M.affineColumnarAliasesPreserveAuthoredArguments(): nil
     local value, parsed, name, path = runs(
         PRELUDE
         .. [[
@@ -887,7 +888,7 @@ end
     )
 end
 
-function M.managedAndOwnedArraysShareOneTypeAndSpanBrand()
+function M.managedAndOwnedArraysShareOneTypeAndSpanBrand(): nil
     local value = runs(
         [[
 local Array = table.Array
@@ -909,7 +910,7 @@ return sum(alias) == 16 and sum(owned) == 16 and managed:read().storagekind == "
     testAssert.eq(value, true)
 end
 
-function M.columnarSpansKeepTheCanonicalBrandAndRejectPackedAdapters()
+function M.columnarSpansKeepTheCanonicalBrandAndRejectPackedAdapters(): nil
     local value = runs(
         PRELUDE
         .. [[
@@ -933,7 +934,7 @@ send(values:read())
     assert(#errors > 0, "columnar rows must not enter a contiguous C adapter")
 end
 
-function M.layoutGenericIndexingRequiresAConcreteRepresentation()
+function M.layoutGenericIndexingRequiresAConcreteRepresentation(): nil
     local errors = compile(
         [[
 local span = require("bytes.span")

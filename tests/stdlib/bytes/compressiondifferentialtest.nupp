@@ -4,30 +4,31 @@
 -- contract, and the facade bound to each provider, at partial input and
 -- output chunk sizes. Every subject and every chunking must reach the same
 -- outcome: the same bytes, or the same class of failure.
-local byteapi = require("bytes")
-local contract = require("nupp.compression.contracts")
-local span = require("bytes.span")
-local state = require("helpers.providerstate")
-local storage = require("nupp.runtime.storage")
+local loader: any = require
+local byteapi: any = loader("bytes")
+local contract: any = loader("nupp.compression.contracts")
+local span: any = loader("bytes.span")
+local state: any = loader("helpers.providerstate")
+local storage: any = loader("nupp.runtime.storage")
 local M = {}
 
 local FIXTURES = "tests/fixtures/compression-codec/"
-local FORMATS = {"gzip", "zlib", "deflate-raw"}
+local FORMATS: any = {"gzip", "zlib", "deflate-raw"}
 local MIB = 1048576
 
 local function portableProvider()
-    local portable = require("nupp.runtime.provider.portablecompression")
-    local native = require("nupp.runtime.provider.nativecompression")
+    local portable = loader("nupp.runtime.provider.portablecompression")
+    local native = loader("nupp.runtime.provider.nativecompression")
     return portable.withEncoders(native)
 end
 
 -- Providers held to this suite. A candidate, such as a portable or browser
 -- provider, is added here and must pass every check before it is selected.
-local PROVIDERS = {
+local PROVIDERS: any = {
     {
         name = "native",
         load = function()
-            return require("nupp.runtime.provider.nativecompression")
+            return loader("nupp.runtime.provider.nativecompression")
         end,
     },
     {name = "portable decoder", load = portableProvider, decodesOnly = true,},
@@ -35,9 +36,9 @@ local PROVIDERS = {
 
 -- Input and output step sizes: single bytes, primes that land inside every
 -- header and trailer field, and spans larger than a whole vector.
-local CHUNKINGS = {{1, 1}, {1, 7}, {2, 3}, {3, 2}, {7, 1}, {61, 13}, {4093, 61}, {65536, 65536}}
+local CHUNKINGS: any = {{1, 1}, {1, 7}, {2, 3}, {3, 2}, {7, 1}, {61, 13}, {4093, 61}, {65536, 65536}}
 
-local function read(name)
+local function read(name: any)
     local file = assert(io.open(FIXTURES .. name, "rb"))
     local bytes = file:read("*a")
     file:close()
@@ -49,7 +50,7 @@ local original = read("input.bin")
 
 -- Each valid vector and the bytes it decodes to.
 local function vectors()
-    local result = {}
+    local result: any = {}
     for _, format in ipairs(FORMATS) do
         for _, kind in ipairs({"stored", "fixed", "dynamic", "flushed"}) do
             result[#result + 1] = {format = format, name = format .. "-" .. kind, expected = original}
@@ -67,7 +68,7 @@ end
 
 local VECTORS = vectors()
 
-local function flip(bytes, at)
+local function flip(bytes: any, at: any)
     return bytes:sub(1, at - 1) .. string.char(bytes:byte(at) ~ 1) .. bytes:sub(at + 1)
 end
 
@@ -75,9 +76,9 @@ end
 -- points inside the header, body and trailer; flipped trailer and header
 -- check fields; bytes after a complete stream; and invalid block data.
 local function failures()
-    local result = {}
+    local result: any = {}
 
-    local function add(format, name, bytes, outcome)
+    local function add(format: any, name: any, bytes: any, outcome: any)
         result[#result + 1] = {format = format, name = name, bytes = bytes, outcome = outcome}
     end
 
@@ -107,7 +108,7 @@ local FAILURES = failures()
 
 -- The class of a facade failure, from the facade's own messages; anything
 -- else is the provider rejecting the stream.
-local function classify(reason)
+local function classify(reason: any)
     reason = tostring(reason)
     if reason:find("ended before its trailer", 1, true) then
         return "truncated"
@@ -120,17 +121,17 @@ local function classify(reason)
     return "corrupt"
 end
 
-local function writable(count)
+local function writable(count: any)
     local buffer = storage.allocateBytes(count)
     return span.writecarray(buffer, count), buffer
 end
 
 -- A source that hands out at most `chunk` bytes per read, as a socket does.
-local function chunkedSource(bytes, chunk)
+local function chunkedSource(bytes: any, chunk: any)
     local whole = span.fromstring(bytes)
     local at = 1
     return {
-        readspan = function(_, output)
+        readspan = function(_: any, output: any)
             local count = math.min(chunk, output.count, #bytes - at + 1)
             if count > 0 then
                 output:copyfrom(1, whole, at, count)
@@ -145,12 +146,12 @@ local function chunkedSource(bytes, chunk)
 end
 
 -- A destination that accepts at most `chunk` bytes per write.
-local function chunkedSink(chunk)
+local function chunkedSink(chunk: any)
     local buffer = byteapi.Buffer.create()
     local inner = buffer:writer()
     local closed = false
     return {
-        writespan = function(_, input)
+        writespan = function(_: any, input: any)
             return inner:writespan(input:slice(1, math.min(chunk, input.count)))
         end,
         flush = function()
@@ -171,11 +172,11 @@ end
 
 -- Decodes through the facade's reader: a source chunked at `chunk` bytes,
 -- `workspace` bytes of provider room, reads of `count` bytes.
-local function facadeDecode(api, format, bytes, chunk, workspace, count, options)
+local function facadeDecode(api: any, format: any, bytes: any, chunk: any, workspace: any, count: any, options: any)
     options = options or {}
     options.workspacebytes = workspace
     local reader = api.compress(format):reader(chunkedSource(bytes, chunk), options)
-    local parts = {}
+    local parts: any = {}
     while true do
         local part, reason = reader:read(count)
         if part == nil then
@@ -194,7 +195,7 @@ end
 -- Decodes one whole value with the reader's transfer into a byte buffer.
 -- Whole-value decompress is overloaded, which a Lua caller cannot select;
 -- compressionnativeprovidertest holds it to the same vectors.
-local function facadeWhole(api, format, bytes)
+local function facadeWhole(api: any, format: any, bytes: any)
     local reader = api.compress(format):reader(chunkedSource(bytes, #bytes + 1), {workspacebytes = 65536})
     local buffer = byteapi.Buffer.create()
     local destination = buffer:writer()
@@ -213,11 +214,11 @@ end
 
 -- Decodes through a provider's step contract with input slices of `chunk`
 -- bytes and output spans of `room` bytes, checking every step's progress.
-local function providerDecode(provider, format, bytes, chunk, room, options)
+local function providerDecode(provider: any, format: any, bytes: any, chunk: any, room: any, options: any)
     local decoder = provider.formats[format]:createdecoder(options)
     local whole = span.fromstring(bytes)
     local output, buffer = writable(room)
-    local parts = {}
+    local parts: any = {}
     local at = 1
     local outcome = nil
     for _ = 1, (#bytes + 1) * 4 + MIB do
@@ -268,7 +269,7 @@ local function providerDecode(provider, format, bytes, chunk, room, options)
     return table.concat(parts)
 end
 
-local function same(subject, label, expected, outcome, actual, actualOutcome)
+local function same(subject: any, label: any, expected: any, outcome: any, actual: any, actualOutcome: any)
     assert(
         actual == expected and actualOutcome == outcome,
         (
@@ -284,23 +285,24 @@ end
 
 -- Every facade the suite holds: the public one, and one bound to each
 -- provider through the target catalog.
-local bound = nil
+local bound: any = nil
 
-local function facades()
+local function facades(): any
     if bound == nil then
-        bound = {{name = "facade", api = byteapi}}
+        local list: any = {{name = "facade", api = byteapi}}
         for _, provider in ipairs(PROVIDERS) do
             local load = state.family("compression", {provider.load})
-            bound[
-                #bound + 1
+            list[
+                #list + 1
             ] = {name = "facade over " .. provider.name, api = load("bytes"), decodesOnly = provider.decodesOnly}
         end
+        bound = list
     end
 
     return bound
 end
 
-function M.validVectorsDecodeAtEveryChunking()
+function M.validVectorsDecodeAtEveryChunking(): nil
     for _, vector in ipairs(VECTORS) do
         for _, facade in ipairs(facades()) do
             same(facade.name, vector.name, vector.expected, nil, facadeWhole(facade.api, vector.format, vector.bytes))
@@ -321,7 +323,7 @@ function M.validVectorsDecodeAtEveryChunking()
     end
 end
 
-function M.damagedStreamsFailTheSameWayAtEveryChunking()
+function M.damagedStreamsFailTheSameWayAtEveryChunking(): nil
     for _, case in ipairs(FAILURES) do
         for _, facade in ipairs(facades()) do
             same(facade.name, case.name, nil, case.outcome, facadeWhole(facade.api, case.format, case.bytes))
@@ -342,9 +344,9 @@ function M.damagedStreamsFailTheSameWayAtEveryChunking()
     end
 end
 
-function M.gzipMembersAreOptional()
+function M.gzipMembersAreOptional(): nil
     local bytes = read("gzip-members.bin")
-    local options = {gzip = {concatenatedmembers = false}}
+    local options: any = {gzip = {concatenatedmembers = false}}
     for _, facade in ipairs(facades()) do
         same(facade.name, "members", original, nil, facadeWhole(facade.api, "gzip", bytes))
         local decoded, outcome = facadeDecode(facade.api, "gzip", bytes, 65536, 65536, 65536, options)
@@ -369,7 +371,7 @@ end
 
 -- The mixed input and zeros exceed the facade's initial ratio allowance
 -- while reaching each limit partway through a step.
-function M.outputLimitsHoldAtEveryChunking()
+function M.outputLimitsHoldAtEveryChunking(): nil
     local expected = original .. string.rep("\0", 65536 - #original)
     for _, format in ipairs(FORMATS) do
         local bytes = read(format .. "-limits.bin")
@@ -378,10 +380,10 @@ function M.outputLimitsHoldAtEveryChunking()
         assert(#bytes > 1024, "the fixture does not exceed the ratio allowance")
         local ratio = #expected / #bytes
         for _, facade in ipairs(facades()) do
-            for _, sizes in ipairs({{7, 61}, {61, 4093}, {4093, 65536}, {65536, 65536}}) do
+            for _, sizes in ipairs({{7, 61}, {61, 4093}, {4093, 65536}, {65536, 65536}} as any) do
                 local label = ("%s expansion limits at %d/%d"):format(format, sizes[1], sizes[2])
 
-                local function decode(options)
+                local function decode(options: any)
                     return facadeDecode(facade.api, format, bytes, sizes[1], sizes[2], 65536, options)
                 end
 
@@ -397,7 +399,7 @@ end
 
 -- Node's fixtures end with checks over the original bytes that any encoder
 -- must reproduce: CRC-32 and size for gzip, Adler-32 for zlib.
-local function trailer(format, bytes)
+local function trailer(format: any, bytes: any)
     if format == "gzip" then
         return bytes:sub(-8)
     elseif format == "zlib" then
@@ -407,7 +409,7 @@ local function trailer(format, bytes)
     return ""
 end
 
-local function facadeEncode(api, format, input, chunk, workspace, level, flushAt)
+local function facadeEncode(api: any, format: any, input: any, chunk: any, workspace: any, level: any, flushAt: any)
     local key = format == "deflate-raw" and "deflateraw" or format
     local sink, collect = chunkedSink(chunk)
     local writer = api.compress(format):writer(sink, {workspacebytes = workspace, [key] = {level = level}})
@@ -425,13 +427,13 @@ local function facadeEncode(api, format, input, chunk, workspace, level, flushAt
     return collect()
 end
 
-local function providerEncode(provider, format, input, chunk, room, level, flushAt)
+local function providerEncode(provider: any, format: any, input: any, chunk: any, room: any, level: any, flushAt: any)
     local encoder = provider.formats[format]:createencoder({level = level})
     local whole = span.fromstring(input)
     local output, buffer = writable(room)
-    local parts = {}
+    local parts: any = {}
 
-    local function drain(step)
+    local function drain(step: any)
         for _ = 1, MIB do
             local written, status, reason = step(output)
             assert(written ~= nil, reason)
@@ -460,7 +462,7 @@ local function providerEncode(provider, format, input, chunk, room, level, flush
         end
         if flushAt ~= nil and at <= flushAt and at + count > flushAt then
             assert(
-                drain(function(span)
+                drain(function(span: any)
                     return encoder:flush(span)
                 end) == contract.needinput,
                 "flush did not complete"
@@ -469,7 +471,7 @@ local function providerEncode(provider, format, input, chunk, room, level, flush
         at = at + count
     end
     assert(
-        drain(function(span)
+        drain(function(span: any)
             return encoder:finish(span)
         end) == contract.finished,
         "finish did not complete"
@@ -479,7 +481,7 @@ local function providerEncode(provider, format, input, chunk, room, level, flush
     return table.concat(parts)
 end
 
-function M.encodedStreamsMatchIndependentChecksAtEveryChunking()
+function M.encodedStreamsMatchIndependentChecksAtEveryChunking(): nil
     for _, format in ipairs(FORMATS) do
         for _, input in ipairs({original, ""}) do
             local reference = read(format .. (input == "" and "-empty" or "-dynamic") .. ".bin")
@@ -487,7 +489,7 @@ function M.encodedStreamsMatchIndependentChecksAtEveryChunking()
                 for _, level in ipairs({0, 9}) do
                     local label = ("%s level %d at %d/%d"):format(format, level, sizes[1], sizes[2])
                     local flushAt = #input > 0 and 1000 or nil
-                    local encoded = {}
+                    local encoded: any = {}
                     for _, facade in ipairs(facades()) do
                         if not facade.decodesOnly then
                             local bytes = facadeEncode(facade.api, format, input, sizes[1], sizes[2], level, flushAt)
@@ -525,7 +527,7 @@ function M.encodedStreamsMatchIndependentChecksAtEveryChunking()
     end
 end
 
-function M.portableMatchesSurviveTheHistoryWindowWrap()
+function M.portableMatchesSurviveTheHistoryWindowWrap(): nil
     local parts, bits = {}, 0x9e3779b9
     for i = 1, 20480 do
         bits = (bits ~ (bits << 13)) & 0xffffffff
@@ -544,7 +546,7 @@ end
 
 -- Closing an unfinished stream releases it without a trailer. The facade's
 -- writer reports the abort; every state refuses use after close.
-function M.abortReleasesUnfinishedStreams()
+function M.abortReleasesUnfinishedStreams(): nil
     for _, facade in ipairs(facades()) do
         for _, format in ipairs(FORMATS) do
             local sink, collect = chunkedSink(3)
