@@ -267,7 +267,7 @@ graph TD
     - Every suite marked `port` is a Nupp suite of direct calls within its budget, and the Lua original is deleted.
   - [ ] `suite-reset-merge` Merge duplicate and enumerating suites
     - Every suite marked `merge` is folded into its named suite as a table or property test, and `./bin/nupp duplicates tests` reports no repeated block of 20 lines or more that a helper or table would remove.
-  - [ ] `suite-reset-process-starts` Remove process starts outside the CLI
+  - [x] `suite-reset-process-starts` Remove process starts outside the CLI
     - `testprocesslinttest` reports zero process starts outside the CLI allowlist.
   - [ ] `suite-reset-review-checks` Take over the compiler checks
     - Every check of the kept checker, project model and tooling is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [Review checks](#review-checks) says.

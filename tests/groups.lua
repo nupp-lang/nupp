@@ -54,8 +54,9 @@ local groups = {
         "referencetest",
     },
 
-    -- The rewrite contracts' conformance suite, which the core interpreter's
-    -- lowering runs on the new interpreter (specs/todo/testing/test-suite-reset.md#conformance-suite).
+    -- The rewrite contracts' conformance suite, which the core interpreter's lowering
+    -- runs on the new interpreter
+    -- (specs/todo/testing/test-suite-reset.md#conformance-suite).
     conformance = {"conformance*test"},
 
     ["fmt"] = {"fmt*test"},
@@ -589,16 +590,9 @@ local profiles = {
         "tests/compiler/syntax",
         "tests/run.lua"
     }),
-    documentation = contract({
-        "docs",
-        "evals"
-    }),
-    runner = contract({
-        "tests"
-    }),
-    benchmark = contract({
-        "bench"
-    }),
+    documentation = contract({"docs", "evals"}),
+    runner = contract({"tests"}),
+    benchmark = contract({"bench"}),
     evaluations = contract({"evals"}),
     -- The conformance suite reads the rewrite contracts, the rewrite plan's
     -- member specs and the tree whose files the pending cases look for.
@@ -929,29 +923,114 @@ yamlbindingtest
 -- `ceiling`, which the reset's port phase brings to zero.
 local processes = {
     boundaries = {
-        absoluteentrytest = "argument parsing",
         clitest = "argument parsing",
         fmtclitest = "argument parsing",
-        fmtoptionclitest = "argument parsing",
         publicclitest = "argument parsing",
         benchrunnertest = "exit codes",
         bootstraptest = "exit codes",
-        fmtcacheclitest = "exit codes",
         processtest = "exit codes",
         projecttestcommandtest = "exit codes",
         runnertest = "exit codes",
         serdecontracttest = "exit codes",
         worktreetest = "exit codes",
-        buildprogressclitest = "stdout and stderr",
         clidoctest = "stdout and stderr",
         duplicateclitest = "stdout and stderr",
         jsonschematest = "stdout and stderr",
-        lspclitest = "stdout and stderr",
         lsptest = "stdout and stderr",
         workerreporttest = "stdout and stderr",
         processnativetest = "signals",
+        -- A built binary or bundle runs as a process, and its exit and output are the
+        -- subject: bundles, a project's binary, the bridge and the benchmark harness.
+        benchgpuprocesstest = "exit codes",
+        benchhistoryprocesstest = "exit codes",
+        benchpilotprocesstest = "exit codes",
+        benchprotocolprocesstest = "exit codes",
+        benchrecordsprocesstest = "exit codes",
+        benchschemaprocesstest = "exit codes",
+        benchselectionprocesstest = "exit codes",
+        benchsuiteprocesstest = "exit codes",
+        buildtest = "exit codes",
+        builtinpackagetest = "exit codes",
+        bundlebuffertest = "exit codes",
+        bundlechanneltest = "exit codes",
+        bundlededicatedtest = "exit codes",
+        bundleforktest = "exit codes",
+        bundlelifetimetest = "exit codes",
+        bundleprovidertest = "exit codes",
+        bundleschedulertest = "exit codes",
+        bundlescopetest = "exit codes",
+        bundlesignaturetest = "exit codes",
+        bundletest = "exit codes",
+        bundlethreadtest = "exit codes",
+        hotreloadtest = "exit codes",
+        pepublishtest = "exit codes",
+        petieruptest = "exit codes",
+        projectchecktest = "exit codes",
+        projectclinktest = "exit codes",
+        projectctest = "exit codes",
+        projectexportedlayouttest = "exit codes",
+        projectfixpointtest = "exit codes",
+        projectlayoutcachetest = "exit codes",
+        projectmaterializationtest = "exit codes",
+        projectnativetest = "exit codes",
+        -- A fresh process is the subject: a cold cache, capability lookup or module
+        -- load, the platform trust store read at start-up, a fresh host's stack, or
+        -- a child the process library starts in a directory.
+        filecomponenttest = "exit codes",
+        jsonfacadedefaulttest = "exit codes",
+        netnativetest = "exit codes",
+        parsertest = "exit codes",
+        perfbudgettest = "exit codes",
+        projectgeneratortest = "exit codes",
+        projectmanifesttest = "exit codes",
+        runtimetest = "exit codes",
+        serdecapabilitycontracttest = "exit codes",
+        tlstest = "exit codes",
+        -- The runner, which starts its workers: a scaffold's own `nupp test`, coverage
+        -- and timings.
+        coveragetest = "exit codes",
+        templategametest = "exit codes",
+        templatelibtest = "exit codes",
+        templatemanifesttest = "exit codes",
+        templatepathtest = "exit codes",
+        templateremotetest = "exit codes",
+        templateresolutiontest = "exit codes",
+        templateresourcetest = "exit codes",
+        templatesandboxtest = "exit codes",
+        templatesubstitutiontest = "exit codes",
+        templatetest = "exit codes",
+        templatetreetest = "exit codes",
+        templatevariabletest = "exit codes",
+        testtimingstest = "exit codes",
+        -- An external tool's answer is the subject: a C compiler, node, git, nm,
+        -- pkg-config, a reference Lua or a toolchain script.
+        benchprojectstest = "stdout and stderr",
+        builtinclosuretest = "stdout and stderr",
+        builtinwithouttest = "stdout and stderr",
+        builtinyamltest = "stdout and stderr",
+        cdeftest = "stdout and stderr",
+        cheadertest = "stdout and stderr",
+        cichangeclassifiertest = "stdout and stderr",
+        clibrarypathstest = "stdout and stderr",
+        fixedwidthtest = "stdout and stderr",
+        importctest = "stdout and stderr",
+        libcurlpintest = "stdout and stderr",
+        opensslpintest = "stdout and stderr",
+        pedifferentialtest = "stdout and stderr",
+        pehandlertest = "stdout and stderr",
+        projectfilesystemtest = "stdout and stderr",
+        sqliteclosuretest = "stdout and stderr",
+        sqliteheadertest = "stdout and stderr",
+        testcachetest = "stdout and stderr",
+        uritest = "stdout and stderr",
+        windowtest = "stdout and stderr",
+        xmlconformancetest = "stdout and stderr",
+        -- A child is killed or times out.
+        comptimetest = "signals",
+        parallelchecktest = "signals",
+        projectprocesstest = "signals",
     },
-    ceiling = 124,
+    ceiling = 0,
 }
 
 return groups, {
