@@ -1,7 +1,7 @@
 local planner = dofile("tests/core/guests/shardplan.lua")
 local deal = dofile("tests/deal.lua")
 
-local function names(count)
+local function names(count: any): any
     local result = {}
     for index = 1, count do
         result[index] = ("case%02d"):format(index)
@@ -10,7 +10,7 @@ local function names(count)
     return result
 end
 
-local function coverage(selected, members)
+local function coverage(selected: any, members: any): any
     local seen = {}
     for _, shard in ipairs(members) do
         assert(#shard > 0, "empty shard would select every case")
@@ -26,7 +26,7 @@ local function coverage(selected, members)
     assert(next(seen) == nil, "unrequested case scheduled")
 end
 
-local function signature(members)
+local function signature(members: any): ...any
     local result = {}
     for index, shard in ipairs(members) do
         result[index] = table.concat(shard, ",")
@@ -35,7 +35,7 @@ local function signature(members)
     return table.concat(result, ";")
 end
 
-local function parts(ids, cost, jobs, count)
+local function parts(ids: any, cost: any, jobs: any, count: any): any
     local result = {}
     for part = 1, count do
         result[part] = planner.slice(ids, cost, jobs, part, count)
@@ -71,7 +71,7 @@ return {
         cost["guest:a"], cost["guest:b"] = 100, 100
         cost["guest:c"] = 100
         local held = parts(ids, cost, 1, 2)
-        assert(held[1]["guest:heavy"] and next(held[1], next(held[1])) == nil)
+        assert(held[1]["guest:heavy"] and next(held[1], (next(held[1]))) == nil)
         assert(held[2]["guest:a"] and held[2]["guest:b"] and held[2]["guest:c"])
     end,
     unmeasuredSelectionsWeighTheMeanOfTheirKind = function()
@@ -80,7 +80,7 @@ return {
         local ids = {"guest:a", "guest:b", "guest:c", "guest:new", "unit:x", "unit:y"}
         local cost = {["guest:a"] = 300, ["guest:b"] = 20, ["guest:c"] = 10, ["unit:x"] = 100, ["unit:y"] = 100}
         local held = parts(ids, cost, 2, 3)
-        assert(held[1]["guest:a"] and next(held[1], next(held[1])) == nil)
+        assert(held[1]["guest:a"] and next(held[1], (next(held[1]))) == nil)
         assert(held[2]["guest:new"] and not held[2]["unit:x"] and not held[2]["unit:y"])
         assert(held[3]["unit:x"] and held[3]["unit:y"])
     end,

@@ -1,13 +1,14 @@
+local loader: any = require
 local testAssert = require("assert")
-local query = require("nupp.compiler.project.query")
-local incremental = require("nupp.compiler.project.incremental")
+local query: any = loader("nupp.compiler.project.query")
+local incremental: any = loader("nupp.compiler.project.incremental")
 
 local M = {}
 
-function M.scannedSyntaxIsReusableOnlyForTheSameSource()
-    local parser = require("nupp.compiler.syntax.parser")
-    local headers = require("nupp.compiler.project.header")
-    local digest = require("nupp.compiler.project.fingerprint").contentDigest(true)
+function M.scannedSyntaxIsReusableOnlyForTheSameSource(): nil
+    local parser = loader("nupp.compiler.syntax.parser")
+    local headers = loader("nupp.compiler.project.header")
+    local digest = loader("nupp.compiler.project.fingerprint").contentDigest(true)
     local inc = incremental.new(".", {memoryOnly = true, cache = false})
     local path = "scanned.nupp"
     local source = "module scanned\nexport const answer = 42\n"
@@ -32,12 +33,12 @@ function M.scannedSyntaxIsReusableOnlyForTheSameSource()
     testAssert.eq(inc.reusedParses(), 1)
 end
 
-function M.cachedStandardMembersRetainEachModulesEffectsAndDependencies()
+function M.cachedStandardMembersRetainEachModulesEffectsAndDependencies(): nil
     local directory = os.tmpname()
     os.remove(directory)
-    assert(require("nupp.compiler.fs").mkdir(directory .. "/src"))
+    assert(loader("nupp.compiler.fs").mkdir(directory .. "/src"))
 
-    local function write(path, source)
+    local function write(path: any, source: any): any
         local file = assert(io.open(path, "wb"))
         file:write(source)
         file:close()
@@ -63,7 +64,7 @@ export const value: table = rawget(_G, "os") as table
 ]]
     )
     local inc = incremental.new(directory, {config = {include = {"src"}}, cache = false})
-    require("nupp.compiler.builtinextensions").type({env = inc.env}, "io")
+    loader("nupp.compiler.builtinextensions").type({env = inc.env}, "io")
     local consumers = {
         "return os.monotonic()",
         "local system = os\nreturn system.monotonic()",
@@ -99,7 +100,7 @@ export const value: table = rawget(_G, "os") as table
     assert(os.remove(directory, true))
 end
 
-function M.memoizationAndInvalidation()
+function M.memoizationAndInvalidation(): nil
     local q = query.new()
     q:setInput("src", "a", 10)
     q:define("double", function(self, key)
@@ -113,7 +114,7 @@ function M.memoizationAndInvalidation()
     testAssert.eq(q.stats.double, 2, "recomputed after input change")
 end
 
-function M.earlyCutoff()
+function M.earlyCutoff(): nil
     local q = query.new()
     q:setInput("src", "a", 10)
     -- parity only changes when crossing even/odd — downstream must not
@@ -134,7 +135,7 @@ function M.earlyCutoff()
     testAssert.eq(q.stats.report, 2)
 end
 
-function M.validationDoesNotLeakTransitiveDependenciesIntoCallers()
+function M.validationDoesNotLeakTransitiveDependenciesIntoCallers(): nil
     local q = query.new()
     q:setInput("source", "trigger", 1)
     q:setInput("source", "wanted", 10)
@@ -165,14 +166,14 @@ end
 
 -- The compiler-level behavior: editing a dependency's BODY must not
 -- recheck the dependent; editing its INTERFACE must.
-function M.interfaceCutoffAcrossModules()
+function M.interfaceCutoffAcrossModules(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local depPath = dir .. "/dep.nupp"
     local mainPath = dir .. "/main.nupp"
 
-    local function write(path, text)
+    local function write(path: any, text: any): any
         local f = assert(io.open(path, "wb"))
         f:write(text)
         f:close()
@@ -203,12 +204,12 @@ function M.interfaceCutoffAcrossModules()
     testAssert.eq(inc.q.stats.checkModule, coldChecks + 3, "dep AND main rechecked after an interface edit")
     testAssert.eq(r3.diags[1] and r3.diags[1].code, "NUPP2001", "dependent sees the new interface")
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- Text that has not changed is not an edit: the check is the same result, and
 -- nothing is checked again.
-function M.theSameTextAgainChecksNothing()
+function M.theSameTextAgainChecksNothing(): nil
     local inc = incremental.new(".", {memoryOnly = true, cache = false})
     local source = "module same\n\nexport function one(): integer\n    return 1\nend\n"
     inc.openDocument("same.nupp", source)
@@ -221,7 +222,7 @@ function M.theSameTextAgainChecksNothing()
     assert(inc.checkFile("same.nupp") ~= first, "an edit is checked again")
 end
 
-local function pointProject()
+local function pointProject(): (any, any, any)
     local inc = incremental.new(".", {memoryOnly = true, cache = false})
     local shapes = "module shapes\n\nexport record Point\n    x: integer\n    y: integer\nend\n"
     local lib = table.concat(
@@ -244,7 +245,7 @@ local function pointProject()
     return inc, shapes, lib
 end
 
-function M.importingAnInterfaceKeepsItsRecordDependencies()
+function M.importingAnInterfaceKeepsItsRecordDependencies(): nil
     local producer = pointProject()
     testAssert.eq(#producer.checkFile("main.nupp").diags, 0)
     local worker = pointProject()
@@ -254,7 +255,7 @@ function M.importingAnInterfaceKeepsItsRecordDependencies()
     })
     testAssert.eq(#worker.checkFile("main.nupp").diags, 0)
 
-    local function dependencies(project)
+    local function dependencies(project: any): ...any
         local names = project.moduleDependencies("main.nupp")
         table.sort(names)
         return table.concat(names, ",")
@@ -268,7 +269,7 @@ end
 -- returns another module's record compares equal when that record's fields change.
 -- A reader of the field must be checked again all the same, though it never
 -- requires the module declaring the record.
-function M.aFieldRenameTwoModulesDownRechecksTheReader()
+function M.aFieldRenameTwoModulesDownRechecksTheReader(): nil
     local inc, shapes, lib = pointProject()
     testAssert.eq(#inc.checkFile("main.nupp").diags, 0, "the reader checks")
 
@@ -281,19 +282,19 @@ end
 -- A check reaches each import through the query graph, so a long require chain
 -- used to be checked by recursion as deep as the chain, and past about a thousand
 -- modules the Lua stack ran out. A deep graph is now checked from the bottom.
-function M.aRequireChainDeeperThanTheStackIsChecked()
+function M.aRequireChainDeeperThanTheStackIsChecked(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local count = 1500
 
-    local function write(path, text)
+    local function write(path: any, text: any): any
         local f = assert(io.open(path, "wb"))
         f:write(text)
         f:close()
     end
 
-    local function module(index, body)
+    local function module(index: any, body: any): any
         local lines = {"module m" .. index, ""}
         if index > 0 then
             lines[#lines + 1] = ('const below = require("m%d")'):format(index - 1)
@@ -325,18 +326,18 @@ function M.aRequireChainDeeperThanTheStackIsChecked()
     local bottom = inc.checkFile(dir .. "/m1.nupp")
     testAssert.eq(bottom.diags[1] and bottom.diags[1].code, "NUPP2003", "the edit reaches the module above it")
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.recursiveDerivedGraphRechecksAcrossThreeModules()
+function M.recursiveDerivedGraphRechecksAcrossThreeModules(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local modelPath = dir .. "/model.nupp"
     local bridgePath = dir .. "/bridge.nupp"
     local mainPath = dir .. "/main.nupp"
 
-    local function write(path, text)
+    local function write(path: any, text: any): any
         local file = assert(io.open(path, "wb"))
         file:write(text)
         file:close()
@@ -409,17 +410,17 @@ function M.recursiveDerivedGraphRechecksAcrossThreeModules()
     )
     testAssert.eq(#changed.diags, 0, "the recursive derive remains coherent after all three modules recheck")
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.changingADeriveProviderReplansItsClaim()
+function M.changingADeriveProviderReplansItsClaim(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local modelPath = dir .. "/model.nupp"
     local mainPath = dir .. "/main.nupp"
 
-    local function write(path, source)
+    local function write(path: any, source: any): any
         local file = assert(io.open(path, "wb"))
         file:write(source)
         file:close()
@@ -449,17 +450,17 @@ function M.changingADeriveProviderReplansItsClaim()
         "the reused nominal drops the old provider contract"
     )
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.countedPointerLogicalSignaturesCrossModuleSummaries()
+function M.countedPointerLogicalSignaturesCrossModuleSummaries(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local depPath = dir .. "/native.nupp"
     local mainPath = dir .. "/main.nupp"
 
-    local function write(path, source)
+    local function write(path: any, source: any): any
         local file = assert(io.open(path, "wb"))
         file:write(source)
         file:close()
@@ -512,17 +513,17 @@ function M.countedPointerLogicalSignaturesCrossModuleSummaries()
     local warm = incremental.new(dir)
     testAssert.eq(#warm.checkFile(mainPath).diags, 0, "a fresh graph reconstructs the counted-pointer module interface")
     assert(warm.headerStore.stats.hits >= 2, "the fresh graph reads both module headers from the persistent cache")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.deriveRecipesMemoizeAndPublishBehaviorChanges()
+function M.deriveRecipesMemoizeAndPublishBehaviorChanges(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local depPath = dir .. "/dep.nupp"
     local mainPath = dir .. "/main.nupp"
 
-    local function write(path, source)
+    local function write(path: any, source: any): any
         local file = assert(io.open(path, "wb"))
         file:write(source)
         file:close()
@@ -573,18 +574,18 @@ function M.deriveRecipesMemoizeAndPublishBehaviorChanges()
         "the checked result publishes the changed behavior envelope"
     )
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.deriveDocumentationChangesInvalidateGeneratedBehavior()
+function M.deriveDocumentationChangesInvalidateGeneratedBehavior(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local providerPath = dir .. "/provider.nupp"
     local depPath = dir .. "/dep.nupp"
     local mainPath = dir .. "/main.nupp"
 
-    local function write(path, source)
+    local function write(path: any, source: any): any
         local file = assert(io.open(path, "wb"))
         file:write(source)
         file:close()
@@ -647,14 +648,14 @@ function M.deriveDocumentationChangesInvalidateGeneratedBehavior()
         "changed documentation kept the generated behavior envelope"
     )
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- Each of these is part of a module's interface without being a field or a function
 -- type, so each edit rechecks the dependency and its dependent, and the dependent sees
 -- the change.
-function M.interfaceMetadataEditsRecheckTheirDependents()
-    local cases = {
+function M.interfaceMetadataEditsRecheckTheirDependents(): nil
+    local cases: {any} = {
         {
             label = "a changed construction default",
             cache = false,
@@ -716,7 +717,7 @@ function M.interfaceMetadataEditsRecheckTheirDependents()
     for _, case in ipairs(cases) do
         local dir = os.tmpname()
         os.remove(dir)
-        assert(require("nupp.compiler.fs").mkdir(dir))
+        assert(loader("nupp.compiler.fs").mkdir(dir))
         local depPath, mainPath = dir .. "/dep.nupp", dir .. "/main.nupp"
         for path, source in pairs({[depPath] = case.dep, [mainPath] = case.main}) do
             local file = assert(io.open(path, "wb"))
@@ -739,7 +740,7 @@ function M.interfaceMetadataEditsRecheckTheirDependents()
         else
             testAssert.eq(#changed, 0, case.label .. ": stays clean")
         end
-        require("helpers.scratchdir").remove(dir)
+        loader("helpers.scratchdir").remove(dir)
     end
 end
 
@@ -750,13 +751,13 @@ end
 -- own turn -- and a source edited between the two used to be recorded at content the
 -- build never compiled, which left every later build reusing the older artifact for
 -- it.
-function M.aSessionReadsAFileOnce()
+function M.aSessionReadsAFileOnce(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local path = dir .. "/m.nupp"
 
-    local function write(text)
+    local function write(text: any): any
         local f = assert(io.open(path, "wb"))
         f:write(text)
         f:close()
@@ -776,17 +777,17 @@ function M.aSessionReadsAFileOnce()
     inc.diskChanged(path, 2)
     testAssert.eq(inc.fileText(path), "return { ok = 2 }\n", "a watcher event re-reads it")
     testAssert.eq(incremental.new(dir).fileText(path), "return { ok = 2 }\n", "and the next session starts from disk")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.diskWatcherChangesInvalidateQueriesAndProjectFiles()
+function M.diskWatcherChangesInvalidateQueriesAndProjectFiles(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local mainPath = dir .. "/main.nupp"
     local globalsPath = dir .. "/globals.nupp"
 
-    local function write(path, text)
+    local function write(path: any, text: any): any
         local f = assert(io.open(path, "wb"))
         f:write(text)
         f:close()
@@ -807,11 +808,11 @@ function M.diskWatcherChangesInvalidateQueriesAndProjectFiles()
     os.remove(globalsPath)
     inc.diskChanged(globalsPath, 3)
     testAssert.eq(inc.checkFile(mainPath).diags[1].code, "NUPP2101", "deleted disk file leaves the project index")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.diskWatcherNeverResolvesARetiredCompanion()
-    local fixture = require("helpers.projectfixture")
+function M.diskWatcherNeverResolvesARetiredCompanion(): nil
+    local fixture = loader("helpers.projectfixture")
     local dir = fixture.tempProject({
         ["nupp.lua"] = 'return {include = {"src"}}',
         ["src/main.nupp"] = 'local outside = require("outside")\nreturn outside.value + 1\n',
@@ -838,22 +839,22 @@ end
 
 -- An exported alias moved to another module's record of the same shape changes
 -- neither the module's type nor its members, only which module a reader depends on.
-function M.aReaderFollowsAnAliasToAnotherModulesRecord()
+function M.aReaderFollowsAnAliasToAnotherModulesRecord(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
 
-    local function write(name, text)
+    local function write(name: any, text: any): any
         local f = assert(io.open(dir .. "/" .. name .. ".nupp", "wb"))
         f:write(text)
         f:close()
     end
 
-    local function record(name, field)
+    local function record(name: any, field: any): any
         return "module " .. name .. "\n\nexport record P\n    " .. field .. ": integer\nend\n"
     end
 
-    local function alias(target)
+    local function alias(target: any): any
         return table.concat(
             {
                 "module lib",
@@ -889,16 +890,16 @@ function M.aReaderFollowsAnAliasToAnotherModulesRecord()
     inc.diskChanged(dir .. "/second.nupp", 2)
     local diags = inc.checkFile(mainPath).diags
     testAssert.eq(diags[1] and diags[1].code, "NUPP2004", "the new record's renamed field is reported")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.diskWatcherPreservesOpenOverlay()
+function M.diskWatcherPreservesOpenOverlay(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local path = dir .. "/main.nupp"
 
-    local function write(text)
+    local function write(text: any): any
         local f = assert(io.open(path, "wb"))
         f:write(text)
         f:close()
@@ -912,13 +913,13 @@ function M.diskWatcherPreservesOpenOverlay()
     testAssert.eq(#inc.checkFile(path).diags, 0, "disk event does not replace an editor overlay")
     inc.closeDocument(path)
     testAssert.eq(inc.checkFile(path).diags[1].code, "NUPP2001", "closing the overlay observes the changed disk file")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.projectIndexTracksOverlaysAndDependents()
+function M.projectIndexTracksOverlaysAndDependents(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local modelPath = dir .. "/model.nupp"
     local mainPath = dir .. "/main.nupp"
     local modelFile = assert(io.open(modelPath, "wb"))
@@ -948,13 +949,13 @@ function M.projectIndexTracksOverlaysAndDependents()
     inc.closeDocument(modelPath)
     testAssert.eq(inc.checkFile(mainPath).diags[1].code, "NUPP2101", "closing the overlay restores disk visibility")
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.newOverlayFilesJoinProjectIndex()
+function M.newOverlayFilesJoinProjectIndex(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local mainPath = dir .. "/main.nupp"
     local mainFile = assert(io.open(mainPath, "wb"))
     mainFile:write("local value: Added?\nreturn value\n")
@@ -972,18 +973,18 @@ function M.newOverlayFilesJoinProjectIndex()
         "closing new unsaved file removes it from project index"
     )
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.reflectionDependsOnlyOnTheExportedTypeItReads()
+function M.reflectionDependsOnlyOnTheExportedTypeItReads(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local reflectedPath = dir .. "/reflected.nupp"
     local unrelatedPath = dir .. "/unrelated.nupp"
     local mainPath = dir .. "/main.nupp"
 
-    local function write(path, source)
+    local function write(path: any, source: any): any
         local file = assert(io.open(path, "wb"))
         file:write(source)
         file:close()
@@ -1044,13 +1045,13 @@ function M.reflectionDependsOnlyOnTheExportedTypeItReads()
         "the declaring and reflecting modules recheck after a reflected field changes"
     )
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.bundledModuleTypesResolveThroughTheIncrementalGraph()
+function M.bundledModuleTypesResolveThroughTheIncrementalGraph(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local path = dir .. "/main.nupp"
     local file = assert(io.open(path, "wb"))
     file:write(
@@ -1072,7 +1073,7 @@ function M.bundledModuleTypesResolveThroughTheIncrementalGraph()
     local result = inc.checkFile(path)
     testAssert.eq(#result.diags, 0, "bundled type exports survive an earlier value-side lookup")
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A bundled module is loaded when something asks for it. Together they cost
@@ -1081,11 +1082,11 @@ end
 -- have meant. Both halves matter and only one of them is obvious: the loading
 -- has to be lazy, and it also has to happen at most once either way, because
 -- the miss is what an ordinary unresolved name hits on every lookup.
-function M.bundledModulesAreLoadedWhenSomethingAsksForThem()
-    local envMod = require("nupp.compiler.project.env")
+function M.bundledModulesAreLoadedWhenSomethingAsksForThem(): nil
+    local envMod = loader("nupp.compiler.project.env")
     -- The engine calls the checker module itself, so counting what it checks means
     -- replacing the function there rather than on the tests' fragment wrapper.
-    local check = require("nupp.compiler.check")
+    local check = loader("nupp.compiler.check")
     local checked = {}
     local original = check.check
     check.check = function(result, filename, ...)
@@ -1131,12 +1132,12 @@ end
 --- be checked again. Counted rather than timed: before the index was read one
 --- module name at a time, every checked module depended on the whole index, and
 --- each of these rounds rechecked all of them.
-function M.stagingAGeneratedModuleRechecksNothingElse()
+function M.stagingAGeneratedModuleRechecksNothingElse(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
 
-    local function write(path, text)
+    local function write(path: any, text: any): any
         local f = assert(io.open(path, "wb"))
         f:write(text)
         f:close()
@@ -1192,19 +1193,19 @@ function M.stagingAGeneratedModuleRechecksNothingElse()
     inc.closeDocument(rivalPath)
     testAssert.eq(#inc.checkFile(depPath).diags, 0, "and stops being reported once the rival is gone")
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 --- A file in a require cycle checked first, the way a build walks its files, is the
 --- one whose interface the cycle reads on its re-entrant edge. That read must not be
 --- what a later dependent in the same revision sees: it was nil, and the dependent
 --- reported `no field "base" in unknown` instead of the real mismatch.
-function M.aRequireCycleEnteredByFileLeavesItsInterfaceForLaterDependents()
+function M.aRequireCycleEnteredByFileLeavesItsInterfaceForLaterDependents(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
 
-    local function write(path, text)
+    local function write(path: any, text: any): any
         local file = assert(io.open(dir .. "/" .. path, "wb"))
         file:write(text)
         file:close()
@@ -1244,7 +1245,7 @@ function M.aRequireCycleEnteredByFileLeavesItsInterfaceForLaterDependents()
     testAssert.eq(user[1] and user[1].code, "NUPP2001", "the dependent sees the member's real result type")
     testAssert.eq(#user, 1, "and nothing else")
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 --- Entered at `calls`, the cycle reaches `graph` while `calls` is still being
@@ -1253,12 +1254,12 @@ end
 --- reported `no field "MAX"` for a constant `calls` does export. Asked for itself,
 --- `graph` is checked again against the finished interface, and a dependent
 --- outside the cycle sees the type that check gives it.
-function M.aCycleMemberCheckedThroughAnUnfinishedInterfaceIsCheckedAgain()
+function M.aCycleMemberCheckedThroughAnUnfinishedInterfaceIsCheckedAgain(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
 
-    local function write(path, text)
+    local function write(path: any, text: any): any
         local file = assert(io.open(dir .. "/" .. path, "wb"))
         file:write(text)
         file:close()
@@ -1296,7 +1297,7 @@ function M.aCycleMemberCheckedThroughAnUnfinishedInterfaceIsCheckedAgain()
     end
     testAssert.eq(inc.q.stats.checkModule, checks, "a settled cycle is not checked again")
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 --- Validating a memo brings each of its dependencies up to date, and a `require`
@@ -1308,13 +1309,13 @@ end
 -- first pass skips a method the record already lists, so a recheck neither resolved
 -- those signatures nor recorded the project reads they make, and a method deleted
 -- from the source was still there to call.
-function M.aRecheckSeesOnlyTheMembersItsSourceDeclares()
+function M.aRecheckSeesOnlyTheMembersItsSourceDeclares(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/pkg"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/pkg"))
     local path = dir .. "/pkg/b.nupp"
 
-    local function source(withOld)
+    local function source(withOld: any): any
         return table.concat(
             {
                 "local m = {}",
@@ -1345,7 +1346,7 @@ function M.aRecheckSeesOnlyTheMembersItsSourceDeclares()
     testAssert.eq(#rechecked, #fresh, "and so does a recheck")
     testAssert.eq(rechecked[1] and rechecked[1].code, fresh[1] and fresh[1].code, "with the same diagnostic")
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A record method's signature is resolved in the first pass over its block, before
@@ -1354,12 +1355,12 @@ end
 -- and an unbound `{type Thing}` selection fell through to a project global. The
 -- statement itself then disagreed with what its earlier callers had been checked
 -- against.
-function M.aMethodSignatureNamesWhatItsLocalsRequire()
+function M.aMethodSignatureNamesWhatItsLocalsRequire(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/pkg"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/pkg"))
 
-    local function write(name, lines)
+    local function write(name: any, lines: any): any
         local file = assert(io.open(dir .. "/pkg/" .. name, "wb"))
         file:write(table.concat(lines, "\n"))
         file:close()
@@ -1397,7 +1398,7 @@ function M.aMethodSignatureNamesWhatItsLocalsRequire()
     local diags = inc.checkFile(dir .. "/pkg/b.nupp").diags
     testAssert.eq(#diags, 0, "the methods take pkg.dep's types: " .. tostring(diags[1] and diags[1].msg))
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- The ownership a record claims through `is` is read in the first pass too, and
@@ -1406,12 +1407,12 @@ end
 -- shared a local's name re-entered the check that was asking, and a cycle back
 -- through it left the requiring module's exports half built -- the standard
 -- library's `structure.Construction` loaded a project's own `structure.nupp`.
-function M.aRecordClaimNamesWhatItsLocalsRequire()
+function M.aRecordClaimNamesWhatItsLocalsRequire(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/pkg"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/pkg"))
 
-    local function write(name, lines)
+    local function write(name: any, lines: any): any
         local file = assert(io.open(dir .. "/" .. name, "wb"))
         file:write(table.concat(lines, "\n"))
         file:close()
@@ -1442,10 +1443,10 @@ function M.aRecordClaimNamesWhatItsLocalsRequire()
     local diags = inc.checkFile(dir .. "/main.nupp").diags
     testAssert.eq(#diags, 0, "pkg.b's exports are whole: " .. tostring(diags[1] and diags[1].msg))
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.validationTerminatesOnADependencyCycle()
+function M.validationTerminatesOnADependencyCycle(): nil
     local q = query.new()
     q:setInput("text", "a", 1)
     q:setInput("text", "b", 1)
@@ -1463,7 +1464,7 @@ function M.validationTerminatesOnADependencyCycle()
     testAssert.eq(q:get("checked", "b"), 2, "and the change on the far side of it is still seen")
 end
 
-function M.cycleGuardsKeepDifferentlyTypedKeysSeparate()
+function M.cycleGuardsKeepDifferentlyTypedKeysSeparate(): nil
     local q = query.new()
     q:define("value", function(self, key)
         if type(key) == "number" then
@@ -1484,11 +1485,11 @@ end
 -- moved the index and re-checked the carried modules into fresh copies of their
 -- types, and every module requiring one was checked again -- once per staging.
 -- Anything else staged there is a project file, and is seen.
-function M.stagingACarriedModuleChecksNothingAgain()
+function M.stagingACarriedModuleChecksNothingAgain(): nil
     local dir = os.tmpname()
     os.remove(dir)
     local staged = dir .. "/build/cache/runtime-source"
-    assert(require("nupp.compiler.fs").mkdir(staged .. "/io/http"))
+    assert(loader("nupp.compiler.fs").mkdir(staged .. "/io/http"))
     local mainPath = dir .. "/main.nupp"
     local file = assert(io.open(mainPath, "wb"))
     file:write(
@@ -1516,7 +1517,7 @@ function M.stagingACarriedModuleChecksNothingAgain()
     testAssert.eq(#inc.checkFile(mainPath).diags, 0, "checks cold")
     local checks = inc.q.stats.checkModule
 
-    local source = assert(require("nupp.compiler.bundled").source("/io/http/init.nupp"))
+    local source = assert(loader("nupp.compiler.bundled").source("/io/http/init.nupp"))
     inc.env.roots[#inc.env.roots + 1] = staged
     local stagedPath = staged .. "/io/http/init.nupp"
     local copy = assert(io.open(stagedPath, "wb"))
@@ -1528,7 +1529,7 @@ function M.stagingACarriedModuleChecksNothingAgain()
     testAssert.eq(inc.q.stats.checkModule, checks, "staging the carried copy checks nothing again")
 
     -- A staged file that is not the carried source is a project file like any other.
-    assert(require("nupp.compiler.fs").mkdir(staged .. "/demo"))
+    assert(loader("nupp.compiler.fs").mkdir(staged .. "/demo"))
     local extra = assert(io.open(staged .. "/demo/extra.nupp", "wb"))
     extra:write("return {value = 1}")
     extra:close()
@@ -1538,8 +1539,8 @@ function M.stagingACarriedModuleChecksNothingAgain()
 
     -- Nor is a staged copy whose text is not what the compiler carries: it answers for
     -- the name, and what requires the name is checked against it.
-    local events = assert(require("nupp.compiler.bundled").source("/events.nupp"))
-    assert(require("nupp.compiler.fs").mkdir(staged .. "/nupp"))
+    local events = assert(loader("nupp.compiler.bundled").source("/events.nupp"))
+    assert(loader("nupp.compiler.fs").mkdir(staged .. "/nupp"))
     local changed = assert(io.open(staged .. "/events.nupp", "wb"))
     changed:write(events .. "\n-- edited\n")
     changed:close()
@@ -1547,7 +1548,7 @@ function M.stagingACarriedModuleChecksNothingAgain()
     testAssert.eq(#inc.checkFile(mainPath).diags, 0, "the edited copy still checks")
     assert(inc.q.stats.checkModule > checks, "a copy that differs is checked, and so is what requires it")
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 return M

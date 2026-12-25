@@ -4,12 +4,12 @@
 -- message is framed, written, read and decoded, and the server only ever
 -- learns of one through the socket. A client waiting for an answer turns the
 -- server's loop, which is what a separate server process would be doing.
+local loader: any = require
 local test = require("assert")
-local fs = require("nupp.compiler.fs")
-local text = require("nupp.tools.lsp.text")
-local shared = require("helpers.sharedclient")
-local served = require("helpers.sharedserver")
-local scratchdir = require("helpers.scratchdir")
+local text: any = loader("nupp.tools.lsp.text")
+local shared: any = loader("helpers.sharedclient")
+local served: any = loader("helpers.sharedserver")
+local scratchdir: any = loader("helpers.scratchdir")
 
 local LIB = table.concat(
     {
@@ -28,26 +28,26 @@ local LIB = table.concat(
 
 local MAIN = table.concat({"local lib = require(\"lib\")", "local answer = lib.double(21)", "print(answer)", "",}, "\n")
 
-local function project()
+local function project(): ...any
     return scratchdir.holding({["nupp.lua"] = 'return {include = {"."}}\n', ["lib.nupp"] = LIB, ["main.nupp"] = MAIN})
 end
 
-local function serve(dir, options)
+local function serve(dir: any, options: any): ...any
     return shared.inProcess(dir, options)
 end
 
-local function position(path, line, character)
+local function position(path: any, line: any, character: any): any
     return {textDocument = {uri = text.pathToUri(path)}, position = {line = line, character = character}}
 end
 
-local function same(got, wanted, label)
+local function same(got: any, wanted: any, label: any): any
     test.eq(shared.canonical(got), shared.canonical(wanted), label)
 end
 
 local M = {}
 
 -- base-passes: it tests the pilot's server, which lives in tests/
-function M.cliLspAndMcpClientsAtOnceGetTheOneShotAnswers()
+function M.cliLspAndMcpClientsAtOnceGetTheOneShotAnswers(): nil
     local dir = project()
     local main = dir .. "/main.nupp"
     local server, connect = serve(dir)
@@ -100,7 +100,7 @@ function M.cliLspAndMcpClientsAtOnceGetTheOneShotAnswers()
 end
 
 -- base-passes: it tests the pilot's server, which lives in tests/
-function M.aMalformedMessageIsAnsweredAndTheConnectionGoesOn()
+function M.aMalformedMessageIsAnsweredAndTheConnectionGoesOn(): nil
     local dir = project()
     local server, connect = serve(dir)
     local agent = connect("lines")
@@ -123,7 +123,7 @@ end
 -- once nobody does.
 --
 -- base-passes: it tests the pilot's server, which lives in tests/
-function M.aCancellationStopsOnlyWorkNobodyElseWaitsOn()
+function M.aCancellationStopsOnlyWorkNobodyElseWaitsOn(): nil
     local dir = project()
     local main = dir .. "/main.nupp"
     local server, connect = serve(dir)

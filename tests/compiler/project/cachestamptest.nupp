@@ -5,25 +5,26 @@
 -- callers asking the same question. Getting either wrong costs no correctness -- a miss
 -- recomputes -- so nothing else in the suite notices, and the project quietly reparses
 -- itself on every command. These are the tests that notice.
-local cache = require("nupp.tools.build.cache")
-local envMod = require("nupp.compiler.project.env")
-local stable = require("nupp.compiler.stable")
+local loader: any = require
+local cache: any = loader("nupp.tools.build.cache")
+local envMod: any = loader("nupp.compiler.project.env")
+local stable: any = loader("nupp.compiler.stable")
 -- The codec the store writes with: the VM's plain codec where the host has one.
-local codec = require("helpers.plaincodec")
+local codec: any = loader("helpers.plaincodec")
 
-local HERE = require("helpers.paths").absoluteTests
+local HERE: any = loader("helpers.paths").absoluteTests
 local ROOT = assert(HERE:match("^(.*)/[^/]+$"), "tests directory has no parent")
 local NUPP = ROOT .. "/bin/nupp"
-local fingerprint = require("nupp.compiler.project.fingerprint")
+local fingerprint: any = loader("nupp.compiler.project.fingerprint")
 
-local function tempProject(files)
+local function tempProject(files: any): any
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     for name, text in pairs(files) do
         local sub = name:match("^(.*)/[^/]+$")
         if sub then
-            assert(require("nupp.compiler.fs").mkdir(dir .. "/" .. sub))
+            assert(loader("nupp.compiler.fs").mkdir(dir .. "/" .. sub))
         end
         local file = assert(io.open(dir .. "/" .. name, "wb"))
         file:write(text)
@@ -33,7 +34,7 @@ local function tempProject(files)
     return dir
 end
 
-local function exists(path)
+local function exists(path: any): any
     local file = io.open(path, "rb")
     if file then
         file:close()
@@ -45,7 +46,7 @@ end
 
 local M = {}
 
-function M.damagedBuildStateIsAnEmptyCacheRatherThanAnException()
+function M.damagedBuildStateIsAnEmptyCacheRatherThanAnException(): nil
     local dir = tempProject({})
     local path = dir .. "/state.json"
     for _, text in ipairs({
@@ -60,10 +61,10 @@ function M.damagedBuildStateIsAnEmptyCacheRatherThanAnException()
         assert(ok, tostring(state))
         assert(next(state.modules) == nil and next(state.targets) == nil, "damaged state must be discarded")
     end
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.stableTextDoesNotDependOnCollidingKeyInsertionOrder()
+function M.stableTextDoesNotDependOnCollidingKeyInsertionOrder(): nil
     local numberFirst, stringFirst = {}, {}
     numberFirst[2], numberFirst["2"] = "number", "string"
     stringFirst["2"], stringFirst[2] = "string", "number"
@@ -74,7 +75,7 @@ end
 
 -- Falling back is always allowed. It costs work and changes no answer, which is what
 -- makes it the right thing to do about a question this cannot answer.
-function M.anUnreadableSubsystemFallsBackToTheWholeCompiler()
+function M.anUnreadableSubsystemFallsBackToTheWholeCompiler(): nil
     assert(
         fingerprint.subsystemFingerprint({
             "nupp.compiler.no.such.module"
@@ -86,12 +87,12 @@ end
 -- Most single flipped bytes in an encoded store still decode, and a hit is never
 -- rewritten. Unsealed, one damaged byte in `checks.buf` misquoted a diagnostic on every
 -- run and one in `headers.buf` crashed every check, until the file was deleted by hand.
-function M.aStoreWhoseBodyWasDamagedAnswersNothing()
-    local store = require("nupp.compiler.project.store")
+function M.aStoreWhoseBodyWasDamagedAnswersNothing(): nil
+    local store = loader("nupp.compiler.project.store")
     local dir = tempProject({})
     local message = "cannot initialize wrong: string is not a integer"
 
-    local function damage(path)
+    local function damage(path: any): any
         local file = assert(io.open(path, "rb"))
         local text = file:read("*a")
         file:close()
@@ -104,9 +105,9 @@ function M.aStoreWhoseBodyWasDamagedAnswersNothing()
         -- plain codec checks its own payload and refuses it outright. Either way
         -- the store has to answer nothing.
         assert(text:sub(1, 8) == "NUPPSAV1" or pcall(codec.decode, text), "the damage still decodes")
-        file = assert(io.open(path, "wb"))
-        file:write(text)
-        file:close()
+        local damaged = assert(io.open(path, "wb"))
+        damaged:write(text)
+        damaged:close()
     end
 
     local valuePath = dir .. "/value.buf"
@@ -124,15 +125,15 @@ function M.aStoreWhoseBodyWasDamagedAnswersNothing()
     assert(store.open(keyedPath, "stamp").get("key").msg == message, "an intact entry is read back")
     damage(keyedPath)
     assert(store.open(keyedPath, "stamp").get("key") == nil, "a damaged entry was believed")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- Two compilers used on one project -- `bin/nupp` and the binary it builds -- stamp
 -- their caches differently. Each used to find the other's stamp, discard the file and
 -- write its own, so alternating them rechecked the whole project every time. A file
 -- now keeps a body for each of the last two stamps.
-function M.twoCompilersKeepEachOthersEntries()
-    local store = require("nupp.compiler.project.store")
+function M.twoCompilersKeepEachOthersEntries(): nil
+    local store = loader("nupp.compiler.project.store")
     local dir = tempProject({})
     local path = dir .. "/checks.buf"
 
@@ -159,14 +160,14 @@ function M.twoCompilersKeepEachOthersEntries()
     third.save()
     assert(store.openValue(path, "tree").value == nil, "the file keeps two stamps, not every one")
     assert(store.openValue(path, "bundle").value.by == "bundle", "the newer of the others is kept")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- The codec refuses a value that reaches a function, and one such entry used to fail
 -- the whole save: `type-functions.buf` was never written, so every command evaluated
 -- every type function again. An entry that cannot be stored is left out instead.
-function M.anEntryThatCannotBeStoredDoesNotCostTheOthers()
-    local store = require("nupp.compiler.project.store")
+function M.anEntryThatCannotBeStoredDoesNotCostTheOthers(): nil
+    local store = loader("nupp.compiler.project.store")
     local dir = tempProject({})
     local path = dir .. "/keyed.buf"
     local keyed = store.open(path, "stamp")
@@ -182,29 +183,29 @@ function M.anEntryThatCannotBeStoredDoesNotCostTheOthers()
     assert(reopened.get("kept").value == 1, "an entry beside a refused one was lost")
     assert(reopened.get("also kept") == "text", "an entry after a refused one was lost")
     assert(reopened.get("refused") == nil, "a refused entry was stored")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A module is checked against the carried declarations as much as against the
 -- checker, and they are not modules, so the subsystem stamp never reached them. An
 -- edit to `globals.nupp` then left every module's stored diagnostics believed while a
 -- fresh file checked clean, until `checks.buf` was deleted by hand.
-function M.theModuleStampMovesWhenACarriedDeclarationChanges()
+function M.theModuleStampMovesWhenACarriedDeclarationChanges(): nil
     -- A package includes the prelude under its root. In a checkout the
     -- compiler reads it separately from vm/prelude, outside src.
-    local function list(prefix)
+    local function list(prefix: any): any
         assert(prefix == "" or prefix == "/prelude")
         return {"/prelude/globals.nupp", "/prelude/namespaces.nupp", "/prelude/libraries.nupp"}
     end
 
-    local function checkout(prefix)
+    local function checkout(prefix: any): ...any
         if prefix == "" then
             return {}
         end
         return list(prefix)
     end
 
-    local function reader(sort)
+    local function reader(sort: any): ...any
         return function(path)
             if path == "/prelude/globals.nupp" then
                 return "sort: " .. sort
@@ -255,7 +256,7 @@ end
 -- the importers' stored diagnostics said so. Stamped with `decls/` alone, they went
 -- on saying it after the library was fixed: `json.decodevalue` was "no field in
 -- unknown" in a project until `checks.buf` was deleted by hand.
-function M.theModuleStampMovesWhenACarriedLibrarySourceChanges()
+function M.theModuleStampMovesWhenACarriedLibrarySourceChanges(): nil
     local list = function(prefix)
         if prefix == "/prelude" then
             return {"/prelude/globals.nupp"}
@@ -270,7 +271,7 @@ function M.theModuleStampMovesWhenACarriedLibrarySourceChanges()
         }
     end
 
-    local function reader(json, codec, runner, template)
+    local function reader(json: any, codec: any, runner: any, template: any): ...any
         return function(path)
             if path == "/serde/json/init.nupp" then
                 return json
@@ -286,7 +287,7 @@ function M.theModuleStampMovesWhenACarriedLibrarySourceChanges()
         end
     end
 
-    local function stamp(json, codec, runner, template)
+    local function stamp(json: any, codec: any, runner: any, template: any): ...any
         return cache.moduleCompilerFingerprint(nil, nil, list, reader(json, codec, runner, template))
     end
 
@@ -315,14 +316,14 @@ end
 -- Lua modules by the spelling the carried map gives them. A `.nupp` entry may name
 -- `init.nupp` where the tree holds the flat file, but a Lua entry has no second
 -- spelling, so it has to be in the carried tree exactly as written.
-function M.theCarriedTreeHoldsEveryCheckedLuaModuleTheStampCovers()
+function M.theCarriedTreeHoldsEveryCheckedLuaModuleTheStampCovers(): nil
     local present = {}
-    for _, relative in ipairs(require("nupp.compiler.bundledlist").list("")) do
+    for _, relative in ipairs(loader("nupp.compiler.bundledlist").list("")) do
         present[relative] = true
     end
     assert(present["/serde/json/init.nupp"], "the carried tree has no /serde/json/init.nupp")
     local lua = 0
-    for _, file in ipairs(require("nupp.compiler.project.carried").files()) do
+    for _, file in ipairs(loader("nupp.compiler.project.carried").files()) do
         if file:match("%.lua$") then
             lua = lua + 1
             assert(present[file], "the carried tree has no " .. file)
@@ -333,7 +334,7 @@ end
 
 -- A build adds its generated directory to the include roots and nothing else does.
 -- Keyed on the roots, that made every header a build stored a header a check missed.
-function M.twoEnvironmentsAgreeOnAHeaderKeyWhenTheModuleNameAgrees()
+function M.twoEnvironmentsAgreeOnAHeaderKeyWhenTheModuleNameAgrees(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
         ["src/m.nupp"] = "local m = {}\nreturn m\n",
@@ -346,13 +347,13 @@ function M.twoEnvironmentsAgreeOnAHeaderKeyWhenTheModuleNameAgrees()
         envMod.headerKey(plain, path, text) == envMod.headerKey(building, path, text),
         "a root that changes no module name must not change the key"
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- The prelude is the compiler's own source and is checked before the project has been
 -- looked at. Answering its lookups from the project made every environment -- one per
 -- case in the suites that check fragments -- read and index every file in the project.
-function M.makingAnEnvironmentDoesNotReadTheProject()
+function M.makingAnEnvironmentDoesNotReadTheProject(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
         ["src/m.nupp"] = "local m = {}\nreturn m\n",
@@ -362,20 +363,20 @@ function M.makingAnEnvironmentDoesNotReadTheProject()
     assert(env.bootstrapping == nil, "the bootstrap flag outlived the bootstrap")
     local index = envMod.ensureProjectIndex(env)
     assert(env.projectIndex ~= nil and index == env.projectIndex, "and asking for it still builds it")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- Every environment in a process shares the headers it worked out, keyed by content:
 -- a test that made one per case at the repository's root otherwise parsed every file
 -- in it again each time. A file edited between two environments is a new key, so the
 -- second one reads the edit, and an unchanged one is not parsed a second time.
-function M.environmentsInOneProcessShareHeadersByContent()
+function M.environmentsInOneProcessShareHeadersByContent(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
         ["src/m.nupp"] = "export function before(): integer return 1 end\n",
         ["src/other.nupp"] = "export function unchanged(): integer return 2 end\n",
     })
-    local parser = require("nupp.compiler.syntax.parser")
+    local parser = loader("nupp.compiler.syntax.parser")
     local first = envMod.ensureProjectIndex(envMod.new(dir, {cache = false}))
     assert(first.byName.before and not first.byName.after, "the first index reads the file as it was")
 
@@ -394,14 +395,14 @@ function M.environmentsInOneProcessShareHeadersByContent()
     assert(ok, tostring(second))
     assert(second.byName.after and not second.byName.before, "the edit reached the next environment")
     assert(#parsed == 1 and parsed[1]:match("/src/m%.nupp$"), "only the edited file was parsed again")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- Environments that keep no stores check the prelude once per process and share it,
 -- so they agree about what a prelude type is: each declared its own `io.File`, and a
 -- type one of them handed another was not the receiver's `io.File`. Each still
 -- declares into maps of its own.
-function M.environmentsThatKeepNoStoresShareOnePrelude()
+function M.environmentsThatKeepNoStoresShareOnePrelude(): nil
     local dir = tempProject({["nupp.lua"] = 'return { include = { "src" } }\n'})
     local first = envMod.new(dir, {cache = false})
     local second = envMod.new(dir, {cache = false})
@@ -413,21 +414,21 @@ function M.environmentsThatKeepNoStoresShareOnePrelude()
     assert(second.globalTypes ~= first.globalTypes, "two environments declare types into one map")
     assert(second.globals ~= first.globals, "two environments declare values into one map")
     assert(second.globals.types ~= first.globals.types, "two environments write one entry of the prelude's")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- Environments that keep no stores share the modules they check when everything a
 -- check reads is the same: a suite making one per case otherwise checked every runtime
 -- module its fixture required again in each. An edit to a project file is a new
 -- family, so the module is checked again and answers with the edit.
-function M.environmentsThatKeepNoStoresShareCheckedModules()
+function M.environmentsThatKeepNoStoresShareCheckedModules(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
         ["src/dep.nupp"] = "module dep\n\nexport function value(): integer return 1 end\n",
     })
-    local checkMod = require("nupp.compiler.check")
+    local checkMod = loader("nupp.compiler.check")
 
-    local function resolve()
+    local function resolve(): (any, any)
         local env = envMod.new(dir, {cache = false})
         local original = checkMod.check
         local checks = 0
@@ -459,12 +460,12 @@ function M.environmentsThatKeepNoStoresShareCheckedModules()
         tostring(third.values.value) ~= tostring(first.values.value),
         "and answers with the edit: " .. tostring(third.values.value)
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- Counts the checks of each module in `names` while `run` uses an environment.
-local function counting(names, run)
-    local checkMod = require("nupp.compiler.check")
+local function counting(names: any, run: any): (any, any)
+    local checkMod = loader("nupp.compiler.check")
     local original = checkMod.check
     local counts = {}
     for _, name in ipairs(names) do
@@ -487,7 +488,7 @@ end
 
 -- Whether `target` is reachable from `root` through tables' keys, values and
 -- metatables.
-local function reaches(root, target)
+local function reaches(root: any, target: any): any
     local seen, pending = {}, {root}
     while #pending > 0 do
         local value = table.remove(pending)
@@ -510,7 +511,7 @@ local function reaches(root, target)
     return false
 end
 
-local function readAll(path)
+local function readAll(path: any): any
     local file = assert(io.open(path, "rb"))
     local text = file:read("*a")
     file:close()
@@ -522,7 +523,7 @@ end
 -- are the receiving environment's own. Before environments shared a prelude, a
 -- cleanup declared against one environment's `io.File` did not apply to a value of
 -- another's, and a warm emit wrote different bytes for it.
-function M.aSharedModuleHoldsTheReceivingEnvironmentsPreludeTypes()
+function M.aSharedModuleHoldsTheReceivingEnvironmentsPreludeTypes(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
         [
@@ -549,13 +550,13 @@ export = handles
         reaches(secondExports.types.Handle, second.globalTypes["io.File"]),
         "the shared module's io.File is not the receiving environment's own"
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A shared check lends its interface, never its tree. Lowering rewrites the tree it
 -- is given and a member asking for the module's check may lower it, so the member
 -- checks the module itself; the record each member holds is its own to write.
-function M.aSharedCheckLendsItsInterfaceButNotItsTree()
+function M.aSharedCheckLendsItsInterfaceButNotItsTree(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
         ["src/dep.nupp"] = "module dep\n\nexport function value(): integer return 1 end\n",
@@ -563,7 +564,7 @@ function M.aSharedCheckLendsItsInterfaceButNotItsTree()
     local first = envMod.new(dir, {cache = false})
     assert(envMod.resolveModule(first, "dep"))
     local path = assert(envMod.findModulePath(first, "dep"))
-    local key = require("nupp.compiler.fs").normalize(path)
+    local key = loader("nupp.compiler.fs").normalize(path)
     local owned = assert(first.loadedPaths[key])
     local tree = assert(owned.result and owned.result.root, "the checking environment keeps no tree")
 
@@ -577,19 +578,19 @@ function M.aSharedCheckLendsItsInterfaceButNotItsTree()
     assert(lent.exports == owned.exports, "the receiving environment does not hold the shared interface")
     assert(lent.result == nil, "a lent record carries another environment's tree")
 
-    local rechecked
+    local rechecked: any
     counts = counting({"dep"}, function()
         rechecked = envMod.checkModuleSource(second, path, readAll(path), {moduleName = "dep"})
     end)
     assert(counts.dep == 1, "asked for the module's check, the member did not check it")
     assert(rechecked.root ~= tree, "the member was handed another environment's tree")
     assert(first.loadedPaths[key] == owned and owned.result.root == tree, "the first record changed")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A check that read a cyclic dependency's interface before that dependency was
 -- complete is one its own environment would make again, so no other shares it.
-function M.aCheckThatReadAnIncompleteCycleIsNotShared()
+function M.aCheckThatReadAnIncompleteCycleIsNotShared(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
         [
@@ -616,13 +617,13 @@ export function again(): number return a.value() end
     end)
     assert(counts.cycleb == 1, "a check that read an incomplete cycle was shared")
     assert(counts.cyclea == 0, "the cycle's complete module was not shared")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- What a family shares is the check alone. Nothing reachable from a shared module's
 -- interface -- a comptime function it exports, a constant one computed -- is the
 -- environment that checked it, or anything that environment keeps.
-function M.aSharedInterfaceReachesNothingOfTheEnvironmentThatMadeIt()
+function M.aSharedInterfaceReachesNothingOfTheEnvironmentThatMadeIt(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
         [
@@ -665,17 +666,17 @@ export function value(): integer return FOUR end
             assert(not reaches(interface, kept), name .. "'s shared interface reaches the first environment's " .. what)
         end
     end
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- Content-keyed stores move; the build state does not.
-function M.namedCacheDirectoryHoldsTheStoresThatAnswerAboutContent()
+function M.namedCacheDirectoryHoldsTheStoresThatAnswerAboutContent(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" }, build = { entries = { "m" } } }\n',
         ["src/m.nupp"] = "local m = {}\nreturn m\n",
     })
     local shared = tempProject({})
-    local incli = require("helpers.incli")
+    local incli = loader("helpers.incli")
     local status, _, _, output = incli.run({"check"}, {cwd = dir, env = {NUPP_CACHE_DIR = shared}})
     assert(status == 0, "the check itself has to pass: " .. output)
     assert(exists(shared .. "/headers.buf"), "headers were not stored where NUPP_CACHE_DIR named")
@@ -687,8 +688,8 @@ function M.namedCacheDirectoryHoldsTheStoresThatAnswerAboutContent()
         exists(dir .. "/build/cache/checks.buf"),
         "the check state is keyed by module name and stays with the project"
     )
-    require("helpers.scratchdir").remove(dir)
-    require("helpers.scratchdir").remove(shared)
+    loader("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(shared)
 end
 
 -- Which compiler wrote a stored check result is asked once, of the state as a whole,
@@ -701,32 +702,32 @@ end
 --
 -- `checks/1` is `CHECK_STATE_STAMP` in nupp.tools.build.project, where the store
 -- is opened.
-function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn()
+function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
         ["src/one.nupp"] = "local one = {}\nreturn one\n",
         ["src/two.nupp"] = "local two = {}\nreturn two\n",
     })
 
-    local function check(what)
-        local incli = require("helpers.incli")
+    local function check(what: any): (any, any)
+        local incli = loader("helpers.incli")
         local status, _, _, output = incli.run(incli.words("check " .. (what or "")), {cwd = dir})
         return status == 0, output
     end
 
-    local store = require("nupp.compiler.project.store")
+    local store = loader("nupp.compiler.project.store")
     local path = dir .. "/build/cache/checks.buf"
 
     -- The stamp carries the module compiler that wrote the record, so it is read out
     -- of the file rather than spelled here: the newest body is this compiler's.
-    local function stamp()
+    local function stamp(): any
         local file = assert(io.open(path, "rb"))
         local envelope = codec.decode(file:read("*a"))
         file:close()
         return envelope.slots[1].stamp
     end
 
-    local function stored()
+    local function stored(): any
         return store.openValue(path, stamp()).value
     end
 
@@ -767,7 +768,7 @@ function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn()
         "the whole-project check replayed the other compiler's record: " .. output
     )
     assert(passed, "and so a project that checks clean was reported failing: " .. output)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 return M

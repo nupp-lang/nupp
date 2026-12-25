@@ -1,12 +1,13 @@
+local loader: any = require
 local testAssert = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function codes(source)
+local function codes(source: any): ...any
     env.loaded = {}
     local parsed = parser.parse(source, "test.nupp")
     testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].msg or ""))
@@ -18,13 +19,13 @@ local function codes(source)
     return table.concat(out, " ")
 end
 
-local function clean(source)
+local function clean(source: any): any
     testAssert.eq(codes(source), "", "expected clean check for:\n" .. source)
 end
 
 local M = {}
 
-function M.protocolClausesBeforeResultsKeepCheckedCoroutinePacks()
+function M.protocolClausesBeforeResultsKeepCheckedCoroutinePacks(): nil
     clean(
         [[
 local type Producer = function(start: number) yields(number, string) resumes(boolean): string
@@ -53,7 +54,7 @@ local producer: Producer = worker
     )
 end
 
-function M.threadMethodsAndBoundCreateCheck()
+function M.threadMethodsAndBoundCreateCheck(): nil
     -- Threads share a metatable whose __index is the coroutine library, so its
     -- functions are methods; create(f, ...) binds f's start arguments.
     clean(
@@ -82,7 +83,7 @@ local co = coroutine.create(worker, "three", 4)
     testAssert.eq(codes("local co = coroutine.create(function(): nil end)\nco:missing()"), "NUPP2004")
 end
 
-function M.functionTypesSupplyAllFourCoroutinePacks()
+function M.functionTypesSupplyAllFourCoroutinePacks(): nil
     clean(
         [[
 local type Producer = function(number) yields(number, string) resumes(boolean): string
@@ -102,7 +103,7 @@ coroutine.resume(co, true)
     )
 end
 
-function M.functionThreadTypesPreserveGenericArgumentsAndFunctionBinders()
+function M.functionThreadTypesPreserveGenericArgumentsAndFunctionBinders(): nil
     clean(
         [[
 local type Producer<T> = function(T) yields(T) resumes(boolean): string
@@ -121,7 +122,7 @@ if ok then local result: number | string = value end
     )
 end
 
-function M.functionThreadTypesStillRefuseWrongTransfers()
+function M.functionThreadTypesStillRefuseWrongTransfers(): nil
     local prefix = [[
 local type Producer = function(number) yields(number) resumes(boolean): string
 local producer: Producer = function(value: number) yields(number) resumes(boolean): string
@@ -138,8 +139,8 @@ local co: thread<Producer> = coroutine.create(producer)
     assert(invalid ~= "", "a deferred thread constructor accepted a non-function type")
 end
 
-function M.functionProtocolRenderingUsesTheFinalGrammar()
-    local types = require("nupp.compiler.types")
+function M.functionProtocolRenderingUsesTheFinalGrammar(): nil
+    local types = loader("nupp.compiler.types")
     local arguments = {
         [1] = {types.number},
         [2] = {types.string},
@@ -156,7 +157,7 @@ function M.functionProtocolRenderingUsesTheFinalGrammar()
     testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
 end
 
-function M.genericForChecksIteratorInputsAndNextControl()
+function M.genericForChecksIteratorInputsAndNextControl(): nil
     clean(
         table.concat(
             {
@@ -195,7 +196,7 @@ end
 -- A homogeneous tail may be empty, so a result pack whose slot comes out of one
 -- promises only an optional of the element: `function(): ...string` does not
 -- fit `function(): string`.
-function M.aHomogeneousTailSlotReadsAsOptional()
+function M.aHomogeneousTailSlotReadsAsOptional(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -226,7 +227,7 @@ function M.aHomogeneousTailSlotReadsAsOptional()
     )
 end
 
-function M.genericPacksPreserveHeterogeneousValues()
+function M.genericPacksPreserveHeterogeneousValues(): nil
     clean(
         table.concat(
             {
@@ -243,7 +244,7 @@ function M.genericPacksPreserveHeterogeneousValues()
     )
 end
 
-function M.callbackAdaptersInferArgumentAndResultPacks()
+function M.callbackAdaptersInferArgumentAndResultPacks(): nil
     clean(
         table.concat(
             {
@@ -264,7 +265,7 @@ function M.callbackAdaptersInferArgumentAndResultPacks()
     )
 end
 
-function M.genericAliasesAcceptDelimitedPackArguments()
+function M.genericAliasesAcceptDelimitedPackArguments(): nil
     clean(
         table.concat(
             {
@@ -277,7 +278,7 @@ function M.genericAliasesAcceptDelimitedPackArguments()
     )
 end
 
-function M.nominalsAcceptAndForwardResultPacks()
+function M.nominalsAcceptAndForwardResultPacks(): nil
     clean(
         table.concat(
             {
@@ -300,7 +301,7 @@ function M.nominalsAcceptAndForwardResultPacks()
     )
 end
 
-function M.nominalPackArgumentsParticipateInCompatibility()
+function M.nominalPackArgumentsParticipateInCompatibility(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -318,7 +319,7 @@ function M.nominalPackArgumentsParticipateInCompatibility()
     )
 end
 
-function M.nominalsAcceptOpenPackArguments()
+function M.nominalsAcceptOpenPackArguments(): nil
     clean(
         table.concat(
             {
@@ -335,12 +336,12 @@ function M.nominalsAcceptOpenPackArguments()
     )
 end
 
-function M.packBinderPlacementAndPackPositionsAreChecked()
+function M.packBinderPlacementAndPackPositionsAreChecked(): nil
     testAssert.eq(codes("local function bad<A..., T>(x: T) end"), "NUPP2121")
     testAssert.eq(codes("local value: (number, string)"), "NUPP2121")
 end
 
-function M.luaOnlyExpandsTheFinalUnparenthesizedExpression()
+function M.luaOnlyExpandsTheFinalUnparenthesizedExpression(): nil
     clean(
         table.concat(
             {
@@ -360,7 +361,7 @@ function M.luaOnlyExpandsTheFinalUnparenthesizedExpression()
     )
 end
 
-function M.missingExpandedResultsAreNilRatherThanAny()
+function M.missingExpandedResultsAreNilRatherThanAny(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -379,7 +380,7 @@ function M.missingExpandedResultsAreNilRatherThanAny()
     )
 end
 
-function M.finalTableItemsExpandTheirResultPack()
+function M.finalTableItemsExpandTheirResultPack(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -414,7 +415,7 @@ end
 -- takes them off the node. A call whose own path published no pack used to leave
 -- the reader with whichever call ran last, which is one of its own arguments: the
 -- inner callee's results became the outer call's.
-function M.anInnerCallDoesNotSupplyTheEnclosingCallsResults()
+function M.anInnerCallDoesNotSupplyTheEnclosingCallsResults(): nil
     clean(
         table.concat(
             {
@@ -438,7 +439,7 @@ end
 -- A literal is one value of its base type, so it carries the same members. Without
 -- that, `('%s'):format(x)` found no method and answered `any`, which is what let the
 -- leaked pack through in the first place.
-function M.aStringLiteralReachesTheStringLibrary()
+function M.aStringLiteralReachesTheStringLibrary(): nil
     testAssert.eq(
         codes(
             table.concat({"local function want(n: number): nil end", "want(('%s'):format(1))", "return want",}, "\n")
@@ -457,7 +458,7 @@ function M.aStringLiteralReachesTheStringLibrary()
     )
 end
 
-function M.expandedSurplusArgumentsKeepTheArityDiagnostic()
+function M.expandedSurplusArgumentsKeepTheArityDiagnostic(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -475,7 +476,7 @@ function M.expandedSurplusArgumentsKeepTheArityDiagnostic()
     )
 end
 
-function M.protectedCallsKeepCorrelatedResultArms()
+function M.protectedCallsKeepCorrelatedResultArms(): nil
     clean(
         table.concat(
             {
@@ -502,7 +503,7 @@ end
 -- declaration used to rebuild its result pack from the flat head a union leaves
 -- empty, which replaced the union with a pack of no results: the body could return
 -- nothing, and every caller read the results as any.
-function M.declaredPackUnionsKeepCorrelatedResultArms()
+function M.declaredPackUnionsKeepCorrelatedResultArms(): nil
     clean(
         table.concat(
             {
@@ -520,7 +521,7 @@ function M.declaredPackUnionsKeepCorrelatedResultArms()
     )
 end
 
-function M.declaredPackUnionsCheckTheBodyAgainstEveryArm()
+function M.declaredPackUnionsCheckTheBodyAgainstEveryArm(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -540,7 +541,7 @@ end
 -- Asserted as a rejection, not a clean check: while the union was being dropped the
 -- results came back gradual, so every annotation fit and a `clean` here passed for
 -- the wrong reason.
-function M.genericWrappersPreserveTheirCallbacksResultArms()
+function M.genericWrappersPreserveTheirCallbacksResultArms(): nil
     local wrapper = {
         "local function protect<R...>(callback: function(): R...):",
         "   ((true, R...) | (false, any))",
@@ -551,7 +552,7 @@ function M.genericWrappersPreserveTheirCallbacksResultArms()
         "if ok == true then",
     }
 
-    local function inArm(...)
+    local function inArm(...): ...any
         local lines = {}
         for j, line in ipairs(wrapper) do
             lines[j] = line
@@ -568,7 +569,7 @@ function M.genericWrappersPreserveTheirCallbacksResultArms()
     testAssert.eq(codes(inArm("   local s: string = value")), "NUPP2001")
 end
 
-function M.selectTransformsPacksWithoutAny()
+function M.selectTransformsPacksWithoutAny(): nil
     clean(
         table.concat(
             {
@@ -587,7 +588,7 @@ end
 -- pcall's results are alternatives, its success's and its failure's, which
 -- bind select's pack differently: select takes each, and answers either:
 -- a result of the function, or the error, which is unknown.
-function M.selectChoosesFromEachAlternativeOfAProtectedCall()
+function M.selectChoosesFromEachAlternativeOfAProtectedCall(): nil
     local prefix = "local function three(): (integer, integer, integer) return 1, 2, 3 end\n"
     clean(
         prefix .. table.concat(
@@ -603,7 +604,7 @@ function M.selectChoosesFromEachAlternativeOfAProtectedCall()
     testAssert.eq(codes(prefix .. "local beyond = select(6, pcall(three))"), "NUPP2010")
 end
 
-function M.unpackPreservesTupleAndArrayElementTypes()
+function M.unpackPreservesTupleAndArrayElementTypes(): nil
     clean(
         table.concat(
             {
@@ -622,7 +623,7 @@ function M.unpackPreservesTupleAndArrayElementTypes()
     )
 end
 
-function M.tableUnpackPreservesTupleSlicesOnlyOnThePrelude()
+function M.tableUnpackPreservesTupleSlicesOnlyOnThePrelude(): nil
     clean(
         [[
 local function slice(tuple: {number, string, boolean}): (string, boolean)
@@ -644,7 +645,7 @@ end
     )
 end
 
-function M.coroutineStartAndResumePacksFollowTheLocalHandlePhase()
+function M.coroutineStartAndResumePacksFollowTheLocalHandlePhase(): nil
     local declaration = table.concat(
         {
             "local function worker(start: number)",
@@ -685,7 +686,7 @@ function M.coroutineStartAndResumePacksFollowTheLocalHandlePhase()
     )
 end
 
-function M.coroutineWrapCarriesTheSameStatefulProtocol()
+function M.coroutineWrapCarriesTheSameStatefulProtocol(): nil
     local declaration = table.concat(
         {
             "local function worker(start: number)",
@@ -712,7 +713,7 @@ function M.coroutineWrapCarriesTheSameStatefulProtocol()
     )
 end
 
-function M.coroutineStatusNarrowsADeadHandle()
+function M.coroutineStatusNarrowsADeadHandle(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -736,7 +737,7 @@ function M.coroutineStatusNarrowsADeadHandle()
     )
 end
 
-function M.affinePackResultsCannotBeSilentlyDiscarded()
+function M.affinePackResultsCannotBeSilentlyDiscarded(): nil
     local declaration = table.concat(
         {
             "cdef function acquire_c(): voidptr",
@@ -754,7 +755,7 @@ function M.affinePackResultsCannotBeSilentlyDiscarded()
     testAssert.eq(codes(declaration .. "\nmake()"), "NUPP2605")
 end
 
-function M.protectedCallOwnersAutoDestroyOnlyInTheSuccessArm()
+function M.protectedCallOwnersAutoDestroyOnlyInTheSuccessArm(): nil
     local declaration = table.concat(
         {
             "cdef function acquire_c(): voidptr",
@@ -779,7 +780,7 @@ function M.protectedCallOwnersAutoDestroyOnlyInTheSuccessArm()
     )
 end
 
-function M.genericPackForwardingKeepsBorrowProvenance()
+function M.genericPackForwardingKeepsBorrowProvenance(): nil
     local declaration = table.concat(
         {
             "local struct resource",
@@ -829,7 +830,7 @@ function M.genericPackForwardingKeepsBorrowProvenance()
     )
 end
 
-function M.potentiallyAffineGenericPacksMustTransferExactlyOnce()
+function M.potentiallyAffineGenericPacksMustTransferExactlyOnce(): nil
     testAssert.eq(
         codes(table.concat({"local function drop<A...>(...: A...): nil end", "return drop",}, "\n")),
         "NUPP2605"
@@ -851,7 +852,7 @@ function M.potentiallyAffineGenericPacksMustTransferExactlyOnce()
     )
 end
 
-function M.typedVarargOwnershipChecksEveryOriginalArgument()
+function M.typedVarargOwnershipChecksEveryOriginalArgument(): nil
     local declaration = table.concat(
         {
             "cdef struct resource value: int32 end",
@@ -897,7 +898,7 @@ function M.typedVarargOwnershipChecksEveryOriginalArgument()
     )
 end
 
-function M.typedVarargModesParticipateInFunctionCompatibility()
+function M.typedVarargModesParticipateInFunctionCompatibility(): nil
     clean(
         table.concat(
             {
@@ -922,7 +923,7 @@ function M.typedVarargModesParticipateInFunctionCompatibility()
     )
 end
 
-function M.coroutineProtocolsPropagateThroughNestedCalls()
+function M.coroutineProtocolsPropagateThroughNestedCalls(): nil
     local declaration = [[
 local function leaf() yields(number) resumes(boolean): nil
     local again: boolean = coroutine.yield(1)
@@ -969,7 +970,7 @@ end
     )
 end
 
-function M.coroutineResumeInferenceSatisfiesEveryCallee()
+function M.coroutineResumeInferenceSatisfiesEveryCallee(): nil
     local declaration = [[
 local function a() yields(number) resumes(boolean | string): nil
     coroutine.yield(1)
@@ -989,7 +990,7 @@ coroutine.resume(co)
     testAssert.eq(codes(declaration .. "coroutine.resume(co, 1)"), "NUPP2010")
 end
 
-function M.coroutineProtocolsFollowGenericAndCallbackCalls()
+function M.coroutineProtocolsFollowGenericAndCallbackCalls(): nil
     clean(
         [[
 local function leaf<T>(value: T) yields(T) resumes(boolean): nil
@@ -1009,7 +1010,7 @@ local co: thread<(), (boolean), (number), (nil)> = coroutine.create(outer)
     )
 end
 
-function M.resumingAnotherCoroutineDoesNotForwardItsProtocol()
+function M.resumingAnotherCoroutineDoesNotForwardItsProtocol(): nil
     clean(
         [[
 local function leaf() yields(number) resumes(boolean): nil
@@ -1024,7 +1025,7 @@ end
     )
 end
 
-function M.forwardedYieldPacksKeepArityAndCorrelation()
+function M.forwardedYieldPacksKeepArityAndCorrelation(): nil
     testAssert.eq(
         codes(
             [[
@@ -1053,7 +1054,7 @@ end
     )
 end
 
-function M.methodsForwardTheirDeclaredCoroutineProtocols()
+function M.methodsForwardTheirDeclaredCoroutineProtocols(): nil
     clean(
         [[
 local record R
@@ -1073,7 +1074,7 @@ local co: thread<(), (boolean), (number), (nil)> = coroutine.create(worker)
     )
 end
 
-function M.yieldAliasesCheckAndForwardTheirValuePacks()
+function M.yieldAliasesCheckAndForwardTheirValuePacks(): nil
     testAssert.eq(
         codes(
             [[
@@ -1100,7 +1101,7 @@ local co: thread<(), (boolean), (number), (nil)> = coroutine.create(worker)
     )
 end
 
-function M.inferredResumePacksCannotDropIndependentGenericRequirements()
+function M.inferredResumePacksCannotDropIndependentGenericRequirements(): nil
     testAssert.eq(
         codes(
             [[
@@ -1122,7 +1123,7 @@ end
     )
 end
 
-function M.unsafeYieldAliasesKeepTheirValueProtocol()
+function M.unsafeYieldAliasesKeepTheirValueProtocol(): nil
     testAssert.eq(
         codes(
             [[

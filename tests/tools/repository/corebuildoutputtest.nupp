@@ -1,11 +1,12 @@
-local paths = require("helpers.paths")
-local json = require("serde.json")
+local loader: any = require
+local paths: any = loader("helpers.paths")
+local json: any = loader("serde.json")
 local test = require("assert")
 local validator = dofile(paths.absoluteTests .. "/core/guests/selfbuildoutput.lua")
-local accepts = validator.compilerselfbuild
+local accepts: any = validator.compilerselfbuild
 local M = {}
 
-local function report()
+local function report(): any
     return {
         ok = true,
         target = "dist",
@@ -20,7 +21,7 @@ local function report()
     }
 end
 
-local function output(value, progress)
+local function output(value: any, progress: any): any
     return "0.000 compiler target dist: start core build\n" .. (
         progress
         or "  resolving dependencies\n  [ 50%] [1/2] checking src/nupp/tools/main.nupp\n"
@@ -29,7 +30,7 @@ local function output(value, progress)
     ) .. json.encodevalue(value or report()) .. "\n" .. "1.123 compiler target dist: finished with status 0\n"
 end
 
-function M.acceptsTheCompleteReportWithExpectedProgressAndMarks()
+function M.acceptsTheCompleteReportWithExpectedProgressAndMarks(): nil
     assert(accepts(output()))
     assert(accepts(output():gsub("\n", "\r\n")))
     local reused = report()
@@ -38,8 +39,8 @@ function M.acceptsTheCompleteReportWithExpectedProgressAndMarks()
     assert(accepts(output(reused, "built dist in 1.0s: 3 modules reused\n")))
 end
 
-function M.acceptsTheActualBuildReporterWithoutRunningABuild()
-    local fixture = require("helpers.buildprogressfixture")
+function M.acceptsTheActualBuildReporterWithoutRunningABuild(): nil
+    local fixture = loader("helpers.buildprogressfixture")
     local path = os.tmpname()
     local reporter, stream = fixture.reporterTo(path, "always")
     reporter:expect(1)
@@ -54,7 +55,7 @@ function M.acceptsTheActualBuildReporterWithoutRunningABuild()
     assert(accepts(output(value, printed)), printed)
 end
 
-function M.rejectsFailedWrongTargetOrDiagnosticReports()
+function M.rejectsFailedWrongTargetOrDiagnosticReports(): nil
     for _, change in ipairs({
         function(value)
             value.ok = false
@@ -83,7 +84,7 @@ function M.rejectsFailedWrongTargetOrDiagnosticReports()
     end
 end
 
-function M.acceptsValidWarningsAndNotesWithoutChangingTheReport()
+function M.acceptsValidWarningsAndNotesWithoutChangingTheReport(): nil
     local value = report()
     value.diagnostics = {
         {
@@ -102,7 +103,7 @@ function M.acceptsValidWarningsAndNotesWithoutChangingTheReport()
     assert(printed:find(encoded, 1, true), "the complete diagnostic report remains visible")
 end
 
-function M.rejectsMalformedDiagnosticRecords()
+function M.rejectsMalformedDiagnosticRecords(): nil
     for _, diagnostic in ipairs({
         {severity = "warning", fixes = {}, notes = {}, related = {}},
         {severity = "unknown", message = "bad severity", fixes = {}, notes = {}, related = {}},
@@ -129,7 +130,7 @@ function M.rejectsMalformedDiagnosticRecords()
     test.eq(accepts(output(value)), false)
 end
 
-function M.preservesAndCountsOnlyTheKnownTypeFunctionCacheRejections()
+function M.preservesAndCountsOnlyTheKnownTypeFunctionCacheRejections(): nil
     local path = "/checkout/build/self-build-core/cache/type-functions.buf"
     local native = "nupp: cannot save compiler cache "
         .. path
@@ -181,7 +182,7 @@ function M.preservesAndCountsOnlyTheKnownTypeFunctionCacheRejections()
     end
 end
 
-function M.rejectsUnexpectedOutputInsteadOfDroppingIt()
+function M.rejectsUnexpectedOutputInsteadOfDroppingIt(): nil
     for _, line in ipairs({"nupp: cache warning", "error: bad compiler input", "  unknown progress text", ""}) do
         test.eq(accepts(output():gsub("built dist", line .. "\nbuilt dist", 1)), false)
     end
@@ -189,17 +190,17 @@ function M.rejectsUnexpectedOutputInsteadOfDroppingIt()
     test.eq(accepts(output():gsub("1.123 compiler", "1.123 arbitrary\n1.123 compiler")), false)
 end
 
-function M.rejectsMissingRepeatedOrUnsuccessfulBoundaries()
+function M.rejectsMissingRepeatedOrUnsuccessfulBoundaries(): nil
     local valid = output()
-    test.eq(accepts(valid:gsub("start core build", "start a different build")), false)
-    test.eq(accepts(valid:gsub("status 0", "status 1")), false)
-    test.eq(accepts(valid:gsub("1.123 compiler", "0.000 compiler")), true)
-    test.eq(accepts(valid:gsub("0.000 compiler", "2.000 compiler", 1)), false)
-    test.eq(accepts(valid:gsub("built dist in 1.0s: 2 compiled, 3 reused\n", "")), false)
+    test.eq(accepts((valid:gsub("start core build", "start a different build"))), false)
+    test.eq(accepts((valid:gsub("status 0", "status 1"))), false)
+    test.eq(accepts((valid:gsub("1.123 compiler", "0.000 compiler"))), true)
+    test.eq(accepts((valid:gsub("0.000 compiler", "2.000 compiler", 1))), false)
+    test.eq(accepts((valid:gsub("built dist in 1.0s: 2 compiled, 3 reused\n", ""))), false)
     test.eq(accepts(valid:gsub("1.123 compiler", json.encodevalue(report()) .. "\n1.123 compiler")), false)
 end
 
-function M.rejectsProgressThatContradictsTheReport()
+function M.rejectsProgressThatContradictsTheReport(): nil
     local valid = output()
     for before, after in pairs({
         ["50%%"] = "99%",

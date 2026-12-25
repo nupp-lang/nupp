@@ -10,10 +10,11 @@
 --
 -- It is a reading of the source rather than of a run. A dependency that only a rarely
 -- taken branch reaches is a dependency all the same, and a run would not find it.
-local lexer = require("nupp.compiler.syntax.lexer")
-local fs = require("nupp.compiler.fs")
+local loader: any = require
+local lexer: any = loader("nupp.compiler.syntax.lexer")
+local fs: any = loader("nupp.compiler.fs")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local ROOT = HERE:match("^(.*)/[^/]+$") or "."
 
 local M = {}
@@ -28,16 +29,16 @@ local REFLECTIVE = {
     ["src/nupp/compiler/runtime/reflect.nupp"] = "an application declaration named by its runtime type graph",
 }
 
-local function names(value)
+local function names(value: any): any
     return value == "nupp.tools" or value:sub(1, 11) == "nupp.tools."
 end
 
 -- Whether a computed name starting with `prefix` could be a tools module.
-local function couldName(prefix)
+local function couldName(prefix: any): any
     return names(prefix) or ("nupp.tools."):sub(1, #prefix) == prefix
 end
 
-local function literal(token)
+local function literal(token: any): any
     if not token or token.kind ~= "string" then
         return nil
     end
@@ -48,7 +49,7 @@ local function literal(token)
 end
 
 --- Every way `text` reaches past the compiler, as readable lines.
-local function reaches(text, path, forbidden, computedName)
+local function reaches(text: any, path: any, forbidden: any, computedName: any): any
     forbidden, computedName = forbidden or names, computedName or couldName
     local found = {}
     local tokens = lexer.lex(text, path)
@@ -89,7 +90,7 @@ local function reaches(text, path, forbidden, computedName)
     return found
 end
 
-local function compilerSources()
+local function compilerSources(): any
     local sources = {}
     for _, path in ipairs(fs.listFiles(ROOT .. "/src/nupp/compiler")) do
         if path:match("%.nupp$") then
@@ -101,7 +102,7 @@ local function compilerSources()
     return sources
 end
 
-function M.noCompilerModuleReachesTheTools()
+function M.noCompilerModuleReachesTheTools(): nil
     local sources = compilerSources()
     assert(#sources > 100, "the compiler's sources were not found under " .. ROOT)
     local found = {}
@@ -118,8 +119,8 @@ function M.noCompilerModuleReachesTheTools()
 end
 
 -- The reading above has to be able to say no, or its passing says nothing.
-function M.theReadingFindsEachShapeOfEdge()
-    local function count(text)
+function M.theReadingFindsEachShapeOfEdge(): nil
+    local function count(text: any): any
         return #reaches(text, "src/nupp/compiler/example.nupp")
     end
 
@@ -138,7 +139,7 @@ end
 -- Core sources may use the checked graph frontend, but never the frozen tools.
 local FROZEN_PREFIXES = {"nupp.compiler.vm.legacy", "nupp.compiler.vm.convert"}
 
-local function frozenName(value)
+local function frozenName(value: any): any
     for _, prefix in ipairs(FROZEN_PREFIXES) do
         if value:sub(1, #prefix) == prefix then
             return true
@@ -148,7 +149,7 @@ local function frozenName(value)
     return false
 end
 
-local function couldNameFrozen(prefix)
+local function couldNameFrozen(prefix: any): any
     if frozenName(prefix) then
         return true
     end
@@ -161,11 +162,11 @@ local function couldNameFrozen(prefix)
     return false
 end
 
-local function coreReaches(text, path)
+local function coreReaches(text: any, path: any): ...any
     return reaches(text, path, frozenName, couldNameFrozen)
 end
 
-function M.noCoreModuleReachesFrozenLowering()
+function M.noCoreModuleReachesFrozenLowering(): nil
     local sources, found = 0, {}
     -- The core's runtime, its build tooling, and its tests and harnesses.
     for _, tree in ipairs({"/src/nupp/runtime/core", "/src/nupp/core", "/tests/core"}) do
@@ -191,8 +192,8 @@ function M.noCoreModuleReachesFrozenLowering()
 end
 
 -- base-passes: only the part on the deleted `vm.lower` is gone
-function M.theCoreBoundaryReadingRejectsFrozenImports()
-    local function count(text)
+function M.theCoreBoundaryReadingRejectsFrozenImports(): nil
+    local function count(text: any): any
         return #coreReaches(text, "src/nupp/runtime/core/example.nupp")
     end
 

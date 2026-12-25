@@ -1,18 +1,16 @@
-local fixture = require("helpers.projectfixture")
-local testAssert = fixture.testAssert
-local project = fixture.project
-local process = require("nupp.compiler.process")
-local read = fixture.read
-local exists = fixture.exists
-local tempProject = fixture.tempProject
-local remove = fixture.remove
-
-local hostSystem = require("helpers.projectfixture").hostSystem
-local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
+local loader: any = require
+local fixture: any = loader("helpers.projectfixture")
+local testAssert: any = fixture.testAssert
+local project: any = fixture.project
+local process: any = loader("nupp.compiler.process")
+local read: any = fixture.read
+local exists: any = fixture.exists
+local tempProject: any = fixture.tempProject
+local remove: any = fixture.remove
 
 local M = {}
 
-function M.testCommandBuildsThenRunsArgv()
+function M.testCommandBuildsThenRunsArgv(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -32,7 +30,7 @@ return {
     remove(dir)
 end
 
-function M.testCommandDefaultsToBundledRunner()
+function M.testCommandDefaultsToBundledRunner(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -49,7 +47,7 @@ return {
         ["src/main.nupp"] = "return true\n",
     })
     local originalRun = process.run
-    local ran
+    local ran: any
     process.run = function(argv, options)
         ran = {argv = argv, options = options}
         return 0
@@ -67,7 +65,7 @@ end
 
 -- The program a reused test build runs, as its record names it: the VM's
 -- payload beside the output, or on the core the bundle the artifact starts.
-local function retainedProgram(dir)
+local function retainedProgram(dir: any): any
     local state = fixture.json.decode(read(dir .. "/out/.nupp-state.json"))
     local payload = assert(state.testBuild and state.testBuild.payload, "the test build retains no program")
     local relative = payload:match("^<root>(.*)$")
@@ -75,7 +73,7 @@ local function retainedProgram(dir)
     return relative and dir .. relative or payload
 end
 
-function M.completedTestBuildReusesTheArtifactAndChecksItsBytes()
+function M.completedTestBuildReusesTheArtifactAndChecksItsBytes(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -84,13 +82,13 @@ function M.completedTestBuildReusesTheArtifactAndChecksItsBytes()
         ["src/main.lua"] = "return 17\n",
         ["fixture"] = "first",
     })
-    local modules = require("nupp.tools.build.modules")
+    local modules = loader("nupp.tools.build.modules")
     local original = modules.session
     -- An extensionless `output` gains the host's suffix, so Windows writes
     -- out/tests.exe.
     local artifact = fixture.executableName(dir .. "/out/tests")
 
-    local function build()
+    local function build(): any
         local produced = {}
         testAssert.eq(project.build(dir, {testBuild = true, produced = produced}), 0)
         return produced
@@ -149,7 +147,7 @@ end
 -- scripts/worktree seeds one, reuses the test build rather than repeating it.
 -- The copied state names the first checkout's files, so a build in the copy
 -- that does not reuse it must leave those alone.
-function M.aCopiedTestBuildIsReusedInItsNewCheckoutAndLeavesTheOldOne()
+function M.aCopiedTestBuildIsReusedInItsNewCheckoutAndLeavesTheOldOne(): nil
     local files = {
         [
             "nupp.lua"
@@ -158,11 +156,11 @@ function M.aCopiedTestBuildIsReusedInItsNewCheckoutAndLeavesTheOldOne()
         ["src/main.lua"] = "return 17\n",
     }
     local first, second = tempProject(files), tempProject(files)
-    local modules = require("nupp.tools.build.modules")
+    local modules = loader("nupp.tools.build.modules")
     local original = modules.session
     local artifact = fixture.executableName(first .. "/out/tests")
 
-    local function build(dir)
+    local function build(dir: any): any
         local produced = {}
         testAssert.eq(project.build(dir, {testBuild = true, produced = produced}), 0)
         return produced
@@ -191,7 +189,7 @@ function M.aCopiedTestBuildIsReusedInItsNewCheckoutAndLeavesTheOldOne()
     assert(ok, why)
 end
 
-function M.testBuildReuseSurvivesSeparateCliProcessesAndToolCallIds()
+function M.testBuildReuseSurvivesSeparateCliProcessesAndToolCallIds(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -199,11 +197,11 @@ function M.testBuildReuseSurvivesSeparateCliProcessesAndToolCallIds()
             output="out/tests", entries={"main"}}, test={argv={"out/tests"}}}]],
         ["src/main.lua"] = "print('ok')\n",
     })
-    local nupp = require("helpers.paths").root .. "/bin/nupp"
+    local nupp = loader("helpers.paths").root .. "/bin/nupp"
 
     -- GitHub Actions names each step's files and its run under these, so a
     -- build recorded in one step was never found by the next.
-    local function run(id, setting)
+    local function run(id: any, setting: any): (any, any)
         local code, output = process.capture({nupp, "test"}, {
             cwd = dir,
             env = {
@@ -221,7 +219,7 @@ function M.testBuildReuseSurvivesSeparateCliProcessesAndToolCallIds()
 
         -- An extensionless `output` gains the host's suffix; a missing file must
         -- not compare equal to itself and pass as a reuse.
-        local modified = select(3, require("io.internal.files").stat(fixture.executableName(dir .. "/out/tests")))
+        local modified = select(3, loader("io.internal.files").stat(fixture.executableName(dir .. "/out/tests")))
         assert(modified ~= nil, "the test build wrote its artifact")
 
         local state = fixture.json.decode(read(dir .. "/out/.nupp-state.json"))

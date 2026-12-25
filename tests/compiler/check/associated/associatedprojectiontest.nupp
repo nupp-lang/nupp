@@ -1,17 +1,18 @@
+local loader: any = require
 local testAssert = require("assert")
 -- Projection member lookup, and the regressions the feature exists for.
 --
 -- A projection that answers concretely is that type. One that stays opaque reads its
 -- effective bound's members, and reads them as itself: a `self`-returning member of
 -- the bound answers the projection, not the contract.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function diagnostics(source)
+local function diagnostics(source: any): ...any
     env.loaded = {}
     local parsed = parser.parse(source, "test.nupp")
     testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].msg or ""))
@@ -19,7 +20,7 @@ local function diagnostics(source)
     return check.check(parsed, "test.nupp", env)
 end
 
-local function codes(source)
+local function codes(source: any): ...any
     local out = {}
     for j, d in ipairs(diagnostics(source)) do
         out[j] = d.code
@@ -28,15 +29,15 @@ local function codes(source)
     return table.concat(out, " ")
 end
 
-local function src(...)
+local function src(...): any
     return table.concat({...}, "\n") .. "\n"
 end
 
-local function clean(source)
+local function clean(source: any): any
     testAssert.eq(codes(source), "", "expected clean check for:\n" .. source)
 end
 
-local function reports(source, want)
+local function reports(source: any, want: any): any
     testAssert.eq(codes(source), want, "for:\n" .. source)
 end
 
@@ -55,7 +56,7 @@ local CONTRACTS = src(
 
 local M = {}
 
-function M.aProjectionThatClosesAMultiMemberCycleReportsOnce()
+function M.aProjectionThatClosesAMultiMemberCycleReportsOnce(): nil
     reports(
         src(
             "local interface Pair",
@@ -72,7 +73,7 @@ function M.aProjectionThatClosesAMultiMemberCycleReportsOnce()
     )
 end
 
-function M.aBoundFieldIsReadableAndWritable()
+function M.aBoundFieldIsReadableAndWritable(): nil
     clean(
         CONTRACTS .. src(
             "local interface Reader",
@@ -102,7 +103,7 @@ function M.aBoundFieldIsReadableAndWritable()
 end
 
 -- The receiver override: `clone` answers the projection, not the contract.
-function M.aSelfReturningBoundMemberAnswersTheProjection()
+function M.aSelfReturningBoundMemberAnswersTheProjection(): nil
     clean(
         CONTRACTS .. src(
             "local interface Copies",
@@ -141,7 +142,7 @@ function M.aSelfReturningBoundMemberAnswersTheProjection()
     )
 end
 
-function M.anIntersectionBoundExposesBothMemberSets()
+function M.anIntersectionBoundExposesBothMemberSets(): nil
     clean(
         CONTRACTS .. src(
             "local interface Both",
@@ -155,7 +156,7 @@ function M.anIntersectionBoundExposesBothMemberSets()
     )
 end
 
-function M.aUnionBoundExposesOnlyCommonMembers()
+function M.aUnionBoundExposesOnlyCommonMembers(): nil
     local either = src("local interface Either", "   associated type Item is Named | Counted", "end")
     clean(
         CONTRACTS .. either .. src(
@@ -176,7 +177,7 @@ function M.aUnionBoundExposesOnlyCommonMembers()
     )
 end
 
-function M.anUnboundedAssociatedTypeHasNoMembers()
+function M.anUnboundedAssociatedTypeHasNoMembers(): nil
     reports(
         src(
             "local interface Reader",
@@ -192,7 +193,7 @@ function M.anUnboundedAssociatedTypeHasNoMembers()
 end
 
 -- A concrete answer bypasses the bound and uses what it actually carries.
-function M.aConcreteAnswerUsesItsOwnMembers()
+function M.aConcreteAnswerUsesItsOwnMembers(): nil
     clean(
         CONTRACTS .. src(
             "local record Tag is Named",
@@ -213,7 +214,7 @@ function M.aConcreteAnswerUsesItsOwnMembers()
     )
 end
 
-function M.aChainedProjectionReachesItsMembers()
+function M.aChainedProjectionReachesItsMembers(): nil
     clean(
         CONTRACTS .. src(
             "local interface Inner",
@@ -231,7 +232,7 @@ function M.aChainedProjectionReachesItsMembers()
 end
 
 -- The motivating case, both directions. `= self` explicitly.
-function M.selfAnsweredExplicitlyResolvesToTheImplementor()
+function M.selfAnsweredExplicitlyResolvesToTheImplementor(): nil
     local contract = src("local interface Holds", "   associated type Value", "end")
     clean(
         contract .. src(
@@ -261,7 +262,7 @@ function M.selfAnsweredExplicitlyResolvesToTheImplementor()
 end
 
 -- The same through an inherited default, which is the copy-down.
-function M.selfInheritedAsADefaultResolvesToTheImplementor()
+function M.selfInheritedAsADefaultResolvesToTheImplementor(): nil
     local contract = src("local interface Holds", "   associated type Value = self", "end")
     clean(
         contract .. src(
@@ -290,7 +291,7 @@ end
 
 -- An interface's default stays opaque through the interface itself, so an
 -- implementor that answers otherwise is not shadowed by it.
-function M.anInterfaceDefaultStaysOpaqueThroughTheInterface()
+function M.anInterfaceDefaultStaysOpaqueThroughTheInterface(): nil
     reports(
         src(
             "local interface Holds",
@@ -308,7 +309,7 @@ end
 -- The Tecs shape, in both directions. The components answering are records, because
 -- an interface's `=` is a default its implementors may override, so a value known
 -- only as the interface cannot be said to answer it.
-function M.theMotivatingShapeResolvesThroughConcreteComponents()
+function M.theMotivatingShapeResolvesThroughConcreteComponents(): nil
     local world = src(
         "local interface Component",
         "   componentId: integer",
@@ -345,7 +346,7 @@ end
 
 -- And the consequence of interface opacity, stated outright: a component known only
 -- as the interface that defaults it does not expose the default.
-function M.anInterfaceTypedComponentStaysOpaque()
+function M.anInterfaceTypedComponentStaysOpaque(): nil
     reports(
         src(
             "local interface Component",
@@ -371,7 +372,7 @@ function M.anInterfaceTypedComponentStaysOpaque()
 end
 
 -- `T is ConcreteRecord` has one inhabitant, so its projections reduce.
-function M.aBinderBoundedByARecordReduces()
+function M.aBinderBoundedByARecordReduces(): nil
     local contract = src(
         "local interface Holds",
         "   associated type Value",
@@ -413,7 +414,7 @@ local SCALAR = src(
     "local position = Position(componentId = 1, x = 0)"
 )
 
-function M.theInterfaceTypedMotivatingCaseResolves()
+function M.theInterfaceTypedMotivatingCaseResolves(): nil
     clean(
         SCALAR .. src(
             "local raw: {number} = arch:get(health)",
@@ -425,7 +426,7 @@ function M.theInterfaceTypedMotivatingCaseResolves()
     reports(SCALAR .. src("local wrong: {ScalarComponent<number>} = arch:get(health)", "return wrong"), "NUPP2001")
 end
 
-function M.aFixedEqualityFollowsGenericInstantiation()
+function M.aFixedEqualityFollowsGenericInstantiation(): nil
     clean(
         SCALAR .. src(
             "local text: ScalarComponent<string> = nil as any",
@@ -443,7 +444,7 @@ function M.aFixedEqualityFollowsGenericInstantiation()
     )
 end
 
-function M.aDefaultStaysOpaqueAndOverridable()
+function M.aDefaultStaysOpaqueAndOverridable(): nil
     -- opaque through the interface that defaults it
     reports(
         src(
@@ -474,7 +475,7 @@ function M.aDefaultStaysOpaqueAndOverridable()
     )
 end
 
-function M.aConcreteAnswerMustEqualAFixedConstraint()
+function M.aConcreteAnswerMustEqualAFixedConstraint(): nil
     local contract = src("local interface Fixes", "   associated type Value == string", "end")
     clean(contract .. src("local record Agrees is Fixes", "   associated type Value = string", "end", "return Agrees"))
     reports(
@@ -483,7 +484,7 @@ function M.aConcreteAnswerMustEqualAFixedConstraint()
     )
 end
 
-function M.aDerivedFixedConstraintRefinesABaseDefault()
+function M.aDerivedFixedConstraintRefinesABaseDefault(): nil
     clean(
         src(
             "local interface Base",
@@ -500,7 +501,7 @@ function M.aDerivedFixedConstraintRefinesABaseDefault()
     )
 end
 
-function M.conflictingFixedConstraintsReport()
+function M.conflictingFixedConstraintsReport(): nil
     reports(
         src(
             "local interface A",
@@ -518,7 +519,7 @@ function M.conflictingFixedConstraintsReport()
     )
 end
 
-function M.aFixedValueMustSatisfyItsOwnBound()
+function M.aFixedValueMustSatisfyItsOwnBound(): nil
     reports(
         CONTRACTS .. src(
             "local interface Fixes",
@@ -530,7 +531,7 @@ function M.aFixedValueMustSatisfyItsOwnBound()
     )
 end
 
-function M.unionsDistributeAcrossFixedAlternatives()
+function M.unionsDistributeAcrossFixedAlternatives(): nil
     clean(
         SCALAR .. src(
             "local either: ScalarComponent<number> | ScalarComponent<number> = nil as any",
@@ -540,7 +541,7 @@ function M.unionsDistributeAcrossFixedAlternatives()
     )
 end
 
-function M.fixedEqualityIsInterfaceOnly()
+function M.fixedEqualityIsInterfaceOnly(): nil
     reports(
         src(
             "local interface Holds",
@@ -570,7 +571,7 @@ local record Numbers is Source
 end
 ]]
 
-function M.projectionEqualitiesApplyInsideTheBodyAndAtCalls()
+function M.projectionEqualitiesApplyInsideTheBodyAndAtCalls(): nil
     clean(
         SOURCES
         .. [[
@@ -589,7 +590,7 @@ return use
     )
 end
 
-function M.aProjectionEqualityIsExactAndReportsBothAnswers()
+function M.aProjectionEqualityIsExactAndReportsBothAnswers(): nil
     local issues = diagnostics(
         SOURCES
         .. [[
@@ -622,7 +623,7 @@ return use
     )
 end
 
-function M.equalitiesAreTransitiveAndDoNotEscapeTheBody()
+function M.equalitiesAreTransitiveAndDoNotEscapeTheBody(): nil
     clean(
         SOURCES
         .. [[
@@ -648,7 +649,7 @@ return outer
     )
 end
 
-function M.equalProjectionsShareTheBoundsOfBothContracts()
+function M.equalProjectionsShareTheBoundsOfBothContracts(): nil
     clean(
         CONTRACTS
         .. [[
@@ -667,7 +668,7 @@ return read
     )
 end
 
-function M.callableAssignmentAlignsTheParametersOfMatchingEqualities()
+function M.callableAssignmentAlignsTheParametersOfMatchingEqualities(): nil
     clean(
         SOURCES
         .. [[
@@ -683,7 +684,7 @@ return use
     )
 end
 
-function M.aCallableCannotLoseItsEqualityRequirementOnAssignment()
+function M.aCallableCannotLoseItsEqualityRequirementOnAssignment(): nil
     reports(
         SOURCES
         .. [[
@@ -697,7 +698,7 @@ return unrestricted
     )
 end
 
-function M.coroutineWrappersCheckTheOriginalProjectionEquality()
+function M.coroutineWrappersCheckTheOriginalProjectionEquality(): nil
     local body = [[
 local function read<S is Source>(source: S): S.Item where S.Item == string
     return "hello"
@@ -741,7 +742,7 @@ return use
     )
 end
 
-function M.yieldingConstrainedBodiesBindTheirStartArguments()
+function M.yieldingConstrainedBodiesBindTheirStartArguments(): nil
     local body = [[
 local function yielding<S is Source>(source: S) yields (S.Item) resumes () where S.Item == string
     coroutine.yield("hello")

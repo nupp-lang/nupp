@@ -1,3 +1,4 @@
+local loader: any = require
 local testAssert = require("assert")
 -- Substitution has two jobs. Rebinding `self` over a member must preserve every
 -- other binder; specializing a call must materialize the ones inference never
@@ -6,21 +7,21 @@ local testAssert = require("assert")
 -- so the result fit wherever it was put and nothing reported.
 --
 -- These characterize both directions at every path that substitutes a partial map.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function diagnostics(source)
+local function diagnostics(source: any): ...any
     env.loaded = {}
     local parsed = parser.parse(source, "test.nupp")
     testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].msg or ""))
     return check.check(parsed, "test.nupp", env)
 end
 
-local function codes(source)
+local function codes(source: any): ...any
     local out = {}
     for j, d in ipairs(diagnostics(source)) do
         out[j] = d.code
@@ -29,17 +30,17 @@ local function codes(source)
     return table.concat(out, " ")
 end
 
-local function clean(source)
+local function clean(source: any): any
     testAssert.eq(codes(source), "", "expected clean check for:\n" .. source)
 end
 
-local function reports(source, want)
+local function reports(source: any, want: any): any
     testAssert.eq(codes(source), want, "for:\n" .. source)
 end
 
 local M = {}
 
-function M.nominalArgumentsRetainTheirCleanupIdentityDuringInference()
+function M.nominalArgumentsRetainTheirCleanupIdentityDuringInference(): nil
     local source = [[
 local record Resource is own.Closeable
     function close(takes self): nil end
@@ -59,7 +60,7 @@ local wrong: alias(string) = read(key)
 ]], "NUPP2001")
 end
 
-function M.genericMethodCallsKeepTheEnclosingResultBinder()
+function M.genericMethodCallsKeepTheEnclosingResultBinder(): nil
     local source = [[
 local interface Operation<R>
     apply: function<T>(self, value: T): R
@@ -73,7 +74,7 @@ local operation: Operation<string> = nil as any
     reports(source .. "local result: integer = invoke(operation)\nreturn result\n", "NUPP2001")
 end
 
-function M.genericMethodCallsDoNotInferARigidEnclosingArgument()
+function M.genericMethodCallsDoNotInferARigidEnclosingArgument(): nil
     clean(
         [[
 local interface Operation<R>
@@ -98,7 +99,7 @@ end
 end
 
 -- 1. Direct specialization: the method is declared where it is called from.
-function M.aGenericMethodPreservesItsOwnBinder()
+function M.aGenericMethodPreservesItsOwnBinder(): nil
     local body = table.concat(
         {
             "local record Box",
@@ -116,7 +117,7 @@ end
 
 -- 2. Inherited default: declaration inheritance substitutes a self-only map too,
 -- so it has the same erasure to answer for.
-function M.aGenericDefaultMethodPreservesItsOwnBinder()
+function M.aGenericDefaultMethodPreservesItsOwnBinder(): nil
     local body = table.concat(
         {
             "local interface Source",
@@ -136,7 +137,7 @@ end
 
 -- 3. Both at once: an instantiated generic record whose method mentions the
 -- declaration's parameter and its own.
-function M.anInstantiatedRecordKeepsBothBinders()
+function M.anInstantiatedRecordKeepsBothBinders(): nil
     local body = table.concat(
         {
             "local record Cell<T>",
@@ -159,7 +160,7 @@ function M.anInstantiatedRecordKeepsBothBinders()
 end
 
 -- 4. The job the self-only map exists for: `self` follows the receiver.
-function M.anInheritedSelfFollowsTheReceiver()
+function M.anInheritedSelfFollowsTheReceiver(): nil
     local body = table.concat(
         {
             "local interface Chainable",
@@ -180,7 +181,7 @@ end
 
 -- 5. The other direction, which the split must not break: a destination answers a
 -- result-only binder without leaking that binder or materializing it as `any`.
-function M.aDestinationAnswersAResultOnlyBinder()
+function M.aDestinationAnswersAResultOnlyBinder(): nil
     local body = table.concat({"local function pick<T>(): T?", "   return nil", "end",}, "\n") .. "\n"
     clean(body .. "local anything: string? = pick()\nreturn anything\n")
     clean(body .. "local other: integer? = pick()\nreturn other\n")
@@ -189,7 +190,7 @@ end
 -- A binder inference never reached takes the default its declaration wrote at a
 -- construction and at a call alike. A default naming an earlier binder follows what
 -- that one became.
-function M.anUninferredBinderMaterializesAsItsDefault()
+function M.anUninferredBinderMaterializesAsItsDefault(): nil
     local body = table.concat(
         {
             "local record Opt<T = string>",
@@ -220,7 +221,7 @@ end
 -- A type-level operation over an instantiated nominal -- `Box<T>.["value"]`, `keyof
 -- Box<T>` -- carries no binder mark in its id, because the nominal's id carries none.
 -- Substitution has to walk it to find `T`, or the call site keeps the blocked term.
-function M.anOperationOverAnInstantiatedNominalIsSubstitutedAtTheCall()
+function M.anOperationOverAnInstantiatedNominalIsSubstitutedAtTheCall(): nil
     clean(
         table.concat(
             {
@@ -249,7 +250,7 @@ end
 -- `T is Named` result with some record that is Named hands whoever passed a
 -- different record the wrong type, so only the binder itself fits a result of T,
 -- an argument of T, or a field of T, however the bound is satisfied.
-function M.aBoundedBinderAcceptsOnlyItself()
+function M.aBoundedBinderAcceptsOnlyItself(): nil
     local body = table.concat(
         {
             "local interface Named",
@@ -333,7 +334,7 @@ end
 
 -- Passing a T where a concrete parameter is wanted is the same mistake in the
 -- other direction: a bound satisfies the parameter, an absent bound does not.
-function M.aBinderReachesOnlyWhatItsBoundAllows()
+function M.aBinderReachesOnlyWhatItsBoundAllows(): nil
     reports(
         table.concat(
             {
@@ -369,7 +370,7 @@ end
 -- what it returns. A result the slot left open -- a generic's result-only binder
 -- -- is bound by the body rather than materialized as `any`, and a result the slot
 -- fixed is checked against what the body produces.
-function M.anExpectedLiteralInfersItsResults()
+function M.anExpectedLiteralInfersItsResults(): nil
     local body = table.concat(
         {
             "local function map<A, B>(xs: {A}, f: function(A): B): {B}",
@@ -437,7 +438,7 @@ function M.anExpectedLiteralInfersItsResults()
     )
 end
 
-function M.anUninferredResultParameterIsAnError()
+function M.anUninferredResultParameterIsAnError(): nil
     local body = table.concat({"local function make<T>(): T", "   error('not reached')", "end",}, "\n") .. "\n"
     -- A binder written at the same place under another name, as an edit renaming it
     -- leaves it, is a different binder: the diagnostic below names T, not A.
@@ -458,7 +459,7 @@ end
 -- A constructed field is a destination as an assigned one is, so a call filling it
 -- takes a result binder from the field's type. A generic record's field qualifies
 -- once the fields before it have answered the record's own binders.
-function M.aConstructedFieldIsADestination()
+function M.aConstructedFieldIsADestination(): nil
     local body = table.concat(
         {
             "local function make<V>(): {V}",
@@ -492,7 +493,7 @@ end
 -- standing there returns, once that parameter is settled. A generic callee settles
 -- it from the type arguments written, the arguments before it as inferred, and the
 -- literals, names and paths after it -- never by evaluating anything out of order.
-function M.anArgumentIsADestination()
+function M.anArgumentIsADestination(): nil
     local body = table.concat(
         {
             "local function make<V>(): {V}",
@@ -550,14 +551,14 @@ function M.anArgumentIsADestination()
     reports(body .. differing .. "return pick(make())\n", "NUPP2148")
 end
 
-function M.explicitTypeArgumentsStayFixedAgainstArguments()
+function M.explicitTypeArgumentsStayFixedAgainstArguments(): nil
     reports(
         table.concat({"local function identity<T>(value: T): T return value end", "return identity<string>(1)",}, "\n"),
         "NUPP2006"
     )
 end
 
-function M.onlyResultBindersNeedInferenceEvidence()
+function M.onlyResultBindersNeedInferenceEvidence(): nil
     clean(
         table.concat(
             {
@@ -572,7 +573,7 @@ function M.onlyResultBindersNeedInferenceEvidence()
     )
 end
 
-function M.anyArgumentsAreInferenceEvidence()
+function M.anyArgumentsAreInferenceEvidence(): nil
     local body = table.concat(
         {
             "local record Box<T>",
@@ -596,7 +597,7 @@ function M.anyArgumentsAreInferenceEvidence()
     )
 end
 
-function M.typePackResultsNeedInferenceEvidence()
+function M.typePackResultsNeedInferenceEvidence(): nil
     reports(
         table.concat(
             {
@@ -611,7 +612,7 @@ function M.typePackResultsNeedInferenceEvidence()
     )
 end
 
-function M.genericConstructionsNeedInferenceEvidence()
+function M.genericConstructionsNeedInferenceEvidence(): nil
     local body = table.concat({"local record Empty<T>", "   tag: string", "end",}, "\n") .. "\n"
     reports(body .. "local value = Empty(tag = 'x')\nreturn value\n", "NUPP2148")
     clean(body .. "local value = Empty<integer>(tag = 'x')\nreturn value\n")
@@ -623,7 +624,7 @@ function M.genericConstructionsNeedInferenceEvidence()
     clean(declared .. "local value = Made<integer>('x')\nreturn value\n")
 end
 
-function M.genericMethodsNeedInferenceEvidence()
+function M.genericMethodsNeedInferenceEvidence(): nil
     local body = table.concat(
         {"local record Holder", "   function pick<T>(self): T? return nil end", "end", "local holder = Holder()",},
         "\n"
@@ -632,7 +633,7 @@ function M.genericMethodsNeedInferenceEvidence()
     clean(body .. "local value: integer? = holder:pick<integer>()\nreturn value\n")
 end
 
-function M.onlyTheWinningOverloadReportsUninferredResults()
+function M.onlyTheWinningOverloadReportsUninferredResults(): nil
     local body = table.concat(
         {
             "local type Pick = function<T>(tag: 'generic'): T",
@@ -647,7 +648,7 @@ end
 
 -- A callback returning some other type that satisfies the bound widens the binder
 -- to the union, the way any binder met twice does, so the caller sees both.
-function M.aCallbackResultJoinsTheBinderItReturns()
+function M.aCallbackResultJoinsTheBinderItReturns(): nil
     local body = table.concat(
         {
             "local interface Named",
@@ -674,7 +675,7 @@ end
 -- A literal argument binds a type argument to its base type, as construction from
 -- a literal already did: a `Cell<0>` could never hold another value. A binder whose
 -- bound the base type fails keeps the literal it was passed.
-function M.aLiteralArgumentBindsItsBaseType()
+function M.aLiteralArgumentBindsItsBaseType(): nil
     local body = table.concat(
         {
             "local record Cell<T>",
@@ -700,7 +701,7 @@ function M.aLiteralArgumentBindsItsBaseType()
     clean(body .. "local zeros: {integer} = map({1, 2}, function(x) return 0 end)\nreturn zeros\n")
 end
 
-function M.removingABoundRestoresLiteralWideningAcrossChecks()
+function M.removingABoundRestoresLiteralWideningAcrossChecks(): nil
     local prefix = [[local record Cell<T>
    value: T
 end
@@ -727,7 +728,7 @@ end
 -- A table written with positional entries where a tuple result is declared is that
 -- tuple, the way an annotated local reads its initializer, so a generic body can
 -- return a pair of its binders.
-function M.aPositionalLiteralReturnsAsTheDeclaredTuple()
+function M.aPositionalLiteralReturnsAsTheDeclaredTuple(): nil
     clean(
         table.concat(
             {
@@ -755,7 +756,7 @@ end
 -- array already holds that type, and a value argument cannot widen the binding
 -- and then ride array covariance into it. A `const` view reads only, so it
 -- still unions.
-function M.aContainerElementFixesTheBinder()
+function M.aContainerElementFixesTheBinder(): nil
     local body = table.concat(
         {
             "local function push<T>(xs: {T}, v: T): nil",
@@ -786,7 +787,7 @@ end
 -- unchecked, a short one produced a type whose remaining parameters nothing had bound,
 -- which fits no value the program can build and surfaced only as a mismatch between
 -- two types that print the same.
-function M.anApplicationWritesAsManyArgumentsAsTheDeclarationBinds()
+function M.anApplicationWritesAsManyArgumentsAsTheDeclarationBinds(): nil
     local pair = table.concat({"local record Pair<A, B>", "   a: A", "   b: B", "end",}, "\n") .. "\n"
     reports(pair .. "local short: Pair<integer> = nil as any\nreturn short\n", "NUPP2146")
     reports(pair .. "local long: Pair<integer, string, boolean> = nil as any\nreturn long\n", "NUPP2146")
@@ -797,7 +798,7 @@ end
 -- The two spellings that name a declaration rather than one of its values take no
 -- arguments at all. A defaulted trailing parameter may also be left out, which
 -- typeleveltest's aDefaultedTypeParameterMayBeLeftOut pins.
-function M.aDeclarationWitnessTakesNoArguments()
+function M.aDeclarationWitnessTakesNoArguments(): nil
     clean(
         table.concat(
             {
@@ -816,7 +817,7 @@ end
 -- Inside its own body a generic declaration means itself applied to its own
 -- parameters, so the recursive field its reference documents carries the argument the
 -- construction inferred rather than losing it.
-function M.aGenericDeclarationStandsForItsOwnInstantiationInItsBody()
+function M.aGenericDeclarationStandsForItsOwnInstantiationInItsBody(): nil
     local node = table.concat({"local record Node<T>", "   value: T", "   next: Node?", "end",}, "\n") .. "\n"
     clean(
         node

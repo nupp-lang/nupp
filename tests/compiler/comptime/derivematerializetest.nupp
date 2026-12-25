@@ -1,14 +1,15 @@
-local providers = require("nupp.compiler.comptime.materialize.providers")
-local derive = require("nupp.compiler.comptime.materialize.derive")
+local loader: any = require
+local providers: any = loader("nupp.compiler.comptime.materialize.providers")
+local derive: any = loader("nupp.compiler.comptime.materialize.derive")
 
-local function evaluator()
+local function evaluator(): (any, any)
     local state, env = {}, {}
     providers.installEvaluator(state, env)
 
     return state, env.types.derive
 end
 
-local function invoke(state, intrinsic, ...)
+local function invoke(state: any, intrinsic: any, ...): ...any
     local arguments = {n = select("#", ...), ...}
 
     return state.intrinsics[intrinsic](nil, arguments)
@@ -16,7 +17,7 @@ end
 
 local M = {}
 
-function M.rejectsSparseRecipeArrays()
+function M.rejectsSparseRecipeArrays(): nil
     local state, library = evaluator()
     local receiver = assert(invoke(state, library.receiver))
     local sparse = {[1] = receiver, [2] = receiver, [4] = receiver}
@@ -30,7 +31,7 @@ function M.rejectsSparseRecipeArrays()
     assert(resultFailure and resultFailure.code == "NUPP2810", "sparse effects used the wrong diagnostic")
 end
 
-function M.ordersBooleanViewKeysDeterministically()
+function M.ordersBooleanViewKeysDeterministically(): nil
     local keys = {}
     local iterator = derive.sortedPairs({[true] = "yes", [false] = "no"}, false, function(value)
         return value
@@ -46,7 +47,7 @@ function M.ordersBooleanViewKeysDeterministically()
     assert(keys[1] == false and keys[2] == true, "derive views do not order boolean keys")
 end
 
-function M.rejectsUnreadableFieldsAndDuplicateParameterNames()
+function M.rejectsUnreadableFieldsAndDuplicateParameterNames(): nil
     local state, library = evaluator()
     local field = {}
     state.opaque[field] = {provider = "derive", family = "Field", payload = {readable = false}}
@@ -66,7 +67,7 @@ function M.rejectsUnreadableFieldsAndDuplicateParameterNames()
     assert(memberFailure and memberFailure.code == "NUPP2810", "duplicate parameters used the wrong diagnostic")
 end
 
-function M.revalidatesMutableRecipeInputsAtFinalization()
+function M.revalidatesMutableRecipeInputsAtFinalization(): nil
     local state, library = evaluator()
     local receiver = assert(invoke(state, library.receiver))
     local arguments = {receiver, receiver}
@@ -84,7 +85,7 @@ function M.revalidatesMutableRecipeInputsAtFinalization()
     assert(finalizeFailure and finalizeFailure.code == "NUPP2810", "mutated recipe used the wrong diagnostic")
 end
 
-function M.canonicalInfoAndFieldKeysRetireAliasesWithoutRewritingUserViews()
+function M.canonicalInfoAndFieldKeysRetireAliasesWithoutRewritingUserViews(): nil
     local state = evaluator()
     local ownerType, interfaceType, readType, writeType = {}, {}, {}, {}
     local input = {

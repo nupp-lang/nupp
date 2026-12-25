@@ -1,20 +1,21 @@
+local loader: any = require
 local testAssert = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local program = require("program")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local program: any = loader("program")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function checked(source)
+local function checked(source: any): (any, any)
     local result = parser.parse(source, "switch-test.nupp")
     testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "switch source parses")
     local diagnostics = check.check(result, "switch-test.nupp", env)
     return result, diagnostics
 end
 
-local function diagnosticCodes(source)
+local function diagnosticCodes(source: any): (any, any)
     local _, diagnostics = checked(source)
     local codes = {}
     for _, diagnostic in ipairs(diagnostics) do
@@ -24,7 +25,7 @@ local function diagnosticCodes(source)
     return table.concat(codes, " "), diagnostics
 end
 
-local function run(source)
+local function run(source: any): ...any
     local result, diagnostics = checked(source)
     testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "switch source checks")
 
@@ -35,7 +36,7 @@ local M = {}
 
 -- `any` fits every case without any case covering it, so a switch over an `any`
 -- selector keeps its `else` and needs one, as the reference says of open types.
-function M.anAnySelectorNeedsItsElse()
+function M.anAnySelectorNeedsItsElse(): nil
     local record = "local record R\n    v: integer\nend\n"
     testAssert.eq(
         run(
@@ -71,7 +72,7 @@ function M.anAnySelectorNeedsItsElse()
     )
 end
 
-function M.staticCasesAreExhaustiveAndRun()
+function M.staticCasesAreExhaustiveAndRun(): nil
     local first, second, third = run(
         table.concat(
             {
@@ -92,7 +93,7 @@ function M.staticCasesAreExhaustiveAndRun()
     testAssert.eq(third, "redirect")
 end
 
-function M.aDiscriminantCaseNarrowsTheValueItBelongsTo()
+function M.aDiscriminantCaseNarrowsTheValueItBelongsTo(): nil
     -- `case "circle"` on `s.kind` selects the members of `s` whose `kind` admits
     -- it, the way `if s.kind == "circle"` does, through a copy of the field too.
     local SHAPES = table.concat(
@@ -152,7 +153,7 @@ function M.aDiscriminantCaseNarrowsTheValueItBelongsTo()
     assert(codes:match("^NUPP2004[ NUPP2004]*$"), "only missing fields: " .. codes)
 end
 
-function M.typeBindingsAndDestructuringRun()
+function M.typeBindingsAndDestructuringRun(): nil
     local circle, text = run(
         table.concat(
             {
@@ -174,7 +175,7 @@ function M.typeBindingsAndDestructuringRun()
     testAssert.eq(text, 3)
 end
 
-function M.blockArmsYieldWithoutChangingReturn()
+function M.blockArmsYieldWithoutChangingReturn(): nil
     local one, other, early = run(
         table.concat(
             {
@@ -200,7 +201,7 @@ function M.blockArmsYieldWithoutChangingReturn()
     testAssert.eq(early, "early")
 end
 
-function M.staticExpressionArmsWorkAtComptime()
+function M.staticExpressionArmsWorkAtComptime(): nil
     local selected = run(
         table.concat(
             {
@@ -220,7 +221,7 @@ function M.staticExpressionArmsWorkAtComptime()
     testAssert.eq(selected, "redirect")
 end
 
-function M.liftingPreservesEagerEvaluationOrder()
+function M.liftingPreservesEagerEvaluationOrder(): nil
     local order, value = run(
         table.concat(
             {
@@ -245,7 +246,7 @@ function M.liftingPreservesEagerEvaluationOrder()
     testAssert.eq(value, 6)
 end
 
-function M.liftingPreservesAssignmentTargetOrder()
+function M.liftingPreservesAssignmentTargetOrder(): nil
     local order, value = run(
         table.concat(
             {
@@ -272,7 +273,7 @@ function M.liftingPreservesAssignmentTargetOrder()
     testAssert.eq(value, 9)
 end
 
-function M.yieldCompletesCleanupBeforeTheSwitchContinues()
+function M.yieldCompletesCleanupBeforeTheSwitchContinues(): nil
     local value, events = run(
         table.concat(
             {
@@ -303,7 +304,7 @@ function M.yieldCompletesCleanupBeforeTheSwitchContinues()
     testAssert.eq(events, "close,after")
 end
 
-function M.nestedSwitchesStayAtTheirStatementBoundary()
+function M.nestedSwitchesStayAtTheirStatementBoundary(): nil
     local order, value = run(
         table.concat(
             {
@@ -332,7 +333,7 @@ function M.nestedSwitchesStayAtTheirStatementBoundary()
     testAssert.eq(value, 8)
 end
 
-function M.lazyPlacementIsSupported()
+function M.lazyPlacementIsSupported(): nil
     local value = run(
         table.concat(
             {
@@ -350,7 +351,7 @@ function M.lazyPlacementIsSupported()
     testAssert.eq(value, 1)
 end
 
-function M.denseIntegerMapsHandleEveryKindOfMiss()
+function M.denseIntegerMapsHandleEveryKindOfMiss(): nil
     local one, four, fraction, negative, far, nan, infinity = run(
         table.concat(
             {
@@ -378,7 +379,7 @@ function M.denseIntegerMapsHandleEveryKindOfMiss()
     testAssert.eq(infinity, "miss")
 end
 
-function M.stringAndSparseMapsHandleHitsAndMisses()
+function M.stringAndSparseMapsHandleHitsAndMisses(): nil
     local lines = {"local function word(value: string): string?", "   return switch value do",}
     for index = 1, 8 do
         lines[#lines + 1] = ("      case 'k%d' -> %s"):format(index, index == 3 and "nil" or ("'v%d'"):format(index))
@@ -403,7 +404,7 @@ function M.stringAndSparseMapsHandleHitsAndMisses()
     testAssert.eq(sparseMiss, 0)
 end
 
-function M.recordCasesMatchWithAndWithoutANilMember()
+function M.recordCasesMatchWithAndWithoutANilMember(): nil
     local safe = table.concat(
         {
             "local record First value: integer end",
@@ -436,7 +437,7 @@ function M.recordCasesMatchWithAndWithoutANilMember()
     testAssert.eq(run(open), 0)
 end
 
-function M.manySwitchesInOneChunkEachAnswer()
+function M.manySwitchesInOneChunkEachAnswer(): nil
     local lines = {}
     for functionIndex = 1, 34 do
         lines[
@@ -458,7 +459,7 @@ function M.manySwitchesInOneChunkEachAnswer()
     testAssert.eq(nilResult, nil)
 end
 
-function M.aNestedSwitchMaySupplyAnotherSwitchSelector()
+function M.aNestedSwitchMaySupplyAnotherSwitchSelector(): nil
     local first, fourth, missing = run(
         table.concat(
             {
@@ -487,7 +488,7 @@ function M.aNestedSwitchMaySupplyAnotherSwitchSelector()
     testAssert.eq(missing, "missing")
 end
 
-function M.aNestedArmStaysLazyAndPlansIndependently()
+function M.aNestedArmStaysLazyAndPlansIndependently(): nil
     local source = table.concat(
         {
             "local reads = 0",
@@ -526,7 +527,7 @@ function M.aNestedArmStaysLazyAndPlansIndependently()
     testAssert.eq(after, 1, "the selected nested selector runs once")
 end
 
-function M.anOpenUnionKeepsAskingForItsElseArm()
+function M.anOpenUnionKeepsAskingForItsElseArm(): nil
     local source = table.concat(
         {
             "local type Status = 'on' | 'off' | types.nonexhaustive()",
@@ -566,7 +567,7 @@ function M.anOpenUnionKeepsAskingForItsElseArm()
     testAssert.eq(closed, "", "a closed union is exhaustive once every member is a case")
 end
 
-function M.anOpenUnionDoesNotFitTheMembersItLists()
+function M.anOpenUnionDoesNotFitTheMembersItLists(): nil
     local narrowing = diagnosticCodes(
         table.concat(
             {
@@ -589,7 +590,7 @@ function M.anOpenUnionDoesNotFitTheMembersItLists()
     testAssert.eq(arguments, "NUPP2421", "the open member takes no arguments")
 end
 
-function M.numericCasesUseExactRuntimeEquality()
+function M.numericCasesUseExactRuntimeEquality(): nil
     for _, case in ipairs({
         {"1, 1.0", true},
         {"0, -0.0", true},
@@ -602,13 +603,15 @@ function M.numericCasesUseExactRuntimeEquality()
         {"1, '1'", false},
     }) do
         local codes = diagnosticCodes(
-            "local selector: any = 0\nlocal value = switch selector do case " .. case[1] .. " -> 1 else -> 0 end"
+            "local selector: any = 0\nlocal value = switch selector do case " .. tostring(
+                case[1]
+            ) .. " -> 1 else -> 0 end"
         )
-        testAssert.eq(codes, case[2] and "NUPP2138" or "", case[1])
+        testAssert.eq(codes, case[2] and "NUPP2138" or "", tostring(case[1]))
     end
 end
 
-function M.switchDiagnosticsAreSpecific()
+function M.switchDiagnosticsAreSpecific(): nil
     local missing = diagnosticCodes(
         table.concat(
             {
@@ -657,7 +660,7 @@ local value = switch selector do case "\x61", "a" -> 1 else -> 0 end]]
     testAssert.eq(never, "")
 end
 
-local function leanSwitch(source, expected)
+local function leanSwitch(source: any, expected: any): any
     local result = parser.parse(source, "lean-switch.nupp")
     testAssert.eq(#result.errors, 0, "lean switch parses")
     local diagnostics = check.check(result, "lean-switch.nupp", env)
@@ -665,7 +668,7 @@ local function leanSwitch(source, expected)
     testAssert.eq(program.run(result, "lean_switch", "lean-switch.nupp"), expected)
 end
 
-function M.directLocalSwitchUsesItsDestinationAndLocalSelector()
+function M.directLocalSwitchUsesItsDestinationAndLocalSelector(): nil
     leanSwitch(
         [[
 local function formatStatus(status: number): string return tostring(status) end
@@ -683,7 +686,7 @@ return choose(200) .. ':' .. choose(301) .. ':' .. choose(500)
     )
 end
 
-function M.directSwitchKeepsOuterNamesInScope()
+function M.directSwitchKeepsOuterNamesInScope(): nil
     leanSwitch(
         [[
 local text = 'outer'
@@ -698,7 +701,7 @@ return text
     )
 end
 
-function M.computedSwitchSelectorStillRunsOnce()
+function M.computedSwitchSelectorStillRunsOnce(): nil
     leanSwitch(
         [[
 local reads = 0
@@ -717,7 +720,7 @@ return text .. ':' .. tostring(reads)
     )
 end
 
-function M.mapInitializesItsDestinationBeforeItEntersScope()
+function M.mapInitializesItsDestinationBeforeItEntersScope(): nil
     leanSwitch(
         [[
 local label: number = 10
@@ -735,7 +738,7 @@ return label
     )
 end
 
-function M.directMapPreservesNilFalseAndMissingKeys()
+function M.directMapPreservesNilFalseAndMissingKeys(): nil
     leanSwitch(
         [[
 local function lookup(key: number): string
@@ -754,7 +757,7 @@ return lookup(1) .. ':' .. lookup(2) .. ':' .. lookup(3) .. ':' .. lookup(9)
     )
 end
 
-function M.earlyDestinationDoesNotShadowAnArmLocalOrClosure()
+function M.earlyDestinationDoesNotShadowAnArmLocalOrClosure(): nil
     leanSwitch(
         [[
 local text = 'outer'
@@ -769,7 +772,7 @@ return text
     )
 end
 
-function M.destinationDoesNotShadowCompilerIntroducedBuiltins()
+function M.destinationDoesNotShadowCompilerIntroducedBuiltins(): nil
     leanSwitch(
         [[
 local function choose(status: number): string
@@ -785,7 +788,7 @@ return choose(200)
     )
 end
 
-function M.blockArmLocalsKeepTheirOwnScope()
+function M.blockArmLocalsKeepTheirOwnScope(): nil
     leanSwitch(
         [[
 local function choose(status: number): string
@@ -804,7 +807,7 @@ return choose(200)
     )
 end
 
-function M.constSwitchResultsKeepASingleInitialization()
+function M.constSwitchResultsKeepASingleInitialization(): nil
     leanSwitch(
         [[
 local function choose(status: number): string
@@ -820,7 +823,7 @@ return choose(200)
     )
 end
 
-function M.mappedComputedSelectorStillRunsOnce()
+function M.mappedComputedSelectorStillRunsOnce(): nil
     leanSwitch(
         [[
 local calls = 0
@@ -839,7 +842,7 @@ return label .. ':' .. tostring(calls)
     )
 end
 
-function M.guardedArmRunsOnlyWhenItsPredicateHolds()
+function M.guardedArmRunsOnlyWhenItsPredicateHolds(): nil
     local even, odd, other = run(
         [[
 local function classify(n: integer): string
@@ -857,7 +860,7 @@ return classify(2), classify(3), classify(9)
     testAssert.eq(other, "big")
 end
 
-function M.guardedArmProvesNoCoverage()
+function M.guardedArmProvesNoCoverage(): nil
     -- The only arm naming `true` declines it whenever the guard is false, so the
     -- selector is still open and the switch is not exhaustive.
     testAssert.eq(
@@ -876,7 +879,7 @@ return f(true)
     )
 end
 
-function M.guardedArmDoesNotShadowTheArmBelowIt()
+function M.guardedArmDoesNotShadowTheArmBelowIt(): nil
     testAssert.eq(
         diagnosticCodes(
             [[
@@ -894,7 +897,7 @@ return f(1)
     )
 end
 
-function M.repeatedValueAfterAnUnguardedArmIsStillADuplicate()
+function M.repeatedValueAfterAnUnguardedArmIsStillADuplicate(): nil
     testAssert.eq(
         diagnosticCodes(
             [[
@@ -912,7 +915,7 @@ return f(1)
     )
 end
 
-function M.aGuardReadsTheArmsOwnBindings()
+function M.aGuardReadsTheArmsOwnBindings(): nil
     local big, small = run(
         [[
 local record Box
@@ -932,7 +935,7 @@ return g(Box(n = 50)), g(Box(n = 1))
     testAssert.eq(small, "box 1")
 end
 
-function M.aBareNameGuardIsNotAShortFunction()
+function M.aBareNameGuardIsNotAShortFunction(): nil
     -- `where b -> 'yes'` is a guard and an arm result. Reading it as a short
     -- function taking `b` is the collision that rules out spelling this `and`.
     local yes, no = run(
@@ -950,7 +953,7 @@ return f(true), f(false)
     testAssert.eq(no, "no")
 end
 
-function M.aGuardStillAdmitsALambdaInsideBrackets()
+function M.aGuardStillAdmitsALambdaInsideBrackets(): nil
     local found, missing = run(
         [[
 local function any(xs: {integer}, f: function(integer): boolean): boolean
@@ -972,7 +975,7 @@ return f({5}), f({1})
     testAssert.eq(missing, "missing")
 end
 
-function M.breakInsideAGuardedArmStillLeavesTheEnclosingLoop()
+function M.breakInsideAGuardedArmStillLeavesTheEnclosingLoop(): nil
     -- The guarded lowering jumps to a label rather than wrapping the arms in a
     -- loop, which is what keeps an arm's own `break` bound to the `for` above it.
     local found = run(
@@ -997,7 +1000,7 @@ return firstBig({1, 5, 20, 30})
     testAssert.eq(found, 20)
 end
 
-function M.guardedSwitchesNest()
+function M.guardedSwitchesNest(): nil
     local both, outer, neither = run(
         [[
 local function nested(a: integer, b: integer): string
@@ -1019,11 +1022,11 @@ end
 
 -- A task's status is a closed union, so a switch naming its five states is complete,
 -- and one missing a state is caught where it is written.
-function M.aTaskStatusSwitchNeedsNoElse()
-    local here = require("helpers.paths").tests
-    local env = require("nupp.compiler.project.env").new(here .. "/..")
+function M.aTaskStatusSwitchNeedsNoElse(): nil
+    local here = loader("helpers.paths").tests
+    local env = loader("nupp.compiler.project.env").new(here .. "/..")
 
-    local function diagnosticCodes(source)
+    local function diagnosticCodes(source: any): ...any
         local result = parser.parse(source, "switch-test.nupp")
         testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "switch source parses")
         local codes = {}
@@ -1059,7 +1062,7 @@ function M.aTaskStatusSwitchNeedsNoElse()
     testAssert.eq(diagnosticCodes(status), "", "tasks.Status names the same union")
 end
 
-function M.bareNamedConstantsSelectStaticArms()
+function M.bareNamedConstantsSelectStaticArms(): nil
     local first, second, third, fourth = run(
         [[
 const RETURN: 17 = 17
@@ -1084,7 +1087,7 @@ return choose(RETURN), choose(CALL), choose(TAIL_CALL), choose(20)
     testAssert.eq(fourth, "other")
 end
 
-function M.namedCasesKeepGuardsParenthesesAndResultLambdas()
+function M.namedCasesKeepGuardsParenthesesAndResultLambdas(): nil
     local first, second, third = run(
         [[
 const READ: "read" = "read"
@@ -1105,7 +1108,7 @@ return choose(READ, true), choose(READ, false), choose(WRITE, false)
     testAssert.eq(third, "write")
 end
 
-function M.bareNonconstantCaseRemainsACheckerError()
+function M.bareNonconstantCaseRemainsACheckerError(): nil
     local codes = diagnosticCodes(
         [[
 local dynamic: integer = 17
@@ -1121,7 +1124,7 @@ end
 -- Negative minima with holes, named constants read through one selector
 -- evaluation, sparse labels, and a floating selector all answer as a chain of
 -- equality tests would.
-function M.switchesAnswerAsEqualityTestsWould()
+function M.switchesAnswerAsEqualityTestsWould(): nil
     for _, case in ipairs({
         {
             [[
@@ -1187,7 +1190,7 @@ return f(2.0) + f(2.5)
     }) do
         local result, diagnostics = checked(case[1])
         testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "switch source checks")
-        testAssert.eq(program.run(result, "switch_table_test", "switch-table-test.nupp"), case[2], case[1])
+        testAssert.eq(program.run(result, "switch_table_test", "switch-table-test.nupp"), case[2], tostring(case[1]))
     end
 end
 

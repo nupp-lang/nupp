@@ -1,12 +1,13 @@
 -- Table-driven capability laundering matrix. Each row is a language transport, not a
 -- diagnostic spelling: accepted rows must keep the obligation usable exactly once;
 -- rejected rows must stop weakening at the first unsafe boundary.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
-local T = require("nupp.compiler.types")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local T: any = loader("nupp.compiler.types")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 -- A terminal named in a type is resolved where the type is, so it has to be
@@ -20,7 +21,7 @@ local RESOURCE = table.concat(
     "\n"
 )
 
-local function diagnostics(source)
+local function diagnostics(source: any): ...any
     local result = parser.parse(RESOURCE .. "\n" .. source, "ownership-flow.nupp")
     assert(#result.errors == 0, result.errors[1] and result.errors[1].msg)
     return check.check(result, "ownership-flow.nupp", env)
@@ -131,20 +132,20 @@ own.drop(box)
 
 local M = {}
 
-function M.everyTransportEitherPreservesOrRejectsCapability()
+function M.everyTransportEitherPreservesOrRejectsCapability(): nil
     for _, row in ipairs(ROWS) do
         local found = diagnostics(row[3])
         if row[2] then
-            assert(#found == 0, row[1] .. " unexpectedly rejected: " .. tostring(found[1] and found[1].code))
+            assert(#found == 0, tostring(row[1]) .. " unexpectedly rejected: " .. tostring(found[1] and found[1].code))
         else
-            assert(#found > 0, row[1] .. " laundered an obligation")
+            assert(#found > 0, tostring(row[1]) .. " laundered an obligation")
         end
     end
 end
 
 -- Stable test-only fixture shape for the semantic ValueSlot carrier. This deliberately
 -- is not a reflection API available to programs.
-function M.capabilityFixtureKeepsPayloadAndOrderedDischargeSeparate()
+function M.capabilityFixtureKeepsPayloadAndOrderedDischargeSeparate(): nil
     local first = T.functionCleanup("flow:first", "first")
     local second = T.functionCleanup("flow:second", "second")
     local owner = T.affine(T.string, {first, second})
@@ -164,7 +165,7 @@ function M.capabilityFixtureKeepsPayloadAndOrderedDischargeSeparate()
     assert(fixture.cleanup[1] == first.id and fixture.cleanup[2] == second.id)
 end
 
-function M.ordinaryCapabilityKeepsCanonicalIdentityAndIgnoresNonflowFacts()
+function M.ordinaryCapabilityKeepsCanonicalIdentityAndIgnoresNonflowFacts(): nil
     local empty = T.capability(T.string)
     local facts = {}
     assert(T.capability(T.integer, facts) == empty)
@@ -175,7 +176,7 @@ function M.ordinaryCapabilityKeepsCanonicalIdentityAndIgnoresNonflowFacts()
     assert(next(facts) == nil, "reading capability must not add facts")
 end
 
-function M.capabilityRechecksAliasedAndInheritedFlowFacts()
+function M.capabilityRechecksAliasedAndInheritedFlowFacts(): nil
     local facts, root = {}, {}
     local alias = facts
     local empty = T.capability(T.string, facts)
@@ -195,7 +196,7 @@ function M.capabilityRechecksAliasedAndInheritedFlowFacts()
     assert(#empty.loans == 0 and #empty.anchors == 0 and #empty.retentions == 0)
 end
 
-function M.emptyFactsPreserveOwnershipQualifiers()
+function M.emptyFactsPreserveOwnershipQualifiers(): nil
     local empty = T.capability(T.string)
     local borrowed = T.capability(T.borrowed(T.string), {})
     local pinned = T.capability(T.pinned(T.string), {})

@@ -1,17 +1,18 @@
-local fixture = require("helpers.formatcli")
-local tempProject = fixture.tempProject
-local readFile = fixture.readFile
-local run = fixture.run
-local lines = fixture.lines
-local UNFORMATTED = fixture.UNFORMATTED
-local FORMATTED = fixture.FORMATTED
+local loader: any = require
+local fixture: any = loader("helpers.formatcli")
+local tempProject: any = fixture.tempProject
+local readFile: any = fixture.readFile
+local run: any = fixture.run
+local lines: any = fixture.lines
+local UNFORMATTED: any = fixture.UNFORMATTED
+local FORMATTED: any = fixture.FORMATTED
 
 local M = {}
 
 -- With nothing named, the project is the subject, and the answer is which of
 -- its files are not formatted — not forty files printed to stdout, which
 -- answers nothing anybody asked.
-function M.reportsTheProjectFilesThatAreNotFormatted()
+function M.reportsTheProjectFilesThatAreNotFormatted(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
         ["src/messy.nupp"] = UNFORMATTED,
@@ -21,11 +22,11 @@ function M.reportsTheProjectFilesThatAreNotFormatted()
     assert(not ok, "an unformatted project is a failure, so a build can gate")
     assert(lines(out) == "src/messy.nupp", "only the file that is not formatted is named: " .. lines(out))
     assert(readFile(dir .. "/src/messy.nupp") == UNFORMATTED, "and nothing is rewritten without --write")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- The same question answered by fixing it, which still says what it touched.
-function M.writesTheProjectAndSaysWhatItChanged()
+function M.writesTheProjectAndSaysWhatItChanged(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
         ["src/messy.nupp"] = UNFORMATTED,
@@ -42,10 +43,10 @@ function M.writesTheProjectAndSaysWhatItChanged()
 
     local again, againOk = run(dir, "fmt")
     assert(againOk and again == "", "and a formatted project reports nothing: " .. again)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.aFailedAtomicRewriteLeavesTheSourceWhole()
+function M.aFailedAtomicRewriteLeavesTheSourceWhole(): nil
     if package.config:sub(1, 1) == "\\" then
         require("assert").suite.skip("POSIX directory permissions provide this failure seam")
     end
@@ -61,10 +62,10 @@ function M.aFailedAtomicRewriteLeavesTheSourceWhole()
     )
 
     assert(os.execute("chmod 755 '" .. dir .. "/locked'") == 0)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.refusesRetiredInputsWithoutRewritingThem()
+function M.refusesRetiredInputsWithoutRewritingThem(): nil
     local dir = tempProject({["nupp.lua"] = 'return { include = { "src" } }\n', ["src/decls.d.nupp"] = UNFORMATTED,})
     for _, command in ipairs({"fmt -w", "fmt -w src/decls.d.nupp"}) do
         local out, ok = run(dir, command)
@@ -72,13 +73,13 @@ function M.refusesRetiredInputsWithoutRewritingThem()
         assert(out:find("decls.nupp", 1, true), out)
         assert(readFile(dir .. "/src/decls.d.nupp") == UNFORMATTED)
     end
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A project that declares no include roots is its own root — and that is the
 -- case where the exclusions matter, because the tree then holds build output
 -- and whatever a dot-directory is keeping.
-function M.aProjectWithNoIncludeRootsIsItsOwnRoot()
+function M.aProjectWithNoIncludeRootsIsItsOwnRoot(): nil
     local dir = tempProject({
         ["main.nupp"] = UNFORMATTED,
         ["build/generated.nupp"] = UNFORMATTED,
@@ -92,12 +93,12 @@ function M.aProjectWithNoIncludeRootsIsItsOwnRoot()
         "generated output is not rewritten to tidy what nobody wrote"
     )
     assert(readFile(dir .. "/.worktrees/other/copy.nupp") == UNFORMATTED, "and neither is somebody else's bookkeeping")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- The manifest says where a project's source lives, so a file outside those
 -- roots is not the project's to rewrite.
-function M.leavesFilesOutsideTheIncludeRootsAlone()
+function M.leavesFilesOutsideTheIncludeRootsAlone(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
         ["src/messy.nupp"] = UNFORMATTED,
@@ -113,13 +114,13 @@ function M.leavesFilesOutsideTheIncludeRootsAlone()
     local named, namedOk = run(dir, "fmt -w examples/demo.nupp")
     assert(namedOk and named == "", "naming it formats it quietly: " .. named)
     assert(readFile(dir .. "/examples/demo.nupp") == FORMATTED, "and rewrites it")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- Named files keep the filter behaviour they had: the text comes out whether or
 -- not it changed, because a filter that sometimes emits nothing is a filter
 -- that sometimes empties a file.
-function M.namedFilesStillWriteToStdout()
+function M.namedFilesStillWriteToStdout(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
         ["src/messy.nupp"] = UNFORMATTED,
@@ -133,12 +134,12 @@ function M.namedFilesStillWriteToStdout()
     assert(messyOk, "and so does one that is not")
     assert(messyOut == FORMATTED, "formatted on the way out")
     assert(readFile(dir .. "/src/messy.nupp") == UNFORMATTED, "with the file itself untouched")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- `--check` asks the question of whatever it was given, so a build can gate on
 -- the files a change touched rather than on the whole project.
-function M.checkReportsNamedFilesWithoutWritingThem()
+function M.checkReportsNamedFilesWithoutWritingThem(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
         ["src/messy.nupp"] = UNFORMATTED,
@@ -159,18 +160,18 @@ function M.checkReportsNamedFilesWithoutWritingThem()
         not outsideOk and lines(outside) == "examples/demo.nupp",
         "a named file is checked wherever it is: " .. lines(outside)
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- One fixes the formatting and the other reports it, so asking for both is
 -- refused rather than resolved in whichever order the flags were read.
-function M.checkAndWriteTogetherAreRefused()
+function M.checkAndWriteTogetherAreRefused(): nil
     local dir = tempProject({["nupp.lua"] = 'return { include = { "src" } }\n', ["src/messy.nupp"] = UNFORMATTED,})
     local out, ok = run(dir, "fmt --check -w")
     assert(not ok, "the combination is refused")
     assert(out:find("opposite", 1, true), "and says why: " .. out)
     assert(readFile(dir .. "/src/messy.nupp") == UNFORMATTED, "with nothing written on the way out")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 return M
