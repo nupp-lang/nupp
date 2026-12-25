@@ -144,15 +144,15 @@ densecstwalktest              | port        | -                     | the compil
 deriveacceptancetest          | port        | -                     | comptime and derive: replaces compiler configuration boilerplate
 derivediagnostictest          | port        | -                     | comptime and derive: reports provider and schema failures at the declaration; requires resolved provider symbols
 deriveemissiontest            | port        | -                     | comptime and derive: records the exact runtime feature manifest; delimits the runtime from an emitted first line
-deriveexportprovidertest      | port        | -                     | comptime and derive: attaches a derive through an export wrapper; publishes an exported record as its witness
-deriveexternalprovidertest    | port        | -                     | comptime and derive: runs a provider naming its own module from outside the project; drop the process starts a direct call can replace
+deriveexportprovidertest      | keep        | -                     | comptime and derive: attaches a derive through an export wrapper; publishes an exported record as its witness
+deriveexternalprovidertest    | keep        | -                     | comptime and derive: runs a provider naming its own module from outside the project
 deriveidentitytest            | port        | -                     | comptime and derive: rechecking a derived declaration is idempotent; fingerprints debug annotation changes
-deriveinternalprovidertest    | port        | -                     | comptime and derive: declared providers preserve names columns and witness capabilities
+deriveinternalprovidertest    | keep        | -                     | comptime and derive: declared providers preserve names columns and witness capabilities
 derivelimittest               | port        | -                     | comptime and derive: bounds fields and semantic recipe nodes at their exact limits; cancels without publishing a partial recipe and recovers
 derivemanifesttest            | port        | -                     | comptime and derive: matches manifest and build cache json corpora
 derivematerializetest         | port        | -                     | comptime and derive: rejects sparse recipe arrays; orders boolean view keys deterministically
-deriveprovidertest            | port        | -                     | comptime and derive: runs the public comptime forwarding recipe end to end
-derivepublicprovidertest      | port        | -                     | comptime and derive: runs a provider that declares its own member; a package reads its derive data through reflection
+deriveprovidertest            | keep        | -                     | comptime and derive: runs the public comptime forwarding recipe end to end
+derivepublicprovidertest      | keep        | -                     | comptime and derive: runs a provider that declares its own member; a package reads its derive data through reflection
 derivetecstest                | port        | -                     | comptime and derive: runs the external tecs mcp request corpus
 derivetest                    | port        | -                     | comptime and derive: constructs fresh mutable defaults; supports nested and bounded generic debug records
 diagnosticgoldentest          | port        | -                     | the tools: Curated diagnostic messages are reviewed as one artifact; drop the process starts a direct call can replace
@@ -444,7 +444,7 @@ templateremotetest            | port        | -                     | the projec
 templateresolutiontest        | port        | -                     | the project templates: a bare name is a built in; no argument is the default template
 templateresourcetest          | port        | -                     | the project templates: every built in template file is staged by the manifest; the built ins are the templates that are there
 templatesandboxtest           | port        | -                     | the project templates: a template cannot rebind the planners libraries; the path check does not ask the shared string library
-templatesubstitutiontest      | port        | -                     | the project templates: substitution fills declared names; a doubled dollar is a literal opener
+templatesubstitutiontest      | keep        | -                     | the project templates: substitution fills declared names; a doubled dollar is a literal opener
 templatetest                  | port        | -                     | the project templates: the app template checks builds tests and runs
 templatetreetest              | port        | -                     | the project templates: git directories are pruned at every depth; a symlink is reported rather than followed; drop the process starts a direct call can replace
 templatevariabletest          | port        | -                     | the project templates: a declared pattern is enforced in the templates own words; module name is the project name in luacase

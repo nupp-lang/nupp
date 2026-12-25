@@ -639,7 +639,6 @@ integration/templates/contracts/paths
 integration/templates/contracts/resolution
 integration/templates/contracts/resources
 integration/templates/contracts/sandbox
-integration/templates/contracts/substitution
 integration/templates/contracts/tree
 integration/templates/contracts/variables
 nupp/runtime
@@ -814,6 +813,8 @@ enable("repository", [[
 nupp/compiler
 nupp/digest
 nupp/serde/yaml
+nupp/tools/cli
+nupp/tools/template
 nupp/compiler/queries
 nupp/compiler/s0
 nupp/test
@@ -943,7 +944,6 @@ local processes = {
         templateresolutiontest = "exit codes",
         templateresourcetest = "exit codes",
         templatesandboxtest = "exit codes",
-        templatesubstitutiontest = "exit codes",
         templatetest = "exit codes",
         templatetreetest = "exit codes",
         templatevariabletest = "exit codes",
