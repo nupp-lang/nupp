@@ -72,9 +72,12 @@ export function imports(root: any): {any}
             local loader = node.exprs[1]
             local arguments = loader.args and loader.args.exprs or {}
             local argument = arguments[1]
-            local token = argument and (argument.kind == "string" or argument.kind == "dedentString") and argument.token
+            local literal = argument
+                and (argument.kind == "string" or argument.kind == "dedentString")
+                and argument.token
                 or #arguments == 0 and loader.args and loader.args.str
-            local text = token and lexer.literalstring(token.text, argument ~= nil and argument.kind == "dedentString")
+            local text = literal
+                and lexer.literalstring(literal.text, argument ~= nil and argument.kind == "dedentString")
             if definition
                 and definition.requiredModule == "ffi"
                 and not definition.reassigned

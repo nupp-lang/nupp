@@ -146,6 +146,13 @@ lints.all = {
         level = "warning",
         summary = "a project module reached by its full path instead of an import"
     ),
+    lints.Lint(
+        name = "false-default",
+        code = "NUPP2521",
+        category = "correctness",
+        level = "error",
+        summary = "an or selection that replaces an explicit false along with nil"
+    ),
 }
 
 -- Both spellings reach the same lint: a name is what a person writes, a code is what

@@ -2199,12 +2199,12 @@ export function import(headerPath: string, opts: Options): string?, {string}, De
         details.bridgeSource = table.concat(bridgeLines, "\n") .. "\n"
     end
 
-    local text = table.concat(out, "\n")
+    local rendered = table.concat(out, "\n")
     local kept: {string} = {}
     for index, warning in ipairs(warnings) do
         kept[index] = warning
     end
-    imported[importKey] = {text = text, warnings = kept, details = details}
+    imported[importKey] = {text = rendered, warnings = kept, details = details}
 
-    return text, warnings, details
+    return rendered, warnings, details
 end

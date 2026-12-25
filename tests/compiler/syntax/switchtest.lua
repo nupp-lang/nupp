@@ -691,11 +691,13 @@ function M.directSwitchKeepsOuterNamesInScope()
         [[
 local text = "outer"
 local status: number = 200
-local text = switch status do
-    case 200 -> text
-    else -> "other"
+do
+    local text = switch status do
+        case 200 -> text
+        else -> "other"
+    end
+    return text
 end
-return text
 ]],
         "outer"
     )
@@ -724,15 +726,17 @@ function M.mapInitializesItsDestinationBeforeItEntersScope()
     leanSwitch(
         [[
 local label: number = 10
-local label = switch label do
-    case 9 -> "tab"
-    case 10 -> "newline"
-    case 11 -> "vertical tab"
-    case 12 -> "form feed"
-    case 13 -> "return"
-    else -> "other"
+do
+    local label = switch label do
+        case 9 -> "tab"
+        case 10 -> "newline"
+        case 11 -> "vertical tab"
+        case 12 -> "form feed"
+        case 13 -> "return"
+        else -> "other"
+    end
+    return label
 end
-return label
 ]],
         "newline"
     )
@@ -762,11 +766,13 @@ function M.earlyDestinationDoesNotShadowAnArmLocalOrClosure()
         [[
 local text = "outer"
 local status: number = 200
-local text = switch status do
-    case 200 -> (function(): string return text end)()
-    else -> "other"
+do
+    local text = switch status do
+        case 200 -> (function(): string return text end)()
+        else -> "other"
+    end
+    return text
 end
-return text
 ]],
         "outer"
     )

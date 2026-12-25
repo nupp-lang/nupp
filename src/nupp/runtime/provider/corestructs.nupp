@@ -233,11 +233,11 @@ export function declare(class: any, spec: any): nil
             return getmetatable(value) == meta
         end
     })
-    local meta = getmetatable(class)
-    if meta == nil then
+    local attached = getmetatable(class)
+    if attached == nil then
         setmetatable(class, {__call = constructor(class, spec)})
-    elseif type(meta) == "table" and rawget(meta, "__call") == nil then
-        rawset(meta, "__call", constructor(class, spec))
+    elseif type(attached) == "table" and rawget(attached, "__call") == nil then
+        rawset(attached, "__call", constructor(class, spec))
     end
 end
 

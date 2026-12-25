@@ -113,13 +113,13 @@ local function run(options: any): integer
         opts.written = written
         opts.diagnostics = diagnostics
     end
-    local code, output, resolved = doc.build(directory, config as Config, settings as Target, opts)
+    local code, rendered, resolved = doc.build(directory, config as Config, settings as Target, opts)
     if asJson then
         report.write({
             ok = code == 0,
             diagnostics = report.diagnosticValues(diagnostics),
             files = written,
-            output = output or "",
+            output = rendered or "",
             kind = resolved or ""
         })
     end

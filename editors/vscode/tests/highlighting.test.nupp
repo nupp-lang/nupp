@@ -266,8 +266,8 @@ cdef function forget(releases value: cstring)
 --                   ^^^^^^^^ storage.modifier.ownership.nupp
 cdef function allocate(out result: voidptr*, size: uint64): int32
 --                     ^^^ storage.modifier.ownership.nupp
-local handle: pinned<cstring>
---            ^^^^^^ support.type.builtin.nupp
+local pinnedHandle: pinned<cstring>
+--                  ^^^^^^ support.type.builtin.nupp
 
 @unsafe do
 -- <- punctuation.definition.annotation.nupp

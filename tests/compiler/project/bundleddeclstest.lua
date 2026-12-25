@@ -661,8 +661,10 @@ end
 local bits: bytes.Bitset = bytes.Bitset(64)
 local values: Pool<Value> = Pool(Value, 4)
 local qualified: table.Pool<Value> = table.Pool(Value, 4)
-local bytes: string = os.randombytes(0)
-return bits, values, qualified, bytes
+do
+    local bytes: string = os.randombytes(0)
+    return bits, values, qualified, bytes
+end
 ]]
     local parsed = parser.parse(source, "final-namespace-homes.nupp")
     testAssert.eq(#parsed.errors, 0)

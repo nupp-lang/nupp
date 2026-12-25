@@ -1,0 +1,128 @@
+--[[
+Refuses a `local` that declares a name its own scope already declares.
+
+Lua lets `local x = 1` be followed by `local x = 2`, and from there the first `x`
+is out of reach. A reader who searches for the name finds two declarations and
+has to work out which one a use means. An inner block may still declare a name
+an outer one holds, since its indentation says where it stops applying.
+
+A function's parameters belong to the scope of its body, as they do in Lua, so
+the body cannot declare one of them again. A loop's variables are outside its
+body. `_` says that a value is not wanted and may be declared any number of
+times.
+
+Which names a block declares is read from the tree as it was parsed, before the
+walk puts any declaration of its own in it. The answer is kept on the tree,
+which an editor checks again after that walk.
+]]
+module nupp.compiler.check.redeclare
+
+local cst = require("nupp.compiler.syntax.cst")
+local lexer = require("nupp.compiler.syntax.lexer")
+local state = require("nupp.compiler.check.state")
+
+local type Redeclaration = {
+    token: lexer.Token,
+    first: lexer.Token,
+    parameter: boolean
+}
+
+-- The declaration an `export` or an annotation stands in front of.
+local function declaration(stat: any): any
+    while stat and (stat.kind == "exportStmt" or stat.kind == "pragmaStmt") do
+        stat = stat.stat
+    end
+
+    return stat
+end
+
+-- Every redeclaration below `root`, in source order.
+local function collect(root: any): {Redeclaration}
+    local found: {Redeclaration} = {}
+    -- Blocks judged with the parameters or the sibling blocks they share a scope with.
+    local judged: {[any]: boolean} = {}
+
+    local function judge(blocks: {any}, params: {any}): nil
+        local first: {[string]: lexer.Token} = {}
+        local parameters: {[string]: boolean} = {}
+
+        local function declare(token: any): nil
+            if not token or token.missing or token.text == "_" then
+                return
+            end
+            local earlier = first[token.text]
+            if earlier then
+                found[#found + 1] = {token = token, first = earlier, parameter = parameters[token.text] == true}
+            else
+                first[token.text] = token
+            end
+        end
+
+        for _, param in ipairs(params) do
+            local token = param.name
+            if token and not first[token.text] then
+                first[token.text], parameters[token.text] = token, true
+            end
+        end
+        for _, block in ipairs(blocks) do
+            judged[block] = true
+            for _, item in ipairs(block.stats or {}) do
+                local stat = declaration(item)
+                if stat and stat.kind == "localFuncStmt" then
+                    declare(stat.name)
+                elseif stat and stat.kind == "localStmt" then
+                    for index, token in ipairs(stat.names or {}) do
+                        -- A type selection declares a type, which is another
+                        -- namespace.
+                        local entry = stat.pattern and stat.pattern[index]
+                        if not (entry and entry.typeOnly) then
+                            declare(token)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local function walk(node: any): nil
+        if not node or cst.isToken(node) then
+            return
+        end
+        if node.kind == "chunk" then
+            judge(node.blocks, {})
+        elseif node.params and node.body and node.body.stats then
+            judge({node.body}, node.params)
+        elseif node.stats and not judged[node] then
+            judge({node}, {})
+        end
+        for _, child in ipairs(node) do
+            walk(child)
+        end
+    end
+
+    walk(root)
+
+    return found
+end
+
+--- Reports every name declared twice in one scope. Called before the walk.
+---
+--- @param c the run's state
+--- @param root the file's tree
+export function check(c: state.Checker, root: any): nil
+    local found: {Redeclaration} = root.redeclarations or collect(root)
+    root.redeclarations = found
+    for _, item in ipairs(found) do
+        local name = item.token.text
+        c.diag("NUPP2159", item.token, ("%s is already declared in this scope"):format(name), nil, {
+            help = item.parameter and "assign to the parameter, or give the new value its own name"
+            or "assign to it, or give the new value its own name",
+            related = {
+                c.related(
+                    item.first,
+                    item.parameter and "the parameter is declared here" or "it is first declared here"
+                )
+            },
+        })
+    end
+end

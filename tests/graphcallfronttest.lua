@@ -313,8 +313,10 @@ function M.localRHSUsesOldBindingsAndRetainsEarlierUnpublishedValue()
         [[
 local function f(value: integer): integer return value end
 local x: integer = 7
-local x: integer, y: integer = 8, f(x)
-return x
+do
+    local x: integer, y: integer = 8, f(x)
+    return x
+end
 ]]
     )
     local call = calls(g)[1].term
