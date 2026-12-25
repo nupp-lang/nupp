@@ -854,6 +854,19 @@ return use
         docs = "docs/learn/projects/build.md#editions",
     },
     {
+        code = "NUPP2157",
+        summary = "A site `nupp migrate --edition 2` cannot rewrite",
+        rule = "The edition 2 migration rewrites what it can follow from the checked types "
+        .. "and reports every other site edition 2 reads differently, with its rule and its "
+        .. "reason, leaving it unchanged: a position held in a name it cannot follow, a "
+        .. "numeric key into a table with no declared type, a string made from bytes, a file "
+        .. "read or C that is used as more than bytes, a long sized name the package declares "
+        .. "as a type of its own, or a constant no edition 2 type holds. Rewrite the site by hand in "
+        .. "edition 2's terms.",
+        related = {"NUPP2152", "NUPP2156"},
+        docs = "docs/learn/projects/build.md#migrating-to-edition-2",
+    },
+    {
         code = "NUPP2154",
         summary = "An empty `{}` in an edition 2 package has no type to take",
         rule = "Edition 2 has no untyped table: a `{}` takes the type its destination expects, "
@@ -879,13 +892,14 @@ return use
     },
     {
         code = "NUPP2156",
-        summary = "A library function that reports a 1-based position is called in an edition 2 package",
-        rule = "Edition 2 positions start at 0. The checker shifts the positions passed to the "
-        .. "library's position functions, but a function whose result is a position, such as "
-        .. "`string.find`, `utf8.offset` or `ipairs` outside a loop header, would answer from 1, "
-        .. "so edition 2 refuses it.",
-        wrong = "local at = string.find(\"ab\", \"b\")\nreturn at\n",
-        right = "local last = (\"ab\"):sub(1, 1)\nreturn last\n",
+        summary = "A library position an edition 2 package cannot count from 0 is used",
+        rule = "Edition 2 positions start at 0. The checker moves the positions passed to the "
+        .. "library's position functions and the ones `string.find` and `utf8.decodeat` report, "
+        .. "but a position capture, `()`, in a constant pattern would still answer from 1, and "
+        .. "a position function the library does not have yet has no edition 2 binding, so "
+        .. "edition 2 refuses both.",
+        wrong = "local at = string.find(\"ab\", \"()b\")\nreturn at\n",
+        right = "local at = string.find(\"ab\", \"b\")\nreturn at\n",
         edition = 2,
         related = {"NUPP2152"},
         docs = "docs/learn/projects/build.md#editions",

@@ -25,8 +25,6 @@ reads an ordinary call:
 module nupp.compiler.check.editionutf8
 
 local T = require("nupp.compiler.types")
-local lexer = require("nupp.compiler.syntax.lexer")
-local cst = require("nupp.compiler.syntax.cst")
 local state = require("nupp.compiler.check.state")
 local members = require("nupp.compiler.types.members")
 
@@ -52,107 +50,14 @@ const BYTES = "bytes"
 --- The module `bytes.Buffer` is declared in.
 const BUFFER_MODULE = "nupp.io.internal.bytes"
 
-local isToken = cst.isToken
+local syntax = require("nupp.compiler.check.editionsyntax")
 
---- The first token of a node, which places what is made in its stead.
-local function firstToken(node: any): any
-    if isToken(node) then
-        return node
-    end
-    for _, child in ipairs(node) do
-        local found = firstToken(child)
-        if found then
-            return found
-        end
-    end
-
-    return nil
-end
-
---- A token at `at`'s position with its own kind and text, copied the way the
---- lexer copies one.
-local function tokenAt(at: any, kind: string, text: string): any
-    local made = lexer.copyToken(at)
-    made.kind = kind
-    made.text = text
-    made.definition = nil
-    made.inferredType = nil
-    made.semanticKind = nil
-    made.triviaFirst, made.triviaCount = 0, 0
-
-    return made
-end
-
-local function nameNode(at: any, text: string): any
-    local token = tokenAt(at, "name", text)
-
-    return {token, kind = "name", token = token}
-end
-
-local function argsNode(at: any, exprs: {any}): any
-    local node: any = {tokenAt(at, "(", "("), kind = "args", exprs = exprs}
-    for _, expr in ipairs(exprs) do
-        node[#node + 1] = expr
-    end
-    node[#node + 1] = tokenAt(at, ")", ")")
-
-    return node
-end
-
---- The global a name resolves to, when it is not shadowed.
-local function globalNamed(c: state.Checker, node: any): string?
-    local token = node and node.kind == "name" and node.token or nil
-    if not token then
-        return nil
-    end
-    local globals = c.env and c.env.globals
-    local global = globals and globals[token.text]
-    if not global then
-        return nil
-    end
-    local entry = c.lookupEntry(token.text)
-    if entry and entry.definition ~= global.definition then
-        return nil
-    end
-
-    return token.text
-end
+local globalNamed = syntax.globalNamed
 
 --- Make `node` the call `require("utf8").check(made)`, where `made` is the call
---- `node` was. The made call keeps every field, so it is typed as it would have
---- been; it is marked so that typing it does not wrap it again.
+--- `node` was, typed as it would have been.
 local function wrap(node: any, check: string): nil
-    local at = firstToken(node)
-    local made: any = {}
-    for key, value in pairs(node) do
-        made[key] = value
-    end
-    made.editionUtf8 = true
-    -- A parsed node is a record of its production; a method call becomes a
-    -- call, so its fields are set raw.
-    for key in pairs(made) do
-        rawset(node, key, nil)
-    end
-    -- The made call stays a record of the production it was.
-    setmetatable(made, getmetatable(node))
-    local stringToken = tokenAt(at, "string", MODULE)
-    local loader: any = {
-        kind = "call",
-        obj = nameNode(at, "require"),
-        args = argsNode(at, {
-            {stringToken, kind = "string", token = stringToken}
-        })
-    }
-    loader[1], loader[2] = loader.obj, loader.args
-    local member = tokenAt(at, "name", check)
-    local callee: any = {loader, tokenAt(at, ".", "."), member, kind = "dotIndex", obj = loader, name = member}
-    local args = argsNode(at, {made})
-    rawset(node, "kind", "call")
-    rawset(node, "obj", callee)
-    rawset(node, "args", args)
-    rawset(node, 1, callee)
-    rawset(node, 2, args)
-    rawset(node, "editionUtf8", true)
+    syntax.wrap(node, MODULE, check, "editionUtf8")
 end
 
 --- Whether every value of `t` is a C string or nil.

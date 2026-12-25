@@ -336,6 +336,11 @@ local record Libraries
 
     --- String manipulation and pattern matching. Every function here is also reachable
     --- as a method on a string value, so `s:upper()` means `string.upper(s)`.
+    ---
+    --- Positions count from 1 in an edition 1 package, as written below, and from 0
+    --- in an edition 2 package, where the checker moves each position `sub`, `byte`,
+    --- `find` and `match` take and the ones `find` reports, so `s:find(p)` reports
+    --- the range `s:sub` reads in either edition.
     string: {
         --- Returns the numeric codes of the characters of `s` from `i` to `j`.
         ---

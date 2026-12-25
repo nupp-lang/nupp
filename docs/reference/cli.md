@@ -1938,26 +1938,30 @@ emitted C, ownership refinements, and supported limits.
 ### `migrate`
 
 ```text [nupp migrate --help]
-Migrates annotated Lua or retired serialization APIs.
+Migrates annotated Lua, retired serialization APIs, or a package's edition.
 
 Annotated Lua moves to a checked `.nupp` destination. Serialization
 migrations update `.nupp` files only after the replacement type-checks.
+`--edition 2` rewrites the package in a directory, `.` by default, to
+edition 2 and flags each site it cannot rewrite.
 
 Examples:
 
     nupp migrate --dry-run src/legacy.lua
     nupp migrate src/legacy.lua
     nupp migrate --dialect luacats src/one.lua src/two.lua
+    nupp migrate --edition 2 --dry-run
 
 Usage:
-  nupp migrate [options] FILE...
+  nupp migrate [options] [FILE...]
 
 Arguments:
-  FILE  Files to migrate.
+  FILE  Files to migrate, or with --edition the package directory.
 
 Options:
   --dry-run          Print the migration plan without changing files.
   --dialect DIALECT  Select the source migration dialect.
+  --edition EDITION  Migrate a package to this edition.
   --format FORMAT, --json, --text
                      Select the report representation.
   --schema           Print the JSON Schema of JSON output and exit.
@@ -1969,6 +1973,18 @@ Options:
 The annotated-Lua guide describes [always-on comment
 ingestion](../learn/projects/integrations/luacats.md) and the shared command/editor migration
 planner. `--dry-run` reports the complete plan without writing or removing files.
+
+`--edition 2` migrates the package whose directory it is given, `.` by
+default, to [edition 2](../learn/projects/build.md#migrating-to-edition-2). It
+checks each module by edition 1 and rewrites what edition 2 reads differently
+from the checked types: a loop over an array whose index only indexes it, an
+append counted from the length, a constant position, `number`, the long sized
+names, an empty `{}`, and a string made from byte values and read only as bytes,
+which becomes a `bytes.Buffer`. Every other such site is reported as a `NUPP2157`
+warning with its rule and its reason, a note `rule: RULE` under `--json`, and
+left unchanged. The manifest takes `edition = 2`, so running the tool again
+changes nothing. Positions are in the files as they were before the run, and
+each migrated file lists its `rewrites` by rule and position.
 
 ### `export-c`
 
@@ -2248,7 +2264,8 @@ Commands:
   fixpoint         Verify a byte-identical self-hosting rebuild.
   run              Compile and run a Nupp or Lua program.
   import-c         Generate typed Nupp bindings from a C header.
-  migrate          Migrates annotated Lua or retired serialization APIs.
+  migrate          Migrates annotated Lua, retired serialization APIs, or a
+                   package's edition.
   export-c         Export canonical C declarations for Nupp structs.
   lsp              Language-server and semantic source operations.
   version          Print the compiler version.

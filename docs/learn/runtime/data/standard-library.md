@@ -169,10 +169,10 @@ or [SoA view](structure-of-arrays.md) is at position 1. String positions
 also start at 1. Subtract one from a `string.find` result before using it
 as a byte offset into a buffer containing the same text.
 
-In [edition 2](../../projects/build.md#editions), the first position in
-an array or a call to `string.sub` or `string.byte` is 0. The compiler
-rejects `string.find`. The offsets returned by `utf8.decodeat` and
-`utf8.decodebefore` still start at 1.
+In [edition 2](../../projects/build.md#editions), every position starts at
+0: an array, `string.sub`, `string.byte`, and the positions `string.find`,
+`utf8.decodeat` and `utf8.decodebefore` take and report. A position from
+`string.find` is then the byte offset of the same text in a buffer.
 
 Edition 2 checks UTF-8 when creating strings from bytes, files or C.
 Use `bytes.Buffer` or `bytes.SharedBytes` for binary data.

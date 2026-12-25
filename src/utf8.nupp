@@ -14,10 +14,14 @@ codepoint value to its bytes.
 
 ## Byte offsets
 
-`decodeat` and `decodebefore` use one-based byte offsets in both editions.
-An offset they return can go directly to `string.sub` in edition 1.
-Subtract one for `string.sub` in edition 2 or for a byte offset in a
-[buffer](bytes.Buffer) in either edition.
+Offsets here count the way the calling package's edition counts string
+positions, so they compose with `string.sub` and `string.find` on the same text
+in either edition. An edition 1 package counts from 1, as Lua does. An edition 2
+package counts from 0: the checker passes `decodeat` and `decodebefore` each
+offset one more and gives back the offset they report one less, so the
+examples below read `utf8.decodeat("A€", 1)` there. In edition 1 this is the
+opposite of the zero-based offsets a [buffer](bytes.Buffer) uses, because those
+are offsets into storage rather than positions in text.
 
 ## Decoding a scalar
 
@@ -504,6 +508,70 @@ end
 export function checkedvalues(next: function(): ...any): function(): ...any
     return function(): ...any
         return checkedEach(2, next())
+    end
+end
+
+--- Returns the start and end a `string.find` reported, counted from 0 as an
+--- edition 2 module counts positions, followed by the captures it made. A miss
+--- is nil.
+---
+--- Edition 2 positions start at 0, so the checker passes every `string.find`
+--- call an edition 2 module makes through this.
+---
+--- ```nupp
+---
+--- local first, last = utf8.found(string.find("hello", "ll"))
+--- assert(first == 2 and last == 3)
+--- ```
+---
+--- @param start where the match starts, from 1, or nil for a miss
+--- @param finish where the match ends, from 1
+--- @param ... the captures the pattern made
+--- @return where the match starts, from 0, or nil for a miss
+--- @return where the match ends, from 0
+--- @return the captures
+export function found<R...>(start: integer?, finish: integer?, ...: R...): (integer?, integer?, R...)
+    local first: integer? = nil
+    local last: integer? = nil
+    if start ~= nil and finish ~= nil then
+        first, last = start - 1, finish - 1
+    end
+
+    return first, last, ...
+end
+
+--- Returns the scalar `decodeat` or `decodebefore` decoded, with the offset it
+--- reported counted from 0, as the checker passes an edition 2 module's call of
+--- either through it.
+---
+--- @param codepoint the scalar decoded, or nil at the end of the value
+--- @param offset the offset reported, from 1
+--- @return the scalar decoded, or nil at the end of the value
+--- @return the offset, from 0
+export function decoded(codepoint: integer?, offset: integer): (integer?, integer)
+    return codepoint, offset - 1
+end
+
+--- Returns an iterator over the array part of `t` that yields each position
+--- from 0 with the element there, stopping at the first missing element. It is
+--- `ipairs` as an edition 2 module counts, which the checker calls in its stead
+--- outside a loop header.
+---
+--- @typearg V the element type
+--- @param t the array to traverse
+--- @return an iterator yielding each position and the element stored there, or
+---     nil when done
+export function positions<V>(t: const{V}): function(): ((integer, V) | (nil))
+    local at: integer = 0
+    return function(): ((integer, V) | (nil))
+        local value = t[at + 1]
+        if value == nil then
+            return nil
+        end
+        local position = at
+        at = at + 1
+
+        return position, value
     end
 end
 

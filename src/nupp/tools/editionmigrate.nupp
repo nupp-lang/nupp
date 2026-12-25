@@ -1,0 +1,1275 @@
+--[[
+`nupp migrate --edition 2`: a package rewritten from edition 1 to edition 2.
+
+A file is planned in two passes, each from the checker's types:
+
+1. Checked by edition 1, the positions it counts from 1 are moved to count from
+   0. `for i = 1, #t do` becomes `for i = 0, #t - 1 do` when every use of `i` in
+   the body indexes `t`; `t[#t + 1] = v` becomes the append `t[#t] = v`; a
+   constant key or position argument, `#t`, and `k + n` or `k - n` are written
+   one less; and the positions a library function reports are left alone where
+   the tool can follow them from the call to the library position they feed.
+   A local string made from byte values and read only as bytes becomes a
+   `bytes.Buffer` holding them, its byte reads, length and slices on the
+   buffer's API.
+2. That text, checked by edition 2, takes the fixes edition 2 offers for
+   `number` (`NUPP2152`), the long sized names (`NUPP2153`) and an empty `{}`
+   with no type to take (`NUPP2154`).
+
+Any other site the new edition reads differently -- a position held in a name
+the tool cannot follow, a string edition 2 validates where it is made, a
+constant the type cannot hold -- is flagged with its rule and its reason as a
+`NUPP2157` warning, and the tool leaves it unchanged. The package's manifest
+takes `edition = 2`, so the tool run again on its own output finds an edition 2
+package and changes nothing. See specs/todo/language/editions-and-migration.md.
+]]
+module nupp.tools.editionmigrate
+
+local parser = require("nupp.compiler.syntax.parser")
+local cst = require("nupp.compiler.syntax.cst")
+local lexer = require("nupp.compiler.syntax.lexer")
+local T = require("nupp.compiler.types")
+local relations = require("nupp.compiler.types.relations")
+local editionindex = require("nupp.compiler.check.editionindex")
+local editiontypes = require("nupp.compiler.check.editiontypes")
+local migrate = require("nupp.tools.migrate")
+
+--- The code every flagged site is reported under.
+export const FLAGGED = "NUPP2157"
+
+--- The edition the tool migrates to.
+export const TARGET: integer = 2
+
+--- One site rewritten, by its rule and position.
+export record Rewrite
+    rule: string
+    line: integer
+    col: integer
+end
+
+--- One file's plan: the text it becomes, the edits that make it, and what the
+--- tool rewrote and flagged.
+export record FilePlan
+    path: string
+    source: string
+    text: string
+    edits: {migrate.Edit}
+    rewrites: {Rewrite}
+    flagged: {any}
+end
+
+--- A package's plan: its files, and the manifest edit that names edition 2.
+export record PackagePlan
+    root: string
+    manifestPath: string
+    manifestText: string?
+    edition: integer
+    files: {FilePlan}
+    flagged: {any}
+end
+
+--- Which arguments of each library function are positions, by the 1-based
+--- index of the argument, and the fewest arguments a call passes for them to be.
+const SHIFTED: {[string]: {[string]: {
+    at: {integer},
+    least: integer
+}}} = {
+    table = {
+        insert = {at = {2}, least = 3},
+        remove = {at = {2}, least = 2},
+        move = {at = {2, 3, 4}, least = 4},
+        concat = {at = {3, 4}, least = 3},
+        unpack = {at = {2, 3}, least = 2},
+    },
+    string = {
+        sub = {at = {2, 3}, least = 2},
+        byte = {at = {2, 3}, least = 2},
+        find = {at = {3}, least = 3},
+        match = {at = {3}, least = 3},
+    },
+    utf8 = {
+        codepoint = {at = {2, 3}, least = 2},
+        decodeat = {at = {2}, least = 2},
+        decodebefore = {at = {2}, least = 2},
+    },
+}
+
+--- The library functions whose results are positions.
+const REPORTED: {
+    [string]: {[string]: boolean}
+} = {string = {find = true}, utf8 = {decodeat = true, decodebefore = true}}
+
+--- The edition 2 diagnostics whose fix the tool takes, by code: the rule each is.
+const FIXED: {[string]: string} = {NUPP2152 = "number", NUPP2153 = "sized", NUPP2154 = "table"}
+
+--- The edition 2 diagnostics the tool flags rather than fixes, by code.
+const REFUSED: {[string]: string} = {NUPP2155 = "constant", NUPP2156 = "position"}
+
+local isToken = cst.isToken
+
+--- A token offset or width, which the lexer types as a number, as the integer
+--- it is.
+local function whole(value: number): integer
+    return assert(math.tointeger(value))
+end
+
+--- The tokens under `node`, as their text joined by spaces: two expressions that
+--- read the same are the same here, whatever trivia separates their tokens.
+local function shape(node: any): string
+    local parts: {string} = {}
+
+    local function walk(at: any): nil
+        if isToken(at) then
+            parts[#parts + 1] = at.text
+        elseif type(at) == "table" then
+            for _, child in ipairs(at) do
+                walk(child)
+            end
+        end
+    end
+
+    walk(node)
+
+    return table.concat(parts, " ")
+end
+
+--- The non-negative integer a decimal literal writes, or nil.
+local function literal(node: any): integer?
+    local token = node and node.kind == "number" and node.token or nil
+    local digits = token and token.text:gsub("_", "") or nil
+    if digits and digits:match("^%d+$") and #digits < 16 then
+        return tonumber(digits) as integer
+    end
+
+    return nil
+end
+
+--- Whether `node` is a negative constant, a position counted from the end.
+local function fromEnd(node: any): boolean
+    return node ~= nil
+        and node.kind == "unop"
+        and node.op ~= nil
+        and node.op.kind == "-"
+        and literal(node.operand) ~= nil
+end
+
+--- The operand of `#operand`, or nil.
+local function lengthOf(node: any): any
+    if node and node.kind == "unop" and node.op and node.op.kind == "#" then
+        return node.operand
+    end
+
+    return nil
+end
+
+--- Whether `node` is the binop `lhs op n` for a literal `n`, and `n`.
+local function offsetBy(node: any, op: string): integer?
+    if node and node.kind == "binop" and node.op and node.op.kind == op then
+        return literal(node.rhs)
+    end
+
+    return nil
+end
+
+--- The planner for one source file.
+local function planner(path: string, source: string, flags: {any}, rewrites: {Rewrite}, edits: {migrate.Edit}): any
+    local self: any = {}
+
+    local function at(node: any): any
+        return cst.firstToken(node)
+    end
+
+    function self.flag(node: any, rule: string, reason: string): nil
+        local first = at(node)
+        local last = cst.lastToken(node)
+        flags[
+            #flags + 1
+        ] = {
+            filename = path,
+            code = FLAGGED,
+            severity = "warning",
+            msg = reason,
+            line = first and first.line,
+            col = first and first.col,
+            offset = first and first.offset,
+            length = first and last and last.offset + #last.text - first.offset or nil,
+            rule = rule,
+            notes = {"rule: " .. rule},
+        }
+    end
+
+    function self.rewrote(node: any, rule: string): nil
+        local first = at(node)
+        rewrites[#rewrites + 1] = Rewrite(rule = rule, line = first and first.line or 0, col = first and first.col or 0)
+    end
+
+    --- Replace the source of `node`, its tokens without their leading trivia, by
+    --- `text`.
+    function self.replace(node: any, text: string): nil
+        local first, last = at(node), cst.lastToken(node)
+        if first and last then
+            edits[
+                #edits + 1
+            ] = migrate.Edit(
+                offset = whole(first.offset),
+                length = whole(last.offset + #last.text - first.offset),
+                newText = text
+            )
+        end
+    end
+
+    --- Put `text` before the first token of `node`, after its leading trivia.
+    function self.prepend(node: any, text: string): nil
+        local first = at(node)
+        if first then
+            edits[#edits + 1] = migrate.Edit(offset = whole(first.offset), length = 0, newText = text)
+        end
+    end
+
+    --- Put `text` after the last token of `node`.
+    function self.append(node: any, text: string): nil
+        local last = cst.lastToken(node)
+        if last then
+            edits[#edits + 1] = migrate.Edit(offset = whole(last.offset + #last.text), length = 0, newText = text)
+        end
+    end
+
+    --- The source of `node` without its leading trivia.
+    function self.text(node: any): string
+        local first, last = at(node), cst.lastToken(node)
+        if not first or not last then
+            return ""
+        end
+
+        return source:sub(first.offset, last.offset + #last.text - 1)
+    end
+
+    return self
+end
+
+--- The text a position expression is written as once it counts from 0, or nil
+--- when the tool cannot carry it: a constant one less, `#a` as `#a - 1`, and
+--- `k + n` or `k - n` with the constant moved.
+local function lessOne(p: any, node: any): string?
+    local value = literal(node)
+    if value ~= nil then
+        if value < 1 then
+            return nil
+        end
+        return tostring(value - 1)
+    end
+    if lengthOf(node) then
+        return p.text(node) .. " - 1"
+    end
+    local plus = offsetBy(node, "+")
+    if plus ~= nil and plus >= 1 then
+        local base = p.text(node.lhs)
+        return plus == 1 and base or ("%s + %d"):format(base, plus - 1)
+    end
+    local minus = offsetBy(node, "-")
+    if minus ~= nil then
+        return ("%s - %d"):format(p.text(node.lhs), minus + 1)
+    end
+
+    return nil
+end
+
+--- Whether indexing a value of edition 1 type `t` reads a position: an array,
+--- a tuple or a sealed indexed view.
+local function positional(t: any): boolean
+    return t ~= nil and editionindex.positional(t)
+end
+
+--- Whether `t` is an edition 1 table with no declared shape, which an edition 2
+--- `{}` takes from its uses: walking it by `#t` or appending to it makes it an
+--- array.
+local function open(t: any): boolean
+    return t ~= nil and T.unwrapOwnership(t).tag == "table"
+end
+
+--- Whether a key of type `t` is a number, which indexes an open table's array
+--- part or its map part alike.
+local function numeric(t: any): boolean
+    return t ~= nil and relations.isA(T.unwrapOwnership(t), T.number)
+end
+
+--- Whether a name expression `node` is the global `name`, unshadowed.
+local function isGlobal(env: any, node: any, name: string): boolean
+    local token = node and node.kind == "name" and node.token or nil
+    if not token or token.text ~= name then
+        return false
+    end
+    local globals = env and env.globals
+    local global = globals and globals[name]
+    local definition = token.definition
+
+    return global ~= nil and (definition == nil or definition == global.definition or definition.kind == "property")
+end
+
+--- The library and function a call names, with the index its first written
+--- argument has among the library function's arguments.
+local function libraryCall(env: any, node: any): (string?, string?, integer)
+    if node.kind == "call" and node.obj and node.obj.kind == "dotIndex" and node.obj.name then
+        for library in pairs(SHIFTED) do
+            if isGlobal(env, node.obj.obj, library) then
+                return library, node.obj.name.text, 1
+            end
+        end
+    elseif node.kind == "methodCall" and node.name and node.obj then
+        local receiver = node.obj.inferredType
+        if receiver and relations.isA(T.unwrapOwnership(receiver), T.string) then
+            return "string", node.name.text, 2
+        end
+    end
+
+    return nil, nil, 1
+end
+
+--- The definition a name expression reads, or nil.
+local function definitionOf(node: any): any
+    return node and node.kind == "name" and node.token and node.token.definition or nil
+end
+
+--- Every node under `root`, with its parent, in source order.
+local function eachNode(root: any, visit: function(node: any, parent: any): nil): nil
+    local function walk(node: any, parent: any): nil
+        if type(node) ~= "table" or isToken(node) then
+            return
+        end
+        if node.kind then
+            visit(node, parent)
+        end
+        for _, child in ipairs(node) do
+            walk(child, node)
+        end
+    end
+
+    walk(root, nil)
+end
+
+--- The name expressions under `root` that read `definition`, each with its
+--- parent.
+local function usesOf(root: any, definition: any, parents: {[any]: any}): {any}
+    local found: {any} = {}
+    eachNode(root, function(node: any, parent: any): nil
+        parents[node] = parent
+        if definitionOf(node) == definition then
+            found[#found + 1] = node
+        end
+    end)
+
+    return found
+end
+
+--- The index `use` keys into the array written `array`, when `use` is that key
+--- or that key plus or minus a constant; nil otherwise.
+local function keyedIndex(use: any, parents: {[any]: any}, array: string): any
+    local key = use
+    local parent = parents[use]
+    if parent and parent.kind == "binop" and parent.lhs == use and (offsetBy(parent, "+") or offsetBy(parent, "-")) then
+        key = parent
+        parent = parents[parent]
+    end
+    if parent
+        and parent.kind == "bracketIndex"
+        and parent.expr == key
+        and parent.obj
+        and shape(parent.obj) == array
+    then
+        return parent
+    end
+
+    return nil
+end
+
+--- The most byte values a `string.char` is rewritten for, one write each.
+const MOST_BYTES = 16
+
+--- The `bytes` rule: a local string made from byte values, every use of which
+--- reads a byte, its length or a byte slice, becomes a `bytes.Buffer`, which
+--- edition 2 never validates. The uses move onto the buffer's API, whose
+--- offsets count from 0 in either edition: `s:byte(i)` reads `s:readu8(i - 1)`,
+--- `s:sub(i, j)` reads `s:readstring(i - 1, j - i + 1)`, and `#s` is the
+--- buffer's length. Any other local made from bytes is left to edition 2's
+--- check, which the second pass flags. Answers the calls it rewrote, which no
+--- other rule touches.
+local function moveBytes(p: any, root: any, env: any, parents: {[any]: any}, source: string): {[any]: boolean}
+    local rewritten: {[any]: boolean} = {}
+    local names: {[string]: boolean} = {}
+    local imported: string? = nil
+    local first: any = nil
+    local moduleStmt: any = nil
+    eachNode(root, function(node: any): nil
+        if node.kind == "name" and node.token then
+            names[node.token.text] = true
+        end
+        if node.kind == "moduleStmt" then
+            moduleStmt = node
+        end
+        if node.kind == "localStmt" and #node.names == 1 and node.exprs and #node.exprs == 1 then
+            local call = node.exprs[1]
+            local argument = call.kind == "call"
+                and isGlobal(env, call.obj, "require")
+                and call.args
+                and call.args.exprs
+                and call.args.exprs[1]
+            if argument and argument.kind == "string" and lexer.stringValue(argument.token.text) == "bytes" then
+                imported = node.names[1].text
+            end
+        end
+    end)
+    for _, stat in ipairs(root.blocks and root.blocks[1] and root.blocks[1].stats or {}) do
+        if not first and stat.kind ~= "moduleStmt" then
+            first = stat
+        end
+    end
+
+    local function isStringCall(node: any, name: string): boolean
+        return node ~= nil
+            and node.kind == "call"
+            and node.obj ~= nil
+            and node.obj.kind == "dotIndex"
+            and node.obj.name ~= nil
+            and node.obj.name.text == name
+            and isGlobal(env, node.obj.obj, "string")
+    end
+
+    -- A value the rewrite may evaluate more than once.
+    local function simple(node: any): boolean
+        return node ~= nil and (node.kind == "name" or literal(node) ~= nil)
+    end
+
+    -- The 0-based offset an edition 1 position names, as text.
+    local function offsetText(node: any): string?
+        if node == nil then
+            return "0"
+        end
+        if fromEnd(node) then
+            return nil
+        end
+        local moved = lessOne(p, node)
+        if moved then
+            return moved
+        end
+        if node.kind == "name" or node.kind == "call" or node.kind == "methodCall" or node.kind == "paren" then
+            return p.text(node) .. " - 1"
+        end
+
+        return "(" .. p.text(node) .. ") - 1"
+    end
+
+    -- The count of bytes `s:sub(i, j)` reads, as text.
+    local function countText(from: any, to: any): string?
+        if fromEnd(to) then
+            return nil
+        end
+        local low, high = literal(from), literal(to)
+        if low ~= nil and high ~= nil then
+            return high >= low and tostring(high - low + 1) or nil
+        end
+        if low == 1 then
+            return p.text(to)
+        end
+
+        return ("%s - %s + 1"):format(p.text(to), simple(from) and p.text(from) or "(" .. p.text(from) .. ")")
+    end
+
+    -- What `use` is rewritten to: the call that reads it and the text it
+    -- becomes, or nil when it is no byte read, length or slice.
+    local function byteUse(use: any, name: string): (any, string?)
+        local parent = parents[use]
+        if parent and parent.kind == "unop" and parent.op and parent.op.kind == "#" then
+            return parent, nil
+        end
+        local method: string? = nil
+        local args: {any} = {}
+        local call: any = nil
+        if parent and parent.kind == "methodCall" and parent.obj == use and parent.name then
+            method, call = parent.name.text, parent
+            args = parent.args and parent.args.exprs or {}
+        elseif parent and parent.kind == "args" and parent.exprs and parent.exprs[1] == use then
+            local outer = parents[parent]
+            for _, candidate in ipairs({"byte", "sub"}) do
+                if isStringCall(outer, candidate) then
+                    method, call = candidate, outer
+                    args = {}
+                    for index = 2, #parent.exprs do
+                        args[#args + 1] = parent.exprs[index]
+                    end
+                end
+            end
+        end
+        if method == "byte" and #args <= 1 then
+            local offset = offsetText(args[1])
+            return call, offset and ("%s:readu8(%s)"):format(name, offset) or nil
+        elseif method == "sub" and #args >= 1 and #args <= 2 then
+            local offset = offsetText(args[1])
+            if not offset then
+                return call, nil
+            end
+            if #args == 1 then
+                return call, ("%s:readstring(%s)"):format(name, offset)
+            end
+            local count = countText(args[1], args[2])
+            return call, count and ("%s:readstring(%s, %s)"):format(name, offset, count) or nil
+        end
+
+        return call, nil
+    end
+
+    -- The statements that make the buffer `name` holds, from the made string
+    -- `made`, at the indentation `indent`, or nil.
+    local function making(made: any, name: string, module: string, indent: string): string?
+        local create = module .. ".Buffer.create"
+        if isStringCall(made, "char") then
+            local values = made.args and made.args.exprs or {}
+            if #values > MOST_BYTES then
+                return nil
+            end
+            local lines = {("local %s = %s(%d)"):format(name, create, #values)}
+            if #values > 0 then
+                lines[#lines + 1] = ("%s:resize(%d)"):format(name, #values)
+            end
+            for index, value in ipairs(values) do
+                lines[#lines + 1] = ("%s:writeu8(%d, %s)"):format(name, index - 1, p.text(value))
+            end
+            return table.concat(lines, "\n" .. indent)
+        end
+        if isStringCall(made, "rep") then
+            local repeated = made.args and made.args.exprs or {}
+            local piece, times = repeated[1], repeated[2]
+            local value = isStringCall(piece, "char") and piece.args and piece.args.exprs or {}
+            if #repeated ~= 2 or #value ~= 1 or not simple(value[1]) or not simple(times) then
+                return nil
+            end
+            local count = p.text(times)
+            return table.concat(
+                {
+                    ("local %s = %s(%s)"):format(name, create, count),
+                    ("%s:resize(%s)"):format(name, count),
+                    ("for offset = 0, %s - 1 do"):format(count),
+                    ("    %s:writeu8(offset, %s)"):format(name, p.text(value[1])),
+                    "end",
+                },
+                "\n" .. indent
+            )
+        end
+
+        return nil
+    end
+
+    local module = imported
+    local needsImport = false
+    eachNode(root, function(node: any): nil
+        if node.kind ~= "localStmt" or #node.names ~= 1 or not node.exprs or #node.exprs ~= 1 or node.types[1] then
+            return
+        end
+        local made = node.exprs[1]
+        if not isStringCall(made, "char") and not isStringCall(made, "rep") then
+            return
+        end
+        local name = node.names[1]
+        local uses: {any} = {}
+        local scopeParents: {[any]: any} = {}
+        for _, use in ipairs(usesOf(parents[node] or root, name.definition, scopeParents)) do
+            if use.token ~= name then
+                uses[#uses + 1] = use
+            end
+        end
+        local edits: {any} = {}
+        for _, use in ipairs(uses) do
+            local call, text = byteUse(use, name.text)
+            if not call or (text == nil and call.kind ~= "unop") then
+                return
+            end
+            edits[#edits + 1] = {call = call, text = text}
+        end
+        local chosen = module
+        if not chosen then
+            chosen = "bytes"
+            local index = 1
+            while names[chosen as string] do
+                index += 1
+                chosen = "bytes" .. tostring(index)
+            end
+        end
+        local start: any = cst.firstToken(node)
+        local lineStart = source:sub(1, start.offset - 1):match("()[^\n]*$") as integer
+        local indent = source:sub(lineStart, start.offset - 1):match("^[ \t]*$") or ""
+        local text = making(made, name.text, chosen as string, indent)
+        if not text then
+            return
+        end
+        module = chosen
+        needsImport = imported == nil
+        p.replace(node, text)
+        p.rewrote(node, "bytes")
+        for _, edit in ipairs(edits) do
+            if edit.text then
+                p.replace(edit.call, edit.text)
+            end
+            rewritten[edit.call] = true
+        end
+        rewritten[made] = true
+    end)
+    if needsImport and module then
+        local line = ("local %s = require(\"bytes\")"):format(module as string)
+        if moduleStmt then
+            p.append(moduleStmt, "\n\n" .. line)
+        elseif first then
+            p.prepend(first, line .. "\n\n")
+        end
+    end
+
+    return rewritten
+end
+
+--- The first pass, from edition 1's types: positions moved to count from 0.
+local function movePositions(p: any, root: any, env: any, source: string): nil
+    local handled: {[any]: boolean} = {}
+    local parents: {[any]: any} = {}
+    eachNode(root, function(node: any, parent: any): nil
+        parents[node] = parent
+    end)
+    for node in pairs(moveBytes(p, root, env, parents, source)) do
+        handled[node] = true
+    end
+
+    -- Each use of a loop's index must key the array the loop walks.
+    local function indexesOnly(body: any, definition: any, array: string): {any}?
+        local sites: {any} = {}
+        local localParents: {[any]: any} = {}
+        for _, use in ipairs(usesOf(body, definition, localParents)) do
+            local site = keyedIndex(use, localParents, array)
+            if not site then
+                return nil
+            end
+            sites[#sites + 1] = site
+        end
+
+        return sites
+    end
+
+    -- The reported positions of a local the tool follows: every use a library
+    -- position or a test of whether there was one.
+    local followed: {[any]: boolean} = {}
+
+    -- The names whose values edition 2 counts from 0 where edition 1 counted
+    -- from 1: an `ipairs` loop's index and a local a reported position binds.
+    -- An expression of one is not one less than itself once it moves.
+    local moving: {[any]: boolean} = {}
+
+    local function mentionsMoving(node: any): boolean
+        local found = false
+        eachNode(node, function(inner: any): nil
+            local definition = definitionOf(inner)
+            if definition and moving[definition] then
+                found = true
+            end
+        end)
+
+        return found
+    end
+
+    local function positionArgument(use: any): boolean
+        local args = parents[use]
+        local call = args and parents[args]
+        if not args or args.kind ~= "args" or not call then
+            return false
+        end
+        local library, name, first = libraryCall(env, call)
+        local entries = library and SHIFTED[library as string] or nil
+        local positions = entries and entries[name as string] or nil
+        if not positions then
+            return false
+        end
+        for index, expr in ipairs(args.exprs or {}) do
+            if expr == use then
+                for _, position in ipairs(positions.at) do
+                    if position == index + first - 1 then
+                        return true
+                    end
+                end
+            end
+        end
+
+        return false
+    end
+
+    local function tested(use: any): boolean
+        local parent = parents[use]
+        if not parent then
+            return false
+        end
+        if parent.kind == "ifClause" or parent.kind == "elseifClause" or parent.kind == "whileStmt" then
+            return parent.cond == use
+        end
+        if parent.kind == "unop" and parent.op and parent.op.kind == "not" then
+            return true
+        end
+        if parent.kind == "binop" and parent.op and (parent.op.kind == "==" or parent.op.kind == "~=") then
+            local other = parent.lhs == use and parent.rhs or parent.lhs
+            return other ~= nil and other.kind == "nilExpr"
+        end
+
+        return false
+    end
+
+    local function reportedCall(node: any): boolean
+        local library, name = libraryCall(env, node)
+        local reported = library and REPORTED[library]
+
+        return reported ~= nil and reported[name as string] == true
+    end
+
+    eachNode(root, function(node: any, parent: any): nil
+        if node.kind == "fornumStmt" then
+            local array = lengthOf(node.stop)
+            if literal(node.start) == 1 and node.step == nil and array and node.var and node.body then
+                local arrayType = array.inferredType
+                local sites = arrayType
+                    and (positional(arrayType) or open(arrayType))
+                    and indexesOnly(node.body, node.var.definition, shape(array))
+                    or nil
+                if sites then
+                    p.replace(node.start, "0")
+                    p.append(node.stop, " - 1")
+                    p.rewrote(node, "loop")
+                    for _, site in ipairs(sites) do
+                        handled[site] = true
+                    end
+                else
+                    p.flag(
+                        node,
+                        "loop",
+                        ("`%s` is used other than as an index of `%s`"):format(node.var.text, p.text(array))
+                    )
+                    local loopParents: {[any]: any} = {}
+                    for _, use in ipairs(usesOf(node.body, node.var.definition, loopParents)) do
+                        local site = keyedIndex(use, loopParents, shape(array))
+                        if site then
+                            handled[site] = true
+                        end
+                    end
+                end
+            end
+        elseif node.kind == "forinStmt" then
+            local call = node.exprs and #node.exprs == 1 and node.exprs[1] or nil
+            local index = node.names and node.names[1]
+            if call and call.kind == "call" and isGlobal(env, call.obj, "ipairs") then
+                handled[call] = true
+                local walked = call.args and call.args.exprs and call.args.exprs[1]
+                if index and index.text ~= "_" and walked and node.body then
+                    if index.definition then
+                        moving[index.definition] = true
+                    end
+                    local sites = indexesOnly(node.body, index.definition, shape(walked))
+                    if sites then
+                        for _, site in ipairs(sites) do
+                            handled[site] = true
+                        end
+                    else
+                        local loopParents: {[any]: any} = {}
+                        for _, use in ipairs(usesOf(node.body, index.definition, loopParents)) do
+                            local site = keyedIndex(use, loopParents, shape(walked))
+                            if site then
+                                handled[site] = true
+                            end
+                        end
+                        p.flag(
+                            node,
+                            "loop",
+                            (
+                                "`%s` counts from 0 in edition 2 and is used other than as an index of `%s`"
+                            ):format(index.text, p.text(walked))
+                        )
+                    end
+                end
+            end
+        elseif node.kind == "assignStmt" and #node.targets == 1 and #node.exprs == 1 then
+            local target = node.targets[1]
+            local key = target.kind == "bracketIndex" and target.expr or nil
+            local counted = key and offsetBy(key, "+") == 1 and lengthOf(key.lhs) or nil
+            local objType = target.obj and target.obj.inferredType
+            if counted and (positional(objType) or open(objType)) and shape(counted) == shape(target.obj) then
+                p.replace(key, "#" .. p.text(counted))
+                p.rewrote(node, "append")
+                handled[target] = true
+            end
+        elseif node.kind == "localStmt" and node.exprs and #node.exprs == 1 and reportedCall(node.exprs[1]) then
+            for _, name in ipairs(node.names) do
+                if name.definition then
+                    moving[name.definition] = true
+                end
+            end
+            local all = true
+            for _, name in ipairs(node.names) do
+                local nameParents: {[any]: any} = {}
+                for _, use in ipairs(usesOf(parents[node] or root, name.definition, nameParents)) do
+                    if not positionArgument(use) and not tested(use) then
+                        all = false
+                    end
+                end
+            end
+            if all then
+                followed[node.exprs[1]] = true
+                for _, name in ipairs(node.names) do
+                    followed[name.definition] = true
+                end
+            end
+        end
+    end)
+
+    eachNode(root, function(node: any, parent: any): nil
+        if node.kind == "bracketIndex" and not handled[node] and node.expr and node.expr.kind ~= "string" then
+            local objType = node.obj and node.obj.inferredType
+            if open(objType) and numeric(node.expr.inferredType) then
+                p.flag(
+                    node,
+                    "position",
+                    (
+                        "`%s` has no declared type, so the tool cannot tell whether `%s` is a position or a key"
+                    ):format(p.text(node.obj), p.text(node.expr))
+                )
+            elseif positional(objType) and mentionsMoving(node.expr) then
+                p.flag(
+                    node,
+                    "position",
+                    ("the key `%s` holds a position that counts from 0 in edition 2"):format(p.text(node.expr))
+                )
+            elseif positional(objType) then
+                local moved = lessOne(p, node.expr)
+                if moved then
+                    p.replace(node.expr, moved)
+                    p.rewrote(node, "position")
+                else
+                    p.flag(
+                        node,
+                        "position",
+                        (
+                            "the key `%s` is a position the tool cannot follow to where it was counted"
+                        ):format(p.text(node.expr))
+                    )
+                end
+            end
+        elseif node.kind == "call" or node.kind == "methodCall" then
+            if handled[node] then
+                return
+            end
+            if node.kind == "call" and isGlobal(env, node.obj, "ipairs") then
+                p.flag(node, "position", "the iterator `ipairs` returns counts from 0 in edition 2")
+                return
+            end
+            if node.kind == "call" and isGlobal(env, node.obj, "select") then
+                local count = node.args and node.args.exprs and node.args.exprs[1]
+                if count and count.kind ~= "string" then
+                    local moved = not mentionsMoving(count) and lessOne(p, count) or nil
+                    if moved then
+                        p.replace(count, moved)
+                        p.rewrote(count, "position")
+                    elseif not fromEnd(count) then
+                        p.flag(count, "position", "the position `select` takes is held where the tool cannot follow it")
+                    end
+                end
+                return
+            end
+            local library, name, first = libraryCall(env, node)
+            local entries = library and SHIFTED[library as string] or nil
+            local positions = entries and entries[name as string] or nil
+            local exprs = node.args and node.args.exprs or {}
+            if positions and #exprs + (first - 1) >= positions.least then
+                for _, position in ipairs(positions.at) do
+                    local argument = exprs[position - (first - 1)]
+                    local definition = definitionOf(argument)
+                    if argument and not fromEnd(argument) and not (definition and followed[definition]) then
+                        local moved = not mentionsMoving(argument) and lessOne(p, argument) or nil
+                        if moved then
+                            p.replace(argument, moved)
+                            p.rewrote(argument, "position")
+                        else
+                            p.flag(
+                                argument,
+                                "position",
+                                (
+                                    "`%s` is a position the tool cannot follow to where it was counted"
+                                ):format(p.text(argument))
+                            )
+                        end
+                    end
+                end
+            end
+            if reportedCall(node) and not followed[node] then
+                local parent2 = parent
+                local statement = parent2 and parent2.kind == "callStmt"
+                local test = parent2
+                    and (parent2.kind == "ifClause" or parent2.kind == "elseifClause" or parent2.kind == "whileStmt")
+                    and parent2.cond == node
+                if not statement and not test then
+                    p.flag(
+                        node,
+                        "position",
+                        (
+                            "the positions `%s` reports count from 0 in edition 2 and are used where the tool cannot follow them"
+                        ):format(name as string)
+                    )
+                end
+            end
+        end
+    end)
+end
+
+--- Apply `edits` to `source`, refusing overlapping ones: the later of two edits
+--- that touch the same text is dropped.
+local function applied(source: string, edits: {migrate.Edit}): (string, {migrate.Edit})
+    table.sort(edits, function(a: migrate.Edit, b: migrate.Edit): boolean
+        -- An insertion goes in front of a replacement that starts where it does.
+        if a.offset == b.offset then
+            return a.length < b.length
+        end
+        return a.offset < b.offset
+    end)
+    local kept: {migrate.Edit} = {}
+    local reach = 0
+    for _, edit in ipairs(edits) do
+        if edit.offset >= reach then
+            kept[#kept + 1] = edit
+            reach = edit.offset + edit.length
+        end
+    end
+    local parts: {string} = {}
+    local from = 1
+    for _, edit in ipairs(kept) do
+        parts[#parts + 1] = source:sub(from, edit.offset - 1)
+        parts[#parts + 1] = edit.newText
+        from = edit.offset + edit.length
+    end
+    parts[#parts + 1] = source:sub(from)
+
+    return table.concat(parts), kept
+end
+
+--- Where an offset in the text `edits` made from a source stands in that
+--- source: an offset inside an edit's new text stands at the edit.
+local function backward(at: number, edits: {migrate.Edit}): integer
+    local offset = whole(at)
+    local delta: integer = 0
+    for _, edit in ipairs(edits) do
+        local start = edit.offset + delta
+        if offset < start then
+            break
+        end
+        if offset < start + #edit.newText then
+            return edit.offset
+        end
+        delta += #edit.newText - edit.length
+    end
+
+    return offset - delta
+end
+
+--- The line and column of a byte offset in `source`.
+local function lineAndColumn(source: string, offset: integer): (integer, integer)
+    local line: integer, start: integer = 1, 1
+    local at = source:find("\n", 1, true)
+    while at and at < offset do
+        line += 1
+        start = whole(at + 1)
+        at = source:find("\n", start, true)
+    end
+
+    return line, offset - start + 1
+end
+
+--- A flagged site in `source`, by its offset and length there.
+local function flagAt(
+    path: string,
+    source: string,
+    offset: integer?,
+    length: integer?,
+    rule: string,
+    reason: string,
+    notes: {string}
+): any
+    local line, col = nil, nil
+    if offset then
+        line, col = lineAndColumn(source, offset as integer)
+    end
+
+    return {
+        filename = path,
+        code = FLAGGED,
+        severity = "warning",
+        msg = reason,
+        line = line,
+        col = col,
+        offset = offset,
+        length = length,
+        rule = rule,
+        notes = notes,
+    }
+end
+
+--- An annotation an edition 2 fix writes, with each long sized name short.
+local function shortNames(text: string): string
+    return (text:gsub("[%a_][%w_]*", function(word: string): string
+        return editiontypes.shortName(word) or word
+    end))
+end
+
+--- Plan the migration of one edition 1 source file to edition 2.
+---
+--- @param env the environment the file's package is checked in
+--- @return the plan, or nil and why there is none, as a line and a diagnostic
+export function planSource(source: string, path: string, env: any): (FilePlan?, string?, any)
+    local check = require("nupp.compiler.check")
+    local parsed = parser.parse(source, path)
+    if #parsed.errors > 0 then
+        return nil, parsed.errors[1].msg, parsed.errors[1]
+    end
+    check.check(parsed, path, env, {edition = 1})
+    local flags: {any} = {}
+    local rewrites: {Rewrite} = {}
+    local edits: {migrate.Edit} = {}
+    local p = planner(path, source, flags, rewrites, edits)
+    -- Edition 1 reads a long sized name as the builtin even where the package
+    -- declares a type of that name, and edition 2 as the package's type.
+    local declaredNames: {[string]: boolean} = {}
+    eachNode(parsed.root, function(node: any): nil
+        local name = (node.kind == "typeAlias" or node.kind == "recordDecl") and node.name or nil
+        if name and (editiontypes.shortName(name.text) or name.text == "number") then
+            declaredNames[name.text] = true
+        end
+    end)
+    eachNode(parsed.root, function(node: any): nil
+        local base = node.kind == "tname" and node.base or nil
+        if base and declaredNames[base.text] then
+            p.flag(
+                node,
+                "sized",
+                ("edition 1 reads `%s` as the builtin and edition 2 as the type the package declares"):format(base.text)
+            )
+        end
+    end)
+    movePositions(p, parsed.root, env, source)
+    local moved, first = applied(source, edits)
+
+    local again = parser.parse(moved, path)
+    if #again.errors > 0 then
+        return nil, ("%s: the moved positions do not parse: %s"):format(path, again.errors[1].msg), again.errors[1]
+    end
+    local fixes: {migrate.Edit} = {}
+    for _, diagnostic in ipairs((check.check(again, path, env, {edition = TARGET}))) do
+        local rule = FIXED[diagnostic.code]
+        local fix = rule and diagnostic.fixes and diagnostic.fixes[1]
+        local original = diagnostic.offset and backward(diagnostic.offset, first) or nil
+        if fix then
+            for _, edit in ipairs(fix.edits) do
+                fixes[
+                    #fixes + 1
+                ] = migrate.Edit(offset = edit.offset, length = edit.length, newText = shortNames(edit.newText))
+            end
+            rewrites[
+                #rewrites + 1
+            ] = Rewrite(rule = rule as string, line = diagnostic.line or 0, col = diagnostic.col or 0)
+        elseif rule or REFUSED[diagnostic.code] then
+            local refused = (rule or REFUSED[diagnostic.code]) as string
+            flags[#flags + 1] = flagAt(path, source, original, diagnostic.length, refused, diagnostic.msg, {
+                "rule: " .. refused,
+                "edition 2 reports " .. diagnostic.code,
+            })
+        end
+    end
+    eachNode(again.root, function(node: any): nil
+        local callee = node.kind == "call" and node.obj or nil
+        local checking = callee and callee.kind == "dotIndex" and callee.name and callee.name.text:match("^checked")
+        if checking and node.editionUtf8 and node.args and node.args.exprs then
+            local made = node.args.exprs[1]
+            local token = made and made.editionUtf8 and cst.firstToken(made) or nil
+            local last = token and cst.lastToken(made)
+            if token and last then
+                local offset = backward(token.offset, first)
+                local stop = backward(last.offset + #last.text, first)
+                flags[
+                    #flags + 1
+                ] = flagAt(
+                    path,
+                    source,
+                    offset,
+                    stop - offset,
+                    "bytes",
+                    "edition 2 validates this string where it is made; binary data belongs in `bytes`",
+                    {"rule: bytes"}
+                )
+            end
+        end
+    end)
+    local text, second = applied(moved, fixes)
+    local all: {migrate.Edit} = {}
+    for _, edit in ipairs(first) do
+        all[#all + 1] = edit
+    end
+    for _, edit in ipairs(second) do
+        all[#all + 1] = edit
+    end
+    table.sort(flags, function(a: any, b: any): boolean
+        if (a.line or 0) ~= (b.line or 0) then
+            return (a.line or 0) < (b.line or 0)
+        end
+        return (a.col or 0) < (b.col or 0)
+    end)
+    table.sort(rewrites, function(a: Rewrite, b: Rewrite): boolean
+        if a.line ~= b.line then
+            return a.line < b.line
+        end
+        return a.col < b.col
+    end)
+
+    return FilePlan(path = path, source = source, text = text, edits = all, rewrites = rewrites, flagged = flags), nil
+end
+
+--- The manifest text with `edition = 2`, or nil when the tool cannot place it:
+--- an `edition` key's value is replaced, and otherwise the key opens the table
+--- the manifest returns.
+export function manifestWithEdition(text: string): string?
+    local replaced, count = text:gsub("(%f[%w_]edition%s*=%s*)%d+", "%1" .. tostring(TARGET), 1)
+    if count == 1 then
+        return replaced
+    end
+    local before, indent = text:match("^(.-%f[%w_]return%s*{[ \t]*\n)([ \t]*)")
+    if before then
+        return before .. indent .. ("edition = %d,\n"):format(TARGET) .. text:sub(#before + 1)
+    end
+    local opened = text:match("^(.-%f[%w_]return%s*{)")
+    if opened then
+        return opened .. (" edition = %d,"):format(TARGET) .. text:sub(#opened + 1)
+    end
+
+    return nil
+end
+
+--- Plan the migration of the package rooted at `root`: every module under its
+--- include roots, and its manifest.
+export function planPackage(root: string): (PackagePlan?, string?, any)
+    local envMod = require("nupp.compiler.project.env")
+    local fs = require("nupp.compiler.fs")
+    local edition = require("nupp.compiler.edition")
+    local manifestPath = root == "." and "nupp.lua" or root .. "/nupp.lua"
+    local manifestSource = fs.readFile(manifestPath)
+    if not manifestSource then
+        local message = manifestPath .. " is not a package manifest"
+        return nil, message, {filename = manifestPath, code = "NUPP0001", msg = message}
+    end
+    local env: any = envMod.new(root, {cache = false})
+    local current = edition.of(env.config)
+    local flags: {any} = {}
+    if current == TARGET then
+        return PackagePlan(
+            root = root,
+            manifestPath = manifestPath,
+            edition = current,
+            files = {},
+            flagged = flags
+        ), nil
+    end
+    local files: {FilePlan} = {}
+    for _, path in ipairs(envMod.listSourceFiles(env)) do
+        if path:match("%.nupp$") and not path:match("%.d%.nupp$") then
+            local source, readErr = fs.readFile(path)
+            if not source then
+                return nil, path .. ": " .. tostring(
+                    readErr
+                ), {filename = path, code = "NUPP0001", msg = tostring(readErr)}
+            end
+            local plan, why, diagnostic = planSource(source as string, path, env)
+            if not plan then
+                return nil, why, diagnostic
+            end
+            files[#files + 1] = plan as FilePlan
+            for _, flag in ipairs((plan as FilePlan).flagged) do
+                flags[#flags + 1] = flag
+            end
+        end
+    end
+    local manifestText = manifestWithEdition(manifestSource as string)
+    if not manifestText then
+        flags[
+            #flags + 1
+        ] = {
+            filename = manifestPath,
+            code = FLAGGED,
+            severity = "warning",
+            msg = "the manifest returns no table literal to add `edition = 2` to",
+            rule = "manifest",
+            notes = {"rule: manifest"},
+        }
+    end
+
+    return PackagePlan(
+        root = root,
+        manifestPath = manifestPath,
+        manifestText = manifestText,
+        edition = current,
+        files = files,
+        flagged = flags
+    ), nil
+end
+
+--- Write a package plan: each changed file, then the manifest.
+---
+--- @return nil, or the path that could not be written and why
+export function write(plan: PackagePlan): (string?, string?)
+    local fs = require("nupp.compiler.fs")
+    for _, file in ipairs(plan.files) do
+        if file.text ~= file.source then
+            local wrote, err = fs.writeFile(file.path, file.text)
+            if not wrote then
+                return file.path, tostring(err)
+            end
+        end
+    end
+    if plan.manifestText then
+        local wrote, err = fs.writeFile(plan.manifestPath, plan.manifestText as string)
+        if not wrote then
+            return plan.manifestPath, tostring(err)
+        end
+    end
+
+    return nil, nil
+end
+
+--- How many sites each rule rewrote and flagged in `plan`, by rule.
+export function counts(plan: PackagePlan): {[string]: {
+    rewritten: integer,
+    flagged: integer
+}}
+    local byRule: {[string]: {
+        rewritten: integer,
+        flagged: integer
+    }} = {}
+
+    local function entry(rule: string): {
+        rewritten: integer,
+        flagged: integer
+    }
+        local found = byRule[rule]
+        if not found then
+            found = {rewritten = 0, flagged = 0}
+            byRule[rule] = found
+        end
+
+        return found
+    end
+
+    for _, file in ipairs(plan.files) do
+        for _, rewrite in ipairs(file.rewrites) do
+            local found = entry(rewrite.rule)
+            found.rewritten += 1
+        end
+    end
+    for _, flag in ipairs(plan.flagged) do
+        local found = entry(flag.rule as string)
+        found.flagged += 1
+    end
+
+    return byRule
+end
