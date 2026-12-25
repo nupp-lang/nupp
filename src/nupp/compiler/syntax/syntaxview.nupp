@@ -449,3 +449,16 @@ export function field(view: View, record: any, name: string): any
 
     return node(view, record, kindCode, code, name, accessor)
 end
+
+--- Field `name` of `record` as `record[name]` read it: through the arrays where
+--- `name` is a field of the node's kind, and from the record itself otherwise, as
+--- an attribute or a fact the checker wrote is. For a read made where the node's
+--- kind is not known.
+export function read(view: View, record: any, name: string): any
+    local index = at(view, record)
+    if not index or not FIELD_CODES[view.tree.kinds[index]][name] then
+        return record[name]
+    end
+
+    return field(view, record, name)
+end
