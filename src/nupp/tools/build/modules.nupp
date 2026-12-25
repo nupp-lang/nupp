@@ -484,13 +484,13 @@ local function runtimeImports(name: string, code: string, config: Config, target
     return jsonArray(unique)
 end
 
---- The names of the `@aot` const-generic families a lowered module declares.
+--- The names of the native const-generic families a lowered module declares.
 local function aotFamilies(path: string, checked: any): {string}?
     local candidates, plans = {}, {}
     constspecialize.collectCandidates(checked, path, candidates, plans)
     local names: {string} = {}
     for _, plan in ipairs(plans) do
-        if plan.requiredAot then
+        if plan.gpuKernel then
             names[#names + 1] = plan.name
         end
     end
@@ -523,7 +523,7 @@ type modules.CompileJob = {
     constSelection: any?,
     specializationHash: string,
 
-    --- An `@aot` policy handed the checker a rewritten source, and the lints the
+    --- An AOT policy handed the checker a rewritten source, and the lints the
     --- policy took from the file as written instead.
     rewritten: boolean,
     authoredLints: {any}?,
@@ -567,7 +567,7 @@ function modules.compileChecked(job: modules.CompileJob): modules.Compiled
     -- rewritten text: replaying it would report the `unused-binding` the first
     -- build had already answered from the file as written.
     local checkedDiags: {any} = {}
-    -- An `@aot` policy that links hands the checker this source with each
+    -- An AOT policy that links hands the checker this source with each
     -- compiled declaration replaced by the wrapper that calls it, body and
     -- all. A binding the removed body was the only reader of then has no
     -- reader in the text being checked, and `unused-binding` says so against
@@ -703,7 +703,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
     reporter: Reporter?,
 
     --- Source path -> the text to compile instead of what is on disk. How the
-    --- ahead-of-time policy puts a wrapper in front of an `@aot` function: the
+    --- ahead-of-time policy puts a wrapper in front of a compiled function: the
     --- substitute is checked and hashed exactly like a file, so nothing
     --- downstream has to know one happened.
     overlays: {[string]: string}?,
@@ -1668,7 +1668,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
         processQueue()
     end
 
-    -- A const-generic `@aot` family is specialized for every call the deliverable
+    -- A const-generic native family is specialized for every call the deliverable
     -- makes into it, and a build refuses what those calls demand: a tenth body over
     -- the cap, or a constant the body cannot lower with. Lowering a module alone
     -- sees only its own calls, so a family that only its callers close checked clean

@@ -11,7 +11,6 @@ local valuebuilder = serde.valuebuilder
 
 --- Decodes the fixed document `{"id": 41}`.
 --- @raises string when the stream is left incomplete
-@aot
 local function decode(source: string, nullValue: any): any
     local builder = valuebuilder.new(nullValue)
 
@@ -27,7 +26,7 @@ end
 Values are reported as the parser reaches them, so there is no intermediate
 representation. Every offset, length, and index here counts from zero, because
 they address the parser's bytes rather than a string. Each is a `uint32`,
-which an `@aot` body establishes with `math.u32.wrap` rather than by
+which you can construct with `math.u32.wrap` instead of
 passing a number literal.
 
 Build one root per stream. Finish each child container before closing its
@@ -55,7 +54,6 @@ local implementation = require("nupp.serde.internal.valuebuilder")
 ---
 --- --- Builds `[true, null]` without a source document.
 --- --- @raises string when the stream is left incomplete
---- @aot
 --- local function pair(nullValue: any): any
 ---     local builder = valuebuilder.new(nullValue)
 ---
@@ -162,8 +160,6 @@ export const word = implementation.word
 --- discharge the comparison itself in a counted loop. `bench/sha256` measures
 --- `nupp.digest.internal.sha256` at 0.849x the hand-written C before and 0.963x after.
 ---
---- An `@aot` entry requires the capacity to be a literal, since a bound that is
---- not known is not one anything can reason about. Ordinary Nupp takes any.
 --- @param capacity how many words this buffer holds
 --- @return the scratch handle, local to the call that allocated it
 export const newfixedwordscratch = implementation.newFixedWordScratch
@@ -220,16 +216,11 @@ export const setscratchword = implementation.setScratchWord
 --- Reach for it where the buffer is a block of a size the source knows -- a
 --- digest's final block, a fixed-width field, a lookup -- and for the appending
 --- one where the size is the input's. The checks are the same and refuse the
---- same indexes; what changes is that the bound is a number rather than a field
---- to load, and that an `@aot` entry can stand the storage on the C stack
---- instead of allocating it. `bench/sha256` measured those two together at
---- about a hundred nanoseconds of a two-hundred-and-ninety nanosecond digest.
+--- same indexes.
 ---
 --- There is no emptying it: [](serde.valuebuilder.resetbytescratch) refuses
 --- a fixed buffer, because a buffer with no fill state has none to discard.
 ---
---- An `@aot` entry requires the capacity to be a literal, since a bound that is
---- not known is not one anything can reason about. Ordinary Nupp takes any.
 --- @param capacity how many bytes this buffer holds
 --- @return the scratch handle, local to the call that allocated it
 export const newfixedbytescratch = implementation.newFixedByteScratch

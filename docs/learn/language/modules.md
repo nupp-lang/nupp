@@ -20,7 +20,7 @@ export record Point
     y: Coordinate
 end
 
-export const originName: string = "origin"
+export const originname: string = "origin"
 
 export function origin(): Point
     return Point(x = 0, y = 0)
@@ -121,7 +121,7 @@ module app.main
 
 const shapes = require("geom.shapes")
 
-export function makePoint(): shapes.Point
+export function makepoint(): shapes.Point
     return shapes.Point(x = 1, y = 2)
 end
 ```
@@ -154,7 +154,7 @@ local answer: number = mathutil.double(21)
 Brace selection imports several values without repetitive field reads:
 
 ```nupp:fragment
-const {origin, originName as label} = require("geom.shapes")
+const {origin, originname as label} = require("geom.shapes")
 ```
 
 `as` changes the local binding name. The syntax is the same generic shallow
@@ -178,7 +178,7 @@ An erased type selection is available for declared modules:
 ```nupp:fragment
 const {
     type Point as ShapePoint,
-    origin as makeOrigin,
+    origin as makeorigin,
 } = require("geom.shapes")
 ```
 
@@ -213,7 +213,7 @@ to `any`. The facility is generic, so dependency roots such as
 A lexical binding wins:
 
 ```nupp:fragment
-local tecs = makeTestDouble()
+local tecs = stub()
 tecs.world.query -- ordinary field access on the test double
 ```
 
@@ -241,8 +241,8 @@ real types instead of degrading to `any`:
 module a
 const b = require("b")
 
-export function fromA(value: integer): integer
-    return b.fromB(value)
+export function froma(value: integer): integer
+    return b.fromb(value)
 end
 ```
 
@@ -250,12 +250,12 @@ end
 module b
 const a = require("a")
 
-export function fromB(value: integer): integer
+export function fromb(value: integer): integer
     return value + 1
 end
 
-export function throughA(value: integer): integer
-    return a.fromA(value)
+export function througha(value: integer): integer
+    return a.froma(value)
 end
 ```
 

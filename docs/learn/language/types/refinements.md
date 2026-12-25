@@ -75,7 +75,7 @@ local interface Circle
     satisfies |self| -> self.kind == "circle"
 end
 
-local function radiusOf(decoded: any): number
+local function radius(decoded: any): number
     if decoded is Circle then
         return decoded.radius
     end

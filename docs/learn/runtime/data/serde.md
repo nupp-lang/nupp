@@ -48,12 +48,12 @@ local record User
     name: string
     token: string?
 end
-local publicUser = serde.binding(User, serde.Options(
+local publicuser = serde.binding(User, serde.Options(
     fields = {name = serde.FieldOptions(name = "displayName")},
     unknownmembers = "ignore"
 ))
-assert(json.encode(publicUser, User(name = "Ada")) == '{"displayName":"Ada"}')
-assert(json.decode(publicUser, '{"displayName":"Ada"}').token == nil)
+assert(json.encode(publicuser, User(name = "Ada")) == '{"displayName":"Ada"}')
+assert(json.decode(publicuser, '{"displayName":"Ada"}').token == nil)
 ```
 
 Omitted fields must have a default or compatible construction mapping before
@@ -150,10 +150,10 @@ local record Member is serde.Member
     @readonly index: integer?
     @readonly shapeId: string
 end
-local function textBinding(member: Member): serde.Binding<string>
+local function textbinding(member: Member): serde.Binding<string>
     return serde.Bound<string, Member>(adapter = adapters.text(member))
 end
-local binding = textBinding(Member(name = "title", shapeId = "example#Title"))
+local binding = textbinding(Member(name = "title", shapeId = "example#Title"))
 assert(json.codec(json.membernamepolicy):encode(binding, "Dune") == '"Dune"')
 ```
 

@@ -9,7 +9,7 @@ branch. A test proves a fact about a name or a dotted path, and that fact holds
 for the rest of the branch that proved it.
 
 ```nupp
-local function widthOf(s: string?): integer
+local function width(s: string?): integer
     if s then
         return #s -- s is string here
     end
@@ -31,7 +31,7 @@ the checker records the fact against.
 | Discriminant field | `if shape.kind == "circle" then` |
 | `is` operator | `if v is Point then` |
 | C type test | `if ffi.istype<Point>(v) then` |
-| Predicate call | `if isPoint(v) then` |
+| Predicate call | `if ispoint(v) then` |
 | Short-circuit `and` | `if a and a.b then` |
 | `elseif` chain | `elseif shape.kind == "square" then` |
 | Ternary arms | `v is Point ? v.x : 0` |
@@ -217,7 +217,7 @@ clears the facts for that name and everything beneath it:
 ```nupp:fragment
 local function f(s: string?)
     if s then
-        s = maybeName() -- facts for s are cleared here
+        s = maybe() -- facts for s are cleared here
     end
 end
 ```
@@ -238,12 +238,12 @@ When narrowing cannot see what you know, write a predicate. The return type
 `v is T` names a parameter and a type:
 
 ```nupp:fragment
-local function isPoint(v: any): v is Point
+local function ispoint(v: any): v is Point
     return v ~= nil and v.x ~= nil and v.y ~= nil
 end
 
 local function use(v: any)
-    if isPoint(v) then
+    if ispoint(v) then
         print(v.x)
     end
 end

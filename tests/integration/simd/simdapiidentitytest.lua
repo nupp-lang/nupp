@@ -73,7 +73,6 @@ local SCALE = [[
 local array = table.Array
 local span = require("bytes.span")
 local lanes = require(%q)
-@aot
 local function scale(exclusive values: span.WriteSpan<float64>, factor: float64): nil
     local species = lanes.species(array.number)
     for at, active in species:over(#values) do
@@ -114,7 +113,7 @@ end
 local WORKGROUP = [[
 local gpu = require(%q)
 local span = require("bytes.span")
-@aot(target = "gpu")
+@gpu
 local function increment(exclusive output: span.WriteSpan<uint32>, borrows input: span.Span<uint32>): nil
     local groups = math.u32.div(math.u32.wrap(#input), math.u32.wrap(4))
     gpu.workgroups(groups, 4, function(groupIndex: uint32, phases: gpu.Phases)
@@ -226,7 +225,6 @@ end
 local CASE_KERNEL = [[
 local array = table.Array
 local simd = require("simd")
-@aot
 local function fold(): number
     local floating = simd.reducer.orderedsum(0.0)
     local exact = simd.reducer.wrappingsum(array.int32, 0)
@@ -236,7 +234,6 @@ local function fold(): number
     end
     return floating:value() + exact:value()
 end
-@aot
 local function horizontal(): (int32, integer)
     local integers = assert(simd.species(array.int32, 4))
     local floats = assert(simd.species(array.number, 4))
@@ -267,7 +264,6 @@ function M.lowercaseSimdContractsKeepRefusalsAndMethodCase()
     local source = [[
 local array = table.Array
 local simd = require("simd")
-@aot
 local function invalid(): number
     local floats = assert(simd.species(array.number, 4))
     return simd.horizontal.wrappingsum(floats:splat(1.0))

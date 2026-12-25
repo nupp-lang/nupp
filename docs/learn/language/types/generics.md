@@ -10,7 +10,7 @@ types, and declarations. Builtin type names keep their primitive meaning and
 cannot be used as type parameter names.
 
 ```nupp
-local function firstOr<T>(items: {T}, fallback: T): T
+local function first<T>(items: {T}, fallback: T): T
     if #items > 0 then
         return items[1]
     end
@@ -187,7 +187,7 @@ turn one owner into several.
 Type arguments come from the arguments:
 
 ```nupp:fragment
-print(firstOr({1, 2, 3}, 0)) -- T = integer
+print(first({1, 2, 3}, 0)) -- T = integer
 ```
 
 Inference is structural unification over parameters against argument types. It
@@ -220,7 +220,7 @@ residue binds. That is how `assert` is typed:
 
 ```nupp:fragment
 -- assert: function<T>(v: T?, msg: any?): T
-local name: string? = maybeName()
+local name: string? = maybe()
 local sure = assert(name) -- sure is string
 ```
 
@@ -307,10 +307,10 @@ local record Store
 end
 
 local store: Store
-local nameKey: Key<string>
+local namekey: Key<string>
 
-local name: string = store[nameKey]
-store[nameKey] = "saved"
+local name: string = store[namekey]
+store[namekey] = "saved"
 ```
 
 `T` is inferred from `Key<T>` for both the read and the write.

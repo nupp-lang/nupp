@@ -120,7 +120,7 @@ rather than an ordinary compile-time constant:
 
 ```nupp
 @annotation(targets = {"record"})
-record relatesTo
+record related
     @annotationvalue @ref target: any
 end
 ```
@@ -131,7 +131,7 @@ An application then writes the type's name where a literal would go:
 local record User
 end
 
-@relatesTo(User)
+@related(User)
 local record UserEvent
 end
 ```
@@ -189,7 +189,7 @@ bodies. An annotated binding keeps its ordinary scope.
 These helpers assume the caller supplies the elements they access.
 
 ```nupp
-local function readAndClear(exclusive pointer: int32*): integer
+local function take(exclusive pointer: int32*): integer
     @unsafe local first = pointer[0]
     @unsafe if first > 0 then
         pointer[0] = 0
@@ -229,7 +229,7 @@ function body, including an immediately called literal. Function and type
 declarations, function literals, fields, foreign declarations and whole files
 are unsupported targets. Annotate operations inside functions; write
 `return @unsafe expression` or `yield @unsafe expression` for terminal values.
-`@aot` continues to reject unsafe constructs, and comptime gains no operations.
+GPU kernels reject unsafe operations.
 
 Ownership transfers remain explicit: `@unsafe own.release(owner)` consumes an
 affine obligation without cleanup, and `@unsafe own.adopt<Owner>(raw)` creates
@@ -274,9 +274,9 @@ arguments follow the annotation definition's member order:
 ```nupp:fragment
 return comptime do
     local info = types.reflect(User)
-    local recordMetadata = info.annotations
-    local fieldMetadata = info.fields[1].annotations
-    return {recordMetadata = #recordMetadata, fieldMetadata = #fieldMetadata}
+    local recordmetadata = info.annotations
+    local fieldmetadata = info.fields[1].annotations
+    return {recordmetadata = #recordmetadata, fieldmetadata = #fieldmetadata}
 end
 ```
 

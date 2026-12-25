@@ -33,7 +33,7 @@ export function infer(body: any): any
         or #(returned.exprs or {}) ~= 1
         or body.generics
         or body.varargParam
-        or body.aotRequired
+        or body.gpuKernel
     then
         return {reason = "body-shape"}
     end

@@ -5,14 +5,12 @@ order: 633
 # SIMD programming
 
 With *SIMD* (single instruction, multiple data), a processor applies an
-operation to several values at once. In Nupp, an [`@aot`](index.md) function
-uses `simd` to multiply a sequence of values in groups:
+operation to several values at once. This function uses `simd` to multiply a sequence of values in groups:
 
 ```nupp
 local array = table.Array
 local span = bytes.span
 
-@aot
 local function scale(exclusive output: span.WriteSpan<float32>, borrows input: span.Span<float32>, factor: float32): nil
     assert(#output == #input, "length mismatch")
     local species = simd.species(array.float)
@@ -119,7 +117,6 @@ kernel becomes a runnable program when supplied with arrays:
 local array = table.Array
 local span = bytes.span
 
-@aot
 local function scale(exclusive output: span.WriteSpan<float32>, borrows input: span.Span<float32>, factor: float32): nil
     assert(#output == #input, "length mismatch")
     local species = simd.species(array.float)
@@ -176,7 +173,7 @@ valid in `input` is valid in `output`.
 
 ### Lane counts
 
-A species supplies the lane count for each compiled tier:
+A species supplies the lane count for the loop:
 
 ```nupp:fragment
 local species = simd.species(array.float)
@@ -289,8 +286,7 @@ With four lanes, `ones` contains `1, 1, 1, 1`, and `ramp` contains
 
 `simd.species(array.float)` is the *preferred species*, sized for the vector
 width selected by the build. `simd.species(array.float, 4)` is a *fixed
-species* with four logical lanes on every AOT tier, which the compiler
-implements in however many registers that takes.
+species* with four logical lanes regardless of the hardware.
 
 Prefer the preferred species unless an algorithm needs a known lane count,
 such as a four-by-four matrix transpose.
@@ -312,10 +308,8 @@ local mixed = pairs:splat(1.0) + quads:splat(1.0) -- NUPP2006
 Construct both operands from the same species when they represent matching
 lanes.
 
-Vectors can pass between native CPU `@aot` functions. To return results to a
-caller outside them, store the elements into memory, extract a scalar lane, or reduce
-the vector to a scalar. See [native-only entries](#native-only-entries) for
-vector parameters and results.
+To return a scalar result, extract a lane or reduce the vector. To keep every
+element, store the vector in the output span.
 
 ## Lane arithmetic
 
@@ -400,7 +394,6 @@ with that bound, and values above the upper bound with the upper bound:
 local array = table.Array
 local span = bytes.span
 
-@aot
 local function clamp(exclusive values: span.WriteSpan<float32>, low: float32, high: float32): nil
     local species = simd.species(array.float)
     for at, active in species:over(#values) do
@@ -470,7 +463,6 @@ The mask named `live` tracks the lanes that still have work:
 local array = table.Array
 local span = bytes.span
 
-@aot
 local function halvings(exclusive output: span.WriteSpan<float64>, borrows input: span.Span<float64>): nil
     assert(#output == #input, "length mismatch")
     local species = simd.species(array.number)
@@ -579,9 +571,9 @@ in how they combine contributions:
   includes the initial value as its first leaf and is independent of vector
   width. It reduces the number of successive rounding steps for each input,
   though it is not more accurate for every input sequence.
-- `algebraicSum` permits regrouping, so the compiler can keep independent
+- `algebraicsum` permits regrouping, so the compiler can keep independent
   partial sums. The answer can vary between targets; cancellation can make the difference substantial.
-- `compensatedSum` carries the rounding error of each addition beside the
+- `compensatedsum` carries the rounding error of each addition beside the
   total and adds the correction at the end. It improves accuracy at the cost
   of extra arithmetic and still has finite precision.
 
@@ -644,7 +636,6 @@ The loop has the same structure as the earlier kernels. Passing its mask to
 local array = table.Array
 local span = bytes.span
 
-@aot
 local function total(borrows values: span.Span<float64>): float64
     local species = simd.species(array.number)
     local sum = simd.reducer.algebraicsum(0.0)
@@ -666,7 +657,7 @@ print(total(values:read()))
 55
 ```
 
-`algebraicSum(0.0)` accumulates in `float64`. Passing `array.float` before
+`algebraicsum(0.0)` accumulates in `float64`. Passing `array.float` before
 the initial value selects binary32 accumulation instead.
 
 ### Dot products
@@ -678,7 +669,6 @@ the products. A dot reducer takes both values for each contribution:
 local array = table.Array
 local span = bytes.span
 
-@aot
 local function dot(borrows left: span.Span<float32>, borrows right: span.Span<float32>): float32
     assert(#left == #right, "length mismatch")
     local species = simd.species(array.float)
@@ -705,7 +695,7 @@ print(dot(a:read(), b:read()))
 ```
 
 Here the products are `4`, `10`, and `18`, which sum to `32`.
-`pairwiseDot(array.float, 0.0)` rounds each product to binary32, then rounds
+`pairwisedot(array.float, 0.0)` rounds each product to binary32, then rounds
 each addition in its pairwise tree. It need not match a left-to-right sum.
 
 ### Integer and predicate reducers
@@ -813,7 +803,6 @@ its one-based position or zero when no byte matches:
 local array = table.Array
 local span = bytes.span
 
-@aot
 local function find(borrows text: span.Span<uint8>, needle: uint32): integer
     local species = simd.species(array.uint8)
     for at, active in species:over(#text) do
@@ -860,7 +849,6 @@ number kept, and a mask limits the store to those lanes:
 local array = table.Array
 local span = bytes.span
 
-@aot
 local function above(exclusive output: span.WriteSpan<float32>, borrows input: span.Span<float32>, threshold: float32): integer
     assert(#output == #input, "length mismatch")
     local species = simd.species(array.float)
@@ -1023,7 +1011,6 @@ The index can depend on the species' lane count:
 local array = table.Array
 local span = bytes.span
 
-@aot
 local function prefix(exclusive out: span.WriteSpan<uint32>, borrows input: span.Span<uint32>): integer
     assert(#out == #input, "one sum per input")
     local s = simd.species(array.uint32)
@@ -1037,7 +1024,7 @@ local function prefix(exclusive out: span.WriteSpan<uint32>, borrows input: span
 end
 ```
 
-`extract(s.lanes)` reads the last lane at any tier's width. Lane indices may
+`extract(s.lanes)` reads the last lane at any width. Lane indices may
 be literals, `species.lanes`, or arithmetic the compiler can fold from them.
 An index beyond the species' lanes, or a parameter it cannot fold, is
 rejected. `insert` and the offset to `align` use the same rule.
@@ -1087,129 +1074,15 @@ the views a kernel takes.
 
 ## Native-only entries
 
-A native CPU `@aot` function can take and return vectors or masks:
-
-```nupp
-@aot
-local function twice(value: simd.Vector<float32, simd.Preferred>): simd.Vector<float32, simd.Preferred>
-    return value + value
-end
-
-@aot
-local function positive(value: simd.Vector<float32, simd.Preferred>): simd.Mask<float32, simd.Preferred>
-    return value > 0.0
-end
-
-return {twice = twice, positive = positive}
-```
-
-These entries are *native-only*: another `@aot` function calls their native
-symbols directly. They compile once as their own functions, including when
-imported from another module. The scale kernel can use them in its loop:
-
-```nupp:fragment
-local value = species:load(input, at, active)
-local result = positive(value):select(twice(value), species:splat(0.0))
-species:store(output, at, result, active)
-```
-
-The call preserves value semantics. Caller and callee use the same feature
-tier, so `Preferred` has the same lane count in both. A `Fixed<N>` value may
-occupy several registers. Species and reducers cannot be entry parameters
-or results: a species is a compile-time fact, and a reducer belongs to a
-region. Vector and mask entry parameters and results require native CPU AOT.
-
-### Callers outside `@aot`
-
-When the target's AOT policy compiles these entries, the checker rejects
-calls from code outside `@aot` functions:
-
-```nupp:fragment
-local function outside(): simd.Vector<float32, simd.Preferred>
-    return twice(simd.species(array.float):splat(1.0)) -- NUPP2910
-end
-```
-
-It also rejects passing a native-only function as an argument, returning it,
-or storing it in a table. Module exports and import bindings are allowed
-so other native functions can reach the entry.
-
-Native calls resolve through module exports without reading a function
-value.
-
-Under `aot = "off"`, the functions are ordinary Nupp and callable from any
-code.
+A GPU map takes buffers and scalar parameters. Keep SIMD vector and mask
+parameters on ordinary CPU helpers. A CPU call to a compiled kernel with a
+native-only signature reports `NUPP2910`.
 
 ## Native-only aggregates
 
-A [struct](../../language/types/records-and-structs.md#structs) containing
-masks, or vectors of a tier-dependent species such as `Preferred`, is a
-*native-only aggregate*, an immutable value passed between native entries.
-A struct whose vectors are all `Fixed<N>` is instead a storage struct; see
-[Stored vector fields](#stored-vector-fields) below.
-
-```nupp
-local struct Pair
-    re: simd.Vector<float32, simd.Preferred>
-    im: simd.Vector<float32, simd.Preferred>
-end
-
-@aot
-local function square(z: Pair): Pair
-    return Pair(z.re * z.re - z.im * z.im, z.re * z.im + z.im * z.re)
-end
-
-return {square = square, Pair = Pair}
-```
-
-`Pair` groups the real and imaginary channels of complex values. Construct
-it by calling its declaration, read its fields, and return a new aggregate for
-each change.
-A kernel loading separate channels can call `square`:
-
-```nupp:fragment
-local z = Pair(species:load(re, at, active), species:load(im, at, active))
-local result = square(z)
-species:store(output, at, result.re + result.im, active)
-```
-
-The code generator lays `Pair` out as a literal struct of register types,
-`{ <4 x float>, <4 x float> }` on a four-lane tier. Fields may be vectors,
-masks, `float64`, `float32`, `boolean`, 32- or 64-bit integers, or nested
-native-only aggregates. Narrow storage integers are rejected. `Preferred`
-is allowed because the layout belongs to the compiled tier.
-
-### Immutable fields
-
-Field assignments are rejected even when AOT is off:
-
-```nupp:fragment
-@aot
-local function conjugate(z: Pair): Pair
-    z.im = -z.im -- NUPP2911
-    return z
-end
-```
-
-Return `Pair(z.re, -z.im)` instead.
-
-### Storage layout
-
-Native-only aggregates cannot be span or array elements, since their vectors
-have no layout a storage type could hold. The structured AOT lowering refused
-such an element; it was retired, and nothing reports one now, so keep them out
-of storage:
-
-```nupp:fragment
-@aot
-local function first(borrows values: span.Span<Pair>): Pair -- not storable
-    return values[1]
-end
-```
-
-Constructing such an aggregate outside an `@aot` function is also rejected when the target's
-AOT policy compiles it. Store scalar elements in memory, or use a stored
-vector field, and build the aggregate inside the kernel.
+A struct containing a SIMD vector or mask can group intermediate values.
+Construct a new value to change a field. Assigning directly to a field
+reports `NUPP2911`.
 
 ## Stored vector fields
 
@@ -1227,7 +1100,6 @@ local struct Particle
     velocity: simd.Vector<float32, simd.Fixed<4>>
 end
 
-@aot
 local function damp(exclusive rows: span.WriteSpan<Particle>, factor: float32): float64
     local total = 0.0
     for i = 1, #rows do
@@ -1246,18 +1118,12 @@ a SoA row view of such a struct is rejected: a column of vectors is a later
 step. A `Preferred` vector or a mask field keeps the struct a native-only
 aggregate.
 
-## Feature tiers
-
-A kernel using the preferred species names no lane count or instruction set.
-The build selects a *feature tier*, a set of processor capabilities the
-compiled function may use: NEON on ARM, an x86 baseline, AVX2, or AVX-512.
-The preferred species has one lane on a scalar tier, while
-a fixed species retains its requested logical lane count on every tier.
+## Scalar fallback
 
 Use
 `simd.vectors(array.float)` when the kernel has its own scalar implementation:
 it returns a species where vector registers are available and `nil` where
-they are not. AOT resolves this choice at compile time for each tier:
+they are not.
 
 ```nupp:fragment
 if species = simd.vectors(array.float) then
@@ -1268,15 +1134,6 @@ else
     for i = 1, #input do output[i] = input[i] * factor end
 end
 ```
-
-The source is shared across tiers. See [AOT targets](index.md) for target
-selection.
-
-`aotFeatures` selects the shipped tiers and can raise the minimum when the
-source requires SIMD. An assertion of `simd.vectors` is rejected at compile
-time on a tier without vector registers. Windows x86-64 limits physical
-vector width to 16 bytes for frame safety, even on wider tiers. See
-[gpu.md](gpu.md) for GPU invocations, which use a separate execution model.
 
 ## Measurement
 
@@ -1322,7 +1179,5 @@ These terms connect the processor model to the Nupp operations.
   across the lanes of one vector; reducers do it across a whole loop.
 - *Contract*: the grouping and rounding rules a reduction promises.
   Ordered, pairwise, algebraic, and compensated are floating-point contracts.
-- *Feature tier*: one instruction set a build compiles a kernel for, such
-  as NEON or AVX2.
 - *Widen* and *narrow*: moving lanes to the next larger or smaller
   element type with the same lane count.

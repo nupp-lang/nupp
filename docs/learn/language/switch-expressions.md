@@ -128,9 +128,9 @@ An expression arm produces its expression directly:
 
 ```nupp:fragment
 local path = switch mode do
-    case "read" -> inputPath
-    case "write" -> outputPath
-    else -> defaultPath
+    case "read" -> inputpath
+    case "write" -> outputpath
+    else -> defaultpath
 end
 ```
 

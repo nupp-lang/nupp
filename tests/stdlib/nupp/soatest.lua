@@ -393,11 +393,10 @@ return values:read()["slice"][1]
     testAssert.eq(value, 6.5, "brackets select the column while dot keeps the method")
 end
 
-function M.aotBodiesRetainSemanticUnitStrideFieldFacts()
+function M.functionsRetainSemanticUnitStrideFieldFacts()
     local errors, parsed = compile(
         PRELUDE
         .. [[
-@aot
 local function advance(exclusive rows: span.WriteSpan<Particle, "columnar">, dt: float32): nil
     for i = 1, #rows do
         rows[i].x += rows[i].dx * dt
@@ -407,7 +406,7 @@ end
 return advance
 ]]
     )
-    testAssert.eq(#errors, 0, errors[1] and (errors[1].code .. ": " .. errors[1].msg) or "SoA AOT source subset")
+    testAssert.eq(#errors, 0, errors[1] and (errors[1].code .. ": " .. errors[1].msg) or "SoA source")
     local fields = {}
     local seen = {}
 
@@ -744,7 +743,6 @@ end
 
 local DIRECT = PRELUDE
     .. [[
-@aot
 local function advance(exclusive rows: span.WriteSpan<Particle, "columnar">, dt: float32): nil
     local species = assert(simd.species(array.float))
     local cursor: uint32 = 0
@@ -811,7 +809,6 @@ function M.dynamicNativeRowFieldsRemainATypeError()
         codes(
             PRELUDE
             .. [[
-@aot
 local function read(borrows rows: span.Span<Particle, "columnar">, key: string): number
     for i = 1, #rows do return rows[i][key] end
     return 0
@@ -828,7 +825,6 @@ function M.columnarCursorBoundsUseTheViewCount()
     local value = runs(
         PRELUDE
         .. [[
-@aot
 local function read(borrows rows: span.Span<Particle, "columnar">, cursor: uint32): number
     if cursor < #rows then return rows[cursor + 1].dy end
     return -1
@@ -874,7 +870,6 @@ function M.affineColumnarAliasesPreserveAuthoredArguments()
         PRELUDE
         .. [[
 local type Writer = span.Writable<Particle, "columnar">
-@aot
 local function count(exclusive rows: Writer, __nuppSoa_1_2: number): number
     return #rows + __nuppSoa_1_2
 end

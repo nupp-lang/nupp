@@ -205,7 +205,6 @@ validates real output against it, so the two cannot drift.
 
 | Command | `--json` reports |
 | --- | --- |
-| `aot` | what every `@aot` function in one file lowered to |
 | `ast` | the lossless syntax tree |
 | `bc` | the bytecode of one file, instruction by instruction |
 | `build` | diagnostics, the target, and every path written |

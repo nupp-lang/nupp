@@ -7,7 +7,7 @@ const BLOCK = 256
 
 --- Packs selected values into one fixed-size segment per block and records the
 --- number selected. A later offsets pass joins the segments without atomics.
-@aot(target = "gpu")
+@gpu
 local function compactBlocks(
     exclusive blocked: span.WriteSpan<uint32>,
     exclusive counts: span.WriteSpan<uint32>,
@@ -59,7 +59,7 @@ local function compactBlocks(
 end
 
 --- Converts up to one workgroup of block counts into exclusive offsets.
-@aot(target = "gpu")
+@gpu
 local function exclusiveOffsets(exclusive offsets: span.WriteSpan<uint32>, borrows counts: span.Span<uint32>): nil
     local groups = math.u32.div(math.u32.wrap(#offsets), math.u32.wrap(BLOCK))
     gpu.workgroups(groups, 256, function(groupIndex: uint32, phases: gpu.Phases)
@@ -91,7 +91,7 @@ local function exclusiveOffsets(exclusive offsets: span.WriteSpan<uint32>, borro
 end
 
 --- Joins block-local packed segments into one globally stable sequence.
-@aot(target = "gpu")
+@gpu
 local function scatter(
     exclusive output: span.WriteSpan<uint32>,
     borrows blocked: span.Span<uint32>,

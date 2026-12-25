@@ -1,4 +1,3 @@
-@aot
 local function sign(value: number): number
     if value then
         return 1.0
@@ -6,7 +5,6 @@ local function sign(value: number): number
     return 0.0
 end
 
-@aot
 local function rest(source: string, from: integer): string
     return source:sub(from)
 end

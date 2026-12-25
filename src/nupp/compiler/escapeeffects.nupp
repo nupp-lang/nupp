@@ -483,7 +483,7 @@ export function infer(
         and #nodes <= INLINE_BODY_LIMIT
         and recordConstruction(first.exprs[1])
         and not body.generics
-        and not body.aotRequired
+        and not body.gpuKernel
     then
         facts.allocationBodySize = #nodes
     end

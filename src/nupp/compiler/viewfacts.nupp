@@ -98,7 +98,7 @@ local PRIMITIVES = {
 }
 
 export function infer(body: any): any
-    if not body or not body.body or body.generics or body.varargParam or body.aotRequired then
+    if not body or not body.body or body.generics or body.varargParam or body.gpuKernel then
         return {reason = "body-shape"}
     end
     local bindings, definitions, params, hasView = {}, {}, {}, false

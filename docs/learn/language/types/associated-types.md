@@ -81,12 +81,12 @@ overridable default while a derived one fixes it:
 
 ```nupp
 local interface Component
-    componentId: integer
+    componentid: integer
     associated type Value = self
 end
 
 local interface ScalarComponent<E> is Component
-    componentId: integer
+    componentid: integer
     associated type Value == E
 end
 ```

@@ -131,7 +131,7 @@ local REPORT_SCHEMA = {
                     .. "A target with an ahead-of-time policy accounts for it separately "
                     .. "under aot:lookup, aot:check, aot:lower, aot:verify, aot:emit, aot:reuse, "
                     .. "aot:compile and aot:link -- respectively testing whether a completed policy "
-                    .. "may be reused, checking the sources that carry an @aot body, "
+                    .. "may be reused, checking the sources that carry a @gpu body, "
                     .. "lowering them, verifying the lowered IR against the target, "
                     .. "writing the LLVM IR and the bindings, deciding what may be reused, "
                     .. "compiling objects or Wasm modules in process, and archiving or "

@@ -3,7 +3,7 @@ module reduction
 local gpu = io.gpu
 local span = require("bytes.span")
 
-@aot(target = "gpu")
+@gpu
 local function expSum(exclusive output: span.WriteSpan<float>, borrows input: span.Span<float>): nil
     local groups = math.u32.div(math.u32.wrap(#input), math.u32.wrap(256))
     gpu.workgroups(groups, 256, function(groupIndex: uint32, phases: gpu.Phases)
@@ -25,7 +25,7 @@ local function expSum(exclusive output: span.WriteSpan<float>, borrows input: sp
     end)
 end
 
-@aot(target = "gpu")
+@gpu
 local function sum(exclusive output: span.WriteSpan<float>, borrows input: span.Span<float>): nil
     local groups = math.u32.div(math.u32.wrap(#input), math.u32.wrap(256))
     gpu.workgroups(groups, 256, function(groupIndex: uint32, phases: gpu.Phases)

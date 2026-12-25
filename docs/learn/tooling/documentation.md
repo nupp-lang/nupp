@@ -83,7 +83,7 @@ somewhere else: `[ownership](docs/learn/runtime/ownership/borrowing.md)`.
 --- @param id the stable account identifier
 --- @return the open session
 --- @raises string when the service refuses the connection
-local function openSession(id: uint64): affine(Session, closeSession)
+local function open(id: uint64): affine(Session, close)
 ```
 
 Only the final adjacent run counts. An ordinary `--` comment or a blank line is
