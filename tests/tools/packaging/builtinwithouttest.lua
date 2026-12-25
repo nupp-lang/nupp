@@ -38,29 +38,15 @@ local function write(path, text)
     file:close()
 end
 
-local function quote(text)
-    return "'" .. tostring(text):gsub("'", "'\\''") .. "'"
-end
-
-local function shell(command)
-    local pipe = assert(io.popen(command))
-    local text = pipe:read("*a")
-    pipe:close()
-
-    return text
-end
+local scratchdir = require("helpers.scratchdir")
 
 local function scratch()
-    local directory = os.tmpname()
-    os.remove(directory)
-    shell("mkdir -p " .. quote(directory))
-
-    return directory
+    return scratchdir.make()
 end
 
 local function project(name)
     local directory = scratch()
-    shell("cp -R " .. quote(FIXTURES .. "/" .. name) .. "/. " .. quote(directory))
+    scratchdir.copyTree(FIXTURES .. "/" .. name, directory)
 
     return directory
 end
@@ -98,20 +84,26 @@ function M.anUnknownBuiltinIsRefusedWithTheNearestName()
     assert(not built)
     local diagnostic = only(report)
     assert(diagnostic.code == "NUPP0003", json.encode(diagnostic))
-    assert(diagnostic.message:find('unknown builtin "crcfixtur"; did you mean "crcfixture"?', 1, true), diagnostic.message)
+    assert(
+        diagnostic.message:find('unknown builtin "crcfixtur"; did you mean "crcfixture"?', 1, true),
+        diagnostic.message
+    )
     -- A target's list is the manifest's, and is refused as the manifest.
-    write(directory .. "/nupp.lua", [[
+    write(
+        directory .. "/nupp.lua",
+        [[
 return {
     include = {"src"},
     build = {kind = "binary", stub = "nupp", entries = {"src/main.nupp"}, without = {"crcfixtur"}},
 }
-]])
+]]
+    )
     report, built = closure.build(directory, "", fixture())
     assert(not built)
     diagnostic = only(report)
     assert(diagnostic.code == "NUPP0002", json.encode(diagnostic))
     assert(diagnostic.message:find('without: unknown builtin "crcfixtur"; did you mean "crcfixture"?', 1, true))
-    shell("rm -rf " .. quote(directory))
+    scratchdir.remove(directory)
 end
 
 -- The refusal of `uses` built without the fixture, as the closure fixtures
@@ -145,7 +137,7 @@ function M.aStrippedBuiltinTheProgramReachesFailsWithItsChain()
     assert(not built)
     assertChain(directory, report, 'build target "default" is built without crcfixture, but it reaches crcfixture')
     assert(#report.without == 1 and report.without[1] == "crcfixture", json.encode(report.without))
-    shell("rm -rf " .. quote(directory))
+    scratchdir.remove(directory)
 end
 
 function M.theTargetsWithoutListStripsToo()
@@ -153,7 +145,9 @@ function M.theTargetsWithoutListStripsToo()
         return
     end
     local directory = project("uses")
-    write(directory .. "/nupp.lua", [[
+    write(
+        directory .. "/nupp.lua",
+        [[
 return {
     include = {"src"},
     build = {
@@ -162,11 +156,12 @@ return {
         },
     },
 }
-]])
+]]
+    )
     local report, built = closure.build(directory, "", fixture())
     assert(not built)
     assertChain(directory, report, 'build target "server" is built without crcfixture, but it reaches crcfixture')
-    shell("rm -rf " .. quote(directory))
+    scratchdir.remove(directory)
 end
 
 function M.aHostThatCannotProvideItFailsTheSameWay()
@@ -177,7 +172,7 @@ function M.aHostThatCannotProvideItFailsTheSameWay()
     local report, built = closure.build(directory, "--host browser", fixture())
     assert(not built)
     assertChain(directory, report, 'build target "default" reaches crcfixture, which host browser cannot provide')
-    shell("rm -rf " .. quote(directory))
+    scratchdir.remove(directory)
 end
 
 -- Why a build did not succeed: `build --json` says it in its document, and
@@ -200,7 +195,7 @@ function M.stripsAreFoldedIntoTheBuildKey()
     assert(strippedBuilt, failure(stripped, strippedErrors))
     assert(#stripped.without == 1 and stripped.without[1] == "crcfixture", json.encode(stripped.without))
     assert(stripped.timing.compiledModules > 0, "the strip is in the build key: " .. json.encode(stripped.timing))
-    shell("rm -rf " .. quote(directory))
+    scratchdir.remove(directory)
 end
 
 function M.explainDescribesTheCode()

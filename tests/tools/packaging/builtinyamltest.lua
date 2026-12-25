@@ -58,9 +58,10 @@ function M.aBrowserHostCannotProvideIt()
     if why then
         return require("assert").suite.skip(why)
     end
+    local scratchdir = require("helpers.scratchdir")
     local directory = os.tmpname()
     os.remove(directory)
-    assert(os.execute("cp -R '" .. FIXTURES .. "/builtinyaml/uses' '" .. directory .. "'"))
+    scratchdir.copyTree(FIXTURES .. "/builtinyaml/uses", directory)
     local report, built = closure.build(directory, "--host browser", nil)
     assert(not built, "a browser build reaching serde.yaml was refused")
     -- The checker refuses the C binding the browser has no host for before
@@ -74,7 +75,7 @@ function M.aBrowserHostCannotProvideIt()
         end
     end
     assert(named, require("testjson").encode(report.diagnostics or {}))
-    os.execute("rm -rf '" .. directory .. "'")
+    scratchdir.remove(directory)
 end
 
 return M
