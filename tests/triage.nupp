@@ -492,7 +492,7 @@ xmlstreamingtest              | keep        | -                     | Streamed i
 xmltreetest                   | keep        | -                     | serde.xml.parse: the element tree, its lookups with and without namespaces, and round trips through the writer
 xmlwritertest                 | keep        | -                     | serde.xml.Writer: escaping, the refusals that keep output well formed, CDATA splitting, and streaming to a sink
 yamlbindingtest               | keep        | -                     | serde.yaml with bindings: defaults and strictness apply as from any codec, scalars read as YAML writes them, failures name their path, line and column, and what encode writes decodes back to the value
-yamlresolvetest               | port        | -                     | the standard library: The YAML 1.2 core schema's resolution of plain and tagged scalars (serde.yaml.internal.resolve), which is plain Nupp and runs without libyaml
+yamlresolvetest               | keep        | -                     | the standard library: The YAML 1.2 core schema's resolution of plain and tagged scalars (serde.yaml.internal.resolve), which is plain Nupp and runs without libyaml
 yamlstyletest                 | port        | -                     | the standard library: How the YAML encoder writes a scalar (serde.yaml.internal.style): a string is plain only when it reads back as itself under the 1.2 core schema and YAML 1.1, and a float's text is the shortest that reads back as it
 ]==],
 }

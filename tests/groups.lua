@@ -814,6 +814,7 @@ packages[
 enable("repository", [[
 nupp/compiler
 nupp/digest
+nupp/serde/yaml
 nupp/compiler/queries
 nupp/compiler/s0
 nupp/test

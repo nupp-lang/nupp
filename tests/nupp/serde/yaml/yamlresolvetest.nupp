@@ -4,14 +4,14 @@ local resolve = require("serde.yaml.internal.resolve")
 local test = require("assert")
 local M = {}
 
-local function resolved(text)
+local function resolved(text: string): (resolve.Kind, any)
     local kind, value, problem = resolve.plain(text)
     test(problem == nil, tostring(problem))
 
     return kind, value
 end
 
-function M.nullsAndBooleansAreTheCoreSchemas()
+function M.nullsAndBooleansAreTheCoreSchemas(): nil
     for _, text in ipairs({"", "~", "null", "Null", "NULL"}) do
         test(resolved(text) == "null", text)
     end
@@ -25,15 +25,31 @@ function M.nullsAndBooleansAreTheCoreSchemas()
     end
 end
 
-function M.yamlOneOneWordsAreStrings()
-    for _, text in ipairs({"yes", "no", "on", "off", "Yes", "NO", "y", "n", "nULL", "tRUE", "2026-11-20", "1_000", "0b101"}) do
+function M.yamlOneOneWordsAreStrings(): nil
+    for _, text in ipairs({
+        "yes",
+        "no",
+        "on",
+        "off",
+        "Yes",
+        "NO",
+        "y",
+        "n",
+        "nULL",
+        "tRUE",
+        "2026-11-20",
+        "1_000",
+        "0b101"
+    }) do
         local kind, value = resolved(text)
         test(kind == "string" and value == text, text)
     end
 end
 
-function M.integersAreDecimalOctalAndHexadecimal()
-    local cases = {
+function M.integersAreDecimalOctalAndHexadecimal(): nil
+    local cases: {
+        [string]: integer
+    } = {
         ["0"] = 0,
         ["-0"] = 0,
         ["+7"] = 7,
@@ -56,15 +72,22 @@ function M.integersAreDecimalOctalAndHexadecimal()
     end
 end
 
-function M.anIntegerOutOfRangeIsAnError()
-    for _, text in ipairs({"9223372036854775808", "-9223372036854775809", "0x8000000000000000", "0o1000000000000000000000"}) do
+function M.anIntegerOutOfRangeIsAnError(): nil
+    for _, text in ipairs({
+        "9223372036854775808",
+        "-9223372036854775809",
+        "0x8000000000000000",
+        "0o1000000000000000000000"
+    }) do
         local kind, value, problem = resolve.plain(text)
         test(kind == "integer" and value == nil and problem ~= nil, text)
     end
 end
 
-function M.floatsAreDecimalExponentAndSpecial()
-    local cases = {
+function M.floatsAreDecimalExponentAndSpecial(): nil
+    local cases: {
+        [string]: number
+    } = {
         ["1.5"] = 1.5,
         ["-0.5"] = -0.5,
         [".5"] = 0.5,
@@ -90,7 +113,7 @@ function M.floatsAreDecimalExponentAndSpecial()
     end
 end
 
-function M.coreTagsForceTheirTypeAndRefuseWhatDoesNotFit()
+function M.coreTagsForceTheirTypeAndRefuseWhatDoesNotFit(): nil
     test(resolve.tagged(resolve.STRING, "123") == "string")
     test(resolve.tagged(resolve.NONSPECIFIC, "true") == "string")
     local kind, value = resolve.tagged(resolve.INTEGER, "0x10")
@@ -100,21 +123,19 @@ function M.coreTagsForceTheirTypeAndRefuseWhatDoesNotFit()
     kind, value = resolve.tagged(resolve.BOOLEAN, "False")
     test(kind == "boolean" and value == false)
     test(resolve.tagged(resolve.NULL, "~") == "null")
-    for _, pair in ipairs({
-        {resolve.INTEGER, "1.5"},
-        {resolve.FLOAT, "abc"},
-        {resolve.BOOLEAN, "yes"},
-        {resolve.NULL, "nothing"},
-    }) do
+    const refusals: {
+        {string}
+    } = {{resolve.INTEGER, "1.5"}, {resolve.FLOAT, "abc"}, {resolve.BOOLEAN, "yes"}, {resolve.NULL, "nothing"},}
+    for _, pair in ipairs(refusals) do
         local refused, _, problem = resolve.tagged(pair[1], pair[2])
         test(refused == nil and problem ~= nil, pair[1] .. " " .. pair[2])
     end
 end
 
-function M.anyOtherTagIsRefusedByName()
+function M.anyOtherTagIsRefusedByName(): nil
     for _, tag in ipairs({"tag:yaml.org,2002:binary", "tag:yaml.org,2002:timestamp", "!python/object", "!local"}) do
         local kind, _, problem = resolve.tagged(tag, "x")
-        test(kind == nil and problem ~= nil and (problem):find(tag, 1, true) ~= nil, tag)
+        test(kind == nil and problem ~= nil and tostring(problem):find(tag, 1, true) ~= nil, tag)
     end
 end
 
