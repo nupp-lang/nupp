@@ -2493,6 +2493,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                     help = "call the method on an independent owner, or require own.SelfContained on a forwarding input"
                 })
             end
+            (node as any).receiverMode = receiverMode
             if receiverMode ~= "takes" then
                 -- A method sees the whole record, including a field that was moved
                 -- out; consuming or moving such a record is refused, and so is lending
