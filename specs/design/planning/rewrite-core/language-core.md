@@ -420,6 +420,8 @@ yield across a foreign call.
 
 The [effect system](../../../../docs/learn/language/effects.md) stays inferred,
 with `@effects` as an optional checked contract. The core adds four rules.
+[Effect bounds](../../../todo/language/effect-bounds.md) builds the
+first two and holds `switch` guards to an observing bound.
 
 1. **Interface methods and function types carry effect bounds.** A bound is an
    upper limit on the effects of any implementation. A record satisfies an
