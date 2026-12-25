@@ -44,6 +44,7 @@ local nosuspendMod = require("nupp.compiler.check.nosuspend")
 local aotMod = require("nupp.compiler.check.aot")
 local effectregionsMod = require("nupp.compiler.check.effectregions")
 local falsedefault = require("nupp.compiler.check.falsedefault")
+local inliningMod = require("nupp.compiler.check.inlining")
 local analysis = require("nupp.compiler.analysis")
 local narrow = require("nupp.compiler.check.narrow")
 local fixedWidthCheck = require("nupp.compiler.check.fixedwidth")
@@ -1226,6 +1227,7 @@ function checkMod.check(
     c.aot = aotMod.install(c)
     c.effectRegions = effectregionsMod.install(c)
     c.falseDefault = falsedefault.install(c)
+    c.inlining = inliningMod.install(c)
     c.typeFunctionEvaluator = function(helper, arguments, helpers)
         local program = comptime.sealTypeFunction(
             helper,
@@ -3637,6 +3639,7 @@ function checkMod.check(
     c.nativeOnly.sweep(result.root)
     inlinepath.sweep(c)
     c.falseDefault.sweep(result.root)
+    c.inlining.sweep(result.root)
     -- These needed the whole file before they could answer, so they answer here and
     -- their diagnostics are put back in source order with everything else. A `@raises`
     -- type is among them: one may name a declaration written below the function that

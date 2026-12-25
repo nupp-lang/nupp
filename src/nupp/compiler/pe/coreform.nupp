@@ -2566,7 +2566,11 @@ export function desugar(
     end
     for _, part in ipairs(root.blocks) do
         for _, item in ipairs(part.stats) do
-            local stat = item.kind == "exportStmt" and item.stat or item
+            -- An annotated declaration is the one it annotates.
+            local stat = item
+            while stat and (stat.kind == "exportStmt" or stat.kind == "pragmaStmt") do
+                stat = stat.stat
+            end
             if stat and stat.kind == "funcStmt" and #stat.name == 1 and stat.name.base then
                 -- `function f`: one name, not a member or a method.
                 declareFunction(st, stat.name.base, stat.body, stat.name.base.text)

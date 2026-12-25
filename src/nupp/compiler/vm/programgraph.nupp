@@ -3127,6 +3127,44 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         end
         collect(module.parsed.root, currentChunk)
     end
+    -- An `@inline` function's body runs in each function that calls it, which
+    -- so captures what the body reads from outside.
+    local inlineCalls: {[any]: {any}} = {}
+    local expanded: {[any]: boolean} = {}
+
+    local function captureInlined(owner: any): nil
+        if expanded[owner] then
+            return
+        end
+        expanded[owner] = true
+        for _, target in ipairs(inlineCalls[owner] or {}) do
+            -- What it calls inline first, whose captures are then its own.
+            captureInlined(target)
+            for _, item in ipairs(target.captures) do
+                local b = p.bindings[item.binding + 1]
+                if b.owner ~= owner.id then
+                    capture(owner, b, nil)
+                end
+            end
+        end
+    end
+
+    for _, call in ipairs(p.calls) do
+        local callee = call.node.kind == "call" and call.node.obj
+        while callee and callee.kind == "paren" do
+            callee = callee.expr
+        end
+        local definition = callee and callee.kind == "name" and callee.token.definition
+        local target = definition and p.functionsByDefinition[definition]
+        if target and target.body.declaredInline then
+            local owner = p.owners[call.owner + 1]
+            inlineCalls[owner] = inlineCalls[owner] or {}
+            table.insert(inlineCalls[owner], target)
+        end
+    end
+    for _, owner in ipairs(p.owners) do
+        captureInlined(owner)
+    end
     for _, b in ipairs(p.bindings) do
         local required = b.definition.requiredModule
         -- A chunk's local of a module the running program holds is the

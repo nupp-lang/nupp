@@ -408,6 +408,16 @@ export function install(c: state.Checker): state.StatHandlers
             end
             return
 
+        elseif written == "inline" then
+            if valid and targetBody then
+                (targetBody as any).declaredInline = true
+                c.inlining.declared(target, targetBody)
+            end
+            if stat.stat then
+                c.checkStat(stat.stat)
+            end
+            return
+
         elseif written == "comptime" then
             if valid and target then
                 targetAny.comptimeTok = annotationName

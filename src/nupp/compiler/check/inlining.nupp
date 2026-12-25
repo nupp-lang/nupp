@@ -1,0 +1,143 @@
+--[[
+What `@inline` promises, checked: every call of the function is inlined where it
+is made, so calling it costs nothing even in the interpreter.
+
+That holds only where the compiler can see every call and the body it expands.
+So an `@inline` function is a `local function` of the file, and is only ever
+called directly by its name. Taking it as a value, which is how it would leave
+the file or be called through something the compiler cannot follow, is refused.
+A body that reaches itself again through `@inline` calls could never be fully
+expanded, so recursion, direct or through other `@inline` functions, is refused
+too, as is a variadic function, whose extra arguments have no expansion.
+
+The functions are registered as the walk declares them and judged at the end of
+the file, once every use has been seen. The expansion itself is the partial
+evaluator's (`nupp.compiler.pe.evaluate`), which inlines a call whose callee is
+marked `declaredInline` in every profile.
+]]
+module nupp.compiler.check.inlining
+
+local cst = require("nupp.compiler.syntax.cst")
+local state = require("nupp.compiler.check.state")
+
+export type Ops = {
+    @readonly declared: function(any, any),
+    @readonly sweep: function(any)
+}
+
+export function install(c: state.Checker): Ops
+    local ops = {}
+    local declarations: {any} = {}
+
+    --- Registers an `@inline` function.
+    ---
+    --- @param stat the `local function` statement
+    --- @param body its function body
+    function ops.declared(stat: any, body: any)
+        declarations[#declarations + 1] = {stat = stat, body = body}
+    end
+
+    --- Judges every `@inline` function once the file has been walked.
+    ---
+    --- @param root the file's tree
+    function ops.sweep(root: any)
+        if #declarations == 0 then
+            return
+        end
+        -- The inline functions by the definition their name binds.
+        local byDefinition: {[any]: any} = {}
+        local byBody: {[any]: any} = {}
+        for _, declaration in ipairs(declarations) do
+            local name = declaration.stat.name
+            local definition = name and name.definition or nil
+            if definition ~= nil then
+                declaration.definition = definition
+                declaration.calls = {}
+                byDefinition[definition] = declaration
+                byBody[declaration.body] = declaration
+            end
+            for _, param in ipairs(declaration.body.params or {}) do
+                if param.vararg then
+                    c.diag(
+                        "NUPP2158",
+                        name or declaration.stat,
+                        "an @inline function cannot take extra arguments (...)"
+                    )
+                end
+            end
+        end
+
+        -- Every reference to an inline function, as the callee of a call or as a
+        -- value, with the inline function whose body it is written in.
+        local function walk(node: any, within: any, callee: any)
+            if not node or cst.isToken(node) then
+                return
+            end
+            local entered = byBody[node] or within
+            if node.kind == "name" and node.token and node.token.definition then
+                local target = byDefinition[node.token.definition]
+                if target ~= nil then
+                    if node ~= callee then
+                        c.diag(
+                            "NUPP2158",
+                            node.token,
+                            (
+                                "@inline function %s can only be called by its name, not used as a value"
+                            ):format(node.token.text),
+                            nil,
+                            {help = "call it directly, or remove @inline to pass it around"}
+                        )
+                    elseif entered ~= nil then
+                        entered.calls[#entered.calls + 1] = {target = target, at = node.token}
+                    end
+                end
+            end
+            local direct = node.kind == "call" and node.obj or nil
+            for _, child in ipairs(node) do
+                walk(child, entered, direct)
+            end
+        end
+
+        walk(root, nil, nil)
+
+        -- A cycle of inline calls never finishes expanding.
+        local visiting: {[any]: boolean} = {}
+        local done: {[any]: boolean} = {}
+        local reported: {[any]: boolean} = {}
+
+        local function visit(declaration: any)
+            if done[declaration] then
+                return
+            end
+            visiting[declaration] = true
+            for _, edge in ipairs(declaration.calls) do
+                if visiting[edge.target] then
+                    if not reported[edge.target] then
+                        reported[edge.target] = true
+                        c.diag(
+                            "NUPP2158",
+                            edge.at,
+                            (
+                                "@inline function %s reaches itself again, so it can never be fully inlined"
+                            ):format(edge.target.stat.name.text),
+                            nil,
+                            {help = "remove @inline from one function of the cycle"}
+                        )
+                    end
+                else
+                    visit(edge.target)
+                end
+            end
+            visiting[declaration] = nil
+            done[declaration] = true
+        end
+
+        for _, declaration in ipairs(declarations) do
+            if declaration.calls ~= nil then
+                visit(declaration)
+            end
+        end
+    end
+
+    return ops as Ops
+end

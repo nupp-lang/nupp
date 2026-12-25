@@ -303,6 +303,14 @@ local BUILTINS = {
         docsPath = "docs/learn/language/effects.md#allocation-and-raising-checks",
     },
     {
+        name = "inline",
+        arguments = "none",
+        builtin = true,
+        targets = {"local-function"},
+        doc = "Inlines every call of a local function where it is made, in the interpreter as well as compiled code.",
+        docsPath = "docs/learn/language/annotations.md#inline-functions",
+    },
+    {
         name = "readonly",
         arguments = "none",
         builtin = true,

@@ -1310,6 +1310,14 @@ local function resultCount(fn: any): integer
     return most
 end
 
+-- Whether a call of `fn` is inlined whatever the profile's budgets say:
+-- `@inline` asks for it, and the checker refused every case that could not
+-- finish expanding. One already being expanded is called, which only a
+-- refused program could reach.
+local function forcedInline(ev: any, fn: any): boolean
+    return fn.node ~= nil and fn.node.declaredInline == true and (ev.inlining[fn.index] or 0) == 0
+end
+
 -- The call evaluated in place: the callee's body in an inlined frame, its
 -- returns meeting where the call continues.
 local decide: any
@@ -1545,6 +1553,9 @@ local function call(ev: any, e: any, decision: any?): any
     end
     builder.position(ev.b, e.line or 0, e.col or 0)
     policy.emitted(ev.spend, builder.emitted(ev.b))
+    if forcedInline(ev, fn) then
+        return inline(ev, e, fn, args, decision)
+    end
     local how = policy.call(ev.spend, {
         open = (ev.inlining[fn.index] or 0) > 0,
         callable = leafCallable(ev, fn),
@@ -2462,6 +2473,11 @@ local function guestCall(ev: any, e: any, statement: boolean): any
             safepoint(ev, "call", true, charges)
             return knownList(results)
         end
+    end
+    if fn and forcedInline(ev, fn) then
+        -- `@inline`: the checker has made sure every call of it is one like
+        -- this, so the body is expanded here in the interpreter's graph too.
+        return inline(ev, e, fn, args, nil)
     end
     local prepared: any = {}
     local exprs = node.args.exprs or {}
