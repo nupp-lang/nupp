@@ -54,15 +54,28 @@ It checks:
   slot, or a deferred closure's `box` or `ref.gc` slot.
 
 An opcode's `role` (nupp.build.declarations.ROLES) says which of the call,
-store and element rules it is held to. Until the call, memory and element
-handlers fix their operands, the rules read them by class and order:
+store and element rules it is held to. A call (`call`, `callimport`,
+`callf` or `callc`) has the layout the call handlers
+(nupp.runtime.typed.handlers.call) give it while calls cross the boxed
+boundary:
 
-- a call's register operands it reads are its arguments, and those it
-  defines are its results, in field order, each of the class of the
-  signature's parameter or result there. Its `k` operand names a `function`
-  entry, whose id is a function of the image below the image's function
-  count and an import above it, or a `csig` entry indexing the image's C
-  signatures;
+- operand `a` is a value slot holding what is called, `b` the number of
+  arguments, in value slots `a + 1` up, and `c` the number of results,
+  landing from `a + 1`; a call wanting none still writes slot `a + 1`, so
+  every slot from `a` to `a + max(b, c, 1)` is in the value window;
+- a `call` or `callimport`'s `k` operand names a `function` entry, whose id
+  is a function of the image for a `call`, below the image's function count,
+  and an import for a `callimport`, above it; a `callc`'s names a `csig`
+  entry indexing the image's C signatures. What it calls takes `b` value
+  parameters and gives `c` value results: every parameter and result of its
+  signature is of class `v`. A `callf` calls a function value, whose type the
+  checker has held it to;
+- liveness counts a call as reading `a` and its arguments and defining the
+  slots its results land in.
+
+Until the memory and element handlers fix their operands, those rules read
+them by class and order:
+
 - a store's first value operand is the object it stores into, and the last
   register operand it reads after that is the value it stores;
 - an element access's first value operand is the span, and its first integer
@@ -321,18 +334,6 @@ local function records(fn: Function): nil
     end
 end
 
--- The classes of `item`'s register operands of `mode`, in field order.
-local function classes(item: Decoded, mode: string): {string}
-    local out: {string} = {}
-    for _, field in ipairs(item.opcode.fields) do
-        if register(field.class) and field.mode == mode then
-            out[#out + 1] = field.class
-        end
-    end
-
-    return out
-end
-
 local function same(a: {string}, b: {string}): boolean
     if #a ~= #b then
         return false
@@ -363,6 +364,12 @@ local function callee(fn: Function, item: Decoded, entry: pool.Entry, image: Ima
         return found as Signature
     end
     local functions = known.functions
+    if item.opcode.role == "call" and id >= #functions then
+        refuse(fn, item.at, ("calls function %d of %d"):format(id, #functions))
+    end
+    if item.opcode.role == "callimport" and id < #functions then
+        refuse(fn, item.at, ("imports function %d, one of the image's %d"):format(id, #functions))
+    end
     if id < #functions then
         local target = functions[id + 1]
         if target.signature == nil then
@@ -380,11 +387,50 @@ local function callee(fn: Function, item: Decoded, entry: pool.Entry, image: Ima
     return found as Signature
 end
 
+-- The roles of the opcodes that call.
+const CALLS: {[string]: boolean} = {call = true, callimport = true, callf = true, callc = true}
+
+-- `count` value classes.
+local function boxed(count: integer): {string}
+    local out: {string} = {}
+    for index = 1, count do
+        out[index] = "v"
+    end
+
+    return out
+end
+
+-- The call `item`'s callee slot, argument count and result count: its
+-- operands `a`, `b` and `c`.
+local function callShape(item: Decoded): (integer, integer, integer)
+    local at: {[integer]: integer} = {}
+    for index, field in ipairs(item.opcode.fields) do
+        at[field.offset] = operand(item, index)
+    end
+
+    return at[1] or 0, at[2] or 0, at[3] or 0
+end
+
+-- Checks that the call `item`'s callee, arguments and results lie in the
+-- value window.
+local function callWindow(fn: Function, item: Decoded, windows: Windows): nil
+    local base, nargs, wanted = callShape(item)
+    local last = base + math.max(nargs, wanted, 1)
+    if last >= windows.values then
+        refuse(
+            fn,
+            item.at,
+            ("calls with value slots %d to %d, past a value window of %d"):format(base, last, windows.values)
+        )
+    end
+end
+
 -- Checks the call `item` against what it calls.
 local function call(fn: Function, item: Decoded, entry: pool.Entry, image: Image?): nil
     local signature = callee(fn, item, entry, image)
-    local args = classes(item, "use")
-    local results = classes(item, "def")
+    local _, nargs, wanted = callShape(item)
+    local args = boxed(nargs)
+    local results = boxed(wanted)
     if not same(args, signature.params) then
         refuse(
             fn,
@@ -555,12 +601,20 @@ local function cited(pass: Pass, item: Decoded, citation: Citation): nil
     end
 end
 
--- The value slots `item` reads and defines.
+-- The value slots `item` reads and defines: a call also reads its
+-- arguments and defines the slots its results land in.
 local function valueSlots(item: Decoded, mode: string): {integer}
     local out: {integer} = {}
     for index, field in ipairs(item.opcode.fields) do
         if field.class == "v" and field.mode == mode then
             out[#out + 1] = operand(item, index)
+        end
+    end
+    if CALLS[item.opcode.role] then
+        local base, nargs, wanted = callShape(item)
+        local count = mode == "use" and nargs or math.max(wanted, 1)
+        for slot = base + 1, base + count do
+            out[#out + 1] = slot
         end
     end
 
@@ -712,12 +766,15 @@ local function instruction(pass: Pass, item: Decoded, windows: Windows, image: I
                     ):format(index, value, entry.kind, opcode.name, opcode.pool == "" and "none" or opcode.pool)
                 )
             end
-            if opcode.role == "call" or opcode.role == "callc" then
+            if CALLS[opcode.role] then
                 call(fn, item, entry, image)
             end
         elseif class ~= "n" then
             refuse(fn, item.at, ("operand %d has class %s, which no slot or constant has"):format(index, class))
         end
+    end
+    if CALLS[opcode.role] then
+        callWindow(fn, item, windows)
     end
     if opcode.role:sub(1, 6) == "store." then
         store(fn, item)
@@ -780,8 +837,7 @@ export function verify(codes: words.Table, fn: Function, image: Image?): nil
     end
     for _, item in ipairs(decoded) do
         local opcode = item.opcode
-        local calls = opcode.role == "call" or opcode.role == "callc"
-        if (opcode.allocates or opcode.suspends or calls) and not marked[item.at] then
+        if (opcode.allocates or opcode.suspends or CALLS[opcode.role]) and not marked[item.at] then
             refuse(fn, item.at, opcode.name .. " has no safepoint record")
         end
     end

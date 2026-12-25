@@ -1,0 +1,89 @@
+module nupp.runtime.typed.handlers.dynamic
+
+--[[
+The dynamic edge: narrowing an `any` to a type
+(specs/design/planning/rewrite-core/language-core.md#dynamic-values). An
+`any` is the value slot today's values box it in, whose tag is its type, so
+the box's type id is read from it here and nowhere else: `ANYCAST` is the
+only handler that reads one. Narrowing to a type the box does not hold is a
+panic. Boxing is today's `BOX`, whose values carry their type already.
+]]
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const values = require("nupp.runtime.vm.values")
+const ops = require("nupp.runtime.core.guestops")
+const context = require("nupp.runtime.core.context")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const guestscope = require("nupp.runtime.core.guestscope")
+const integers = require("nupp.runtime.core.coreintegers")
+local {fieldA, fieldB, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+
+--- Typed slot `a` holding the `any` in value slot `b`, narrowed to type `d`.
+--- An integer narrows only to an integer type and a float only to a float
+--- type: narrowing converts nothing.
+export const ANYCAST = declare.family({
+    name = "ANYCAST",
+    types = {"I64", "F64"},
+    operands = {a = "out t", b = "v", d = "k"},
+    allocates = false,
+    suspends = false,
+    pool = "type"
+})
+
+-- The type id of the box `value`: today's values hold an integer's or a
+-- float's in their tag, and every other value is a reference.
+const BOXED_REFERENCE: uint64 = 0ULL
+const BOXED_I64: uint64 = 1ULL
+const BOXED_F64: uint64 = 2ULL
+
+local function boxedType(value: uint64): uint64
+    if integers.isInteger(value) then
+        return BOXED_I64
+    elseif value & values.QNAN ~= values.QNAN or value == values.QNAN then
+        return BOXED_F64
+    end
+
+    return BOXED_REFERENCE
+end
+
+export function anycastI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local value = slots.readValue(frame, regs, fieldB(pc))
+    if boxedType(value) ~= BOXED_I64 then
+        guesterrors.fault(ctx, guestscope.FAULT_NARROW, value, value)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    slots.writeIntegerBits(frame, ints, fieldA(pc), integers.bitsOf(value))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function anycastF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local value = slots.readValue(frame, regs, fieldB(pc))
+    if boxedType(value) ~= BOXED_F64 then
+        guesterrors.fault(ctx, guestscope.FAULT_NARROW, value, value)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    slots.writeFloat(frame, floats, fieldA(pc), native.fromBits(value))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end

@@ -125,6 +125,7 @@ compressionprovidertest       | port        | -                     | the standa
 compressiontest               | keep        | -                     | root namespace retains factory references; builtin formats round trip binary input
 comptimetest                  | port        | -                     | comptime and derive: interns structurally distinct types apart; flattens optional into the union it names; drop the process starts a direct call can replace
 conformancebytecodetest       | keep        | -                     | the typed bytecode contract, a case or more for each of its sections
+conformancecallstest          | keep        | -                     | the typed bytecode contract's call, failure and dynamic-edge opcodes, a case for each declaration of their families
 conformancecoveragetest       | keep        | -                     | holds the conformance suite to every section of the rewrite contracts and every pending case to a member spec
 conformancescalartest         | keep        | -                     | the typed bytecode contract's scalar opcodes, a case for each declaration of the control, arithmetic, compare and convert families
 conformancehandlerstest       | keep        | -                     | the handlers and staging contract, a case or more for each of its sections

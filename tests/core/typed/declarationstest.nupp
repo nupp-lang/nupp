@@ -7,6 +7,7 @@ local test = require("assert")
 local loader: any = require
 local declarations: any = loader("nupp.build.declarations")
 local numbering: any = loader("nupp.build.declarations.numbering")
+local families: any = loader("nupp.build.declarations.families")
 local fs: any = loader("nupp.compiler.fs")
 
 local M = {}
@@ -233,6 +234,60 @@ function M.rolesAndPoolKindsAreTheVerifiersToRead(): nil
         }) or ""
         test(problem:find(case[2], 1, true) ~= nil, ("%q is not %q"):format(problem, case[2]))
     end
+end
+
+-- The repository's handlers, by name, with their bodies' text.
+local function handlerBodies(): {[string]: string}
+    local sources = repository()
+    local out: {[string]: string} = {}
+    for file, text in pairs(sources.families) do
+        local name = file:gsub("%.nupp$", "")
+        local family = families.read(name, declarations.FAMILY_DIRECTORY .. "/" .. file, text)
+        for handlerName, handler in pairs(family.handlers) do
+            out[handlerName] = handler.body
+        end
+    end
+
+    return out
+end
+
+function M.onlyAnycastReadsABoxsTypeId(): nil
+    local readers: {string} = {}
+    for name, body in pairs(handlerBodies()) do
+        if body:find("boxedType(", 1, true) ~= nil then
+            readers[#readers + 1] = name
+        end
+    end
+    table.sort(readers)
+    test.eq(table.concat(readers, " "), "anycastF64 anycastI64")
+end
+
+function M.callsAreSafepointsTheVerifierChecksByRole(): nil
+    local codes = loader("nupp.core.bytecode.opcodes")
+    local roles = {
+        CALL = "call function",
+        CALLIMPORT = "callimport function",
+        CALLF = "callf ",
+        CALLI = "callf ",
+        CALLC = "callc csig",
+        ["ANYCAST.I64"] = "plain type",
+        PANIC = "plain "
+    }
+    for name, want in pairs(roles) do
+        local opcode = codes.BY_NAME[name]
+        test(opcode ~= nil, name .. " is in the table")
+        test.eq(opcode.role .. " " .. opcode.pool, want, name)
+        -- A call's callee and counts are operands a, b and c.
+        if want:sub(1, 4) == "call" then
+            test.eq(opcode.allocates, true, name .. " is a safepoint")
+            test.eq(opcode.fields[1].class .. opcode.fields[2].class .. opcode.fields[3].class, "vnn", name)
+        end
+    end
+    test.eq(codes.BY_NAME.PANIC.flow, "stop")
+    -- A runtime function that shares a handler's name is a runtime call, so
+    -- the C call's handler passes the binding-time rules.
+    local bodies = handlerBodies()
+    test(tostring(bodies.callc):find("guestforeign.call(", 1, true) ~= nil)
 end
 
 function M.fieldsComeInByteOrderWithTheirClass(): nil
