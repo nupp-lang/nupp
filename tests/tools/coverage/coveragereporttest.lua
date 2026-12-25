@@ -21,7 +21,7 @@ end
 local function tempdir()
     local base = os.tmpname()
     os.remove(base)
-    assert(os.execute("mkdir -p " .. string.format("%q", base)) == 0)
+    assert(require("nupp.compiler.fs").mkdir(base))
     return base
 end
 
@@ -51,7 +51,7 @@ local function run(hits)
     write(dir .. "/state.json", json.encode(state))
     write(dir .. "/shard.json", json.encode({hits = {[source] = hits}}))
     local model = coverage.collect(dir .. "/state.json", dir .. "/shard.json")
-    assert(os.execute("rm -rf " .. string.format("%q", dir)) == 0)
+    require("helpers.scratchdir").remove(dir)
     test.eq(#model.files, 1)
     local sites = {}
     for _, site in ipairs(model.files[1].sites) do
@@ -124,7 +124,7 @@ function M.aReportInAnotherFormatIsRefusedOnRead()
     write(dir .. "/coverage.json", json.encode({schemaVersion = 99, files = {}, summary = {}}))
     text, value, err = coverage.read(dir .. "/coverage.json")
     assert(not text and err:find("schemaVersion 99", 1, true), err)
-    assert(os.execute("rm -rf " .. string.format("%q", dir)) == 0)
+    require("helpers.scratchdir").remove(dir)
 end
 
 return M

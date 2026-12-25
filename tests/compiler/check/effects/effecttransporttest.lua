@@ -501,7 +501,7 @@ local function withProject(depSource, run)
     local incremental = require("nupp.compiler.project.incremental")
     local dir = os.tmpname()
     os.remove(dir)
-    os.execute("mkdir -p '" .. dir .. "'")
+    assert(require("nupp.compiler.fs").mkdir(dir))
 
     local function write(path, text)
         local f = assert(io.open(path, "w"))
@@ -514,7 +514,7 @@ local function withProject(depSource, run)
     write(mainPath, table.concat({"local dep = require('dep')", "local f = dep.waiter", "return f",}, "\n"))
     local inc = incremental.new(dir)
     local ok, err = pcall(run, inc, depPath, mainPath, write)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     if not ok then
         error(err, 0)
     end
@@ -566,7 +566,7 @@ function M.aNominalMethodThatStartsYieldingInvalidatesDependents()
     local incremental = require("nupp.compiler.project.incremental")
     local dir = os.tmpname()
     os.remove(dir)
-    os.execute("mkdir -p '" .. dir .. "'")
+    assert(require("nupp.compiler.fs").mkdir(dir))
 
     local function write(path, text)
         local f = assert(io.open(path, "w"))
@@ -609,7 +609,7 @@ function M.aNominalMethodThatStartsYieldingInvalidatesDependents()
         end
         assert(found, "the rechecked consumer observes the yielding method")
     end)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     if not ok then
         error(err, 0)
     end

@@ -96,7 +96,7 @@ local function withUserModules(run)
     end
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "/src/app'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/src/app"))
     local sources = {
         [
             "files.nupp"

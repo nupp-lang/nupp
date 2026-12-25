@@ -21,7 +21,7 @@ local M = {}
 local function project()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write('return {include = {"."}}\n')
     manifest:close()
@@ -153,7 +153,7 @@ function M.aCachedPreludeAnswersLikeAFreshlyCheckedOne()
     assert(cached.globals ~= fresh.globals, "environments own their own globals")
     local second = envMod.new(dir)
     assert(second.globals ~= cached.globals, "two cached environments own their own globals")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- Written from the arena as it stands, so the origin is not what refuses it.

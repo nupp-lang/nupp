@@ -311,7 +311,7 @@ local PROVIDER = table.concat(
 local function withProject(consumer, fn)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'"))
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local depPath, mainPath = dir .. "/dep.nupp", dir .. "/main.nupp"
 
     local function write(path, text)
@@ -324,7 +324,7 @@ local function withProject(consumer, fn)
     write(mainPath, consumer)
     local inc = incremental.new(dir, {cache = false})
     local ok, err = pcall(fn, inc, depPath, mainPath)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     if not ok then
         error(err, 0)
     end

@@ -446,7 +446,7 @@ function M.anInterfaceDefaultFromAnotherModuleReachesTheStructByName()
     -- what `require` answers for it.
     local root = os.tmpname()
     os.remove(root)
-    assert(os.execute("mkdir -p '" .. root .. "'"))
+    assert(require("nupp.compiler.fs").mkdir(root))
     local file = assert(io.open(root .. "/structsized.nupp", "wb"))
     file:write(sized)
     file:close()
@@ -479,7 +479,7 @@ function M.anInterfaceDefaultFromAnotherModuleReachesTheStructByName()
     local ok, before, after, w = pcall(program.run, parsed, "structsizedbox")
     package.preload.structsized = preloaded
     package.loaded.structsized = nil
-    os.execute("rm -rf '" .. root .. "'")
+    require("helpers.scratchdir").remove(root)
     assert(ok, before)
     testAssert.eq(before, 12, "the default reads each field the struct has")
     testAssert.eq(after, 16, "and writes one by name")

@@ -26,7 +26,7 @@ local function fixture(callback)
     root = fs.canonical(root)
     local records = {directory = root .. "/records", stamp = "test-stamp"}
     local ok, problem = pcall(callback, root, records)
-    os.execute("rm -rf '" .. root .. "'")
+    require("helpers.scratchdir").remove(root)
     assert(ok, problem)
 end
 

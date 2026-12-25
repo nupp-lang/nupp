@@ -188,13 +188,13 @@ function M.aFailedCacheWriteIsReportedAndRetried()
         test.eq(messages[1]:find(path, 1, true) ~= nil, true)
         test.eq(messages[1]:find("cannot save compiler cache", 1, true) ~= nil, true)
         os.remove(parent)
-        assert(os.execute("mkdir -p '" .. parent .. "'") == 0)
+        assert(require("nupp.compiler.fs").mkdir(parent))
         store.save()
         test.eq(stores.open(path, "retry-test").get("answer"), 42)
         test.eq(#messages, 1)
     end)
     io.stderr = stderr
-    os.execute("rm -rf '" .. parent .. "'")
+    require("helpers.scratchdir").remove(parent)
     assert(ok, problem)
 end
 
