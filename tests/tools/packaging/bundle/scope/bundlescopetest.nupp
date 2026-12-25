@@ -1,16 +1,15 @@
-local fixture = require("helpers.bundlefixture")
-local NUPP = fixture.NUPP
-local tempProject = fixture.tempProject
-local run = fixture.run
-local stampRustHost = fixture.stampRustHost
+local loader: any = require
+local fixture: any = loader("helpers.bundlefixture")
+local NUPP: any = fixture.NUPP
+local tempProject: any = fixture.tempProject
+local run: any = fixture.run
 
-local test = require("helpers.bundlefixture").test
-local EXECUTABLE = require("helpers.bundlefixture").EXECUTABLE
-local BUILT = require("helpers.bundlefixture").BUILT
+local test: any = loader("helpers.bundlefixture").test
+local EXECUTABLE: any = loader("helpers.bundlefixture").EXECUTABLE
 
 local M = {}
 
-function M.taskScopesOwnAndCancelWorkerTasks()
+function M.taskScopesOwnAndCancelWorkerTasks(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -184,7 +183,7 @@ end
         and output:find("cancelled: its deadline passed", 1, true) ~= nil,
         "running, queued, and deadline cancellation share one task identity: " .. output
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 return M

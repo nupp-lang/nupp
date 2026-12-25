@@ -1,14 +1,15 @@
+local loader: any = require
 local testAssert = require("assert")
 -- First-class record type witnesses and lazy runtime descriptors.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local program = require("program")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local program: any = loader("program")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function checked(source, moduleName)
+local function checked(source: any, moduleName: any): any
     moduleName = moduleName or "runtime_reflection"
     local filename = moduleName .. ".nupp"
     local parsed = parser.parse(source, filename)
@@ -20,17 +21,17 @@ local function checked(source, moduleName)
 end
 
 -- The VM image a fragment lowers to.
-local function compile(source)
+local function compile(source: any): ...any
     return program.image(checked(source), "runtime_reflection")
 end
 
-local function run(moduleName, source)
+local function run(moduleName: any, source: any): ...any
     return program.run(checked(source, moduleName), moduleName)
 end
 
 local M = {}
 
-function M.constructionKeepsStoredCallbacksAndOmitsMethods()
+function M.constructionKeepsStoredCallbacksAndOmitsMethods(): nil
     local result = run(
         "runtimereflectiontest.constructionKeepsStoredCallbacksAndOmitsMethods",
         [[
@@ -59,7 +60,7 @@ return {construction = description.types[description.root].construction as unkno
     testAssert.eq(result.result, 12)
 end
 
-function M.recordsExposeTypeWitnessesAndLazyDescriptors()
+function M.recordsExposeTypeWitnessesAndLazyDescriptors(): nil
     local result = run(
         "runtimereflectiontest.recordsExposeTypeWitnessesAndLazyDescriptors",
         [[
@@ -88,7 +89,7 @@ return {
     testAssert.eq(result.field, "id", "descriptor fields")
 end
 
-function M.doesNotEmitReflectionForUnusedRecords()
+function M.doesNotEmitReflectionForUnusedRecords(): nil
     local code = compile([[
 local record Quiet
     value: integer
@@ -99,7 +100,7 @@ return quiet.value
     testAssert.eq(code:find("__reflect", 1, true), nil, "unused reflection runtime")
 end
 
-function M.extensionsAreTypedAndLazy()
+function M.extensionsAreTypedAndLazy(): nil
     local User = run(
         "runtimereflectiontest.extensionsAreTypedAndLazy",
         [[
@@ -107,7 +108,7 @@ local record User id: integer end
 return {target = User, info = User.reflect() as types.reflect.Info}
 ]]
     )
-    local reflection = require("types.reflect")
+    local reflection = loader("types.reflect")
     local calls = 0
     local key = reflection.extensionkey(function(info)
         calls = calls + 1
@@ -123,7 +124,7 @@ return {target = User, info = User.reflect() as types.reflect.Info}
     assert(not ok and tostring(problem):find("not an extension key", 1, true), tostring(problem))
 end
 
-function M.genericConsumersReceiveUnannotatedTypeMetadata()
+function M.genericConsumersReceiveUnannotatedTypeMetadata(): nil
     local result = run(
         "runtimereflectiontest.genericConsumersReceiveUnannotatedTypeMetadata",
         [[
@@ -152,7 +153,7 @@ return {cached = first == second, field = first.fields[1].name,
     testAssert.eq(result.same, true)
 end
 
-function M.genericReflectionSupportsStructWitnesses()
+function M.genericReflectionSupportsStructWitnesses(): nil
     local result = run(
         "runtimereflectiontest.genericReflectionSupportsStructWitnesses",
         [[
@@ -172,7 +173,7 @@ return {kind = info.kind, field = info.fields[2].name}
     testAssert.eq(result.field, "y")
 end
 
-function M.localWitnessDescriptorsFollowTheirOwnersLifetime()
+function M.localWitnessDescriptorsFollowTheirOwnersLifetime(): nil
     local make = run(
         "runtimereflectiontest.localWitnessDescriptorsFollowTheirOwnersLifetime",
         [[
@@ -190,21 +191,26 @@ end
     -- Differences from Lua), and these frames end before each collection.
     local held = {}
     local weak = setmetatable({}, {__mode = "v"})
-    local function start()
+
+    local function start(): any
         local witness, info = make()
         weak[1], weak[2] = witness, info
         held.witness, held.info = witness, info
     end
-    local function descriptorKept()
-        return weak[2] == require("types.reflect").runtime(held.witness)
+
+    local function descriptorKept(): any
+        return weak[2] == loader("types.reflect").runtime(held.witness)
     end
-    local function keepDescriptorOnly()
+
+    local function keepDescriptorOnly(): any
         held.info, held.witness = weak[2], nil
     end
-    local function typeKept()
+
+    local function typeKept(): any
         return weak[1] == held.info.type
     end
-    local function collected(index)
+
+    local function collected(index: any): any
         return weak[index] == nil
     end
 
@@ -222,7 +228,7 @@ end
     testAssert.eq(collected(2), true, "its descriptor is collectible")
 end
 
-function M.witnessMetadataDoesNotReplaceUserStaticMembers()
+function M.witnessMetadataDoesNotReplaceUserStaticMembers(): nil
     local result = run(
         "runtimereflectiontest.witnessMetadataDoesNotReplaceUserStaticMembers",
         [[
@@ -243,7 +249,7 @@ return {name = info.name, custom = User.reflect()}
     testAssert.eq(result.custom, "mine")
 end
 
-function M.aModuleReturnCanUseATypeWitness()
+function M.aModuleReturnCanUseATypeWitness(): nil
     local info = run(
         "runtimereflectiontest.aModuleReturnCanUseATypeWitness",
         [[
@@ -257,7 +263,7 @@ return types.reflect.runtime(Message)
     testAssert.eq(info.fields[1].name, "text")
 end
 
-function M.nestedWitnessesRetainTheirDeclarationsAcrossShadowing()
+function M.nestedWitnessesRetainTheirDeclarationsAcrossShadowing(): nil
     local result = run(
         "runtimereflectiontest.nestedWitnessesRetainTheirDeclarationsAcrossShadowing",
         [[
@@ -282,7 +288,7 @@ end
     testAssert.eq(result.different, true)
 end
 
-function M.forwardWitnessesResolveAfterTheirDeclarationExecutes()
+function M.forwardWitnessesResolveAfterTheirDeclarationExecutes(): nil
     local result = run(
         "runtimereflectiontest.forwardWitnessesResolveAfterTheirDeclarationExecutes",
         [[
@@ -306,7 +312,7 @@ return {absent = before == nil, correct = after == Second}
     testAssert.eq(result.correct, true)
 end
 
-function M.freshLocalGraphsDoNotShareRuntimeWitnesses()
+function M.freshLocalGraphsDoNotShareRuntimeWitnesses(): nil
     local result = run(
         "runtimereflectiontest.freshLocalGraphsDoNotShareRuntimeWitnesses",
         [[
@@ -331,7 +337,7 @@ return {distinct = left ~= right, stable = left == types.reflect.runtimetype(fir
     testAssert.eq(result.same, true)
 end
 
-function M.aliasesRetainMetadataWhenTheirTypeIsErased()
+function M.aliasesRetainMetadataWhenTheirTypeIsErased(): nil
     local result = run(
         "runtimereflectiontest.aliasesRetainMetadataWhenTheirTypeIsErased",
         [[
@@ -350,7 +356,7 @@ return {same = first == second, field = first.fields[1].name}
     testAssert.eq(result.field, "name")
 end
 
-function M.identityAndMetatableUsesDoNotCarryDescriptors()
+function M.identityAndMetatableUsesDoNotCarryDescriptors(): nil
     local source = [[
 local record User
     name: string
@@ -364,7 +370,7 @@ return getmetatable(value) == Alias and User == (Alias as any)
     testAssert.eq(compile(source):find("__reflect", 1, true), nil)
 end
 
-function M.lowercaseReflectionFunctionsKeepHandlesAndWitnessIdentity()
+function M.lowercaseReflectionFunctionsKeepHandlesAndWitnessIdentity(): nil
     local result = run(
         "runtimereflectiontest.lowercaseReflectionFunctionsKeepHandlesAndWitnessIdentity",
         [[

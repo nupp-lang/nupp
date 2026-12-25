@@ -1,11 +1,12 @@
+local loader: any = require
 local testAssert = require("assert")
-local ir = require("nupp.compiler.comptime.materialize.ir")
-local codec = require("nupp.compiler.comptime.materialize.codec")
-local providers = require("nupp.compiler.comptime.materialize.providers")
+local ir: any = loader("nupp.compiler.comptime.materialize.ir")
+local codec: any = loader("nupp.compiler.comptime.materialize.codec")
+local providers: any = loader("nupp.compiler.comptime.materialize.providers")
 
 local M = {}
 
-function M.rendersADirectValueWithoutSourceFragments()
+function M.rendersADirectValueWithoutSourceFragments(): nil
     local rendered, failure = ir.render({
         tag = "table",
         fields = {{name = "answer", value = {tag = "literal", value = 42}},},
@@ -14,7 +15,7 @@ function M.rendersADirectValueWithoutSourceFragments()
     testAssert.eq(rendered, "{answer=42}", "direct value")
 end
 
-function M.rendersAHygienicFactoryOnOneLine()
+function M.rendersAHygienicFactoryOnOneLine(): nil
     local rendered, failure = ir.render({
         tag = "function",
         params = {1},
@@ -35,17 +36,17 @@ function M.rendersAHygienicFactoryOnOneLine()
     testAssert.eq(rendered:find("\n", 1, true), nil, "the factory occupies one logical line")
 end
 
-function M.rejectsAnUndeclaredLocal()
+function M.rejectsAnUndeclaredLocal(): nil
     local _, failure = ir.render({tag = "local", id = 99})
     assert(failure and failure.message:find("undeclared", 1, true), failure and failure.message)
 end
 
-function M.rejectsRawSourceAndUnknownOperations()
+function M.rejectsRawSourceAndUnknownOperations(): nil
     local _, failure = ir.render({tag = "source", text = "os.execute('no')"})
     assert(failure and failure.message:find("unknown", 1, true), failure and failure.message)
 end
 
-function M.canonicalDataOrdersEncodedEntriesRatherThanAmbiguousKeys()
+function M.canonicalDataOrdersEncodedEntriesRatherThanAmbiguousKeys(): nil
     local first = {}
     first[2] = "number"
     first["2"] = "string"
@@ -55,7 +56,7 @@ function M.canonicalDataOrdersEncodedEntriesRatherThanAmbiguousKeys()
     testAssert.eq(codec.canonical(first), codec.canonical(second), "mixed keys have canonical bytes")
 end
 
-function M.renderedDataIsClosedAndStaysOnOneLine()
+function M.renderedDataIsClosedAndStaysOnOneLine(): nil
     local rendered, failure = codec.render({line = "first\nsecond"})
     testAssert.eq(failure, nil, "a newline string renders")
     testAssert.eq(rendered:find("\n", 1, true), nil, "rendered data occupies one logical line")
@@ -70,7 +71,7 @@ function M.renderedDataIsClosedAndStaysOnOneLine()
     testAssert.eq(nonfiniteFailure, "invalid", "nonfinite failure")
 end
 
-function M.rejectsMalformedCollectionsAndInvalidLuaForms()
+function M.rejectsMalformedCollectionsAndInvalidLuaForms(): nil
     local ok, rendered, failure = pcall(ir.render, {
         tag = "call",
         callee = {tag = "helper", name = "nupp.fieldcodec.keyed"},
@@ -98,7 +99,7 @@ function M.rejectsMalformedCollectionsAndInvalidLuaForms()
     assert(afterReturn and afterReturn.message:find("after return", 1, true), afterReturn and afterReturn.message)
 end
 
-function M.rejectsAMalformedWorkerEnvelope()
+function M.rejectsAMalformedWorkerEnvelope(): nil
     local expected = {}
     local _, failure = providers.lower(
         {
@@ -115,7 +116,7 @@ function M.rejectsAMalformedWorkerEnvelope()
     testAssert.eq(failure.code, "NUPP2415", "worker data is validated before lowering")
 end
 
-function M.canonicalNumbersPreserveSubtypeAndExactBits()
+function M.canonicalNumbersPreserveSubtypeAndExactBits(): nil
     local seen = {}
     for _, text in ipairs({
         "9007199254740992",
@@ -139,8 +140,8 @@ function M.canonicalNumbersPreserveSubtypeAndExactBits()
     end
 end
 
-function M.numericRenderersPreserveExactLiterals()
-    local metadata = require("nupp.compiler.vm.metadata")
+function M.numericRenderersPreserveExactLiterals(): nil
+    local metadata = loader("nupp.compiler.vm.metadata")
     for _, text in ipairs({
         "9007199254740993",
         "9223372036854775807",

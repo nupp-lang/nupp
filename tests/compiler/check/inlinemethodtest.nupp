@@ -1,17 +1,18 @@
+local loader: any = require
 local testAssert = require("assert")
 -- A record's inline method, run rather than read.
 --
 -- A leading `self` makes an inline function an instance method. Without it the
 -- function is static and is called on the declaration table with dot syntax.
-local parser = require("nupp.compiler.syntax.parser")
-local program = require("program")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local program: any = loader("program")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function runs(src, label)
+local function runs(src: any, label: any): any
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
     local diags = check.check(result, "test.nupp", env)
@@ -32,7 +33,7 @@ local function runs(src, label)
     return value
 end
 
-local function diagnostics(src)
+local function diagnostics(src: any): ...any
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
     local out = {}
@@ -47,7 +48,7 @@ end
 
 local M = {}
 
-function M.staticAndInstanceFunctionsGenerateDistinctForms()
+function M.staticAndInstanceFunctionsGenerateDistinctForms(): nil
     local value = runs(
         [[
 local m = {}
@@ -67,7 +68,7 @@ return (m.P(n = 4)):twice() + m.P.answer()
     testAssert.eq(value, 50)
 end
 
-function M.parametersBesideTheReceiverSurvive()
+function M.parametersBesideTheReceiverSurvive(): nil
     local value = runs(
         [[
 local m = {}
@@ -87,7 +88,7 @@ return (m.Adder(base = 1)):plus(2, 3)
     testAssert.eq(value, 6, "the arguments land on the right parameters")
 end
 
-function M.aFirstParameterNotCalledSelfIsAnOrdinaryParameter()
+function M.aFirstParameterNotCalledSelfIsAnOrdinaryParameter(): nil
     -- Only a leading `self` is the receiver. Anything else keeps its place on a
     -- static function.
     local value = runs(
@@ -109,7 +110,7 @@ return m.Adder.plus(5)
     testAssert.eq(value, 15, "the parameter remains the first argument")
 end
 
-function M.repeatedMethodNamesSelectDistinctBodies()
+function M.repeatedMethodNamesSelectDistinctBodies(): nil
     local value = runs(
         [[
 local record Decoder
@@ -129,7 +130,7 @@ return decoder:decode("hello") .. "," .. decoder:decode(7)
     testAssert.eq(value, "text:hello,integer:7", "each call reaches its selected body")
 end
 
-function M.repeatedStaticNamesSelectDistinctBodies()
+function M.repeatedStaticNamesSelectDistinctBodies(): nil
     local value = runs(
         [[
 local record Decoder
@@ -155,7 +156,7 @@ local held = Decoder.decode
     )
 end
 
-function M.anOverloadedReceiverIsEvaluatedOnce()
+function M.anOverloadedReceiverIsEvaluatedOnce(): nil
     local value = runs(
         [[
 local record Decoder
@@ -174,7 +175,7 @@ return decoder():decode("once") .. ":" .. tostring(calls)
     testAssert.eq(value, "once:1", "colon dispatch evaluates the receiver once")
 end
 
-function M.overloadedMethodsRequireAUniqueCall()
+function M.overloadedMethodsRequireAUniqueCall(): nil
     local declaration = [[
 local record Decoder
     function decode(self, text: string): string return text end
@@ -187,7 +188,7 @@ local decoder = Decoder()
     testAssert.eq(diagnostics(declaration .. "local held = decoder.decode"), "NUPP2126:6")
 end
 
-function M.returnTypesDoNotCreateMethodOverloads()
+function M.returnTypesDoNotCreateMethodOverloads(): nil
     testAssert.eq(
         diagnostics(
             [[
@@ -201,7 +202,7 @@ end
     )
 end
 
-function M.overloadedInterfaceDefaultsAreOverriddenPerEntry()
+function M.overloadedInterfaceDefaultsAreOverriddenPerEntry(): nil
     local value = runs(
         [[
 local interface Decoder
@@ -224,7 +225,7 @@ end
 
 -- A call through an interface reaches the receiver's method, the default only
 -- where its record does not override it.
-function M.aCallThroughAnInterfaceReachesTheOverride()
+function M.aCallThroughAnInterfaceReachesTheOverride(): nil
     local value = runs(
         [[
 local interface Speaker
@@ -250,7 +251,7 @@ return hear(Dog()) .. "," .. hear(Mute())
     testAssert.eq(value, "woof,default")
 end
 
-function M.separateInterfacesCanContributeOverloadEntries()
+function M.separateInterfacesCanContributeOverloadEntries(): nil
     local value = runs(
         [[
 local interface TextDecoder
@@ -272,7 +273,7 @@ return decoder:decode("yes") .. "," .. decoder:decode(3)
     testAssert.eq(value, "text:yes,number:3", "distinct inherited parameter packs become one overload group")
 end
 
-function M.bodylessInterfaceContractsUseTheSameSlots()
+function M.bodylessInterfaceContractsUseTheSameSlots(): nil
     local value = runs(
         [[
 local interface DecoderContract
@@ -293,7 +294,7 @@ return decoder:decode("yes") .. "," .. decoder:decode(3)
     testAssert.eq(value, "text:yes,number:3", "interface calls and record bodies agree on signature slots")
 end
 
-function M.explicitInterfaceLabelsStillSelectTheirMatchingImplementation()
+function M.explicitInterfaceLabelsStillSelectTheirMatchingImplementation(): nil
     local value = runs(
         [[
 local interface DecoderContract
@@ -314,7 +315,7 @@ return decoder:decode(text = "yes") .. "," .. decoder:decode(value = "yes")
     testAssert.eq(value, "text:yes,value:yes", "explicit labels retain distinct inherited runtime slots")
 end
 
-function M.genericMethodEntriesKeepTheirDeclaredSlots()
+function M.genericMethodEntriesKeepTheirDeclaredSlots(): nil
     local value = runs(
         [[
 local record Codec<T>
@@ -330,7 +331,7 @@ return codec:encode(4) .. "," .. codec:encode({5})
     testAssert.eq(value, "one:4,many:5", "instantiation selects the declaration's stable runtime slot")
 end
 
-function M.overloadsDistinguishGenericNominalsAndCallbackResults()
+function M.overloadsDistinguishGenericNominalsAndCallbackResults(): nil
     local value = runs(
         [[
 local record Box<T>
@@ -353,7 +354,7 @@ return reader:read(Box<string>(value = "yes"))
     testAssert.eq(value, "text:yes,number:3,done,4", "parameter type identities select distinct slots")
 end
 
-function M.safeNavigationKeepsOverloadSelection()
+function M.safeNavigationKeepsOverloadSelection(): nil
     local value = runs(
         [[
 local record Decoder
@@ -368,7 +369,7 @@ return decoder?.:decode("absent")
     testAssert.eq(value, nil, "a nil receiver suppresses the selected hidden call")
 end
 
-function M.interfaceOverloadEntriesMustBeImplementedCompatibly()
+function M.interfaceOverloadEntriesMustBeImplementedCompatibly(): nil
     testAssert.eq(
         diagnostics(
             [[
@@ -401,7 +402,7 @@ end
     )
 end
 
-function M.appliedGenericInterfacesKeepTheirRuntimeDefaults()
+function M.appliedGenericInterfacesKeepTheirRuntimeDefaults(): nil
     local value = runs(
         [[
 local interface Accessor<T>

@@ -1,11 +1,12 @@
+local loader: any = require
 local testAssert = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("nupp.compiler.check")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("nupp.compiler.check")
+local envMod: any = loader("nupp.compiler.project.env")
 
 -- Every NUPP2509 the source produces. The level is set rather than left at the
 -- registry default so that a case reads the same if the default is reconsidered.
-local function lint(src, level)
+local function lint(src: any, level: any): (any, any)
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
     local diags = check.check(result, "test.nupp", envMod.new("."), {
@@ -24,7 +25,7 @@ end
 -- A record the suggestion fires on must also compile once the keyword is changed,
 -- which is the only thing that makes the advice worth giving. Rather than trust the
 -- whitelist, rewrite the source and check that nothing is reported.
-local function assertSuggested(src, label)
+local function assertSuggested(src: any, label: any): any
     local found = lint(src)
     testAssert.eq(#found, 1, (label or "expected one suggestion") .. "\n" .. src)
     testAssert.eq(found[1].lint, "reifiable-record", "lint name")
@@ -41,7 +42,7 @@ local function assertSuggested(src, label)
     return found[1]
 end
 
-local function assertSilent(src, label)
+local function assertSilent(src: any, label: any): any
     local found = lint(src)
     testAssert.eq(#found, 0, (label or "expected no suggestion") .. "\n" .. src)
 end
@@ -278,7 +279,7 @@ end
     -- Whether a record is worth reifying depends on how many are built and where,
     -- which no declaration states, so the class is asked for as a class.
     local on = check.check(parser.parse(src, "test.nupp"), "test", envMod.new("."), {lints = {performance = "note"}})
-    local found = nil
+    local found: any = nil
     for _, diag in ipairs(on) do
         if diag.code == "NUPP2509" then
             found = diag

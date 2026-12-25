@@ -1,17 +1,18 @@
+local loader: any = require
 local testAssert = require("assert")
 -- Nil-coalescing and compound assignment: semantics, not just syntax.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local program = require("program")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local program: any = loader("program")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 -- A fixture's `return` is how the case hands its answer back, not a module
 -- boundary anything imports, so the typed-export rule (NUPP2106) is not asked
 -- of it.
-local function run(src, tolerate)
+local function run(src: any, tolerate: any): ...any
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
     local diags = {}
@@ -29,7 +30,7 @@ local function run(src, tolerate)
     return chunk()
 end
 
-local function diagsOf(src)
+local function diagsOf(src: any): ...any
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors")
     local out = {}
@@ -42,7 +43,7 @@ end
 
 local M = {}
 
-function M.bareLiteralBitOperationsUseLuaIntegers()
+function M.bareLiteralBitOperationsUseLuaIntegers(): nil
     for _, case in ipairs({
         {"1 << 64", 0},
         {"1 << 32", 4294967296},
@@ -56,13 +57,13 @@ function M.bareLiteralBitOperationsUseLuaIntegers()
         {"(1 << 40) & -1", 1099511627776},
         {"(1 << 40) ~ 3", 1099511627779},
     }) do
-        testAssert.eq(run("return " .. case[1]), case[2], case[1])
+        testAssert.eq(run("return " .. tostring(case[1])), case[2], tostring(case[1]))
     end
 end
 
 -- Integer remainder and floor division keep their subtype and reject zero
 -- divisors. Floating-point remainder retains its NaN result at zero.
-function M.integralRemainderAndFloorQuotientStayIntegral()
+function M.integralRemainderAndFloorQuotientStayIntegral(): nil
     testAssert.eq(
         diagsOf("local a: integer = 7\nlocal n: integer = 2\nlocal m: integer = a % n\nlocal q: integer = a // n"),
         ""
@@ -79,7 +80,7 @@ function M.integralRemainderAndFloorQuotientStayIntegral()
     testAssert.eq(run("return 7 % -2"), -1)
 end
 
-function M.nilCoalescingPrefersTheLeft()
+function M.nilCoalescingPrefersTheLeft(): nil
     testAssert.eq(run("return 1 ?? 2"), 1)
     testAssert.eq(run("local a = nil\nreturn a ?? 'fallback'"), "fallback")
     -- false is a value, not an absence: `or` gets this wrong, `??` must not
@@ -87,7 +88,7 @@ function M.nilCoalescingPrefersTheLeft()
     testAssert.eq(run("local t = {}\nreturn t.missing ?? 'gone'"), "gone")
 end
 
-function M.nilCoalescingIsLazyAndEvaluatesTheLeftOnce()
+function M.nilCoalescingIsLazyAndEvaluatesTheLeftOnce(): nil
     testAssert.eq(
         run(
             [[
@@ -110,13 +111,13 @@ return hits]]
     )
 end
 
-function M.nilCoalescingTypesDropNil()
+function M.nilCoalescingTypesDropNil(): nil
     -- the result cannot be nil once a fallback is supplied
     testAssert.eq(diagsOf("local a: number?\nlocal b: number = a ?? 0"), "")
     testAssert.eq(diagsOf("local a: number?\nlocal b: number = a"), "NUPP2001")
 end
 
-function M.compoundArithmetic()
+function M.compoundArithmetic(): nil
     testAssert.eq(run("local a = 1\na += 2\nreturn a"), 3)
     testAssert.eq(run("local a = 10\na -= 4\nreturn a"), 6)
     testAssert.eq(run("local a = 3\na *= 4\nreturn a"), 12)
@@ -126,7 +127,7 @@ function M.compoundArithmetic()
     testAssert.eq(run("local s = 'a'\ns ..= 'b'\nreturn s"), "ab")
 end
 
-function M.compoundBitOperations()
+function M.compoundBitOperations(): nil
     testAssert.eq(run("local a = 5\na &= 3\nreturn a"), 1)
     testAssert.eq(run("local a = 5\na |= 2\nreturn a"), 7)
     testAssert.eq(run("local a = 1\na <<= 4\nreturn a"), 16)
@@ -134,21 +135,21 @@ function M.compoundBitOperations()
     testAssert.eq(run("local a = -8\na ~>>= 1\nreturn a"), -4)
 end
 
-function M.compoundNilCoalescingAssign()
+function M.compoundNilCoalescingAssign(): nil
     testAssert.eq(run("local a = nil\na ??= 5\nreturn a"), 5)
     testAssert.eq(run("local a = 1\na ??= 5\nreturn a"), 1)
     -- false is present, so it is kept
     testAssert.eq(run("local a = false\na ??= 5\nreturn a"), false)
 end
 
-function M.compoundAssignmentOnFields()
+function M.compoundAssignmentOnFields(): nil
     testAssert.eq(run("local t = {x = 1}\nt.x += 2\nreturn t.x"), 3)
     testAssert.eq(run("local t = {[1] = 5}\nt[1] *= 3\nreturn t[1]"), 15)
     testAssert.eq(run("local t = {n = nil}\nt.n ??= 7\nreturn t.n"), 7)
     testAssert.eq(run("local t = {s = 'a'}\nt.s ..= 'b'\nreturn t.s"), "ab")
 end
 
-function M.compoundAssignmentEvaluatesThePrefixOnce()
+function M.compoundAssignmentEvaluatesThePrefixOnce(): nil
     -- obj.field += v must not re-run whatever produced obj
     testAssert.eq(
         run(
@@ -186,13 +187,13 @@ return keys]]
     )
 end
 
-function M.compoundAssignmentIsChecked()
+function M.compoundAssignmentIsChecked(): nil
     testAssert.eq(diagsOf("local s = 'text'\ns += 1"), "NUPP2003")
     testAssert.eq(diagsOf("local n: number = 1\nn ??= 'text'"), "NUPP2001")
     testAssert.eq(diagsOf("local t = {}\nt.x += 1"), "")
 end
 
-function M.inequalityIsUntouched()
+function M.inequalityIsUntouched(): nil
     -- `~=` stays the inequality operator in every expression position; only a
     -- statement reads it as xor-assign, and Lua has no assignment expression
     -- for the two readings to meet in.
@@ -201,7 +202,7 @@ function M.inequalityIsUntouched()
     testAssert.eq(run("local a = 1\nreturn (a ~= 2) and 'ne' or 'eq'"), "ne")
 end
 
-function M.compoundExclusiveOr()
+function M.compoundExclusiveOr(): nil
     testAssert.eq(run("local a = 5\na ~= 3\nreturn a"), 6)
     testAssert.eq(run("local t = {x = 5}\nt.x ~= 3\nreturn t.x"), 6)
 end
@@ -209,7 +210,7 @@ end
 -- The customary spellings are always linted, so these run past that one code.
 local CUSTOMARY = "NUPP2504"
 
-function M.customaryOperatorsMeanTheClassicOnes()
+function M.customaryOperatorsMeanTheClassicOnes(): nil
     testAssert.eq(run("return 1 < 2 && 2 < 3", CUSTOMARY), true)
     testAssert.eq(run("return false || 'fallback'", CUSTOMARY), "fallback")
     testAssert.eq(run("return !false", CUSTOMARY), true)
@@ -231,7 +232,7 @@ return hits]],
     testAssert.eq(run("return (1 < 2 and 3 > 2) == (1 < 2 && 3 > 2)", CUSTOMARY), true)
 end
 
-function M.customaryOperatorsAreLinted()
+function M.customaryOperatorsAreLinted(): nil
     -- the lint is the only thing that notices; the meaning is unchanged
     testAssert.eq(diagsOf("local a = true\nlocal b = !a"), "NUPP2504")
     testAssert.eq(diagsOf("local a = true\nlocal b = a && a"), "NUPP2504")
@@ -243,7 +244,7 @@ function M.customaryOperatorsAreLinted()
     testAssert.eq(diagsOf("local a = true\n@allow(NUPP2504)\nlocal b = !a"), "")
 end
 
-function M.emptyPipesAreBothOperatorAndParameterList()
+function M.emptyPipesAreBothOperatorAndParameterList(): nil
     testAssert.eq(run("local f = || -> 7\nreturn f()"), 7)
     testAssert.eq(run("local a = nil\nreturn a || 'or'", CUSTOMARY), "or")
     -- one token, two readings, decided by position: the first `||` is `or`
@@ -251,7 +252,7 @@ function M.emptyPipesAreBothOperatorAndParameterList()
     testAssert.eq(run("local f = false || || -> 'inner'\nreturn type(f)", CUSTOMARY), "function")
 end
 
-function M.safeMethodCalls()
+function M.safeMethodCalls(): nil
     -- `?.:` checks the receiver
     testAssert.eq(run("local t = nil\nreturn t?.:m()"), nil)
     testAssert.eq(run([[
@@ -292,7 +293,7 @@ return hits]]
     )
 end
 
-function M.safeNavigationAssignmentTargets()
+function M.safeNavigationAssignmentTargets(): nil
     testAssert.eq(run("local t = {}\nt?.x = 1\nreturn t.x"), 1)
     testAssert.eq(run("local t = nil\nt?.x = 1\nreturn t"), nil)
     testAssert.eq(run("local t = {}\nt?.['k'] = 2\nreturn t.k"), 2)
@@ -311,7 +312,7 @@ return hits]]),
     )
 end
 
-function M.selfContainedMetamethodInputsCheckPayloadAndLoans()
+function M.selfContainedMetamethodInputsCheckPayloadAndLoans(): nil
     local prefix = [[
 local record Reader
     sink: debug.log.Sink

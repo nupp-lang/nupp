@@ -8,20 +8,21 @@
 --
 -- So the two are compared directly: an environment that was forbidden the cache
 -- against one that used it, root by root.
+local loader: any = require
 local test = require("assert")
-local envMod = require("nupp.compiler.project.env")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
 
-local HERE = require("helpers.paths").absoluteTests
+local HERE: any = loader("helpers.paths").absoluteTests
 local ROOT = HERE .. "/.."
 
 local M = {}
 
-local function project()
+local function project(): any
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write('return {include = {"."}}\n')
     manifest:close()
@@ -29,7 +30,7 @@ local function project()
     return dir
 end
 
-local function names(table_)
+local function names(table_: any): ...any
     local out = {}
     for name in pairs(table_ or {}) do
         out[#out + 1] = tostring(name)
@@ -40,7 +41,7 @@ local function names(table_)
 end
 
 --- Every code the checker reports for one source in one environment.
-local function codes(env, source)
+local function codes(env: any, source: any): ...any
     local parsed = parser.parse(source, "prelude-cache.nupp")
     test.eq(#parsed.errors, 0, "the sample parses")
     local out = {}
@@ -63,9 +64,9 @@ local SAMPLES = {
 -- Trivia is the one part of the graph that is not plain data: it is an arena of
 -- comments and whitespace, and it is where a prelude doc comment lives. Rebuilt
 -- from its source and its records rather than dropped.
-local function anyArena(env)
+local function anyArena(env: any): any
     local seen, pending = {}, {env.globalTypeDefs, env.globalTypes, env.globals}
-    local at = 1
+    local at: integer = 1
     while at <= #pending do
         local owner = pending[at]
         if type(owner) == "table" and not seen[owner] then
@@ -108,8 +109,8 @@ end
 -- being able to see an owned value being dropped, sixty cases after the one that
 -- caused it. So only the first environment in a process may read a stored
 -- prelude; a second one checks the prelude and declares nominals of its own.
-function M.aCachedPreludeAnswersLikeAFreshlyCheckedOne()
-    local types = require("nupp.compiler.types")
+function M.aCachedPreludeAnswersLikeAFreshlyCheckedOne(): nil
+    local types = loader("nupp.compiler.types")
     local dir = project()
     -- Allowed the cache: the first fills it, the second reads it back.
     local before = types.identity().nominal
@@ -153,12 +154,12 @@ function M.aCachedPreludeAnswersLikeAFreshlyCheckedOne()
     assert(cached.globals ~= fresh.globals, "environments own their own globals")
     local second = envMod.new(dir)
     assert(second.globals ~= cached.globals, "two cached environments own their own globals")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- Written from the arena as it stands, so the origin is not what refuses it.
-local function emptyNativeImage()
-    local cache = require("nupp.compiler.project.preludecache")
+local function emptyNativeImage(): any
+    local cache = loader("nupp.compiler.project.preludecache")
     local origin = cache.origin()
     assert(cache.seal(origin), "the arena has not moved since its origin was taken")
     return {
@@ -179,8 +180,8 @@ local function emptyNativeImage()
     }
 end
 
-function M.nativeCacheRejectsMalformedPlainData()
-    local cache = require("nupp.compiler.project.preludecache")
+function M.nativeCacheRejectsMalformedPlainData(): nil
+    local cache = loader("nupp.compiler.project.preludecache")
     local valid = emptyNativeImage()
     assert(cache.decode(valid) ~= nil, "the empty fixture is a valid cache image")
 
@@ -232,9 +233,9 @@ function M.nativeCacheRejectsMalformedPlainData()
     end
 end
 
-function M.nativeCacheValidatesEveryRootBeforeAdoptingTypes()
-    local cache = require("nupp.compiler.project.preludecache")
-    local types = require("nupp.compiler.types")
+function M.nativeCacheValidatesEveryRootBeforeAdoptingTypes(): nil
+    local cache = loader("nupp.compiler.project.preludecache")
+    local types = loader("nupp.compiler.types")
     local image = emptyNativeImage()
     image.counts = {0}
     image.internedAs = {[1] = {"types", "late-invalid-root-fixture"}}

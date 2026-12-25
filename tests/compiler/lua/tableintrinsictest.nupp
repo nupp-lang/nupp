@@ -1,13 +1,14 @@
+local loader: any = require
 local testAssert = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local program = require("program")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local program: any = loader("program")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function run(src)
+local function run(src: any): ...any
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors")
     local diags = check.check(result, "test.nupp", env)
@@ -18,7 +19,7 @@ end
 
 local M = {}
 
-function M.tableMovePreservesOverlapAndDestinationIdentity()
+function M.tableMovePreservesOverlapAndDestinationIdentity(): nil
     local values, same = run(
         [[
 local values: {integer} = {1, 2, 3, 4}
@@ -50,7 +51,7 @@ return source, destination, result == destination
     testAssert.deepeq(destination, {1, 7, 8, 9})
 end
 
-function M.tableMoveKeepsEmptyMissingAndNonpositiveKeyRanges()
+function M.tableMoveKeepsEmptyMissingAndNonpositiveKeyRanges(): nil
     local destination, same, unchanged = run(
         [[
 local source: {integer} = {}
@@ -68,13 +69,14 @@ return destination, result == destination, empty == destination and destination[
     testAssert.eq(copied[1], 9)
     testAssert.eq(rawget(copied, 2), nil)
     testAssert.eq(rawget(copied, 3), nil)
-    local ok, problem = pcall(table.move, {}, "not a number", 1, 1)
+    local untypedMove: any = table.move
+    local ok, problem = pcall(untypedMove, {}, "not a number", 1, 1)
     testAssert.eq(ok, false)
     testAssert.matches(tostring(problem), "number expected")
 end
 
 -- base-passes: Dense moves must preserve identity and clear copied holes.
-function M.tableMoveKeepsHolesDuringSelfCopyAndOverwrite()
+function M.tableMoveKeepsHolesDuringSelfCopyAndOverwrite(): nil
     local same, cleared = run(
         [[
 local source: {any} = {"one", "hole", "three"}
@@ -89,8 +91,8 @@ return same, rawget(destination, 2) == nil and destination[3] == "three"
     testAssert.eq(cleared, true)
 end
 
-function M.loadingTheTableExtensionsPreservesCoreMove()
-    local standard = require("nupp.runtime.standardtable")
+function M.loadingTheTableExtensionsPreservesCoreMove(): nil
+    local standard = loader("nupp.runtime.standardtable")
     local move = standard.value.move
     local reads, writes = 0, 0
     local source = setmetatable({}, {
@@ -113,7 +115,7 @@ function M.loadingTheTableExtensionsPreservesCoreMove()
 end
 
 -- base-passes: The fast path must defer to the existing index and newindex hooks.
-function M.tableMoveCallsIndexMetamethods()
+function M.tableMoveCallsIndexMetamethods(): nil
     local wrote, read, written = run(
         [[
 local source: {any} = {"one", "hole", "three"}
@@ -136,7 +138,7 @@ return rawget(captured, 2) as string?, read, written
 end
 
 -- base-passes: Bulk moves must keep young values reachable from an older table.
-function M.tableMoveKeepsReferencesAcrossCollection()
+function M.tableMoveKeepsReferencesAcrossCollection(): nil
     local first, last = run(
         [[
 local destination: {any} = {}
@@ -157,7 +159,7 @@ return destination[1].label as integer, destination[384].label as integer
     testAssert.eq(last, 384)
 end
 
-function M.tableMoveKeepsAdjacentInt64EndpointKeys()
+function M.tableMoveKeepsAdjacentInt64EndpointKeys(): nil
     local same, first, last = run(
         [[
 local first: integer = 0x7ffffffffffffffe
@@ -174,7 +176,7 @@ return result == destination, destination[first], destination[last]
     testAssert.eq(last, 29)
 end
 
-function M.tableNewAndClearRun()
+function M.tableNewAndClearRun(): nil
     local src = table.concat(
         {
             "local first = table.new(2, 0)",
@@ -190,7 +192,7 @@ function M.tableNewAndClearRun()
     testAssert.eq(next(second), nil, "second table was cleared")
 end
 
-function M.tableFillUsesInclusiveRawRanges()
+function M.tableFillUsesInclusiveRawRanges(): nil
     local unchanged, shared, first, middle, last, wide, calls = run(
         [[
 local data: {any} = {"a", "b", "c"}
@@ -222,7 +224,7 @@ return rawget(data, "named") as string, shared, rawget(data, 2) as string?, rawg
     testAssert.eq(calls, 0)
 end
 
-function M.tableFillChecksItsBoundsAndReceiverBeforeWriting()
+function M.tableFillChecksItsBoundsAndReceiverBeforeWriting(): nil
     local start, last, fractional, oversized, frozen, set, first, second = run(
         [[
 local data: {string} = {"one", "two"}
@@ -247,7 +249,7 @@ return start, last, fractional, oversized, frozen, set, data[1], data[2]
     testAssert.eq(second, "two")
 end
 
-function M.tableFillChecksGeneralIntegerIndexers()
+function M.tableFillChecksGeneralIntegerIndexers(): nil
     local value, before = run(
         [[
 local data: {[integer]: string} = {}
@@ -277,7 +279,7 @@ table.fill(Closed(label = "fixed"), "changed")
     testAssert.eq(diagnostics[3].code, "NUPP2006")
 end
 
-function M.tableReserveAndCapacityKeepIndependentRegions()
+function M.tableReserveAndCapacityKeepIndependentRegions(): nil
     local empty, sequence, hash, retained, cleared, same = run(
         [[
 local entries: {[integer]: string} = {}
@@ -315,7 +317,7 @@ return empty, sequence, hash, retained, cleared,
     testAssert.eq(same, true)
 end
 
-function M.tableReserveRejectsInvalidRequestsBeforeGrowth()
+function M.tableReserveRejectsInvalidRequestsBeforeGrowth(): nil
     local rejected, untouched = run(
         [[
 local entries: {[integer]: string} = {}
@@ -338,7 +340,7 @@ return not (negative or fraction or huge or frozen or set),
     testAssert.eq(untouched, true)
 end
 
-function M.tableReserveKeepsYoungReferencesInRehashedTables()
+function M.tableReserveKeepsYoungReferencesInRehashedTables(): nil
     local retained, unchanged = run(
         [[
 local entries: {[integer]: any} = {}
@@ -360,7 +362,7 @@ return entries[-287].label as string, entries[-1] == "old" and rawget(entries, 1
     testAssert.eq(unchanged, true)
 end
 
-function M.leavesAShadowedTableAlone()
+function M.leavesAShadowedTableAlone(): nil
     local src = table.concat(
         {
             "local table = {",
@@ -378,7 +380,7 @@ function M.leavesAShadowedTableAlone()
     testAssert.eq(third, 9, "shadowed clone result")
 end
 
-function M.sourceNamesLikeTheIntrinsicsSurvive()
+function M.sourceNamesLikeTheIntrinsicsSurvive(): nil
     local src = table.concat(
         {
             "local __nuppNew = 'new'",
@@ -400,7 +402,7 @@ function M.sourceNamesLikeTheIntrinsicsSurvive()
     testAssert.eq(copied, true, "table.clone still copies")
 end
 
-function M.clonesOneLevelDeep()
+function M.clonesOneLevelDeep(): nil
     local src = table.concat(
         {
             "local inner = {1, 2}",
@@ -419,7 +421,7 @@ function M.clonesOneLevelDeep()
     assert(rawequal(source.inner, copy.inner), "a nested table stays shared")
 end
 
-function M.cloneCarriesTheMetatableAcross()
+function M.cloneCarriesTheMetatableAcross(): nil
     local src = table.concat(
         {
             "local base = setmetatable({}, {__index = function() return 'from base' end})",
@@ -434,7 +436,7 @@ function M.cloneCarriesTheMetatableAcross()
 end
 
 -- base-passes: The unchanged clone path must retain weak-value semantics.
-function M.cloneLetsWeakValuesBeCollected()
+function M.cloneLetsWeakValuesBeCollected(): nil
     local held, collected = run(
         [[
 local function make(): ({any}, boolean)

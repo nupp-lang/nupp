@@ -1,22 +1,23 @@
+local loader: any = require
 local testAssert = require("assert")
 -- `types.layoutof(T)`, run rather than read.
 --
 -- Every number it reports is the build target's. The shapes below use only
 -- scalars, pointers and fixed arrays that lay out identically on every 64-bit
 -- target Nupp builds for, so the numbers written here hold on each of them.
-local parser = require("nupp.compiler.syntax.parser")
-local program = require("program")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local program: any = loader("program")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 -- Each program is its own module, so the structs two programs declare under one
 -- name stay distinct declarations.
 local programs = 0
 
-local function runs(src, label)
+local function runs(src: any, label: any): any
     programs = programs + 1
     local name = "layout_test_" .. programs
     local result = parser.parse(src, name .. ".nupp")
@@ -39,7 +40,7 @@ local function runs(src, label)
     return value
 end
 
-local function diagnostics(src)
+local function diagnostics(src: any): ...any
     local result = parser.parse(src, "test")
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
     return check.check(result, "test", env)
@@ -47,7 +48,7 @@ end
 
 local M = {}
 
-function M.descriptorTypesUseTheirOwningNamespaces()
+function M.descriptorTypesUseTheirOwningNamespaces(): nil
     local value = runs(
         [[
 local struct NamespacedLayout
@@ -79,7 +80,7 @@ return field.size > 0 and date.month >= 1
     testAssert.eq(value, true)
 end
 
-function M.assertionHelpersAreAvailableThroughThePrelude()
+function M.assertionHelpersAreAvailableThroughThePrelude(): nil
     local value = runs(
         [[
 assert.lt(1, 2)
@@ -105,7 +106,7 @@ return tostring(assert.raises(fails))
     testAssert.matches(value, "failure")
 end
 
-function M.fileTypeDoesNotLoadItsImplementation()
+function M.fileTypeDoesNotLoadItsImplementation(): nil
     local isolated = envMod.new(HERE .. "/..")
     local resolve = isolated.resolveModule
     local loaded = 0
@@ -122,7 +123,7 @@ function M.fileTypeDoesNotLoadItsImplementation()
     testAssert.eq(loaded, 0, "a prelude type must not initialize the I/O implementation")
 end
 
-function M.retiredGlobalDescriptorTypesAreRejected()
+function M.retiredGlobalDescriptorTypesAreRejected(): nil
     for _, name in ipairs({"Layout", "LayoutField", "LuaFile", "Assertion", "DateFields"}) do
         local found = false
         for _, diagnostic in ipairs(diagnostics("local value: " .. name .. " = nil\n")) do
@@ -134,7 +135,7 @@ function M.retiredGlobalDescriptorTypesAreRejected()
     end
 end
 
-function M.retiredGlobalLayoutQueryIsRejected()
+function M.retiredGlobalLayoutQueryIsRejected(): nil
     local refused = false
     for _, diagnostic in ipairs(diagnostics([[
 local struct Point
@@ -147,7 +148,7 @@ return layoutof(Point)
     testAssert.eq(refused, true, "the bare layoutof global is removed")
 end
 
-function M.layoutQueryCannotBeStoredAsAFunctionValue()
+function M.layoutQueryCannotBeStoredAsAFunctionValue(): nil
     for _, expression in ipairs({"types.layoutof", "types?.layoutof"}) do
         local refused = false
         for _, diagnostic in ipairs(diagnostics("local query = " .. expression .. "\nprint(query)\n")) do
@@ -157,7 +158,7 @@ function M.layoutQueryCannotBeStoredAsAFunctionValue()
     end
 end
 
-function M.shadowedTypesNamespaceUsesTheLocalMethod()
+function M.shadowedTypesNamespaceUsesTheLocalMethod(): nil
     local value = runs(
         [[
 local types = {layoutof = function(value: integer): integer return value + 1 end}
@@ -167,7 +168,7 @@ return types.layoutof(41)
     testAssert.eq(value, 42)
 end
 
-function M.localLayoutFunctionIsAnOrdinaryFunction()
+function M.localLayoutFunctionIsAnOrdinaryFunction(): nil
     local value = runs([[
 local function layoutof(value: integer): integer
     return value + 1
@@ -177,7 +178,7 @@ return layoutof(41)
     testAssert.eq(value, 42)
 end
 
-function M.layoutQueryRequiresExactlyOneArgument()
+function M.layoutQueryRequiresExactlyOneArgument(): nil
     for _, call in ipairs({"types.layoutof()", "types.layoutof(Point, Point)"}) do
         local refused = false
         for _, diagnostic in ipairs(diagnostics("local struct Point x: float end\nreturn " .. call .. "\n")) do
@@ -187,7 +188,7 @@ function M.layoutQueryRequiresExactlyOneArgument()
     end
 end
 
-function M.reportsFieldsInDeclarationOrderWithTheTargetsNumbers()
+function M.reportsFieldsInDeclarationOrderWithTheTargetsNumbers(): nil
     local l = runs(
         [[
 local struct Vec3
@@ -211,7 +212,7 @@ return types.layoutof(Vec3)
     end
 end
 
-function M.sizeAndPaddingAreDifferentQuestions()
+function M.sizeAndPaddingAreDifferentQuestions(): nil
     -- An int8 before a double: size 1, padding 7. Deriving size from the next
     -- field's offset would report 8, which is the stride.
     local l = runs(
@@ -231,7 +232,7 @@ return types.layoutof(Mixed)
     testAssert.eq(l.fields[2].padding, 0, "which needs no padding before an int32")
 end
 
-function M.aNestedStructIsSizedFromItsCtype()
+function M.aNestedStructIsSizedFromItsCtype(): nil
     local l = runs(
         [[
 local struct Inner
@@ -253,7 +254,7 @@ return types.layoutof(Outer)
     testAssert.eq(l.size, 12, "the whole struct")
 end
 
-function M.aPointerKeepsItsPointeeInTheSpelling()
+function M.aPointerKeepsItsPointeeInTheSpelling(): nil
     -- Every pointer is one pointer wide, so the size does not need the pointee --
     -- but the pointee is what tells two layouts apart, so it stays in the spelling.
     local l = runs(
@@ -276,8 +277,8 @@ return types.layoutof(Pointy)
     testAssert.eq(l.fields[2].size, 8, "a nullable pointer is still a pointer: NULL is one of its values")
 end
 
-function M.theFingerprintDistinguishesLayouts()
-    local function fingerprintOf(fields)
+function M.theFingerprintDistinguishesLayouts(): nil
+    local function fingerprintOf(fields: any): ...any
         return runs(([[
 local struct S
 %s
@@ -296,7 +297,7 @@ return types.layoutof(S)
     assert(base ~= fingerprintOf("    x: float32\n    z: float32"), "a renamed field changes it")
 end
 
-function M.theSameCtypeAnswersFromTheSameTable()
+function M.theSameCtypeAnswersFromTheSameTable(): nil
     local same = runs(
         [[
 local struct Vec2
@@ -310,8 +311,8 @@ return types.layoutof(Vec2) == types.layoutof(Vec2)
     testAssert.eq(same, true, "building it twice is one walk, not two")
 end
 
-function M.aRecordHasNoLayout()
-    local found = nil
+function M.aRecordHasNoLayout(): nil
+    local found: any = nil
     for _, d in ipairs(
         diagnostics([[
 local record Point
@@ -329,7 +330,7 @@ return types.layoutof(Point)
     assert(found.help and found.help:find("record", 1, true), "and the message says why")
 end
 
-function M.aNonStructArgumentIsRefused()
+function M.aNonStructArgumentIsRefused(): nil
     local found = false
     for _, d in ipairs(diagnostics("return types.layoutof(42)\n")) do
         if d.code == "NUPP2402" then
@@ -339,11 +340,11 @@ function M.aNonStructArgumentIsRefused()
     testAssert.eq(found, true, "a number is not a struct type")
 end
 
-function M.aNestedStructIsExpandedInTheFingerprint()
+function M.aNestedStructIsExpandedInTheFingerprint(): nil
     -- The hole naming it would leave: swap Inner's floats for int32s and every
     -- size stays identical, so `inner:Inner,w:float|12` matches itself across the
     -- change and a reader takes ints for floats.
-    local function fingerprintOf(innerFields)
+    local function fingerprintOf(innerFields: any): ...any
         return runs(
             (
                 [[
@@ -369,10 +370,10 @@ return types.layoutof(Outer)
     assert(floats ~= renamed, "and so does renaming one of its fields")
 end
 
-function M.aPointerIsNotFollowedIntoTheFingerprint()
+function M.aPointerIsNotFollowedIntoTheFingerprint(): nil
     -- The pointee is not part of this layout, and following it would not terminate
     -- for a linked structure.
-    local function holderOf(innerFields)
+    local function holderOf(innerFields: any): ...any
         return runs(
             (
                 [[
@@ -400,7 +401,7 @@ return types.layoutof(Holder)
     )
 end
 
-function M.aSelfReferencingPointerWorks()
+function M.aSelfReferencingPointerWorks(): nil
     -- The shape a linked list is written in: a struct pointing at its own kind.
     local l = runs(
         [[
@@ -419,7 +420,7 @@ return types.layoutof(Node).size
     testAssert.eq(l, 16, "the struct is laid out like the pointer-and-int it is")
 end
 
-function M.aSelfReferencingChainCanBeWalked()
+function M.aSelfReferencingChainCanBeWalked(): nil
     local value = runs(
         [[
 local struct Node
@@ -441,8 +442,8 @@ return value
     testAssert.eq(value, 2, "the link is a real pointer to a real struct")
 end
 
-function M.aStructCannotContainItselfByValue()
-    local found = nil
+function M.aStructCannotContainItselfByValue(): nil
+    local found: any = nil
     for _, d in ipairs(diagnostics([[
 local struct Loop
     me: Loop
@@ -458,8 +459,8 @@ return Loop
     assert(found.help and found.help:find("pointer", 1, true), "and the repair is a pointer")
 end
 
-function M.aMutualCycleIsCaughtToo()
-    local found = nil
+function M.aMutualCycleIsCaughtToo(): nil
+    local found: any = nil
     for _, d in ipairs(
         diagnostics([[
 local struct A
@@ -481,7 +482,7 @@ return {A, B}
     assert(found, "two structs containing each other have no size either")
 end
 
-function M.aForwardPointerBetweenStructsWorks()
+function M.aForwardPointerBetweenStructsWorks(): nil
     -- The same reached the other way: `A` points at `B`, declared after it.
     local value = runs(
         [[
@@ -510,7 +511,7 @@ return total
     testAssert.eq(value, 87, "each side reaches the other")
 end
 
-function M.aFixedArrayFieldIsLaidOutInline()
+function M.aFixedArrayFieldIsLaidOutInline(): nil
     -- `T[N]` sits in the struct's own bytes: N elements, no indirection. This is
     -- how a C struct carries a vector, and it was NUPP2201 until the field rule
     -- learned the difference between a fixed array and a variable one.
@@ -532,7 +533,7 @@ return types.layoutof(Vertex)
     testAssert.eq(l.fields[3].offset, 20, "as does the one after")
 end
 
-function M.aFixedArrayOfStructsIsSizedFromItsElementCtype()
+function M.aFixedArrayOfStructsIsSizedFromItsElementCtype(): nil
     local l = runs(
         [[
 local struct Cell
@@ -553,7 +554,7 @@ return types.layoutof(Grid)
     testAssert.eq(l.size, 36, "the whole struct")
 end
 
-function M.aFixedArrayIsUsableAtRuntime()
+function M.aFixedArrayIsUsableAtRuntime(): nil
     local value = runs(
         [[
 local struct Vertex
@@ -572,9 +573,9 @@ return v.pos[0] + v.pos[2] + v.id
     testAssert.eq(value, 12, "elements read and write where they were put")
 end
 
-function M.aVariableLengthArrayIsStillRefused()
+function M.aVariableLengthArrayIsStillRefused(): nil
     -- `T[?]` has no size, so a struct holding one has none either.
-    local found = nil
+    local found: any = nil
     for _, d in ipairs(diagnostics([[
 local struct Bad
     v: float32[?]
@@ -589,7 +590,7 @@ return Bad
     assert(found, "a variable-length array cannot be a struct field")
 end
 
-function M.aMethodDeclaredBeforeLayoutofIsNotAField()
+function M.aMethodDeclaredBeforeLayoutofIsNotAField(): nil
     -- A method is not a stored field, so declaring one ahead of the layout query
     -- adds no member to the layout.
     local l = runs(

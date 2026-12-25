@@ -1,13 +1,14 @@
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local program = require("program")
-local fmt = require("nupp.tools.fmt")
-local envMod = require("nupp.compiler.project.env")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local program: any = loader("program")
+local fmt: any = loader("nupp.tools.fmt")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function checked(source, moduleName)
+local function checked(source: any, moduleName: any): (any, any)
     local filename = moduleName and moduleName .. ".nupp" or "do-expression.nupp"
     local tree = parser.parse(source, filename)
     assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].msg)
@@ -18,7 +19,7 @@ end
 
 local fragments = 0
 
-local function run(source)
+local function run(source: any): ...any
     fragments = fragments + 1
     local name = "do_expression_" .. fragments
     local tree, diagnostics = checked(source, name)
@@ -29,7 +30,7 @@ end
 
 local M = {}
 
-function M.earlyYieldAndNestedExpressions()
+function M.earlyYieldAndNestedExpressions(): nil
     do
         local value = run(
             [[
@@ -53,7 +54,7 @@ return result(5) * 100 + result(nil)
     end
 end
 
-function M.lazyOperandsAndFalsyResults()
+function M.lazyOperandsAndFalsyResults(): nil
     do
         assert(
             run(
@@ -74,7 +75,7 @@ return okay and count == 1111
     end
 end
 
-function M.switchArmsAreOrdinaryDoExpressions()
+function M.switchArmsAreOrdinaryDoExpressions(): nil
     assert(
         run(
             [[
@@ -94,7 +95,7 @@ return selectValue(true) == 7 and selectValue(false) == 3
     )
 end
 
-function M.eagerOrderAndMultipleValues()
+function M.eagerOrderAndMultipleValues(): nil
     do
         assert(
             run(
@@ -116,7 +117,7 @@ return events == 'abc' and a == 'a' and b == 'b' and c == 3 and d == 4
     end
 end
 
-function M.yieldCrossesNestedLoopsAndContinueWrappers()
+function M.yieldCrossesNestedLoopsAndContinueWrappers(): nil
     do
         assert(
             run(
@@ -140,7 +141,7 @@ return value == 22 and visits == 2
     end
 end
 
-function M.returnStillExitsTheFunction()
+function M.returnStillExitsTheFunction(): nil
     assert(
         run(
             [[
@@ -157,7 +158,7 @@ return answer(true) == 17 and answer(false) == 2
     )
 end
 
-function M.loopControlCrossesExpressionBlocks()
+function M.loopControlCrossesExpressionBlocks(): nil
     do
         assert(
             run(
@@ -178,7 +179,7 @@ return sum == 4
     end
 end
 
-function M.scopesTypesAndMissingYields()
+function M.scopesTypesAndMissingYields(): nil
     local _, diagnostics = checked("local x: string = do yield 42 end")
     assert(diagnostics[1] and diagnostics[1].code == "NUPP2001")
     for _, source in ipairs({
@@ -193,7 +194,7 @@ function M.scopesTypesAndMissingYields()
     assert(#tree.errors > 0, "a function cannot yield to its lexical caller")
 end
 
-function M.ordinaryDoAndYieldCallsRemainOrdinary()
+function M.ordinaryDoAndYieldCallsRemainOrdinary(): nil
     assert(
         run(
             [[
@@ -210,7 +211,7 @@ return value == 5
     )
 end
 
-function M.comptimeSupportsNestedBlockResults()
+function M.comptimeSupportsNestedBlockResults(): nil
     assert(
         run(
             [[
@@ -229,7 +230,7 @@ return value == 5
     )
 end
 
-function M.conditionsAndLoopHeaders()
+function M.conditionsAndLoopHeaders(): nil
     do
         assert(
             run(
@@ -260,7 +261,7 @@ return visits == 18 and f(4) == 5
     end
 end
 
-function M.repeatContinueEvaluatesBlockConditionInScope()
+function M.repeatContinueEvaluatesBlockConditionInScope(): nil
     do
         assert(
             run(
@@ -278,7 +279,7 @@ return visits == 3 and checks == 3
     end
 end
 
-function M.tableIndexAndAssignmentOrder()
+function M.tableIndexAndAssignmentOrder(): nil
     assert(
         run(
             [[
@@ -293,7 +294,7 @@ return original[1] == 11 and target[1] == 30 and index == 2 and values.key == 11
     )
 end
 
-function M.safeNavigationAndMethodLookupOrder()
+function M.safeNavigationAndMethodLookupOrder(): nil
     do
         local okay = run(
             [[
@@ -318,7 +319,7 @@ return value == 7 and a == nil and b == nil and c == nil and d == nil and e == 8
     end
 end
 
-function M.formatRoundTrip()
+function M.formatRoundTrip(): nil
     local source = "local value=do\nlocal n=2\nif n>1 then yield n else yield 0 end\nend\nreturn value\n"
     local formatted = fmt.format(source)
     assert(formatted:find("    local n = 2", 1, true), formatted)
@@ -326,7 +327,7 @@ function M.formatRoundTrip()
     assert(run(formatted) == 2)
 end
 
-function M.compoundAndGuardedAssignments()
+function M.compoundAndGuardedAssignments(): nil
     do
         assert(
             run(
@@ -348,7 +349,7 @@ return n == 5 and count == 0 and obj.value == 6
     end
 end
 
-function M.compoundTargetsKeepTheirOriginalBaseAndKey()
+function M.compoundTargetsKeepTheirOriginalBaseAndKey(): nil
     assert(
         run(
             [[
@@ -362,7 +363,7 @@ return original[1] == 5 and original[2] == 40 and values[2] == 200
     )
 end
 
-function M.compoundMetamethodsReadOnceBeforeTheRightHandSide()
+function M.compoundMetamethodsReadOnceBeforeTheRightHandSide(): nil
     local result = run(
         [[
 local trail = {}
@@ -403,7 +404,7 @@ return {stored, written == original, table.concat(trail, ",")}
     assert(result[3] == "base,key,read:before,rhs,write:before", result[3])
 end
 
-function M.compoundLocalsPreserveWideAndFloatingValues()
+function M.compoundLocalsPreserveWideAndFloatingValues(): nil
     local wide = run([[
 local value: integer = 9007199254740993
 value += do value = 100; yield 2 end
@@ -418,7 +419,7 @@ return {math.type(value), value}
     assert(floating[1] == "float" and floating[2] == 5.0, tostring(floating[2]))
 end
 
-function M.compoundSoAFieldsKeepTheirOriginalRowIndex()
+function M.compoundSoAFieldsKeepTheirOriginalRowIndex(): nil
     assert(
         run(
             [[
@@ -442,7 +443,7 @@ return answer
     )
 end
 
-function M.loopBodiesKeepBlockSideEffects()
+function M.loopBodiesKeepBlockSideEffects(): nil
     assert(
         run(
             [[
@@ -461,7 +462,7 @@ return n == 58
     )
 end
 
-function M.returnInsideAShortFunctionExpressionStaysInThatFunction()
+function M.returnInsideAShortFunctionExpressionStaysInThatFunction(): nil
     assert(
         run(
             [[
@@ -478,7 +479,7 @@ return outer() == 72
     )
 end
 
-function M.safeCallsPreserveMultipleResults()
+function M.safeCallsPreserveMultipleResults(): nil
     do
         assert(
             run(
@@ -498,7 +499,7 @@ return a == 4 and b == 5 and c == 6 and d == 8 and count(missing?.(do yield 4 en
     end
 end
 
-function M.loopHeaderControlKeepsItsAuthoredTarget()
+function M.loopHeaderControlKeepsItsAuthoredTarget(): nil
     do
         assert(
             run(
@@ -536,7 +537,7 @@ return total == 2
     end
 end
 
-function M.loopHeaderExitsRunAutomaticCleanup()
+function M.loopHeaderExitsRunAutomaticCleanup(): nil
     do
         assert(
             run(

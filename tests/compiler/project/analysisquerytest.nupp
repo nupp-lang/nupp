@@ -1,14 +1,15 @@
+local loader: any = require
 local testAssert = require("assert")
 -- The question surface `nupp.compiler.analysis` exposes, tested directly rather than
 -- through the passes that ask. A pass declining is not evidence about which question
 -- said no, and the whole reason these moved out of the provers is so that one answer
 -- serves several callers -- which is only worth anything if the answer itself is
 -- pinned.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("nupp.compiler.check")
-local envMod = require("nupp.compiler.project.env")
-local analysis = require("nupp.compiler.analysis")
-local cst = require("nupp.compiler.syntax.cst")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("nupp.compiler.check")
+local envMod: any = loader("nupp.compiler.project.env")
+local analysis: any = loader("nupp.compiler.analysis")
+local cst: any = loader("nupp.compiler.syntax.cst")
 
 -- One environment for the whole suite.
 --
@@ -19,7 +20,7 @@ local cst = require("nupp.compiler.syntax.cst")
 local sharedEnv = envMod.new(".")
 
 -- Parse, check, and hand back the query surface beside the tree.
-local function analysed(src)
+local function analysed(src: any): (any, any)
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
     check.check(result, "test.nupp", sharedEnv, {})
@@ -30,7 +31,7 @@ local function analysed(src)
 end
 
 -- The first name token spelling `text` anywhere in the tree.
-local function findName(node, text)
+local function findName(node: any, text: any): any
     if not node then
         return nil
     end
@@ -47,7 +48,7 @@ local function findName(node, text)
     return nil
 end
 
-local function findKind(node, kind)
+local function findKind(node: any, kind: any): any
     if not node or cst.isToken(node) then
         return nil
     end
@@ -64,7 +65,7 @@ local function findKind(node, kind)
     return nil
 end
 
-local function findConstructors(node, out)
+local function findConstructors(node: any, out: any): any
     out = out or {}
     if not node or cst.isToken(node) then
         return out
@@ -79,7 +80,7 @@ local function findConstructors(node, out)
     return out
 end
 
-local function findMethods(node, out)
+local function findMethods(node: any, out: any): any
     out = out or {}
     if not node or cst.isToken(node) then
         return out
@@ -129,7 +130,7 @@ end
 ]]
     )
 
-    local function fact(name)
+    local function fact(name: any): any
         return analysis.callEffectSummary(queries.known(findName(result.root, name)).summary).escape
     end
 
@@ -163,7 +164,7 @@ end
 ]]
     )
 
-    local function fact(name)
+    local function fact(name: any): ...any
         return analysis.callEffectSummary(queries.known(findName(result.root, name)).summary)
     end
 
@@ -188,7 +189,7 @@ end
     local binding = queries.known(findName(result.root, "make"))
     local summary = analysis.callEffectSummary(binding.summary)
     assert(summary.allocates and summary.escape.allocationBodySize and summary.escape.retains == 0)
-    local calls = require("nupp.compiler.vm.graphcalls")
+    local calls = loader("nupp.compiler.vm.graphcalls")
     local candidate = {owner = {}, body = binding.body, summary = summary, effects = {callSummary = summary}}
     assert(calls.allocationInlineCandidate(candidate, summary.escape.allocationBodySize) == binding.body)
     assert(calls.allocationInlineCandidate(candidate, summary.escape.allocationBodySize - 1) == nil)
@@ -197,7 +198,7 @@ end
 end
 
 function test.resultRetentionAndReplacementContractsAreConservative()
-    local escape = require("nupp.compiler.escapeeffects")
+    local escape = loader("nupp.compiler.escapeeffects")
     local queries, result = analysed(
         [[
 local type Cell = {n: integer}
@@ -237,7 +238,7 @@ end
 ]]
     )
 
-    local function summary(name)
+    local function summary(name: any): ...any
         return analysis.callEffectSummary(queries.known(findName(result.root, name)).summary)
     end
 
@@ -268,7 +269,7 @@ function test.nativeAllocationFactsPreserveOrdinaryWideBoxing()
         {"local function value(a: uint64): any return {a + 1ULL} end", true},
         {"local function value(a: uint64): any return function() return a end end", true},
     }) do
-        local _, result = analysed(case[1] .. "\nlocal function forward(a: uint64): any return value(a) end")
+        local _, result = analysed(tostring(case[1]) .. "\nlocal function forward(a: uint64): any return value(a) end")
         local first = result.root.blocks[1].stats[1].body.effectSummary
         local forwarded = result.root.blocks[1].stats[2].body.effectSummary
         testAssert.eq(first.allocates, true, "ordinary execution still allocates")
@@ -362,7 +363,7 @@ put({}, "k", 1)
 
     local contracted = parser.parse('@effects(reads = {"v"}, writes = {"p[*]"}, shapes = {"p"})\n' .. src, "test.nupp")
     local diags = check.check(contracted, "test.nupp", sharedEnv, {})
-    local found
+    local found: any
     for _, diag in ipairs(diags) do
         if diag.code == "NUPP2112" then
             found = diag.msg
@@ -580,7 +581,7 @@ end
 -- `calledOnly` is the question lambda lifting asks: a nested function every mention
 -- of which is a direct call can be lifted out with its captures passed instead. One
 -- handed somewhere as a value cannot, whether or not it outlives the body.
-local function calledOnly(inner, rest)
+local function calledOnly(inner: any, rest: any): ...any
     local src = ("local function outer(t)\n   local function %s\n   %s\nend\nreturn outer\n"):format(inner, rest)
     local queries, result = analysed(src)
     local owner = findKind(result.root, "funcbody")
