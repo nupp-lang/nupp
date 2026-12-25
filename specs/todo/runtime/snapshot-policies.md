@@ -38,10 +38,9 @@ local image = assert(nupp.snapshot.capture(game, {drain = 2.0}))
 
 ## Design
 
-`snapshot-dirty-tracking` and `snapshot-delta-capture` build on the shared
-barrier in [placement and the collector](../../design/planning/rewrite-core/placement-and-collector.md),
-so they start once the [core rewrite](../planning/rewrite-core.md#phases)
-lands that barrier.
+`snapshot-dirty-tracking` and `snapshot-delta-capture` build on
+[snapshot cards](snapshot-cards.md), which marks what each store changes.
+They need nothing else from the collector.
 
 The [snapshot design](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design)
 holds the decisions: [capturability](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#capturability),
@@ -90,6 +89,7 @@ graph TD
     snapshot_size_report["snapshot-size-report Report where a save's bytes go"]
   end
   spec_snapshot_identity[["spec snapshot-identity"]]
+  spec_snapshot_cards[["spec snapshot-cards"]]
   snapshot_policy_declarations --> snapshot_capturability
   snapshot_capturability --> snapshot_prepare_effects
   snapshot_prepare_effects --> snapshot_full_baseline
@@ -107,6 +107,7 @@ graph TD
   snapshot_startup_base --> snapshot_size_report
   spec_snapshot_identity --> snapshot_policy_declarations
   spec_snapshot_identity --> snapshot_dirty_tracking
+  spec_snapshot_cards --> snapshot_dirty_tracking
 ```
 <!-- /task-graph -->
 
@@ -127,7 +128,8 @@ graph TD
     - The 10,000-entity fixture with globals, suspended scripts and resource policies reports p50, p99 and max pause and bytes per capture for full captures, interpreted and compiled. The report sets the targets the following tasks are measured against.
   - [ ] `snapshot-dirty-tracking` Track changed objects for deltas
     - Depends on spec: `snapshot-identity`
-    - The write barrier marks changed objects in a side bitmap while history is enabled. Compare numeric columns with the preceding accepted capture on the same branch. A failed capture preserves dirty marks. Large buffers record 4 KiB dirty ranges by page protection, and the collector reports the IDs it frees. A randomized test shows typed, SIMD, native and reference writes all reach the delta on every tier.
+    - Depends on spec: `snapshot-cards`
+    - The write barrier marks changed objects on snapshot cards while history is enabled. Compare numeric columns with the preceding accepted capture on the same branch. A failed capture preserves dirty marks. Large buffers record 4 KiB dirty ranges by page protection, and the collector reports the IDs it frees. A randomized test shows typed, SIMD, native and reference writes all reach the delta on every tier.
   - [ ] `snapshot-delta-capture` Capture deltas and build keyframes off the game thread
     - Door: one-way: history segments become keyframes plus deltas.
     - A delta capture copies only dirty objects, changed roots, task frames and scheduler state on the game thread, and encodes off it. Within an identity epoch, later keyframes are built on a background thread from the previous keyframe and its deltas.

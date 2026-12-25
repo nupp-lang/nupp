@@ -468,7 +468,7 @@ graph TD
   - [ ] `opt-hot-reload` Extend safe-point hot reload to tier 2 (R3)
     - Replacing a function invalidates every tier 2 body that inlined it, a layout change is refused or migrated as safe-point replacement does today, and a pending task and a schema keep their behavior across the replacement, each in an in-process test.
   - [ ] `opt-result-destinations` Write returned records into the caller's destination
-    - A call that returns a record writes it into a destination the caller owns, and in-process tests cover rooting the destination, a destination that aliases an argument and a panic partway through construction, which leaves no partial result visible.
+    - A call that returns a record writes it into the result destination the bytecode names, which the caller owns, and in-process tests cover rooting the destination, a destination that aliases an argument and a panic partway through construction, which leaves no partial result visible.
 - [ ] `opt-tier-up` Tier up at run time (**PHASE**)
   - [ ] `opt-background-compile` Compile hot functions on a background worker (R5)
     - A function past its entry threshold runs on in tier 0 or 1 while the background worker compiles it by linear scan, and its next call enters the published tier 2 code, shown by an in-process test.
