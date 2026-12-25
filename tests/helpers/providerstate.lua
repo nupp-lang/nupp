@@ -113,9 +113,7 @@ end
 local PROCESS = "io.internal." .. "process"
 
 function M.load(kind, provider)
-    local facade = kind == "files" and "io.internal.files"
-        or kind == "process" and PROCESS
-        or "nupp.io." .. kind
+    local facade = kind == "files" and "io.internal.files" or kind == "process" and PROCESS or "nupp.io." .. kind
     setmetatable(provider, {
         __index = function(_, name)
             if name == "priority" then
