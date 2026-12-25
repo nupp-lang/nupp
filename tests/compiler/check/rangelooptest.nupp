@@ -1,9 +1,5 @@
 -- `for i in range(n)`: 0 to n - 1, as the plain counting loop.
 local test = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("nupp.compiler.check")
-local envMod = require("nupp.compiler.project.env")
-const env = envMod.new(".")
 
 local M = {}
 
@@ -14,20 +10,6 @@ local function counted(n: integer): string
     end
 
     return table.concat(out, " ")
-end
-
-local function reports(source: string, filename: string?): string
-    local path = filename or "test.nupp"
-    local parsed: any = parser.parse(source, path)
-    test.eq(#parsed.errors, 0)
-    local found: {string} = {}
-    for _, diagnostic in ipairs(check.check(parsed, path, env, {}) as {any}) do
-        if diagnostic.severity == "error" then
-            found[#found + 1] = diagnostic.code
-        end
-    end
-
-    return table.concat(found, " ")
 end
 
 function M.countsFromZeroToOneLess(): nil
@@ -67,14 +49,6 @@ function M.theVariableIsAFreshInteger(): nil
     test.eq(kept[2](), 2)
 end
 
-function M.itIsTheNumericLoop(): nil
-    local parsed: any = parser.parse("local n = 3\nfor i in range(n) do\nprint(i)\nend", "test.nupp")
-    for _ = 1, 2 do
-        test.eq(#(check.check(parsed, "test.nupp", env, {}) as {any}), 0)
-    end
-    test.eq(parsed.root.blocks[1].stats[2].kind, "fornumStmt")
-end
-
 function M.aRangeInScopeIsUsedInstead(): nil
     local function range(n: integer): (function(any, integer): integer?, nil, integer)
         return |_: any, at: integer| -> at < n and at + 1 or nil, nil, 0
@@ -85,16 +59,6 @@ function M.aRangeInScopeIsUsedInstead(): nil
         total += i
     end
     test.eq(total, 6)
-end
-
-function M.misuseIsReported(): nil
-    test.eq(reports("for i in range(1, 3) do\nprint(i)\nend"), "NUPP2002")
-    test.eq(reports("for i in range() do\nprint(i)\nend"), "NUPP2002")
-    test.eq(reports("for i, j in range(3) do\nprint(i)\nend"), "NUPP2002")
-    test.eq(reports("for i in range(2.5) do\nprint(i)\nend"), "NUPP2001")
-    test.eq(reports("for i in range(\"3\") do\nprint(i)\nend"), "NUPP2001")
-    test.eq(reports("for i in range(3ULL) do\nprint(i)\nend"), "NUPP2001")
-    test.eq(reports("for i in range(3LL) do\nprint(i)\nend"), "")
 end
 
 return M

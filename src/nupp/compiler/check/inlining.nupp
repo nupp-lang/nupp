@@ -185,6 +185,9 @@ export function install(c: state.Checker): Ops
                 constants = constants or literals(root)
                 declaration.definition.inlineBody = digest(declaration)
                 declaration.definition.inlinePending = nil
+                -- A file compiled on its own, as `nupp run` does, finds the body
+                -- by the definition. An interface kept on disk leaves it out.
+                declaration.definition.inlineDeclaration = declaration
             end
         end
     end

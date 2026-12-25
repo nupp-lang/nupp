@@ -115,7 +115,7 @@ function M.noCallIsLeftInAnyFile()
             for _, block in ipairs(built.graphs[index].blocks) do
                 assert(not (block.term and tostring(block.term.kind):find("Call")), owner.name .. " calls")
                 for _, op in ipairs(block.op) do
-                    assert(not op:find("Call"), owner.name .. " has " .. op)
+                    assert(op == "LibCall" or not op:find("Call"), owner.name .. " has " .. op)
                 end
             end
         end

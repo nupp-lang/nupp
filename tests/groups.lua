@@ -262,7 +262,9 @@ end
 scopes.xmlconformancetest = "integration"
 scopes.jsonfastpathtest = "component"
 scopes.tracebacktest = "component"
-for name in ("inlinefunctiontest inlinemodulestest luatrapstest rangelooptest redeclaretest"):gmatch("%S+") do
+for name in (
+    "inlinefunctiontest inlinemodulestest luatrapstest rangelooptest rangeloopchecktest redeclaretest"
+):gmatch("%S+") do
     scopes[name] = "component"
 end
 -- The test suite reset's inventory: the triage record, the budgets and the

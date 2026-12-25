@@ -268,6 +268,7 @@ export function apply(input: any, known: any, missing: function(string): nil): n
         elseif node.inlineTarget ~= nil then
             local path = node.inlineTarget.filename
             local declared = known.exported[path .. "\0" .. node.inlineTarget.name]
+                or node.inlineTarget.inlineDeclaration
             if declared == nil then
                 missing(path)
             end
