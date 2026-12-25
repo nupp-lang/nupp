@@ -54,11 +54,14 @@ local function ascending(indices: {integer}): boolean
     return true
 end
 
---- The postorder arrays of `parsed`, over the flat tokens of its tokens.
+--- The postorder arrays of `parsed`, over the flat tokens of its tokens, the token
+--- record at each flat index that holds one, and the node record each node was read
+--- from, for a pass that still keeps state on records while it reads syntax through
+--- the accessors.
 ---
 --- @raises string when a record's `kind` has no production, which is a production
 --- file falling behind the parser
-export function fromParse(parsed: parser.ParseResult): postorder.Tree
+export function fromParse(parsed: parser.ParseResult): (postorder.Tree, {[integer]: Token}, {cst.Node})
     const indexOf: {[Token]: integer} = {}
     const flat = lexer.flatOf(parsed.source, parsed.tokens, indexOf)
     const tree = postorder.new(flat, syntaxtree.KIND_NAMES)
@@ -154,11 +157,17 @@ export function fromParse(parsed: parser.ParseResult): postorder.Tree
             end
         end
     end
+    const tokenRecords: {[integer]: Token} = {}
+    for item, at in pairs(indexOf) do
+        tokenRecords[at] = item
+    end
 
-    return tree
+    return tree, tokenRecords, records
 end
 
 --- The postorder arrays of `source`.
 export function parse(source: string, filename: string?): postorder.Tree
-    return fromParse(parser.parse(source, filename))
+    const tree = fromParse(parser.parse(source, filename))
+
+    return tree
 end
