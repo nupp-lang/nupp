@@ -1,11 +1,10 @@
 -- The typed bytecode contract's vector opcodes
--- (specs/design/planning/rewrite-core/typed-bytecode.md#typed-opcodes): a case
--- for each declaration of the vector families
--- (src/nupp/runtime/typed/handlers/vector.nupp and vectorarith.nupp) at each
--- vector type, the reductions over a masked tail, and the integer forms'
--- overflow traps. No source lowers to a vector opcode yet, so each case runs
--- its instructions as a typed function's body (conformance.runCode) and
--- compares every lane of the answer with this file's model of it.
+-- (specs/design/planning/rewrite-core/typed-bytecode.md#typed-opcodes): a case for each
+-- declaration of the vector families (src/nupp/runtime/typed/handlers/vector*.nupp) at
+-- each vector type, the reductions over a masked tail, and the integer forms' overflow
+-- traps. No source lowers to a vector opcode yet, so each case runs its instructions as
+-- a typed function's body (conformance.runCode) and compares every lane of the answer
+-- with this file's model of it.
 local test = require("assert")
 local conformance = require("tests.helpers.conformance")
 
