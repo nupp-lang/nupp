@@ -638,7 +638,13 @@ local function checkBindingTimes(declared: {Family}, all: {Opcode}): nil
     local statics: {[string]: {[integer]: boolean}} = {}
     local handlers: {[string]: boolean} = {}
     local helpers: {[string]: boolean} = {}
+    local familyNames: {[string]: boolean} = {}
     for _, family in ipairs(declared) do
+        for name, module in pairs(family.requires) do
+            if module:sub(1, #families.HANDLERS_PREFIX) == families.HANDLERS_PREFIX then
+                familyNames[name] = true
+            end
+        end
         for name, positions in pairs(family.statics) do
             statics[name] = positions
         end
@@ -670,6 +676,7 @@ local function checkBindingTimes(declared: {Family}, all: {Opcode}): nil
                 allocates = opcode.allocates,
                 statics = statics,
                 handlers = others,
+                families = familyNames,
                 helpers = helpers
             })
         end

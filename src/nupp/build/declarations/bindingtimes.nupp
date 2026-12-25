@@ -26,6 +26,10 @@ export type Rules = {
     --- The handlers, which no handler calls.
     handlers: {[string]: boolean},
 
+    --- The local names family modules are required under, through which a
+    --- handler could be reached as `name.handler`.
+    families: {[string]: boolean},
+
     --- The helpers, whose results are static when their arguments are.
     helpers: {[string]: boolean}
 }
@@ -239,7 +243,9 @@ export function check(path: string, name: string, body: any, rules: Rules): nil
             case "call" -> do
                 local callee = calleeName(node) or ""
                 local moduleName, field = callee:match("^([%w_]+)%.([%w_]+)$")
-                if callee == "step" or rules.handlers[field or callee] then
+                local reached = moduleName == nil and rules.handlers[callee]
+                    or moduleName ~= nil and rules.families[moduleName] and rules.handlers[field]
+                if callee == "step" or reached then
                     refuse(path, name, node, "no handler calls another handler or the step function")
                 end
                 if moduleName == "native" and field == "assume" then
@@ -252,7 +258,10 @@ export function check(path: string, name: string, body: any, rules: Rules): nil
                 if moduleName == "slots" and args[3] ~= nil and not isStatic(args[3]) then
                     refuse(path, name, node, "slot operands are static")
                 end
-                local statics = rules.statics[field or callee] or rules.statics[callee]
+                -- A family's own function, called bare or through its module.
+                local statics = moduleName == nil and rules.statics[callee]
+                    or moduleName ~= nil and rules.families[moduleName] and rules.statics[field]
+                    or nil
                 for index in pairs(statics or {}) do
                     if args[index] ~= nil and not isStatic(args[index]) then
                         refuse(
