@@ -104,7 +104,7 @@ channelcontracttest           | port        | -                     | the checke
 cheadertest                   | port        | -                     | C interop: anonymous typedef keeps its fields and identity; signatures come from lua ji ts own parse; drop the process starts a direct call can replace
 checktest                     | port        | -                     | the checker: interning identity; union
 cichangeclassifiertest        | port        | -                     | the tools: The classifier decides which correctness obligations a change has, so a mistake in it is a defect reaching `main` with a green tick beside it; drop the process starts a direct call can replace
-cliargtest                    | port        | -                     | the standard library: the cli library keeps the raw argv separate; the cli module keeps terminal helpers off the io facade
+cliargtest                    | keep        | -                     | the standard library: the cli library keeps the raw argv separate; the cli module keeps terminal helpers off the io facade
 clibrarypathstest             | port        | -                     | the tools: `scripts/c-library-paths` and the standard bindings that ask it (`nupp.compiler.project.libraries`) build only the library a program binds; drop the process starts a direct call can replace
 clidoctest                    | port        | -                     | the tools: The CLI page, held to what the binary prints; keeps the process starts that test stdout and stderr
 clitest                       | port        | -                     | the tools: The derived command registry and shared terminal policy; keeps the process starts that test argument parsing
@@ -386,7 +386,7 @@ s0framepairtest               | keep        | -                     | The owned 
 s0oracletest                  | keep        | -                     | The owned backend's reference interpreter (nupp.compiler.s0.oracle)
 s0readertest                  | keep        | -                     | The owned backend's textual IR reader (nupp.compiler.s0.reader)
 s0selectiontest               | keep        | -                     | The owned backend's instruction selection, and the forms it refuses (nupp.compiler.s0.select)
-scalaradapterstest            | port        | -                     | the standard library: readers and duplexes share pending and failure behavior; failed partial reads retain their pending bytes
+scalaradapterstest            | keep        | -                     | the standard library: readers and duplexes share pending and failure behavior; failed partial reads retain their pending bytes
 scalaraliastest               | port        | -                     | the compiler: reassigned scalar aliases use their current function; nested writes invalidate captured scalar identities
 scalartypeoftest              | retire-with | optimizing-tier       | checks scalar type tests in the old route's graph, which optimizing-tier deletes
 sdlbindingstest               | port        | -                     | the standard library: The SDL3 bindings: their layouts held to the pinned headers, the 3.4.0 floor, and that loading them opens no SDL3 library
@@ -417,7 +417,7 @@ sqliteclosuretest             | port        | -                     | the tools:
 sqlitefacadetest              | port        | -                     | the standard library: What the sqlite library does before it calls SQLite: the arguments it refuses, the error it raises rendered and named, and the checker refusing a statement that would outlive its connection; drop the process starts a direct call can replace
 sqliteheadertest              | port        | -                     | the tools: The SQLite declarations the native core binds by hand (`nupp.runtime.core.sqlitecodec`) against the pinned header, as `nupp import-c` reads it; drop the process starts a direct call can replace
 standardostest                | port        | -                     | the standard library: file operations remain usable without a clock provider; preserves the host table and caches immutable system info
-standardtabletest             | port        | -                     | the standard library: keeps the host table and existing move; forced absence preserves overlap destination and missing values
+standardtabletest             | keep        | -                     | the standard library: keeps the host table and existing move; forced absence preserves overlap destination and missing values
 stdlibtest                    | port        | -                     | integration: digest finalization consumes but checksum reads do not; every standard owner closes through own drop alone; drop the process starts a direct call can replace
 storetest                     | port        | -                     | the standard library: Behavioral tests for types keys and stores, and the checker fixtures that hold a key to its value type
 streamadapterstest            | keep        | -                     | round trips every c scalar; moves raw bytes and tracks the cursor
@@ -434,7 +434,7 @@ tableintrinsictest            | port        | -                     | lowering: 
 taggedtransporttest           | retire-with | optimizing-tier       | checks tagged transport in the old route's graph, which optimizing-tier deletes
 targetmanifesttest            | port        | -                     | the tools: capability descriptors reject unknown and duplicate entries; named manifest targets carry the selected host and vm
 targetvectorlayouttest        | port        | -                     | C interop: The storage contract for a `Fixed<N>` vector field, per target: payload, alignment, padding and size, as `nupp.compiler.targetlayout` states them, and the layout of a struct holding such fields, which the generated C declaration, the native emitter and the load-time check are all held to
-taskfailuretest               | port        | -                     | the standard library: close retains every sibling cleanup failure; run retains failures collected after the body learns of failure; drop the process starts a direct call can replace
+taskfailuretest               | keep        | -                     | the standard library: close retains every sibling cleanup failure; run retains failures collected after the body learns of failure
 taskstest                     | port        | -                     | the standard library: inspection copies a live wait and keeps the final outcome; inspection includes nested scopes without retaining settled children; drop the process starts a direct call can replace
 templategametest              | keep        | -                     | the project templates: a game shaped manifest needs no fields the build does not have
 templatelibtest               | keep        | -                     | the project templates: the lib template checks builds and tests; the source defines the library interface

@@ -1,0 +1,112 @@
+-- A task scope's failure keeps the primary failure and every sibling's
+-- cleanup failure, each with its identity and position.
+local test = require("assert")
+local loader: any = require
+loader("nupp.runtime.standardcoroutine")
+local tasks: any = loader("coroutine")
+local time: any = tasks
+local M = {}
+
+local function raises(body: function(): nil): any
+    local ok, problem = pcall(body)
+    test.eq(ok, false, "expected a failure")
+
+    return problem
+end
+
+-- A child that fails with `failure` when its sleep is cancelled.
+local function failsOnCancel(scope: any, failure: any): nil
+    scope:spawn(function(): nil
+        local ok = pcall(time.sleep, 5000)
+        if not ok then
+            error(failure, 0)
+        end
+    end)
+end
+
+local function failWithCleanupErrors(scope: any, primary: any, first: any, second: any): nil
+    failsOnCancel(scope, first)
+    failsOnCancel(scope, second)
+    scope:spawn(function(): nil
+        error(primary, 0)
+    end)
+end
+
+local function assertCleanupErrors(problem: any, primary: any, first: any, second: any): nil
+    test.eq(problem.primary, primary, "the original failure keeps its identity")
+    test.eq(#problem.suppressed, 2, "both sibling failures survive")
+    local seen: any = {}
+    for _, failure in ipairs(problem.suppressed) do
+        seen[failure] = true
+    end
+    test.truthy(seen[first] and seen[second], "the cleanup failures keep their identities")
+end
+
+function M.closeRetainsEverySiblingCleanupFailure(): nil
+    local primary, first, second = {}, {}, {}
+    local scope: any = tasks.scope()
+    failWithCleanupErrors(scope, primary, first, second)
+    local problem = raises(function(): nil
+        scope:close()
+    end)
+    assertCleanupErrors(problem, primary, first, second)
+end
+
+function M.runRetainsFailuresCollectedAfterTheBodyLearnsOfFailure(): nil
+    local primary, first, second = {}, {}, {}
+    local problem = raises(function(): nil
+        tasks.run(function(scope: any): nil
+            failWithCleanupErrors(scope, primary, first, second)
+            time.sleep(5000)
+        end)
+    end)
+    assertCleanupErrors(problem, primary, first, second)
+end
+
+function M.runRetainsCleanupFailureAfterADeadline(): nil
+    local cleanup = {}
+    local problem = raises(function(): nil
+        tasks.run(nil, 5, function(scope: any): nil
+            failsOnCancel(scope, cleanup)
+            time.sleep(5000)
+        end)
+    end)
+    test.truthy(tasks.iscancelled(problem.primary), "the deadline stays primary")
+    test.eq(problem.suppressed[1], cleanup, "cleanup survives deadline cancellation")
+end
+
+function M.equalFailuresFromDifferentChildrenAreRetained(): nil
+    local scope: any = tasks.scope()
+    failWithCleanupErrors(scope, "same failure", "same failure", "same failure")
+    local problem = raises(function(): nil
+        scope:close()
+    end)
+    test.eq(problem.primary, "same failure")
+    test.eq(problem.suppressedCount, 2)
+    test.eq(problem.suppressed[1], "same failure")
+    test.eq(problem.suppressed[2], "same failure")
+end
+
+function M.nilCleanupFailuresKeepTheirPosition(): nil
+    local scope: any = tasks.scope()
+    failWithCleanupErrors(scope, "primary", nil, "last")
+    local problem = raises(function(): nil
+        scope:close()
+    end)
+    test.eq(problem.primary, "primary")
+    test.eq(problem.suppressedCount, 2)
+    local nils, lasts = 0, 0
+    for index = 1, problem.suppressedCount do
+        if problem.suppressed[index] == nil then
+            nils += 1
+        end
+        if problem.suppressed[index] == "last" then
+            lasts += 1
+        end
+    end
+    test.eq(nils, 1)
+    test.eq(lasts, 1)
+    test.contains(tostring(problem), "cleanup: nil")
+end
+
+return M
