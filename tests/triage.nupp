@@ -121,7 +121,7 @@ conformanceincrementaltest    | keep        | -                     | the increm
 conformancelanguagetest       | keep        | -                     | the language core contract, a case or more for each of its sections
 conformanceplacementtest      | keep        | -                     | the placement and collector contract, a case or more for each of its sections
 conststrtest                  | port        | -                     | comptime and derive: a constant type string is read; field types come from the declaration
-contractprojecttest           | port        | -                     | the tools: absolute and relative checks keep diagnostic ranges; captured execution restores print after success and failure; drop the process starts a direct call can replace
+contractprojecttest           | keep        | -                     | the tools: absolute and relative checks keep diagnostic ranges; captured execution restores print after success and failure
 corebuildoutputtest           | port        | -                     | the tools: accepts the complete report with expected progress and marks; accepts the actual build reporter without running a build
 coregraphbudgettest           | retire-with | stencil-tier          | budgets the current core's graph image, which stencil-tier deletes
 coregraphcatalogtest          | retire-with | stencil-tier          | checks the current core's graph catalog, which stencil-tier deletes
@@ -254,7 +254,7 @@ nativecatalogbudgettest       | retire-with | optimizing-tier       | budgets th
 nativecodecabittest           | port        | -                     | the compiler: checked declarations match the measured darwin c layouts
 nativefloatingcontracttest    | retire-with | optimizing-tier       | checks the old route's native floating-point contract, which optimizing-tier deletes
 nativeforeignmodetest         | retire-with | optimizing-tier       | checks the old route's native foreign parameter modes, which optimizing-tier deletes
-nativefoundationstest         | port        | -                     | integration: Whole-plan acceptance with native compilation absent: one ordinary system-shaped source exercises every independent foundation and answers what it computed
+nativefoundationstest         | keep        | -                     | integration: Whole-plan acceptance with native compilation absent: one ordinary system-shaped source exercises every independent foundation and answers what it computed
 nativegraphcontracttest       | retire-with | optimizing-tier       | lowers the old route's graph to native code, which optimizing-tier deletes
 nativegraphswitchtest         | retire-with | optimizing-tier       | lowers the old route's switches to native code, which optimizing-tier deletes
 nativenumbermodeltest         | retire-with | optimizing-tier       | checks the old route's native number model, which optimizing-tier deletes
@@ -280,7 +280,7 @@ nosuspendtest                 | port        | -                     | the checke
 nuppsuitetest                 | keep        | -                     | A real Nupp suite keeps the runner's Nupp discovery, compilation, and runtime-loading paths covered by the normal test run
 operatortest                  | port        | -                     | the type system: bare literal bit operations use lua integers; integral remainder and floor quotient stay integral
 orexittest                    | port        | -                     | the checker: `or return`, `or break` and `or continue`: the contextual exit suffixes
-overloaddoctest               | port        | -                     | the tools: every overload guide example checks as documented
+overloaddoctest               | keep        | -                     | the tools: every overload guide example checks as documented
 ownedcallablestest            | retire-with | optimizing-tier       | checks owned callables in the old route's graph, which optimizing-tier deletes
 ownershipflowtest             | port        | -                     | the checker: Table-driven capability laundering matrix
 ownershipregiontest           | port        | -                     | the checker: cached multi owner regions keep independent state and partial acquisitions; module owner errors report their body line
