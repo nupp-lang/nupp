@@ -269,6 +269,31 @@ old marker. Comments, strings, grouping and ordinary identifiers are preserved.
 Names such as `unsafe`, `adopt` and `release` remain ordinary identifiers
 outside these annotation forms.
 
+## Inline functions
+
+`@inline` replaces every call of a local function with the function's body, so
+the call costs nothing in the interpreter as well as in compiled code:
+
+```nupp
+@inline
+local function clamp(value: integer, low: integer, high: integer): integer
+    if value < low then
+        return low
+    end
+
+    return value > high and high or value
+end
+
+print(clamp(12, 0, 10))
+```
+
+Arguments are still evaluated once, in order, before the body runs, and a
+`return` leaves only the inlined body.
+
+The compiler has to see every call, so an `@inline` function can only be called
+by its name. Using it as a value, taking `...`, or reaching itself again through
+other `@inline` functions is an error (`NUPP2158`).
+
 ## File-level directives
 
 A file-level inner annotation is written `@!name` and applies to the file it

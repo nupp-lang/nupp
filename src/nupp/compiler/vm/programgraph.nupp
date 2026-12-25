@@ -3158,8 +3158,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         local target = definition and p.functionsByDefinition[definition]
         if target and target.body.declaredInline then
             local owner = p.owners[call.owner + 1]
-            inlineCalls[owner] = inlineCalls[owner] or {}
-            table.insert(inlineCalls[owner], target)
+            local targets: {any} = inlineCalls[owner] or {}
+            targets[#targets + 1] = target
+            inlineCalls[owner] = targets
         end
     end
     for _, owner in ipairs(p.owners) do
