@@ -212,6 +212,8 @@ graphclosuretest              | retire-with | optimizing-tier       | checks clo
 graphguestbranchtest          | retire-with | optimizing-tier       | checks guest branches in the old route's graph, which optimizing-tier deletes
 graphinvoketest               | retire-with | optimizing-tier       | checks invocation in the old route's graph, which optimizing-tier deletes
 guestartifactcallstest        | retire-with | stencil-tier          | holds the current core's generated library call ids, which stencil-tier deletes
+guestrunnerfilestest          | retire-with | test-suite-reset      | a Lua suite the core guests' testrunner case runs on the core, which the runner port (suite-reset-runner-port) replaces
+guestrunnerproviderstest      | retire-with | test-suite-reset      | a Lua suite with a helper chunk the core guests' testrunner case runs on the core, which the runner port (suite-reset-runner-port) replaces
 guestshardtest                | port        | -                     | the tools: its cases
 handlerordertest              | keep        | -                     | An xpcall's message handler runs where the error was raised, before the frames on its way destroy the affine values they own, as Lua calls it before the stack unwinds; the frames then destroy them, and the protected call answers what the handler made of the error
 hashstreamtest                | port        | -                     | hash families keep separate algorithm catalogs; descriptors are reusable and do not retain mac keys; 117 s on the reference runner, over the 60 s cap
@@ -227,7 +229,7 @@ inlinemethodtest              | port        | -                     | the checke
 inlinepathtest                | port        | -                     | the checker: The `inline-module-path` lint and the import its fix writes; drop the process starts a direct call can replace
 interfaceimagetest            | port        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
 intersectiontest              | port        | -                     | the type system: parser gives intersection higher precedence than union; intersections canonicalize and render with precedence
-iofilepositionstest           | port        | -                     | the compiler: Receiver and argument positions of real file handles' errors, called as a method and with the receiver written out
+iofilepositionstest           | keep        | -                     | the compiler: Receiver and argument positions of real file handles' errors, called as a method and with the receiver written out
 jsonfacadedefaulttest         | keep        | -                     | the standard library: Using JSON must not depend on AOT
 jsonfastpathtest              | keep        | -                     | the standard library: the typed JSON one-pass encoder and schema decoder answer as the checked writer and reader do
 jsonfuseddifferentialtest     | port        | -                     | the standard library: The AOT fused JSON decoder and the Lunajson provider are two independent readings of the same grammar: one scans with vectors and walks a structural tape, the other is a third-party byte-at-a-time parser Nupp did not write
@@ -459,7 +461,7 @@ toollayeringtest              | port        | -                     | the tools:
 tracebacktest                 | keep        | -                     | the standard library: debug.traceback([thread,] [message [, level]]): the message, then a 'stack traceback:' listing of the levels from `level` outward
 typedruntest                  | port        | -                     | the typed interpreter: typed programs answer as untyped ones do, loops stop before their counter wraps, typed division by zero raises
 typedtest                     | port        | -                     | the parser: local annotations; type expressions
-typefactoriestest             | port        | -                     | the standard library: layout only loading does not initialize workgroups or providers; factories remain callable through stored references
+typefactoriestest             | keep        | -                     | the standard library: layout only loading does not initialize workgroups or providers; factories remain callable through stored references
 typeleveltest                 | port        | -                     | the type system: integer literal identities preserve the whole signed domain; arithmetic requires a concrete float operand to infer float; drop the process starts a direct call can replace
 typeprovidertest              | port        | -                     | comptime and derive: rejects malformed imported type descriptors; canonical type names keep private blueprints and retire preceding keys
 unsignedtexttest              | keep        | -                     | A checked uint64 writes its unsigned decimal wherever text is made of it: tostring and `..` on either side

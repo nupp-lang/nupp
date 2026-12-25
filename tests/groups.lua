@@ -273,6 +273,7 @@ corebuildoutputtest coregraphcatalogtest coregraphcodectest coregraphcontractste
 coretaskownershiptest ownedcallablestest corewarnlogtest declaredborrowtest densecstwalktest corelibrarycallstest
 functioncleanuptest graphcallfronttest graphclosuretest graphguestbranchtest graphinvoketest
 guestartifactcallstest guestshardtest imagebytestest iofilepositionstest
+guestrunnerfilestest guestrunnerproviderstest
 librarytextstest
 nativecatalogbudgettest nativefloatingcontracttest nativegraphcontracttest
 nativegraphswitchtest
@@ -629,6 +630,7 @@ compiler/project/contracts/syntax
 compiler/project/contracts/tasks
 compiler/project/contracts/test
 compiler/types
+core/guests
 core/typed
 integration/providers
 integration/stdlib

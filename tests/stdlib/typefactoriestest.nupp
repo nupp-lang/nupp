@@ -1,16 +1,19 @@
-local byteapi = require("bytes")
+local loader: any = require
+local byteapi: any = loader("bytes")
 
-local state = require("helpers.providerstate")
+local state: any = loader("helpers.providerstate")
 local M = {}
 
-function M.layoutOnlyLoadingDoesNotInitializeWorkgroupsOrProviders()
-    local preloads = {}
-    for _, name in ipairs({
-        "nupp.gpu.operations",
-        "nupp.runtime.bindings.gpu",
-        "nupp.runtime.provider.nativegpu",
-        "nupp.runtime.browser.webgpu.internal"
-    }) do
+function M.layoutOnlyLoadingDoesNotInitializeWorkgroupsOrProviders(): nil
+    local preloads: any = {}
+    for _, name in ipairs(
+        {
+            "nupp.gpu.operations",
+            "nupp.runtime.bindings.gpu",
+            "nupp.runtime.provider.nativegpu",
+            "nupp.runtime.browser.webgpu.internal"
+        } as any
+    ) do
         preloads[name] = function()
             error("layout loaded " .. name)
         end
@@ -26,8 +29,8 @@ function M.layoutOnlyLoadingDoesNotInitializeWorkgroupsOrProviders()
     assert(column.count == 4 and column:offset() == 2)
 end
 
-function M.factoriesRemainCallableThroughStoredReferences()
-    local io = require("nupp.runtime.standardio")
+function M.factoriesRemainCallableThroughStoredReferences(): nil
+    local io = loader("nupp.runtime.standardio")
     local read = io.Reader.of
     local write = io.Writer.of
     local create = byteapi.Buffer.create
@@ -40,7 +43,7 @@ function M.factoriesRemainCallableThroughStoredReferences()
     destination:close()
     assert(buffer:tostring() == "beforeafter")
     buffer:close()
-    local byteapi = require("bytes")
+    local byteapi = loader("bytes")
     assert(byteapi.digest ~= byteapi.mac, "algorithm factories must not alias")
     local digest = byteapi.digest
     local context = digest("sha256"):create()
@@ -53,7 +56,7 @@ function M.factoriesRemainCallableThroughStoredReferences()
     assert(value:filename() == "main.nupp")
 end
 
-function M.pathDeclarationLoadsWithoutItsImplementation()
+function M.pathDeclarationLoadsWithoutItsImplementation(): nil
     local load = state.instance({["io.internal.pathtypes"] = true}, nil, {
         ["io.internal.path"] = function()
             error("loading a Path declaration loaded its implementation")

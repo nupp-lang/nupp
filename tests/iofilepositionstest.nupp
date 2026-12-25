@@ -6,31 +6,36 @@
 -- The calls live in tests/helpers/iofilecalls.lua, a chunk that asks for no
 -- call names itself. Below them, the same errors from a process's file methods
 -- (io.internal.fileformat), and the paths `open` takes.
-local calls = require('helpers.iofilecalls')
-local file = require('io.internal.fileformat')
-local namespace = require('nupp.runtime.standardio')
+local loader: any = require
+
+local calls = loader('helpers.iofilecalls')
+local file = loader('io.internal.fileformat')
+local namespace = loader('nupp.runtime.standardio')
 local M = {}
 
-local function failure(call, ...)
-    local ok, message = pcall(call, ...)
+local function failure(call: any, ...: any): string
+    local ok: any, message: any = (pcall as any)(call, ...)
     assert(not ok and type(message) == 'string', tostring(message))
     return message
 end
 
-local function scratch()
+-- Opened through an untyped call, so the handle is a dynamic value the
+-- mistakes below can pass anywhere, as Lua callers do.
+local function scratch(): (any, string)
+    local open: any = io.open
     local path = os.tmpname()
-    local handle = assert(io.open(path, 'w+'))
+    local handle: any = assert(open(path, 'w+'))
     assert(handle:write('alpha\nbeta'))
     assert(handle:seek('set', 0) == 0)
 
     return handle, path
 end
 
-local function expected(position, name, detail)
+local function expected(position: any, name: any, detail: any)
     return 'bad argument #' .. position .. " to '" .. name .. "' (" .. detail .. ')'
 end
 
-function M.argumentPositionsFollowTheCallForm()
+function M.argumentPositionsFollowTheCallForm(): nil
     local info = debug.getinfo(1, 'n')
     local shift = (info ~= nil and info.namewhat ~= nil) and 1 or 0
     local handle, path = scratch()
@@ -48,10 +53,10 @@ function M.argumentPositionsFollowTheCallForm()
     os.remove(path)
 end
 
-function M.receiverErrorsAreArgumentOne()
+function M.receiverErrorsAreArgumentOne(): nil
     local handle, path = scratch()
     for name, call in pairs(calls.receivers(handle)) do
-        for _, receiver in ipairs({'text', 42, {}, false}) do
+        for _, receiver in ipairs({'text', 42, {}, false} as any) do
             local message = failure(call, receiver)
             assert(message:find("bad argument #1 to '" .. name .. "' (FILE* expected, got ", 1, true), message)
         end
@@ -63,7 +68,7 @@ function M.receiverErrorsAreArgumentOne()
     os.remove(path)
 end
 
-function M.closedHandlesRaiseInBothCallForms()
+function M.closedHandlesRaiseInBothCallForms(): nil
     local handle, path = scratch()
     assert(handle:close() == true)
     assert(io.type(handle) == 'closed file')
@@ -80,7 +85,7 @@ function M.closedHandlesRaiseInBothCallForms()
     os.remove(path)
 end
 
-function M.failedCallsKeepTheHandleOpenAndPositioned()
+function M.failedCallsKeepTheHandleOpenAndPositioned(): nil
     local handle, path = scratch()
     -- Only mistakes in the first argument: an earlier one may read or write.
     for _, case in ipairs(calls.mistakes(handle)) do
@@ -99,20 +104,20 @@ end
 
 -- A process's file methods, over io.internal.fileformat ----------------------
 
-local Process = {}
-function Process:seek(direction, offset)
+local Process: any = {}
+function Process:seek(direction: any, offset: any)
     local result, problem = file.seek(self, direction, offset)
     return result, problem
 end
 
-function Process:setvbuf(mode, size)
+function Process:setvbuf(mode: any, size: any)
     local result, problem = file.setvbuf(self, mode, size)
     return result, problem
 end
 
-local child = setmetatable({state = {reaped = false}}, {__index = Process})
+local child: any = setmetatable({state = {reaped = false}}, {__index = Process})
 
-function M.processOptionErrorsKeepAvailableCallFormAndExactDetail()
+function M.processOptionErrorsKeepAvailableCallFormAndExactDetail(): nil
     local info = debug.getinfo(1, 'n')
     local capable = info ~= nil and info.namewhat ~= nil
     local colon = failure(function()
@@ -143,7 +148,7 @@ function M.processOptionErrorsKeepAvailableCallFormAndExactDetail()
     )
 end
 
-function M.processFileValidationPreservesValidResultsAndOffsetSlots()
+function M.processFileValidationPreservesValidResultsAndOffsetSlots(): nil
     local info = debug.getinfo(1, 'n')
     local capable = info ~= nil and info.namewhat ~= nil
     local result, message = child:seek('cur', 0)
@@ -156,45 +161,48 @@ function M.processFileValidationPreservesValidResultsAndOffsetSlots()
     assert(bad:find("bad argument #" .. (capable and '3' or '2') .. " to 'seek' (number expected)", 1, true), bad)
 end
 
-function M.protectedAndTailCallerNamesRemainTruthfulToHostCapability()
+function M.protectedAndTailCallerNamesRemainTruthfulToHostCapability(): nil
     local info = debug.getinfo(1, 'n')
     local capable = info ~= nil and info.namewhat ~= nil
-    local ok, message = pcall(child.seek, child, 'bogus')
+    local ok: any, message: any = (pcall as any)(child.seek, child, 'bogus')
     assert(not ok)
     local expected = capable and "bad argument #2 to '?'" or "bad argument #1 to 'seek'"
     assert(message:find(expected, 1, true), message)
-    message = failure(function()
+    local tail = failure(function()
         return child:seek('bogus')
     end)
-    assert(message:find(expected, 1, true), message)
-    ok, message = pcall(child.setvbuf, child, 'bogus', 128)
-    assert(not ok)
+    assert(tail:find(expected, 1, true), tail)
+    local buffered: any, refused: any = (pcall as any)(child.setvbuf, child, 'bogus', 128)
+    assert(not buffered)
     expected = capable and "bad argument #2 to '?'" or "bad argument #1 to 'setvbuf'"
-    assert(message:find(expected, 1, true), message)
-    message = failure(function()
+    assert(refused:find(expected, 1, true), refused)
+    tail = failure(function()
         return child:setvbuf('bogus', 128)
     end)
-    assert(message:find(expected, 1, true), message)
+    assert(tail:find(expected, 1, true), tail)
 end
 
-function M.optionErrorsNameTheExactPublicCallerLine()
-    local line
-    for _, action in ipairs({
-        function()
-            line = debug.getinfo(1, 'l').currentline
-            local result = child:seek('bogus');
-            return result
-        end,
-        function()
-            line = debug.getinfo(1, 'l').currentline
-            local result = child:setvbuf('bogus', 128);
-            return result
-        end
-    }) do
-        line = nil
+function M.optionErrorsNameTheExactPublicCallerLine(): nil
+    local seen: any = {}
+    for _, action in ipairs(
+        {
+            function()
+                seen.line = debug.getinfo(1, 'l').currentline
+                local result = child:seek('bogus');
+                return result
+            end,
+            function()
+                seen.line = debug.getinfo(1, 'l').currentline
+                local result = child:setvbuf('bogus', 128);
+                return result
+            end
+        } as any
+    ) do
+        seen.line = nil
         local message = failure(action)
+        local line: any = seen.line
         if type(line) == 'number' and line > 0 then
-            local expected = 'iofilepositionstest.lua:' .. tostring(line + 1) .. ': '
+            local expected = 'iofilepositionstest.nupp:' .. tostring(line + 1) .. ': '
             assert(message:find(expected, 1, true), message)
         end
     end
@@ -202,19 +210,19 @@ end
 
 -- Paths `open` takes ----------------------------------------------------------
 
-function M.malformedTablePathPreservesMainWrapperBehavior()
+function M.malformedTablePathPreservesMainWrapperBehavior(): nil
     local ok, message = pcall(namespace.open, {}, 'r')
     assert(not ok and type(message) == 'string')
     assert(message:find('nil value', 1, true), message)
 end
 
-function M.stringAndDuckPathKeepSharedOpenBehavior()
+function M.stringAndDuckPathKeepSharedOpenBehavior(): nil
     local path = os.tmpname()
     local ok, message = pcall(function()
         local file = assert(namespace.open(path, 'wb'))
         assert(file:write('path-control'))
         assert(file:close())
-        local pathlike = {
+        local pathlike: any = {
             tostring = function()
                 return path
             end

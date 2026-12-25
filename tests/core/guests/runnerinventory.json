@@ -343,7 +343,7 @@
     {"suite": "tlstest", "path": "tests/stdlib/io/net/tlstest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "toollayeringtest", "path": "tests/tools/repository/toollayeringtest.lua", "outcome": "passed", "tests": 4, "passed": 4, "failed": 0},
     {"suite": "typedtest", "path": "tests/compiler/syntax/typedtest.lua", "outcome": "passed", "tests": 14, "passed": 14, "failed": 0},
-    {"suite": "typefactoriestest", "path": "tests/stdlib/typefactoriestest.lua", "outcome": "passed", "tests": 3, "passed": 3, "failed": 0},
+    {"suite": "typefactoriestest", "path": "tests/stdlib/typefactoriestest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "typeleveltest", "path": "tests/compiler/types/typeleveltest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "typeprovidertest", "path": "tests/compiler/comptime/typeprovidertest.lua", "outcome": "passed", "tests": 3, "passed": 3, "failed": 0},
     {"suite": "unusedtest", "path": "tests/compiler/check/unusedtest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
