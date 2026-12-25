@@ -1,14 +1,15 @@
+local loader: any = require
 local testAssert = require("assert")
-local importc = require("nupp.compiler.cinterop.importc")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
-local program = require("program")
-local CC = require("nupp.compiler.cinterop.ccompiler").default()
+local importc: any = loader("nupp.compiler.cinterop.importc")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local program: any = loader("program")
+local CC: any = loader("nupp.compiler.cinterop.ccompiler").default()
 
-local darwin = (require("nupp.compiler.targetlayout").hostKey() or ""):find("apple-darwin", 1, true) ~= nil
+local darwin = (loader("nupp.compiler.targetlayout").hostKey() or ""):find("apple-darwin", 1, true) ~= nil
 
-local function sourceDirectory(source, currentDirectory)
+local function sourceDirectory(source: any, currentDirectory: any): any
     local directory = assert(source:match("^@(.*)[/\\]")):gsub("\\", "/")
     if not directory:match("^/") and not directory:match("^%a:/") then
         directory = currentDirectory() .. "/" .. directory
@@ -17,32 +18,38 @@ local function sourceDirectory(source, currentDirectory)
     return directory
 end
 
-local HERE = require("helpers.paths").absoluteTests
-local incli = require("helpers.incli")
+local HERE: any = loader("helpers.paths").absoluteTests
+local incli: any = loader("helpers.incli")
 
-local function assertContains(text, needle, label)
+local function assertContains(text: any, needle: any, label: any): any
     if not text:find(needle, 1, true) then
         error(("%s: %q not found in:\n%s"):format(label or "missing", needle, text), 2)
     end
 end
 
+local filesystem: any = loader("nupp.runtime.filesystem")
+
+-- r-xr-xr-x, a directory nothing can be written into, and rwxr-xr-x again.
+const READ_ONLY_MODE = 365
+const WRITABLE_MODE = 493
+
 local M = {}
 
-function M.windowsSourceDirectoryStaysAbsolute()
+function M.windowsSourceDirectoryStaysAbsolute(): nil
     local directory = sourceDirectory("@D:\\a\\nupp\\tests\\importctest.lua", function()
         error("an absolute drive path must not ask for the current directory")
     end)
     testAssert.eq(directory, "D:/a/nupp/tests")
 end
 
-local function readFile(path)
+local function readFile(path: any): any
     local file = assert(io.open(path, "rb"))
     local text = file:read("*a")
     file:close()
     return text
 end
 
-local function runCli(dir, arguments)
+local function runCli(dir: any, arguments: any): (any, any)
     local status, _, _, text = incli.run(incli.words("import-c " .. arguments), {cwd = dir})
 
     return text, status == 0
@@ -50,7 +57,7 @@ end
 
 local generated -- shared across cases (import once)
 
-local function imported()
+local function imported(): any
     if not generated then
         local text, warnings = importc.import(HERE .. "/fixtures/mini.h", {module = "mini"})
         assert(text, "import failed: " .. table.concat(warnings or {}, "; "))
@@ -60,7 +67,7 @@ local function imported()
     return generated
 end
 
-function M.importEmitsTypedDeclarations()
+function M.importEmitsTypedDeclarations(): nil
     local text = imported()
     assertContains(text, "cdef struct miniPoint")
     assertContains(text, "x: float")
@@ -83,7 +90,7 @@ function M.importEmitsTypedDeclarations()
     )
 end
 
-function M.namedImportEmitsADeclaredModule()
+function M.namedImportEmitsADeclaredModule(): nil
     local text, warnings = importc.import(HERE .. "/fixtures/mini.h", {module = "native.mini",})
     assert(text, "named import failed: " .. table.concat(warnings or {}, "; "))
     assertContains(text, "module native.mini")
@@ -93,10 +100,10 @@ function M.namedImportEmitsADeclaredModule()
     assert(#result.errors == 0, "declared import output must parse")
 end
 
-function M.inspectingAHeaderOutsideEveryRootNeedsNoModuleName()
+function M.inspectingAHeaderOutsideEveryRootNeedsNoModuleName(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/project"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/project"))
     local header = assert(io.open(dir .. "/mini-2.h", "wb"))
     header:write(readFile(HERE .. "/fixtures/mini.h"))
     header:close()
@@ -106,10 +113,10 @@ function M.inspectingAHeaderOutsideEveryRootNeedsNoModuleName()
     local refused, written = runCli(dir .. "/project", "-o ../mini-2.nupp ../mini-2.h")
     assert(not written, "a written import still needs a module beneath a root")
     assertContains(refused, "beneath the project root")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.completeDirectDeclaratorsArePreserved()
+function M.completeDirectDeclaratorsArePreserved(): nil
     local text, warnings = importc.import(HERE .. "/fixtures/completecinterop.h", {module = "completecinterop"})
     assert(text, "complete declarator import failed: " .. table.concat(warnings or {}, "; "))
     assertContains(text, "cdef struct nupp_complete_context")
@@ -130,7 +137,7 @@ function M.completeDirectDeclaratorsArePreserved()
 end
 
 -- Checks and runs a fragment, answering what it returns.
-local function run(source, name)
+local function run(source: any, name: any): ...any
     local result = parser.parse(source, name .. ".nupp")
     assert(#result.errors == 0, "fragment parses: " .. (result.errors[1] and result.errors[1].msg or ""))
     local diags = check.check(result, name .. ".nupp")
@@ -139,10 +146,10 @@ local function run(source, name)
     return program.run(result, name)
 end
 
-function M.staticInlineAndExplicitMacroBridgesCompileAndCall()
+function M.staticInlineAndExplicitMacroBridgesCompileAndCall(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local library = dir .. (darwin and "/libbridge.dylib" or "/libbridge.so")
     local text, warnings, details = importc.import(HERE .. "/fixtures/bridge.h", {
         module = "bridge",
@@ -194,10 +201,10 @@ function M.staticInlineAndExplicitMacroBridgesCompileAndCall()
     )
     testAssert.eq(scale(7), 21)
     testAssert.eq(clamp(20, 2, 9), 9)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.headerOnlyFunctionsHaveAnExplicitSkippedDisposition()
+function M.headerOnlyFunctionsHaveAnExplicitSkippedDisposition(): nil
     local text, warnings, details = importc.import(HERE .. "/fixtures/bridge.h", {module = "bridge"})
     assert(text, "direct inspection import succeeds")
     assertContains(text, "static inline needs --bridge-out")
@@ -212,7 +219,7 @@ function M.headerOnlyFunctionsHaveAnExplicitSkippedDisposition()
     testAssert.eq(bridgeRequired, 2)
 end
 
-function M.macroConstants()
+function M.macroConstants(): nil
     local text = imported()
     assertContains(text, "local MINI_MAX: number = 64")
     assertContains(text, "local MINI_FLAG: number = 8", "a shift is evaluated as C evaluates it")
@@ -221,10 +228,10 @@ function M.macroConstants()
     assertContains(text, "-- import-c: skipped macro MINI_SKIP", "and says so where it would have been")
 end
 
-local function scratchHeader(name, text)
+local function scratchHeader(name: any, text: any): (any, any)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local handle = assert(io.open(dir .. "/" .. name, "wb"))
     handle:write(text)
     handle:close()
@@ -232,7 +239,7 @@ local function scratchHeader(name, text)
     return dir .. "/" .. name, dir
 end
 
-function M.aMacroAfterAnEmptyMacroSurvives()
+function M.aMacroAfterAnEmptyMacroSurvives(): nil
     -- cc -dM prints an include guard as `#define GUARD_H` and a newline, and
     -- the value of that line ends there.
     local path, dir = scratchHeader(
@@ -249,13 +256,13 @@ function M.aMacroAfterAnEmptyMacroSurvives()
         ) .. "\n"
     )
     local text = assert(importc.import(path, {module = "guard"}))
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     assertContains(text, "local NUPP_GUARD_VERSION: number = 3")
     assertContains(text, "local NUPP_GUARD_LIMIT: number = 64")
     assert(not text:find("NUPP_GUARD_H", 1, true), "an empty macro is not a constant:\n" .. text)
 end
 
-function M.macroValuesFollowCSemantics()
+function M.macroValuesFollowCSemantics(): nil
     local path, dir = scratchHeader(
         "cvalues.h",
         table.concat(
@@ -282,7 +289,7 @@ function M.macroValuesFollowCSemantics()
         ) .. "\n"
     )
     local text = assert(importc.import(path, {module = "cvalues"}))
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     assertContains(text, "local CV_OCTAL: number = 420")
     assertContains(text, "local CV_HALF: number = 3")
     assertContains(text, "local CV_NEG_MOD: number = -1")
@@ -304,7 +311,7 @@ function M.macroValuesFollowCSemantics()
     assert(#result.errors == 0, "generated constants parse: " .. (result.errors[1] and result.errors[1].msg or ""))
 end
 
-function M.theBridgeWrapsOnlyWhatThisPlatformCompiles()
+function M.theBridgeWrapsOnlyWhatThisPlatformCompiles(): nil
     if os.execute(CC .. " --version >/dev/null 2>&1") ~= 0 then
         return require("assert").suite.skip(CC .. " is unavailable")
     end
@@ -339,11 +346,11 @@ function M.theBridgeWrapsOnlyWhatThisPlatformCompiles()
     handle:write(details.bridgeSource)
     handle:close()
     local compiled = os.execute((CC .. " -fsyntax-only -I'%s' '%s'"):format(dir, source)) == 0
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     assert(compiled, "the generated bridge compiles:\n" .. details.bridgeSource)
 end
 
-function M.anIncludedHeaderWithTheSameBasenameStaysOut()
+function M.anIncludedHeaderWithTheSameBasenameStaysOut(): nil
     local text, warnings = importc.import(HERE .. "/fixtures/target.h", {module = "target"})
     assert(text, "same-name import failed: " .. table.concat(warnings or {}, "; "))
     assertContains(text, "cdef function requested_target()")
@@ -353,17 +360,17 @@ function M.anIncludedHeaderWithTheSameBasenameStaysOut()
     )
 end
 
-function M.libraryClauseIsEmitted()
+function M.libraryClauseIsEmitted(): nil
     local text = importc.import(HERE .. "/fixtures/mini.h", {module = "mini", lib = "mini"})
     assert(text:find('from "mini"', 1, true), "every function carries the library clause:\n" .. text:sub(1, 400))
-    local parser = require("nupp.compiler.syntax.parser")
+    local parser = loader("nupp.compiler.syntax.parser")
     local result = parser.parse(text, "mini.nupp")
     assert(#result.errors == 0, "output with library clauses parses")
 end
 
 local enumsText -- shared across cases (import once)
 
-local function enumsImported()
+local function enumsImported(): any
     if not enumsText then
         local text, warnings = importc.import(HERE .. "/fixtures/enums.h", {module = "enums"})
         assert(text, "import failed: " .. table.concat(warnings or {}, "; "))
@@ -373,7 +380,7 @@ local function enumsImported()
     return enumsText
 end
 
-function M.enumMembersBecomeNamedConstants()
+function M.enumMembersBecomeNamedConstants(): nil
     local text = enumsImported()
     assertContains(text, "local MINI_OK: int32 = 0")
     assertContains(text, "local MINI_BUSY: int32 = 1")
@@ -384,14 +391,14 @@ function M.enumMembersBecomeNamedConstants()
     assertContains(text, "local MINI_ERROR: int32 = -1", "a negative member survives")
 end
 
-function M.aConstantKeepsItsFirstMeaning()
+function M.aConstantKeepsItsFirstMeaning(): nil
     local text = enumsImported()
     local _, count = text:gsub("local MINI_OK[:%s]", "")
     assert(count == 1, "MINI_OK declared " .. count .. " times:\n" .. text)
     assert(not text:find("MINI_OK: number", 1, true), "the later macro must not redeclare the enum member:\n" .. text)
 end
 
-function M.enumOutputParsesAndChecksCleanly()
+function M.enumOutputParsesAndChecksCleanly(): nil
     local text = enumsImported()
     local result = parser.parse(text, "enums.nupp")
     assert(#result.errors == 0, "generated file must parse: " .. (result.errors[1] and result.errors[1].msg or ""))
@@ -399,12 +406,12 @@ function M.enumOutputParsesAndChecksCleanly()
     assert(#diags == 0, "generated file must check: " .. (diags[1] and diags[1].msg or ""))
 end
 
-function M.anEnumMemberIsAcceptedWhereItsFunctionWantsIt()
+function M.anEnumMemberIsAcceptedWhereItsFunctionWantsIt(): nil
     -- The point of importing the members: a C enum parameter is an integer
     -- everywhere it appears, and the constant fits it without a cast.
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local f = assert(io.open(dir .. "/enums.nupp", "wb"))
     f:write(enumsImported())
     f:close()
@@ -418,10 +425,10 @@ function M.anEnumMemberIsAcceptedWhereItsFunctionWantsIt()
     local diags = check.check(result, "consumer.nupp", env)
     assert(#diags == 0, "consumer should check cleanly: " .. (diags[1] and diags[1].msg or ""))
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.aDeclarationTheParserRejectsCostsOnlyItself()
+function M.aDeclarationTheParserRejectsCostsOnlyItself(): nil
     local text = importc.import(HERE .. "/fixtures/partial.h", {module = "partial"})
     assert(text, "a rejected declaration must not take the header with it")
     assertContains(text, "cdef function partial_add(a: int32, b: int32): int32")
@@ -430,7 +437,7 @@ function M.aDeclarationTheParserRejectsCostsOnlyItself()
     assertContains(text, "partialHolder", "the residue names what was lost")
 end
 
-function M.skippedDeclarationsAreCountedOnTheWayOut()
+function M.skippedDeclarationsAreCountedOnTheWayOut(): nil
     -- The count is the signal: one of four is a corner in the header, and
     -- four of four is a module not worth having.
     local _, warnings = importc.import(HERE .. "/fixtures/partial.h", {module = "partial"})
@@ -438,10 +445,10 @@ function M.skippedDeclarationsAreCountedOnTheWayOut()
     assertContains(warnings[1], "1 of 4 declarations skipped")
 end
 
-local function scratchProject()
+local function scratchProject(): any
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/src"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/src"))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write('return {include = {"src"}}\n')
     manifest:close()
@@ -454,7 +461,7 @@ end
 -- module the folded path names, not `src....src.mini`. A generated module is
 -- committed and hand-edited, so it lands in the one spelling `nupp fmt` produces
 -- rather than failing the project's format check.
-function M.theOutputPathNamesAFormattedModule()
+function M.theOutputPathNamesAFormattedModule(): nil
     local dir = scratchProject()
     local output, ok = runCli(dir, ("-l mini --output src/../src/mini.nupp %q"):format(HERE .. "/fixtures/mini.h"))
     assert(ok, "import-c --output writes the module: " .. output)
@@ -466,12 +473,12 @@ function M.theOutputPathNamesAFormattedModule()
     end
     local status = incli.run({"fmt", "--check", "src/mini.nupp"}, {cwd = dir})
     assert(status == 0, "fmt --check accepts what import-c wrote:\n" .. text)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- The output path names the module, so a path whose name is not luacase would write a
 -- module that no build accepts.
-function M.anOutputPathThatIsNotLuacaseIsRefused()
+function M.anOutputPathThatIsNotLuacaseIsRefused(): nil
     local dir = scratchProject()
     local status, _, _, output = incli.run({"import-c", "-o", "src/My_Header.nupp", HERE .. "/fixtures/mini.h"}, {
         cwd = dir
@@ -479,17 +486,21 @@ function M.anOutputPathThatIsNotLuacaseIsRefused()
     assert(status ~= 0, "the path is refused")
     assertContains(output, "lowercase luacase, such as src/myheader.nupp")
     assertContains(output, "Try 'nupp help import-c'")
-    assert(not io.open(dir .. "/src/My_Header.nupp", "rb"), "and nothing is written")
-    require("helpers.scratchdir").remove(dir)
+    local written = io.open(dir .. "/src/My_Header.nupp", "rb")
+    if written ~= nil then
+        written:close()
+    end
+    assert(written == nil, "and nothing is written")
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.bridgeWriteFailureDoesNotRestyleEarlierWarningsAsErrors()
+function M.bridgeWriteFailureDoesNotRestyleEarlierWarningsAsErrors(): nil
     if package.config:sub(1, 1) == "\\" then
         require("assert").suite.skip("POSIX directory permissions provide this failure seam")
     end
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/locked"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/locked"))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write('return {include = {"."}}\n')
     manifest:close()
@@ -499,7 +510,7 @@ function M.bridgeWriteFailureDoesNotRestyleEarlierWarningsAsErrors()
 static inline int nupp_inline_identity(int value) { return value; }
 ]])
     header:close()
-    assert(os.execute("chmod 555 '" .. dir .. "/locked'") == 0)
+    assert(filesystem.chmod(dir .. "/locked", READ_ONLY_MODE))
 
     local output, ok = runCli(dir, "-o mixed.nupp --bridge-out locked/bridge.c mixed.h")
     assert(not ok, "an unwritable bridge destination fails the import")
@@ -507,11 +518,11 @@ static inline int nupp_inline_identity(int value) { return value; }
     local _, count = output:gsub(warning, "")
     assert(count == 1, "the import warning is printed once rather than replayed as an error: " .. output)
     assert(output:find("nupp: warning:", 1, true), "the original warning keeps warning severity: " .. output)
-    assert(os.execute("chmod 755 '" .. dir .. "/locked'") == 0)
-    require("helpers.scratchdir").remove(dir)
+    assert(filesystem.chmod(dir .. "/locked", WRITABLE_MODE))
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.typedefsAreDeclaredInTheOrderCCanReadThem()
+function M.typedefsAreDeclaredInTheOrderCCanReadThem(): nil
     -- chainbase.h reaches chain_size_t through names that sort before the
     -- ones they are built from, which is how Darwin spells its own.
     local text, warnings = importc.import(HERE .. "/fixtures/chain.h", {module = "chain"})
@@ -521,7 +532,7 @@ end
 
 local layoutImport -- shared across cases (import once)
 
-local function layoutImported()
+local function layoutImported(): any
     if not layoutImport then
         local text, warnings, details = importc.import(HERE .. "/fixtures/layout.h", {module = "layout"})
         assert(text, "layout import failed: " .. table.concat(warnings or {}, "; "))
@@ -533,7 +544,7 @@ end
 
 -- The line of the fixture that first names `name`. The fixture is formatted
 -- like any other C, so its lines move; the refusals must follow them.
-local function declaredAt(name)
+local function declaredAt(name: any): any
     local number = 0
     for line in io.lines(HERE .. "/fixtures/layout.h") do
         number = number + 1
@@ -544,7 +555,7 @@ local function declaredAt(name)
     error(name .. " is not in layout.h")
 end
 
-function M.aStructTheRenderingCannotLayOutIsRefusedWithItsLine()
+function M.aStructTheRenderingCannotLayOutIsRefusedWithItsLine(): nil
     local imported = layoutImported()
     local byName = {}
     for _, disposition in ipairs(imported.details.dispositions) do
@@ -591,7 +602,7 @@ function M.aStructTheRenderingCannotLayOutIsRefusedWithItsLine()
     )
 end
 
-function M.anIncompleteStructIsMarkedAsAHandle()
+function M.anIncompleteStructIsMarkedAsAHandle(): nil
     local text = layoutImported().text
     assertContains(text, "-- import-c: layout_opaque is incomplete in C")
     assertContains(text, "cdef function layout_opaque_new(): layout_opaque*?")
@@ -599,7 +610,7 @@ end
 
 -- The structs an import emits, laid out by `types.layoutof` from the generated
 -- module and by the C compiler from the header, must be the same.
-function M.importedLayoutsMatchWhatTheCCompilerLaysOut()
+function M.importedLayoutsMatchWhatTheCCompilerLaysOut(): nil
     if os.execute(CC .. " --version >/dev/null 2>&1") ~= 0 then
         return require("assert").suite.skip(CC .. " is unavailable")
     end
@@ -681,7 +692,7 @@ function M.importedLayoutsMatchWhatTheCCompilerLaysOut()
 
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local handle = assert(io.open(dir .. "/layout.c", "wb"))
     handle:write(table.concat(probe, "\n"), "\n")
     handle:close()
@@ -692,11 +703,11 @@ function M.importedLayoutsMatchWhatTheCCompilerLaysOut()
     local pipe = assert(io.popen("'" .. dir .. "/layout'"))
     local compiled = pipe:read("*a")
     pipe:close()
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     testAssert.eq(declared, compiled, "the layout of the imported declarations")
 end
 
-function M.outputParsesAndChecksCleanly()
+function M.outputParsesAndChecksCleanly(): nil
     local text = imported()
     local result = parser.parse(text, "mini.nupp")
     assert(#result.errors == 0, "generated file must parse: " .. (result.errors[1] and result.errors[1].msg or ""))
@@ -704,17 +715,17 @@ function M.outputParsesAndChecksCleanly()
     assert(#diags == 0, "generated file must check: " .. (diags[1] and diags[1].msg or ""))
 end
 
-function M.consumerTypechecksAgainstImport()
+function M.consumerTypechecksAgainstImport(): nil
     -- write the generated file where the module resolver will find it
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local f = assert(io.open(dir .. "/mini.nupp", "wb"))
     f:write(imported())
     f:close()
     local env = envMod.new(dir)
 
-    local function diagsOf(src)
+    local function diagsOf(src: any): (any, any)
         env.loaded = {}
         local result = parser.parse(src, "consumer.nupp")
         assert(#result.errors == 0, "consumer must parse")
@@ -745,7 +756,7 @@ function M.consumerTypechecksAgainstImport()
     local typo = diagsOf(table.concat({"local mini = require('mini')", "mini.mini_addd(1, 2)",}, "\n"))
     assert(typo == "NUPP2004:2", "typo caught: " .. typo)
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 return M

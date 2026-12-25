@@ -62,7 +62,7 @@ associatedtoolingtest         | keep        | -                     | the tools:
 authorcheckstest              | port        | -                     | the tools: The author checks (scripts/author-checks.lua), called in process on fixture changes: each check with a change that passes, one that fails, and one whose problem is already on the base
 automaticdestructiontest      | keep        | -                     | the checker: repeat conditions can read body owners before cleanup; repeat continue closes each owner once around the condition
 base64test                    | keep        | -                     | the standard library: Behavioral tests for binary Base64 encoding
-benchprojectstest             | port        | -                     | the tools: Every benchmark project under `bench/` still checks against the tree it sits in; drop the process starts a direct call can replace
+benchprojectstest             | keep        | -                     | the tools: Every benchmark project under `bench/` still checks against the tree it sits in; keeps the process start that asks pkg-config
 benchrunnertest               | port        | -                     | the tools: the bench runner's process boundary: case listing, selection, suites, replication, the pilot, comparisons, history, baseline schemas and GPU cost files; keeps the process starts that test exit codes
 benchtest                     | port        | -                     | the standard library: bundled benchmark checks with its final names without checkout module roots; every top level nupp benchmark uses the harness
 bigbackingstest               | keep        | -                     | integration: A program may hold many more large tables than the runtime once kept page mappings for: on the core each array part past 4,096 words is a mapping of its own, and the ledger used to refuse the 4,097th
@@ -76,7 +76,7 @@ buildprogressclitest          | keep        | -                     | the tools:
 buildprogresstest             | keep        | -                     | the tools: the host wall clock reports epoch milliseconds; durations read as milliseconds then seconds
 buildtest                     | port        | -                     | the tools: bundle resources preserve every byte; build emits the dependency closure; drop the process starts a direct call can replace
 builtinclosuretest            | keep        | -                     | the tools: The builtin closure harness (`builtinclosure.lua`) over a fixture builtin on the pinned ISA-L CRC library, so the mechanism is proven before a C-backed builtin of its own lands
-builtinpackagetest            | port        | -                     | the tools: What a core binary's package stages of the C libraries its bundle binds; drop the process starts a direct call can replace
+builtinpackagetest            | keep        | -                     | the tools: What a core binary's package stages of the C libraries its bundle binds; keeps the process starts that test stdout and stderr
 builtinregistrytest           | keep        | -                     | the tools: The builtin registry (`nupp.compiler.project.builtins`) against the lists a builtin's modules and libraries have to be in, and against the rest of `src/`
 builtinwithouttest            | keep        | -                     | the tools: `nupp build --without NAME` and a target's `without = {...}`
 builtinyamltest               | keep        | -                     | the tools: The yaml builtin's closure (`builtinclosure.lua` over the registered entry): a program that requires serde.yaml carries its modules, nupp_yaml and the libyaml notice; programs that do not -- one printing, one using serde.json, whose serde does not require serde.yaml -- carry no YAML module, reference, library, notice or yaml_ symbol; `--without yaml` refuses the chain that reaches it; and a build
@@ -99,9 +99,9 @@ callableconstructiontest      | keep        | -                     | the checke
 callargumenttest              | retire-with | optimizing-tier       | checks call arguments in the old route's graph, which optimizing-tier deletes
 carraytest                    | keep        | -                     | C interop: elements are reachable and typed; index must be numeric and element type is a struct
 cdecltest                     | keep        | -                     | C interop: declaration functions extend the model table in place; inspection returns neutral declarations
-cdeftest                      | port        | -                     | C interop: cdef function typing; counted pointer calls check against spans; drop the process starts a direct call can replace
+cdeftest                      | keep        | -                     | C interop: cdef function typing; counted pointer calls check against spans; keeps the process starts that build its C fixture
 channelcontracttest           | keep        | -                     | the checker: nil is a message and the tag narrows the result; endpoints enforce payload types and direction
-cheadertest                   | port        | -                     | C interop: anonymous typedef keeps its fields and identity; signatures come from lua ji ts own parse; drop the process starts a direct call can replace
+cheadertest                   | keep        | -                     | C interop: anonymous typedef keeps its fields and identity; signatures come from lua ji ts own parse; keeps the process starts that ask the C compiler
 checktest                     | port        | -                     | the checker: interning identity; union
 cichangeclassifiertest        | port        | -                     | the tools: The classifier decides which correctness obligations a change has, so a mistake in it is a defect reaching `main` with a green tick beside it; drop the process starts a direct call can replace
 cliargtest                    | port        | -                     | the standard library: the cli library keeps the raw argv separate; the cli module keeps terminal helpers off the io facade
@@ -135,7 +135,7 @@ corepiecetest                 | retire-with | stencil-tier          | builds the
 coretaskownershiptest         | retire-with | optimizing-tier       | checks task-owned cleanups through the old route's graph and tagged profile, which optimizing-tier deletes
 corewarnlogtest               | retire-with | collector-and-barrier | routes the current core's `__gc` finalizer warnings, which collector-and-barrier deletes
 coveragereporttest            | keep        | -                     | the tools: What the coverage report says about a run, from the two files a run leaves
-coveragetest                  | port        | -                     | the tools: The report is deliberately static: exercise it as a user does, through the public command, and inspect the artifacts rather than reaching into its implementation; drop the process starts a direct call can replace
+coveragetest                  | keep        | -                     | the tools: The report is deliberately static: exercise it as a user does, through the public command, and inspect the artifacts rather than reaching into its implementation; keeps the process starts that test exit codes
 declarationstest              | keep        | -                     | the typed core's generator: numbering, refusals, binding times and the checked-in opcode table
 declarationwitnessestest      | keep        | -                     | the checker: interface witnesses preserve nominal capabilities; annotation sources normalize equivalent paths
 declaredborrowtest            | keep        | -                     | the checker: a definition keeps its declared self borrow; a definition borrows its renamed explicit argument
@@ -220,7 +220,7 @@ hotreloadguaranteetest        | port        | -                     | integratio
 hotreloadtest                 | port        | -                     | integration: The compiler matches a changed module's functions to their running definitions; drop the process starts a direct call can replace
 httpnativetest                | port        | -                     | the standard library: The public HTTP state machine joined to the real native provider and a loopback HTTP/1.1 peer; drop the process starts a direct call can replace
 imagebytestest                | retire-with | stencil-tier          | checks the current core's image byte encodings, which stencil-tier deletes
-importctest                   | port        | -                     | C interop: windows source directory stays absolute; import emits typed declarations; drop the process starts a direct call can replace
+importctest                   | keep        | -                     | C interop: windows source directory stays absolute; import emits typed declarations; keeps the process starts that compile the C it generates
 incrementaltest               | keep        | -                     | the project model: scanned syntax is reusable only for the same source; cached standard members retain each modules effects and dependencies
 indexedassignmenttest         | keep        | -                     | the checker: span assignments preserve locations order and tuple adjustment; mixed assignments freeze table receivers before rebinding
 inlinemethodtest              | keep        | -                     | the checker: static and instance functions generate distinct forms; parameters beside the receiver survive
@@ -314,7 +314,7 @@ pepartitiontest               | retire-with | optimizing-tier       | the core-f
 pepolicytest                  | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
 pepublishtest                 | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: Publishing compiled code at run time (partial-evaluation compiler, Decision 12): a running program, built as a runtime unit (publish/nupp/core/publishunits.nupp), installs compiled code through the bridge's code-publication export, runs it, and frees it, while the collector traces the code's owner
 perecordstest                 | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
-perfbudgettest                | port        | -                     | lowering: Performance and capacity budgets, held by quantities that do not move with load; drop the process starts a direct call can replace
+perfbudgettest                | keep        | -                     | lowering: Performance and capacity budgets, held by quantities that do not move with load; keeps the process starts that read a cold cache
 peroutetest                   | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The profile a program is lowered through (`nupp.compiler.pe.route`): the partial evaluator builds every function and module initializer, each graph passes the gates before it is answered, and an owner the evaluator does not build is a compile error that names it, says why and says where
 pesafepointtest               | retire-with | stencil-tier          | holds graph-stage safepoints to the untyped bytecode's handlers, which stencil-tier deletes
 pescalartest                  | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
@@ -346,7 +346,7 @@ projectcrosscontracttest      | keep        | -                     | the projec
 projectctest                  | keep        | -                     | the project model: c dependency builds shared library and bindings; c dependency builds static archive
 projectexportedlayouttest     | keep        | -                     | the project model: exported layout changes invalidate only their readers
 projectfilesystemtest         | keep        | -                     | the project model: project fixtures write nested paths literally; canonical paths follow links and keep missing ones observable
-projectfixpointtest           | port        | -                     | the project model: binary fixpoint reads the platform named host output; core fixpoint agrees over every stage artifact; drop the process starts a direct call can replace
+projectfixpointtest           | keep        | -                     | the project model: binary fixpoint reads the platform named host output; core fixpoint agrees over every stage artifact; keeps the process starts that test exit codes
 projectgeneratortest          | keep        | -                     | the project model: compile dependencies opt in without changing old type manifests; a failing generator reports what it printed
 projecthashtest               | keep        | -                     | the project model: hashes missing files with their paths; sha256 known vectors
 projectinvalidationtest       | keep        | -                     | the project model: exported comptime type functions invalidate and persist safely; check survives a damaged cache

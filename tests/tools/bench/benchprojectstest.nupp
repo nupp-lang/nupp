@@ -16,12 +16,13 @@
 --
 -- Name each check so CI can deal independent benchmark projects to different
 -- runners. Each project still checks its own manifest and source tree.
-local fs = require("nupp.compiler.fs")
-local ROOT = require("helpers.paths").root
+local loader: any = require
+local fs: any = loader("nupp.compiler.fs")
+local ROOT: any = loader("helpers.paths").root
 
-local M = {}
+local M: {[string]: any} = {}
 
-local function exists(path)
+local function exists(path: any): any
     local file = io.open(path, "rb")
     if file then
         file:close()
@@ -30,7 +31,7 @@ local function exists(path)
     return file ~= nil
 end
 
-local function read(path)
+local function read(path: any): any
     local file = io.open(path, "rb")
     if not file then
         return ""
@@ -42,7 +43,7 @@ local function read(path)
 end
 
 --- Whether pkg-config resolves every package a manifest names under `pkgConfig`.
-local function nativePackagesResolve(manifest)
+local function nativePackagesResolve(manifest: any): any
     local packages = {}
     for value in manifest:gmatch("pkgConfig%s*=%s*(%b{})") do
         for name in value:gmatch('"([^"]+)"') do
@@ -62,7 +63,7 @@ local function nativePackagesResolve(manifest)
     return status == 0 or status == true
 end
 
-local function projects()
+local function projects(): any
     local names = {}
     for name, kind in fs.children(ROOT .. "/bench") do
         if (kind == "directory" or kind == "symlink") and name:sub(1, 1) ~= "." then
@@ -79,7 +80,7 @@ end
 
 local names = projects()
 
-function M.benchmarkProjectsAreDiscovered()
+function M.benchmarkProjectsAreDiscovered(): nil
     assert(#names >= 4, "the benchmark projects were found: " .. #names)
 end
 
@@ -89,7 +90,7 @@ for _, name in ipairs(names) do
         if not nativePackagesResolve(read(directory .. "/nupp.lua")) then
             return require("assert").suite.skip("native packages for " .. name .. " are unavailable")
         end
-        local status, _, _, output = require("helpers.incli").run({"check"}, {cwd = directory, env = {NO_COLOR = "1"}})
+        local status, _, _, output = loader("helpers.incli").run({"check"}, {cwd = directory, env = {NO_COLOR = "1"}})
         assert(status == 0, ("bench/%s did not check:\n%s"):format(name, output))
     end
 end

@@ -7,16 +7,20 @@
 -- binaries over a fixture builtin on the pinned ISA-L CRC library, one calling it
 -- and one not. The bridge itself links no builtin's library on any platform, which
 -- is read from the scripts that build it.
-local json = require("testjson")
-local closure = require("tools.packaging.builtinclosure")
+local loader: any = require
+local json: any = loader("testjson")
+local closure: any = loader("tools.packaging.builtinclosure")
 
-local ROOT = require("helpers.paths").root
-local FIXTURES = require("helpers.paths").absoluteTests .. "/tools/packaging/fixtures/builtinclosure"
+local ROOT: any = loader("helpers.paths").root
+local fs: any = loader("nupp.compiler.fs")
+local scratchdir: any = loader("helpers.scratchdir")
+local incli: any = loader("helpers.incli")
+local FIXTURES: any = loader("helpers.paths").absoluteTests .. "/tools/packaging/fixtures/builtinclosure"
 
 local M = {}
 
-function M.resolvesTheStandardSidecarNamedByTheBundle()
-    local guestbuild = require("nupp.core.guestbuild")
+function M.resolvesTheStandardSidecarNamedByTheBundle(): nil
+    local guestbuild = loader("nupp.core.guestbuild")
     local filename = closure.platform() == "windows" and "libz.dll" or closure.filename("z")
     local relative = "lib/" .. filename
     local reference = "@" .. relative
@@ -40,14 +44,14 @@ end
 
 -- What the fixture that builds a program binding a library prints after `steps`,
 -- in a process of its own (packaging is for good) over the piece store `store`.
-local function packaged(store, steps)
-    local status, output = require(
+local function packaged(store: any, steps: any): any
+    local status, output = loader(
         "nupp.compiler.process"
     ).capture(
         {
             ROOT .. "/bin/nupp",
             "run",
-            require("helpers.paths").absoluteTests .. "/tools/packaging/fixtures/packageafterbuild.lua"
+            loader("helpers.paths").absoluteTests .. "/tools/packaging/fixtures/packageafterbuild.lua"
         },
         {env = {NUPP_CACHE_HOME = store, NUPP_PACKAGE_STEPS = steps}}
     )
@@ -60,8 +64,7 @@ end
 -- does: the package then binds the libraries beside its bundle, and takes no
 -- piece, of this process or an earlier one, that names where this machine keeps
 -- them. The second process's first build is all kept pieces.
-function M.aPackageTakesNoPieceOfAnUnpackagedBuild()
-    local fs = require("nupp.compiler.fs")
+function M.aPackageTakesNoPieceOfAnUnpackagedBuild(): nil
     local store = os.tmpname()
     os.remove(store)
     assert(fs.mkdir(store))
@@ -81,7 +84,7 @@ local ENTRY = {
     hosts = {"native"},
 }
 
-local function read(path)
+local function read(path: any): any
     local file = io.open(path, "rb")
     if file == nil then
         return nil
@@ -92,17 +95,17 @@ local function read(path)
     return text
 end
 
-local function write(path, text)
+local function write(path: any, text: any): any
     local file = assert(io.open(path, "wb"))
     file:write(text)
     file:close()
 end
 
-local function quote(text)
+local function quote(text: any): any
     return "'" .. tostring(text):gsub("'", "'\\''") .. "'"
 end
 
-local function capture(command)
+local function capture(command: any): (any, any)
     local pipe = assert(io.popen(command))
     local text = pipe:read("*a")
     local ok, _, code = pipe:close()
@@ -110,42 +113,38 @@ local function capture(command)
     return text, ok == true or ok == 0 or code == 0
 end
 
-local function scratch()
-    local directory = os.tmpname()
-    os.remove(directory)
-    capture("mkdir -p " .. quote(directory))
-
-    return directory
+local function scratch(): any
+    return scratchdir.make()
 end
 
-local function project(name)
+local function project(name: any): any
     local directory = scratch()
-    capture("cp -R " .. quote(FIXTURES .. "/" .. name) .. "/. " .. quote(directory))
+    scratchdir.copyTree(FIXTURES .. "/" .. name, directory)
 
     return directory
 end
 
-local function generation(directory, report)
+local function generation(directory: any, report: any): ...any
     local artifact = directory .. "/" .. report.artifact
 
     return assert(closure.generationOf(artifact), "no package generation for " .. artifact)
 end
 
-local function fixture()
+local function fixture(): any
     local path = scratch() .. "/builtins.json"
     write(path, json.encode({crcfixture = ENTRY}))
 
     return path
 end
 
-function M.identicalProjectsReuseTheProgramBeforeLowering()
+function M.identicalProjectsReuseTheProgramBeforeLowering(): nil
     local why = closure.unavailable()
     if why then
         return require("assert").suite.skip(why)
     end
     local dir = scratch()
 
-    local function build(copy, options)
+    local function build(copy: any, options: any): (any, any)
         local command = "cd " .. quote(
             dir .. "/" .. copy
         ) .. " && env NUPP_GUEST_PROGRESS=1 NUPP_CACHE_HOME=" .. quote(
@@ -160,19 +159,17 @@ function M.identicalProjectsReuseTheProgramBeforeLowering()
         return assert(read(generationDir .. "/" .. report.artifact:match("([^/]+)$") .. ".bundle")), progress
     end
 
-    local unrelated, created = capture("mktemp -d " .. quote(ROOT .. "/build/packaging-reuse-XXXXXX"))
-    assert(created, unrelated)
-    unrelated = unrelated:gsub("[\r\n]+$", "")
+    -- Unique the way mktemp's would be: named after a fresh temporary file.
+    local unrelated = ROOT .. "/build/packaging-reuse-" .. assert(os.tmpname():match("[^/\\]+$"))
+    assert(fs.mkdir(unrelated))
     local ok, err = pcall(function()
-        local _, made = capture("mkdir -p " .. quote(dir .. "/cache"))
-        assert(made)
+        assert(fs.mkdir(dir .. "/cache"))
         for _, copy in ipairs({"one", "longer-copy"}) do
-            local _, copied = capture("cp -R " .. quote(FIXTURES .. "/hello") .. " " .. quote(dir .. "/" .. copy))
-            assert(copied)
+            scratchdir.copyTree(FIXTURES .. "/hello", dir .. "/" .. copy)
         end
         local first = build("one")
         -- Another package writes generated code while both projects are unchanged.
-        write(require("nupp.compiler.fs").fromShell(unrelated) .. "/generated.lua", "return 42")
+        write(loader("nupp.compiler.fs").fromShell(unrelated) .. "/generated.lua", "return 42")
         local again, progress = build("longer-copy")
         assert(again == first and progress:find("0 modules lowered", 1, true), progress)
         write(dir .. "/longer-copy/src/main.nupp", 'print("different")\n')
@@ -180,11 +177,12 @@ function M.identicalProjectsReuseTheProgramBeforeLowering()
         assert(changed ~= first and not rebuild:find("0 modules lowered", 1, true), rebuild)
         assert(build("longer-copy", "NUPP_GUEST_PIECE_STORE=0") == changed)
     end)
-    capture("rm -rf " .. quote(dir) .. " " .. quote(unrelated))
+    scratchdir.remove(dir)
+    scratchdir.remove(unrelated)
     assert(ok, err)
 end
 
-function M.aBundleThatBindsTheLibraryStagesItWithItsNotices()
+function M.aBundleThatBindsTheLibraryStagesItWithItsNotices(): nil
     local why = closure.unavailable()
     if why then
         return require("assert").suite.skip(why)
@@ -214,10 +212,10 @@ function M.aBundleThatBindsTheLibraryStagesItWithItsNotices()
     local noticeBytes = #read(at .. "/notices/ISA-L-LICENSE.txt") + #read(at .. "/notices/ISA-L-CRC-LICENSE.txt")
     assert(carried.bytes == libraryBytes + noticeBytes, json.encode(carried))
     assert(json.isArray(report.without) and #report.without == 0, json.encode(report.without))
-    capture("rm -rf " .. quote(directory))
+    scratchdir.remove(directory)
 end
 
-function M.aBundleThatBindsNothingStagesNoneOfIt()
+function M.aBundleThatBindsNothingStagesNoneOfIt(): nil
     local why = closure.unavailable()
     if why then
         return require("assert").suite.skip(why)
@@ -244,20 +242,20 @@ function M.aBundleThatBindsNothingStagesNoneOfIt()
     end
     local text = capture(quote(artifact))
     assert(text:find("hello", 1, true), text)
-    capture("rm -rf " .. quote(directory))
+    scratchdir.remove(directory)
 end
 
-function M.theReportFieldsAreInTheSchema()
-    local text = capture(quote(ROOT .. "/bin/nupp") .. " build --schema")
+function M.theReportFieldsAreInTheSchema(): nil
+    local _, text = incli.run({"build", "--schema"})
     local schema = json.decode(text)
     assert(schema.properties.builtins and schema.properties.builtins.items.required, "builtins is documented")
     assert(schema.properties.without and schema.properties.without.items.type == "string", "without is documented")
 end
 
 -- Every registered builtin's library, as its logical name and file base name.
-local function registeredLibraries()
+local function registeredLibraries(): any
     local found = {}
-    for _, builtin in pairs(require("nupp.compiler.project.builtins").REGISTRY) do
+    for _, builtin in pairs(loader("nupp.compiler.project.builtins").REGISTRY) do
         for _, library in ipairs(builtin.libraries) do
             found[#found + 1] = library
         end
@@ -269,7 +267,7 @@ local function registeredLibraries()
     return found
 end
 
-function M.theBridgeLinksNoBuiltinLibrary()
+function M.theBridgeLinksNoBuiltinLibrary(): nil
     local scripts = {
         "scripts/core-bridge",
         "scripts/core-bridge-windows.sh",
@@ -288,7 +286,7 @@ function M.theBridgeLinksNoBuiltinLibrary()
     end
 end
 
-function M.theBridgeRefusesToStageABuiltinsLibrary()
+function M.theBridgeRefusesToStageABuiltinsLibrary(): nil
     if package.config:sub(1, 1) == "\\" then
         return require("assert").suite.skip("the refusal is read by sh from POSIX paths")
     end
@@ -313,7 +311,8 @@ function M.theBridgeRefusesToStageABuiltinsLibrary()
     local check = "sh " .. quote(
         ROOT .. "/scripts/core-bridge-builtins"
     ) .. " " .. quote(directory .. "/stage") .. " " .. quote(registry) .. " 2>&1"
-    capture("mkdir -p " .. quote(directory .. "/stage/lib") .. " " .. quote(directory .. "/stage/notices"))
+    assert(fs.mkdir(directory .. "/stage/lib"))
+    assert(fs.mkdir(directory .. "/stage/notices"))
     write(directory .. "/stage/lib/libuv.dylib", "")
     local text, ok = capture(check)
     assert(ok, "a stage with no builtin library passes: " .. text)
@@ -330,7 +329,7 @@ function M.theBridgeRefusesToStageABuiltinsLibrary()
         text, ok = capture("sh " .. quote(ROOT .. "/scripts/core-bridge-builtins") .. " " .. quote(bridge) .. " 2>&1")
         assert(ok, text)
     end
-    capture("rm -rf " .. quote(directory))
+    scratchdir.remove(directory)
 end
 
 return M

@@ -28,20 +28,21 @@
 -- unchanged check and the server's initialize near their floor, the recompile count
 -- keeps an edit cheap, the allocation budget keeps a check linear in the project, and
 -- the bytecode budget keeps the benchmarks' kernels what was measured.
-local json = require("testjson")
+local loader: any = require
+local json: any = loader("testjson")
 local test = require("assert")
 
-local HERE = require("helpers.paths").absoluteTests
+local HERE: any = loader("helpers.paths").absoluteTests
 if HERE:sub(1, 1) ~= "/" and not HERE:match("^%a:[/\\]") then
-    HERE = assert((assert(require("io.internal.path").cwd()):tostring():gsub("\\", "/"))) .. "/" .. HERE
+    HERE = assert((assert(loader("io.internal.path").cwd()):tostring():gsub("\\", "/"))) .. "/" .. HERE
 end
 local ROOT = HERE .. "/.."
-local NUPP = require("helpers.nuppcommand").command
+local NUPP: any = loader("helpers.nuppcommand").command
 
 -- A process: what these counts measure is the store a separate command reads
 -- back (a cold separate-process cache), which a run in this process would
 -- answer from its own memory.
-local function run(dir, argv)
+local function run(dir: any, argv: any): any
     local pipe = assert(io.popen(("cd '%s' && %s %s 2>/dev/null"):format(dir, NUPP, argv)))
     local out = pipe:read("*a")
     pipe:close()
@@ -50,14 +51,14 @@ local function run(dir, argv)
 end
 
 -- A build whose output is only evidence: what it said on either stream.
-local function buildOutput(dir, argv)
-    local incli = require("helpers.incli")
+local function buildOutput(dir: any, argv: any): any
+    local incli = loader("helpers.incli")
     local _, _, _, out = incli.run(incli.words(argv), {cwd = dir})
 
     return out
 end
 
-local function readFile(path)
+local function readFile(path: any): any
     local file = io.open(path, "rb")
     if not file then
         return nil
@@ -68,18 +69,18 @@ local function readFile(path)
     return text
 end
 
-local function writeFile(path, text)
+local function writeFile(path: any, text: any): any
     local parent = assert(path:match("^(.*)[/\\]"))
-    assert(require("nupp.compiler.fs").mkdir(parent))
+    assert(loader("nupp.compiler.fs").mkdir(parent))
     local file = assert(io.open(path, "wb"))
     file:write(text)
     file:close()
 end
 
-local function temporary()
+local function temporary(): any
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
 
     return dir
 end
@@ -92,9 +93,9 @@ local M = {}
 -- that was four fifths of an unchanged `nupp check`. The files under it were always
 -- dropped afterwards, so the answer never showed the cost; what shows it is which
 -- directories were listed.
-function M.theProjectWalkNeverListsTheOutputDirectory()
-    local envMod = require("nupp.compiler.project.env")
-    local files = require("io.internal.files")
+function M.theProjectWalkNeverListsTheOutputDirectory(): nil
+    local envMod = loader("nupp.compiler.project.env")
+    local files = loader("io.internal.files")
     local dir = temporary()
     writeFile(dir .. "/src/main.nupp", "module main\nexport = true\n")
     writeFile(dir .. "/top.nupp", "module top\nexport = true\n")
@@ -114,7 +115,7 @@ function M.theProjectWalkNeverListsTheOutputDirectory()
     end)
     files.list = list
     assert(ok, result)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 
     local outDir = dir .. "/build"
     for _, path in ipairs(listed) do
@@ -125,7 +126,7 @@ function M.theProjectWalkNeverListsTheOutputDirectory()
     end
     assert(#listed > 0, "the walk was observed")
 
-    local function has(list, suffix)
+    local function has(list: any, suffix: any): any
         for _, path in ipairs(list) do
             if path:sub(-#suffix) == suffix then
                 return true
@@ -173,7 +174,7 @@ local BYTECODE = {
     ["trivia-record"] = 347,
 }
 
-function M.theBenchmarkProgramsStayWithinTheirBytecodeBudgets()
+function M.theBenchmarkProgramsStayWithinTheirBytecodeBudgets(): nil
     -- The listing is of the VM image, which only the VM-hosted launcher lowers to.
     local selected = io.open(ROOT .. "/.nupp/vm-cli/current", "rb")
     if selected then
@@ -189,7 +190,7 @@ function M.theBenchmarkProgramsStayWithinTheirBytecodeBudgets()
     for _, name in ipairs(names) do
         local budget = BYTECODE[name]
         local file = "bench/" .. name .. ".bench.nupp"
-        local _, out = require("helpers.incli").run({"bc", "--json", file}, {cwd = ROOT})
+        local _, out = loader("helpers.incli").run({"bc", "--json", file}, {cwd = ROOT})
         local ok, report = pcall(json.decode, out)
         assert(ok and type(report) == "table" and report.functions, file .. " did not report bytecode: " .. out)
         -- A benchmark that no longer compiles lists no functions, which is a
@@ -210,7 +211,7 @@ end
 
 --- A project of `count` modules where module i requires i - 1, i // 2 and i // 3:
 --- a graph as deep as it is long, with a fan-in the size of a real one.
-local function moduleGraph(dir, count)
+local function moduleGraph(dir: any, count: any): any
     for i = 0, count - 1 do
         local seen, lines = {}, {("module m%d"):format(i), ""}
         for _, j in ipairs({i - 1, math.floor(i / 2), math.floor(i / 3)}) do
@@ -237,10 +238,10 @@ end
 
 --- Bytes the checker allocates checking every module of a `count`-module graph, with
 --- the collector held so that what is counted is what was allocated.
-local function checkerAllocation(count)
-    local envMod = require("nupp.compiler.project.env")
-    local parser = require("nupp.compiler.syntax.parser")
-    local check = require("nupp.compiler.check")
+local function checkerAllocation(count: any): any
+    local envMod = loader("nupp.compiler.project.env")
+    local parser = loader("nupp.compiler.syntax.parser")
+    local check = loader("nupp.compiler.check")
     local dir = temporary()
     moduleGraph(dir, count)
     -- A worker's shared header store can hold entries from unrelated projects.
@@ -260,7 +261,7 @@ local function checkerAllocation(count)
         return (collectgarbage("count") - before) * 1024
     end)
     collectgarbage("restart")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     assert(ok, result)
 
     return result
@@ -276,9 +277,9 @@ end
 -- their insertion order -- so the same work measures about 2.5 MB a module there; its
 -- budget keeps the same headroom over what it measures. The growth bound is the same.
 local ALLOCATION_PER_MODULE = (rawget(_G, "__nupp_load_image") and 3.75 or 2) * 1024 * 1024
-local ALLOCATION_GROWTH = 1.6
+local ALLOCATION_GROWTH: any = 1.6
 
-function M.theCheckerAllocatesPerModuleNotPerProject()
+function M.theCheckerAllocatesPerModuleNotPerProject(): nil
     local small = checkerAllocation(10) / 10
     local large = checkerAllocation(40) / 40
     assert(
@@ -297,7 +298,7 @@ function M.theCheckerAllocatesPerModuleNotPerProject()
 end
 
 --- `nupp check --json`'s count of modules it had to check again.
-local function compiledModules(dir)
+local function compiledModules(dir: any): any
     local out = run(dir, "check --json")
     local ok, report = pcall(json.decode, out)
     assert(ok and type(report) == "table" and report.timing, "check did not report timing: " .. out)
@@ -311,7 +312,7 @@ end
 -- it, with the ones above them cut off because their own exports did not move. Either
 -- count growing means an edit costs more on every project, and the count moves where a
 -- timing on a busy runner would not.
-function M.anEditRechecksOnlyWhatItCanReach()
+function M.anEditRechecksOnlyWhatItCanReach(): nil
     local dir = temporary()
     moduleGraph(dir, 12)
     local main = dir .. "/src/m0.nupp"
@@ -322,7 +323,7 @@ function M.anEditRechecksOnlyWhatItCanReach()
     local body = compiledModules(dir)
     writeFile(main, original .. "\nexport function added(): number\n    return 2\nend\n")
     local interface = compiledModules(dir)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 
     assert(cold == 12, "the first check checks every module: " .. tostring(cold))
     assert(unchanged == 0, "an unchanged project checks nothing: " .. tostring(unchanged))
@@ -338,7 +339,7 @@ end
 -- code generator or a facility nobody selected, travelling in every binary.
 local STAMPED_BINARY_BYTES = 6 * 1024 * 1024
 
-function M.aStampedHelloWorldStaysSmall()
+function M.aStampedHelloWorldStaysSmall(): nil
     local dir = temporary()
     writeFile(
         dir .. "/nupp.lua",
@@ -349,7 +350,7 @@ function M.aStampedHelloWorldStaysSmall()
     local out = buildOutput(dir, "build")
     local windows = package.config:sub(1, 1) == "\\"
     local binary = readFile(dir .. (windows and "/build/app.exe" or "/build/app"))
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     assert(binary, "the hello-world binary was not built: " .. out)
     assert(
         #binary <= STAMPED_BINARY_BYTES,
@@ -359,7 +360,7 @@ end
 
 -- A function with vector instructions runs only compiled, so a program holding
 -- one is linked with the code generator; the runtime a hello world gets has none.
-function M.aVectorProgramRunsFromItsBinary()
+function M.aVectorProgramRunsFromItsBinary(): nil
     local dir = temporary()
     writeFile(
         dir .. "/nupp.lua",
@@ -410,7 +411,7 @@ print(count(bytes:read(), 7))
         printed = pipe:read("*a")
         pipe:close()
     end
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     assert(built, "the vector program was not built: " .. out)
     assert(printed:match("^35%s*$"), "the vector program counted its needles: " .. printed)
 end

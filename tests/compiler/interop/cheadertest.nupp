@@ -1,21 +1,22 @@
+local loader: any = require
 local testAssert = require("assert")
 -- Typing a pinned C header at compile time: a C parser reads it, and the
 -- types are read back out of its declarations rather than translated by us.
-local cheaderMod = require("nupp.compiler.cinterop.cheader")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local program = require("program")
-local envMod = require("nupp.compiler.project.env")
-local T = require("nupp.compiler.types")
+local cheaderMod: any = loader("nupp.compiler.cinterop.cheader")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local program: any = loader("program")
+local envMod: any = loader("nupp.compiler.project.env")
+local T: any = loader("nupp.compiler.types")
 
-local HERE = require("helpers.paths").absoluteTests
+local HERE: any = loader("helpers.paths").absoluteTests
 local env = envMod.new(HERE .. "/..")
 local windows = package.config:sub(1, 1) == "\\"
-local CC = require("nupp.compiler.cinterop.ccompiler").default()
+local CC: any = loader("nupp.compiler.cinterop.ccompiler").default()
 
 local M = {}
 
-function M.anonymousTypedefKeepsItsFieldsAndIdentity()
+function M.anonymousTypedefKeepsItsFieldsAndIdentity(): nil
     assert(cheaderMod.declare("typedef struct { int x; } CheckAnonymousIdentity;"))
     local first = assert(cheaderMod.typeFromString("CheckAnonymousIdentity"))
     local second = assert(cheaderMod.typeFromString("CheckAnonymousIdentity"))
@@ -24,13 +25,13 @@ function M.anonymousTypedefKeepsItsFieldsAndIdentity()
     testAssert.eq(first.byname.x, T.int32)
 end
 
-local function loaded()
+local function loaded(): any
     local res, err = cheaderMod.load(HERE .. "/fixtures/sink.h")
     assert(res, "header must load: " .. tostring(err))
     return res
 end
 
-function M.signaturesComeFromLuaJITsOwnParse()
+function M.signaturesComeFromLuaJITsOwnParse(): nil
     local res = loaded()
     -- imported pointers are nullable: C does not say which may be NULL
     testAssert.eq(T.tostring(res.exports.nuppSinkOpen), "function(cstring?): boolean")
@@ -41,7 +42,7 @@ function M.signaturesComeFromLuaJITsOwnParse()
     testAssert.eq(T.tostring(res.exports.nuppSinkCount), "function(): " .. width)
 end
 
-function M.pointersAndStructsDecode()
+function M.pointersAndStructsDecode(): nil
     local res = loaded()
     -- float parameter, struct pointer, double return
     testAssert.eq(T.tostring(res.exports.nuppSinkScale), "function(float32, SinkPoint*?): float")
@@ -53,7 +54,7 @@ function M.pointersAndStructsDecode()
     )
 end
 
-function M.completeDirectDeclaratorsDecode()
+function M.completeDirectDeclaratorsDecode(): nil
     local res, err = cheaderMod.load(HERE .. "/fixtures/completecinterop.h")
     assert(res, "complete header must load: " .. tostring(err))
     local parameter = res.exports.nupp_complete_use_context.params[1]
@@ -69,9 +70,9 @@ end
 
 -- A header read again in other pieces keeps its types whatever else the process
 -- declared, unless that can change what the pieces mean.
-function M.declarationsReplayUntilTheirMeaningCanChange()
-    local status, output = require("nupp.compiler.process").capture({
-        require("helpers.paths").root .. "/bin/nupp",
+function M.declarationsReplayUntilTheirMeaningCanChange(): nil
+    local status, output = loader("nupp.compiler.process").capture({
+        loader("helpers.paths").root .. "/bin/nupp",
         "run",
         HERE .. "/fixtures/cdeclreplay.lua"
     })
@@ -79,10 +80,10 @@ function M.declarationsReplayUntilTheirMeaningCanChange()
     testAssert.eq(status, 0)
 end
 
-local function scratchHeader(name, text)
+local function scratchHeader(name: any, text: any): (any, any)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local path = dir .. "/" .. name
     local handle = assert(io.open(path, "wb"))
     handle:write(text)
@@ -91,7 +92,7 @@ local function scratchHeader(name, text)
     return path, dir
 end
 
-function M.onlyAConstCharPointerIsText()
+function M.onlyAConstCharPointerIsText(): nil
     -- LuaJIT fills a `const char *` from a Lua string and refuses one for a
     -- writable `char *`, so only the first is `cstring`.
     local path, dir = scratchHeader(
@@ -106,27 +107,27 @@ function M.onlyAConstCharPointerIsText()
         )
     )
     local res = assert(cheaderMod.load(path))
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     local width = windows and "uint32" or "uint64"
     testAssert.eq(T.tostring(res.exports.nupp_charp_fill), "function(int8*?, " .. width .. ")")
     testAssert.eq(T.tostring(res.exports.nupp_charp_dup), "function(cstring?): int8*?")
     testAssert.eq(T.tostring(res.exports.nupp_charp_signed), "function(int8*?)")
 end
 
-function M.aBoolBitfieldIsTypedAsTheBooleanItReadsAs()
+function M.aBoolBitfieldIsTypedAsTheBooleanItReadsAs(): nil
     local path, dir = scratchHeader(
         "flags.h",
         "struct NuppFlagsBits { _Bool on : 1; int level : 4; };\n" .. "struct NuppFlagsBits *nupp_flags_new(void);\n"
     )
     local res = assert(cheaderMod.load(path))
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     local result = res.exports.nupp_flags_new.rets[1]
     local pointer = result.members[1] == T.nil_ and result.members[2] or result.members[1]
     testAssert.eq(T.tostring(pointer.elem.byname.on), "boolean")
     testAssert.eq(T.tostring(pointer.elem.byname.level), "int32")
 end
 
-function M.aConditionalNeedsThePreprocessor()
+function M.aConditionalNeedsThePreprocessor(): nil
     local header = table.concat(
         {
             "#ifndef NUPP_COND_H",
@@ -150,18 +151,18 @@ function M.aConditionalNeedsThePreprocessor()
         local want = windows and "function(uint16): uint16" or "function(uint32): uint32"
         testAssert.eq(T.tostring(preprocessed.exports.nupp_cond_width), want, "the preprocessor picks the branch")
     end
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 
     local disabled, disabledDir = scratchHeader(
         "off.h",
         "#if 0\nint nupp_off_hidden(void);\n#endif\nint nupp_off_shown(void);\n"
     )
     local _, offErr = cheaderMod.load(disabled)
-    require("helpers.scratchdir").remove(disabledDir)
+    loader("helpers.scratchdir").remove(disabledDir)
     assert(offErr and offErr:find("off.h:1: #if 0 needs", 1, true), tostring(offErr))
 end
 
-function M.aCplusplusGuardIsSettledWithoutAPreprocessor()
+function M.aCplusplusGuardIsSettledWithoutAPreprocessor(): nil
     local path, dir = scratchHeader(
         "cpp.h",
         table.concat(
@@ -184,7 +185,7 @@ function M.aCplusplusGuardIsSettledWithoutAPreprocessor()
         ) .. "\n"
     )
     local res, err = cheaderMod.load(path)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     assert(res, err)
     testAssert.eq(T.tostring(res.exports.nupp_cpp_add), "function(int32, int32): int32")
     testAssert.eq(T.tostring(res.exports.nupp_cpp_c_only), "function(): int32")
@@ -193,7 +194,7 @@ end
 -- The preprocessor expands for the C the declaration service parses, whatever
 -- its own default: GCC 15 defaults to C23, and its stddef.h then declares
 -- nullptr_t with `typeof(nullptr)`, which that parse refuses.
-function M.aPreprocessedHeaderIsExpandedForTheParsedDialect()
+function M.aPreprocessedHeaderIsExpandedForTheParsedDialect(): nil
     if os.execute(CC .. " --version >/dev/null 2>&1") ~= 0 then
         return
     end
@@ -210,12 +211,12 @@ function M.aPreprocessedHeaderIsExpandedForTheParsedDialect()
         ) .. "\n"
     )
     local res, err = cheaderMod.load(path, {preprocess = true})
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     assert(res, err)
     assert(res.exports.nupp_dialect_length, "the declaration after the guard is read")
 end
 
-function M.aParseErrorNamesTheHeadersOwnLine()
+function M.aParseErrorNamesTheHeadersOwnLine(): nil
     local header = table.concat(
         {
             "/* A header with a long",
@@ -241,17 +242,17 @@ function M.aParseErrorNamesTheHeadersOwnLine()
             "linemarkers name the header's line: " .. tostring(preprocessedErr)
         )
     end
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.aNulByteIsRefused()
+function M.aNulByteIsRefused(): nil
     -- Not nul.h: NUL is a reserved device name on Windows whatever its
     -- extension, so that header was written to the null device and read back
     -- empty, and an empty header declares nothing without complaint.
     local path, dir = scratchHeader("zerobyte.h", "int nupp_nul_a(void);\n\0int nupp_nul_b(void);\n")
-    local read = require("nupp.compiler.fs").readFile(path)
+    local read = loader("nupp.compiler.fs").readFile(path)
     local res, err = cheaderMod.load(path)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     testAssert.eq(
         res,
         nil,
@@ -264,10 +265,10 @@ end
 
 -- MinGW installs gcc and no cc, so a Windows machine with only MinGW
 -- preprocesses with gcc. Everywhere else, and wherever cc exists, it is cc.
-function M.theDefaultCompilerIsGccOnlyOnAWindowsWithoutCc()
-    local ccompiler = require("nupp.compiler.cinterop.ccompiler")
+function M.theDefaultCompilerIsGccOnlyOnAWindowsWithoutCc(): nil
+    local ccompiler = loader("nupp.compiler.cinterop.ccompiler")
 
-    local function having(...)
+    local function having(...): ...any
         local names = {}
         for _, name in ipairs({...}) do
             names[name] = true
@@ -285,7 +286,7 @@ function M.theDefaultCompilerIsGccOnlyOnAWindowsWithoutCc()
 
     local files = {["C:\\mingw64\\bin\\gcc.exe"] = true, ["D:\\tools\\cc.BAT"] = true}
 
-    local function exists(path)
+    local function exists(path: any): any
         return files[path] == true
     end
 
@@ -295,19 +296,19 @@ function M.theDefaultCompilerIsGccOnlyOnAWindowsWithoutCc()
     assert(not ccompiler.onWindowsPath("gcc", "", ".exe", exists))
 end
 
-function M.noPreprocessorNeededForASelfContainedHeader()
+function M.noPreprocessorNeededForASelfContainedHeader(): nil
     -- the fixture has #ifndef/#include and still loads with no compiler
     local res, err = cheaderMod.load(HERE .. "/fixtures/sink.h")
     assert(res, "no cc required: " .. tostring(err))
 end
 
-function M.missingHeaderIsReported()
+function M.missingHeaderIsReported(): nil
     local res, err = cheaderMod.load(HERE .. "/fixtures/nope.h")
     assert(not res, "missing header fails")
     assert(err:find("cannot read", 1, true), "says why: " .. tostring(err))
 end
 
-local function diagsOf(src)
+local function diagsOf(src: any): ...any
     local result = parser.parse(src, HERE .. "/probe.nupp")
     testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
     local out = {}
@@ -318,7 +319,7 @@ local function diagsOf(src)
     return table.concat(out, " ")
 end
 
-function M.cheaderTypesCallSites()
+function M.cheaderTypesCallSites(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -344,25 +345,25 @@ function M.cheaderTypesCallSites()
     )
 end
 
-function M.badArgumentsToCheaderAreReported()
+function M.badArgumentsToCheaderAreReported(): nil
     testAssert.eq(diagsOf("local x = cheader()"), "NUPP2301")
     testAssert.eq(diagsOf("local x = cheader('fixtures/missing.h')"), "NUPP2302")
 end
 
-function M.cheaderArgumentsAreLiteralsOrReported()
+function M.cheaderArgumentsAreLiteralsOrReported(): nil
     testAssert.eq(diagsOf("local lib = 'z'\nlocal x = cheader('fixtures/sink.h', lib)"), "NUPP2301")
     testAssert.eq(diagsOf("local x = cheader('fixtures/sink.h', nil, 'preprocessed')"), "NUPP2301")
     testAssert.eq(diagsOf("local x = cheader('fixtures/sink.h', 'z', 'preprocess', 'more')"), "NUPP2301")
     testAssert.eq(diagsOf("local x = cheader('fixtures/sink.h', nil)\nreturn x"), "")
 end
 
-local function diagnosticsAt(file, src)
+local function diagnosticsAt(file: any, src: any): ...any
     local result = parser.parse(src, file)
     testAssert.eq(#result.errors, 0, "syntax")
     return check.check(result, file, env)
 end
 
-function M.theFirstHeaderThatExistsIsTheOneReported()
+function M.theFirstHeaderThatExistsIsTheOneReported(): nil
     -- A header beside the file that fails to parse is the answer, from any working
     -- directory; a later candidate that does not exist must not replace it.
     local path, dir = scratchHeader("broken.h", "int nupp_broken(int a b);\n")
@@ -372,10 +373,10 @@ function M.theFirstHeaderThatExistsIsTheOneReported()
     local absolute = diagnosticsAt(HERE .. "/probe.nupp", ("local x = cheader(%q)"):format(path))
     testAssert.eq(#absolute, 1, "an absolute path names the one file")
     assert(absolute[1].msg:find("broken.h:1: ", 1, true), absolute[1].msg)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.aStructHasOneIdentityWhicheverWayItIsReached()
+function M.aStructHasOneIdentityWhicheverWayItIsReached(): nil
     -- A struct built from a type string is the header's own struct, so it passes
     -- to the header's functions by value and by pointer.
     local path, dir = scratchHeader(
@@ -402,11 +403,11 @@ function M.aStructHasOneIdentityWhicheverWayItIsReached()
             "\n"
         )
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
 end
 
-function M.enumMembersAreExported()
+function M.enumMembersAreExported(): nil
     local path, dir = scratchHeader(
         "modes.h",
         table.concat(
@@ -422,13 +423,13 @@ function M.enumMembersAreExported()
     local result = parser.parse("local h = cheader('modes.h')\nreturn h.NUPP_MODE_ON", dir .. "/probe.nupp")
     check.check(result, dir .. "/probe.nupp", env)
     testAssert.eq(program.run(result, "modes", dir .. "/probe.nupp"), 2, "the namespace answers the constant")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.headerProvenanceNamesTheDirectInput()
+function M.headerProvenanceNamesTheDirectInput(): nil
     local path = HERE .. "/fixtures/sink.h"
     local result = assert(cheaderMod.load(path))
-    testAssert.eq(result.sourcePath, require("nupp.compiler.fs").canonical(path))
+    testAssert.eq(result.sourcePath, loader("nupp.compiler.fs").canonical(path))
     testAssert.eq(#result.dependencies, 1)
     testAssert.eq(result.dependencies[1], result.sourcePath)
     assert(
@@ -437,13 +438,13 @@ function M.headerProvenanceNamesTheDirectInput()
     )
 end
 
-function M.preprocessorProvenanceIncludesNestedHeaders()
+function M.preprocessorProvenanceIncludesNestedHeaders(): nil
     if os.execute(CC .. " --version >/dev/null 2>&1") ~= 0 then
         return require("assert").suite.skip(CC .. " is unavailable")
     end
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local nested = assert(io.open(dir .. "/nested.h", "wb"))
     nested:write("typedef int nested_value;\n")
     nested:close()
@@ -456,12 +457,12 @@ function M.preprocessorProvenanceIncludesNestedHeaders()
     for _, path in ipairs(result.dependencies) do
         found[path] = true
     end
-    local fs = require("nupp.compiler.fs")
+    local fs = loader("nupp.compiler.fs")
     assert(found[fs.canonical(dir .. "/root.h")], "primary header is observed")
     assert(found[fs.canonical(dir .. "/nested.h")], "nested header is observed")
 end
 
-function M.preprocessorFingerprintIncludesCompilerArguments()
+function M.preprocessorFingerprintIncludesCompilerArguments(): nil
     if os.execute(CC .. " --version >/dev/null 2>&1") ~= 0 then
         return require("assert").suite.skip(CC .. " is unavailable")
     end

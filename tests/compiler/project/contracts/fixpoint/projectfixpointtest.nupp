@@ -1,19 +1,24 @@
-local fixture = require("helpers.projectfixture")
-local testAssert = fixture.testAssert
-local project = fixture.project
-local process = require("nupp.compiler.process")
-local buildPlatform = fixture.buildPlatform
-local write = fixture.write
-local read = fixture.read
-local tempProject = fixture.tempProject
-local remove = fixture.remove
+local loader: any = require
+local fixture: any = loader("helpers.projectfixture")
+local testAssert: any = fixture.testAssert
+local project: any = fixture.project
+local process: any = loader("nupp.compiler.process")
+local buildPlatform: any = fixture.buildPlatform
+local write: any = fixture.write
+local read: any = fixture.read
+local tempProject: any = fixture.tempProject
+local remove: any = fixture.remove
 
-local hostSystem = require("helpers.projectfixture").hostSystem
-local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
+local hostSystem: any = loader("helpers.projectfixture").hostSystem
+
+local filesystem: any = loader("nupp.runtime.filesystem")
+
+-- rwxr-xr-x, for the stand-in runtimes the scripts run.
+const EXECUTABLE_MODE = 493
 
 local M = {}
 
-function M.binaryFixpointReadsThePlatformNamedHostOutput()
+function M.binaryFixpointReadsThePlatformNamedHostOutput(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -49,10 +54,10 @@ end
 -- run, and otherwise "compiles" by copying the compiler it runs and writing a
 -- runtime output beside it. `mode` decides that output: "same" writes the same
 -- bytes every stage and "differ" writes the stage's count.
-local corefixpoint = require("nupp.tools.vm.fixpoint")
+local corefixpoint: any = loader("nupp.tools.vm.fixpoint")
 local BUNDLE = "NUPPCORE" .. string.rep("\0", 64) .. "a compiler"
 
-local function coreFixture(mode)
+local function coreFixture(mode: any): (any, any)
     local dir = tempProject({})
     local runtime = dir .. "/nupp-core"
     write(
@@ -81,7 +86,7 @@ local function coreFixture(mode)
             "\n"
         )
     )
-    assert(os.execute(("chmod 755 '%s'"):format(runtime)))
+    assert(filesystem.chmod(runtime, EXECUTABLE_MODE))
     local recipe = {
         seedRuntime = "core",
         compiler = "compiler.bundle",
@@ -98,14 +103,14 @@ local function coreFixture(mode)
     return dir, recipe
 end
 
-local function quiet()
+local function quiet(): any
 end
 
 -- The stand-in core is a shell script and the seeds are POSIX paths printed by
 -- `echo`. The core fixpoint starts on ARM64 hosts; Windows has no core yet.
 local noCore = hostSystem == "windows"
 
-function M.coreFixpointAgreesOverEveryStageArtifact()
+function M.coreFixpointAgreesOverEveryStageArtifact(): nil
     if noCore then
         return
     end
@@ -128,7 +133,7 @@ end
 
 -- Stage two that rebuilt stage one byte for byte is a fixed point already;
 -- stage three is not run, and the result says where it was reached.
-function M.coreFixpointStopsWhenStageTwoRebuildsStageOne()
+function M.coreFixpointStopsWhenStageTwoRebuildsStageOne(): nil
     if noCore then
         return
     end
@@ -163,7 +168,7 @@ end
 
 -- The negative control: the compilers agree byte for byte, and only what the
 -- build emitted beside them differs. The fixpoint fails and names it.
-function M.fixpointFailsWhenOnlyARuntimeOutputDiffers()
+function M.fixpointFailsWhenOnlyARuntimeOutputDiffers(): nil
     if noCore then
         return
     end
@@ -176,7 +181,7 @@ function M.fixpointFailsWhenOnlyARuntimeOutputDiffers()
     testAssert.eq(found.reason, "stages two and three differ at runtime/core.o", "the runtime artifact is named")
 end
 
-function M.coreFixpointRefusesARuntimeThatIsNotTheCore()
+function M.coreFixpointRefusesARuntimeThatIsNotTheCore(): nil
     local dir, recipe = coreFixture("same")
     recipe.runtime = "/bin/echo"
     local found = corefixpoint.runCore(dir, dir .. "/out", quiet, recipe)
@@ -187,8 +192,8 @@ end
 
 -- The compiler's own recipe builds every stage with scripts/core-self-build,
 -- whose switch names the command that emits the compiler as a core bundle.
-function M.compilerRecipeBuildsWithTheSelfBuildSwitch()
-    local root = require("helpers.paths").absoluteTests .. "/.."
+function M.compilerRecipeBuildsWithTheSelfBuildSwitch(): nil
+    local root = loader("helpers.paths").absoluteTests .. "/.."
     local dir = tempProject({["manifest.json"] = '{\n  "format": "nupp-core-seed-1",\n}\n'})
     local recipe = corefixpoint.compilerRecipe(root, dir, "/bin/echo")
     remove(dir)
@@ -206,11 +211,11 @@ end
 
 -- scripts/core-self-build runs the compiler on the core with the switch's
 -- arguments, and names that pair for the child compilers it starts.
-local function coreSelfBuild(legacy)
+local function coreSelfBuild(legacy: any): any
     if package.config:sub(1, 1) == "\\" then
         return
     end
-    local root = require("helpers.paths").absoluteTests .. "/.."
+    local root = loader("helpers.paths").absoluteTests .. "/.."
     local dir = tempProject({
         ["scripts/core-self-build"] = assert(read(root .. "/scripts/core-self-build")),
         ["scripts/available-memory"] = "printf '7168\\n'\n",
@@ -309,7 +314,7 @@ export = Globals
             "\n"
         )
     )
-    process.run({"chmod", "755", runtime})
+    assert(filesystem.chmod(runtime, EXECUTABLE_MODE))
     local status = process.run(
         {
             "env",
@@ -341,11 +346,11 @@ export = Globals
     )
 end
 
-function M.coreSelfBuildRunsTheSwitchOnTheCorePair()
+function M.coreSelfBuildRunsTheSwitchOnTheCorePair(): nil
     coreSelfBuild(false)
 end
 
-function M.coreSelfBuildUsesTheNewEmitterForLegacyBindings()
+function M.coreSelfBuildUsesTheNewEmitterForLegacyBindings(): nil
     coreSelfBuild(true)
 end
 
@@ -354,14 +359,14 @@ end
 -- would start; a compiler off the core still goes through it.
 -- A `bin/nupp` with no scripts/core-cli beside it is no checkout's, and runs
 -- as it is named.
-function M.childCompilersRunOnTheCorePair()
+function M.childCompilersRunOnTheCorePair(): nil
     if package.config:sub(1, 1) == "\\" then
         return
     end
     local checkout = tempProject({["bin/nupp"] = "", ["scripts/core-cli"] = ""})
     local standIn = tempProject({["bin/nupp"] = ""})
     local launcher, other = checkout .. "/bin/nupp", standIn .. "/bin/nupp"
-    local childProcess = require("nupp.compiler.process")
+    local childProcess = loader("nupp.compiler.process")
     local values = {
         NUPP_CORE_RUNTIME = "/core/runtime",
         NUPP_CORE_COMPILER = "/core/compiler.bundle",
