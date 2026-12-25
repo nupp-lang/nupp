@@ -198,12 +198,12 @@ export function install(c: state.Checker): Ops
         end
         for name in pairs(info.params) do
             if not parameters[name] then
-                local name, last = named(stat)
-                local label = name and (name.text or syntaxview.textOf(view, name):gsub("%s+", ""))
+                local declared, last = named(stat)
+                local label = declared and (declared.text or syntaxview.textOf(view, declared):gsub("%s+", ""))
                     or "this declaration"
                 c.diag(
                     "NUPP1007",
-                    name and last or stat,
+                    declared and last or stat,
                     ("@param %s names no parameter of %s"):format(name, label),
                     nil,
                     {help = "remove the @param line or spell a declared parameter's name"}
