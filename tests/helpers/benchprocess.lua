@@ -16,7 +16,7 @@ local testAssert = require("assert")
 --
 -- The classifier rules that select this suite are in
 -- `.github/scripts/classify-changes.lua`, and
--- `tests/tools/repository/cichangeclassifiertest.lua` asserts that each of its inputs
+-- `tests/tools/repository/cichangeclassifiertest.nupp` asserts that each of its inputs
 -- reaches the `measurement` surface. Adding a case here that covers something outside
 -- those paths silently loses that cover.
 local json = require("testjson")

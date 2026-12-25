@@ -6,7 +6,7 @@
 --
 -- Plain Lua 5.1 with no dependencies, because this runs in the cheap gate before any
 -- toolchain is provisioned, and because
--- `tests/tools/repository/cichangeclassifiertest.lua` has to be able to require it and
+-- `tests/tools/repository/cichangeclassifiertest.nupp` has to be able to require it and
 -- assert on representative files.
 
 local classifier = {}
@@ -346,7 +346,7 @@ local rules = {
 
 -- Every job `required-ci` can wait on. Adding one here without adding it to the
 -- workflow, or the other way round, is what
--- `tests/tools/repository/cichangeclassifiertest.lua` and `.github/ci-coverage.json`
+-- `tests/tools/repository/cichangeclassifiertest.nupp` and `.github/ci-coverage.json`
 -- exist to catch.
 classifier.jobs = {
     "docs-site",

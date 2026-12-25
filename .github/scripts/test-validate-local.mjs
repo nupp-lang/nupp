@@ -172,8 +172,8 @@ function suiteProject(t, backend = false) {
     f.write('tests/a/readertest.lua', 'require("a.leaftest")');
     if (backend) f.write('tests/compiler/pe/pepublishtest.lua', "require('a.leaftest')");
     f.write('tests/b/roottest.lua', 'dofile("a/readertest.lua")');
-    const base = f.commit('tests/a/leaftest.nupp', 'tests/tools/repository/cichangeclassifiertest.lua',
-                          'tests/tools/test/testcachetest.lua');
+    const base = f.commit('tests/a/leaftest.nupp', 'tests/tools/repository/cichangeclassifiertest.nupp',
+                          'tests/tools/test/testcachetest.nupp');
     return {...f, base, plan: head => JSON.parse(f.run(validator, ['--plan', base, head]).stdout)};
 }
 

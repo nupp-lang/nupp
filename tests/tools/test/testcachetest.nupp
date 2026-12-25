@@ -1,10 +1,13 @@
+local loader: any = require
+-- Files as Lua handles them: this suite opens, swaps and closes them freely.
+local io: any = io
 local test = require("assert")
-local json = require("testjson")
-local fs = require("nupp.compiler.fs")
+local json: any = loader("testjson")
+local fs: any = loader("nupp.compiler.fs")
 local cacheModule = dofile("tests/cache.lua")
 local M = {}
 
-local function fixture(run)
+local function fixture(run: any): any
     local root = os.tmpname()
     os.remove(root)
     fs.mkdir(root .. "/tests/one/nested")
@@ -38,12 +41,12 @@ local function fixture(run)
     assert(ok, problem)
 end
 
-local function opened(options)
+local function opened(options: any): (any, any)
     local cache = assert(cacheModule.open(options))
     return cache, assert(cache.packages.one)
 end
 
-function M.unchangedPassingPackagesHitAndContentChangesMiss()
+function M.unchangedPassingPackagesHitAndContentChangesMiss(): nil
     fixture(function(root, options, results, suites)
         local cache, entry = opened(options)
         test.eq(entry.hit, nil)
@@ -67,7 +70,7 @@ function M.unchangedPassingPackagesHitAndContentChangesMiss()
     end)
 end
 
-function M.partialFailedSkippedAndRecentRunsCannotPopulateTheStore()
+function M.partialFailedSkippedAndRecentRunsCannotPopulateTheStore(): nil
     fixture(function(root, options, results, suites)
         local cache = opened(options)
         for _, status in ipairs({"failed", "skipped", "not-executed"}) do
@@ -83,7 +86,7 @@ function M.partialFailedSkippedAndRecentRunsCannotPopulateTheStore()
         -- The clock stops at the fixture's newest input, so that input stays
         -- recent however long the saves above took on a slow host.
         local clock = os.time
-        local _, _, written = require("io.internal.files").stat(root .. "/shared")
+        local _, _, written = loader("io.internal.files").stat(root .. "/shared")
         os.time = function()
             return math.floor(assert(tonumber(written)) / 1000)
         end
@@ -95,7 +98,7 @@ function M.partialFailedSkippedAndRecentRunsCannotPopulateTheStore()
     end)
 end
 
-function M.opaqueInputsStayUncachedAndNestedPackagesAreIndependent()
+function M.opaqueInputsStayUncachedAndNestedPackagesAreIndependent(): nil
     fixture(function(root, options)
         options.catalog[2] = {name = "betatest", path = "one/nested/betatest.lua"}
         fs.writeFile(root .. "/tests/one/nested/betatest.lua", "return {}\n")
@@ -118,7 +121,7 @@ function M.opaqueInputsStayUncachedAndNestedPackagesAreIndependent()
     end)
 end
 
-function M.corruptAndTruncatedEntriesAreMisses()
+function M.corruptAndTruncatedEntriesAreMisses(): nil
     fixture(function(_, options, results, suites)
         local cache, entry = opened(options)
         cache.save(results, suites)
@@ -134,7 +137,7 @@ function M.corruptAndTruncatedEntriesAreMisses()
     end)
 end
 
-function M.environmentAndRuntimeArtifactChangesInvalidateResults()
+function M.environmentAndRuntimeArtifactChangesInvalidateResults(): nil
     fixture(function(root, options, results, suites)
         local getenv, popen = os.getenv, io.popen
         local setting, transport = "before", "first-call"
@@ -190,7 +193,7 @@ function M.environmentAndRuntimeArtifactChangesInvalidateResults()
     end)
 end
 
-function M.selectionAndPresentationDoNotChangePackageKeys()
+function M.selectionAndPresentationDoNotChangePackageKeys(): nil
     test.eq(
         cacheModule.flags({
             "alphatest",
@@ -208,14 +211,15 @@ function M.selectionAndPresentationDoNotChangePackageKeys()
     test.eq(cacheModule.flags({"--lane=shared", "--future-result-option=1"}), "--lane=shared\0--future-result-option=1")
 end
 
-function M.closedContractsInvalidateFixturesGeneratedArtifactsAndChildPrograms()
+function M.closedContractsInvalidateFixturesGeneratedArtifactsAndChildPrograms(): nil
     fixture(function(root, options, results, suites)
         fs.mkdir(root .. "/src")
         fs.mkdir(root .. "/build")
         fs.writeFile(root .. "/src/model.nupp", "return 1\n")
         fs.writeFile(root .. "/build/model.lua", "return 1\n")
         fs.writeFile(root .. "/child", "#!/bin/sh\nprintf first\n")
-        assert(os.execute("chmod +x '" .. root .. "/child'") == 0)
+        -- rwxr-xr-x, so the suite's popen finds a program to start.
+        assert(loader("nupp.runtime.filesystem").chmod(root .. "/child", 493))
         fs.writeFile(
             root .. "/tests/one/alphatest.lua",
             'return {passes = function() local child = io.popen("child"); assert(child) end}\n'
@@ -253,7 +257,7 @@ function M.closedContractsInvalidateFixturesGeneratedArtifactsAndChildPrograms()
     end)
 end
 
-function M.compiledImagesAreExplicitPackageInputs()
+function M.compiledImagesAreExplicitPackageInputs(): nil
     fixture(function(root, options, results, suites)
         fs.mkdir(root .. "/src")
         fs.writeFile(root .. "/src/model.nupp", "return 1\n")
@@ -273,7 +277,7 @@ function M.compiledImagesAreExplicitPackageInputs()
     end)
 end
 
-function M.postRunChangesCannotPublishPassingResults()
+function M.postRunChangesCannotPublishPassingResults(): nil
     fixture(function(root, options, results, suites)
         local cache, entry = opened(options)
         fs.writeFile(root .. "/shared", "edited while tests ran")
@@ -282,7 +286,7 @@ function M.postRunChangesCannotPublishPassingResults()
     end)
 end
 
-function M.sourceListingCannotStartAGitMonitorInTheWorker()
+function M.sourceListingCannotStartAGitMonitorInTheWorker(): nil
     fixture(function(_, options)
         local popen, listing = io.popen, nil
         io.popen = function(command, ...)
@@ -300,7 +304,7 @@ function M.sourceListingCannotStartAGitMonitorInTheWorker()
     end)
 end
 
-function M.sourceMembershipIncludesUntrackedFilesAndExcludesGeneratedOutput()
+function M.sourceMembershipIncludesUntrackedFilesAndExcludesGeneratedOutput(): nil
     fixture(function(root, options, results, suites)
         assert(os.execute("git -C '" .. root .. "' init -q") == 0)
         fs.mkdir(root .. "/src")
@@ -322,7 +326,7 @@ function M.sourceMembershipIncludesUntrackedFilesAndExcludesGeneratedOutput()
     end)
 end
 
-function M.provisionedToolchainArtifactsInvalidateClosedContracts()
+function M.provisionedToolchainArtifactsInvalidateClosedContracts(): nil
     fixture(function(root, options, results, suites)
         local getenv = os.getenv
         local prefix = root .. "/tools"
@@ -352,10 +356,10 @@ function M.provisionedToolchainArtifactsInvalidateClosedContracts()
     end)
 end
 
-function M.realRunnerReusesPackagesAcrossSelectionsAndRerunsOnlyChangedPackages()
+function M.realRunnerReusesPackagesAcrossSelectionsAndRerunsOnlyChangedPackages(): nil
     fixture(function(root)
-        local process = require("nupp.compiler.process")
-        local nupp = require("helpers.paths").root .. "/bin/nupp"
+        local process = loader("nupp.compiler.process")
+        local nupp = loader("helpers.paths").root .. "/bin/nupp"
         fs.mkdir(root .. "/tests/two")
         fs.writeFile(root .. "/tests/cache.lua", assert(fs.readFile("tests/cache.lua")))
         fs.writeFile(root .. "/tests/one/alphatest.lua", "return {passes = function() assert(true) end}\n")
@@ -365,7 +369,7 @@ function M.realRunnerReusesPackagesAcrossSelectionsAndRerunsOnlyChangedPackages(
             'return {pair = {"alphatest", "betatest"}}, {packages = {one = {cache = true}, two = {cache = true}}}\n'
         )
 
-        local function age(path)
+        local function age(path: any): any
             assert(os.execute("touch -t 200001010000 '" .. path .. "'") == 0)
         end
 
@@ -373,7 +377,7 @@ function M.realRunnerReusesPackagesAcrossSelectionsAndRerunsOnlyChangedPackages(
         age(root .. "/tests/one/fixture")
         age(root .. "/tests/two/betatest.lua")
 
-        local function run(arguments)
+        local function run(arguments: any): (any, any)
             local argv = {nupp, "test", "--internal-runner", "--json"}
             for _, value in ipairs(arguments) do
                 argv[#argv + 1] = value
@@ -410,7 +414,7 @@ function M.realRunnerReusesPackagesAcrossSelectionsAndRerunsOnlyChangedPackages(
     end)
 end
 
-function M.ignoredRuntimeSourcesStillInvalidateExplicitInputRoots()
+function M.ignoredRuntimeSourcesStillInvalidateExplicitInputRoots(): nil
     fixture(function(root, options, results, suites)
         assert(os.execute("git -C '" .. root .. "' init -q") == 0)
         fs.mkdir(root .. "/src")
@@ -427,7 +431,7 @@ function M.ignoredRuntimeSourcesStillInvalidateExplicitInputRoots()
     end)
 end
 
-function M.repositoryPackagesHaveExplicitContractsOrExclusions()
+function M.repositoryPackagesHaveExplicitContractsOrExclusions(): nil
     local _, policy = assert(loadfile("tests/groups.lua"))()
     local catalog, selected, directories = {}, {}, {}
     for _, path in ipairs(
@@ -473,7 +477,7 @@ function M.repositoryPackagesHaveExplicitContractsOrExclusions()
     assert(enabled > 100, "repository cache rollout must cover ordinary packages, not only a pilot")
 end
 
-function M.sourceAnalysisIsReusedByContentWhilePackagesInvalidateIndependently()
+function M.sourceAnalysisIsReusedByContentWhilePackagesInvalidateIndependently(): nil
     fixture(function(root, options, results, suites)
         fs.mkdir(root .. "/tests/two")
         fs.writeFile(root .. "/tests/two/betatest.lua", 'return {passes = function() end}\n')
@@ -485,7 +489,7 @@ function M.sourceAnalysisIsReusedByContentWhilePackagesInvalidateIndependently()
         suites[2] = {suite = "betatest", tests = 1}
         local cache = assert(cacheModule.open(options))
         cache.save(results, suites)
-        local parser = require("nupp.compiler.syntax.parser")
+        local parser = loader("nupp.compiler.syntax.parser")
         local original, parses = parser.parse, 0
         parser.parse = function(...)
             parses = parses + 1
