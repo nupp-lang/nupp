@@ -322,7 +322,7 @@
     {"suite": "targetmanifesttest", "path": "tests/tools/packaging/targetmanifesttest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "targetvectorlayouttest", "path": "tests/compiler/interop/targetvectorlayouttest.lua", "outcome": "passed", "tests": 6, "passed": 6, "failed": 0},
     {"suite": "taskfailuretest", "path": "tests/stdlib/coroutine/taskfailuretest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
-    {"suite": "taskstest", "path": "tests/stdlib/coroutine/taskstest.lua", "outcome": "no-report", "cause": "\tno module of that name in the image", "first": "\tno module of that name in the image"},
+    {"suite": "taskstest", "path": "tests/stdlib/coroutine/taskstest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "templategametest", "path": "tests/integration/templates/contracts/game/templategametest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "templatelibtest", "path": "tests/integration/templates/contracts/lib/templatelibtest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "templatemanifesttest", "path": "tests/integration/templates/contracts/manifest/templatemanifesttest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
