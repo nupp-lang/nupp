@@ -1,4 +1,6 @@
 local snapshot = require("nupp.snapshot")
+-- Metatables exist only for `.lua` input, whose graphs the codec still saves.
+local legacy: any = require("tests.helpers.legacymetatables")
 local M = {}
 
 cdef function crc32_z(seed: uint64, bytes: string, count: uint64): uint32 from"nuppzlib"
@@ -31,7 +33,7 @@ function M.recordGraphsKeepMethodsTypedReferencesAndCycles(): nil
     local options: snapshot.Options = {shape = "Track"}
     local bytes = snapshot.save(track)
     local copy = snapshot.load(bytes, options)
-    assert(getmetatable(copy) == getmetatable(track))
+    assert(legacy.get(copy) == legacy.get(track))
     assert(copy ~= track and copy.voice ~= voice and copy.voice:label() == "voice alto")
     assert(copy.loop[1] == copy and copy.loop[2] == copy.voice and copy.loop[copy.voice] == copy)
     fails("nominal record", function(): nil
@@ -50,12 +52,12 @@ function M.tableGraphsPreserveSharedAndProtectedMetatables(): nil
     local prototype: any = {first = first}
     prototype.__index = prototype
     local base = {__index = {label = "prototype"}}
-    setmetatable(prototype, base)
-    setmetatable(first, prototype)
-    setmetatable(second, prototype)
-    local protected = setmetatable({}, {__index = {label = "private"}, __metatable = "sealed"})
+    legacy.set(prototype, base)
+    legacy.set(first, prototype)
+    legacy.set(second, prototype)
+    local protected = legacy.set({}, {__index = {label = "private"}, __metatable = "sealed"})
     local self = {}
-    setmetatable(self, self)
+    legacy.set(self, self)
 
     local bytes = snapshot.save({
         first = first,
@@ -66,10 +68,10 @@ function M.tableGraphsPreserveSharedAndProtectedMetatables(): nil
     })
     local copy = snapshot.load(bytes)
     assert(copy.first.label == "prototype" and copy.second.label == "prototype")
-    assert(getmetatable(copy.first) == copy.prototype and getmetatable(copy.second) == copy.prototype)
+    assert(legacy.get(copy.first) == copy.prototype and legacy.get(copy.second) == copy.prototype)
     assert(copy.prototype.first == copy.first and copy.prototype ~= prototype)
-    assert(copy.protected.label == "private" and getmetatable(copy.protected) == "sealed")
-    assert(getmetatable(copy.self) == copy.self)
+    assert(copy.protected.label == "private" and legacy.get(copy.protected) == "sealed")
+    assert(legacy.get(copy.self) == copy.self)
     fails("metatables", function(): nil
         snapshot.saveData(first)
     end)
@@ -81,7 +83,7 @@ end
 function M.loadIntoRefusesUsingTheLiveTargetAsAMetatable(): nil
     local child = {}
     local saved = Track(voice = Voice(name = "alto"), loop = child, gain = 3, cache = "saved", bus = nil)
-    setmetatable(child, saved as any)
+    legacy.set(child, saved as any)
     local target = Track(voice = Voice(name = "tenor"), loop = nil, gain = 5, cache = "old", bus = nil)
     local bytes = snapshot.save(saved)
     fails("cannot attach the in-place target as a metatable", function(): nil
@@ -109,7 +111,7 @@ function M.policiesRestoreTransientFieldsAfterResources(): nil
                 end,
                 afterLoad = function(value: any): nil
                     after = after + 1
-                    assert(rawget(value, "cache") == nil)
+                    assert(value.cache == nil)
                     assert(value.bus.descriptor == "bus")
                     value.cache = tostring(value.gain)
                 end
@@ -196,11 +198,13 @@ function M.loadIntoKeepsRootIdentityAndRollsBackOnHookFailure(): nil
     snapshot.track(resource, "test.bus")
     local saved = Track(voice = Voice(name = "alto"), loop = nil, gain = 3, cache = "saved", bus = resource)
     saved.loop = {saved, [saved] = saved.voice}
-    rawset(saved, "new", true)
+    local savedKeys: any = saved
+    savedKeys["new"] = true
     local voice = Voice(name = "tenor")
     local target = Track(voice = voice, loop = nil, gain = 5, cache = "old", bus = nil)
     target.loop = target
-    rawset(target, "old", true)
+    local targetKeys: any = target
+    targetKeys["old"] = true
     local failure, restored, discarded = "", 0, 0
     local options: snapshot.Options = {
         policies = {
@@ -212,13 +216,13 @@ function M.loadIntoKeepsRootIdentityAndRollsBackOnHookFailure(): nil
                     assert(value.bus.descriptor == "bus")
                     value.cache = "rebuilt"
                     if failure == "metatable" then
-                        setmetatable(value, {__metatable = "protected"})
+                        legacy.set(value, {__metatable = "protected"})
                     elseif failure == "freeze" then
                         table.freeze(value)
                     elseif failure == "attach" then
-                        setmetatable({}, value)
+                        legacy.set({}, value)
                     elseif failure == "hook" then
-                        rawset(value, "duringHook", true)
+                        value["duringHook"] = true
                         error("in-place hook failed")
                     end
                 end
@@ -262,14 +266,14 @@ function M.loadIntoKeepsRootIdentityAndRollsBackOnHookFailure(): nil
         end)
         assert(restored == index and discarded == index)
         assert(target.voice == voice and target.loop == target and target.gain == 5 and target.cache == "old")
-        assert(target.bus == nil and rawget(target, "old") and rawget(target, "new") == nil)
-        assert(rawget(target, "duringHook") == nil and not table.isfrozen(target))
+        assert(target.bus == nil and (target as any)["old"] and (target as any)["new"] == nil)
+        assert((target as any)["duringHook"] == nil and not table.isfrozen(target))
     end
 
     failure = ""
     assert(snapshot.loadInto(bytes, target, options) == target)
     assert(target.voice:label() == "voice alto" and target.gain == 3 and target.cache == "rebuilt")
-    assert(rawget(target, "old") == nil and rawget(target, "new"))
+    assert((target as any)["old"] == nil and (target as any)["new"])
     assert(restored == 5 and discarded == 4)
 end
 

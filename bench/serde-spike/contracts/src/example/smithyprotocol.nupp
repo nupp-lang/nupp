@@ -26,7 +26,7 @@ end
 local record Parameters<M is core.Member> is routing.Policy<M>
     @readonly shape: smithy.Shape
     function route(self, member: M): routing.Route
-        assert(getmetatable(member) == smithy.Member, "expected Smithy member")
+        assert(member is smithy.Member, "expected Smithy member")
         local selected = member as smithy.Member
         assert(selected.container == self.shape, "foreign Smithy member")
         return route(selected)
@@ -35,10 +35,7 @@ end
 local record ParameterFactory is routing.Factory
     @readonly shape: smithy.Shape
     function policy<M is core.Member>(self, member: M): routing.Policy<M>
-        assert(
-            getmetatable(member) == smithy.Member and (member as smithy.Member).target == self.shape,
-            "foreign Smithy request"
-        )
+        assert(member is smithy.Member and (member as smithy.Member).target == self.shape, "foreign Smithy request")
 
         return Parameters<M>(shape = self.shape)
     end
@@ -69,7 +66,7 @@ local record BodyFactory is plans.PolicyFactory
     @readonly base: plans.PolicyFactory
     function policy<M is core.Member>(self, member: M): plans.Policy<M>
         local selected = self.base:policy(member)
-        if getmetatable(member) ~= smithy.Member then
+        if not (member is smithy.Member) then
             return selected
         end
 

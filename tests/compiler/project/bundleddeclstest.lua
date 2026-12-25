@@ -75,7 +75,7 @@ local BUNDLED = {
 
 -- Checks a strict program against the prelude and answers its diagnostics as
 -- "CODE:line" strings, which is what a case about one declaration wants to see.
-local function diagsUnderPrelude(source)
+local function diagsUnderPrelude(source, moduleName)
     local result = parser.parse(source, "test.nupp")
     testAssert.eq(
         #result.errors,
@@ -83,7 +83,7 @@ local function diagsUnderPrelude(source)
         "syntax errors in test source: " .. (result.errors[1] and result.errors[1].msg or "")
     )
     local out = {}
-    for _, d in ipairs(check.check(result, "test.nupp", strictEnv(), {strict = true}) or {}) do
+    for _, d in ipairs(check.check(result, "test.nupp", strictEnv(), {strict = true, moduleName = moduleName}) or {}) do
         if d.severity == "error" then
             out[#out + 1] = d.code .. ":" .. d.line
         end
@@ -846,7 +846,8 @@ if mt then
     local n: integer = mt.__index
     print(n)
 end
-]]
+]],
+            "nupp.fixtures.bundleddeclstest"
         ),
         "NUPP2001:8"
     )

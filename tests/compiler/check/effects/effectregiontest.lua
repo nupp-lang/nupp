@@ -157,7 +157,7 @@ function M.declaredFieldsRetainTheirIndexHandlersEffects()
         local source = [[
 local interface Lazy
     @readonly field: integer
-    metamethod __index: function(self: Lazy, key: string): integer
+    __index: function(self: Lazy, key: string): integer
 end
 local function read(value: Lazy): integer
     local result: integer = 0
@@ -178,7 +178,7 @@ function M.numericIndexContractsDoNotAffectNamedFields()
         local source = [[
 local DECLARATION Indexed
     @readonly field: integer
-    metamethod __index: function(self: Indexed, key: integer): string
+    __index: function(self: Indexed, key: integer): string
 end
 local function read(value: Indexed): integer
     local result: integer = 0

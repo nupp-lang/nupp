@@ -29,11 +29,11 @@ local function run(src, tolerate)
     return chunk()
 end
 
-local function diagsOf(src)
+local function diagsOf(src, options)
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors")
     local out = {}
-    for j, d in ipairs(check.check(result, "test.nupp", env)) do
+    for j, d in ipairs(check.check(result, "test.nupp", env, options)) do
         out[j] = d.code
     end
 
@@ -271,6 +271,7 @@ return hits]]),
 end
 
 function M.selfContainedMetamethodInputsCheckPayloadAndLoans()
+    local library = check.library("operators")
     local prefix = [[
 local record Reader
     sink: debug.log.Sink
@@ -285,7 +286,8 @@ local file = assert(io.tmpfile())
 local reader = Reader(sink = debug.log.writersink(io.Writer.of(file)))
 local value = reader["count"]
 own.drop(reader)
-]]
+]],
+            library
         ),
         ""
     )
@@ -296,7 +298,8 @@ local buffer = bytes.Buffer.create()
 local reader = Reader(sink = debug.log.writersink(buffer:writer()))
 local value = reader["count"]
 own.drop(reader)
-]]
+]],
+        library
     )
     assert(got:find("NUPP2608", 1, true), got)
 end

@@ -106,12 +106,17 @@ function M.publishingAQualifiedWrapperCanCallItImmediately()
         RESOURCE
         .. [[
 local observed = 0
-local target: any = setmetatable({}, {
-    __newindex = function(self: any, key: any, value: any): nil
+local kept: any = {}
+local record Target
+    function __index(self, key: string): any
+        return kept[key]
+    end
+    function __newindex(self, key: string, value: any): nil
         observed = value(10)
-        rawset(self, key, value)
-    end,
-})
+        kept[key] = value
+    end
+end
+local target: any = Target()
 function target.run(value: integer): integer
     local first = create(value)
     local second = create(value + 1)

@@ -17,6 +17,7 @@ local RAW_COROUTINE_MODULE = "nupp.runtime.rawcoroutine"
 
 local graphsignatures = require("nupp.compiler.vm.graphsignatures")
 local graphnative = require("nupp.compiler.vm.graphnative")
+local metatables = require("nupp.internal.metatable")
 local dense = graphsignatures.dense
 local nativeContract = graphnative.nativeContract
 
@@ -381,11 +382,11 @@ export const validatesignature = invokeSignature
 
 -- The signatures calls through `any` values are checked against, one per
 -- call so a contract's identity check finds it.
-local anySignatures: {[any]: any} = setmetatable({}, {__mode = "k"})
+local anySignatures: {[any]: any} = metatables.weak("k")
 
 -- A dynamic method call's signature: the receiver and its arguments in, as
 -- many values out as it keeps, all `any`.
-local methodsignatures: {[any]: any} = setmetatable({}, {__mode = "k"})
+local methodsignatures: {[any]: any} = metatables.weak("k")
 
 -- Scalar markers describe checked types, not an immutable public callee.
 -- Implemented families pass through the ordinary function-value contract.

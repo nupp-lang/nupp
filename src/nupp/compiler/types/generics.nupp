@@ -17,6 +17,7 @@ local members = require("nupp.compiler.types.members")
 local consteval = require("nupp.compiler.types.consteval")
 local narrowing = require("nupp.compiler.types.narrowing")
 local equalities = require("nupp.compiler.types.equalities")
+local metatable = require("nupp.internal.metatable")
 
 local generics = {}
 
@@ -518,7 +519,7 @@ local function openRefreshLayer(previous: {[string]: boolean}?): {[string]: bool
         return {}
     end
 
-    return setmetatable({}, {__index = previous}) as {[string]: boolean}
+    return metatable.set({}, {__index = previous}) as {[string]: boolean}
 end
 
 --- Hands what a layer added on to the scope it was opened in.
@@ -1884,7 +1885,7 @@ local record InstantiationFill
     dependencies: {FillDependency}
 end
 
-local fills: {[T.Nominal]: InstantiationFill} = setmetatable({}, {__mode = "k"}) as {[T.Nominal]: InstantiationFill}
+local fills: {[T.Nominal]: InstantiationFill} = metatable.weak("k") as {[T.Nominal]: InstantiationFill}
 
 local function copyBindings(map: Bindings): (Bindings, integer)
     local copy: Bindings = {}
@@ -2131,7 +2132,7 @@ end
 --- The applications made of each declaration, each with the bindings it was
 --- made under, so one made while the declaration was still being declared can
 --- be completed once it is whole (`generics.completeDeclaration`).
-local applicationsOf: {[T.Nominal]: {any}} = setmetatable({}, {__mode = "k"})
+local applicationsOf: {[T.Nominal]: {any}} = metatable.weak("k")
 
 local function allocateInstantiation(n: T.Nominal, map: Bindings): T.Nominal
     local inst = T.nominal(n.name, n.declKind)
@@ -2486,9 +2487,9 @@ local constDepth: integer = 0
 
 --- The binders each map fixed from an invariant position. Weak, so a finished
 --- call's map keeps nothing alive.
-local fixedBindings = setmetatable({}, {__mode = "k"})
+local fixedBindings = metatable.weak("k")
 
-local gradualBindings = setmetatable({}, {__mode = "k"})
+local gradualBindings = metatable.weak("k")
 
 local function fixedFor(map: Bindings): {[Type]: boolean}
     local fixed = fixedBindings[map]
@@ -2966,17 +2967,17 @@ end
 --- instead of leaving an entry behind that would be wrong once it is.
 ---
 --- Weak throughout, so nothing here keeps a type alive.
-local selfMemoRoot = setmetatable({}, {__mode = "k"})
+local selfMemoRoot = metatable.weak("k")
 
 local function selfMemo(binder: Type, target: Type): {[Type]: Type}
     local byTarget = selfMemoRoot[binder]
     if not byTarget then
-        byTarget = setmetatable({}, {__mode = "k"})
+        byTarget = metatable.weak("k")
         selfMemoRoot[binder] = byTarget
     end
     local byMember = byTarget[target]
     if not byMember then
-        byMember = setmetatable({}, {__mode = "k"})
+        byMember = metatable.weak("k")
         byTarget[target] = byMember
     end
 

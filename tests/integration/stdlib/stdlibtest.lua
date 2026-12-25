@@ -1497,7 +1497,6 @@ function M.coreFunctions()
     assertClean("local n: number? = tonumber(\"42\")")
     assertClean("local v: number = assert(tonumber(\"42\"))")
     assertClean("local ok, err = pcall(function() end)\nlocal b: boolean = ok")
-    assertClean("local t = setmetatable({}, {__index = {}})")
 end
 
 function M.everyFeatureRuntimeIsReachableOrRefused()
@@ -2164,9 +2163,8 @@ function M.keysetViewsFollowRawTableKeys()
         assert(not table.contains(view, "old") and table.contains(view, "new"))
         assert(view == table.createset("keep", "new"))
 
-        local prototype: any = getmetatable(view)
-        local _, state = prototype.__pairs(view)
-        assert(rawequal(state, view))
+        local _, state = pairs(view)
+        assert(state == view)
 
         local actual: {[string]: true} = {}
         for key, present in pairs(view) do

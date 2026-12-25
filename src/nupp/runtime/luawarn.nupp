@@ -8,6 +8,7 @@ module nupp.runtime.luawarn
 
 const gccalls = require("nupp.runtime.gccalls")
 const log = require("debug.log")
+local metatable = require("nupp.internal.metatable")
 
 const emit = log.warner
 
@@ -18,7 +19,7 @@ local function callee(value: any): (any, any)
     if type(value) == "function" then
         return value, nil
     end
-    local mt: any = getmetatable(value)
+    local mt: any = metatable.get(value)
     if type(mt) == "table" and rawget(mt, "__call") ~= nil then
         return rawget(mt, "__call"), value
     end

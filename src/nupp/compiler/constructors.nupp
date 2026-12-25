@@ -177,9 +177,7 @@ local function predicate(t: any, expression: string, moduleName: string?): strin
             if domain.nominal.declKind == "struct" then
                 test = ("require(\"ffi\").istype(%s,%s)"):format(name, expression)
             else
-                test = (
-                    "_G.type(%s)==\"table\" and _G.getmetatable(%s) and _G.getmetatable(%s).__index==%s"
-                ):format(expression, expression, expression, name)
+                test = ("_G.type(%s)==\"table\" and _G.getmetatable(%s)==%s"):format(expression, expression, name)
             end
         elseif domain.kind ~= "any" then
             test = ("_G.type(%s)==%q"):format(expression, domain.kind)

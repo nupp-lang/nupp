@@ -19,6 +19,7 @@ local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
 local editionindex = require("nupp.compiler.check.editionindex")
+local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 local editions = require("nupp.compiler.check.editions")
 local rangeloop = require("nupp.compiler.check.rangeloop")
 
@@ -1933,6 +1934,10 @@ export function install(c: state.Checker): state.StatHandlers
             -- An edition 2 `ipairs` loop counts from 0.
             editionindex.rewriteIpairsLoop(c, stat)
         end
+        if protocolrewrite.loop(c, stat, not c.standardLibrary) then
+            c.checkStat(stat)
+            return
+        end
         -- The final header expression expands as a Lua value pack. In particular,
         -- `for ... in factory()` may produce the step, state, and initial control
         -- from one call, whereas earlier expressions contribute only one value.
@@ -2001,6 +2006,7 @@ export function install(c: state.Checker): state.StatHandlers
         elseif not selected and iterT and iterT ~= T.any then
             c.diag("NUPP2005", stat.exprs and stat.exprs[1] or stat, "generic for iterator is not callable")
         end
+        local iteratorReceiver = iterT
         iterT = selected or iterT
         if selected and resultPack then
             local nextControl = T.packAt(resultPack, 1)
@@ -2347,7 +2353,7 @@ export function install(c: state.Checker): state.StatHandlers
             rawset(wrapper, 2, headerBlock)
             rawset(wrapper, 3, endTok)
         end
-        c.nosuspend.iterator(iteratorCallNode, iterT)
+        c.nosuspend.iterator(iteratorCallNode, iterT, iteratorReceiver)
     end
 
     return handlers

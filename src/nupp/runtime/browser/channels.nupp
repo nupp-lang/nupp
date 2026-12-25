@@ -7,8 +7,9 @@ local cancellation = require("nupp.suspension.cancellation")
 local byteapi = require("bytes")
 local codec = require("nupp.workers.internal.valuecodec")
 local contract = require("nupp.workers.internal.channeltypes")
+local metatable = require("nupp.internal.metatable")
 
-local endpoints: {[any]: any} = setmetatable({}, {__mode = "k"})
+local endpoints: {[any]: any} = metatable.weak("k")
 local senderMT = {__index = contract.Sender}
 local receiverMT = {__index = contract.Receiver}
 local MAX_WIRE_BYTES: integer = 512 * 1024
@@ -221,9 +222,9 @@ local function wrap(owner: any, descriptor: any): any
     }
     local endpoint
     if value.direction == "sender" then
-        endpoint = setmetatable({_state = value, _close = close, send = send, trysend = trySend}, senderMT)
+        endpoint = metatable.set({_state = value, _close = close, send = send, trysend = trySend}, senderMT)
     else
-        endpoint = setmetatable(
+        endpoint = metatable.set(
             {_state = value, _close = close, receive = receive, tryreceive = tryReceive},
             receiverMT
         )

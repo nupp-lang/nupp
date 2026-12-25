@@ -347,7 +347,7 @@ parameters, because they keep their primitive meaning in type positions.
 
 An application writes as many arguments as the declaration binds parameters, and
 fewer or more is reported where it is written. Two spellings stand alone on
-purpose: `Type<Box>` and `metatable<Box>` name the declaration rather than one of
+purpose: `Type<Box>` names the declaration rather than one of
 its values, and inside its own body a declaration means itself applied to its own
 parameters, so a generic record's recursive field reads `Node?`.
 
@@ -682,9 +682,8 @@ requires every stored field whose type does not admit nil to be supplied or
 defaulted (`NUPP2208`); prototype methods do not need per-instance values.
 
 The declaration name is its visible `Type<Point>` witness rather than a `Point`
-instance, so a function that wants the declaration takes `Type<P>`. It may
-receive a metamethod; an instance may not. The explicit `metatable<P>` type
-remains for tables passed to the metatable functions.
+instance, so a function that wants the declaration takes `Type<P>`. An
+instance does not fit it.
 
 One explicit type per field: grouped names are rejected.
 ]=],
@@ -2871,7 +2870,7 @@ invalidates a cached comptime result even when the field types are unchanged.
 
 `types.reflect.fieldcodec(types.reflect(R))` materializes a field codec.
 For a record `R` it produces a `types.reflect.FieldCodec<R>` whose `encode`
-method copies exactly the record's present declared fields with `rawget`.
+method copies exactly the record's present declared fields.
 Encoding and decoding are shallow; decoding selects the same fields from a
 keyed table and restores the record's runtime identity. Its stable compatibility
 fingerprint is `t:` followed by those field names in declaration order, and the

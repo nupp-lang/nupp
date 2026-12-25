@@ -258,12 +258,13 @@ return model
     )
 end
 
--- The module is still the module when it is handed back wrapped.
+-- The module is still the module when it is handed back wrapped, as
+-- the standard library may do.
 function M.recognizesAModuleReturnedThroughSetmetatable()
     withProject(
         {
             [
-                "src/model.nupp"
+                "src/nupp/fixtures/model.nupp"
             ] = [[
 local model = {}
 
@@ -275,7 +276,8 @@ return setmetatable(model, {})
 ]],
             [
                 "src/use.nupp"
-            ] = "local model = require(\"model\")\n" .. "local w: model.Wrapped = model.Wrapped(id = 1)\n",
+            ] = "local model = require(\"nupp.fixtures.model\")\n"
+            .. "local w: model.Wrapped = model.Wrapped(id = 1)\n",
         },
         function(dir)
             testAssert.eq(

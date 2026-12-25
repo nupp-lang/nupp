@@ -381,6 +381,9 @@ export record Checker
     --- The language edition the file is checked by, its package's: 1 or 2.
     edition: integer
 
+    --- Whether the file is one of the standard library's own modules.
+    standardLibrary: boolean
+
     --- The `number` annotations an edition 2 file wrote, reported once the
     --- bindings they annotate have been typed, so the fix can name the type the
     --- initializer implies.

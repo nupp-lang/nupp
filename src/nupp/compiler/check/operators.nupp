@@ -57,6 +57,16 @@ export const metamethod = {
     [".."] = "__concat",
 } as {[string]: string}
 
+--- The operator method a bitwise operator consults when its operands are not
+--- integers.
+const BITWISE_METHOD = {
+    ["&"] = "__band",
+    ["|"] = "__bor",
+    ["~"] = "__bxor",
+    ["<<"] = "__shl",
+    [">>"] = "__shr",
+} as {[string]: string}
+
 --- The metamethods a declaration may contract for.
 export const contractMetamethod = {
     __call = true,
@@ -118,6 +128,8 @@ local narrowing = require("nupp.compiler.types.narrowing")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
+local protocolmethods = require("nupp.compiler.check.protocolmethods")
+local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local indexedViews = require("nupp.compiler.types.indexedviews")
 local capabilities = require("nupp.compiler.capabilities")
@@ -514,6 +526,10 @@ export function install(c: state.Checker): state.ExprHandlers
                 (node as any).simdIntrinsic = op
                 return t
             end
+            local mm = c.metamethodOf(t, "__bnot")
+            if mm then
+                return c.applyContract(mm, {t}, {operand}, node, "__bnot")
+            end
             local wide = t.tag == "int64" or t.tag == "uint64"
             capabilities.demand(c, wide and "int64" or "bitops", opTok)
             if wide then
@@ -599,6 +615,29 @@ export function install(c: state.Checker): state.ExprHandlers
         return c.fixedWidth.established(node, target)
     end
 
+    -- An operator only the right operand has a method for. The method's `self` is
+    -- its own value whichever side it is on, so it is asked where the order of
+    -- the operands does not matter.
+    local function rightOperator(node: cst.Binop, op: string, lt: Type, rt: Type): Type?
+        local name = protocolmethods.operator(op)
+        local method = name and protocolmethods.method(rt, name) or nil
+        if name == nil or method == nil or lt == T.any or c.metamethodOf(lt, name) ~= nil then
+            return nil
+        end
+        if not protocolmethods.COMMUTATIVE[name] then
+            c.diag(
+                "NUPP2003",
+                node,
+                ("%s has no %s for %q with %s on its right"):format(T.tostring(lt), name, op, T.tostring(rt)),
+                nil,
+                {help = ("a %s method takes the operand on its right; put its value on the left"):format(name)}
+            )
+            return T.any
+        end
+
+        return c.applyContract(c.metamethodOf(rt, name), {rt, lt}, {node.rhs, node.lhs}, node, name)
+    end
+
     handlers.binop = function(node: cst.Binop): Type
         local opTok, lhs, rhs = node.op, node.lhs, node.rhs
         if not opTok or not lhs or not rhs then
@@ -616,6 +655,9 @@ export function install(c: state.Checker): state.ExprHandlers
             c.popScope()
         else
             lt, rt = c.infer(lhs), c.infer(rhs)
+        end
+        if protocolrewrite.comparison(node, lt, rt) then
+            return c.infer(node)
         end
         if (logical[op] or op == "??") and (c.ownershipKind(lt) or c.ownershipKind(rt)) then
             c.diag("NUPP2602", node, "an ownership-bearing value cannot be selected by a logical operator", nil, {
@@ -672,8 +714,12 @@ export function install(c: state.Checker): state.ExprHandlers
                 return T.any
             end
         end
+        local fromRight = rightOperator(node, op, lt, rt)
+        if fromRight ~= nil then
+            return fromRight
+        end
         if arith[op] then
-            local mmName = op ~= "//" and metamethod[op] or nil
+            local mmName = op == "//" and "__idiv" or metamethod[op]
             if op == "//" and simdFamily(lt) == "Vector" then
                 -- A vector has no `__idiv` to find: floor division takes the
                 -- operands `/` takes and answers the same vector.
@@ -803,6 +849,11 @@ export function install(c: state.Checker): state.ExprHandlers
             elseif rightFamily ~= nil then
                 c.diag("NUPP2003", node, "explicit SIMD bitwise operands need the vector or mask on the left")
                 return T.any
+            end
+            local bitName = BITWISE_METHOD[op]
+            local bitContract = bitName and (c.metamethodOf(lt, bitName) or c.metamethodOf(rt, bitName)) or nil
+            if bitContract then
+                return c.applyContract(bitContract, {lt, rt}, {lhs, rhs}, node, bitName as string)
             end
             local wide = lt.tag == "int64" and lt
                 or lt.tag == "uint64" and lt

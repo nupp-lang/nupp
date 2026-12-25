@@ -148,8 +148,8 @@ function M.nonCallUnknownOperationsDoNotPublishNoSuspend()
                 {
                     "local M = {}",
                     "local interface Label",
-                    "    metamethod __tostring: function(self: Label): string",
-                    "    metamethod __concat: function(self: Label, other: string): string",
+                    "    __tostring: function(self: Label): string",
+                    "    __concat: function(self: Label, other: string): string",
                     "end",
                     "function M.render(value: Label): string",
                     "    local _ = math.floor(0)",

@@ -9,14 +9,14 @@ local relations = require("nupp.compiler.types.relations")
 -- checked with no environment, so even the builtins they call are unknown names;
 -- they are checked without the strict rules a project file is held to, which
 -- would otherwise report every `print` and every typed local left unassigned.
-local function checkedDiags(src, env)
+local function checkedDiags(src, env, moduleName)
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(
         #result.errors,
         0,
         "syntax errors in test source: " .. (result.errors[1] and result.errors[1].msg or "")
     )
-    local diags = check.check(result, "test.nupp", env, {strict = false})
+    local diags = check.check(result, "test.nupp", env, {strict = false, moduleName = moduleName})
     local out = {}
     for j, d in ipairs(diags) do
         out[j] = d.code .. ":" .. d.line
@@ -30,6 +30,17 @@ local function diagsOf(src)
 end
 
 local assertClean = assertions.check(diagsOf, function(src)
+    return "expected clean check for:\n" .. src
+end)
+
+-- The standard library is still written with metatables and `metamethod`
+-- contracts, which a program is refused. These check a fragment as one of its
+-- modules.
+local function libraryDiags(src)
+    return checkedDiags(src, nil, "nupp.fixtures.checktest")
+end
+
+local libraryClean = assertions.check(libraryDiags, function(src)
     return "expected clean check for:\n" .. src
 end)
 
@@ -1378,9 +1389,9 @@ function M.inheritedContractsBoundsAndSelf()
         },
         "\n"
     )
-    assertClean(src)
+    libraryClean(src)
     testAssert.eq(
-        (diagsOf(src .. table.concat({"", "local record Plain end", "local bad = construct(Plain())",}, "\n"))),
+        (libraryDiags(src .. table.concat({"", "local record Plain end", "local bad = construct(Plain())",}, "\n"))),
         "NUPP2116:18"
     )
 end
@@ -1404,7 +1415,7 @@ function M.interfaceInheritanceRejectsCycles()
 end
 
 function M.genericIndexContracts()
-    assertClean(
+    libraryClean(
         table.concat(
             {
                 "local record Key<T> end",
@@ -1424,7 +1435,7 @@ end
 
 function M.operatorContracts()
     local function binaryContract(metamethod, operator)
-        assertClean(
+        libraryClean(
             table.concat(
                 {
                     "local record Result end",
@@ -1448,7 +1459,7 @@ function M.operatorContracts()
     binaryContract("__pow", "^")
     binaryContract("__concat", "..")
 
-    assertClean(
+    libraryClean(
         table.concat(
             {
                 "local record Result end",
@@ -1464,7 +1475,7 @@ function M.operatorContracts()
 
     -- Lua consults the right operand when the left has no matching contract,
     -- but the contract still receives operands in source order.
-    assertClean(
+    libraryClean(
         table.concat(
             {
                 "local record Result end",
@@ -1486,7 +1497,7 @@ function M.operatorContracts()
             or table.concat({"local record Left", contract, "end",}, "\n")
         local right = contractOnRight and table.concat({"local record Right", contract, "end",}, "\n")
             or "local record Right end"
-        assertClean(
+        libraryClean(
             table.concat(
                 {
                     left,
@@ -1508,15 +1519,15 @@ function M.operatorContracts()
     -- corresponding operand reversal.
     comparisonContract("__lt", "<=", true)
 
-    testAssert.eq((diagsOf("local n = #true")), "NUPP2003:1")
+    testAssert.eq((libraryDiags("local n = #true")), "NUPP2003:1")
     testAssert.eq(
-        (diagsOf("local record A end\nlocal record B end\nlocal x: A = A()\nlocal y: B = B()\nprint(x < y)")),
+        (libraryDiags("local record A end\nlocal record B end\nlocal x: A = A()\nlocal y: B = B()\nprint(x < y)")),
         "NUPP2003:5"
     )
 end
 
 function M.metatableTypeIsACompilerKnownPhantom()
-    assertClean(
+    libraryClean(
         table.concat(
             {
                 "local record R end",
@@ -1652,41 +1663,41 @@ function M.metamethodTyposCarrySafeFixes()
         {"local record R end", "local r: R = R()", "setmetatable(r, {__cal = function() end})",},
         "\n"
     )
-    local literalCodes, literalDiags = diagsOf(literal)
+    local literalCodes, literalDiags = libraryDiags(literal)
     testAssert.eq(literalCodes, "NUPP2118:3")
     local literalFixes = literalDiags[1] and literalDiags[1].fixes
     testAssert.eq(literalFixes and #literalFixes or 0, 1, "one runtime metamethod spelling is uniquely closest")
     testAssert.eq(literalFixes[1].title, "change to `__call`")
-    assertClean(applyFix(literal, literalFixes[1]))
+    libraryClean(applyFix(literal, literalFixes[1]))
 
     local contract = table.concat(
         {"local record R", "   metamethod __idnex: function(self, key: any): any", "end",},
         "\n"
     )
-    local _, contractDiags = diagsOf(contract)
+    local _, contractDiags = libraryDiags(contract)
     local contractFixes = contractDiags[1] and contractDiags[1].fixes
     testAssert.eq(contractFixes and #contractFixes or 0, 1, "an adjacent transposition has one contract fix")
     testAssert.eq(contractFixes[1].title, "change to `__index`")
-    assertClean(applyFix(contract, contractFixes[1]))
+    libraryClean(applyFix(contract, contractFixes[1]))
 
     local missingPrefix = table.concat(
         {"local record R", "   metamethod index: function(self, key: any): any", "end",},
         "\n"
     )
-    local _, prefixDiags = diagsOf(missingPrefix)
+    local _, prefixDiags = libraryDiags(missingPrefix)
     local prefixFixes = prefixDiags[1] and prefixDiags[1].fixes
     testAssert.eq(prefixFixes and #prefixFixes or 0, 1, "a known contract missing its prefix has one fix")
-    assertClean(applyFix(missingPrefix, prefixFixes[1]))
+    libraryClean(applyFix(missingPrefix, prefixFixes[1]))
 
     local runtimeOnly = table.concat({"local record R", "   metamethod __mode: function(self): string", "end",}, "\n")
-    local _, unsupported = diagsOf(runtimeOnly)
+    local _, unsupported = libraryDiags(runtimeOnly)
     assert(not unsupported[1].fixes, "a valid runtime-only key is unsupported, not misspelled")
 end
 
 function M.unsupportedAndDuplicateContractsAreRejected()
     testAssert.eq(
         (
-            diagsOf(
+            libraryDiags(
                 table.concat(
                     {"local record R", "   metamethod __band: function(self, other: self): self", "end",},
                     "\n"
@@ -1697,7 +1708,7 @@ function M.unsupportedAndDuplicateContractsAreRejected()
     )
     testAssert.eq(
         (
-            diagsOf(
+            libraryDiags(
                 table.concat(
                     {"local record R", "   value: number", "   function value(): number return 1 end", "end",},
                     "\n"

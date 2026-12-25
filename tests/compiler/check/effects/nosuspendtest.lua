@@ -89,7 +89,7 @@ function M.declaredFieldsHonorTheirIndexContractsSuspensionMode()
             local source = [[
 local interface Lazy
     @readonly field: integer
-    metamethod __index: MODEfunction(self: Lazy, key: string): integer
+    __index: MODEfunction(self: Lazy, key: string): integer
 end
 local function read(value: Lazy): integer
     local result: integer = 0
@@ -222,7 +222,7 @@ function M.judgesCallableRecordIteratorsByTheirContract()
     local quiet = table.concat(
         {
             "local record Quiet",
-            "    metamethod __call: @nosuspend function(self): integer?",
+            "    function __call(self): integer? return nil end",
             "end",
             "@nosuspend do",
             "    for value in Quiet() do print(value) end",
@@ -235,7 +235,7 @@ function M.judgesCallableRecordIteratorsByTheirContract()
     local noisy = table.concat(
         {
             "local record Noisy",
-            "    metamethod __call: function(self): integer?",
+            "    function __call(self): integer? coroutine.yield() return nil end",
             "end",
             "@nosuspend do",
             "    for value in Noisy() do print(value) end",
@@ -251,12 +251,12 @@ end
 function M.judgesADispatchedMetamethod()
     -- An operator reaching a declared contract is a call nobody wrote, judged by the
     -- contract's type exactly as a callable slot is.
-    local function operand(contract)
+    local function operand(body)
         return table.concat(
             {
                 "local record V",
                 "    x: integer",
-                "    metamethod __add: " .. contract,
+                "    function __add(self, other: V): V " .. body .. " return other end",
                 "end",
                 "local a, b: V, V = V(x = 1), V(x = 2)",
                 "@nosuspend do",
@@ -267,14 +267,10 @@ function M.judgesADispatchedMetamethod()
         )
     end
 
-    local refusals = diagnose(operand("function(left: V, right: V): V"))
+    local refusals = diagnose(operand("coroutine.yield()"))
     testAssert.eq(#refusals, 1, "a contract that may suspend is refused")
-    assert(refusals[1].msg:find("__add", 1, true) ~= nil, "it names the metamethod: " .. refusals[1].msg)
-    testAssert.eq(
-        #diagnose(operand("@nosuspend function(left: V, right: V): V")),
-        0,
-        "a contract that cannot suspend is silent"
-    )
+    assert(refusals[1].msg:find("__add", 1, true) ~= nil, "it names the operator method: " .. refusals[1].msg)
+    testAssert.eq(#diagnose(operand("")), 0, "a contract that cannot suspend is silent")
 end
 
 function M.resolvesTheSelectedOverload()

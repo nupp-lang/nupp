@@ -33,6 +33,8 @@ local lints = require("nupp.compiler.lints")
 local fixits = require("nupp.compiler.check.fixits")
 local annotate = require("nupp.compiler.check.annotate")
 local ownership = require("nupp.compiler.check.ownership")
+local protocolmethods = require("nupp.compiler.check.protocolmethods")
+local protocolrefusals = require("nupp.compiler.check.protocolrefusals")
 local undocumentedraise = require("nupp.compiler.check.undocumentedraise")
 local unused = require("nupp.compiler.check.unused")
 local discard = require("nupp.compiler.check.discard")
@@ -66,6 +68,7 @@ local checkpoint = require("nupp.compiler.syntax.checkpoint")
 local annotationMod = require("nupp.compiler.annotations")
 local state = require("nupp.compiler.check.state")
 local capabilities = require("nupp.compiler.capabilities")
+local metatables = require("nupp.internal.metatable")
 local hostOs: any = rawget(_G, "os")
 local getenv = hostOs and hostOs.getenv or function(): nil
     return nil
@@ -257,6 +260,18 @@ function checkMod.strictByDefault(filename: string?): boolean
         return true
     end
     return not filename:match("%.lua$")
+end
+
+--- Whether the module `name` is the standard library's own, which the compiler
+--- carries: it reaches the runtime in ways a program cannot.
+local function shipsWithCompiler(env: any, name: string?): boolean
+    if name == nil then
+        return false
+    end
+
+    return name == "nupp"
+        or name:sub(1, 5) == "nupp."
+        or env ~= nil and env.bundledImplementation ~= nil and env.bundledImplementation(name) ~= nil
 end
 
 --- Every node the typed layer is written with: the type productions themselves, the
@@ -1065,6 +1080,7 @@ function checkMod.check(
         or 1
     local declaredModuleName, declaredModuleNode = cst.declaredModule(result.root, result.moduleName or "<anonymous>")
     result.declaredModuleName = declaredModuleName
+    local standardLibrary = shipsWithCompiler(env, result.moduleName or declaredModuleName)
     local registry = opts and opts.annotations or env and env.annotations or annotationMod.default()
     annotationMod.hydrateBuiltins(registry, T)
     if env then
@@ -1083,6 +1099,7 @@ function checkMod.check(
         env = env,
         opts = opts,
         edition = result.edition,
+        standardLibrary = standardLibrary,
         retiredNumbers = {},
         untypedTables = {},
         editionConstants = {},
@@ -3032,7 +3049,7 @@ function checkMod.check(
             local changed = false
             for _, hoisted in ipairs(hoistedNominals) do
                 local decl = hoisted.decl
-                if decl.supertypes then
+                if decl.supertypes or protocolmethods.cleanup(decl) then
                     local aliased = next(hoisted.bound) ~= nil
                     if aliased then
                         c.pushScope()
@@ -3110,8 +3127,8 @@ function checkMod.check(
             for name, module in pairs(earlier) do
                 vars[name] = state.Binding(t = T.any, requiredModule = module or nil)
             end
-            local types: {[string]: Type} = setmetatable({}, {__index = selectedField("types")})
-            local typeDefs: {[string]: any} = setmetatable({}, {__index = selectedField("typeDefs")})
+            local types: {[string]: Type} = metatables.set({}, {__index = selectedField("types")})
+            local typeDefs: {[string]: any} = metatables.set({}, {__index = selectedField("typeDefs")})
             c.scope = state.Scope(
                 vars = vars,
                 types = types,
@@ -3679,6 +3696,7 @@ function checkMod.check(
     end
     c.moduleExports.comptimeFunctionFingerprint = table.concat(comptimeIdentities, "\0")
     editions.report(c)
+    protocolrefusals.report(c)
     -- By position, and at one position in the order they were reported: a sort
     -- that is not stable answered differently on LuaJIT and the VM.
     local reported: {[any]: integer} = {}

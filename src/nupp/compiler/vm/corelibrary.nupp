@@ -127,17 +127,17 @@ local subjectrows: {Subject} = {
     },
     {
         -- Lua's bitwise operators on 64-bit integers: &, |, ~, <<, >> and
-        -- unary ~.
+        -- unary ~. On a record they call its operator method.
         name = "bits",
         range = true,
         output = "bitlibrary",
         calls = {
-            {name = "BAND", id = 107},
-            {name = "BOR", id = 108},
-            {name = "BXOR", id = 109},
-            {name = "SHL", id = 110},
-            {name = "SHR", id = 111},
-            {name = "BNOT", id = 112}
+            {name = "BAND", id = 107, meta = true},
+            {name = "BOR", id = 108, meta = true},
+            {name = "BXOR", id = 109, meta = true},
+            {name = "SHL", id = 110, meta = true},
+            {name = "SHR", id = 111, meta = true},
+            {name = "BNOT", id = 112, meta = true}
         }
     },
     {

@@ -190,20 +190,25 @@ end
     -- Differences from Lua), and these frames end before each collection.
     local held = {}
     local weak = setmetatable({}, {__mode = "v"})
+
     local function start()
         local witness, info = make()
         weak[1], weak[2] = witness, info
         held.witness, held.info = witness, info
     end
+
     local function descriptorKept()
         return weak[2] == require("types.reflect").runtime(held.witness)
     end
+
     local function keepDescriptorOnly()
         held.info, held.witness = weak[2], nil
     end
+
     local function typeKept()
         return weak[1] == held.info.type
     end
+
     local function collected(index)
         return weak[index] == nil
     end
@@ -354,11 +359,11 @@ function M.identityAndMetatableUsesDoNotCarryDescriptors()
     local source = [[
 local record User
     name: string
+    function __tostring(self): string return "user" end
 end
-local Alias = User;
-(User as {[string]: any}).__tostring = function(): string return "user" end
+local Alias = User
 local value = User(name = "a")
-return getmetatable(value) == Alias and User == (Alias as any)
+return value is User and tostring(value) == "user" and User == (Alias as any)
 ]]
     testAssert.eq(run("runtimereflectiontest.identityAndMetatableUsesDoNotCarryDescriptors", source), true)
     testAssert.eq(compile(source):find("__reflect", 1, true), nil)

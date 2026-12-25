@@ -119,6 +119,9 @@ end
 function models.make(): models.Parent
     return models.Parent(child = Child(value = 7))
 end
+function models.identity(): Type<Child>
+    return Child
+end
 return models
 ]],
     })
@@ -130,7 +133,7 @@ local models = require("witnessmodels")
 local info = types.reflect.runtime(models.Parent)
 local child = types.reflect.runtimetype(info, info.fields[1].type as integer)
 local value = models.make()
-return child == getmetatable(value.child) and value.child.value == 7
+return child == models.identity() and value.child.value == 7
 ]]
     )
     local stats = {}

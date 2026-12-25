@@ -10,6 +10,7 @@ module nupp.compiler.annotations
 local apiidentity = require("nupp.compiler.apiidentity")
 local annotations = {}
 local pathtext = require("nupp.io.path.pathtext")
+local metatable = require("nupp.internal.metatable")
 
 local function sameSource(left, right)
     if type(left) == "string" and type(right) == "string" then
@@ -476,7 +477,7 @@ function annotations.new(withBuiltins: boolean?): annotations.Registry
     -- Keep the methods as explicit fields as well as on __index. That makes the public
     -- shape visible to nupp's gradual checker; it deliberately does not infer
     -- structural fields through arbitrary metatables.
-    local registry = setmetatable(
+    local registry = metatable.set(
         {
             byname = {},
             define = Registry.define,

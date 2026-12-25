@@ -707,10 +707,13 @@ function M.computedSwitchSelectorStillRunsOnce()
     leanSwitch(
         [[
 local reads = 0
-local source = setmetatable({}, {__index = function(_, _)
-    reads = reads + 1
-    return 301
-end}) as {status: number}
+local record Source
+    function __index(self, _key: string): number
+        reads = reads + 1
+        return 301
+    end
+end
+local source = (Source() as any) as {status: number}
 local text = switch source.status do
     case 200 -> "ok"
     case 301 -> "redirect"

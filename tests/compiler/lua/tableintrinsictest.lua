@@ -10,7 +10,7 @@ local env = envMod.new(HERE .. "/..")
 local function run(src)
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors")
-    local diags = check.check(result, "test.nupp", env)
+    local diags = check.check(result, "test.nupp", env, check.library("tableintrinsictest"))
     testAssert.eq(#diags, 0, "check diagnostics" .. (diags[1] and (": " .. diags[1].msg) or ""))
 
     return program.run(result, "table_intrinsic_test", "test.nupp")

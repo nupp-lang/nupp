@@ -168,7 +168,7 @@ function M.genericForChecksIteratorInputsAndNextControl()
                 "   print(index, name)",
                 "end",
                 "local record Counter",
-                "   metamethod __call: function(self, state: integer, previous: integer): integer?",
+                "   function __call(self, state: integer, previous: integer): integer? return nil end",
                 "end",
                 "for value in Counter(), 1, 0 do print(value) end",
             },

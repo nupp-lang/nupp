@@ -9,12 +9,12 @@ local envMod = require("nupp.compiler.project.env")
 local HERE = require("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function diagsOf(src, filename)
+local function diagsOf(src, filename, opts)
     filename = filename or "test.nupp"
     local result = parser.parse(src, filename)
     testAssert.eq(#result.errors, 0, "syntax errors: " .. (result.errors[1] and result.errors[1].msg or ""))
     local out = {}
-    for j, d in ipairs(check.check(result, filename, env)) do
+    for j, d in ipairs(check.check(result, filename, env, opts)) do
         out[j] = d.code .. ":" .. d.line
     end
 
@@ -29,9 +29,9 @@ end)
 -- and keyed by module, and two fragments are different programs.
 local fragments = 0
 
-local function run(src)
+local function run(src, prefix)
     fragments = fragments + 1
-    local name = "methodtest" .. fragments
+    local name = (prefix or "methodtest") .. fragments
     local result = parser.parse(src, name .. ".nupp")
     testAssert.eq(#result.errors, 0, "syntax errors")
     local diags = check.check(result, name .. ".nupp", env, {moduleName = name})
@@ -42,6 +42,23 @@ local function run(src)
     end
 
     return chunk()
+end
+
+-- The standard library is still written with metatables and `metamethod`
+-- contracts, which a program is refused. These check and run a fragment as one
+-- of its modules.
+local LIBRARY = "nupp.fixtures.methodtest"
+
+local function libraryDiags(src)
+    return diagsOf(src, "test.nupp", {moduleName = LIBRARY})
+end
+
+local libraryClean = assertions.check(libraryDiags, function(src)
+    return "expected clean:\n" .. src
+end)
+
+local function libraryRun(src)
+    return run(src, LIBRARY)
 end
 
 local TASK = table.concat(
@@ -429,7 +446,7 @@ end
 -- instances, produces instances too, and `is` has to say so.
 function M.instancesAreRecognisedThroughTheirPrototype()
     testAssert.eq(
-        run(
+        libraryRun(
             table.concat(
                 {
                     "local interface Event",
@@ -1531,8 +1548,8 @@ function M.aContractIsHeldToTheValueThatFulfilsIt()
         },
         "\n"
     )
-    testAssert.eq(diagsOf(i64 .. "\nsetmetatable(x, {__add = \"not a function\"})"), "NUPP2123:6")
-    assertClean(
+    testAssert.eq(libraryDiags(i64 .. "\nsetmetatable(x, {__add = \"not a function\"})"), "NUPP2123:6")
+    libraryClean(
         i64 .. table.concat(
             {"", "setmetatable(x, {__add = function(a: I64, b: I64): I64", "   return I64(v = a.v + b.v)", "end})",},
             "\n"
@@ -1544,12 +1561,12 @@ end
 -- with the key it reads.
 function M.aKeyWithNoContractIsHeldToWhatLuaJITDoesWithIt()
     local r = "local record R end\nlocal r = R()\n"
-    testAssert.eq(diagsOf(r .. "setmetatable(r, {__mode = 42})"), "NUPP2123:3")
-    testAssert.eq(diagsOf(r .. "setmetatable(r, {__gc = \"soon\"})"), "NUPP2123:3")
-    testAssert.eq(diagsOf(r .. "setmetatable(r, {__index = 42})"), "NUPP2123:3")
-    assertClean(r .. "setmetatable(r, {__index = r, __mode = \"k\"})")
+    testAssert.eq(libraryDiags(r .. "setmetatable(r, {__mode = 42})"), "NUPP2123:3")
+    testAssert.eq(libraryDiags(r .. "setmetatable(r, {__gc = \"soon\"})"), "NUPP2123:3")
+    testAssert.eq(libraryDiags(r .. "setmetatable(r, {__index = 42})"), "NUPP2123:3")
+    libraryClean(r .. "setmetatable(r, {__index = r, __mode = \"k\"})")
     -- and an unknown key is still a broken contract rather than a field
-    testAssert.eq(diagsOf(r .. "setmetatable(r, {__tostirng = tostring})"), "NUPP2118:3")
+    testAssert.eq(libraryDiags(r .. "setmetatable(r, {__tostirng = tostring})"), "NUPP2118:3")
 end
 
 -- The declaration's name holds its runtime table, and calling it builds instances of
@@ -1557,18 +1574,18 @@ end
 -- either standing where the other is wanted.
 function M.aRecordsTableIsNotAnInstanceOfIt()
     local foo = "local record Foo\n   v: integer\nend\n"
-    assertClean(
+    libraryClean(
         foo .. table.concat(
             {"local witness: Type<Foo> = Foo", "local instance: Foo = Foo(v = 1)", "return {witness, instance}",},
             "\n"
         )
     )
     -- the table is not an instance
-    testAssert.eq(diagsOf(foo .. "local wrong: Foo = Foo\nreturn wrong"), "NUPP2001:4")
+    testAssert.eq(libraryDiags(foo .. "local wrong: Foo = Foo\nreturn wrong"), "NUPP2001:4")
     -- and neither a type witness nor an instance is a metatable value
-    testAssert.eq(diagsOf(foo .. "local wrong: metatable<Foo> = Foo\nreturn wrong"), "NUPP2001:4")
+    testAssert.eq(libraryDiags(foo .. "local wrong: metatable<Foo> = Foo\nreturn wrong"), "NUPP2001:4")
     testAssert.eq(
-        diagsOf(
+        libraryDiags(
             foo .. table.concat(
                 {"local instance = Foo(v = 1)", "local wrong: metatable<Foo> = instance", "return wrong",},
                 "\n"
@@ -1578,7 +1595,7 @@ function M.aRecordsTableIsNotAnInstanceOfIt()
     )
     -- construction, methods and nested reads still go through the table
     testAssert.eq(
-        run(
+        libraryRun(
             table.concat(
                 {
                     "local record Outer",
@@ -1615,11 +1632,11 @@ function M.aMetamethodOnAnInstanceIsRefused()
         "\n"
     )
     testAssert.eq(
-        diagsOf(i64 .. table.concat({"", "local x = I64(v = 1)", "x.__tostring = tostring",}, "\n")),
+        libraryDiags(i64 .. table.concat({"", "local x = I64(v = 1)", "x.__tostring = tostring",}, "\n")),
         "NUPP2004:6"
     )
     -- and on the table it is the installation
-    assertClean(
+    libraryClean(
         i64 .. table.concat(
             {"", "I64.__tostring = function(self: I64): string", "   return tostring(self.v)", "end",},
             "\n"
@@ -1642,9 +1659,9 @@ function M.aRecordsTableHasItsOwnTypeWitness()
         },
         "\n"
     )
-    assertClean(foo .. table.concat({"", "local witness: Type<Foo> = Foo", "return witness",}, "\n"))
+    libraryClean(foo .. table.concat({"", "local witness: Type<Foo> = Foo", "return witness",}, "\n"))
     -- and the members are reached through the witness
-    assertClean(
+    libraryClean(
         foo .. table.concat(
             {
                 "",
@@ -1656,10 +1673,12 @@ function M.aRecordsTableHasItsOwnTypeWitness()
         )
     )
     testAssert.eq(
-        diagsOf(foo .. table.concat({"", "local witness: Type<Foo> = Foo", "local missing = witness.nosuch",}, "\n")),
+        libraryDiags(
+            foo .. table.concat({"", "local witness: Type<Foo> = Foo", "local missing = witness.nosuch",}, "\n")
+        ),
         "NUPP2004:8"
     )
-    testAssert.eq(diagsOf(foo .. "\nlocal raw: table = {}\nsetmetatable(raw, Foo)"), "NUPP2006:8")
+    testAssert.eq(libraryDiags(foo .. "\nlocal raw: table = {}\nsetmetatable(raw, Foo)"), "NUPP2006:8")
 end
 
 -- A record's runtime table is the metatable its instances carry, so writing a
@@ -1671,7 +1690,7 @@ function M.aContractIsInstalledOnTheRecordsOwnTable()
         "\n"
     )
     testAssert.eq(
-        run(
+        libraryRun(
             i64 .. table.concat(
                 {
                     "",
@@ -1686,9 +1705,9 @@ function M.aContractIsInstalledOnTheRecordsOwnTable()
         "I64(7)"
     )
     -- the value is held to the contract it fulfils
-    testAssert.eq(diagsOf(i64 .. "\nI64.__tostring = 42"), "NUPP2123:5")
+    testAssert.eq(libraryDiags(i64 .. "\nI64.__tostring = 42"), "NUPP2123:5")
     -- and a misspelled one is still absent, now with the spelling to reach for
-    testAssert.eq(diagsOf(i64 .. "\nI64.__totring = tostring"), "NUPP2004:5")
+    testAssert.eq(libraryDiags(i64 .. "\nI64.__totring = tostring"), "NUPP2004:5")
 end
 
 -- A generic record's contract is installed on the one table every instance
@@ -1714,11 +1733,11 @@ function M.aGenericRecordsContractIsInstalledByALiteral()
         },
         "\n"
     )
-    testAssert.eq(run(box("function(self, value: T): T") .. identity), 2)
-    testAssert.eq(run(box("function(self: Box<T>, value: T): T") .. identity), 2)
+    testAssert.eq(libraryRun(box("function(self, value: T): T") .. identity), 2)
+    testAssert.eq(libraryRun(box("function(self: Box<T>, value: T): T") .. identity), 2)
     -- the contract is the literal's slot, so an unannotated one takes its types
     testAssert.eq(
-        run(
+        libraryRun(
             box(
                 "function(self, value: T): T"
             ) .. table.concat(
@@ -1737,7 +1756,7 @@ function M.aGenericRecordsContractIsInstalledByALiteral()
     )
     -- and it still holds for every instance, not only the ones the literal names
     testAssert.eq(
-        diagsOf(
+        libraryDiags(
             box(
                 "function(self, value: T): T"
             ) .. table.concat(
@@ -1758,7 +1777,7 @@ function M.aDeclaredMetamethodIsHeldToItsContract()
         "\n"
     )
     testAssert.eq(
-        run(
+        libraryRun(
             box .. table.concat(
                 {
                     "function Box.__call<T>(self: Box<T>, value: T): T",
@@ -1774,7 +1793,7 @@ function M.aDeclaredMetamethodIsHeldToItsContract()
         2
     )
     testAssert.eq(
-        diagsOf(box .. "function Box.__call<T>(self: Box<T>, value: T): string\n   return \"x\"\nend"),
+        libraryDiags(box .. "function Box.__call<T>(self: Box<T>, value: T): string\n   return \"x\"\nend"),
         "NUPP2123:5"
     )
     local v = table.concat(
@@ -1788,7 +1807,7 @@ function M.aDeclaredMetamethodIsHeldToItsContract()
         },
         "\n"
     )
-    assertClean(
+    libraryClean(
         v .. table.concat(
             {
                 "function V.__add(a: V, b: V): V",
@@ -1801,13 +1820,13 @@ function M.aDeclaredMetamethodIsHeldToItsContract()
             "\n"
         )
     )
-    testAssert.eq(diagsOf(v .. "function V:__len(): string\n   return \"x\"\nend"), "NUPP2123:6")
-    testAssert.eq(diagsOf(v .. "function V.__add(a: V, b: integer): V\n   return a\nend"), "NUPP2123:6")
+    testAssert.eq(libraryDiags(v .. "function V:__len(): string\n   return \"x\"\nend"), "NUPP2123:6")
+    testAssert.eq(libraryDiags(v .. "function V.__add(a: V, b: integer): V\n   return a\nend"), "NUPP2123:6")
 end
 
 function M.setContractRefusesIncompatibleMetamethodsAndArguments()
     testAssert.eq(
-        diagsOf(
+        libraryDiags(
             [[
 local record Broken is Set<string>
     metamethod __contains: function(self, element: integer): boolean
@@ -1936,12 +1955,12 @@ function M.anAnnotatedMetatableIsHeldToTheSameRules()
         {"local record I64", "   v: integer", "   metamethod __tostring: function(self): string", "end",},
         "\n"
     )
-    testAssert.eq(diagsOf(i64 .. "\nlocal mt: metatable<I64> = {__tostring = 42}" .. "\nreturn mt"), "NUPP2123:5")
+    testAssert.eq(libraryDiags(i64 .. "\nlocal mt: metatable<I64> = {__tostring = 42}" .. "\nreturn mt"), "NUPP2123:5")
     testAssert.eq(
-        diagsOf(i64 .. table.concat({"", "local mt: metatable<I64> = {}", "mt = {__tostirng = tostring}",}, "\n")),
+        libraryDiags(i64 .. table.concat({"", "local mt: metatable<I64> = {}", "mt = {__tostirng = tostring}",}, "\n")),
         "NUPP2118:6"
     )
-    assertClean(
+    libraryClean(
         i64 .. table.concat(
             {
                 "",
@@ -1971,7 +1990,7 @@ function M.anIndexTableIsHeldToTheMembersItStandsIn()
         "\n"
     )
     testAssert.eq(
-        diagsOf(
+        libraryDiags(
             counter .. table.concat(
                 {"", "setmetatable(c, {__index = {label = function(self: Counter): integer", "   return 1", "end}})",},
                 "\n"
@@ -1979,7 +1998,7 @@ function M.anIndexTableIsHeldToTheMembersItStandsIn()
         ),
         "NUPP2123:6"
     )
-    assertClean(
+    libraryClean(
         counter .. table.concat(
             {
                 "",
@@ -2093,7 +2112,7 @@ end
 -- Nothing here can see what a function returns, so a computed metatable stays
 -- gradual, which is what the documentation has always promised.
 function M.aComputedMetatableStaysGradual()
-    assertClean(
+    libraryClean(
         table.concat(
             {
                 "local record R",
@@ -2127,7 +2146,7 @@ function M.aBoundedReceiverCarriesItsContractIntoTheRegistrar()
         "\n"
     )
     testAssert.eq(
-        diagsOf(
+        libraryDiags(
             event .. table.concat(
                 {
                     "",
@@ -2142,7 +2161,7 @@ function M.aBoundedReceiverCarriesItsContractIntoTheRegistrar()
         "NUPP2208:9 NUPP2123:9"
     )
     testAssert.eq(
-        diagsOf(
+        libraryDiags(
             event .. table.concat(
                 {
                     "",
@@ -2298,7 +2317,7 @@ function M.constructorsInitializeFieldsOnEveryReturningPath()
         "repeat if flag then break end; self.x = 1 until true",
         "repeat if flag then continue end; self.x = 1 until true",
         "local function later() self.x = 1 end",
-        "local self: any = {}; self.x = 1",
+        "do local self: any = {}; self.x = 1 end",
         "self = {} as any; self.x = 1",
         "goto done; self.x = 1; ::done::",
         "if flag then return end; while true do end",
@@ -2361,8 +2380,10 @@ return (R(true)).x + (R(false)).x
 local record R
     x: integer = 3
     constructor(self)
-        local self: any = {}
-        return
+        do
+            local self: any = {}
+            return
+        end
     end
 end
 return (R()).x
@@ -2546,6 +2567,171 @@ local record R
     end
 end
 ]]), "NUPP2208:3")
+end
+
+-- A method named for an operator is held to the operator's shape, and once it
+-- fits, applying the operator to a value of the record answers what it does.
+function M.operatorMethodsAreHeldToTheirOperator()
+    local function record(body)
+        return "local record V\n    x: integer\n" .. body .. "end\n"
+    end
+
+    assertClean(
+        record(
+            [[
+    function __add(self, other: V): V
+        return V(x = self.x + other.x)
+    end
+    function __eq(self, other: V): boolean
+        return self.x == other.x
+    end
+    function __hash(self): uint64
+        return 1ULL
+    end
+    function __len(self): integer
+        return self.x
+    end
+    function __call(self, k: integer): string
+        return tostring(k)
+    end
+]]
+        )
+        .. "local v = V(x = 1)\nlocal w: V = v + v\nlocal n: integer = #v\nlocal s: string = v(2)\n"
+        .. "return w, n, s, v == w\n"
+    )
+    -- an operator's result is whatever the method returns
+    assertClean(
+        record(
+            [[
+    function __add(self, other: V): integer
+        return other.x
+    end
+]]
+        ) .. "local n: integer = V(x = 1) + V(x = 2)\nreturn n\n"
+    )
+    testAssert.eq(
+        diagsOf(record([[
+    function __cmp(self, other: V): boolean
+        return self.x < other.x
+    end
+]])),
+        "NUPP2118:3 NUPP2118:3"
+    )
+    -- equal values must hash alike, so one method needs the other
+    testAssert.eq(
+        diagsOf(record([[
+    function __eq(self, other: V): boolean
+        return self.x == other.x
+    end
+]])),
+        "NUPP2118:3"
+    )
+    testAssert.eq(diagsOf(record([[
+    function __unm(self, other: V): V
+        return other
+    end
+]])), "NUPP2118:3")
+    testAssert.eq(diagsOf(record([[
+    function __tostring(self): integer
+        return self.x
+    end
+]])), "NUPP2118:3")
+    testAssert.eq(
+        diagsOf(
+            record(
+                [[
+    function __add(self, other: V): V
+        return other
+    end
+]]
+            ) .. "local v = V(x = 1)\nlocal n: integer = v + v\nreturn n\n"
+        ),
+        "NUPP2001:8"
+    )
+end
+
+-- Everything a diagnostic reported about `src`, and `src` with every offered fix
+-- applied.
+local function fixed(src)
+    local result = parser.parse(src, "test.nupp")
+    testAssert.eq(#result.errors, 0, "syntax errors")
+    local codes, edits = {}, {}
+    for index, diag in ipairs(check.check(result, "test.nupp", env)) do
+        codes[index] = diag.code
+        for _, edit in ipairs(diag.fixes and diag.fixes[1] and diag.fixes[1].edits or {}) do
+            edits[#edits + 1] = edit
+        end
+    end
+    table.sort(edits, function(a, b)
+        return a.offset > b.offset
+    end)
+    for _, edit in ipairs(edits) do
+        src = src:sub(1, edit.offset - 1) .. edit.newText .. src:sub(edit.offset + edit.length)
+    end
+
+    return table.concat(codes, " "), src
+end
+
+function M.aProgramHasNoMetatables()
+    testAssert.eq(diagsOf("return setmetatable({}, {})"), "NUPP2161:1")
+    testAssert.eq(diagsOf("return _G.getmetatable({})"), "NUPP2161:1")
+    testAssert.eq(diagsOf("local get = getmetatable\nreturn get"), "NUPP2161:1")
+    testAssert.eq(
+        diagsOf("local record R\n    metamethod __lt: function(self, other: R): boolean\nend\nreturn R"),
+        "NUPP2160:2"
+    )
+    -- a program may use the names for its own functions, and the library keeps them
+    assertClean("local function rawget(n: integer): integer return n end\nreturn rawget(1)")
+    libraryClean("return setmetatable({}, {})")
+end
+
+function M.rawTableFunctionsAreRewrittenAsPlainNupp()
+    local codes, plain = fixed(
+        table.concat(
+            {
+                "local t: {[string]: integer} = {}",
+                'rawset(t, "a", 1)',
+                'print(rawget(t, "a"), rawequal(t, t), rawlen({1, 2}))',
+            },
+            "\n"
+        )
+    )
+    testAssert.eq(codes, "NUPP2162 NUPP2162 NUPP2162 NUPP2162")
+    testAssert.eq(
+        plain,
+        table.concat({"local t: {[string]: integer} = {}", 't["a"] = 1', 'print(t["a"], (t == t), #({1, 2}))',}, "\n")
+    )
+    assertClean(plain)
+end
+
+function M.anInstalledMetamethodIsRewrittenAsAMethod()
+    local codes, plain = fixed(
+        [[
+local record Span
+    size: integer
+    metamethod __len: function(self): integer
+end
+Span.__len = function(span: Span): integer
+    return span.size
+end
+return #Span(size = 3)
+]]
+    )
+    testAssert.eq(codes, "NUPP2160")
+    testAssert.eq(
+        plain,
+        [[
+local record Span
+    size: integer
+    function __len(self): integer
+    return self.size
+end
+end
+
+return #Span(size = 3)
+]]
+    )
+    testAssert.eq(run(plain), 3)
 end
 
 return M

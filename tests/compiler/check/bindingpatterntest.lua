@@ -24,7 +24,7 @@ end
 
 local function run(source)
     local result = parsed(source)
-    local checked = check.check(result, "test.nupp", env.new("."))
+    local checked = check.check(result, "test.nupp", env.new("."), check.library("bindingpatterntest"))
     testAssert.eq(#checked, 0, checked[1] and checked[1].msg or "unexpected check diagnostic")
     return program.run(result, "binding_pattern_test")
 end

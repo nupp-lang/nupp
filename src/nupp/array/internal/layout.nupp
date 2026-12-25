@@ -1,6 +1,8 @@
 @!internal
 module nupp.array.internal.layout
 
+local metatable = require("nupp.internal.metatable")
+
 local MAX_EXACT_INTEGER = 9007199254740991
 
 --- A stored top-level field in a SoA descriptor.
@@ -100,7 +102,7 @@ export record Layout
     end
 end
 
-local layoutCache: {[table]: Layout} = setmetatable({}, {__mode = "k"}) as any
+local layoutCache: {[table]: Layout} = metatable.weak("k") as any
 
 --- Converts compiler-emitted C layout facts into the public count-independent SoA
 --- descriptor. The raw layout also carries private ctype witnesses used only to build

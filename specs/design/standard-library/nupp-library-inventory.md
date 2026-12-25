@@ -40,9 +40,10 @@ the migration is open, then use the generated reference for the living API.
   [imports](../../todo/language/imports.md) says. Replace environment and
   `package` mutation with instance configuration. Remove Lua version probes and
   use explicit host capabilities where needed.
-- Let `getmetatable` observe protected behavior. Freeze the metatable at
-  installation with `setmetatable`. Enforce that freeze, ownership and
-  field types through `rawset` and all other writes.
+- Replace `setmetatable` and `getmetatable` with methods of the
+  [method protocol](../../todo/language/retire-metatables.md#design), and
+  `rawget`, `rawset`, `rawequal` and `rawlen` with indexing, `==` and `#`.
+  A `.nupp` module can't use the six names. `.lua` files keep them.
 - Restrict `debug.getinfo` to read-only function and source metadata.
   Keep `debug.traceback` and the logging, benchmark and reload modules.
   Use runtime tooling for instrumentation and compiler metadata for
@@ -169,14 +170,15 @@ entry to the public tables when it ships.
 
 | Owner | Decision | Operations | Types, fields and values |
 | --- | --- | --- | --- |
-| Global | Keep | `assert`, `error`, `ipairs`, `next`, `pairs`, `print`, `rawequal`, `rawget`, `rawlen`, `select`, `tonumber`, `tostring`, `type` | `Set` |
+| Global | Keep | `assert`, `error`, `ipairs`, `next`, `pairs`, `print`, `select`, `tonumber`, `tostring`, `type` | `Add`, `Bits`, `Close`, `Concat`, `Div`, `Drop`, `Eq`, `FromLiteral`, `FromMapLiteral`, `Hash`, `IDiv`, `Index`, `IndexMut`, `Iterable`, `Iterator`, `Len`, `Mod`, `Mul`, `Neg`, `Numeric`, `Ord`, `Pow`, `Set`, `Sub`, `ToString` |
 | Global | Keep | `warn` |  |
-| Global | Change | `collectgarbage`, `getmetatable`, `rawset`, `setmetatable` |  |
-| Global | Retire | `pcall`, `require`, `xpcall` |  |
+| Global | Change | `collectgarbage` |  |
+| Global | Retire | `getmetatable`, `pcall`, `rawequal`, `rawget`, `rawlen`, `rawset`, `require`, `setmetatable`, `xpcall` |  |
 | `assert` | Keep | `contains`, `deepeq`, `eq`, `fail`, `falsy`, `ge`, `gt`, `isnil`, `istype`, `le`, `lt`, `matches`, `ne`, `near` |  |
 | `assert` | Keep | `notcontains`, `notmatches`, `notnil`, `raises`, `truthy` |  |
 | `assert.suite` | Keep | `cases`, `fact`, `fixture`, `isnotexecuted`, `isskip`, `metric`, `notexecuted`, `notexecutedreason`, `requirecapability`, `skip`, `skipreason`, `work` |  |
 | `Set` | Keep | `__len` |  |
+| `nupp.protocol` | Keep | `combine`, `compare`, `hash` |  |
 
 ## Collections and text
 

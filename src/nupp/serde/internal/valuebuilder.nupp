@@ -43,6 +43,7 @@ module nupp.serde.internal.valuebuilder
 
 const utf8 = require("utf8")
 const {type Span} = require("bytes.span")
+local metatable = require("nupp.internal.metatable")
 
 ----------------------------------------------------------------------------
 -- Reading encoded values
@@ -930,7 +931,7 @@ function valuebuilder.close(builder: any): nil
     end
     local marker = frame.kind == 5 and builder.arrayMarker or builder.objectMarker
     if marker ~= nil then
-        setmetatable(frame.value, marker)
+        metatable.set(frame.value, marker)
     end
     stack[#stack] = nil
     put(builder, frame.value)

@@ -18,6 +18,8 @@ object identity is transferred between states.
 ]]
 module nupp.suspension.cancellation
 
+local metatable = require("nupp.internal.metatable")
+
 local TaskCancellationMT: any = {}
 TaskCancellationMT.__index = TaskCancellationMT
 
@@ -30,11 +32,11 @@ function TaskCancellationMT.__tostring(self: any): string
 end
 
 local function taskCancellation(operation: string, reason: string?): any
-    return setmetatable({operation = operation, reason = reason,}, TaskCancellationMT)
+    return metatable.set({operation = operation, reason = reason,}, TaskCancellationMT)
 end
 
 local function isTaskCancellation(value: any): boolean
-    return getmetatable(value) == TaskCancellationMT
+    return metatable.get(value) == TaskCancellationMT
 end
 
 --- Creates a cancellation value with the canonical state-local identity.

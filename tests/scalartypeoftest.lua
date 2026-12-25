@@ -59,6 +59,7 @@ local function catalog(module)
 
     return program.describe(
         {
+            actualmodule("nupp.internal.metatable"),
             actualmodule("nupp.runtime.libraryvalues"),
             actualmodule("nupp.runtime.setoperations"),
             actualmodule("nupp.runtime.setoperators"),

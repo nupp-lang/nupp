@@ -13,7 +13,7 @@ end
 -- when it is made, so a row's reference is its identity for as long as the
 -- pool lives.
 local function same(a: Row, b: Row): boolean
-    return rawequal(a, b)
+    return a == b
 end
 
 -- Bytes allocated while `body` ran, with the collector stopped: the count

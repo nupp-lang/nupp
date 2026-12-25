@@ -246,7 +246,7 @@ function legacy.add(value: legacy.Count): number
    return legacy.answer + value
 end
 
-export = setmetatable(legacy, {__call = function(self, value) return self.add(value) end})
+export = legacy
 ]],
         },
         function(dir)
@@ -266,7 +266,6 @@ export = setmetatable(legacy, {__call = function(self, value) return self.add(va
             removeLoader()
             package.loaded.legacy = nil
             testAssert.eq(legacy.add(2), 42)
-            testAssert.eq(legacy(2), 42, "the migration boundary preserves the table metatable")
             legacy.answer = 50
             testAssert.eq(legacy.add(2), 52, "the migration boundary preserves the module table's identity")
         end
@@ -1203,27 +1202,26 @@ function M.aCallableModuleForwardsTheBuiltinAssertContract()
             ] = [[
 module callableprobe
 
-local interface Callable
+local type BuiltinAssert = function<A...>(A...): A...
+local original = assert as BuiltinAssert
+local record Callable
     equal: function(any, any, string?): any
     suite: {
         skip: function(string): never,
         isSkip: function(any): boolean,
         skipReason: function(any): string?,
     }
-    metamethod __call: function<A...>(self, A...): A...
+    function __call<A...>(self, ...: A...): A...
+        return original(...)
+    end
 end
 
-local type BuiltinAssert = function<A...>(A...): A...
-local original = rawget(_G, "assert") as BuiltinAssert
 local helper = require("assert")
-local value = {
-    equal = helper.eq,
-    suite = {skip = helper.suite.skip, isSkip = helper.suite.isskip, skipReason = helper.suite.skipreason},
-} as Callable
 
-export = setmetatable(value, {__call = function<A...>(_self: Callable, ...: A...): A...
-    return original(...)
-end})
+export = Callable(
+    equal = helper.eq,
+    suite = {skip = helper.suite.skip, isSkip = helper.suite.isskip, skipReason = helper.suite.skipreason}
+)
 ]],
             [
                 "src/callableconsumer.nupp"
@@ -1285,13 +1283,14 @@ export const result = true
     )
 end
 
+-- The standard library builds these two shapes. A program has no metatables.
 function M.anArrayModuleKeepsMethodsInItsMetatable()
     withProject(
         {
             [
-                "src/argvprobe.nupp"
+                "src/nupp/fixtures/argvprobe.nupp"
             ] = [[
-module argvprobe
+module nupp.fixtures.argvprobe
 
 export type TokenKind = string
 local methods = {parse = function(value: string): string return value end}
@@ -1309,8 +1308,8 @@ export = setmetatable(argv, {__index = methods})
             ] = [[
 module argvconsumer
 
-local argv = require("argvprobe")
-const {type TokenKind, type Candidate} = require("argvprobe")
+local argv = require("nupp.fixtures.argvprobe")
+const {type TokenKind, type Candidate} = require("nupp.fixtures.argvprobe")
 local chosen: Candidate = argv.Candidate(value = "choice")
 assert(chosen.value == "choice")
 local count: integer = #argv
@@ -1324,8 +1323,8 @@ export const result = true
             local env = projectEnv(dir)
             local removeLoader = installProject(env)
             local ok, problem = pcall(function()
-                local argv = require("argvprobe")
-                testAssert.eq(require("argvprobe"), argv, "the exported array has one module identity")
+                local argv = require("nupp.fixtures.argvprobe")
+                testAssert.eq(require("nupp.fixtures.argvprobe"), argv, "the exported array has one module identity")
                 testAssert.eq(require("argvconsumer").result, true)
                 testAssert.eq(rawget(argv, "parse"), nil)
                 testAssert.eq(argv.parse, getmetatable(argv).__index.parse)
@@ -1346,7 +1345,7 @@ export const result = true
                 testAssert.eq(#argv, 2)
             end)
             removeLoader()
-            package.loaded.argvprobe = nil
+            package.loaded["nupp.fixtures.argvprobe"] = nil
             package.loaded.argvconsumer = nil
             if not ok then
                 error(problem, 0)
@@ -1356,7 +1355,7 @@ export const result = true
 end
 
 local ARRAY_PROVIDER = [[
-module arrayprovider
+module nupp.fixtures.arrayprovider
 
 local methods = {}
 interface methods.Named
@@ -1375,13 +1374,13 @@ export = setmetatable(argv, {__index = methods})
 function M.anArrayExportPublishesItsMethodTableProviders()
     withProject(
         {
-            ["src/arrayprovider.nupp"] = ARRAY_PROVIDER,
+            ["src/nupp/fixtures/arrayprovider.nupp"] = ARRAY_PROVIDER,
             [
                 "src/arrayconsumer.nupp"
             ] = [[
 module arrayconsumer
-local api = require("arrayprovider")
-const {type Named} = require("arrayprovider")
+local api = require("nupp.fixtures.arrayprovider")
+const {type Named} = require("nupp.fixtures.arrayprovider")
 @derive(api.NamedRecord)
 local record Value
     text: string
@@ -1395,17 +1394,21 @@ export const result = true
 ]],
         },
         function(dir)
-            local parsed = parser.parse(ARRAY_PROVIDER, dir .. "/src/arrayprovider.nupp")
+            local parsed = parser.parse(ARRAY_PROVIDER, dir .. "/src/nupp/fixtures/arrayprovider.nupp")
             testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
-            local found = header.of(dir .. "/src/arrayprovider.nupp", "arrayprovider", parsed)
+            local found = header.of(
+                dir .. "/src/nupp/fixtures/arrayprovider.nupp",
+                "nupp.fixtures.arrayprovider",
+                parsed
+            )
             testAssert.eq(found.moduleLocal, "methods")
             testAssert.eq(found.declarations[1].name, "Named")
             testAssert.eq(found.declarations[1].visibility, "module")
             local env = projectEnv(dir)
             local removeLoader = installProject(env)
             local ok, problem = pcall(function()
-                local api = require("arrayprovider")
-                testAssert.eq(require("arrayprovider"), api)
+                local api = require("nupp.fixtures.arrayprovider")
+                testAssert.eq(require("nupp.fixtures.arrayprovider"), api)
                 testAssert.eq(require("arrayconsumer").result, true)
                 testAssert.eq(rawget(api, "NamedRecord"), nil, "the derive provider stays erased")
                 testAssert.eq(rawget(api, "derivedName"), nil)
@@ -1421,7 +1424,7 @@ export const result = true
                 testAssert.eq(json.encode(api), json.encode({"one", "two"}))
             end)
             removeLoader()
-            package.loaded.arrayprovider, package.loaded.arrayconsumer = nil, nil
+            package.loaded["nupp.fixtures.arrayprovider"], package.loaded.arrayconsumer = nil, nil
             if not ok then
                 error(problem, 0)
             end

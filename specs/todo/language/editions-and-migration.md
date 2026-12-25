@@ -207,11 +207,10 @@ its workspace manifest on it.
 
 ### Order after retire-metatables
 
-The flip also rewrites code that `retire-metatables` changes, and the
-language core contract takes its method protocol as given. That spec is on
-the `retire-metatables` branch and not yet on `main`, so a
-`Depends on spec:` link to it cannot resolve. The first task waits on it
-by hand instead.
+The flip also rewrites code that
+[`retire-metatables`](retire-metatables.md#metatables-replace) changes, and
+the language core contract takes its method protocol as given. The first
+task waited on that phase by hand.
 
 <!-- task-graph -->
 ```mermaid
@@ -273,7 +272,7 @@ graph TD
 ## Tasks
 
 - [ ] `edition-semantics` Teach the current compiler the new edition (**PHASE**)
-  - [ ] `edition-metatables-landed` Wait for retire-metatables on main (**MANUAL**)
+  - [x] `edition-metatables-landed` Wait for retire-metatables on main (**MANUAL**)
     - `specs/todo/language/retire-metatables.md` or its `done` copy exists
       on `main`, and its first phase has landed.
   - [x] `edition-manifest-key` Declare a package's edition (R1)

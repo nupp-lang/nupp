@@ -37,6 +37,7 @@ local targetLayout = require("nupp.compiler.targetlayout")
 local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local indexedViews = require("nupp.compiler.types.indexedviews")
 local state = require("nupp.compiler.check.state")
+local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 
 local isA = relations.isA
 local packIsA = relations.packIsA
@@ -1041,7 +1042,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             if tok then
                 local modname = node.requiredModule
                 if modname then
-                    if moduleaccess.refuse(c, modname, tok) then
+                    if not (node as any).inserted and moduleaccess.refuse(c, modname, tok) then
                         return T.any
                     end
 
@@ -2117,6 +2118,9 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             return T.any
         end
         local ot = c.infer(receiver)
+        if protocolrewrite.primitiveCall(node, ot) then
+            return c.infer(node)
+        end
         if c.edition == 2 then
             -- What a method makes or reports is passed through the function that
             -- checks it or moves its positions, and the call is typed as one.

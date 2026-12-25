@@ -231,7 +231,7 @@ function M.inlineStructMethodsUseTheFfiMetatypeNamespace()
                 )
             )
         ),
-        "NUPP2118:3"
+        "NUPP2118:3 NUPP2160:3"
     )
 end
 

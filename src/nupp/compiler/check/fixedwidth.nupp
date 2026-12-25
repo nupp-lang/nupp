@@ -12,6 +12,7 @@ local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 local fixed = require("nupp.compiler.types.fixedwidth")
 local state = require("nupp.compiler.check.state")
+local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 
 local isA = relations.isA
 
@@ -182,6 +183,10 @@ export function install(c: state.Checker): Ops
     --- the slot outlives the statement: a struct field, an array element, or a
     --- struct construction.
     ops.fits = function(source, target, node, physical)
+        local built = protocolrewrite.literal(c, node, target)
+        if built ~= nil then
+            return built, nil, not built
+        end
         if physical then
             -- A Lua string converts to `const char *` for the length of a call. A
             -- field or array slot outlives the call, and the pointer it keeps

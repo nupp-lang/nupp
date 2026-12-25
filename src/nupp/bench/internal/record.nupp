@@ -10,6 +10,8 @@ once at each public library call. User payloads are never recursively traversed.
 ]]
 module nupp.bench.internal.record
 
+local metatable = require("nupp.internal.metatable")
+
 local names: {
     {string}
 } = {
@@ -58,9 +60,9 @@ local function copy(value: any): any
     for key, item in pairs(value) do
         result[key] = item
     end
-    local marker = getmetatable(value)
+    local marker = metatable.get(value)
     if type(marker) == "table" then
-        setmetatable(result, marker)
+        metatable.set(result, marker)
     end
 
     return result

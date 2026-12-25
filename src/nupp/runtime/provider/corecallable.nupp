@@ -1,6 +1,8 @@
 @!internal
 module nupp.runtime.provider.corecallable
 
+local metatable = require("nupp.internal.metatable")
+
 -- Canonical core representation of main's consuming callable protocol.
 -- A successful call hands captures to the body's checked lexical owners.
 local function destroy(entry: any, index: integer): nil
@@ -29,7 +31,7 @@ local function failure(errors: {any}, count: integer): any
         return primary
     end
 
-    return setmetatable({primary = primary, suppressed = suppressed}, {
+    return metatable.set({primary = primary, suppressed = suppressed}, {
         __tostring = function(value: any): string
             local text = tostring(value.primary)
             for _, reason in ipairs(value.suppressed) do
@@ -70,7 +72,7 @@ export function create(body: any, captured: any): any
         end
     end
 
-    return setmetatable({__nuppRelease = release}, {
+    return metatable.set({__nuppRelease = release}, {
         __call = function(_: any, ...: any): ...any
             if not active then
                 error("nupp: affine closure was already called or dropped", 2)

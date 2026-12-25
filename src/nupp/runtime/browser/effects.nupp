@@ -12,19 +12,20 @@ module nupp.runtime.browser.effects
 -- the coroutines relaying to it may park.
 
 local json = require("nupp.runtime.provider.lunajson")
+local metatable = require("nupp.internal.metatable")
 local effects = {}
 local nextId: integer = 1
 local queued: {any} = {}
 local waiting: {[integer]: any} = {}
 local hostTurns: integer = 0
 local browserHost: any = rawget(_G, "__nuppBrowser")
-local relays: any = setmetatable({}, {__mode = "k"})
+local relays: any = metatable.weak("k")
 -- The text of a request its provider will not change once queued, so the frame
 -- reuses it instead of encoding the request a second time. Under emulation that
 -- second encode cost as much as the rest of the guest's work for the request.
 -- A provider that adds to a queued request (the worker pool batches submissions
 -- into one until it ships) leaves it out.
-local frozenText: any = setmetatable({}, {__mode = "k"})
+local frozenText: any = metatable.weak("k")
 
 -- One frame carries at most this much: the guest's text slot is one MiB and the
 -- bridge adds lease descriptors beside the requests, the lent bytes share a

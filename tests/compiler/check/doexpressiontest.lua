@@ -368,17 +368,18 @@ local trail = {}
 local stored = 0
 local written: any = nil
 local original: any = nil
-original = setmetatable({}, {
-    __index = function(receiver, key)
+local record Watched
+    function __index(self, key: string): integer
         trail[#trail + 1] = "read:" .. key
         return 2
-    end,
-    __newindex = function(receiver, key, value)
+    end
+    function __newindex(self, key: string, value: integer): nil
         trail[#trail + 1] = "write:" .. key
-        written = receiver
+        written = self
         stored = value
-    end,
-})
+    end
+end
+original = Watched()
 local target: any = original
 local key = "before"
 local function base(): any

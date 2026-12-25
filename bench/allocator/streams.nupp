@@ -135,7 +135,7 @@ local function run(mode: string, observe: boolean): Metrics
     return {backing = budget and budget.allocations or requests, requests = requests, peak = peak, between = between}
 end
 
-local arguments = (rawget(_G, "arg") or {}) as {string}
+local arguments = (_G["arg"] or {}) as {string}
 local mode = arguments[1]
 assert(mode == "fresh" or mode == "reuse" or mode == "arena", "choose fresh, reuse, or arena")
 local cycles = assert(math.tointeger(tonumber(arguments[2] or "1")))

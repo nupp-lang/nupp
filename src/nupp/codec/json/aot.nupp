@@ -5,6 +5,7 @@ module nupp.codec.json.aot
 local writerprotocol = require("nupp.codec.json.internal.writerprotocol")
 
 local numberSyntax = require("nupp.codec.json.number")
+local metatable = require("nupp.internal.metatable")
 
 --[[
 Native AOT implementation of the `data.json` API 2 contract.
@@ -54,16 +55,16 @@ local SERDE_MARKERS = {
     SERDE_UNION,
 }
 local ENCODED_VALUE, ENCODED_STRING = {}, {}
-local encodedStrings: any = setmetatable({}, {__mode = "v"})
-local verifiedStrings: any = setmetatable({}, {__mode = "v"})
+local encodedStrings: any = metatable.weak("v")
+local verifiedStrings: any = metatable.weak("v")
 
-json.NULL = setmetatable({}, {
+json.NULL = metatable.set({}, {
     __tostring = function(): string
         return "null"
     end
 })
-json.EMPTY_ARRAY = setmetatable({}, ARRAY_MARKER)
-json.EMPTY_OBJECT = setmetatable({}, OBJECT_MARKER)
+json.EMPTY_ARRAY = metatable.set({}, ARRAY_MARKER)
+json.EMPTY_OBJECT = metatable.set({}, OBJECT_MARKER)
 
 -- A raise from inside the compiled builder carries the chunk and line of the
 -- Lua code that called the decoder. What reaches the caller describes its
@@ -117,7 +118,7 @@ function json.decode(text: string, nullvalue: any?): any
 end
 
 local function classify(value: any): (string, integer)
-    local marker = getmetatable(value)
+    local marker = metatable.get(value)
     local count: integer, highest: integer = 0, 0
     local numbers, strings = false, false
     for key in pairs(value) do
@@ -251,7 +252,7 @@ local function quote(value: string): string
 end
 
 local function encodedBytes(value: any): string?
-    local marker = getmetatable(value)
+    local marker = metatable.get(value)
     if marker == ENCODED_VALUE or marker == ENCODED_STRING then
         return value.bytes as string
     end
@@ -342,7 +343,7 @@ end
 function json.asArray(value: any): any
     writerprotocol.array(value)
 
-    return setmetatable(value, ARRAY_MARKER)
+    return metatable.set(value, ARRAY_MARKER)
 end
 
 function json.asObject(value: any): any
@@ -355,7 +356,7 @@ function json.asObject(value: any): any
         end
     end
 
-    return setmetatable(value, OBJECT_MARKER)
+    return metatable.set(value, OBJECT_MARKER)
 end
 
 function json.arrayOf(shape: any?): table
@@ -691,14 +692,14 @@ function json.decodeSerde(schema: any, text: string): (any?, string?)
 end
 
 function json.encoded(value: any, nullvalue: any?): any
-    return setmetatable({bytes = json.encode(value, nullvalue)}, ENCODED_VALUE)
+    return metatable.set({bytes = json.encode(value, nullvalue)}, ENCODED_VALUE)
 end
 
 function json.numberToken(text: string): any
     if not numberSyntax.valid(text) then
         error("a JSON number token is required", 2)
     end
-    return setmetatable({bytes = text}, ENCODED_VALUE)
+    return metatable.set({bytes = text}, ENCODED_VALUE)
 end
 
 function json.encodedString(value: string): any
@@ -706,19 +707,19 @@ function json.encodedString(value: string): any
     if prior ~= nil then
         return prior
     end
-    local result = setmetatable({bytes = quote(value)}, ENCODED_STRING)
+    local result = metatable.set({bytes = quote(value)}, ENCODED_STRING)
     encodedStrings[value] = result
 
     return result
 end
 
 function json.fragment(bytes: string): any
-    return setmetatable({bytes = bytes,}, ENCODED_VALUE)
+    return metatable.set({bytes = bytes,}, ENCODED_VALUE)
 end
 
 function json.verified(text: string): any
     json.decode(text, json.NULL)
-    return setmetatable({bytes = text}, ENCODED_VALUE)
+    return metatable.set({bytes = text}, ENCODED_VALUE)
 end
 
 function json.verifiedString(text: string): any
@@ -730,7 +731,7 @@ function json.verifiedString(text: string): any
     if type(value) ~= "string" then
         error("a verified JSON string is required", 2)
     end
-    local result = setmetatable({bytes = text}, ENCODED_STRING)
+    local result = metatable.set({bytes = text}, ENCODED_STRING)
     verifiedStrings[text] = result
 
     return result

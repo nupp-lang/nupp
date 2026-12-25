@@ -4,6 +4,7 @@ local fs = require("nupp.compiler.fs")
 local deps = require("nupp.tools.build.deps")
 local stable = require("nupp.compiler.stable")
 local buildLibraries = require("nupp.tools.build.libraries")
+local metatable = require("nupp.internal.metatable")
 local reuse = {}
 
 --- Prefixes of variables a CI service sets for its own bookkeeping, which it
@@ -97,7 +98,7 @@ local function rewriteStrings(value: any, rewrite: function(string): string): an
         copy[rewriteStrings(key, rewrite)] = rewriteStrings(item, rewrite)
     end
 
-    return setmetatable(copy, getmetatable(value))
+    return metatable.set(copy, metatable.get(value))
 end
 
 --- A record as it is kept: every path under `root` written from ROOT_MARK.

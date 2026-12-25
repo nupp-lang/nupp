@@ -17,6 +17,7 @@ key bottom-up never cycles.
 module nupp.compiler.types
 
 local numbertext = require("nupp.compiler.numbertext")
+local metatables = require("nupp.internal.metatable")
 
 local types = {}
 
@@ -1104,7 +1105,7 @@ local arena: {[string]: types.Type} = {}
 local packArena: {[string]: types.Pack} = {}
 local packVarArena: {[string]: types.PackVar} = {}
 local capabilityArena: {[string]: types.Capability} = {}
-local capabilityIdentity = setmetatable({}, {__mode = "k"})
+local capabilityIdentity = metatables.weak("k")
 local nextCapabilityIdentity: integer = 0
 local identityNamespace = ""
 local constArena: {[string]: types.ConstTerm} = {}
@@ -1708,9 +1709,9 @@ end
 --- and over. What a union of two is depends only on their identities, ids and names,
 --- none of which change once a type exists, and on the arena, which only grows, so the
 --- same two give the same union for the life of the process.
-local unionPairs: {[types.Type]: {[types.Type]: types.Type}} = setmetatable({}, {
-    __mode = "k"
-}) as {[types.Type]: {[types.Type]: types.Type}}
+local unionPairs: {
+    [types.Type]: {[types.Type]: types.Type}
+} = metatables.weak("k") as {[types.Type]: {[types.Type]: types.Type}}
 
 function types.union(members: {types.Type}): types.Type
     if #members ~= 2 then
@@ -1727,7 +1728,7 @@ function types.union(members: {types.Type}): types.Type
     end
     local made = unionOf(members)
     if not known then
-        known = setmetatable({}, {__mode = "k"}) as {[types.Type]: types.Type}
+        known = metatables.weak("k") as {[types.Type]: types.Type}
         unionPairs[first] = known
     end
     known[second] = made

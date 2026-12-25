@@ -79,7 +79,7 @@ local function runVmPrimitiveProbe()
                 dir .. "/main.nupp",
                 [[
 module main
-assert(rawget(_G, "__nupp_load_image") ~= nil, "the primitive probe runs on the VM")
+assert(_G.__nupp_load_image ~= nil, "the primitive probe runs on the VM")
 local cli = require("io.cli")
 assert(package.loaded["nupp.cli.internal.optparser"])
 assert(not package.loaded["nupp.cli.internal.decode"])

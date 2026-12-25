@@ -7567,16 +7567,16 @@ end
 
 -- The prelude's identity and rendering helpers read their argument and keep
 -- nothing, so a borrow may reach them. They were declared over plain `any`, and
--- holding a borrow at the any boundary then refused `tostring(view)` and
--- `rawequal(view, other)` alongside the stores that actually retain.
+-- holding a borrow at the any boundary then refused `tostring(view)` alongside
+-- the stores that actually retain.
 function M.aBorrowMayReachThePreludesNonRetainingHelpers()
     assertClean(
         CLOSURE_RESOURCE .. table.concat(
             {
                 "",
                 "local function probe(borrows r: ClosureResource): string",
-                "   local same = rawequal(r, r)",
-                "   local n = rawlen({})",
+                "   local same = r == r",
+                "   local n = #{}",
                 "   print(r)",
                 "   return type(r) .. tostring(r) .. tostring(same) .. tostring(n)",
                 "end",
@@ -8320,12 +8320,11 @@ local record Iterator is own.Closeable
     function close(takes self): nil
         events[#events + 1] = "close"
     end
-    metamethod __call: function(self): integer?
-end
-Iterator.__call = function(self: Iterator): integer?
-    self.current = self.current + 1
-    if self.current > 1 then return nil end
-    return self.current
+    function __call(self): integer?
+        self.current = self.current + 1
+        if self.current > 1 then return nil end
+        return self.current
+    end
 end
 for value in Iterator(current = 0) do
     events[#events + 1] = tostring(value)
