@@ -1,0 +1,85 @@
+-- The lexer's flat token output (specs/todo/compiler/incremental-core.md, task
+-- incr-tokens): kind and start-offset arrays with trivia as tokens of their own,
+-- from which every `.nupp` file in the repository reprints byte for byte.
+module nupp.compiler.syntax.flattokenstest
+
+local test = require("assert")
+local lexer = require("nupp.compiler.syntax.lexer")
+local fs = require("nupp.compiler.fs")
+
+-- The kinds and starts of `source`'s flat tokens, as "kind@start" words.
+local function described(source: string): string
+    local flat = lexer.flat(source)
+    local words: {string} = {}
+    for index = 1, flat.count do
+        words[index] = lexer.FLAT_KIND_NAMES[lexer.flatKind(flat, index)] .. "@" .. flat.starts[index]
+    end
+
+    return table.concat(words, " ")
+end
+
+export function triviaAreTokensOfTheirOwnKinds(): nil
+    test.eq(
+        described("local x = 1 -- c\n`a${b}c`\n"),
+        "local@1 whitespace@6 name@7 whitespace@8 =@9 whitespace@10 number@11 whitespace@12 "
+        .. "comment@13 whitespace@17 istringOpen@18 name@22 istringClose@23 whitespace@26 eof@27"
+    )
+    test.eq(described("\239\187\191#!/bin/nupp\nx"), "bom@1 hashbang@4 name@16 eof@17")
+    test.eq(described(""), "eof@1")
+    test.eq(described("a && !b"), "name@1 whitespace@2 and@3 whitespace@5 not@6 name@7 eof@8")
+end
+
+export function everyKindFitsAByteAndTriviaComeFirst(): nil
+    test.truthy(#lexer.FLAT_KIND_NAMES <= 255)
+    for code, name in ipairs(lexer.FLAT_KIND_NAMES) do
+        test.eq(lexer.FLAT_KIND_CODES[name], code, name .. " has one code")
+    end
+    for _, name in ipairs({"whitespace", "comment", "hashbang", "bom"}) do
+        test.truthy(lexer.FLAT_KIND_CODES[name] <= lexer.FLAT_TRIVIA_MAX)
+    end
+    test.truthy(lexer.FLAT_KIND_CODES.name > lexer.FLAT_TRIVIA_MAX)
+end
+
+export function flatTokensMatchTheTokenTables(): nil
+    local source = "local t = {a = 1, [[s]], `x${y}`}\n--[[ long\ncomment ]] return t?.a ?? 0x1F\n$bad\n"
+    local tokens = lexer.lex(source)
+    local flat, errors = lexer.flat(source)
+    test.eq(#errors, 1, "flat reports the errors lex does")
+    local at: integer = 0
+    for _, tok in ipairs(tokens) do
+        at = at + tok.triviaCount + 1
+        test.eq(lexer.FLAT_KIND_NAMES[lexer.flatKind(flat, at)], tok.kind)
+        test.eq(flat.starts[at], tok.offset)
+        test.eq(lexer.flatText(flat, at), tok.text)
+        local line, col = lexer.flatPosition(flat, tok.offset)
+        test.eq(line, tok.line, "line of " .. tok.text)
+        test.eq(col, tok.col, "column of " .. tok.text)
+    end
+    test.eq(at, flat.count, "every flat token is a token or trivia before one")
+end
+
+local function skipped(name: string, _path: string): boolean
+    return name:sub(1, 1) == "." or name == "build" or name == "node_modules"
+end
+
+export function everyNuppFileInTheRepositoryReprintsFromItsTokens(): nil
+    local files: integer = 0
+    for _, path in ipairs(fs.listFiles(".", skipped)) do
+        if path:sub(-5) == ".nupp" then
+            local source = fs.readFile(path)
+            test.truthy(source ~= nil, "readable: " .. path)
+            local flat = lexer.flat(source as string, path)
+            local starts = flat.starts
+            for index = 2, flat.count do
+                if starts[index] <= starts[index - 1] then
+                    test.fail(("%s: token %d is empty"):format(path, index - 1))
+                end
+            end
+            if lexer.flatReprint(flat) ~= source then
+                test.fail(path .. " does not reprint from its flat tokens")
+            end
+            files = files + 1
+        end
+    end
+    test.truthy(files > 1000, "found the repository's sources: " .. files)
+end

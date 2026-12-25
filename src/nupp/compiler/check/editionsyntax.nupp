@@ -13,16 +13,20 @@ module nupp.compiler.check.editionsyntax
 local lexer = require("nupp.compiler.syntax.lexer")
 local cst = require("nupp.compiler.syntax.cst")
 local state = require("nupp.compiler.check.state")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local S = require("nupp.compiler.check.syntaxreads")
+
+local type View = syntaxview.View
 
 local isToken = cst.isToken
 
 --- The first token of a node, which places what is made in its stead.
-export function firstToken(node: any): any
+export function firstToken(view: View?, node: any): any
     if isToken(node) then
         return node
     end
-    for _, child in ipairs(node) do
-        local found = firstToken(child)
+    for _, child in ipairs(S.items(view, node)) do
+        local found = firstToken(view, child)
         if found then
             return found
         end
@@ -79,7 +83,8 @@ end
 
 --- The global a name resolves to, when it is not shadowed.
 export function globalNamed(c: state.Checker, node: any): string?
-    local token = node and node.kind == "name" and node.token or nil
+    local view = c.view
+    local token = node and S.kind(view, node) == "name" and S.field(view, node, "token") or nil
     if not token then
         return nil
     end
@@ -116,8 +121,11 @@ end
 --- Make `node` the call `require(module).name(made)`, where `made` is the call
 --- `node` was. The made call keeps every field, so it is typed as it would have
 --- been; `marker` is set on both, so that typing neither rewrites it again.
-export function wrap(node: any, module: string, name: string, marker: string): nil
-    local at = firstToken(node)
+--- `node` is read from its record from then on; `made` is a copy no view
+--- indexes, so it is read from its own fields.
+export function wrap(view: View?, node: any, module: string, name: string, marker: string): nil
+    local at = firstToken(view, node)
+    syntaxview.detach(view, node)
     local made: any = {}
     for key, value in pairs(node) do
         made[key] = value

@@ -1,0 +1,104 @@
+module nupp.compiler.syntax.productions.types
+
+local declare = require("nupp.compiler.syntax.productions.declare")
+
+local production, node, nodes, token, tokens = declare.production, declare.node, declare.nodes, declare.token, declare.tokens
+
+--- Written types.
+export const productions: {declare.Production} = {
+    production("Tconst", "tconst", "`const T`, a read-only view.", {
+        node("inner", "The type it wraps."),
+    }),
+    production("Tkeyof", "tkeyof", "`keyof T` or `writekeyof T`.", {
+        node("inner"),
+    }),
+    production("Twriteof", "twriteof", "`writeof T.[K]`.", {node("inner"),}),
+    production("Tliteral", "tliteral", "A literal type: the set containing exactly one value.", {
+        token("token", "The literal."),
+    }),
+    production("Tname", "tname", "A named type, possibly dotted and possibly applied.", {
+        token("base", "The leading name."),
+        nodes("typeArgs", "Type arguments of a generic application."),
+    }),
+    production("Ttypecall", "ttypecall", "A closed or deferred `@comptime function` call in type position.", {
+        node("callee"),
+        nodes("arguments"),
+    }),
+    production("Tparen", "tparen", "A parenthesized type.", {node("inner", "The type it wraps."),}),
+    production("Tmap", "tmap", "`{[K]: V}`.", {
+        node("key", "The key type."),
+        node("value", "The value type."),
+        nodes("annotations", "Annotations attached to this structural indexer."),
+    }),
+    production("Tshape", "tshape", "`{x: T, y: U}`, a table known by its fields.", {
+        nodes("fields", "The declared fields."),
+    }),
+    production("TshapeField", "tshapeField", "A field of a shape type.", {
+        token("name", "The field's name."),
+        nodes("annotations", "Annotations attached to this structural field."),
+        node("type", "Its type."),
+    }),
+    production("Ttuple", "ttuple", "`{T, U}`, a fixed sequence.", {
+        nodes("types", "The element types, in position order."),
+        node("tail", "A computed tuple appended with `unpackof`, when present."),
+    }),
+    production("Tpack", "tpack", "A value sequence in type position, `(T, U, R...)`, `R...`, or `...T`.", {
+        nodes("types", "Fixed head types."),
+        node("tail", "A generic tail name, homogeneous tail type, or computed tuple/array type."),
+    }),
+    production("TpackUnion", "tpackUnion", "Alternative complete value sequences, `(Pack | Pack)`.", {nodes("packs"),}),
+    production("Tarray", "tarray", "`{T}`, a one-based Lua array.", {node("element", "The element type."),}),
+    production("Tfunc", "tfunc", "A function type.", {
+        node("generics", "Its generic parameters, when it has any."),
+        nodes("params", "Its parameters."),
+        nodes("rets", "Its return types, when they were written."),
+        node("paramPack"),
+        node("returnPack"),
+        node("yieldPack"),
+        node("resumePack"),
+        node("equalities", "Equalities assumed by the function body and checked at every call."),
+        node("captureBorrows", "Sources retained by the callable value rather than by one of its results."),
+    }),
+    production("TfuncParam", "tfuncParam", "A parameter of a function type.", {
+        token("modeTok", "Its ownership mode, when one was written."),
+        token("constTok", "The `const` and `function` tokens of a const-function identity parameter."),
+        token("constDomainTok"),
+        token("name", "Its name, when it was named."),
+        node("type", "Its type."),
+    }),
+    production("Topt", "topt", "`T?`, which admits nil.", {node("inner", "The type it wraps."),}),
+    production("Tptr", "tptr", "`T*`, a pointer.", {node("inner", "The pointee type."),}),
+    production("Tcarray", "tcarray", "`T[?]` and `T[N]`, contiguous zero-based C arrays.", {
+        node("element", "The element type."),
+        node("count", "The fixed length, absent for `T[?]`."),
+    }),
+    production("Tmember", "tmember", "`T.[K]`, an indexed semantic member type.", {node("object"), node("key"),}),
+    production("Tmapped", "tmapped", "`{@readonly [K in Keys]: Value}` or its write-only counterpart.", {
+        nodes("annotations", "Annotations attached to this mapped field."),
+        token("binder"),
+        node("keys"),
+        node("remap"),
+        node("value"),
+    }),
+    production("Tunion", "tunion", "`A | B`.", {nodes("types", "The members."),}),
+    production("Tintersection", "tintersection", "`A & B`.", {nodes("types", "The members."),}),
+    production("ErrorType", "errorType", "A type the parser could not make sense of.", {}),
+    production("Tpredicate", "tpredicate", "`x is T` as a return type: calling it proves something about `x`.", {
+        token("param", "The parameter it speaks about."),
+        node("type", "What it proves."),
+    }),
+    production("Tborrows", "tborrows", "`T borrows p`: the result may not outlive its sources.", {
+        node("type", "The borrowed type."),
+        tokens("params", "Every parameter it borrows from."),
+        token("param", "The first of them, which is the whole list in the common case."),
+    }),
+    production(
+        "Tpreserves",
+        "tpreserves",
+        "`T preserves p`: the result is the same capability-bearing value passed as `p`, with only its payload type changed by generic substitution or narrowing.",
+        {
+            node("type", "The result payload type."),
+            token("param", "The parameter whose complete capability is transferred to this result slot."),
+        }
+    ),
+}

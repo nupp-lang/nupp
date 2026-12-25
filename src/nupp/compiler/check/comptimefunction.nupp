@@ -12,6 +12,8 @@ local cst = require("nupp.compiler.syntax.cst")
 local hash = require("nupp.compiler.hash")
 local apiidentity = require("nupp.compiler.apiidentity")
 local T = require("nupp.compiler.types")
+local F = require("nupp.compiler.syntax.syntaxfields")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local state = require("nupp.compiler.check.state")
 
 --- Checks a declaration around the ordinary function-statement handler.
@@ -20,29 +22,32 @@ local state = require("nupp.compiler.check.state")
 --- @param helper the declaration carrying `comptime`
 --- @param checkOrdinary the function handler that checks its signature and body
 local function check(c: state.Checker, helper: any, checkOrdinary: function(any): nil): nil
-    local body = helper.body as cst.Funcbody
-    if body.generics then
-        c.diag("NUPP2411", body.generics, "generic comptime functions are not yet available")
+    local view = c.view
+    local qualified = F.FuncStmt.is(view, helper)
+    local name = syntaxview.field(view, helper, "name")
+    local helperBody = syntaxview.field(view, helper, "body")
+    local generics = F.Funcbody.generics(view, helperBody)
+    if generics then
+        c.diag("NUPP2411", generics, "generic comptime functions are not yet available")
     end
-    for _, rawParam in ipairs(body.params or {}) do
-        local param = rawParam as cst.Param
-        if param.namedVararg or not param.name then
-            c.diag("NUPP2411", rawParam, "comptime functions cannot be variadic")
+    for _, param in ipairs(F.Funcbody.params(view, helperBody) or {}) do
+        if param.namedVararg or not F.Param.name(view, param) then
+            c.diag("NUPP2411", param, "comptime functions cannot be variadic")
         end
     end
 
     helper.comptimeFunction = true
     local owner, member = nil, nil
-    if helper.kind == "funcStmt" then
-        owner, member = c.funcOwner(helper.name)
+    if qualified then
+        owner, member = c.funcOwner(name)
     end
     if helper.exported and not member then
         owner = c.moduleLocal
-        member = helper.name.base or helper.name
+        member = qualified and F.Funcname.base(view, name) or name
     end
-    local helperName = helper.kind == "localFuncStmt" and helper.name or member
+    local helperName = F.LocalFuncStmt.is(view, helper) and name or member
     if not helperName then
-        c.diag("NUPP2411", helper.name, "comptime functions must be local or direct module members")
+        c.diag("NUPP2411", name, "comptime functions must be local or direct module members")
         checkOrdinary(helper)
         return
     end
@@ -51,8 +56,8 @@ local function check(c: state.Checker, helper: any, checkOrdinary: function(any)
     markedName.comptimeFunction = true
     helper.comptimeName = markedName.text
     local helperKey = owner and owner .. "." .. markedName.text or markedName.text
-    if helper.kind == "funcStmt" and owner ~= c.moduleLocal then
-        c.diag("NUPP2411", helper.name, "an exported comptime function must be a direct member of this module")
+    if qualified and owner ~= c.moduleLocal then
+        c.diag("NUPP2411", name, "an exported comptime function must be a direct member of this module")
     end
 
     c.comptimeFunctions[helperKey] = helper
@@ -63,10 +68,7 @@ local function check(c: state.Checker, helper: any, checkOrdinary: function(any)
     checkOrdinary(helper)
     c.comptimeFunctionDepth = c.comptimeFunctionDepth - 1
 
-    if (helper.kind ~= "funcStmt" and not helper.exported)
-        or owner ~= c.moduleLocal
-        or not helper.comptimeSignature
-    then
+    if (not qualified and not helper.exported) or owner ~= c.moduleLocal or not helper.comptimeSignature then
         return
     end
 
@@ -91,7 +93,7 @@ local function check(c: state.Checker, helper: any, checkOrdinary: function(any)
         then
             c.diag(
                 "NUPP2809",
-                helper.name,
+                name,
                 "a derive provider must have signature function(types.derive.Info): types.derive.Result<I>",
                 nil,
                 {help = "I must be one existing interface, or any for self-declared members"}
@@ -131,20 +133,19 @@ local function check(c: state.Checker, helper: any, checkOrdinary: function(any)
             end
 
             local function scanRuntimeHelpers(value)
-                if type(value) ~= "table" or cst.isToken(value) then
+                if type(value) ~= "table" or syntaxview.isToken(value) then
                     return
                 end
-                if value.kind == "call"
-                    and value.obj
-                    and apiidentity.expression(c, value.obj) == "types.derive.helper"
-                then
-                    local arguments = value.args and value.args.exprs or {}
+                local callee = F.Call.is(view, value) and F.Call.obj(view, value) or nil
+                if callee and apiidentity.expression(c, callee) == "types.derive.helper" then
+                    local args = F.Call.args(view, value)
+                    local arguments = args and syntaxview.field(view, args, "exprs") or {}
                     local modulePath = arguments[1] and c.pathKey(arguments[1]) or nil
-                    local memberText = arguments[2]
-                        and arguments[2].kind == "string"
-                        and arguments[2].token
-                        and arguments[2].token.text
+                    local memberToken = arguments[2]
+                        and F.StringLit.is(view, arguments[2])
+                        and F.StringLit.token(view, arguments[2])
                         or nil
+                    local memberText = memberToken and memberToken.text or nil
                     local memberName = memberText and (memberText:match('^"(.*)"$') or memberText:match("^'(.*)'$"))
                         or nil
                     local first = modulePath and modulePath:match("^[^.]+") or nil
@@ -170,12 +171,12 @@ local function check(c: state.Checker, helper: any, checkOrdinary: function(any)
                         c.diag("NUPP2809", value, "types.derive.helper must name an exported runtime function")
                     end
                 end
-                for _, child in ipairs(value) do
+                for _, child in ipairs(syntaxview.items(view, value)) do
                     scanRuntimeHelpers(child)
                 end
             end
 
-            scanRuntimeHelpers(helper.body)
+            scanRuntimeHelpers(helperBody)
         end
     end
     c.moduleExports.comptimeFunctions[markedName.text] = sealedProgram

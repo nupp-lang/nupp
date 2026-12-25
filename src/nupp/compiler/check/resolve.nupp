@@ -27,6 +27,8 @@ local constrain = require("nupp.compiler.types.constrain")
 local relations = require("nupp.compiler.types.relations")
 local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local cst = require("nupp.compiler.syntax.cst")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local F = require("nupp.compiler.syntax.syntaxfields")
 local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
 local capabilities = require("nupp.compiler.capabilities")
@@ -184,6 +186,8 @@ export function install(c: state.Checker): nil
     local requireEdit = edits.requireEdit
     local pointerShaped = c.pointerShaped
     local functionConstCleanups: {[string]: T.Cleanup} = {}
+    local view = c.view
+    local fieldOf = syntaxview.field
 
     ---------------------------------------------------------------------
     -- Recovery and visibility
@@ -195,7 +199,7 @@ export function install(c: state.Checker): nil
         end
         if not node.foreignRecoveryReported then
             node.foreignRecoveryReported = true
-            local at = cst.firstToken(node)
+            local at = syntaxview.firstToken(view, node)
             c.diags[
                 #c.diags + 1
             ] = {
@@ -236,12 +240,12 @@ export function install(c: state.Checker): nil
     end
 
     local function writtenName(node: Node?): string?
-        if not node or node.kind ~= "tname" or node.typeArgs then
+        if not node or not F.Tname.is(view, node) or F.Tname.typeArgs(view, node) then
             return nil
         end
         local parts = {}
-        for _, child in ipairs(node) do
-            if cst.isToken(child) and child.kind == "name" then
+        for _, child in ipairs(syntaxview.items(view, node)) do
+            if syntaxview.isToken(child) and child.kind == "name" then
                 parts[#parts + 1] = child.text
             end
         end
@@ -333,8 +337,8 @@ export function install(c: state.Checker): nil
                 -- an affine alias callable in types but absent during destruction.
                 local _, entry = c.own.cleanupKeyFor(named)
                 local namedToken = nil
-                for _, child in ipairs(arg) do
-                    if cst.isToken(child) and child.kind == "name" then
+                for _, child in ipairs(syntaxview.items(view, arg)) do
+                    if syntaxview.isToken(child) and child.kind == "name" then
                         namedToken = child
                     end
                 end
@@ -359,8 +363,8 @@ export function install(c: state.Checker): nil
             end
 
             local namedToken = nil
-            for _, child in ipairs(arg) do
-                if cst.isToken(child) and child.kind == "name" then
+            for _, child in ipairs(syntaxview.items(view, arg)) do
+                if syntaxview.isToken(child) and child.kind == "name" then
                     namedToken = child
                 end
             end
@@ -408,9 +412,9 @@ export function install(c: state.Checker): nil
     --- written rather than compiled into a test nothing can pass.
     local function aliasArgumentMap(alias, node)
         local map, ordinaryAt, packAt, constAt = {}, 1, 1, 1
+        local typeArgs = fieldOf(view, node, "typeArgs")
         for position, kind in ipairs(alias.paramKinds or {}) do
-            local arg = node.typeArgs and node.typeArgs[position]
-                or alias.paramDefaults and alias.paramDefaults[position]
+            local arg = typeArgs and typeArgs[position] or alias.paramDefaults and alias.paramDefaults[position]
             if kind == "const" then
                 local cv = alias.constParams[constAt]
                 if cv then
@@ -421,13 +425,13 @@ export function install(c: state.Checker): nil
                 or not kind
                 and arg
                 and (
-                    arg.kind == "tpack"
-                    or arg.kind == "tpackUnion"
-                    or arg.kind == "tparen" and packAt <= #alias.packParams and ordinaryAt > #alias.typeParams
+                    F.Tpack.is(view, arg)
+                    or F.TpackUnion.is(view, arg)
+                    or F.Tparen.is(view, arg) and packAt <= #alias.packParams and ordinaryAt > #alias.typeParams
                 )
             then
-                local pack = arg and (arg.kind == "tparen" and T.pack({
-                    c.resolveType(arg.inner)
+                local pack = arg and (F.Tparen.is(view, arg) and T.pack({
+                    c.resolveType(F.Tparen.inner(view, arg))
                 }) or c.resolvePack(arg)) or T.pack({}, {kind = "unknown", type = T.any})
                 local pv = alias.packParams[packAt]
                 if pv then
@@ -442,8 +446,8 @@ export function install(c: state.Checker): nil
                 end
             end
         end
-        for position = #(alias.paramKinds or {}) + 1, #(node.typeArgs or {}) do
-            c.diag("NUPP2121", node.typeArgs[position], "ambiguous or surplus generic alias argument")
+        for position = #(alias.paramKinds or {}) + 1, #(typeArgs or {}) do
+            c.diag("NUPP2121", typeArgs[position], "ambiguous or surplus generic alias argument")
         end
         c.validateTypeBounds(alias.typeParams, alias.typeBounds, map, node)
 
@@ -476,19 +480,17 @@ export function install(c: state.Checker): nil
     -- A generic application means the same thing however the name was reached, so every
     -- way of resolving a type name ends here rather than only the unqualified one.
     local function applyTypeArgs(t, node)
+        local typeArgs = fieldOf(view, node, "typeArgs")
         -- Reading an `is` claim while hoisting settles nothing early: an alias's body
         -- and an application of a declaration still waiting for its body would
         -- both be snapshotted before what they are built from is filled.
-        if c.preclaiming
-            and t
-            and (t.tag == "genericAlias" or t.tag == "nominal" and t.awaitingBody and node.typeArgs)
-        then
+        if c.preclaiming and t and (t.tag == "genericAlias" or t.tag == "nominal" and t.awaitingBody and typeArgs) then
             return T.any
         end
         -- What a claim reads is the interface's own ownership, which its arguments do
         -- not change. Applying them would check their bounds against declarations
         -- whose claims this pass has not settled yet.
-        if c.preclaiming and t and t.tag == "nominal" and node.typeArgs then
+        if c.preclaiming and t and t.tag == "nominal" and typeArgs then
             return t
         end
 
@@ -531,7 +533,7 @@ export function install(c: state.Checker): nil
         -- declaration's own name means inside its body, is applied through the
         -- declaration behind it: `Node<integer>` written inside `record Node<T>` is
         -- that application and not the `Node<T>` the name alone would be.
-        if t and t.tag == "nominal" and node.typeArgs and not t.typeParams and t.origin then
+        if t and t.tag == "nominal" and typeArgs and not t.typeParams and t.origin then
             local origin = t.origin as T.Nominal
             if origin.typeParams then
                 t = origin
@@ -553,7 +555,7 @@ export function install(c: state.Checker): nil
             and t.typeParams
             and #t.typeParams > 0
             and not t.typeArgs
-            and not node.typeArgs
+            and not typeArgs
             and not node.namesADeclaration
             and insideDeclarationOf(t)
         then
@@ -578,7 +580,7 @@ export function install(c: state.Checker): nil
             while required > 0 and defaults[required] do
                 required = required - 1
             end
-            local given = #(node.typeArgs or {})
+            local given = #(typeArgs or {})
             if expected > 0 and (given > expected or given < required) then
                 c.diag(
                     "NUPP2146",
@@ -596,7 +598,7 @@ export function install(c: state.Checker): nil
                 )
             end
         end
-        if not (t and t.tag == "nominal" and t.typeParams and node.typeArgs) then
+        if not (t and t.tag == "nominal" and t.typeParams and typeArgs) then
             return t
         end
         -- A loan applies to this container, not to the types it stores. Resolving
@@ -611,7 +613,7 @@ export function install(c: state.Checker): nil
             -- A position left out falls back to what the declaration defaulted it to,
             -- before it falls back to `any`. A written position is unaffected, so a
             -- declaration with no defaults answers exactly as it did.
-            local arg = node.typeArgs[position] or defaults[position]
+            local arg = typeArgs[position] or defaults[position]
             if kind == "const" then
                 local cv = t.constParams and t.constParams[constAt]
                 if cv then
@@ -639,7 +641,7 @@ export function install(c: state.Checker): nil
         end
         if #(t.paramKinds or {}) == 0 then
             for j, tv in ipairs(t.typeParams) do
-                map[tv] = node.typeArgs[j] and c.resolveType(node.typeArgs[j]) or T.any
+                map[tv] = typeArgs[j] and c.resolveType(typeArgs[j]) or T.any
             end
         end
         c.suppressInherentOwner = priorSuppression
@@ -678,7 +680,7 @@ export function install(c: state.Checker): nil
                     local argument = tv and map[tv] or nil
                     if argument and fixedWidth.isStorageOnly(argument) then
                         c.fixedWidth.storageOnly(
-                            node.typeArgs[position] or node,
+                            typeArgs[position] or node,
                             argument,
                             "a general-purpose generic argument"
                         )
@@ -691,7 +693,7 @@ export function install(c: state.Checker): nil
                     local argument = map[tv]
                     if argument and fixedWidth.isStorageOnly(argument) then
                         c.fixedWidth.storageOnly(
-                            node.typeArgs[position] or node,
+                            typeArgs[position] or node,
                             argument,
                             "a general-purpose generic argument"
                         )
@@ -807,13 +809,14 @@ export function install(c: state.Checker): nil
 
     local function structuralCapability(node: any): string?
         local capability = nil
-        for _, application in ipairs(node.annotations or {}) do
+        for _, application in ipairs(fieldOf(view, node, "annotations") or {}) do
             local definition2, valid = c.marks.validateAnnotation(application, node)
             if definition2 and valid then
-                local written = application.name.text
+                local applied = F.AnnotationApply.name(view, application)
+                local written = applied.text
                 local annotated = written == "readonly" and "read" or "write"
                 if capability then
-                    c.diag("NUPP2118", application.name, "a structural property has only one capability annotation")
+                    c.diag("NUPP2118", applied, "a structural property has only one capability annotation")
                 else
                     capability = annotated
                 end
@@ -830,13 +833,14 @@ export function install(c: state.Checker): nil
         if not node then
             return T.any
         end
-        local kind = node.kind
+        local kind = syntaxview.kind(view, node)
         if kind == "ttypecall" then
-            local callee = node.callee
-            local calleeName = callee and callee.kind == "tname" and callee as cst.Tname or nil
+            local callee = F.Ttypecall.callee(view, node)
+            local callArgs = F.Ttypecall.arguments(view, node)
+            local calleeName = callee and F.Tname.is(view, callee) and callee as cst.Tname or nil
             local calleeParts, calleeToken = {}, nil
-            for _, child in ipairs(calleeName or {}) do
-                if cst.isToken(child) and child.kind == "name" then
+            for _, child in ipairs(calleeName and syntaxview.items(view, calleeName) or {}) do
+                if syntaxview.isToken(child) and child.kind == "name" then
                     calleeParts[#calleeParts + 1] = child.text
                     calleeToken = child
                 end
@@ -844,7 +848,7 @@ export function install(c: state.Checker): nil
             local name = table.concat(calleeParts, ".")
             local identity = apiidentity.path(c, name) or ""
             if name == "managed" or name == "alias" then
-                local argumentCount = #(node.arguments or {})
+                local argumentCount = #(callArgs or {})
                 if argumentCount ~= 1 then
                     c.diag(
                         "NUPP2421",
@@ -853,7 +857,7 @@ export function install(c: state.Checker): nil
                     )
                     return T.any
                 end
-                local payload = c.resolveType(node.arguments[1])
+                local payload = c.resolveType(callArgs[1])
                 local declared = c.lookupType(name == "managed" and "own.Managed" or "own.Alias")
                     or c.lookupType(name == "managed" and "own.Managed" or "own.Alias")
                 if not declared
@@ -875,7 +879,7 @@ export function install(c: state.Checker): nil
                 node.resolvedType = result
                 return result
             elseif name == "affine" then
-                local argumentCount = #(node.arguments or {})
+                local argumentCount = #(callArgs or {})
                 if argumentCount ~= 1 and argumentCount ~= 2 then
                     c.diag(
                         "NUPP2421",
@@ -889,7 +893,7 @@ export function install(c: state.Checker): nil
                 -- owner in a second obligation.
                 local priorSuppression = c.suppressInherentOwner
                 c.suppressInherentOwner = true
-                local representation = c.resolveType(node.arguments[1])
+                local representation = c.resolveType(callArgs[1])
                 c.suppressInherentOwner = priorSuppression
                 if argumentCount == 1 then
                     local inherent = T.inherentOwner(representation)
@@ -897,11 +901,7 @@ export function install(c: state.Checker): nil
                     node.resolvedType = result
                     return result
                 end
-                local terminal = constArgument(
-                    node.arguments[2],
-                    {name = "cleanup", domain = "function"},
-                    node.arguments[2]
-                )
+                local terminal = constArgument(callArgs[2], {name = "cleanup", domain = "function"}, callArgs[2])
                 if not terminal then
                     return T.any
                 end
@@ -922,7 +922,7 @@ export function install(c: state.Checker): nil
                 -- the call, so a round trip would only move where the error is
                 -- reported.
                 local lengthwise = identity == "types.len"
-                local argumentCount = #(node.arguments or {})
+                local argumentCount = #(callArgs or {})
                 if argumentCount ~= 3 then
                     c.diag(
                         "NUPP2421",
@@ -931,10 +931,10 @@ export function install(c: state.Checker): nil
                     )
                     return T.any
                 end
-                local base = c.resolveType(node.arguments[1])
+                local base = c.resolveType(callArgs[1])
                 local bounds: {number} = {}
                 for position = 2, 3 do
-                    local argument = node.arguments[position]
+                    local argument = callArgs[position]
                     local term = consteval.fromType(c.resolveType(argument))
                     local reduced = term and (consteval.reduce(term)) or nil
                     if not reduced or reduced.tag ~= "constLiteral" or reduced.domain ~= "integer" then
@@ -954,7 +954,7 @@ export function install(c: state.Checker): nil
                 -- The one type that has no name to resolve. Calling for it is what puts
                 -- the open member in a union, so a reader sees the decision where the
                 -- alternatives are written.
-                local argumentCount = #(node.arguments or {})
+                local argumentCount = #(callArgs or {})
                 if argumentCount ~= 0 then
                     c.diag("NUPP2421", node, ("nonexhaustive takes no arguments, got %d"):format(argumentCount))
                     return T.any
@@ -962,7 +962,7 @@ export function install(c: state.Checker): nil
                 node.resolvedType = T.open
                 return T.open
             elseif name == "pinned" then
-                local argumentCount = #(node.arguments or {})
+                local argumentCount = #(callArgs or {})
                 if argumentCount ~= 1 then
                     c.diag(
                         "NUPP2421",
@@ -971,7 +971,7 @@ export function install(c: state.Checker): nil
                     )
                     return T.any
                 end
-                local representation = c.resolveType(node.arguments[1])
+                local representation = c.resolveType(callArgs[1])
                 if not pointerShaped(representation) then
                     c.diag("NUPP2602", node, "pinned(T) requires a pointer-shaped T")
                 end
@@ -1038,22 +1038,22 @@ export function install(c: state.Checker): nil
                 return T.any
             end
             local body = helper.body as cst.Funcbody
-            local params = body and body.params or {}
+            local params = body and fieldOf(view, body, "params") or {}
             local parameterCount = #(helperType.params or {})
-            if parameterCount ~= #(node.arguments or {}) then
+            if parameterCount ~= #(callArgs or {}) then
                 c.diag(
                     "NUPP2421",
                     node,
                     (
                         "type function %q expects %d argument%s, got %d"
-                    ):format(name, parameterCount, parameterCount == 1 and "" or "s", #(node.arguments or {}))
+                    ):format(name, parameterCount, parameterCount == 1 and "" or "s", #(callArgs or {}))
                 )
                 return T.any
             end
             local arguments = {}
             local deferredArguments: {T.ComptimeArgument} = {}
             local open = false
-            for position, argumentNode in ipairs(node.arguments or {}) do
+            for position, argumentNode in ipairs(callArgs or {}) do
                 local parameter = params[position] as cst.Param
                 local expected = helperType.params[position]
                 if expected == T.type_ or expected.tag == "typeHandle" then
@@ -1074,10 +1074,12 @@ export function install(c: state.Checker): nil
                     open = open or T.hasTypevar(supplied) or T.hasProjection(supplied) or supplied.tag == "neutral"
                 elseif expected == T.typepack then
                     local packNode = argumentNode
-                    while packNode.kind == "tparen"
-                        and packNode.inner
-                        and (packNode.inner.kind == "tpack" or packNode.inner.kind == "tpackUnion") do
-                        packNode = packNode.inner
+                    while F.Tparen.is(view, packNode) do
+                        local inner = F.Tparen.inner(view, packNode)
+                        if not (inner and (F.Tpack.is(view, inner) or F.TpackUnion.is(view, inner))) then
+                            break
+                        end
+                        packNode = inner
                     end
                     local suppliedPack = c.resolvePack(packNode)
                     arguments[position] = {kind = "typepack", value = suppliedPack}
@@ -1091,7 +1093,10 @@ export function install(c: state.Checker): nil
                     local term = constArgument(
                         argumentNode,
                         {
-                            name = parameter and parameter.name and parameter.name.text or "function",
+                            name = parameter
+                            and fieldOf(view, parameter, "name")
+                            and fieldOf(view, parameter, "name").text
+                            or "function",
                             domain = "function"
                         },
                         argumentNode
@@ -1139,7 +1144,7 @@ export function install(c: state.Checker): nil
                 else
                     c.diag(
                         "NUPP2421",
-                        parameter and (parameter.type or parameter) or node,
+                        parameter and (fieldOf(view, parameter, "type") or parameter) or node,
                         "type-function parameters must be type, typepack, const function, string, boolean, or integer"
                     )
                     return T.any
@@ -1147,9 +1152,10 @@ export function install(c: state.Checker): nil
             end
             local declared = helperType.rets[1] or T.any
             if declared ~= T.type_ and declared ~= T.typepack and declared.tag ~= "typeHandle" then
+                local bodyRets = body and fieldOf(view, body, "rets")
                 c.diag(
                     "NUPP2421",
-                    body and body.rets and body.rets[1] or body or node,
+                    bodyRets and bodyRets[1] or body or node,
                     "a type-position comptime function must return type or typepack"
                 )
                 return T.any
@@ -1210,17 +1216,19 @@ export function install(c: state.Checker): nil
             node.resolvedType = result
             return result
         elseif kind == "tname" then
-            local base = node.base
+            local base = F.Tname.base(view, node)
+            local typeArgs = F.Tname.typeArgs(view, node)
             if not base then
                 return T.any
             end
             if base.kind == "nil" then
                 return T.nil_
             end
-            if #node > 1 and node[2] and node[2].kind == "." then
+            local items = syntaxview.items(view, node)
+            if #items > 1 and items[2] and items[2].kind == "." then
                 local names, lastTok = {}, nil
-                for _, child in ipairs(node) do
-                    if cst.isToken(child) and child.kind == "name" then
+                for _, child in ipairs(items) do
+                    if syntaxview.isToken(child) and child.kind == "name" then
                         names[#names + 1] = child.text
                         lastTok = child
                     end
@@ -1279,7 +1287,7 @@ export function install(c: state.Checker): nil
 
                         return T.any
                     end
-                    if node.typeArgs then
+                    if typeArgs then
                         c.diag(
                             "NUPP2134",
                             node,
@@ -1463,36 +1471,37 @@ export function install(c: state.Checker): nil
                 return T.any
             end
             local name = base.text
-            if name == "ctype" and node.typeArgs and node.typeArgs[1] then
-                return T.ctype(c.resolveType(node.typeArgs[1]))
+            if name == "ctype" and typeArgs and typeArgs[1] then
+                return T.ctype(c.resolveType(typeArgs[1]))
             end
-            if name == "type" and node.typeArgs then
+            if name == "type" and typeArgs then
                 if (c.comptimeDepth or 0) == 0 and (c.comptimeFunctionDepth or 0) == 0 then
                     c.diag("NUPP2421", node, "type<Bound> is a compiler-only result type")
                     return T.any
                 end
-                if #node.typeArgs ~= 1 then
+                if #typeArgs ~= 1 then
                     c.diag("NUPP2421", node, "type<Bound> needs exactly one result bound")
                     return T.typeHandle(T.unknown)
                 end
-                return T.typeHandle(c.resolveType(node.typeArgs[1]))
+                return T.typeHandle(c.resolveType(typeArgs[1]))
             end
-            if name == "metatable" and node.typeArgs and node.typeArgs[1] then
-                node.typeArgs[1].namesADeclaration = true
-                return T.metatable(c.resolveType(node.typeArgs[1]))
+            if name == "metatable" and typeArgs and typeArgs[1] then
+                typeArgs[1].namesADeclaration = true
+                return T.metatable(c.resolveType(typeArgs[1]))
             end
-            if name == "Type" and node.typeArgs and node.typeArgs[1] then
-                if #node.typeArgs ~= 1 then
+            if name == "Type" and typeArgs and typeArgs[1] then
+                if #typeArgs ~= 1 then
                     c.diag("NUPP2121", node, "Type<T> needs exactly one type argument")
                 end
-                node.typeArgs[1].namesADeclaration = true
-                return T.typeObject(T.unwrapOwnership(c.resolveType(node.typeArgs[1])))
+                typeArgs[1].namesADeclaration = true
+                return T.typeObject(T.unwrapOwnership(c.resolveType(typeArgs[1])))
             end
-            if name == "thread" and node.typeArgs then
-                if #node.typeArgs == 1 then
-                    local argument = node.typeArgs[1]
-                    if argument.kind == "tpack" and #argument.types == 1 and not argument.tailKind then
-                        argument = argument.types[1]
+            if name == "thread" and typeArgs then
+                if #typeArgs == 1 then
+                    local argument = typeArgs[1]
+                    local types = F.Tpack.is(view, argument) and F.Tpack.types(view, argument) or nil
+                    if types and #types == 1 and not argument.tailKind then
+                        argument = types[1]
                     end
                     local body = c.resolveType(argument)
                     if body.tag ~= "func"
@@ -1505,7 +1514,7 @@ export function install(c: state.Checker): nil
                     end
                     return T.threadOf(body)
                 end
-                if #node.typeArgs ~= 4 then
+                if #typeArgs ~= 4 then
                     c.diag(
                         "NUPP2121",
                         node,
@@ -1514,14 +1523,14 @@ export function install(c: state.Checker): nil
                     return T.any
                 end
                 return T.protocolThread(
-                    c.resolvePack(node.typeArgs[1]),
-                    c.resolvePack(node.typeArgs[2]),
-                    c.resolvePack(node.typeArgs[3]),
-                    c.resolvePack(node.typeArgs[4])
+                    c.resolvePack(typeArgs[1]),
+                    c.resolvePack(typeArgs[2]),
+                    c.resolvePack(typeArgs[3]),
+                    c.resolvePack(typeArgs[4])
                 )
             end
             local status = statusConstructors[name]
-            if status and node.typeArgs and node.typeArgs[1] and not c.lookupType(name) then
+            if status and typeArgs and typeArgs[1] and not c.lookupType(name) then
                 if not c.cdefReturn then
                     c.diag(
                         "NUPP2602",
@@ -1529,10 +1538,10 @@ export function install(c: state.Checker): nil
                         ("%s<T, N> states when a C call succeeded, so it belongs on a cdef return"):format(name)
                     )
                 end
-                local inner = c.resolveType(node.typeArgs[1])
-                local statusValue = constArgument(node.typeArgs[2], {name = "status", domain = "integer"}, node)
+                local inner = c.resolveType(typeArgs[1])
+                local statusValue = constArgument(typeArgs[2], {name = "status", domain = "integer"}, node)
                 if statusValue and statusValue.tag == "constLiteral" then
-                    node.cdefSuccess = status .. ":" .. tostring(statusValue.value)
+                    (node as any).cdefSuccess = status .. ":" .. tostring(statusValue.value)
                 end
 
                 return inner
@@ -1711,14 +1720,14 @@ export function install(c: state.Checker): nil
             end
             return T.any
         elseif kind == "tliteral" then
-            local literal = node.token
+            local literal = F.Tliteral.token(view, node)
             if not literal then
                 return T.any
             end
             local text = literal.text
             if literal.kind == "number" then
                 local value = tonumber(text)
-                if value and node.negated then
+                if value and (node as any).negated then
                     value = -value
                 end
                 if not value or value ~= math.floor(value) or math.abs(value) > 9007199254740991 then
@@ -1735,15 +1744,16 @@ export function install(c: state.Checker): nil
             end
             return T.literal(lexer.stringValue(text) or text:sub(2, -2), T.string)
         elseif kind == "tkeyof" then
-            local subject = c.resolveType(node.inner)
-            local term = T.neutral("keyof", subject, nil, node.capability)
+            local subject = c.resolveType(F.Tkeyof.inner(view, node))
+            local term = T.neutral("keyof", subject, nil, (node as any).capability)
             local reduced, reductionError = generics.reduce(term, {}, c.reducerMemo, c.reductionControl)
             if reductionError then
                 c.diag("NUPP2130", node, reductionError)
             end
             return reduced
         elseif kind == "tmember" then
-            local subject, key = c.resolveType(node.object), c.resolveType(node.key)
+            local subject = c.resolveType(F.Tmember.object(view, node))
+            local key = c.resolveType(F.Tmember.key(view, node))
             local term = T.neutral("member", subject, key, "read")
             local reduced, reductionError = generics.reduce(term, {}, c.reducerMemo, c.reductionControl)
             if reductionError then
@@ -1751,12 +1761,13 @@ export function install(c: state.Checker): nil
             end
             return reduced
         elseif kind == "twriteof" then
-            local indexed = node.inner
-            if not indexed or indexed.kind ~= "tmember" then
+            local indexed = F.Twriteof.inner(view, node)
+            if not indexed or not F.Tmember.is(view, indexed) then
                 c.diag("NUPP2130", node, "writeof requires an indexed member type such as T.[K]")
                 return T.any
             end
-            local subject, key = c.resolveType(indexed.object), c.resolveType(indexed.key)
+            local subject = c.resolveType(F.Tmember.object(view, indexed))
+            local key = c.resolveType(F.Tmember.key(view, indexed))
             local term = T.neutral("member", subject, key, "write")
             local reduced, reductionError = generics.reduce(term, {}, c.reducerMemo, c.reductionControl)
             if reductionError then
@@ -1764,11 +1775,11 @@ export function install(c: state.Checker): nil
             end
             return reduced
         elseif kind == "tconst" then
-            return T.constOf(c.resolveType(node.inner))
+            return T.constOf(c.resolveType(F.Tconst.inner(view, node)))
         elseif kind == "tcarray" then
             capabilities.demand(c, "cstorage", node)
-            local elem = c.resolveType(node.element)
-            local countNode = node.count
+            local elem = c.resolveType(F.Tcarray.element(view, node))
+            local countNode = F.Tcarray.count(view, node)
             if not countNode then
                 return T.carray(elem, nil)
             end
@@ -1787,7 +1798,7 @@ export function install(c: state.Checker): nil
         elseif kind == "tpredicate" then
             -- the value it returns is a boolean; the narrowing it licenses is recorded
             -- on the function type, not on this one
-            c.resolveType(node.type)
+            c.resolveType(F.Tpredicate.type(view, node))
             return T.boolean
         elseif kind == "tborrows" then
             -- The body returns the plain value; the borrow wrapper and the argument it
@@ -1796,26 +1807,26 @@ export function install(c: state.Checker): nil
             -- and borrows backing storage.
             local priorSuppression = c.suppressInherentOwner
             c.suppressInherentOwner = true
-            local result = c.resolveType(node.type)
+            local result = c.resolveType(F.Tborrows.type(view, node))
             c.suppressInherentOwner = priorSuppression
             return result
         elseif kind == "tpreserves" then
             -- The callable records the relation; this node contributes its payload.
-            return c.resolveType(node.type)
+            return c.resolveType(F.Tpreserves.type(view, node))
         elseif kind == "topt" then
-            return T.optional(c.resolveType(node.inner))
+            return T.optional(c.resolveType(F.Topt.inner(view, node)))
         elseif kind == "tptr" then
             capabilities.demand(c, "cstorage", node)
-            return T.ptr(c.resolveType(node.inner))
+            return T.ptr(c.resolveType(F.Tptr.inner(view, node)))
         elseif kind == "tunion" then
             local members = {}
-            for j, m in ipairs(node.types) do
+            for j, m in ipairs(F.Tunion.types(view, node)) do
                 members[j] = c.resolveType(m)
             end
             return T.union(members)
         elseif kind == "tintersection" then
             local members = {}
-            for j, m in ipairs(node.types) do
+            for j, m in ipairs(F.Tintersection.types(view, node)) do
                 members[j] = c.resolveType(m)
             end
             for j = 1, #members do
@@ -1823,8 +1834,8 @@ export function install(c: state.Checker): nil
                     local why = relations.disjoint(members[j], members[k])
                     if why then
                         local at = node
-                        for _, child in ipairs(node) do
-                            if cst.isToken(child) and child.kind == "&" then
+                        for _, child in ipairs(syntaxview.items(view, node)) do
+                            if syntaxview.isToken(child) and child.kind == "&" then
                                 at = child
                                 break
                             end
@@ -1842,10 +1853,10 @@ export function install(c: state.Checker): nil
             end
             return T.intersection(members)
         elseif kind == "tarray" then
-            return T.array(c.resolveType(node.element))
+            return T.array(c.resolveType(F.Tarray.element(view, node)))
         elseif kind == "tmap" then
-            local key = c.resolveType(node.key)
-            local value = c.resolveType(node.value)
+            local key = c.resolveType(F.Tmap.key(view, node))
+            local value = c.resolveType(F.Tmap.value(view, node))
             local capability = structuralCapability(node)
             if capability == "read" then
                 return T.indexer(key, value, nil, nil)
@@ -1854,16 +1865,17 @@ export function install(c: state.Checker): nil
             end
             return T.map(key, value)
         elseif kind == "tmapped" then
-            local keys = c.resolveType(node.keys)
-            local binderToken = node.binder
+            local keys = c.resolveType(F.Tmapped.keys(view, node))
+            local binderToken = F.Tmapped.binder(view, node)
             if not binderToken then
                 return T.any
             end
             c.pushScope()
             local binder = c.typevarAt(binderToken, "mapped") as T.TypeVar
             c.bindType(binderToken.text, binder, binderToken)
-            local value = c.resolveType(node.value)
-            local remap = node.remap and c.resolveType(node.remap) or nil
+            local value = c.resolveType(F.Tmapped.value(view, node))
+            local remapNode = F.Tmapped.remap(view, node)
+            local remap = remapNode and c.resolveType(remapNode) or nil
             c.popScope()
             local capability = structuralCapability(node)
             if not capability then
@@ -1878,8 +1890,8 @@ export function install(c: state.Checker): nil
             return reduced
         elseif kind == "istring" then
             local parts = {}
-            for _, child in ipairs(node) do
-                if cst.isToken(child) then
+            for _, child in ipairs(syntaxview.items(view, node)) do
+                if syntaxview.isToken(child) then
                     if child.kind == "istringOpen" or child.kind == "istringMid" then
                         parts[#parts + 1] = child.text:sub(2, -3)
                     elseif child.kind == "istringClose" then
@@ -1887,8 +1899,9 @@ export function install(c: state.Checker): nil
                     end
                 else
                     local hole = nil
-                    if child.kind == "name" and child.token then
-                        hole = c.lookupType(child.token.text)
+                    local holeName = F.NameExpr.is(view, child) and F.NameExpr.token(view, child) or nil
+                    if holeName then
+                        hole = c.lookupType(holeName.text)
                     end
                     if not hole then
                         local term, constError = consteval.parse(child, constBinding)
@@ -1910,20 +1923,21 @@ export function install(c: state.Checker): nil
             return reduced
         elseif kind == "ttuple" then
             local elems = {}
-            for j, e in ipairs(node.types) do
+            for j, e in ipairs(F.Ttuple.types(view, node)) do
                 elems[j] = c.resolveType(e)
             end
             local prefix = T.tuple(elems)
-            if not node.tail then
+            local tail = F.Ttuple.tail(view, node)
+            if not tail then
                 return prefix
             end
-            local term = T.neutral("tupleConcat", prefix, c.resolveType(node.tail))
+            local term = T.neutral("tupleConcat", prefix, c.resolveType(tail))
             if T.hasTypevar(term) then
                 return term
             end
             local reduced, reductionError = generics.reduce(term, {}, c.reducerMemo, c.reductionControl)
             if reductionError then
-                c.diag("NUPP2132", node.tail, reductionError)
+                c.diag("NUPP2132", tail, reductionError)
             end
             return reduced
         elseif kind == "tpack" or kind == "tpackUnion" then
@@ -1934,9 +1948,9 @@ export function install(c: state.Checker): nil
             local order: {string} = {}
             local byname = {}
             local indexer = {}
-            for _, f in ipairs(node.fields) do
-                if f.kind == "tshapeField" then
-                    local fieldName = f.name
+            for _, f in ipairs(F.Tshape.fields(view, node)) do
+                if F.TshapeField.is(view, f) then
+                    local fieldName = F.TshapeField.name(view, f)
                     if fieldName then
                         setField(
                             c,
@@ -1944,12 +1958,12 @@ export function install(c: state.Checker): nil
                             order,
                             fieldName.text,
                             fieldName,
-                            c.resolveType(f.type),
+                            c.resolveType(F.TshapeField.type(view, f)),
                             structuralCapability(f)
                         )
                     end
-                elseif f.kind == "tmap" then
-                    local key, value = c.resolveType(f.key), c.resolveType(f.value)
+                elseif F.Tmap.is(view, f) then
+                    local key, value = c.resolveType(F.Tmap.key(view, f)), c.resolveType(F.Tmap.value(view, f))
                     local capability = structuralCapability(f)
                     -- A key admitting exactly one string is a property with that name,
                     -- not an indexer that happens to accept one key. Saying so is what
@@ -1977,7 +1991,7 @@ export function install(c: state.Checker): nil
             end
             return T.shape(fields, indexer)
         elseif kind == "tfunc" then
-            if node.comptimeOnly then
+            if (node as any).comptimeOnly then
                 c.comptimeFunctionDepth = c.comptimeFunctionDepth + 1
             end
             local params, rets, paramModes = {}, {}, {}
@@ -1987,47 +2001,48 @@ export function install(c: state.Checker): nil
             local varargMode = nil
             local varargModeToken = nil
             local typeParams, typeBounds, packParams, constParams, paramKinds
-            if node.generics then
+            local generics = F.Tfunc.generics(view, node)
+            if generics then
                 c.pushScope()
-                typeParams, typeBounds, packParams, constParams, paramKinds = c.bindGenerics(
-                    node.generics,
-                    "type-function"
-                )
+                typeParams, typeBounds, packParams, constParams, paramKinds = c.bindGenerics(generics, "type-function")
             end
             local paramPackTail = nil
-            for _, p in ipairs(node.params) do
-                if p.kind == "tfuncParam" then
-                    local first = p[1]
-                    if p.constDomainTok then
+            for _, p in ipairs(F.Tfunc.params(view, node)) do
+                if F.TfuncParam.is(view, p) then
+                    local first = syntaxview.items(view, p)[1]
+                    local pName = F.TfuncParam.name(view, p)
+                    local pType = F.TfuncParam.type(view, p)
+                    local pMode = F.TfuncParam.modeTok(view, p)
+                    if F.TfuncParam.constDomainTok(view, p) then
                         params[#params + 1] = T.functionConst
                         paramModes[#params] = "plain"
-                        paramNames[#params] = p.name and p.name.text or ""
+                        paramNames[#params] = pName and pName.text or ""
                     elseif p.pack then
-                        local pp = c.resolvePack(p.type)
+                        local pp = c.resolvePack(pType)
                         paramPackTail = pp.tail
                         vararg = true
-                    elseif p.vararg or first and cst.isToken(first) and first.kind == "..." then
+                    elseif p.vararg or first and syntaxview.isToken(first) and first.kind == "..." then
                         vararg = true
-                        varargMode = p.modeTok and p.modeTok.text or nil
-                        varargModeToken = p.modeTok
-                        if p.type then
-                            varargType = c.resolveType(p.type)
+                        varargMode = pMode and pMode.text or nil
+                        varargModeToken = pMode
+                        if pType then
+                            varargType = c.resolveType(pType)
                         end
                     else
-                        local mode = p.modeTok
+                        local mode = pMode
                         local modeName = mode and mode.text or "plain"
                         local priorSuppression = c.suppressInherentOwner
                         if modeName == "borrows" or modeName == "exclusive" then
                             c.suppressInherentOwner = true
                         end
-                        local parameter = p.type and c.resolveType(p.type) or T.any
+                        local parameter = pType and c.resolveType(pType) or T.any
                         c.suppressInherentOwner = priorSuppression
                         -- `borrows own.Closeable` and `exclusive own.Closeable`
                         -- describe a view of somebody else's obligation. Only `takes`
                         -- carries the inherent close policy into the callee.
                         params[#params + 1] = parameter
                         paramModes[#params] = modeName
-                        paramNames[#params] = p.name and p.name.text or ""
+                        paramNames[#params] = pName and pName.text or ""
                     end
                 end
             end
@@ -2046,7 +2061,8 @@ export function install(c: state.Checker): nil
                 ),
                 paramModes
             )
-            local retPack = node.returnPack and c.resolvePack(node.returnPack) or T.pack({})
+            local returnPack = F.Tfunc.returnPack(view, node)
+            local retPack = returnPack and c.resolvePack(returnPack) or T.pack({})
             -- A callable field and a bodyless declaration say what they produce here.
             -- Packs are interned. A result relation adjusts the callable's view of a
             -- slot, so never write through the canonical pack's `head` array: doing
@@ -2055,8 +2071,10 @@ export function install(c: state.Checker): nil
             for j, result in ipairs(retPack.head) do
                 rets[j] = result
             end
-            local yieldPack = node.yieldPack and c.resolvePack(node.yieldPack) or nil
-            local resumePack = node.resumePack and c.resolvePack(node.resumePack) or nil
+            local yieldPackNode = F.Tfunc.yieldPack(view, node)
+            local resumePackNode = F.Tfunc.resumePack(view, node)
+            local yieldPack = yieldPackNode and c.resolvePack(yieldPackNode) or nil
+            local resumePack = resumePackNode and c.resolvePack(resumePackNode) or nil
             local preservesResults: {Type} = {}
             local byname = {}
             for j, name in ipairs(paramNames) do
@@ -2064,20 +2082,24 @@ export function install(c: state.Checker): nil
                     byname[name] = j
                 end
             end
-            for result, ret in ipairs(node.rets or {}) do
-                if ret.kind == "tpreserves" and ret.param then
-                    local source = byname[ret.param.text]
+            local retNodes = F.Tfunc.rets(view, node)
+            for result, ret in ipairs(retNodes or {}) do
+                local preserved = F.Tpreserves.is(view, ret) and F.Tpreserves.param(view, ret) or nil
+                if preserved then
+                    local source = byname[preserved.text]
                     if source then
                         preservesResults[result] = source
                     else
-                        c.diag("NUPP2109", ret.param, ("%s names no parameter of this function"):format(ret.param.text))
+                        c.diag("NUPP2109", preserved, ("%s names no parameter of this function"):format(preserved.text))
                     end
                 end
             end
             local borrowsParam, borrowsSelf, borrowsParams, borrowsResult
-            local sharedBorrow = retPack.tail == nil and not retPack.alternatives and borrowResults.shared(node.rets)
-            for result, ret in ipairs(node.rets or {}) do
-                if ret.kind == "tborrows" then
+            local sharedBorrow = retPack.tail == nil
+                and not retPack.alternatives
+                and borrowResults.shared(view, retNodes)
+            for result, ret in ipairs(retNodes or {}) do
+                if F.Tborrows.is(view, ret) then
                     if borrowsResult then
                         if not sharedBorrow then
                             c.diag("NUPP2621", ret, "multiple borrowed results must all name the same sources")
@@ -2087,10 +2109,10 @@ export function install(c: state.Checker): nil
                     end
                 end
             end
-            local borrowed = borrowsResult and (node.rets as {cst.Node})[borrowsResult] as cst.Tborrows or nil
+            local borrowed = borrowsResult and (retNodes as {cst.Node})[borrowsResult] as cst.Tborrows or nil
             if borrowed and borrowsResult then
                 borrowsParams = {}
-                for _, source in ipairs(borrowed.params or {borrowed.param}) do
+                for _, source in ipairs(F.Tborrows.params(view, borrowed) or {F.Tborrows.param(view, borrowed)}) do
                     if source and source.text == "self" and byname.self then
                         borrowsSelf = true
                     elseif source and byname[source.text] then
@@ -2117,8 +2139,8 @@ export function install(c: state.Checker): nil
                 end
                 retPack = T.pack(rets, retPack.tail, retPack.modes)
             end
-            const equalities = typeEqualities.resolve(c, node.equalities)
-            if node.generics then
+            const equalities = typeEqualities.resolve(c, F.Tfunc.equalities(view, node))
+            if generics then
                 c.popScope()
             end
             local callable = T.func(
@@ -2142,14 +2164,14 @@ export function install(c: state.Checker): nil
                 resumePack,
                 -- `@nosuspend function(...)`: the one way to state the guarantee about
                 -- something whose body is never seen here.
-                node.noSuspend,
+                (node as any).noSuspend,
                 paramNames,
                 next(preservesResults) and preservesResults or nil,
                 nil,
                 constParams,
                 paramKinds,
                 nil,
-                node.comptimeOnly,
+                (node as any).comptimeOnly,
                 next(preservesResults) and (function()
                     local written = {}
                     for result in pairs(preservesResults) do
@@ -2160,19 +2182,19 @@ export function install(c: state.Checker): nil
                 end)() or nil,
                 -- `@sendable function(...)`: the way to require a reproducible callable
                 -- where its origin is not visible here, such as a parameter or field.
-                node.sendable,
+                (node as any).sendable,
                 borrowsResult,
                 equalities
             )
-            if node.comptimeOnly then
+            if (node as any).comptimeOnly then
                 c.comptimeFunctionDepth = c.comptimeFunctionDepth - 1
             end
-            if node.captureBorrows then
+            if F.Tfunc.captureBorrows(view, node) then
                 return T.borrowed(callable)
             end
             return callable
         elseif kind == "tparen" then
-            return c.resolveType(node.inner)
+            return c.resolveType(F.Tparen.inner(view, node))
         end
 
         return T.any
@@ -2190,7 +2212,7 @@ export function install(c: state.Checker): nil
                 if member.tag ~= "func" then
                     c.diag(
                         "NUPP2112",
-                        application.name,
+                        fieldOf(view, application, "name"),
                         (
                             "@%s requires every union alternative to be callable; %s is not"
                         ):format(written, T.tostring(member))
@@ -2204,7 +2226,7 @@ export function install(c: state.Checker): nil
         if value.tag ~= "func" then
             c.diag(
                 "NUPP2112",
-                application.name,
+                fieldOf(view, application, "name"),
                 ("@%s requires a callable type, got %s"):format(written, T.tostring(value))
             )
             return value
@@ -2222,8 +2244,8 @@ export function install(c: state.Checker): nil
             -- `type` is itself compiler-only. Grant the existing contextual permission
             -- before resolving it; callable qualifiers are applied after resolution.
             for _, application in ipairs(attached) do
-                local applicationAny = application as any
-                if applicationAny.name and applicationAny.name.text == "comptime" then
+                local applied = fieldOf(view, application, "name")
+                if applied and applied.text == "comptime" then
                     (node as any).comptimeOnly = true
                 end
             end
@@ -2234,15 +2256,11 @@ export function install(c: state.Checker): nil
         end
         local seen = {}
         for _, application in ipairs(attached) do
-            local applicationAny = application as any
+            local applied = fieldOf(view, application, "name")
             local definition, valid = c.marks.validateAnnotation(application, node)
-            local written = applicationAny.name and applicationAny.name.text or ""
+            local written = applied and applied.text or ""
             if seen[written] then
-                c.diag(
-                    "NUPP2112",
-                    applicationAny.name or application,
-                    ("duplicate type annotation @%s"):format(written)
-                )
+                c.diag("NUPP2112", applied or application, ("duplicate type annotation @%s"):format(written))
                 valid = false
             end
             seen[written] = true
@@ -2287,19 +2305,19 @@ export function install(c: state.Checker): nil
         if not node then
             return T.pack({})
         end
-        if node.kind == "tpackUnion" then
+        if F.TpackUnion.is(view, node) then
             local arms = {}
-            for j, arm in ipairs(node.packs or {}) do
+            for j, arm in ipairs(F.TpackUnion.packs(view, node) or {}) do
                 arms[j] = c.resolvePack(arm)
             end
             return T.packUnion(arms)
         end
-        if node.kind ~= "tpack" then
+        if not F.Tpack.is(view, node) then
             return T.pack({c.resolveType(node)})
         end
         local head = {}
-        for j, item in ipairs(node.types or {}) do
-            if item.kind == "tpack" or item.kind == "tpackUnion" then
+        for j, item in ipairs(F.Tpack.types(view, node) or {}) do
+            if F.Tpack.is(view, item) or F.TpackUnion.is(view, item) then
                 c.diag("NUPP2121", item, "a pack cannot be nested as one value")
                 head[j] = T.any
             else
@@ -2307,12 +2325,13 @@ export function install(c: state.Checker): nil
             end
         end
         local tail = nil
+        local tailNode = F.Tpack.tail(view, node)
         if node.tailKind == "homogeneous" then
-            tail = {kind = "homogeneous", type = c.resolveType(node.tail)}
+            tail = {kind = "homogeneous", type = c.resolveType(tailNode)}
         elseif node.tailKind == "computed" then
-            tail = {kind = "computed", type = c.resolveType(node.tail)}
+            tail = {kind = "computed", type = c.resolveType(tailNode)}
         elseif node.tailKind == "generic" then
-            local base = node.tail and node.tail.base
+            local base = tailNode and fieldOf(view, tailNode, "base")
             local pv, def
             if base then
                 pv, def = c.lookupPack(base.text)
@@ -2320,7 +2339,7 @@ export function install(c: state.Checker): nil
             if not pv then
                 c.diag(
                     "NUPP2121",
-                    node.tail or node,
+                    tailNode or node,
                     "unknown generic pack " .. string.format("%q", base and base.text or "")
                 )
                 tail = {kind = "unknown", type = T.any}
@@ -2349,14 +2368,15 @@ export function install(c: state.Checker): nil
         c.scope = owner
         local t
         local decl = waiting.decl
+        local declGenerics = decl and fieldOf(view, decl, "generics")
         if decl and decl.comptimeOnly then
             c.comptimeFunctionDepth = c.comptimeFunctionDepth + 1
         end
         local typeParams, typeBounds, packParams, constParams, paramKinds, paramDefaults = {}, {}, {}, {}, {}, {}
-        if decl and decl.generics then
+        if declGenerics then
             c.pushScope()
             typeParams, typeBounds, packParams, constParams, paramKinds, paramDefaults = c.bindGenerics(
-                decl.generics,
+                declGenerics,
                 "type-alias"
             )
         end
@@ -2369,7 +2389,7 @@ export function install(c: state.Checker): nil
         if c.result.moduleName == "own" and name == "SelfContained" and owner == c.rootScope then
             body = T.selfContained(body)
         end
-        if decl and decl.generics then
+        if declGenerics then
             c.popScope()
             t = T.genericAlias(name, body, typeParams, typeBounds, packParams, constParams, paramKinds, paramDefaults)
         else

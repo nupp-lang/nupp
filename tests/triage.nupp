@@ -197,6 +197,8 @@ filecomponenttest             | port        | -                     | the standa
 filestest                     | port        | -                     | the standard library: directories are created with their parents; stat rejects non boolean link flags; drop the process starts a direct call can replace
 fileviewstest                 | port        | -                     | the standard library: native handles keep lua methods and one cursor across views; span and buffer reads share the native cursor and preserve other bytes
 fixedwidthtest                | port        | -                     | the type system: surface has fixed static results; value refinements require establishment; drop the process starts a direct call can replace
+flattokenstest                | keep        | -                     | the parser: flat kind and offset arrays with trivia tokens; every repository .nupp file reprints from them
+flattypestest                 | keep        | -                     | the type system: flat type IDs index tags and operands; the relation caches by the pair of IDs
 fmtcacheclitest               | port        | -                     | the tools: the project answer is the same warm as cold; write still rewrites a file already known to be unformatted; keeps the process starts that test exit codes
 fmtclitest                    | port        | -                     | the tools: reports the project files that are not formatted; writes the project and says what it changed; keeps the process starts that test argument parsing
 fmtcorpustest                 | port        | -                     | the tools: The formatter's golden corpus; drop the process starts a direct call can replace
@@ -239,6 +241,7 @@ indexedassignmenttest         | port        | -                     | the checke
 inlinemethodtest              | port        | -                     | the checker: static and instance functions generate distinct forms; parameters beside the receiver survive
 inlinepathtest                | port        | -                     | the checker: The `inline-module-path` lint and the import its fix writes; drop the process starts a direct call can replace
 interfaceimagetest            | port        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
+interntest                    | keep        | -                     | the compiler: sharded intern pools across worker lanes; no interned ID reaches a cache or an image
 intersectiontest              | port        | -                     | the type system: parser gives intersection higher precedence than union; intersections canonicalize and render with precedence
 iofileargumenttest            | merge       | iofilepositionstest   | file handle argument errors, the same subject
 iofilepositionstest           | port        | -                     | the compiler: Receiver and argument positions of real file handles' errors, called as a method and with the receiver written out
@@ -453,6 +456,7 @@ suitetriagetest               | keep        | -                     | holds `tes
 susinstallationtest           | port        | -                     | the standard library: an ordinary scope installs and restores; ordinary call checks the handler
 sustest                       | port        | -                     | the standard library: cancellation helpers share the task and provider identity; public surface keeps scheduling on host
 switchtest                    | port        | -                     | the parser: an any selector needs its else; static cases are exhaustive and run
+syntaxtreetest                | keep        | -                     | the parser: postorder syntax arrays read back through the generated accessors; an accessor refuses another kind
 tableintrinsictest            | port        | -                     | lowering: table move preserves overlap and destination identity; table move keeps empty missing and nonpositive key ranges
 taggedtransporttest           | retire-with | optimizing-tier       | checks tagged transport in the old route's graph, which optimizing-tier deletes
 targetmanifesttest            | port        | -                     | the tools: capability descriptors reject unknown and duplicate entries; named manifest targets carry the selected host and vm

@@ -38,6 +38,10 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local relations = require("nupp.compiler.types.relations")
 local state = require("nupp.compiler.check.state")
 local syntax = require("nupp.compiler.check.editionsyntax")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local S = require("nupp.compiler.check.syntaxreads")
+
+local type View = syntaxview.View
 
 --- Which arguments of each library function are positions, by the 1-based index
 --- of the argument, and how many arguments the call must pass for them to be.
@@ -97,8 +101,8 @@ local firstToken = syntax.firstToken
 local globalNamed = syntax.globalNamed
 
 --- The non-negative integer a decimal literal writes, or nil.
-local function literal(node: any): integer?
-    local token = node.kind == "number" and node.token or nil
+local function literal(view: View, node: any): integer?
+    local token = S.kind(view, node) == "number" and S.field(view, node, "token") or nil
     local digits = token and token.text:gsub("_", "") or nil
     if digits and digits:match("^%d+$") and #digits < 16 then
         return tonumber(digits) as integer
@@ -108,14 +112,17 @@ local function literal(node: any): integer?
 end
 
 --- Whether `node` is a negative constant, a position counted from the end.
-local function fromEnd(node: any): boolean
-    return node.kind == "unop" and node.op ~= nil and node.op.kind == "-" and literal(node.operand) ~= nil
+local function fromEnd(view: View, node: any): boolean
+    return S.kind(view, node) == "unop"
+        and S.field(view, node, "op") ~= nil
+        and S.kind(view, S.field(view, node, "op")) == "-"
+        and literal(view, S.field(view, node, "operand")) ~= nil
 end
 
 --- `node` as the 1-based position it names: one more, folded for a constant.
-local function plusOne(node: any): any
-    local at = firstToken(node)
-    local value = literal(node)
+local function plusOne(view: View, node: any): any
+    local at = firstToken(view, node)
+    local value = literal(view, node)
     if value ~= nil then
         return syntax.numberNode(at, value + 1)
     end
@@ -124,16 +131,18 @@ local function plusOne(node: any): any
 end
 
 --- Put `new` where `old` stands anywhere in the syntax under `parent`, outside
---- `skip`: a loop's names sit in a list of their own.
-local function replaceWithin(parent: any, old: any, new: any, skip: any): boolean
-    for index, child in ipairs(parent) do
+--- `skip`: a loop's names sit in a list of their own. The node it changes is read
+--- from its record from then on.
+local function replaceWithin(view: View, parent: any, old: any, new: any, skip: any): boolean
+    for index, child in ipairs(S.items(view, parent)) do
         if child == old then
+            syntaxview.detach(view, parent)
             parent[index] = new
             return true
         elseif type(child) == "table"
             and child ~= skip
             and not isToken(child)
-            and replaceWithin(child, old, new, skip)
+            and replaceWithin(view, child, old, new, skip)
         then
             return true
         end
@@ -142,9 +151,11 @@ local function replaceWithin(parent: any, old: any, new: any, skip: any): boolea
     return false
 end
 
---- Put `new` where `old` stands among `parent`'s children.
-local function replaceChild(parent: any, old: any, new: any): nil
-    for index, child in ipairs(parent) do
+--- Put `new` where `old` stands among `parent`'s children, which reads `parent` from
+--- its record from then on.
+local function replaceChild(view: View, parent: any, old: any, new: any): nil
+    syntaxview.detach(view, parent)
+    for index, child in ipairs(S.items(view, parent)) do
         if child == old then
             parent[index] = new
             return
@@ -166,14 +177,14 @@ export function positional(t: T.Type): boolean
 end
 
 --- Rewrite the key of an edition 2 `a[i]` into the 1-based key it reads, once.
-export function shiftKey(node: any): nil
-    local key = node.expr
-    if node.editionShifted or not key or key.kind == "string" then
+export function shiftKey(view: View, node: any): nil
+    local key = S.field(view, node, "expr")
+    if node.editionShifted or not key or S.kind(view, key) == "string" then
         return
     end
     node.editionShifted = true
-    local shifted = plusOne(key)
-    replaceChild(node, key, shifted)
+    local shifted = plusOne(view, key)
+    replaceChild(view, node, key, shifted)
     node.expr = shifted
 end
 
@@ -189,7 +200,8 @@ local function libraryNamed(c: state.Checker, node: any): string?
     if global then
         return global
     end
-    local token = node and node.kind == "name" and node.token or nil
+    local view = c.view
+    local token = node and S.kind(view, node) == "name" and S.field(view, node, "token") or nil
     if not token then
         return nil
     end
@@ -207,18 +219,22 @@ end
 
 --- Shift the position arguments `positions` names in the argument list `args`,
 --- counting from `first`, the index the library's first argument has there.
-local function shiftArguments(args: any, positions: Positions, first: integer): nil
-    local exprs = args and args.exprs
+local function shiftArguments(view: View, args: any, positions: Positions, first: integer): nil
+    local exprs = args and S.field(view, args, "exprs")
     if not exprs or #exprs + (first - 1) < positions.least then
         return
     end
     for _, at in ipairs(positions.at) do
         local index = at - (first - 1)
         local argument = exprs[index]
-        if argument and not fromEnd(argument) then
-            local shifted = plusOne(argument)
-            replaceChild(args, argument, shifted)
+        if argument and not fromEnd(view, argument) then
+            local shifted = plusOne(view, argument)
+            replaceChild(view, args, argument, shifted)
             exprs[index] = shifted
+            -- `exprs` is the view's copy; the lowering reads the record's list.
+            if args.exprs then
+                args.exprs[index] = shifted
+            end
         end
     end
 end
@@ -231,10 +247,10 @@ end
 
 --- The pattern a `string.find` call passes as a constant, by its argument index
 --- in `args`, or nil.
-local function constantPattern(args: any, index: integer): string?
-    local exprs = args and args.exprs
+local function constantPattern(view: View, args: any, index: integer): string?
+    local exprs = args and S.field(view, args, "exprs")
     local pattern = exprs and exprs[index]
-    local token = pattern and pattern.kind == "string" and pattern.token or nil
+    local token = pattern and S.kind(view, pattern) == "string" and S.field(view, pattern, "token") or nil
     if not token then
         return nil
     end
@@ -276,25 +292,27 @@ end
 
 --- Whether a `string.find` call passes `true` as its plain argument, which
 --- matches the pattern as text.
-local function plain(args: any, index: integer): boolean
-    local exprs = args and args.exprs
+local function plain(view: View, args: any, index: integer): boolean
+    local exprs = args and S.field(view, args, "exprs")
     local flag = exprs and exprs[index]
 
-    return flag ~= nil and flag.kind == "trueExpr"
+    return flag ~= nil and S.kind(view, flag) == "trueExpr"
 end
 
 --- Rewrite the call `node` to library function `library.name`, whose
 --- arguments after the receiver start at argument index `first`. Answers
 --- whether the call was wrapped, and is then a call to be typed as one.
 local function rewriteLibrary(c: state.Checker, node: any, library: string, name: string, first: integer): boolean
+    local view = c.view
     local refused = REFUSED[library]
     if refused and refused[name] then
         refuse(c, node, library .. "." .. name)
         return false
     end
+    local args = S.field(view, node, "args")
     if library == "string" and name == "find" then
-        local pattern = constantPattern(node.args, 2 - (first - 1))
-        if pattern and not plain(node.args, 4 - (first - 1)) and capturesPosition(pattern) then
+        local pattern = constantPattern(view, args, 2 - (first - 1))
+        if pattern and not plain(view, args, 4 - (first - 1)) and capturesPosition(pattern) then
             refuse(c, node, "a position capture")
             return false
         end
@@ -302,14 +320,14 @@ local function rewriteLibrary(c: state.Checker, node: any, library: string, name
     local shifted = SHIFTED[library]
     local positions = shifted and shifted[name]
     if positions then
-        shiftArguments(node.args, positions, first)
+        shiftArguments(view, args, positions, first)
     end
     local reported = REPORTED[library]
     local through = reported and reported[name]
     if through == nil then
         return false
     end
-    syntax.wrap(node, POSITIONS, through as string, "editionShifted")
+    syntax.wrap(view, node, POSITIONS, through as string, "editionShifted")
 
     return true
 end
@@ -317,11 +335,12 @@ end
 --- Rewrite or refuse an edition 2 call to a library position function, before
 --- the call is typed.
 export function rewriteCall(c: state.Checker, node: any): nil
+    local view = c.view
     if node.editionShifted then
         return
     end
     node.editionShifted = true
-    local callee = node.obj
+    local callee = S.field(view, node, "obj")
     if not callee then
         return
     end
@@ -329,59 +348,68 @@ export function rewriteCall(c: state.Checker, node: any): nil
     if global == "ipairs" and not node.editionLoopHeader then
         -- Outside a loop header the iterator is a value, so the one that counts
         -- from 0 is called instead.
-        local iterate = syntax.libraryMember(firstToken(callee), POSITIONS, ITERATE)
-        replaceChild(node, callee, iterate)
+        local iterate = syntax.libraryMember(firstToken(view, callee), POSITIONS, ITERATE)
+        replaceChild(view, node, callee, iterate)
         node.obj = iterate
         return
     elseif global == "select" then
-        local first = node.args and node.args.exprs and node.args.exprs[1]
-        if first and first.kind ~= "string" then
-            shiftArguments(node.args, Positions(at = {1}, least = 1), 1)
+        local args = S.field(view, node, "args")
+        local exprs = args and S.field(view, args, "exprs")
+        local first = exprs and exprs[1]
+        if first and S.kind(view, first) ~= "string" then
+            shiftArguments(view, args, Positions(at = {1}, least = 1), 1)
         end
         return
     end
-    if callee.kind ~= "dotIndex" or not callee.name then
+    local member = S.kind(view, callee) == "dotIndex" and S.field(view, callee, "name") or nil
+    if not member then
         return
     end
-    local library = libraryNamed(c, callee.obj)
+    local library = libraryNamed(c, S.field(view, callee, "obj"))
     if not library then
         return
     end
-    rewriteLibrary(c, node, library as string, callee.name.text, 1)
+    rewriteLibrary(c, node, library as string, member.text, 1)
 end
 
 --- Rewrite or refuse an edition 2 string method call whose receiver has been
 --- typed, before its arguments are. Answers whether it rewrote `node`, which is
 --- then a call to be typed as one.
 export function rewriteMethod(c: state.Checker, node: any, receiver: T.Type): boolean
-    if node.editionShifted or not node.name or not relations.isA(T.unwrapOwnership(receiver), T.string) then
+    local name = S.field(c.view, node, "name")
+    if node.editionShifted or not name or not relations.isA(T.unwrapOwnership(receiver), T.string) then
         return false
     end
     node.editionShifted = true
 
     -- The receiver is the library's first argument.
 
-    return rewriteLibrary(c, node, "string", node.name.text, 2)
+    return rewriteLibrary(c, node, "string", name.text, 2)
 end
 
 --- Make an edition 2 `for i, v in ipairs(a)` bind `i` from 0: the loop binds a
 --- hidden name, and the body begins `local i = hidden - 1`. The loop stays the
 --- `ipairs` loop it was, so every lowering that specializes one still does.
 export function rewriteIpairsLoop(c: state.Checker, stat: any): nil
-    local call = stat.exprs and #stat.exprs == 1 and stat.exprs[1] or nil
-    if not call or call.kind ~= "call" or globalNamed(c, call.obj) ~= "ipairs" then
+    local view = c.view
+    local exprs = S.field(view, stat, "exprs")
+    local call = exprs and #exprs == 1 and exprs[1] or nil
+    if not call or S.kind(view, call) ~= "call" or globalNamed(c, S.field(view, call, "obj")) ~= "ipairs" then
         return
     end
     call.editionLoopHeader = true
-    local index = stat.names and stat.names[1]
-    local body = stat.body
-    if stat.editionShifted or not index or index.text == "_" or not body or not body.stats then
+    local names = S.field(view, stat, "names")
+    local index = names and names[1]
+    local body = S.field(view, stat, "body")
+    if stat.editionShifted or not index or index.text == "_" or not body or not S.field(view, body, "stats") then
         return
     end
     stat.editionShifted = true
     local hidden = syntax.tokenAt(index, "name", "__editionPosition" .. index.text)
+    syntaxview.detach(view, stat)
+    syntaxview.detach(view, body)
     stat.names[1] = hidden
-    replaceWithin(stat, index, hidden, body)
+    replaceWithin(view, stat, index, hidden, body)
     local value = syntax.binop(syntax.nameNode(index, hidden.text), "-", syntax.numberNode(index, 1), index)
     -- The written name keeps its own token, as the loop owner rewrite keeps it,
     -- so what it declares is the token the source holds.

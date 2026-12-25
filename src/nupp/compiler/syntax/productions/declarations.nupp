@@ -1,0 +1,187 @@
+module nupp.compiler.syntax.productions.declarations
+
+local declare = require("nupp.compiler.syntax.productions.declare")
+
+local production, node, nodes, token, tokens = declare.production, declare.node, declare.nodes, declare.token, declare.tokens
+
+--- Declarations: annotations, type aliases, records and their members, C definitions,
+--- generic clauses and function bodies.
+export const productions: {
+    declare.Production
+} = {
+    production("PragmaStmt", "pragmaStmt", "`@name(...)` decorating the statement that follows it.", {
+        token("name", "The annotation's name."),
+        token("open", "The `(` opening its arguments."),
+        nodes("annotationArgs", "The arguments, one `annotationArg` each."),
+        token("close", "The `)` closing them."),
+        node("stat", "The statement it decorates."),
+    }),
+    production(
+        "AnnotationApply",
+        "annotationApply",
+        "`@name(...)` attached to a declaration member rather than a statement.",
+        {
+            token("name", "The annotation's name."),
+            token("open", "The `(` opening its arguments."),
+            nodes("annotationArgs", "The arguments, one `annotationArg` each."),
+            token("close", "The `)` closing them."),
+        }
+    ),
+    production("AnnotationArg", "annotationArg", "An argument of an annotation: `value` or `name = value`.", {
+        token("name", "The member's name, when the argument is named."),
+        token("eq", "The `=` between them."),
+        node("expr", "The value."),
+    }),
+    production(
+        "AssociatedDecl",
+        "associatedDecl",
+        "`associated type Name`, with an optional `is Bound` and an optional `= Answer`.  Its own production rather than a `TypeAlias` carrying a flag: a requirement and a nested alias mean different things, are reached differently, and want different answers from tooling. What an occurrence means -- stating a requirement or answering one -- is decided from the declaration it sits in, not here.",
+        {
+            token("keyword", "The contextual `associated`."),
+            token("typeKeyword", "The `type` that has to follow it on the same line."),
+            token("name", "The declared name."),
+            node("bound", "The bound written after `is`, when one was."),
+            node(
+                "value",
+                "The type written after `=` or `==`, when one was. An interface states a default with `=` and a fixed equality with `==`; anything else answers with `=`. Which is which is not the parser's to say."
+            ),
+            nodes("annotations", "Annotations attached to it."),
+        }
+    ),
+    production(
+        "TypeAlias",
+        "typeAlias",
+        "`type Name = Type`, optionally introduced by `comptime` when the alias may name compiler-only value types.",
+        {
+            token("keyword", "The contextual `type`."),
+            token("modifier", "The `local` or `global` before it, when one was written."),
+            token("comptimeTok", "The `@comptime` annotation name, when this is a compiler-only alias."),
+            token("name", "The declared name."),
+            tokens("qualifiers", "The tables it attaches to, outermost first."),
+            node("generics", "Its generic parameters, when it has any."),
+            node("value", "The type it names."),
+        }
+    ),
+    production("RecordDecl", "recordDecl", "A `record`, `interface` or `struct` declaration.", {
+        token("keyword", "The contextual introducer."),
+        token("modifier", "The `local` or `global` before it, when one was written."),
+        token("sealedTok", "The `sealed` modifier on this interface, when one was written."),
+        token("name", "The declared name."),
+        tokens("qualifiers", "The tables it attaches to, outermost first."),
+        node("generics", "Its generic parameters, when it has any."),
+        nodes("supertypes", "The contracts named after `is`."),
+        node("whereClause", "A `where` refinement, when one was written."),
+        nodes("entries", "Its fields, methods, metamethods and nested declarations."),
+        nodes("deriveApplications", "Validated `@derive` wrappers attached to this declaration."),
+    }),
+    production("WhereClause", "whereClause", "A declaration refinement introduced by `where`.", {
+        node("expr", "The predicate."),
+    }),
+    production("FieldDecl", "fieldDecl", "`name: T` inside a declaration body.", {
+        token("name", "The field's name."),
+        token(
+            "privacy",
+            "The `@private` annotation name when only the declaration's canonical module may reach the field."
+        ),
+        node("type", "Its type."),
+        token("bitWidth", "The integer width after a C bitfield's second colon."),
+        node("defaultValue", "The constant value used when construction omits this field."),
+        nodes("annotations", "Annotations attached to it."),
+    }),
+    production("IndexerDecl", "indexerDecl", "`[K]: V` in a declaration.", {
+        node("key"),
+        node("value"),
+        nodes("annotations"),
+    }),
+    production("ArrayPart", "arrayPart", "A record's array part, written as the array type it is.", {
+        node("type", "The array type."),
+        nodes("annotations", "Annotations attached to it."),
+    }),
+    production("InlineMethod", "inlineMethod", "An ordinary method written inside a declaration body.", {
+        token("name", "The method's name."),
+        node("body", "Its parameters, returns and block."),
+        nodes("annotations", "Annotations attached to it."),
+    }),
+    production("MetamethodDecl", "metamethodDecl", "A bodyless `metamethod __name: function(...)` contract.", {
+        token("name", "The metamethod's name."),
+        node("type", "Its declared function type."),
+        nodes("annotations", "Annotations attached to it."),
+    }),
+    production("CdefFunc", "cdefFunc", "`cdef function f(...): T from \"lib\"`.", {
+        token("name", "The C function's name."),
+        nodes("params", "Its parameters."),
+        node("ret", "Its return type, when one was written."),
+        token("fromLib", "The library named by a `from` clause."),
+    }),
+    production("CdefStruct", "cdefStruct", "`cdef struct Name ... end`.", {
+        token("name", "The C struct's name."),
+        nodes("entries", "Its fields."),
+    }),
+    production("Generics", "generics", "A generic parameter clause, `<K, V is Bound>`.", {
+        tokens("names", "The parameters."),
+        nodes("bounds", "Upper bounds, indexed to match `names`; an absent slot is unbounded."),
+        tokens("domains", "Its aligned const domain token (`string`, `boolean`, or `integer`)."),
+        nodes(
+            "defaults",
+            "Defaults, indexed to match `names`. An absent slot has none, and an application may leave out every parameter that has one."
+        ),
+    }),
+    production("Param", "param", "A parameter of a function body, a short function, or a cdef.", {
+        token("modeTok", "Its ownership mode, when one was written."),
+        token(
+            "constTok",
+            "`const name: function` on a comptime parameter. The declaration identity is transported as an opaque compiler-only value rather than a runtime function."
+        ),
+        token("constDomainTok"),
+        token("name", "Its name; absent for a bare `...`."),
+        node("type", "Its annotation, when one was written."),
+        token("countedBy", "The physical count parameter named by a cdef pointer qualifier."),
+        token("countedByTok"),
+    }),
+    production("Funcbody", "funcbody", "The parameters, return annotation and block of a function.", {
+        node("generics", "Its generic parameters, when it has any."),
+        nodes("params", "Its parameters."),
+        nodes("rets", "Its return annotations, when they were written."),
+        node("returnPack"),
+        node("yieldPack"),
+        node("resumePack"),
+        node("equalities", "Equalities assumed by the function body and checked at every call."),
+        node("body", "The block."),
+        node("varargParam", "The named vararg parameter, when it has one."),
+        node("captureTakes", "Owners moved into this closure at construction."),
+        node("captureBorrows", "Sources explicitly borrowed by this closure."),
+        node(
+            "captureBorrowsCandidate",
+            "A trailing `borrows (...)` that may instead qualify the first result. The checker resolves the ambiguity from the enclosing bindings."
+        ),
+    }),
+    production(
+        "CaptureClause",
+        "captureClause",
+        "An ownership clause on a closure, `takes (...)` or `borrows (...)`.",
+        {token("mode", "The `takes` or `borrows` token."), tokens("names", "The captured names in source order."),}
+    ),
+    production("FunctionEqualities", "functionEqualities", "The `where` clause of a function signature.", {
+        nodes("equalities"),
+    }),
+    production("TypeEquality", "typeEquality", "Two types equated in a function signature.", {
+        node("left"),
+        node("right"),
+    }),
+    production(
+        "SatisfiesDecl",
+        "satisfiesDecl",
+        "`satisfies |self| -> test` in an interface body: the runtime test for `is`.  An interface has no table to stamp, so this is the only identity it can have. The expression reads the declaration's own fields through `self`, in a subset small enough to inline wherever `is` is written.  Both function spellings are accepted, as they are anywhere else a function is written: the short `|self| -> test` and the long `(self): boolean ... end`. The long one's body says the same single thing, so it is one `return`.",
+        {
+            node("expr", "The test, read off whichever spelling was written."),
+            node("body", "The function it was written as, short or long."),
+            nodes("annotations", "Annotations written above it."),
+        }
+    ),
+    production(
+        "ConstructorDecl",
+        "constructorDecl",
+        "`constructor(self, ...) ... end` in a declaration body: what `T(...)` runs.  It has no name. The instance is made before the body runs and returned after it, so the body's whole job is to fill the fields in. An optional result annotation may state the affine policy introduced by construction, but must erase to the instance representation. The receiver is written out the way a method's is, and is no more an argument than a method's is: `T(...)` passes what follows it.",
+        {node("body", "The parameter list and body."), nodes("annotations", "Annotations written above it."),}
+    ),
+}

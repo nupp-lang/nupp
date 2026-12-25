@@ -3,6 +3,7 @@ local assertions = require("helpers.assertions")
 -- Narrowing through paths, discriminated unions, literal types, and the
 -- typed module boundary.
 local parser = require("nupp.compiler.syntax.parser")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local check = require("helpers.fragment")
 local envMod = require("nupp.compiler.project.env")
 local mutation = require("nupp.compiler.check.mutation")
@@ -1029,7 +1030,7 @@ function M.aLongCalleeChainReachesItsFinalWrite()
     end
     local result = parser.parse(table.concat(lines, "\n"), "test.nupp")
     testAssert.eq(#result.errors, 0, "long call chain parses")
-    local summaries = mutation.prescan(result.root)
+    local summaries = mutation.prescan(syntaxview.begin(result), result.root)
     testAssert.eq(summaries.byKey.f1.captured.x, true, "the first callee reaches the final write")
 end
 
@@ -1052,7 +1053,7 @@ end
         "test.nupp"
     )
     testAssert.eq(#parsed.errors, 0)
-    local byKey = mutation.prescan(parsed.root).byKey
+    local byKey = mutation.prescan(syntaxview.begin(parsed), parsed.root).byKey
     local paths = byKey.write.params[1]
     testAssert.eq(paths[".left*"], true)
     testAssert.eq(paths[".left.child.value"], nil)
@@ -1105,7 +1106,7 @@ function M.aCalleeThatWalksARecursiveValueForgetsWhatItsPathsReach()
 
     local parsed = parser.parse(prelude, "test.nupp")
     testAssert.eq(#parsed.errors, 0, "the walkers parse")
-    local summaries = mutation.prescan(parsed.root)
+    local summaries = mutation.prescan(syntaxview.begin(parsed), parsed.root)
     local paths = 0
     for _ in pairs(summaries.byKey.walk.params[1]) do
         paths = paths + 1

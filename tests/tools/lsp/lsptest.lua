@@ -393,13 +393,16 @@ function M.syntaxTreeSpansAreHalfOpen()
 
     parsed = parser.parse("local value = comptime do\n   return 1\nend\nlocal outside = 2\n", "tree.nupp")
     assert(#parsed.errors == 0, "comptime fixture parses")
+    local flat = tree.flatOf(parsed)
     local comptime
-    tree.walkNodes(parsed.root, function(node)
-        if node.kind == "comptimeExpr" then
+    for node = 1, flat.tree.count do
+        if flat.tree.kinds[node] == require("nupp.compiler.syntax.syntaxtree").ComptimeExpr.KIND then
             comptime = node
         end
-    end)
-    local _, comptimeTo = tree.nodeBounds(comptime)
+    end
+    local comptimeFrom, comptimeTo = tree.spanOf(flat, comptime)
+    test.deepeq({tree.nodeBounds(flat.records[comptime])}, {comptimeFrom, comptimeTo}, "both measures agree")
+    assert(tree.comptimeAt(parsed, comptimeFrom) == flat.records[comptime], "comptime holds its first byte")
     assert(comptimeTo and tree.comptimeAt(parsed, comptimeTo) == nil, "the byte after comptime is outside it")
 end
 
