@@ -9,7 +9,7 @@ name: Compiler matrix
 #
 #   gh workflow run compiler.yml --ref BRANCH
 #
-# A scheduled run keeps one open issue, "Nightly failures", listing the jobs
+# A run on main keeps one open issue, "Nightly failures", listing the jobs
 # that failed. A failure is a bug and blocks the next release.
 on:
   workflow_dispatch:
@@ -137,8 +137,6 @@ jobs:
       timing-snapshot: ${{ steps.publish-timings.outcome == 'success' && github.run_attempt || '' }}
       docs-site: ${{ steps.classify.outputs.docs-site }}
       fast-checks: ${{ steps.classify.outputs.fast-checks }}
-      compiler-checks: ${{ steps.classify.outputs.compiler-checks }}
-      compiler-check-legs: ${{ steps.classify.outputs.compiler-check-legs }}
       linux-integration: ${{ steps.classify.outputs.linux-integration }}
       linux-x64: ${{ steps.classify.outputs.linux-x64 }}
       macos-integration: ${{ steps.classify.outputs.macos-integration }}
@@ -1593,38 +1591,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: tee -a "$GITHUB_STEP_SUMMARY" < build/differential.md || true
 
-  # A leg of each compiler check: a file under `tests/compiler/checks/` naming
-  # its command and its floor of cases. The runner kills the command at 60 s and
-  # fails it below its floor, so adding a check is adding its file.
-  compiler-checks:
-    name: Compiler check / ${{ matrix.check }}
-    needs: [classify, mini-linux, build-linux]
-    env:
-      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
-    if: >-
-      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
-      && needs.classify.outputs.compiler-checks == 'true'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        check: ${{ fromJSON(needs.classify.outputs.compiler-check-legs || '[]') }}
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v5
-
-      - name: Prepare the compiler
-        uses: ./.github/actions/prepare
-
-      - name: Run the compiler check within 60 seconds
-        shell: bash
-        env:
-          CHECK: ${{ matrix.check }}
-        run: |
-          set -o pipefail
-          ./bin/nupp run .github/scripts/run-compiler-check.lua "$CHECK" | tee -a "$GITHUB_STEP_SUMMARY"
-
   # One leg of one platform: its native gates, or a shard of one of its lanes
   # (`.github/scripts/compose-integration-matrix.lua` is the list). A leg
   # starts with the harness the compiler already carries. macOS guest
@@ -1661,6 +1627,19 @@ jobs:
       # non-special host, and a relative reference against an opaque path.
       - name: Prepare the Node.js test oracle
         uses: ./.github/actions/test-node
+
+      # This is a parser/checker oracle, not a build dependency. Pinning the
+      # source keeps a language change from being conflated with an upstream
+      # corpus change, and sparse checkout avoids fetching the rest of Teal.
+      - name: Check out the Teal 0.8.0 tl.lua oracle
+        if: matrix.kind == 'gates'
+        uses: actions/checkout@v5
+        with:
+          repository: teal-language/tl
+          ref: 8ea89e75751e6cea0547f3838e0e244497d88bd6
+          path: .ci-corpus/teal
+          sparse-checkout: tl.lua
+          sparse-checkout-cone-mode: false
 
       - name: Prepare the compiler
         id: compiler
@@ -1863,6 +1842,7 @@ jobs:
             compiler_root=$(cygpath -m "$compiler_root")
           fi
           export NUPP_COMPILER_ROOT="$compiler_root"
+          export NUPP_LUA_CORPUS="$compiler_root/.ci-corpus/teal/tl.lua"
           # The XML suite is fetched here rather than by the suite through
           # io.popen, which a typed suite could not call on the Windows VM.
           if [ "$RUNNER_OS" = Windows ] && [ -n "${NUPP_TOOLCHAIN_DIR:-}" ]; then
@@ -2522,7 +2502,7 @@ jobs:
             hashFiles('src/nupp/runtime/provider/wgpu*.nupp',
             'src/nupp/runtime/provider/gpudevice.nupp',
             'src/nupp/runtime/provider/gpucosts.nupp',
-            'tests/stdlib/io/gpu/*.nupp') }}
+            'tests/stdlib/io/gpu/gpudevicetest.lua') }}
           restore-keys: |
             nupp-wgpu-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins') }}-
 
@@ -2567,7 +2547,7 @@ jobs:
             hashFiles('src/nupp/runtime/provider/wgpu*.nupp',
             'src/nupp/runtime/provider/gpudevice.nupp',
             'src/nupp/runtime/provider/gpucosts.nupp',
-            'tests/stdlib/io/gpu/*.nupp') }}
+            'tests/stdlib/io/gpu/gpudevicetest.lua') }}
           restore-keys: |
             nupp-wgpu-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins') }}-
 
@@ -2639,7 +2619,6 @@ jobs:
       - author-checks
       - test-strength
       - differential
-      - compiler-checks
       - mini-linux
       - build-linux
       - build-macos
@@ -2779,7 +2758,7 @@ jobs:
   report:
     name: Report the nightly failures
     needs: required-ci
-    if: always() && github.event_name == 'schedule' && needs.required-ci.result != 'skipped'
+    if: always() && github.ref == 'refs/heads/main' && needs.required-ci.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

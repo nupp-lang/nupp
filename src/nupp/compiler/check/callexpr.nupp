@@ -1153,7 +1153,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         -- constant type string is read by the compiler, so existing FFI code gets types
         -- without being rewritten. A string built at run time yields cdata rather than
         -- any, which keeps leaving the typed path visible.
-        local intrinsic = inferFfiIntrinsic(
+        local foreign = inferFfiIntrinsic(
             node,
             calleeName,
             baseName,
@@ -1163,8 +1163,8 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             argStr,
             calleeIdentity
         )
-        if intrinsic then
-            return intrinsic
+        if foreign then
+            return foreign
         end
         if callee and F.DotIndex.is(c.view, callee) then
             callee.callCallee = true
@@ -1237,8 +1237,8 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         if callee and callee.fixedWidthCallableUntrusted == true then
             node.fixedWidthUntrustedResult = true
         end
-        local calleeEntry = callee and c.ownershipEntry(callee) or nil
-        local calleeFacts = calleeEntry and c.own.capabilityFacts(calleeEntry, nil, false) or nil
+        local capturedEntry = callee and c.ownershipEntry(callee) or nil
+        local calleeFacts = capturedEntry and c.own.capabilityFacts(capturedEntry, nil, false) or nil
         if calleeFacts and calleeFacts.capturedBorrowRoots then
             for _, root in ipairs(calleeFacts.roots or {}) do
                 if root.moved then

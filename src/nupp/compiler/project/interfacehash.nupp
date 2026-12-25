@@ -25,6 +25,9 @@ local function exportDefinitionFingerprint(exports: any): string
                     #items + 1
                 ] = field .. ":" .. name .. ":" .. stable(deprecated.reason) .. ":" .. stable(deprecated.replacement)
             end
+            if definition.inlineBody then
+                items[#items + 1] = field .. ":" .. name .. ":inline:" .. definition.inlineBody
+            end
             if definition.comptimeOnly then
                 items[#items + 1] = field .. ":" .. name .. ":comptime"
             end
@@ -230,7 +233,9 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
             ","
         ) .. ")" .. (
             #partitions > 0 and "!partition(" .. table.concat(partitions, ",") .. ")" or ""
-        ) .. (t.noYield and "!noyield" or "") .. (t.comptimeOnly and "!comptime" or "")
+        ) .. (
+            t.noYield and "!noyield" or ""
+        ) .. (t.comptimeOnly and "!comptime" or "") .. (t.unsafeCall and "!unsafe" or "")
         if t.equalities ~= nil and #t.equalities > 0 then
             local constraints = {}
             for index, equality in ipairs(t.equalities) do

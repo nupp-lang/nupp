@@ -1,0 +1,270 @@
+-- `@inline` functions, run: every call below is expanded where it is made, and
+-- behaves as the call it replaces.
+local test = require("assert")
+
+local M = {}
+
+local writes: integer = 0
+local trail: {string} = {}
+
+@inline
+local function add(a: integer, b: integer): integer
+    if a > 10 then
+        return a
+    end
+
+    return a + b
+end
+
+local function run(n: integer): integer
+    return add(n, 2) * add(n, 3)
+end
+
+function M.earlyReturnLeavesTheBodyOnly(): nil
+    test.eq(run(4), 42)
+    test.eq(run(20), 400)
+end
+
+@inline
+local function record(value: integer): integer
+    writes += value
+    return writes
+end
+
+function M.writesAFileLevelLocal(): nil
+    writes = 0
+    test.eq(record(2) + record(3), 7)
+    test.eq(writes, 5)
+end
+
+local function note(text: string): string
+    trail[#trail + 1] = text
+    return text
+end
+
+@inline
+local function twice(text: string): string
+    return note(text) .. note(text)
+end
+
+function M.callsAnotherLocalFunctionInOrder(): nil
+    trail = {}
+    test.eq(twice(note("a")), "aa")
+    test.eq(table.concat(trail), "aaa")
+end
+
+@inline
+local function divide(a: integer, b: integer): (integer?, string?)
+    if b == 0 then
+        return nil, "zero"
+    end
+
+    return a // b
+end
+
+local function divided(a: integer, b: integer): string
+    local quotient, problem = divide(a, b)
+    return tostring(quotient) .. ":" .. tostring(problem)
+end
+
+function M.answersSeveralResultsAndNil(): nil
+    test.eq(divided(7, 2), "3:nil")
+    test.eq(divided(7, 0), "nil:zero")
+    test.eq((divide(9, 3)), 3)
+end
+
+local function forwarded(a: integer, b: integer): (integer?, string?)
+    return divide(a, b)
+end
+
+function M.forwardsEveryResult(): nil
+    local quotient, problem = forwarded(1, 0)
+    test.eq(quotient, nil)
+    test.eq(problem, "zero")
+end
+
+@inline
+local function find(values: {integer}, wanted: integer): integer?
+    for index, value in ipairs(values) do
+        if value == wanted then
+            return index
+        end
+    end
+
+    return nil
+end
+
+function M.returnsFromInsideALoop(): nil
+    local total = 0
+    for wanted = 1, 4 do
+        total += find({4, 3, 1}, wanted) ?? 100
+    end
+    test.eq(total, 3 + 100 + 2 + 1)
+end
+
+@inline
+local function square(x: integer): integer
+    return x * x
+end
+
+@inline
+local function sumOfSquares(a: integer, b: integer): integer
+    return square(a) + square(b)
+end
+
+function M.expandsNestedInlineCalls(): nil
+    local three: integer = tonumber("3") as integer
+    test.eq(sumOfSquares(three, square(2)), 25)
+    test.eq(square(square(three)), 81)
+end
+
+function M.expandsInsideClosures(): nil
+    local base: integer = tonumber("5") as integer
+    local grow = |n: integer| -> square(n) + base
+    test.eq(grow(2), 9)
+    local bump = function(): integer
+        return record(base)
+    end
+    writes = 1
+    test.eq(bump(), 6)
+    test.eq(bump(), 11)
+end
+
+@inline
+local function push(into: {integer}, value: integer): nil
+    into[#into + 1] = value
+end
+
+function M.runsAsAStatement(): nil
+    local out: {integer} = {}
+    for i in range(3) do
+        push(out, i * 2)
+    end
+    test.eq(table.concat(out, " "), "0 2 4")
+end
+
+local order: integer = 0
+
+local function step(): integer
+    order += 1
+    return order
+end
+
+@inline
+local function pair(a: integer, b: integer): integer
+    return b * 10 + a
+end
+
+@inline
+local function ignore(_: integer): integer
+    return 7
+end
+
+function M.evaluatesArgumentsOnceInOrder(): nil
+    order = 0
+    test.eq(pair(step(), step()), 21)
+    test.eq(ignore(step()), 7)
+    test.eq(order, 3)
+end
+
+@inline
+local function rebinds(n: integer): integer
+    n = n + 1
+    local copy = n
+    n = n * 2
+    return copy + n
+end
+
+function M.itsParametersAreItsOwn(): nil
+    local n: integer = tonumber("4") as integer
+    test.eq(rebinds(n), 15)
+    test.eq(n, 4)
+end
+
+@inline
+local function keep(n: integer): function(): integer
+    return || -> n
+end
+
+function M.aClosureItMakesKeepsItsOwnVariable(): nil
+    local kept: {function(): integer} = {}
+    for i in range(3) do
+        kept[#kept + 1] = keep(i)
+    end
+    test.eq(kept[1]() * 100 + kept[2]() * 10 + kept[3](), 12)
+end
+
+@inline
+local function checked(value: any): integer
+    if type(value) ~= "number" then
+        error("not a number")
+    end
+
+    return value as integer
+end
+
+function M.anErrorNamesTheLineInTheBody(): nil
+    local ok, problem = pcall(function(): integer
+        return checked("x")
+    end)
+    test.eq(ok, false)
+    test.eq(tostring(problem):match(":(%d+): not a number"), "200")
+end
+
+local closed: integer = 0
+
+local record Resource
+    id: integer
+
+    constructor(self, id: integer): affine(Resource, Resource.destroy)
+        self.id = id
+    end
+
+    function destroy(takes self): nil
+        closed = closed * 10 + self.id
+    end
+end
+
+@inline
+local function opened(id: integer): affine(Resource, Resource.destroy)
+    return Resource(id)
+end
+
+@inline
+local function idOf(borrows resource: Resource): integer
+    return resource.id
+end
+
+@inline
+local function finish(takes resource: affine(Resource, Resource.destroy)): integer
+    local id = resource.id
+    own.drop(resource)
+
+    return id
+end
+
+@inline
+local function scoped(id: integer): integer
+    local held = Resource(id)
+    if id > 5 then
+        return held.id * 2
+    end
+
+    return held.id
+end
+
+function M.ownersPassThroughAndCloseOnce(): nil
+    closed = 0
+    do
+        local resource = opened(1)
+        test.eq(idOf(resource), 1)
+        test.eq(closed, 0)
+    end
+    test.eq(closed, 1)
+    test.eq(finish(opened(2)), 2)
+    test.eq(closed, 12)
+    test.eq(scoped(3) + scoped(6), 15)
+    test.eq(closed, 1236)
+end
+
+return M

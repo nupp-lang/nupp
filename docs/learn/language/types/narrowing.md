@@ -79,9 +79,9 @@ Only what can be settled counts. `any`, a type parameter, and a
 structural fit the checker could not decide all leave the test alone, and `as`
 remains the way to say a value is something its declaration does not admit.
 
-`is` sits at the comparison level, below unary `not`, so `not v is T` groups as
-`(not v) is T` -- a boolean tested for the identity of something else, which is
-the same report. `not (v is T)` is the test that narrows, on both sides:
+`is` sits at the comparison level, below unary `not`, so `not v is T` would test
+the boolean `not v`, and is refused. `not (v is T)` is the test that narrows, on
+both sides:
 
 ```nupp
 local record Box

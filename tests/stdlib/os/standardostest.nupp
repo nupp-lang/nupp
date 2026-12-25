@@ -353,7 +353,7 @@ function M.temporaryNamesReportDeprecation(): nil
     end
     local source = "local os = {tmpname = function(): string return \"local\" end}\nreturn os.tmpname()"
     local parsed = parser.parse(source, "shadowed-temporary-name.nupp")
-    local env = environment()
+    env = environment()
     test.eq(#checker.check(parsed, "shadowed-temporary-name.nupp", env), 0)
 end
 

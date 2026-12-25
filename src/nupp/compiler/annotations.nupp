@@ -47,6 +47,7 @@ local KNOWN_TARGETS = {
     ["function"] = true,
     ["local-function"] = true,
     ["named-function"] = true,
+    ["exported-function"] = true,
     ["type-declaration"] = true,
     record = true,
     ["interface"] = true,
@@ -213,6 +214,9 @@ local function categories(node)
     for name in pairs(fixed or {}) do
         out[name] = true
     end
+    if node and node.exported and out["function"] then
+        out["exported-function"] = true
+    end
     if node and node.kind == "recordDecl" then
         out.declaration = true
         out["type-declaration"] = true
@@ -235,6 +239,9 @@ function Registry:accepts(definition, node)
             assignStmt = true,
             compoundAssign = true,
             callStmt = true,
+            localFuncStmt = true,
+            funcStmt = true,
+            inlineMethod = true,
         }
         return node ~= nil and allowed[node.kind] == true
     end
@@ -263,9 +270,9 @@ local BUILTINS = {
         name = "nosuspend",
         arguments = "none",
         builtin = true,
-        targets = {"type", "block", "loop"},
-        doc = "Requires a callable type, block or loop that cannot suspend.",
-        docsPath = "docs/learn/runtime/concurrency/suspension.md#non-suspending-regions",
+        targets = {"type", "function", "block", "loop"},
+        doc = "Requires a function, callable type, block or loop that cannot suspend.",
+        docsPath = "docs/learn/runtime/concurrency/suspension.md#non-suspending-functions",
     },
     {
         name = "sendable",
@@ -287,17 +294,25 @@ local BUILTINS = {
         name = "noalloc",
         arguments = "none",
         builtin = true,
-        targets = {"block"},
-        doc = "Requires a block that performs no allocation.",
-        docsPath = "docs/learn/language/effects.md#allocation-and-raising-regions",
+        targets = {"function", "block"},
+        doc = "Requires a function or block that performs no allocation.",
+        docsPath = "docs/learn/language/effects.md#allocation-and-raising-checks",
     },
     {
         name = "noraise",
         arguments = "none",
         builtin = true,
-        targets = {"block"},
-        doc = "Requires a block that cannot raise an error.",
-        docsPath = "docs/learn/language/effects.md#allocation-and-raising-regions",
+        targets = {"function", "block"},
+        doc = "Requires a function or block that cannot raise an error.",
+        docsPath = "docs/learn/language/effects.md#allocation-and-raising-checks",
+    },
+    {
+        name = "inline",
+        arguments = "none",
+        builtin = true,
+        targets = {"local-function", "exported-function"},
+        doc = "Inlines every call of a local or exported function where it is made, in the interpreter as well as compiled code.",
+        docsPath = "docs/learn/language/annotations.md#inline-functions",
     },
     {
         name = "readonly",
@@ -327,8 +342,18 @@ local BUILTINS = {
         name = "unsafe",
         arguments = "none",
         builtin = true,
-        targets = {"expression", "block", "conditional", "loop", "local-binding", "assignment", "call"},
-        doc = "Authorizes unsafe operations in one statement or operand; nested function bodies authorize their own operations.",
+        targets = {
+            "expression",
+            "block",
+            "conditional",
+            "loop",
+            "local-binding",
+            "assignment",
+            "call",
+            "function",
+            "type"
+        },
+        doc = "Authorizes unsafe operations in one statement or operand. On a function or function type, requires `@unsafe` at each call instead.",
         docsPath = "docs/learn/language/annotations.md#unsafe-operations",
     },
     {

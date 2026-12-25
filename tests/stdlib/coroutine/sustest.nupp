@@ -112,7 +112,7 @@ function M.wrapPreservesArgumentsYieldsResultsAndFailures(): nil
     end)
     ok, problem = pcall(body)
     assert(not ok and rawequal(problem, failure), "error identity survives wrap")
-    local body: any = coroutine.wrap(function(): nil
+    body = coroutine.wrap(function(): nil
         error("wrapped failure", 0)
     end)
     ok, problem = pcall(body)

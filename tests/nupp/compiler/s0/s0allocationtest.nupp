@@ -312,13 +312,13 @@ block2(v11: v128):
     for m, kind in ipairs(va.moveKind) do
         assert(kind ~= ir.V128 or va.moveSource[m] >= 65 and va.moveTarget[m] >= 65)
     end
-    local kept = va.location[6]
+    local original = va.location[6]
     va.location[6] = -1
     va.spillSlots = math.max(va.spillSlots, 1)
     assert(not pcall(check.run, vectors, wide, va))
     va.location[6] = 1
     assert(not pcall(check.run, vectors, wide, va))
-    va.location[6] = kept
+    va.location[6] = original
     assert(check.run(vectors, wide, va))
     -- A swap of two vectors goes through the float scratch.
     first = #a.moveSource + 1

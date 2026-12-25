@@ -2531,8 +2531,14 @@ local function guestSequence(ev: any, e: any): any
         builder.arm(b, guarded, 1)
     end
     -- An or-exit's temporaries are the statement's it stands in, and so are
-    -- those of what a `switch` tests; its arms are blocks of their own.
-    exec(ev, e.stats, 1, e.node ~= nil and (e.node.kind == "orExitExpr" or e.node.kind == "switchExpr"))
+    -- those of what a `switch` tests; its arms are blocks of their own. So are
+    -- the arguments' of an `@inline` call, whose body is a block.
+    exec(
+        ev,
+        e.stats,
+        1,
+        e.node ~= nil and (e.node.kind == "orExitExpr" or e.node.kind == "switchExpr" or e.node.inlined)
+    )
     if ev.signal ~= nil then
         return refuse(ev, e, "expression among other operands that leaves a loop run now")
     elseif guarded ~= nil then
@@ -3925,6 +3931,9 @@ local function leaveRegion(ev: any, s: any): nil
     end
 
     if at.depth ~= nil then
+        if s.returns then
+            cleanups.partsDischarged(ev, at.depth)
+        end
         cleanups.leave(ev, at.depth, nil, s.node ~= nil and "gotoStmt" or "yield", jump)
     else
         jump()
@@ -4231,6 +4240,12 @@ exec = function(ev: any, stats: {any}, start: integer?, within: boolean?): nil
             region(ev, s)
         elseif kind == "leave" then
             leaveRegion(ev, s)
+        elseif kind == "takes" then
+            -- A parameter an `@inline` function takes, which owns its argument
+            -- in the block the call became.
+            if ev.cleanups ~= nil then
+                cleanups.receive(ev, s.node, s.binding, s.owner, lift(ev, s, read(ev, varSlot(ev, s.var))))
+            end
         elseif kind == "break" then
             leave(ev, s, BREAK)
         elseif kind == "continue" then

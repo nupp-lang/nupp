@@ -234,6 +234,7 @@ export function install(c: state.Checker): state.StatHandlers
                                 boundEntry.definition.requiredModule = source.requiredModule
                                 boundEntry.definition.exactCallExport = boundEntry.exactCallExport
                             end
+                            c.inlining.bound(boundEntry.definition, source.requiredModule, fieldName)
                         end
                         c.unused.declared(nameTok, boundEntry, boundEntry.requiredModule and "require" or "variable")
                     end

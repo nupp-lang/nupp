@@ -26,7 +26,7 @@ local function expSum(exclusive output: span.WriteSpan<float>, borrows input: sp
 end
 
 @gpu
-local function sum(exclusive output: span.WriteSpan<float>, borrows input: span.Span<float>): nil
+local function sumKernel(exclusive output: span.WriteSpan<float>, borrows input: span.Span<float>): nil
     local groups = math.u32.div(math.u32.wrap(#input), math.u32.wrap(256))
     gpu.workgroups(groups, 256, function(groupIndex: uint32, phases: gpu.Phases)
         local values = phases:scratch(math.f32.narrow(0.0), 256)
@@ -48,4 +48,4 @@ local function sum(exclusive output: span.WriteSpan<float>, borrows input: span.
 end
 
 export const exp = expSum
-export const sum = sum
+export const sum = sumKernel
