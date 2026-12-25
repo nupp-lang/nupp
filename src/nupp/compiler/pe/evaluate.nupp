@@ -4518,6 +4518,9 @@ local function madeBy(
     constructions: {[integer]: any},
     finalIds: function(integer): {integer}
 ): {[integer]: constructionsites.Construction}
+    if next(constructions) == nil then
+        return {}
+    end
     local proofs = constructionsites.proofs(p)
     local out: {[integer]: constructionsites.Construction} = {}
     local disputed: {[integer]: boolean} = {}
