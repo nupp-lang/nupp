@@ -35,6 +35,7 @@ const CONSTANT_OWNERS: {
     CALL_FIELD = "nupp.runtime.core.guestcatalog",
     CALL_ITERATOR = "nupp.runtime.core.guestcatalog",
     DIAGNOSTIC_NAME_LIMIT = "nupp.runtime.core.guestcatalog",
+    IDENTITY_WORDS = "nupp.runtime.core.guestcatalog",
     LINE_TRAILER = "nupp.runtime.core.guestcatalog",
     MAGIC = LOADER,
     RELOCATE_FUNCTION = ADMISSION,
