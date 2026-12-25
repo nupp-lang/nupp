@@ -235,6 +235,9 @@ function Registry:accepts(definition, node)
             assignStmt = true,
             compoundAssign = true,
             callStmt = true,
+            localFuncStmt = true,
+            funcStmt = true,
+            inlineMethod = true,
         }
         return node ~= nil and allowed[node.kind] == true
     end
@@ -263,8 +266,8 @@ local BUILTINS = {
         name = "nosuspend",
         arguments = "none",
         builtin = true,
-        targets = {"type", "block", "loop"},
-        doc = "Requires a callable type, block or loop that cannot suspend.",
+        targets = {"type", "function", "block", "loop"},
+        doc = "Requires a function, callable type, block or loop that cannot suspend.",
         docsPath = "docs/learn/runtime/concurrency/suspension.md#non-suspending-regions",
     },
     {
@@ -287,16 +290,16 @@ local BUILTINS = {
         name = "noalloc",
         arguments = "none",
         builtin = true,
-        targets = {"block"},
-        doc = "Requires a block that performs no allocation.",
+        targets = {"function", "block"},
+        doc = "Requires a function or block that performs no allocation.",
         docsPath = "docs/learn/language/effects.md#allocation-and-raising-regions",
     },
     {
         name = "noraise",
         arguments = "none",
         builtin = true,
-        targets = {"block"},
-        doc = "Requires a block that cannot raise an error.",
+        targets = {"function", "block"},
+        doc = "Requires a function or block that cannot raise an error.",
         docsPath = "docs/learn/language/effects.md#allocation-and-raising-regions",
     },
     {
@@ -327,8 +330,18 @@ local BUILTINS = {
         name = "unsafe",
         arguments = "none",
         builtin = true,
-        targets = {"expression", "block", "conditional", "loop", "local-binding", "assignment", "call"},
-        doc = "Authorizes unsafe operations in one statement or operand; nested function bodies authorize their own operations.",
+        targets = {
+            "expression",
+            "block",
+            "conditional",
+            "loop",
+            "local-binding",
+            "assignment",
+            "call",
+            "function",
+            "type"
+        },
+        doc = "Authorizes unsafe operations in one statement or operand. On a function or function type, requires `@unsafe` at each call instead.",
         docsPath = "docs/learn/language/annotations.md#unsafe-operations",
     },
     {

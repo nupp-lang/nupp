@@ -472,6 +472,14 @@ record types.Func
     --- a binding, field, or parameter can state the same promise.
     sendable: boolean?
 
+    --- Whether calling this needs `@unsafe` at the call.
+    ---
+    --- A negative capability rather than a guarantee: the caller must uphold a
+    --- contract the checker cannot see, as `unsafe fn` says in Rust. It rides on the
+    --- type, so `local f = M.raw` still needs `@unsafe` to call, and a slot that does
+    --- not say `@unsafe function(...)` refuses it.
+    unsafeCall: boolean?
+
     --- Per-parameter ownership mode, "plain" unless stated otherwise.
     paramModes: {string}
 
@@ -3135,7 +3143,8 @@ function types.func(
     explicitPreserves: {[integer]: boolean}?,
     sendable: boolean?,
     borrowsResult: integer?,
-    equalities: {types.TypeEquality}?
+    equalities: {types.TypeEquality}?,
+    unsafeCall: boolean?
 ): types.Type
     -- A single declared result of `never` is a promise the call never comes back, the
     -- same promise `noreturn` records; deriving it here means a signature only has to
@@ -3287,6 +3296,9 @@ function types.func(
     if comptimeOnly then
         key = key .. "|comptime"
     end
+    if unsafeCall then
+        key = key .. "|unsafe"
+    end
     if equalities ~= nil and #equalities > 0 then
         local terms: {string} = {}
         for index, equality in ipairs(equalities) do
@@ -3359,7 +3371,8 @@ function types.func(
             yieldPack = yieldPack,
             resumePack = resumePack,
             comptimeOnly = comptimeOnly or nil,
-            sendable = sendable or nil
+            sendable = sendable or nil,
+            unsafeCall = unsafeCall or nil
         )
     )
 end
@@ -3400,6 +3413,7 @@ local FUNC_FIELDS: {
     "sendable",
     "borrowsResult",
     "equalities",
+    "unsafeCall",
 }
 
 --- The same names as a set, for refusing a misspelled override.
@@ -3473,7 +3487,8 @@ function types.funcWith(fn: types.Func, overrides: {[string]: any}): types.Type
         pick(overrides, "explicitPreserves", fn.explicitPreserves),
         pick(overrides, "sendable", fn.sendable),
         pick(overrides, "borrowsResult", fn.borrowsResult),
-        pick(overrides, "equalities", fn.equalities)
+        pick(overrides, "equalities", fn.equalities),
+        pick(overrides, "unsafeCall", fn.unsafeCall)
     )
 end
 
@@ -4396,7 +4411,7 @@ function types.tostring(t: types.Type): string
         -- Printed, where the suspension guarantee is not, because this one is the whole
         -- subject of the message that reports it: two functions of the same shape
         -- differ only in whether another state can reconstruct the value.
-        local sendable = t.sendable and "sendable " or ""
+        local sendable = (t.unsafeCall and "@unsafe " or "") .. (t.sendable and "sendable " or "")
 
         local constraints = ""
         if t.equalities ~= nil and #t.equalities > 0 then

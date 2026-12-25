@@ -1261,7 +1261,10 @@ export function parse(source: string, filename: string?): ParseResult
                 local qualifier = tokens[at + 1]
                 if not qualifier
                     or qualifier.kind ~= "name"
-                    or qualifier.text ~= "comptime" and qualifier.text ~= "nosuspend" and qualifier.text ~= "sendable"
+                    or qualifier.text ~= "comptime"
+                    and qualifier.text ~= "nosuspend"
+                    and qualifier.text ~= "sendable"
+                    and qualifier.text ~= "unsafe"
                 then
                     break
                 end
