@@ -55,6 +55,26 @@ local RESOURCE = table.concat(
 
 local M = {}
 
+function M.aCompoundAssignmentMovesAnOwnerOnce()
+    local owner = [[
+local record Item is own.Closeable
+    n: integer
+    function close(takes self): nil end
+end
+local function take(takes item: Item): integer
+    local n = item.n
+    item:close()
+    return n
+end
+]]
+    assertClean(owner .. "local total = 1\nlocal item = Item(n = 2)\ntotal += take(item)\nprint(total)")
+    assertClean(owner .. "local list: {integer} = {1, 2}\nlocal item = Item(n = 2)\nlist[take(item)] += 1")
+    testAssert.eq(
+        codes(owner .. "local total = 1\nlocal item = Item(n = 2)\ntotal += take(item) + take(item)\nprint(total)"),
+        "NUPP2601"
+    )
+end
+
 function M.aCloseableBoundDestroysFactoryResultsOnEveryExit()
     runGenerated(
         [[

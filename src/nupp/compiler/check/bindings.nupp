@@ -1571,12 +1571,22 @@ export function install(c: state.Checker): state.StatHandlers
     -- Compound assignment
     ---------------------------------------------------------------------
 
-    handlers.compoundAssign = function(stat: cst.CompoundAssign)
+    -- The target is checked as a read and as a write, and the operation names the
+    -- target and the value again, but each expression in them runs once. `settle`
+    -- keeps the type its first check gave one.
+    local function compoundAssign(stat: cst.CompoundAssign, settle: function(node: Node?, t: Type?): nil)
         local assignTarget, value, opTok = stat.target, stat.value, stat.op
         if not assignTarget or not value or not opTok then
             return
         end
+        local place = assignTarget as any
+        for _, operand in ipairs({place.obj, place.expr}) do
+            operand.inferredType = nil
+        end
         local targetT = c.infer(assignTarget)
+        for _, operand in ipairs({place.obj, place.expr}) do
+            settle(operand, operand.inferredType)
+        end
         if constModuleField(assignTarget) then
             c.diag("NUPP2008", assignTarget, "cannot assign to const module field")
             return
@@ -1585,6 +1595,7 @@ export function install(c: state.Checker): state.StatHandlers
         local writeT = c.infer(assignTarget) -- compound assignment needs both capabilities
         assignTarget.writeContext = nil
         local valueT = c.infer(value)
+        settle(value, valueT)
         local targetTok = assignTarget.kind == "name" and assignTarget.token or nil
         if targetTok then
             local targetName = targetTok.text
@@ -1664,6 +1675,19 @@ export function install(c: state.Checker): state.StatHandlers
             if not ok and not reported then
                 c.diag("NUPP2001", stat, ("cannot assign compound result: %s"):format(why))
             end
+        end
+    end
+
+    handlers.compoundAssign = function(stat: cst.CompoundAssign)
+        local settled: {Node} = {}
+        compoundAssign(stat, function(node: Node?, t: Type?): nil
+            if node and t then
+                c.settledTypes[node] = t
+                settled[#settled + 1] = node
+            end
+        end)
+        for _, node in ipairs(settled) do
+            c.settledTypes[node] = nil
         end
     end
 
