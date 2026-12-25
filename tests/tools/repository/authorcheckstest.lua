@@ -15,6 +15,7 @@ local duplicates = dofile("scripts/authorchecks/duplicates.lua")
 local avoozl = dofile("scripts/authorchecks/avoozl.lua")
 local json = dofile("scripts/authorchecks/json.lua")
 local docexamples = dofile("scripts/authorchecks/docexamples.lua")
+local uses = dofile("scripts/authorchecks/uses.lua")
 
 local M = {}
 
@@ -1087,6 +1088,80 @@ function M.theAvoozlFetchIgnoresTheHooksGitDir()
     test(unset:find("GIT_DIR", 1, true) and unset:find("GIT_WORK_TREE", 1, true), unset)
     test(cmd:find("git -C 'build/avoozl/abc' init -q", 1, true), cmd)
     test(cmd:find("'refs/tags/v1'", 1, true), cmd)
+end
+
+function M.aNewExportNothingOutsideItsModuleNamesFails()
+    local c = fixture(
+        {["src/nupp/w.nupp"] = "export function old(): nil end\n", ["src/other/x.nupp"] = "local y = 1\n"},
+        {
+            [
+                "src/nupp/w.nupp"
+            ] = "export function old(): nil end\nexport function fresh(): nil end\n"
+            .. "export function used(): nil end\n",
+            ["src/other/x.nupp"] = "export function elsewhere(): nil end\n",
+        }
+    )
+    local added = uses.newExports(c)
+    test.eq(#added, 2)
+    test.eq(added[1].name, "fresh")
+    local listing = "src/nupp/w.nupp:fresh\nsrc/nupp/w.nupp:used\ntests/x/wtest.nupp:used\nsrc/nupp/w.nupp:old\n"
+    local ctx = context({{"git grep", listing}})
+    local found = uses.exports(c, ctx)
+    test.eq(#found.problems, 1, joined(found))
+    test(joined(found):find("src/nupp/w.nupp:2: exports `fresh`", 1, true), joined(found))
+    test(ctx.ran[1]:find("-o -w -I -F", 1, true), ctx.ran[1])
+    test.eq(uses.exports(fixture({}, {["docs/x.md"] = "x\n"}), context()).problems, nil)
+end
+
+function M.aDeletedFileOrSuiteStillNamedInScriptsFails()
+    local c = fixture(
+        {
+            ["tests/a/gonetest.lua"] = "local M = {}\n",
+            ["tests/a/movedtest.lua"] = "local M = {}\n",
+            ["scripts/s.sh"] = "x\n",
+        },
+        {["tests/a/movedtest.nupp"] = "local M = {}\n", ["scripts/s.sh"] = "x\n"}
+    )
+    local paths, suites = uses.deleted(c)
+    test.eq(table.concat(paths, ","), "tests/a/gonetest.lua,tests/a/movedtest.lua")
+    test.eq(table.concat(suites, ","), "gonetest")
+    local found = uses.names(
+        c,
+        context({
+            {"-n -I -F", "scripts/s.sh:3:run tests/a/movedtest.lua\n"},
+            {"-n -I -w -F", ".github/x.lua:7:    gonetest = true,\n.github/x.lua:8:    gonetestsuite = true,\n"},
+        })
+    )
+    test.eq(#found.problems, 2, joined(found))
+    test(joined(found):find("scripts/s.sh:3: names `tests/a/movedtest.lua`, which this change deletes", 1, true))
+    test(joined(found):find(".github/x.lua:7: names `gonetest`", 1, true))
+    -- A name of a file the base already lacked is not the change's.
+    local ctx = context({{"git grep", "scripts/s.sh:1:tests/a/gonetest.lua\n"}})
+    test.eq(#uses.names(fixture({["scripts/s.sh"] = "x\n"}, {["scripts/s.sh"] = "y\n"}), ctx).problems, 0)
+    test.eq(#ctx.ran, 0)
+end
+
+function M.aDeletedCaseIsNamedInThePrBodyWithItsReplacementOrReason()
+    local triage = "retiredtest                   | retire-with | stencil-tier          | x\n"
+    local c = fixture(
+        {
+            ["tests/a/keeptest.lua"] = "function M.one()\nend\nfunction M.two()\nend\nfunction M.three()\nend\n",
+            ["tests/a/retiredtest.lua"] = "function M.gone()\nend\n",
+            ["tests/triage.nupp"] = triage,
+        },
+        {
+            ["tests/a/keeptest.nupp"] = "function M.one(): nil\nend\n",
+            ["tests/a/othertest.nupp"] = "function M.two(): nil\nend\n",
+            ["tests/triage.nupp"] = "\n",
+        }
+    )
+    test.eq(table.concat(uses.deletedCases(c), ","), "keeptest/three")
+    local unbodied = uses.cases(c)
+    test(unbodied.notRun, "no body, nothing to check it against")
+    c.body = "## Cases\n\n- `keeptest/three`\n"
+    test.eq(#uses.cases(c).problems, 1)
+    c.body = "## Cases\n\n- `keeptest/three`: the table in `othertest/two` covers it\n"
+    test.eq(#uses.cases(c).problems, 0)
 end
 
 return M
