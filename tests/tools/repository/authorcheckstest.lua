@@ -466,6 +466,42 @@ function M.aRemovedExportStillNamedInTheDocsFails()
     test(joined(found):find("docs/w.md:4: names `widget.draw`", 1, true))
 end
 
+function M.aContractSectionOrMemberSpecNeedsItsConformanceCase()
+    local contract, order = "specs/design/planning/rewrite-core/core.md", "specs/todo/planning/rewrite-core.md"
+    local design = "# Core\n\n## Goals\n\n### Speed\n\n## Design\n\n### Numbers\n"
+
+    local function row(names)
+        return "| Stage | Specs |\n| 1 | rewrite-core and its member specs: "
+            .. names
+            .. " as their phases write them | x |\n"
+    end
+
+    local cases = 'tests/conformance/core/t.nupp:3:local LATER = {pending = "regions"}\n'
+        .. 'tests/conformance/core/t.nupp:6:    "core#numbers",\n'
+    local function found(head, base)
+        local ctx = context({{"git grep", cases}})
+        local answer = text.conformance(fixture(base, head), ctx)
+
+        return answer, #ctx.ran
+    end
+
+    local missing = found({[contract] = design .. "\n### Regions\n\n### Rejected alternatives\n"}, {
+        [contract] = design
+    })
+    test.eq(joined(missing), "core#regions has no conformance case (tests/conformance/core)")
+    test.eq(joined(found({[contract] = design .. "More.\n"}, {[contract] = design})), "")
+    test.eq(joined(found({[order] = row("gates, then nogc and regions")}, {[order] = row("gates")})), "")
+    test(
+        joined(
+            found({[order] = row("gates and nogc")}, {
+                [order] = row("gates")
+            })
+        ):find("t.nupp:3: regions is not a member spec", 1, true)
+    )
+    local _, ran = found({["specs/todo/t/s.md"] = "b\n"}, {["specs/todo/t/s.md"] = "a\n"})
+    test.eq(ran, 0, "other changes read no suite")
+end
+
 function M.anAddedSpecLineHoldsNoHistoryNote()
     local c = fixture({["specs/todo/t/s.md"] = "This was Superseded long ago.\n"}, {
         [

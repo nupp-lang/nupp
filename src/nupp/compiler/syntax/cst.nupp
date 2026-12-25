@@ -1295,7 +1295,7 @@ record cst.TypeAlias is cst.Hints
     --- Names the production this node stands for.
     kind: "typeAlias"
 
-    --- "local", "module", "global" or "nested".
+    --- "local", "module" or "nested".
     visibility: string?
 
     --- The contextual `type`.
@@ -1331,7 +1331,7 @@ record cst.RecordDecl is cst.Hints
     --- Names the production this node stands for.
     kind: "recordDecl"
 
-    --- "local", "module", "global" or "nested".
+    --- "local", "module" or "nested".
     visibility: string?
 
     --- The contextual introducer.
@@ -3172,14 +3172,55 @@ function cst.exportAssignment(root: cst.Chunk): cst.ExportStmt?
     return nil
 end
 
+--- Whether any top-level statement of a file is an `export`.
+local function exports(root: cst.Chunk): boolean
+    for _, block in ipairs(root.blocks) do
+        if block.kind == "block" then
+            for _, stat in ipairs(block.stats) do
+                local actual: cst.Node? = stat
+                while actual and actual.kind == "pragmaStmt" do
+                    actual = actual.stat
+                end
+                if actual and actual.kind == "exportStmt" then
+                    return true
+                end
+            end
+        end
+    end
+
+    return false
+end
+
+--- The `return value` that ends a file, if it ends in one of a single value.
+function cst.moduleReturn(root: cst.Chunk): cst.ReturnStmt?
+    local blocks = root.blocks
+    local block = blocks[#blocks]
+    local stats = block and block.kind == "block" and block.stats or {}
+    local last = stats[#stats]
+
+    return last and last.kind == "returnStmt" and #last.exprs == 1 and last or nil
+end
+
+--- The value a declared module names as its own, written `return value` at the end of
+--- the file or `export = value`. Without one the compiler builds a table from the
+--- exports.
+function cst.moduleValue(root: cst.Chunk): cst.Node?
+    local assignment = cst.exportAssignment(root)
+    if assignment then
+        return assignment.value
+    end
+    local returned = cst.moduleReturn(root)
+
+    return returned and returned.exprs[1] or nil
+end
+
 --- Names the method table of an explicit array-backed module export.
 ---
 --- Only an annotated array local and a local literal method table connected by
 --- `export = setmetatable(argv, {__index = M})` publish M's namespace. Computed
 --- metatables and extra metamethods keep the ordinary export boundary.
 function cst.arrayExportLocal(root: cst.Chunk): string?
-    local assignment = cst.exportAssignment(root)
-    local value = assignment and assignment.value or nil
+    local value = cst.moduleValue(root)
     if not value or value.kind ~= "call" then
         return nil
     end
@@ -3234,13 +3275,11 @@ function cst.arrayExportLocal(root: cst.Chunk): string?
     return arrayType and arrayType.kind == "tarray" and localMethods and methods.token.text or nil
 end
 
---- The local named by a declared module's `export = value`, including the conventional
---- `export = setmetatable(M, mt)` form. Like `returnedLocal`, this is intentionally
+--- The local named by a declared module's value, including the conventional
+--- `return setmetatable(M, mt)` form. Like `returnedLocal`, this is intentionally
 --- syntax-only so headers can identify qualified public declarations before checking.
 function cst.exportedLocal(root: cst.Chunk): string?
-    local assignment = cst.exportAssignment(root)
-
-    return cst.arrayExportLocal(root) or namedModuleLocal(assignment and assignment.value or nil)
+    return cst.arrayExportLocal(root) or namedModuleLocal(cst.moduleValue(root))
 end
 
 --- The effective visibility of a declaration, given the local its file returns. A
@@ -3249,10 +3288,10 @@ end
 ---
 --- @param declaration the typeAlias or recordDecl node
 --- @param moduleLocal the name from cst.returnedLocal, when the file has one
---- @return "local", "module", "global" or "nested"
+--- @return "local", "module" or "nested"
 function cst.declVisibility(declaration: cst.Declaration, moduleLocal: string?): string
     local written = declaration.visibility
-    if written == "local" or written == "global" or written == "nested" then
+    if written == "local" or written == "nested" then
         return written
     end
     local qualifiers = declaration.qualifiers
@@ -3267,8 +3306,11 @@ function cst.declVisibility(declaration: cst.Declaration, moduleLocal: string?):
     return written or "local"
 end
 
---- The dotted name written by this file's declared-module header, if present.
-function cst.declaredModule(root: cst.Chunk?): string?, cst.ModuleStmt?
+--- The dotted name of the module this file declares, and its `module` line if it wrote
+--- one. A file that exports needs no such line: it is the module its path names.
+---
+--- @param pathName the name the file's path gives it, for a file with no `module` line
+function cst.declaredModule(root: cst.Chunk?, pathName: string?): string?, cst.ModuleStmt?
     for _, block in ipairs(root and root.blocks or {}) do
         for _, stat in ipairs(block.stats or {}) do
             if stat.kind == "moduleStmt" then
@@ -3279,6 +3321,9 @@ function cst.declaredModule(root: cst.Chunk?): string?, cst.ModuleStmt?
                 return table.concat(parts, "."), stat
             end
         end
+    end
+    if pathName and root and exports(root) then
+        return pathName, nil
     end
 
     return nil, nil

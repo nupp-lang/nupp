@@ -584,8 +584,7 @@ packunion      = typepack 1*("|" typepack)
 ;   on its line by a dotted Name path. It is semantically restricted to the
 ;   first declaration in a source file. `export` introduces a declaration when
 ;   followed by an exportable declaration form. After a module declaration it
-;   also accepts `export = value`, the migration form for an existing module
-;   table. `module` remains an ordinary identifier elsewhere; `export` is
+;   also accepts `export = value`, which means what a final `return value` does. `module` remains an ordinary identifier elsewhere; `export` is
 ;   reserved in a .nupp file [CS-27].
 ;
 ; [CS-6] Contextual operators. "as" and "is" act as operators only in binary-

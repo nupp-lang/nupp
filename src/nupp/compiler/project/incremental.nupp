@@ -789,12 +789,12 @@ export function new(rootDir: string, opts: table?): Inc
                 end
             end
         end
-        local sourceDeclaredModule = cst.declaredModule(result.root)
+        local sourceDeclaredModule = cst.declaredModule(result.root, envMod.moduleNameForPath(env, path))
         local frame: any = {
             path = path,
             parent = innermostCheck,
             exports = seeded,
-            declared = sourceDeclaredModule ~= nil and cst.exportAssignment(result.root) == nil,
+            declared = sourceDeclaredModule ~= nil and cst.moduleValue(result.root) == nil,
         }
         activeModules[path] = frame
         innermostCheck = frame
@@ -1650,12 +1650,10 @@ export function new(rootDir: string, opts: table?): Inc
             -- Staging a carried module also opens it, which puts its declarations in
             -- the project index from then on; unstaged, they are not indexed at all.
             -- What it declares for its own module is reached through that module,
-            -- never by an unqualified name, so only its globals can change an answer
-            -- read here, and those still count.
+            -- never by an unqualified name, so it cannot change an answer read here.
             local kept: {any} = {}
             for _, entry in ipairs(value or {}) do
-                if entry.visibility == "global"
-                    or entry.moduleName == nil
+                if entry.moduleName == nil
                     or entry.path == nil
                     or not envMod.isStagedBundledSource(env, entry.moduleName, entry.path)
                 then

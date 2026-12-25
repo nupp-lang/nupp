@@ -341,9 +341,12 @@ export function memberSpecs(): {[string]: boolean}
     if row == nil then
         error("rewrite-core's landing order names no member specs", 0)
     end
+    local names = (row as string):gsub(" as their phases.*", "")
     local found: {[string]: boolean} = {}
-    for name in (row as string):gmatch("[a-z0-9]+%-[a-z0-9%-]+") do
-        found[name] = true
+    for name in names:gmatch("[a-z0-9%-]+") do
+        if name ~= "and" and name ~= "then" then
+            found[name] = true
+        end
     end
 
     return found

@@ -890,7 +890,7 @@ return f(1)
 end
 
 --- A constructor returns the instance it builds and has no failure pack to
---- forward, and a declared module has no top-level return at all.
+--- forward, and a module that exports returns only its value, at its end.
 function M.constructorsAndDeclaredModulesRefuseTheReturn()
     assertReports(
         [[
