@@ -886,7 +886,6 @@ local processes = {
         publicclitest = "argument parsing",
         benchrunnertest = "exit codes",
         bootstraptest = "exit codes",
-        processtest = "exit codes",
         projecttestcommandtest = "exit codes",
         runnertest = "exit codes",
         serdecontracttest = "exit codes",
