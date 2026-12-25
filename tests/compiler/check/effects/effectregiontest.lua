@@ -48,7 +48,7 @@ function M.functionsCarryTheSameRegions()
         table.concat(
             {
                 "local function quiet(): nil local n = 1 end",
-                "local function raises(): nil error('bad') end",
+                'local function raises(): nil error("bad") end',
                 "@noalloc",
                 "local function a(): {integer} quiet(); return {1} end",
                 "@noraise",

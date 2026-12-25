@@ -333,7 +333,7 @@ function M.constDeclarationBindingsCannotBeReassigned()
 end
 
 function M.unknownAnnotationsAreErrors()
-    testAssert.eq(diagsOf("@inline local function f() end"), "NUPP2111")
+    testAssert.eq(diagsOf("@unrolled local function f() end"), "NUPP2111")
     -- Names the language once defined, or whose meaning moved into syntax, are
     -- ordinary unknown names now.
     for _, source in ipairs({
@@ -348,9 +348,9 @@ end
 
 function M.newAnnotationsCanBeDefined()
     local registry = annotations.new()
-    local definition, err = registry:define({name = "inline", arguments = "none", targets = {"function"},})
+    local definition, err = registry:define({name = "unrolled", arguments = "none", targets = {"function"},})
     assert(definition, err)
-    testAssert.eq(diagsOf("@inline local function f() end", registry), "")
+    testAssert.eq(diagsOf("@unrolled local function f() end", registry), "")
 end
 
 function M.fileDirectivesDoNotReserveUserAnnotationNames()

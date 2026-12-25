@@ -425,7 +425,7 @@ end
 function M.precedenceArithmetic()
     testAssert.eq(exprDump("1 + 2 * 3"), "(binop (number 1) + (binop (number 2) * (number 3)))")
     testAssert.eq(exprDump("-x^2"), "(unop - (binop (name x) ^ (number 2)))")
-    testAssert.eq(exprDump("not a == b"), "(binop (unop not (name a)) == (name b))")
+    testAssert.eq(exprDump("(not a) == b"), "(binop (paren ( (unop not (name a)) )) == (name b))")
     -- A unary operator binds tighter than every binary one but `^`.
     testAssert.eq(exprDump("-a + b"), "(binop (unop - (name a)) + (name b))")
     testAssert.eq(exprDump("-a * b"), "(binop (unop - (name a)) * (name b))")

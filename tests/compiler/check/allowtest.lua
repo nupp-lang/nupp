@@ -539,11 +539,11 @@ function M.falseDefaultReportsOnlyALostFalse()
     end
     for _, expression in ipairs({
         "enabled or false",
-        "name or 'x'",
+        'name or "x"',
         "c and n or 1",
         "c and flag or enabled",
         "(c and flag) or true",
-        "c and 'a' or flag and 'b' or 'z'",
+        'c and "a" or flag and "b" or "z"',
         "not (enabled or true)",
     }) do
         testAssert.eq(#codes(HEAD .. "    return " .. expression .. "\nend\nreturn f"), 0, expression)

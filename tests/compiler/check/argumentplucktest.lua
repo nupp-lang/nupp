@@ -320,8 +320,10 @@ body = setmetatable({}, {__index = function(_, _)
     return position
 end}) as Body
 entity.body = body
-local moved = true and update(moved, delta, {x, y} = entity.body.position)
-return tostring(moved) .. ":" .. tostring(reads) .. ":" .. tostring(delta)
+do
+    local moved = true and update(moved, delta, {x, y} = entity.body.position)
+    return tostring(moved) .. ":" .. tostring(reads) .. ":" .. tostring(delta)
+end
 ]],
         "23:1:100"
     )

@@ -1083,14 +1083,14 @@ return use
         .. "is written rather than compiled. Only what can be settled for certain counts: "
         .. "`any`, a type parameter, and a structural fit the checker could not "
         .. "decide all leave the test alone, and `as` remains the way to say the value is "
-        .. "something its declaration does not admit. `is` sits at the comparison level, "
-        .. "below unary `not`, so `not v is T` is `(not v) is T` -- a boolean tested for "
-        .. "the identity of something else -- and `not (v is T)` is the test that narrows.",
+        .. "something its declaration does not admit. The opposite test "
+        .. "is written `not (v is T)`: `not` alone would apply to `v`, so the parser asks "
+        .. "for the parentheses.",
         wrong = "local record Box\n    value: integer\nend\n\n"
-        .. "local function held(v: Box | string): boolean\n    return not v is Box\nend\n\n"
+        .. "local function held(v: Box | string): boolean\n    return v is number\nend\n\n"
         .. "return held\n",
         right = "local record Box\n    value: integer\nend\n\n"
-        .. "local function held(v: Box | string): boolean\n    return not (v is Box)\nend\n\n"
+        .. "local function held(v: Box | string): boolean\n    return v is string\nend\n\n"
         .. "return held\n",
         related = {"NUPP2110", "NUPP3001"},
         docs = "docs/learn/language/types/narrowing.md#type-tests",
