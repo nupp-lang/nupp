@@ -1,13 +1,14 @@
-local fixture = require("helpers.formatfixture")
-local testAssert = fixture.testAssert
-local fmt = fixture.fmt
-local formatter = fixture.formatter
-local fmt1 = fixture.fmt1
-local kinds = fixture.kinds
+local loader: any = require
+local fixture: any = loader("helpers.formatfixture")
+local testAssert: any = fixture.testAssert
+local fmt: any = fixture.fmt
+local formatter: any = fixture.formatter
+local fmt1: any = fixture.fmt1
+local kinds: any = fixture.kinds
 
 local M = {}
 
-function M.supertypesStayOnTheDeclarationLine()
+function M.supertypesStayOnTheDeclarationLine(): nil
     -- A record's `is` clause is part of its header, not its first field. The formatter
     -- used to break every one onto its own line, which reads as a field list of one and
     -- is how nearly every record in cst.nupp came to be written that way.
@@ -22,7 +23,7 @@ function M.supertypesStayOnTheDeclarationLine()
     testAssert.eq(formatter:format(out, "supertypes.nupp"), out, "and the layout is stable")
 end
 
-function M.severalSupertypesStillFitOnOneLine()
+function M.severalSupertypesStillFitOnOneLine(): nil
     local src = table.concat(
         {"local m = {}", "", "record m.C is m.A, m.B", "    x: integer", "end", "", "return m",},
         "\n"
@@ -38,7 +39,7 @@ end
 -- break point is judged at counted `<` as a nesting bracket and never took it back at
 -- `>`, so everything past a generic parameter list read as nested and the `&` joining
 -- the overloads was invisible.
-function M.intersectionsBreakBetweenTheirOverloads()
+function M.intersectionsBreakBetweenTheirOverloads(): nil
     local src = "local pcall: function<A..., R...>(scoped f: function(A...): R..., A...):"
         .. " ((true, R...) | (false, any)) & function<A..., R...>(takes f: function(A...): R...,"
         .. " A...): ((true, R...) | (false, any))\n"
@@ -63,7 +64,7 @@ end
 -- A signature too long to fit is nearly always its parameters, so those are what break,
 -- and the `>` closing the list stays with the declaration rather than taking a
 -- continuation indent of its own.
-function M.halfClosedGenericsFormatStably()
+function M.halfClosedGenericsFormatStably(): nil
     local source = table.concat(
         {
             "local a: Box<Box<integer>>? = nil",
@@ -80,7 +81,7 @@ end
 
 -- An @annotationValue on an entry with no name is the checker's to report; the
 -- formatter leaves the record alone rather than reaching for a name it lacks.
-function M.annotationValueOnANamelessEntryFormats()
+function M.annotationValueOnANamelessEntryFormats(): nil
     local source = table.concat(
         {
             "@annotation",
@@ -95,7 +96,7 @@ function M.annotationValueOnANamelessEntryFormats()
     testAssert.eq(fmt1(source), source)
 end
 
-function M.typeParametersStayOnTheSignatureLine()
+function M.typeParametersStayOnTheSignatureLine(): nil
     local src = "local xpcall: function<E, A..., R...>(scoped f: function(A...): R...,"
         .. " scoped handler: function(any): E, A...): ((true, R...) | (false, E))\n"
     local out = formatter:format(src, "header.nupp")
@@ -107,7 +108,7 @@ end
 
 -- A union longer than the width reads as one member per line. It used to be left over
 -- the width instead, because a union's `|` was no kind of break point.
-function M.longValueChainsKeepEachOperandTogether()
+function M.longValueChainsKeepEachOperandTogether(): nil
     local compact = fmt.new({width = 64})
     for _, operator in ipairs({"|", "or"}) do
         local operands = {
@@ -128,7 +129,7 @@ function M.longValueChainsKeepEachOperandTogether()
     end
 end
 
-function M.longUnionsBreakBetweenTheirMembers()
+function M.longUnionsBreakBetweenTheirMembers(): nil
     local src = "local kind: function(v: any): \"nil\" | \"boolean\" | \"number\" | \"string\""
         .. " | \"table\" | \"function\" | \"thread\" | \"userdata\" | \"cdata\"\n"
     local out = formatter:format(src, "union.nupp")
@@ -144,7 +145,7 @@ function M.longUnionsBreakBetweenTheirMembers()
 end
 
 -- An `if NAME = EXPR then` binding is spaced like an assignment and stays one.
-function M.ifBindingsAreSpacedLikeAssignments()
+function M.ifBindingsAreSpacedLikeAssignments(): nil
     local src = "if   v=f( x )   then\n    print(v)\nelseif w=g()then\n    print(w)\nend\n"
     local once = fmt1(src)
     testAssert.eq(once, "if v = f(x) then\n    print(v)\nelseif w = g() then\n    print(w)\nend\n")

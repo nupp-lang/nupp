@@ -49,13 +49,13 @@ apishortnamestest             | keep        | -                     | the checke
 argumentplucktest             | port        | -                     | the checker: a final function literal binds an explicit constructor callback; a final function literal fills the final parameter after named arguments
 asserttest                    | port        | -                     | the standard library: public helpers use final names without compatibility keys; describes different values
 associatedcompletetest        | keep        | -                     | the checker: runtime completion never offers an associated name; members through an opaque projection keep the projection as receiver
-associatedcomposetest         | port        | -                     | the checker: indexed member and keyof over a concrete projection; indexed member over an opaque projection stays blocked
-associatedconformancetest     | port        | -                     | the checker: a structural value cannot satisfy an associated interface; a concrete record with a fitting answer satisfies it
+associatedcomposetest         | keep        | -                     | the checker: indexed member and keyof over a concrete projection; indexed member over an opaque projection stays blocked
+associatedconformancetest     | keep        | -                     | the checker: a structural value cannot satisfy an associated interface; a concrete record with a fitting answer satisfies it
 associatedcycletest           | port        | -                     | the checker: a direct cycle reports; an indirect cycle reports once
 associateddecltest            | port        | -                     | the checker: an answer satisfies its contract; an explicit answer replaces an inherited default
-associatedgradualtest         | port        | -                     | the checker: a concrete or fixed answer is reifiable; an opaque projection is not reifiable
+associatedgradualtest         | keep        | -                     | the checker: a concrete or fixed answer is reifiable; an opaque projection is not reifiable
 associatedlookuptest          | port        | -                     | the checker: requirements collect directly and transitively; a diamond deduplicates by requirement identity
-associatedmetadatatest        | port        | -                     | the checker: a generic answer follows the instantiation; an unrelated binder in an answer survives
+associatedmetadatatest        | keep        | -                     | the checker: a generic answer follows the instantiation; an unrelated binder in an answer survives
 associatedprojectiontest      | port        | -                     | the checker: a projection that closes a multi member cycle reports once; a bound field is readable and writable
 associatedsyntaxtest          | port        | -                     | the checker: every form parses and round trips; the bound and the value are both recorded
 associatedtoolingtest         | port        | -                     | the tools: a copied default keeps its site and reports its answer; an opaque projection reports its bound; drop the process starts a direct call can replace
@@ -67,13 +67,13 @@ benchrunnertest               | port        | -                     | the tools:
 benchtest                     | port        | -                     | the standard library: bundled benchmark checks with its final names without checkout module roots; every top level nupp benchmark uses the harness
 bigbackingstest               | keep        | -                     | integration: A program may hold many more large tables than the runtime once kept page mappings for: on the core each array part past 4,096 words is a mapping of its own, and the ledger used to refuse the 4,097th
 binderidentitytest            | keep        | -                     | the type system: string domain constants render non string values; shadowed binders do not collide
-bindingpatterntest            | port        | -                     | the checker: syntax round trips and records aliases and annotations; source and fields evaluate once from left to right
+bindingpatterntest            | keep        | -                     | the checker: syntax round trips and records aliases and annotations; source and fields evaluate once from left to right
 bitsettest                    | port        | -                     | the standard library: Behavioral tests for bytes.Bitset
 bootstraptest                 | port        | -                     | the tools: The repository must remain runnable when the ignored build tree is absent; keeps the process starts that test exit codes
 boundedcachetest              | keep        | -                     | the standard library: promotion and replacement preserve the eviction order; independent caches do not share keys or evictions
 bufferapitest                 | port        | -                     | the standard library: lua consumers see unread length and text; buffer readers consume without taking the buffer
 buildprogressclitest          | keep        | -                     | the tools: a build is quiet when nobody is watching; progress always reports to standard error; keeps the process starts that test stdout and stderr
-buildprogresstest             | port        | -                     | the tools: the host wall clock reports epoch milliseconds; durations read as milliseconds then seconds
+buildprogresstest             | keep        | -                     | the tools: the host wall clock reports epoch milliseconds; durations read as milliseconds then seconds
 buildtest                     | port        | -                     | the tools: bundle resources preserve every byte; build emits the dependency closure; drop the process starts a direct call can replace
 builtinclosuretest            | keep        | -                     | the tools: The builtin closure harness (`builtinclosure.lua`) over a fixture builtin on the pinned ISA-L CRC library, so the mechanism is proven before a C-backed builtin of its own lands
 builtinpackagetest            | port        | -                     | the tools: What a core binary's package stages of the C libraries its bundle binds; drop the process starts a direct call can replace
@@ -166,12 +166,12 @@ doctest                       | port        | -                     | the tools:
 doexpressiontest              | port        | -                     | the checker: early yield and nested expressions; lazy operands and falsy results
 duplicateclitest              | port        | -                     | the tools: project audit uses include roots and produces navigable json; explicit files restrict the comparison corpus; keeps the process starts that test stdout and stderr
 duplicatestest                | port        | -                     | the tools: matches whole functions across files and ignores trivia; renames locals consistently but exact mode keeps names
-edgestest                     | port        | -                     | the project model: What a check read (nupp.compiler.project.edges): a record holds in a later session exactly while the module and everything it read are unchanged; drop the process starts a direct call can replace
+edgestest                     | keep        | -                     | the project model: What a check read (nupp.compiler.project.edges): a record holds in a later session exactly while the module and everything it read are unchanged
 editionmigratetest            | retire-with | editions-and-migration | the tools: nupp migrate --edition 2 rewrites each site the design lists and flags the rest; a package migrated twice changes nothing the second time
 editiontest                   | port        | -                     | the checker: one source checks differently under editions 1 and 2; zero-based indexing, literals and sized names in edition 2
 effectregiontest              | port        | -                     | the checker: same file calls use the existing summary; direct operations are checked and regions erase; drop the process starts a direct call can replace
 effecttransporttest           | port        | -                     | the checker: same signature exports get distinct types; an alias of a non yielding export stays non yielding; drop the process starts a direct call can replace
-elseiftest                    | port        | -                     | the parser: flags an else containing only an if; offers a machine applicable fix
+elseiftest                    | keep        | -                     | the parser: flags an else containing only an if; offers a machine applicable fix
 evalcatalogtest               | keep        | -                     | integration: keeps runnable diagnostics in the concurrent corpus scan
 evalfilesystemtest            | keep        | -                     | integration: copies diffs and writes readable records
 evalsemanticstest             | keep        | -                     | integration: grades and summarizes evaluation results
@@ -195,7 +195,7 @@ fmtlayouttest                 | keep        | -                     | the tools:
 fmtoptionclitest              | keep        | -                     | the tools: method call parens are on by default and the flag turns them off; manifest can turn method parens off project wide; keeps the process starts that test argument parsing
 fmttest                       | port        | -                     | the tools: protocols after results remain refused by formatting; switch expression indentation
 fmttreetest                   | keep        | -                     | the tools: every source is formatted, in four parts
-fmttypetest                   | port        | -                     | the tools: supertypes stay on the declaration line; several supertypes still fit on one line
+fmttypetest                   | keep        | -                     | the tools: supertypes stay on the declaration line; several supertypes still fit on one line
 fmtwidthtest                  | port        | -                     | the tools: internal inner annotation stays tight and at file scope; indent is four spaces
 functioncleanuptest           | port        | -                     | the compiler: Owners released by `affine` cleanups, as a program runs: each case notes the calls it makes, so the order owners are released in is what is held
 ]==],
@@ -222,7 +222,7 @@ httpnativetest                | port        | -                     | the standa
 imagebytestest                | retire-with | stencil-tier          | checks the current core's image byte encodings, which stencil-tier deletes
 importctest                   | port        | -                     | C interop: windows source directory stays absolute; import emits typed declarations; drop the process starts a direct call can replace
 incrementaltest               | port        | -                     | the project model: scanned syntax is reusable only for the same source; cached standard members retain each modules effects and dependencies; drop the process starts a direct call can replace
-indexedassignmenttest         | port        | -                     | the checker: span assignments preserve locations order and tuple adjustment; mixed assignments freeze table receivers before rebinding
+indexedassignmenttest         | keep        | -                     | the checker: span assignments preserve locations order and tuple adjustment; mixed assignments freeze table receivers before rebinding
 inlinemethodtest              | port        | -                     | the checker: static and instance functions generate distinct forms; parameters beside the receiver survive
 inlinepathtest                | port        | -                     | the checker: The `inline-module-path` lint and the import its fix writes; drop the process starts a direct call can replace
 interfaceimagetest            | port        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
@@ -244,7 +244,7 @@ lsptest                       | port        | -                     | the tools:
 materializeirtest             | port        | -                     | comptime and derive: renders a direct value without source fragments; renders a hygienic factory on one line; drop the process starts a direct call can replace
 materializeobservetest        | keep        | -                     | comptime and derive: collections keep their own source context; public records omit cache payloads
 mathnamespacetest             | port        | -                     | the standard library: unsupported math members are rejected as calls and values; final math calls keep the existing numeric contracts
-memberstest                   | port        | -                     | the checker: semantic view keeps read and write capabilities separate; const view removes every write capability
+memberstest                   | keep        | -                     | the checker: semantic view keeps read and write capabilities separate; const view removes every write capability
 methodtest                    | port        | -                     | the checker: record methods type at call sites; self is bound inside methods
 modulecachetest               | retire-with | stencil-tier          | keeps the current core's module chunks across processes, which stencil-tier deletes
 moduleexportstest             | port        | -                     | the tools: module name and explicit constants convert; functions types and constants keep their names and comments
@@ -274,7 +274,7 @@ netnativetest                 | port        | -                     | the standa
 nettest                       | port        | -                     | the standard library: public network import does not initialize tls; a quiet connection is not the end
 neutralpolicytest             | keep        | -                     | lowering: every audited boundary has an explicit neutral policy
 nominaleffectpublicationtest  | keep        | -                     | the checker: fresh pool applications keep finalized effects; restored pool effects match fresh source without replacing members
-normalizetest                 | port        | -                     | the type system: one hop reduces; many hops reduce to a fixed point
+normalizetest                 | keep        | -                     | the type system: one hop reduces; many hops reduce to a fixed point
 nosuspendlooptest             | keep        | -                     | the checker: numeric header and body; generic iterator step
 nosuspendtest                 | port        | -                     | the checker: refuses a call that suspends; direct suspend is refused in a nonsuspending region
 nuppsuitetest                 | keep        | -                     | A real Nupp suite keeps the runner's Nupp discovery, compilation, and runtime-loading paths covered by the normal test run
@@ -330,7 +330,7 @@ plaincodectest                | port        | -                     | the projec
 pooltest                      | keep        | -                     | table.Pool: retained record instances, cleared on release
 portablefiletest              | port        | -                     | the standard library: portable files read lua formats and retain one logical cursor; portable files reconcile lookahead before writing and flush before reading
 portableiocontractstest       | keep        | -                     | upload bodies use the shared reader contract; byte readers borrow buffers and spans
-prefercomptimetest            | port        | -                     | comptime and derive: reports closed runtime work with the computed result; offers an api preserving comptime fix
+prefercomptimetest            | keep        | -                     | comptime and derive: reports closed runtime work with the computed result; offers an api preserving comptime fix
 preludecachetest              | port        | -                     | the project model: The cached prelude has to be the checked prelude; drop the process starts a direct call can replace
 privateexporttest             | port        | -                     | the checker: warns when an exported record reaches a private record; walks function signatures and containers
 processargumenttest           | port        | -                     | the compiler: only issued process record and exact file import forward errors; process forwarding rejects changed callee and missing import site; drop the process starts a direct call can replace
@@ -343,7 +343,7 @@ projectchecktest              | port        | -                     | the projec
 projectclinktest              | port        | -                     | the project model: c dependency links a static closure into its shared library; c dependency names its library relative to the module that loads it; drop the process starts a direct call can replace
 projectcrossaggregatetest     | keep        | -                     | the project model: an aggregate build reports every platform refused
 projectcrosscontracttest      | keep        | -                     | the project model: a binary for a selected platform is refused before building
-projectctest                  | port        | -                     | the project model: c dependency builds shared library and bindings; c dependency builds static archive; drop the process starts a direct call can replace
+projectctest                  | keep        | -                     | the project model: c dependency builds shared library and bindings; c dependency builds static archive
 projectexportedlayouttest     | keep        | -                     | the project model: exported layout changes invalidate only their readers
 projectfilesystemtest         | port        | -                     | the project model: project fixtures write nested paths literally; canonical paths follow links and keep missing ones observable; drop the process starts a direct call can replace
 projectfixpointtest           | port        | -                     | the project model: binary fixpoint reads the platform named host output; core fixpoint agrees over every stage artifact; drop the process starts a direct call can replace
@@ -353,7 +353,7 @@ projectinvalidationtest       | port        | -                     | the projec
 projectlayoutcachetest        | keep        | -                     | the project model: annotation changes invalidate reflected materializations; layout targets separate persistent comptime results
 projectlinktest               | port        | -                     | the project model: qualified alias leaves the defining interface unchanged; foreign methods keep their declared contract; drop the process starts a direct call can replace
 projectmanifesttest           | port        | -                     | the project model: project dependencies resolve once in dependency order; project dependency errors name the declaring manifest; drop the process starts a direct call can replace
-projectmaterializationtest    | port        | -                     | the project model: persists versioned materialization products and observations; carried runtime artifacts require current source and emitted bytes; drop the process starts a direct call can replace
+projectmaterializationtest    | keep        | -                     | the project model: persists versioned materialization products and observations; carried runtime artifacts require current source and emitted bytes
 projectmoduletest             | port        | -                     | the project model: module checks against partial cycle interfaces are checked again; rechecking a carried module keeps its types; drop the process starts a direct call can replace
 projectnativetest             | port        | -                     | the project model: subprocess preserves empty arguments; workspace binary uses its transitive dependency and picks up private edits; drop the process starts a direct call can replace
 projectpathtest               | keep        | -                     | the project model: windows mkdir uses native path and is idempotent; windows absolute paths are not modules under the current root
@@ -452,7 +452,7 @@ testcachetest                 | port        | -                     | the tools:
 testprocesslinttest           | keep        | -                     | reports the process starts outside the CLI allowlist in `tests/groups.lua`
 testrunnertest                | keep        | -                     | the tools: worker command quotes shell metacharacters in the compiler path
 testtimingstest               | port        | -                     | the tools: Selection and timing persistence, exercised through a real runner in a temporary project rather than against this repository's own suite: what these cases assert is what the file on disk says after a run, and running them here would mean rewriting the timings the rest of this run is packed from; drop the process starts a direct call can replace
-tier2test                     | port        | -                     | lowering: literal union members assign directly; literal unions remain strings
+tier2test                     | keep        | -                     | lowering: literal union members assign directly; literal unions remain strings
 timerstest                    | port        | -                     | integration: monotonic time only moves forward; wall time is unix milliseconds and not the monotonic reading
 tlstest                       | port        | -                     | the standard library: omitted authority uses the configured system roots; close returns when the peer has stopped reading; drop the process starts a direct call can replace
 toollayeringtest              | port        | -                     | the tools: The compiler may not depend on the tools built on it

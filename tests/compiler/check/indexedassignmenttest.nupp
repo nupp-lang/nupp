@@ -1,9 +1,10 @@
-local parser = require("nupp.compiler.syntax.parser")
-local program = require("program")
-local check = require("helpers.fragment")
-local env = require("nupp.compiler.project.env").new(".")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local program: any = loader("program")
+local check: any = loader("helpers.fragment")
+local env: any = loader("nupp.compiler.project.env").new(".")
 
-local function compile(source)
+local function compile(source: any): any
     local parsed = parser.parse(source, "indexedassignment.nupp")
     assert(#parsed.errors == 0, "fixture parse failure")
     local diagnostics = check.check(parsed, "indexedassignment.nupp", env)
@@ -15,7 +16,7 @@ local function compile(source)
 end
 
 local M = {}
-function M.spanAssignmentsPreserveLocationsOrderAndTupleAdjustment()
+function M.spanAssignmentsPreserveLocationsOrderAndTupleAdjustment(): nil
     local source = [[
 local array = table.Array
 local span = require("bytes.span")
@@ -61,7 +62,7 @@ return run
     end
 end
 
-function M.mixedAssignmentsFreezeTableReceiversBeforeRebinding()
+function M.mixedAssignmentsFreezeTableReceiversBeforeRebinding(): nil
     local source = [[
 local span = require("bytes.span")
 local u32 = math.u32
@@ -101,7 +102,7 @@ return apply
     end
 end
 
-function M.simultaneousStoresOnAWritableSpan()
+function M.simultaneousStoresOnAWritableSpan(): nil
     local source = [[
 local array = table.Array
 local function apply(): number
@@ -118,7 +119,7 @@ return apply
     assert(compile(source)() == 44, "aliased store semantics")
 end
 
-function M.temporaryStructFieldReceiversRemainRefused()
+function M.temporaryStructFieldReceiversRemainRefused(): nil
     local source = [[
 local span = require("bytes.span")
 local u32 = math.u32
@@ -151,7 +152,7 @@ return apply
     end
 end
 
-function M.rootedStructFieldsEvaluateIndicesOnce()
+function M.rootedStructFieldsEvaluateIndicesOnce(): nil
     local source = [[
 local array = table.Array
 local span = require("bytes.span")

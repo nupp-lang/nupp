@@ -1,18 +1,19 @@
+local loader: any = require
 local testAssert = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local program = require("program")
-local fmt = require("nupp.tools.fmt")
-local cst = require("nupp.compiler.syntax.cst")
-local env = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local program: any = loader("program")
+local fmt: any = loader("nupp.tools.fmt")
+local cst: any = loader("nupp.compiler.syntax.cst")
+local env: any = loader("nupp.compiler.project.env")
 
-local function parsed(source)
+local function parsed(source: any): any
     local result = parser.parse(source, "test.nupp")
     testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "unexpected syntax error")
     return result
 end
 
-local function diagnostics(source)
+local function diagnostics(source: any): any
     local result = parsed(source)
     local out = {}
     for index, diagnostic in ipairs(check.check(result, "test.nupp", env.new("."))) do
@@ -22,7 +23,7 @@ local function diagnostics(source)
     return table.concat(out, " ")
 end
 
-local function run(source)
+local function run(source: any): any
     local result = parsed(source)
     local checked = check.check(result, "test.nupp", env.new("."))
     testAssert.eq(#checked, 0, checked[1] and checked[1].msg or "unexpected check diagnostic")
@@ -33,7 +34,7 @@ local pair = table.concat({"local record Pair", "   x: number", "   y: number", 
 
 local M = {}
 
-function M.syntaxRoundTripsAndRecordsAliasesAndAnnotations()
+function M.syntaxRoundTripsAndRecordsAliasesAndAnnotations(): nil
     local source = pair .. "\nconst {x: number, y as vertical: number} = point"
     local result = parsed(source)
     testAssert.eq(cst.textOf(result.root), source)
@@ -48,7 +49,7 @@ function M.syntaxRoundTripsAndRecordsAliasesAndAnnotations()
     assert(declaration.types[1] and declaration.types[2])
 end
 
-function M.sourceAndFieldsEvaluateOnceFromLeftToRight()
+function M.sourceAndFieldsEvaluateOnceFromLeftToRight(): nil
     local answer = run(
         pair .. "\n" .. table.concat(
             {
@@ -68,7 +69,7 @@ function M.sourceAndFieldsEvaluateOnceFromLeftToRight()
     testAssert.eq(answer, "1xy34")
 end
 
-function M.constBindingsStayImmutableAndKeepTheirFieldTypes()
+function M.constBindingsStayImmutableAndKeepTheirFieldTypes(): nil
     testAssert.eq(
         diagnostics(
             pair .. "\n" .. table.concat(
@@ -80,7 +81,7 @@ function M.constBindingsStayImmutableAndKeepTheirFieldTypes()
     )
 end
 
-function M.annotationsCheckTheSelectedField()
+function M.annotationsCheckTheSelectedField(): nil
     testAssert.eq(
         diagnostics(
             pair .. "\n" .. table.concat({"local point = Pair(x = 1, y = 2)", "const {x: string} = point",}, "\n")
@@ -89,7 +90,7 @@ function M.annotationsCheckTheSelectedField()
     )
 end
 
-function M.missingAndRepeatedSelectionsAreDiagnosed()
+function M.missingAndRepeatedSelectionsAreDiagnosed(): nil
     testAssert.eq(
         diagnostics(pair .. "\n" .. table.concat({"local point = Pair(x = 1, y = 2)", "local {z} = point",}, "\n")),
         "NUPP2004"
@@ -111,7 +112,7 @@ function M.missingAndRepeatedSelectionsAreDiagnosed()
     )
 end
 
-function M.patternsDoNotPartiallyMoveOwnedContainers()
+function M.patternsDoNotPartiallyMoveOwnedContainers(): nil
     testAssert.eq(
         diagnostics(
             pair .. "\n" .. table.concat(
@@ -132,12 +133,12 @@ function M.patternsDoNotPartiallyMoveOwnedContainers()
     )
 end
 
-function M.formattingUsesReadableBraces()
+function M.formattingUsesReadableBraces(): nil
     testAssert.eq(fmt.format("const{x,y as vertical}=point"), "const {x, y as vertical} = point\n")
     testAssert.eq(fmt.format("draw({x,y}=point,color='blue')"), "draw({x, y} = point, color = 'blue')\n")
 end
 
-function M.oldAndAliasedPlucksCarryWholeFixes()
+function M.oldAndAliasedPlucksCarryWholeFixes(): nil
     local old = parser.parse("draw((x, y) = point)", "test.nupp")
     testAssert.eq(#old.errors, 1)
     testAssert.eq(old.errors[1].code, "NUPP1002")

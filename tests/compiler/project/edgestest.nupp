@@ -1,9 +1,10 @@
 -- What a check read (nupp.compiler.project.edges): a record holds in a later
 -- session exactly while the module and everything it read are unchanged.
+local loader: any = require
 local testAssert = require("assert")
-local incremental = require("nupp.compiler.project.incremental")
-local edges = require("nupp.compiler.project.edges")
-local fs = require("nupp.compiler.fs")
+local incremental: any = loader("nupp.compiler.project.incremental")
+local edges: any = loader("nupp.compiler.project.edges")
+local fs: any = loader("nupp.compiler.fs")
 
 local M = {}
 
@@ -24,7 +25,7 @@ local SOURCES = {
     ] = "module pong\nlocal ping = require('ping')\nexport function pong(): integer return 2 end\nexport function back(): integer return ping.ping() end\n",
 }
 
-local function fixture(callback)
+local function fixture(callback: any): any
     local root = os.tmpname()
     os.remove(root)
     assert(fs.mkdir(root .. "/src"))
@@ -34,16 +35,16 @@ local function fixture(callback)
     root = fs.canonical(root)
     local records = {directory = root .. "/records", stamp = "test-stamp"}
     local ok, problem = pcall(callback, root, records)
-    require("helpers.scratchdir").remove(root)
+    loader("helpers.scratchdir").remove(root)
     assert(ok, problem)
 end
 
-local function session(root)
+local function session(root: any): any
     return incremental.new(root, {config = {include = {"src"}}, cacheDir = root .. "/cache", settleCycles = true})
 end
 
 -- Checks `names` in a session of their own and keeps every record it made.
-local function checkAndKeep(root, records, names)
+local function checkAndKeep(root: any, records: any, names: any): any
     local inc = session(root)
     for _, name in ipairs(names) do
         local result = inc.checkFile(root .. "/src/" .. name .. ".nupp")
@@ -55,7 +56,7 @@ local function checkAndKeep(root, records, names)
 end
 
 -- Whether the kept record of `name` holds in a fresh session.
-local function holds(root, records, name)
+local function holds(root: any, records: any, name: any): any
     local record = edges.lookup(records, root .. "/src/" .. name .. ".nupp")
     if record == nil then
         return nil
@@ -64,7 +65,7 @@ local function holds(root, records, name)
     return (edges.holds(records, session(root), record))
 end
 
-function M.anUnchangedProjectHoldsWithoutACheck()
+function M.anUnchangedProjectHoldsWithoutACheck(): nil
     fixture(function(root, records)
         checkAndKeep(root, records, {"top"})
         local inc = session(root)
@@ -75,7 +76,7 @@ function M.anUnchangedProjectHoldsWithoutACheck()
     end)
 end
 
-function M.anEditMissesItsReadersAndNothingElse()
+function M.anEditMissesItsReadersAndNothingElse(): nil
     fixture(function(root, records)
         checkAndKeep(root, records, {"top", "other"})
         assert(fs.writeFile(root .. "/src/leaf.nupp", (SOURCES["src/leaf.nupp"]:gsub("return 1", "return 3"))))
@@ -86,7 +87,7 @@ function M.anEditMissesItsReadersAndNothingElse()
     end)
 end
 
-function M.anUnreadFileChangesNothing()
+function M.anUnreadFileChangesNothing(): nil
     fixture(function(root, records)
         checkAndKeep(root, records, {"top"})
         assert(fs.writeFile(root .. "/src/other.nupp", "module other\nexport function two(): integer return 22 end\n"))
@@ -95,7 +96,7 @@ function M.anUnreadFileChangesNothing()
     end)
 end
 
-function M.aModuleResolvingElsewhereMisses()
+function M.aModuleResolvingElsewhereMisses(): nil
     fixture(function(root, records)
         checkAndKeep(root, records, {"top"})
         assert(fs.mkdir(root .. "/src/leaf"))
@@ -105,7 +106,7 @@ function M.aModuleResolvingElsewhereMisses()
     end)
 end
 
-function M.modulesThatReadEachOtherAreDecidedTogether()
+function M.modulesThatReadEachOtherAreDecidedTogether(): nil
     fixture(function(root, records)
         -- A check that read pong half done is not recorded; checking pong itself
         -- once the cycle has closed is.
@@ -118,7 +119,7 @@ function M.modulesThatReadEachOtherAreDecidedTogether()
     end)
 end
 
-function M.aRecordUnderAnotherStampIsNotRead()
+function M.aRecordUnderAnotherStampIsNotRead(): nil
     fixture(function(root, records)
         checkAndKeep(root, records, {"top"})
         local other = {directory = records.directory, stamp = "another-compiler"}
@@ -126,7 +127,7 @@ function M.aRecordUnderAnotherStampIsNotRead()
     end)
 end
 
-function M.aMissingRecordMissesItsReaders()
+function M.aMissingRecordMissesItsReaders(): nil
     fixture(function(root, records)
         checkAndKeep(root, records, {"top"})
         local leaf = root .. "/src/leaf.nupp"
@@ -136,7 +137,7 @@ function M.aMissingRecordMissesItsReaders()
     end)
 end
 
-function M.pruningDropsTheRecordsOfRemovedModules()
+function M.pruningDropsTheRecordsOfRemovedModules(): nil
     fixture(function(root, records)
         checkAndKeep(root, records, {"top", "other"})
         os.remove(root .. "/src/other.nupp")
@@ -146,7 +147,7 @@ function M.pruningDropsTheRecordsOfRemovedModules()
     end)
 end
 
-function M.pruningLeavesAnotherCompilersRecord()
+function M.pruningLeavesAnotherCompilersRecord(): nil
     fixture(function(root, records)
         local other = {directory = records.directory, stamp = "another-compiler"}
         checkAndKeep(root, records, {"other"})

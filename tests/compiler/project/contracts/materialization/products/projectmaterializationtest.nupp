@@ -1,20 +1,18 @@
-local fixture = require("helpers.projectfixture")
-local testAssert = fixture.testAssert
-local project = fixture.project
-local hash = fixture.hash
-local json = fixture.json
-local write = fixture.write
-local read = fixture.read
-local tempProject = fixture.tempProject
-local remove = fixture.remove
-local answerFrom = require("helpers.projectanswer").answerFrom
-
-local hostSystem = require("helpers.projectfixture").hostSystem
-local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
+local loader: any = require
+local fixture: any = loader("helpers.projectfixture")
+local testAssert: any = fixture.testAssert
+local project: any = fixture.project
+local hash: any = fixture.hash
+local json: any = fixture.json
+local write: any = fixture.write
+local read: any = fixture.read
+local tempProject: any = fixture.tempProject
+local remove: any = fixture.remove
+local answerFrom: any = loader("helpers.projectanswer").answerFrom
 
 local M = {}
 
-function M.persistsVersionedMaterializationProductsAndObservations()
+function M.persistsVersionedMaterializationProductsAndObservations(): nil
     local dir = tempProject({
         ["nupp.lua"] = [[
 return {include = {"src"}, build = {outDir = "out", entries = {"main"}}}
@@ -67,8 +65,8 @@ return PositionCodec:encode(Position(x = 1))
     remove(dir)
 end
 
-function M.carriedRuntimeArtifactsRequireCurrentSourceAndEmittedBytes()
-    local modules = require("nupp.tools.build.modules")
+function M.carriedRuntimeArtifactsRequireCurrentSourceAndEmittedBytes(): nil
+    local modules = loader("nupp.tools.build.modules")
     local source = "module carried\nexport function value(): integer return 7 end\n"
     local artifact = "return {value=function() return 7 end}"
     local record = {sourceHash = hash.digest(source), artifactHash = hash.digest(artifact)}
@@ -97,7 +95,7 @@ function M.carriedRuntimeArtifactsRequireCurrentSourceAndEmittedBytes()
     testAssert.eq(modules.currentCarriedArtifact(record, source, artifact .. "-- changed\n", hash.digest), nil)
 end
 
-function M.cachedProducersRetainNestedRuntimeTypeWitnesses()
+function M.cachedProducersRetainNestedRuntimeTypeWitnesses(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return {include={"src"},build={outDir="out",entries={"main"}}}',
         -- Reaches the reflection modules from the start, so the edit below changes
@@ -144,7 +142,7 @@ return child == getmetatable(value.child) and value.child.value == 7
     remove(dir)
 end
 
-function M.foreignWitnessesSurviveCollectionBetweenModuleLoads()
+function M.foreignWitnessesSurviveCollectionBetweenModuleLoads(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return {include={"src"},build={outDir="out",entries={"main"}}}',
         ["src/childmodels.nupp"] = [[

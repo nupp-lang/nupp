@@ -1,3 +1,4 @@
+local loader: any = require
 local testAssert = require("assert")
 -- Conformance to an interface that carries associated requirements.
 --
@@ -5,14 +6,14 @@ local testAssert = require("assert")
 -- structural value has nowhere. So an interface is nominal at that part, and the
 -- rule has to sit in the subtyping relation -- enforcing it only in generic call
 -- checking would let `local x: I = value` accept a value that answers nothing.
-local T = require("nupp.compiler.types")
-local relations = require("nupp.compiler.types.relations")
+local T: any = loader("nupp.compiler.types")
+local relations: any = loader("nupp.compiler.types.relations")
 
 local NAMED = T.nominal("Named", "interface")
 NAMED.byname = {name = T.string}
 
 -- `interface Holder  count: integer  associated type Item [is bound] end`
-local function contract(name, bound)
+local function contract(name: any, bound: any): any
     local n = T.nominal(name, "interface")
     n.byname = {count = T.integer}
     n.selfType = T.typevar("self", name .. ":self")
@@ -21,7 +22,7 @@ local function contract(name, bound)
     return n
 end
 
-local function implementing(name, of, answer)
+local function implementing(name: any, of: any, answer: any): any
     local n = T.nominal(name, "record")
     n.byname = {count = T.integer}
     n.supertypes = {of}
@@ -32,7 +33,7 @@ local function implementing(name, of, answer)
     return n
 end
 
-local function fits(a, b)
+local function fits(a: any, b: any): any
     local ok = relations.isA(a, b)
     return ok and true or false
 end
@@ -40,7 +41,7 @@ end
 local M = {}
 
 -- The case the whole layer exists for.
-function M.aStructuralValueCannotSatisfyAnAssociatedInterface()
+function M.aStructuralValueCannotSatisfyAnAssociatedInterface(): nil
     local holder = contract("Holder")
     local shaped = T.shape({{name = "count", read = T.integer, write = T.integer}}, {}, nil)
     testAssert.eq(fits(shaped, holder), false, "a shape answered an associated type")
@@ -55,19 +56,19 @@ function M.aStructuralValueCannotSatisfyAnAssociatedInterface()
     testAssert.eq(fits(shaped, plain), true, "an ordinary interface stopped being structural")
 end
 
-function M.aConcreteRecordWithAFittingAnswerSatisfiesIt()
+function M.aConcreteRecordWithAFittingAnswerSatisfiesIt(): nil
     local holder = contract("Holder2", NAMED)
     local good = implementing("Good", holder, {type = NAMED})
     testAssert.eq(fits(good, holder), true)
 end
 
-function M.aMissingOrUnfitAnswerDoesNot()
+function M.aMissingOrUnfitAnswerDoesNot(): nil
     local holder = contract("Holder3", NAMED)
     testAssert.eq(fits(implementing("Silent", holder, nil), holder), false, "missing")
     testAssert.eq(fits(implementing("Wrong", holder, {type = T.string}), holder), false, "unfit")
 end
 
-function M.conflictingDefaultsDoNotSatisfyIt()
+function M.conflictingDefaultsDoNotSatisfyIt(): nil
     local a = contract("A", nil)
     a.associatedAnswers = {Item = {type = T.string, kind = "default"}}
     local b = contract("B", nil)
@@ -85,7 +86,7 @@ function M.conflictingDefaultsDoNotSatisfyIt()
     testAssert.eq(fits(written, a), true)
 end
 
-function M.aCopiedDefaultSatisfiesIt()
+function M.aCopiedDefaultSatisfiesIt(): nil
     local holder = contract("Holder4")
     local default = {type = T.string, kind = "default"}
     holder.associatedAnswers = {Item = default}
@@ -95,7 +96,7 @@ function M.aCopiedDefaultSatisfiesIt()
     testAssert.eq(fits(holder, holder), true)
 end
 
-function M.anInterfaceSatisfiesOneByDeclaringIt()
+function M.anInterfaceSatisfiesOneByDeclaringIt(): nil
     local holder = contract("Holder5")
     local wider = T.nominal("Wider", "interface")
     wider.byname = {count = T.integer}
@@ -108,19 +109,19 @@ function M.anInterfaceSatisfiesOneByDeclaringIt()
     testAssert.eq(fits(unrelated, holder), false)
 end
 
-function M.gradualStaysGradual()
+function M.gradualStaysGradual(): nil
     local holder = contract("Holder6")
     testAssert.eq(fits(T.any, holder), true, "any stopped being gradual")
 end
 
-function M.aBoundedBinderSatisfiesItsOwnBound()
+function M.aBoundedBinderSatisfiesItsOwnBound(): nil
     local holder = contract("Holder7")
     local binder = T.typevar("T", "conformance-test:bounded")
     binder.bound = holder
     testAssert.eq(fits(binder, holder), true, "a binder bounded by the interface does not satisfy it")
 end
 
-function M.everyMemberOfAUnionMustSatisfyIt()
+function M.everyMemberOfAUnionMustSatisfyIt(): nil
     local holder = contract("Holder8", NAMED)
     local good = implementing("Good2", holder, {type = NAMED})
     local other = implementing("Good3", holder, {type = NAMED})
@@ -145,7 +146,7 @@ end
 --
 -- Both halves are here because the members case is the older one: this is not a
 -- hazard associated types introduced, only one they would have made routine.
-function M.theRelationCacheSurvivesIncrementalPopulation()
+function M.theRelationCacheSurvivesIncrementalPopulation(): nil
     local iface = T.nominal("Late", "interface")
     iface.byname = {count = T.integer}
     local rec = T.nominal("LateRecord", "record")

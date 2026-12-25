@@ -1,14 +1,15 @@
+local loader: any = require
 local testAssert = require("assert")
-local assertions = require("helpers.assertions")
+local assertions: any = loader("helpers.assertions")
 -- Literal types, unions of them, and interface conformance.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function diagsOf(src)
+local function diagsOf(src: any): any
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
     local out = {}
@@ -27,7 +28,7 @@ local COLOR = "local type Color = 'red' | 'green' | 'blue'"
 
 local M = {}
 
-function M.literalUnionMembersAssignDirectly()
+function M.literalUnionMembersAssignDirectly(): nil
     assertClean(COLOR .. "\nlocal c: Color = 'red'")
     assertClean(COLOR .. "\nlocal c: Color = 'blue'")
     testAssert.eq(diagsOf(COLOR .. "\nlocal c: Color = 'purple'"), "NUPP2001:2")
@@ -38,12 +39,12 @@ function M.literalUnionMembersAssignDirectly()
     assert(d.msg:find('"blue"', 1, true), "names the members: " .. d.msg)
 end
 
-function M.literalUnionsRemainStrings()
+function M.literalUnionsRemainStrings(): nil
     assertClean(COLOR .. "\nlocal c: Color = 'red'\nlocal s: string = c")
     assertClean(COLOR .. "\nlocal f = function(c: Color): string return c end")
 end
 
-function M.literalUnionMembersFlowThroughCalls()
+function M.literalUnionMembersFlowThroughCalls(): nil
     assertClean(COLOR .. table.concat({"", "local function paint(c: Color): nil end", "paint('green')",}, "\n"))
     testAssert.eq(
         diagsOf(COLOR .. table.concat({"", "local function paint(c: Color): nil end", "paint('mauve')",}, "\n")),
@@ -51,7 +52,7 @@ function M.literalUnionMembersFlowThroughCalls()
     )
 end
 
-function M.literalsAreStringsButInferredBindingsWiden()
+function M.literalsAreStringsButInferredBindingsWiden(): nil
     assertClean("local s: string = 'text'")
     -- an inferred binding holds a string, not that one string
     assertClean("local s = 'a'\ns = 'b'")
@@ -59,7 +60,7 @@ function M.literalsAreStringsButInferredBindingsWiden()
     testAssert.eq(diagsOf(COLOR .. "\nlocal c: Color = 'red'\nc = 'purple'"), "NUPP2001:3")
 end
 
-function M.literalsStillConvertAtTheCBoundary()
+function M.literalsStillConvertAtTheCBoundary(): nil
     assertClean("cdef function strlen(s: cstring): uint64\nstrlen('hi')")
 end
 
@@ -77,12 +78,12 @@ local CIRCLE = table.concat(
     "\n"
 )
 
-function M.interfacesConformStructurally()
+function M.interfacesConformStructurally(): nil
     -- no `implements` clause: carrying the members is enough
     assertClean(SHAPE .. "\n" .. CIRCLE .. "\nlocal s: Shape = Circle(r = 1)")
 end
 
-function M.interfaceConformanceIsChecked()
+function M.interfaceConformanceIsChecked(): nil
     local wrongShape = table.concat({"local record Square", "    side: number", "end",}, "\n")
     local d = diagsOf(SHAPE .. "\n" .. wrongShape .. "\nlocal s: Shape = Square(side = 1)")
     testAssert.eq(d, "NUPP2001:7")
@@ -94,7 +95,7 @@ function M.interfaceConformanceIsChecked()
     testAssert.eq(diagsOf(SHAPE .. "\n" .. badArea .. "\nlocal s: Shape = Blob(n = 1)"), "NUPP2001:10")
 end
 
-function M.interfacesAcceptPlainShapes()
+function M.interfacesAcceptPlainShapes(): nil
     assertClean(
         table.concat({"local interface Named", "    name: string", "end", "local n: Named = {name = 'x'}",}, "\n")
     )
@@ -106,7 +107,7 @@ function M.interfacesAcceptPlainShapes()
     )
 end
 
-function M.unknownNamesAreReported()
+function M.unknownNamesAreReported(): nil
     local src = "print(undefinedThing)\nlocal x = 1\nprint(x)"
     -- an unknown name is an error, while known names stay quiet
     local result = parser.parse(src, "test.nupp")
@@ -120,7 +121,7 @@ function M.unknownNamesAreReported()
     testAssert.eq(#luaDiags, 0, "plain Lua reads unknown names silently: " .. (luaDiags[1] and luaDiags[1].msg or ""))
 end
 
-function M.declaredAndStdlibNamesAreKnown()
+function M.declaredAndStdlibNamesAreKnown(): nil
     local result = parser.parse(
         table.concat(
             {
@@ -138,18 +139,18 @@ end
 
 local BOX = table.concat({"local record Box<T>", "    @readonly value: T", "end",}, "\n")
 
-function M.genericDeclarationsBindTheirParameters()
+function M.genericDeclarationsBindTheirParameters(): nil
     assertClean(BOX)
     assertClean("local record Pair<K, V>\n    key: K\n    value: V\nend")
 end
 
-function M.typeArgumentsSubstituteIntoFields()
+function M.typeArgumentsSubstituteIntoFields(): nil
     assertClean(BOX .. "\nlocal b: Box<number> = Box(value = 0)\nlocal n: number = b.value")
     testAssert.eq(diagsOf(BOX .. "\nlocal b: Box<number> = Box(value = 0)\nlocal s: string = b.value"), "NUPP2001:5")
     assertClean(BOX .. "\nlocal b: Box<string> = Box(value = 'x')\nlocal s: string = b.value")
 end
 
-function M.differentArgumentsAreDifferentTypes()
+function M.differentArgumentsAreDifferentTypes(): nil
     testAssert.eq(
         diagsOf(BOX .. table.concat({"", "local n: Box<number> = Box(value = 0)", "local s: Box<string> = n",}, "\n")),
         "NUPP2001:5"
@@ -160,7 +161,7 @@ function M.differentArgumentsAreDifferentTypes()
     assert(d.msg:find("Box<number>", 1, true), "renders arguments: " .. d.msg)
 end
 
-function M.constructionInfersTheArgument()
+function M.constructionInfersTheArgument(): nil
     -- An integer argument infers a read-only property a number box accepts.
     assertClean(BOX .. "\nlocal b: Box<number> = Box(value = 1)")
     assertClean(BOX .. "\nlocal b: Box<string> = Box(value = 'x')")

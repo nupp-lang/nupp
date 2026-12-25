@@ -1,13 +1,14 @@
+local loader: any = require
 local testAssert = require("assert")
 -- Reified positions, and the erased-projection lint.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function codes(source)
+local function codes(source: any): any
     env.loaded = {}
     local parsed = parser.parse(source, "test.nupp")
     testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].msg or ""))
@@ -19,15 +20,15 @@ local function codes(source)
     return table.concat(out, " ")
 end
 
-local function src(...)
+local function src(...): any
     return table.concat({...}, "\n") .. "\n"
 end
 
-local function clean(source)
+local function clean(source: any): any
     testAssert.eq(codes(source), "", "expected clean check for:\n" .. source)
 end
 
-local function reports(source, want)
+local function reports(source: any, want: any): any
     testAssert.eq(codes(source), want, "for:\n" .. source)
 end
 
@@ -42,7 +43,7 @@ local HOLDS = src(
 
 local M = {}
 
-function M.aConcreteOrFixedAnswerIsReifiable()
+function M.aConcreteOrFixedAnswerIsReifiable(): nil
     clean(
         HOLDS .. src(
             "local record Concrete is Holds",
@@ -62,13 +63,13 @@ function M.aConcreteOrFixedAnswerIsReifiable()
     )
 end
 
-function M.anOpaqueProjectionIsNotReifiable()
+function M.anOpaqueProjectionIsNotReifiable(): nil
     reports(HOLDS .. src("local struct FromOpaque<T is Holds>", "   x: T.Unit", "end", "return FromOpaque"), "NUPP2201")
 end
 
 -- A pointer does not need its pointee laid out, so the recursion is the existing one
 -- rather than a blanket walk for projections.
-function M.aPointerDoesNotAskAboutItsPointee()
+function M.aPointerDoesNotAskAboutItsPointee(): nil
     clean(
         HOLDS .. src(
             "local record Concrete is Holds",
@@ -86,7 +87,7 @@ function M.aPointerDoesNotAskAboutItsPointee()
 end
 
 -- A cycle is one fault. The reified position must not add a second complaint.
-function M.aCyclicProjectionInAReifiedPositionReportsOnce()
+function M.aCyclicProjectionInAReifiedPositionReportsOnce(): nil
     reports(
         src(
             "local interface Holds",
@@ -105,7 +106,7 @@ function M.aCyclicProjectionInAReifiedPositionReportsOnce()
 end
 
 -- One warning per call and name, however many times it occurs across both packs.
-function M.anErasedCallWarnsOnce()
+function M.anErasedCallWarnsOnce(): nil
     reports(
         src(
             "local interface Holds",
@@ -121,7 +122,7 @@ function M.anErasedCallWarnsOnce()
 end
 
 -- An answer somebody wrote as `any` is not an erased projection.
-function M.anAnswerWrittenAsAnyDoesNotWarn()
+function M.anAnswerWrittenAsAnyDoesNotWarn(): nil
     clean(
         src(
             "local interface Holds",
@@ -138,7 +139,7 @@ function M.anAnswerWrittenAsAnyDoesNotWarn()
     )
 end
 
-function M.theWarningCanBeSuppressed()
+function M.theWarningCanBeSuppressed(): nil
     clean(
         src(
             "local interface Holds",
@@ -155,7 +156,7 @@ end
 
 -- The negative the lint exists for: a wrong result cannot pass in silence. It is
 -- either rejected, or the erasure that let it through is reported.
-function M.aWrongResultCannotPassSilently()
+function M.aWrongResultCannotPassSilently(): nil
     local world = src(
         "local interface Component",
         "   componentId: integer",

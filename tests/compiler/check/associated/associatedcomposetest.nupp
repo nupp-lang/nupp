@@ -1,3 +1,4 @@
+local loader: any = require
 local testAssert = require("assert")
 -- Associated projections composed with type-level computation.
 --
@@ -5,21 +6,21 @@ local testAssert = require("assert")
 -- needs the projection reduced first, an answer may itself be a computed type, a
 -- cycle may run through a neutral operation, and a projection erased to `any` may
 -- then be consumed by one.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function diagnose(source)
+local function diagnose(source: any): any
     env.loaded = {}
     local parsed = parser.parse(source, "test.nupp")
     testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].msg or ""))
     return check.check(parsed, "test.nupp", env)
 end
 
-local function codes(source)
+local function codes(source: any): any
     local out = {}
     for j, d in ipairs(diagnose(source)) do
         out[j] = d.code
@@ -28,15 +29,15 @@ local function codes(source)
     return table.concat(out, " ")
 end
 
-local function src(...)
+local function src(...): any
     return table.concat({...}, "\n") .. "\n"
 end
 
-local function clean(source)
+local function clean(source: any): any
     testAssert.eq(codes(source), "", "expected clean check for:\n" .. source)
 end
 
-local function reports(source, want)
+local function reports(source: any, want: any): any
     testAssert.eq(codes(source), want, "for:\n" .. source)
 end
 
@@ -51,7 +52,7 @@ local ROW = src(
 
 local M = {}
 
-function M.indexedMemberAndKeyofOverAConcreteProjection()
+function M.indexedMemberAndKeyofOverAConcreteProjection(): nil
     clean(
         ROW .. src(
             "local held: string = nil as Row.Item.[\"name\"]",
@@ -64,7 +65,7 @@ end
 
 -- A surviving projection blocks the operation rather than failing it: it is an
 -- operand nothing can read yet, not an invalid structural type.
-function M.indexedMemberOverAnOpaqueProjectionStaysBlocked()
+function M.indexedMemberOverAnOpaqueProjectionStaysBlocked(): nil
     clean(
         src(
             "local interface Holds",
@@ -77,7 +78,7 @@ function M.indexedMemberOverAnOpaqueProjectionStaysBlocked()
     )
 end
 
-function M.anAnswerMayBeAComputedType()
+function M.anAnswerMayBeAComputedType(): nil
     clean(
         ROW .. src(
             "local record Derived is Holds",
@@ -90,7 +91,7 @@ function M.anAnswerMayBeAComputedType()
 end
 
 -- The cycle owns its diagnostic. The operation over it manufactures nothing.
-function M.aCycleThroughANeutralOperationReportsOnlyTheCycle()
+function M.aCycleThroughANeutralOperationReportsOnlyTheCycle(): nil
     reports(
         src(
             "local interface Holds",
@@ -107,7 +108,7 @@ end
 
 -- The erasure survives being consumed: `keyof` of a projection that lost its head
 -- is still an erasure, and the call is still checked as `any`.
-function M.anErasedProjectionConsumedByANeutralOperationStillWarns()
+function M.anErasedProjectionConsumedByANeutralOperationStillWarns(): nil
     reports(
         src(
             "local interface Holds",
@@ -124,7 +125,7 @@ end
 
 -- Eager evaluation names the concrete type in the message itself, so nothing has to
 -- explain a projection that is no longer there.
-function M.aMismatchNamesTheConcreteType()
+function M.aMismatchNamesTheConcreteType(): nil
     local diags = diagnose(
         src(
             "local interface Component",
@@ -156,7 +157,7 @@ function M.aMismatchNamesTheConcreteType()
 end
 
 -- Computed callable packs and associated members in one signature.
-function M.computedPacksComposeWithAssociatedMembers()
+function M.computedPacksComposeWithAssociatedMembers(): nil
     local signature = src(
         "local interface Holds",
         "   associated type Item",

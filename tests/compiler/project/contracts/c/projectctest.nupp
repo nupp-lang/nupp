@@ -1,24 +1,24 @@
-local fixture = require("helpers.projectfixture")
-local testAssert = fixture.testAssert
-local project = fixture.project
-local hash = fixture.hash
-local process = require("nupp.compiler.process")
-local write = fixture.write
-local read = fixture.read
-local exists = fixture.exists
-local tempProject = fixture.tempProject
-local remove = fixture.remove
-local libraryName = fixture.libraryName
-local staticLibraryName = fixture.staticLibraryName
-local answerFrom = require("helpers.projectanswer").answerFrom
+local loader: any = require
+local fixture: any = loader("helpers.projectfixture")
+local testAssert: any = fixture.testAssert
+local project: any = fixture.project
+local hash: any = fixture.hash
+local process: any = loader("nupp.compiler.process")
+local write: any = fixture.write
+local read: any = fixture.read
+local exists: any = fixture.exists
+local tempProject: any = fixture.tempProject
+local remove: any = fixture.remove
+local libraryName: any = fixture.libraryName
+local staticLibraryName: any = fixture.staticLibraryName
+local answerFrom: any = loader("helpers.projectanswer").answerFrom
 
-local hostSystem = require("helpers.projectfixture").hostSystem
-local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
-local CC = require("nupp.compiler.cinterop.ccompiler").default()
+local hostSystem: any = loader("helpers.projectfixture").hostSystem
+local CC: any = loader("nupp.compiler.cinterop.ccompiler").default()
 
 local M = {}
 
-function M.cDependencyBuildsSharedLibraryAndBindings()
+function M.cDependencyBuildsSharedLibraryAndBindings(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -58,7 +58,7 @@ return {
     remove(dir)
 end
 
-function M.cDependencyBuildsStaticArchive()
+function M.cDependencyBuildsStaticArchive(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -101,7 +101,7 @@ return {
     remove(dir)
 end
 
-function M.cDependencyBuildsSharedAndStaticArtifactsTogether()
+function M.cDependencyBuildsSharedAndStaticArtifactsTogether(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -132,7 +132,7 @@ return {
     remove(dir)
 end
 
-function M.cDependencyUsesTargetIndexedPrebuiltStaticArtifact()
+function M.cDependencyUsesTargetIndexedPrebuiltStaticArtifact(): nil
     local producer = tempProject({
         [
             "nupp.lua"
@@ -144,7 +144,7 @@ function M.cDependencyUsesTargetIndexedPrebuiltStaticArtifact()
     testAssert.eq(project.build(producer), 0)
     local archive = producer .. "/build/lib/" .. staticLibraryName("tiny")
     local bytes = read(archive)
-    local host = assert(require("nupp.compiler.targetlayout").hostKey())
+    local host = assert(loader("nupp.compiler.targetlayout").hostKey())
     local consumer = tempProject({
         [
             "nupp.lua"

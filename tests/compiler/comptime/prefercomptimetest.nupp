@@ -1,14 +1,15 @@
+local loader: any = require
 local testAssert = require("assert")
 -- prefer-comptime: a bounded comptime trial proves that meaningful work in one
 -- no-input runtime function can be replaced by a scalar literal.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("nupp.compiler.check")
-local program = require("program")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("nupp.compiler.check")
+local program: any = loader("program")
+local envMod: any = loader("nupp.compiler.project.env")
 
 local sharedEnv = envMod.new(".")
 
-local function diagnostics(src, enabled)
+local function diagnostics(src: any, enabled: any): any
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
     local opts = enabled == false and {} or {lints = {["prefer-comptime"] = "warning"}}
@@ -23,7 +24,7 @@ local function diagnostics(src, enabled)
     return found
 end
 
-local function applyFix(source, fix)
+local function applyFix(source: any, fix: any): any
     local edits = {}
     for _, edit in ipairs(fix.edits or {}) do
         edits[#edits + 1] = edit
@@ -55,7 +56,7 @@ return m
 
 local M = {}
 
-function M.reportsClosedRuntimeWorkWithTheComputedResult()
+function M.reportsClosedRuntimeWorkWithTheComputedResult(): nil
     local found = diagnostics(TOTAL)
     testAssert.eq(#found, 1, "one closed function")
     local at = found[1]
@@ -64,7 +65,7 @@ function M.reportsClosedRuntimeWorkWithTheComputedResult()
     assert(at.help and at.help:find("reduces to `140`", 1, true), at.help)
 end
 
-function M.offersAnApiPreservingComptimeFix()
+function M.offersAnApiPreservingComptimeFix(): nil
     local at = diagnostics(TOTAL)[1]
     testAssert.eq(#(at.fixes or {}), 1, "one unambiguous fix")
     local rewritten = applyFix(TOTAL, at.fixes[1])
@@ -83,11 +84,11 @@ function M.offersAnApiPreservingComptimeFix()
     testAssert.eq(#diagnostics(rewritten), 0, "the fixed source is no longer suggested")
 end
 
-function M.isOffByDefault()
+function M.isOffByDefault(): nil
     testAssert.eq(#diagnostics(TOTAL, false), 0, "performance advice is opt-in")
 end
 
-function M.requiresAFunctionWithNoRuntimeInput()
+function M.requiresAFunctionWithNoRuntimeInput(): nil
     testAssert.eq(
         #diagnostics(
             [[
@@ -105,7 +106,7 @@ return total
     )
 end
 
-function M.requiresClosedDeterministicWork()
+function M.requiresClosedDeterministicWork(): nil
     testAssert.eq(
         #diagnostics(
             [[
@@ -124,7 +125,7 @@ return total
     )
 end
 
-function M.ignoresTrivialAndAlreadyComptimeBodies()
+function M.ignoresTrivialAndAlreadyComptimeBodies(): nil
     testAssert.eq(
         #diagnostics("local function answer(): integer return 42 end\nreturn answer"),
         0,
@@ -142,7 +143,7 @@ return answer
     )
 end
 
-function M.canBeAllowedAtTheDeclaration()
+function M.canBeAllowedAtTheDeclaration(): nil
     testAssert.eq(
         #diagnostics(
             [[

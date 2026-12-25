@@ -1,10 +1,11 @@
+local loader: any = require
 local testAssert = require("assert")
-local T = require("nupp.compiler.types")
-local members = require("nupp.compiler.types.members")
+local T: any = loader("nupp.compiler.types")
+local members: any = loader("nupp.compiler.types.members")
 
 local M = {}
 
-function M.semanticViewKeepsReadAndWriteCapabilitiesSeparate()
+function M.semanticViewKeepsReadAndWriteCapabilitiesSeparate(): nil
     local cell = T.shape(
         {
             {
@@ -29,7 +30,7 @@ function M.semanticViewKeepsReadAndWriteCapabilitiesSeparate()
     testAssert.eq(view.writeIndexer.valueType, T.union({T.string, T.integer}))
 end
 
-function M.constViewRemovesEveryWriteCapability()
+function M.constViewRemovesEveryWriteCapability(): nil
     local cell = T.shape({{name = "value", type = T.string}}, {
         readKey = T.string,
         readValue = T.string,
@@ -43,7 +44,7 @@ function M.constViewRemovesEveryWriteCapability()
     testAssert.eq(view.writeIndexer, nil)
 end
 
-function M.intersectionViewComposesCapabilitiesOnce()
+function M.intersectionViewComposesCapabilitiesOnce(): nil
     local left = T.shape({{name = "value", read = T.string, write = T.string}})
     local right = T.shape({{name = "value", read = T.literal("ready", T.string), write = T.integer}})
     local view = members.view(T.intersection({left, right}))
@@ -51,7 +52,7 @@ function M.intersectionViewComposesCapabilitiesOnce()
     testAssert.eq(view.byname.value.writeType, T.union({T.string, T.integer}))
 end
 
-function M.unionViewExposesOnlySharedCapabilities()
+function M.unionViewExposesOnlySharedCapabilities(): nil
     local left = T.shape({{name = "read", read = T.string}, {name = "write", write = T.string},})
     local right = T.shape({{name = "read", read = T.integer}, {name = "write", write = T.integer},})
     local view = members.view(T.union({left, right}))
@@ -61,14 +62,14 @@ function M.unionViewExposesOnlySharedCapabilities()
     testAssert.eq(view.byname.write.writeType, T.intersection({T.string, T.integer}))
 end
 
-local function method(receiver, mode, overrides)
+local function method(receiver: any, mode: any, overrides: any): any
     local base = T.func({receiver, T.string}, {T.string}, false, {"takes", mode})
     local fields = overrides or {}
     fields.paramNames = {"self", "value"}
     return T.funcWith(base, fields)
 end
 
-function M.unionMethodJoinKeepsTheSharedInvocationContract()
+function M.unionMethodJoinKeepsTheSharedInvocationContract(): nil
     local leftMethod = method(T.string, "takes", {noYield = true, sendable = true})
     local rightMethod = method(T.integer, "takes", {noYield = true, sendable = true})
     local left = T.shape({{name = "apply", read = leftMethod}})
@@ -81,21 +82,21 @@ function M.unionMethodJoinKeepsTheSharedInvocationContract()
     testAssert.eq(joined.sendable, true, "shared sendability guarantee")
 end
 
-function M.unionMethodJoinRefusesDifferentOwnershipContracts()
+function M.unionMethodJoinRefusesDifferentOwnershipContracts(): nil
     local left = T.shape({{name = "apply", read = method(T.string, "takes")}})
     local right = T.shape({{name = "apply", read = method(T.integer, "plain")}})
     local read = members.view(T.union({left, right})).byname.apply.readType
     testAssert.eq(read.tag, "union", "different ownership modes stay separate")
 end
 
-function M.unionMethodJoinRefusesCapabilityRelationsItCannotCompose()
+function M.unionMethodJoinRefusesCapabilityRelationsItCannotCompose(): nil
     local left = T.shape({{name = "borrow", read = method(T.string, "plain", {borrowsParam = 1})}})
     local right = T.shape({{name = "borrow", read = method(T.integer, "plain", {borrowsParam = 1})}})
     local read = members.view(T.union({left, right})).byname.borrow.readType
     testAssert.eq(read.tag, "union", "borrow relations stay attached to their alternatives")
 end
 
-function M.semanticFingerprintUsesTheCallersTypeVocabulary()
+function M.semanticFingerprintUsesTheCallersTypeVocabulary(): nil
     -- A vocabulary that describes the type, which is what the parameter is for. Not
     -- `t.id`: an id identifies an interned type without saying anything about it.
     local shape = T.shape({{name = "name", read = T.string}})
@@ -111,7 +112,7 @@ end
 -- walking the same shapes separately. Nothing keeps the two in step but this: every
 -- shape the view composes differently is asked both ways, for a name it has and a name
 -- it does not.
-function M.lookupAgreesWithTheViewItSkipsBuilding()
+function M.lookupAgreesWithTheViewItSkipsBuilding(): nil
     local left = T.shape({{name = "read", read = T.string}, {name = "both", read = T.string, write = T.string},})
     local right = T.shape({
         {name = "read", read = T.integer},

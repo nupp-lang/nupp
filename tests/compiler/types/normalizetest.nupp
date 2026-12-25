@@ -1,3 +1,4 @@
+local loader: any = require
 local testAssert = require("assert")
 -- Projection normalization.
 --
@@ -5,12 +6,12 @@ local testAssert = require("assert")
 -- `generics.normalize`, which runs to a fixed point. Keeping those apart is the
 -- point: a constructor that reduced one hop looks like normalization and is not,
 -- which is how an earlier attempt shipped a projection that went gradual.
-local T = require("nupp.compiler.types")
-local generics = require("nupp.compiler.types.generics")
+local T: any = loader("nupp.compiler.types")
+local generics: any = loader("nupp.compiler.types.generics")
 
 -- A declaration answering `Item` with `answer`. Answers live apart from
 -- `nestedTypes` so a private alias can never be mistaken for one.
-local function answering(name, answers, aliases)
+local function answering(name: any, answers: any, aliases: any): any
     local n = T.nominal(name, "record")
     n.associatedAnswers = {}
     for member, answer in pairs(answers or {}) do
@@ -23,25 +24,25 @@ local function answering(name, answers, aliases)
     return n
 end
 
-local function shown(t)
+local function shown(t: any): any
     return T.tostring(generics.normalize(t).type)
 end
 
 local M = {}
 
-function M.oneHopReduces()
+function M.oneHopReduces(): nil
     local lines = answering("Lines", {Item = T.string})
     testAssert.eq(shown(T.projection(lines, "Item")), "string")
 end
 
-function M.manyHopsReduceToAFixedPoint()
+function M.manyHopsReduceToAFixedPoint(): nil
     local inner = answering("Inner", {Item = T.integer})
     local middle = answering("Middle", {Item = T.projection(inner, "Item")})
     local outer = answering("Outer", {Item = T.projection(middle, "Item")})
     testAssert.eq(shown(T.projection(outer, "Item")), "integer")
 end
 
-function M.reductionReachesInsideEveryStructure()
+function M.reductionReachesInsideEveryStructure(): nil
     local lines = answering("Lines", {Item = T.string})
     local item = T.projection(lines, "Item")
     testAssert.eq(shown(T.array(item)), "{string}")
@@ -52,7 +53,7 @@ function M.reductionReachesInsideEveryStructure()
     testAssert.eq(T.tostringPack(generics.normalizePack(pack).pack), "(string)")
 end
 
-function M.explicitOpaqueOwnershipSurvivesGenericTypeTransforms()
+function M.explicitOpaqueOwnershipSurvivesGenericTypeTransforms(): nil
     local binder = T.typevar("T", "normalize-test:owned-opaque")
     local source = T.affine(binder, nil, true)
     local rebound = generics.rebind(source, {[binder] = T.optional(T.string)})
@@ -66,7 +67,7 @@ end
 
 -- Substituting the head is what makes a projection reducible; the two stay
 -- separate operations, and rebinding alone must not reduce.
-function M.rebindingTheHeadThenNormalizingReduces()
+function M.rebindingTheHeadThenNormalizingReduces(): nil
     local lines = answering("Lines", {Item = T.string})
     local binder = T.typevar("C", "normalize-test:head")
     local open = T.projection(binder, "Item")
@@ -77,7 +78,7 @@ function M.rebindingTheHeadThenNormalizingReduces()
     testAssert.eq(T.tostring(generics.normalize(bound).type), "string")
 end
 
-function M.anOpaqueHeadStaysAProjection()
+function M.anOpaqueHeadStaysAProjection(): nil
     local binder = T.typevar("T", "normalize-test:opaque")
     local result = generics.normalize(T.projection(binder, "Item"))
     testAssert.eq(T.tostring(result.type), "T.Item")
@@ -87,12 +88,12 @@ end
 
 -- A declaration answering nothing of that name is opaque too, not an error and
 -- not `any`.
-function M.anUnansweredNameStaysAProjection()
+function M.anUnansweredNameStaysAProjection(): nil
     local bare = answering("Bare", {})
     testAssert.eq(shown(T.projection(bare, "Item")), "Bare.Item")
 end
 
-function M.aGradualHeadReducesToAnyAndSaysSo()
+function M.aGradualHeadReducesToAnyAndSaysSo(): nil
     local binder = T.typevar("C", "normalize-test:gradual")
     local open = T.projection(binder, "Item")
     local materialized = generics.materialize(open, {})
@@ -103,7 +104,7 @@ function M.aGradualHeadReducesToAnyAndSaysSo()
     testAssert.eq(result.gradual[1], "Item")
 end
 
-function M.aDirectCycleIsReportedAndNotFollowed()
+function M.aDirectCycleIsReportedAndNotFollowed(): nil
     local loop = T.nominal("Loop", "record")
     loop.associatedAnswers = {Item = {type = T.projection(loop, "Item")}}
     local result = generics.normalize(T.projection(loop, "Item"))
@@ -112,7 +113,7 @@ function M.aDirectCycleIsReportedAndNotFollowed()
     testAssert.eq(T.tostring(result.type), "Loop.Item", "a cycle must not collapse to any")
 end
 
-function M.aTwoNodeCycleIsReported()
+function M.aTwoNodeCycleIsReported(): nil
     local a = T.nominal("A", "record")
     local b = T.nominal("B", "record")
     a.associatedAnswers = {Item = {type = T.projection(b, "Item")}}
@@ -124,7 +125,7 @@ function M.aTwoNodeCycleIsReported()
 end
 
 -- The reason answers are stored apart from `nestedTypes`.
-function M.aNestedAliasOfTheSameNameDoesNotAnswer()
+function M.aNestedAliasOfTheSameNameDoesNotAnswer(): nil
     local shape = answering("Shape", {}, {Unit = T.number})
     testAssert.eq(T.tostring(shape.nestedTypes.Unit), "number", "the alias is there")
     testAssert.eq(
@@ -134,7 +135,7 @@ function M.aNestedAliasOfTheSameNameDoesNotAnswer()
     )
 end
 
-function M.normalizingIsIdempotent()
+function M.normalizingIsIdempotent(): nil
     local inner = answering("Inner", {Item = T.integer})
     local outer = answering("Outer", {Item = T.projection(inner, "Item")})
     local binder = T.typevar("T", "normalize-test:idempotent")
@@ -153,7 +154,7 @@ end
 -- The wrapper tags. Each is a member of the type union, so a projection can sit
 -- inside one, and each needs its own branch in the walker to be rebuilt: a tag with
 -- no branch is returned whole and its contents never reduce.
-function M.reductionReachesInsideTheWrapperTags()
+function M.reductionReachesInsideTheWrapperTags(): nil
     local lines = answering("Lines", {Item = T.string})
     local item = T.projection(lines, "Item")
     testAssert.eq(shown(T.carray(item, 4)), "string[4]")
@@ -165,7 +166,7 @@ function M.reductionReachesInsideTheWrapperTags()
     testAssert.eq(shown(T.constOf(T.carray(item, 2))), "const string[2]")
 end
 
-function M.theWrapperTagsStayOpaqueWhenTheHeadIs()
+function M.theWrapperTagsStayOpaqueWhenTheHeadIs(): nil
     local binder = T.typevar("T", "normalize-test:wrappers")
     local item = T.projection(binder, "Item")
     testAssert.eq(shown(T.carray(item, 4)), "T.Item[4]")
@@ -176,7 +177,7 @@ end
 -- The cycle is sliced by the identity a projection was keyed under, not by what it
 -- displays. Two declarations may share a displayed name; keying the slice on the
 -- label would report a loop that runs through the wrong one.
-function M.aCycleIsSlicedByIdentityNotByName()
+function M.aCycleIsSlicedByIdentityNotByName(): nil
     local outer = T.nominal("Same", "record")
     local inner = T.nominal("Same", "record")
     local tail = T.nominal("Tail", "record")
