@@ -455,8 +455,16 @@ export function mulF64x2(
     local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
     local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
     local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
-    native.storeFloat(out, 0, native.loadFloat(left, 0) * native.loadFloat(right, 0))
-    native.storeFloat(out, 8, native.loadFloat(left, 8) * native.loadFloat(right, 8))
+    native.store64(
+        out,
+        0,
+        native.bits(native.fromBits(native.load64(left, 0)) * native.fromBits(native.load64(right, 0)))
+    )
+    native.store64(
+        out,
+        8,
+        native.bits(native.fromBits(native.load64(left, 8)) * native.fromBits(native.load64(right, 8)))
+    )
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
@@ -533,8 +541,16 @@ export function divF64x2(
     local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
     local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
     local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
-    native.storeFloat(out, 0, native.loadFloat(left, 0) / native.loadFloat(right, 0))
-    native.storeFloat(out, 8, native.loadFloat(left, 8) / native.loadFloat(right, 8))
+    native.store64(
+        out,
+        0,
+        native.bits(native.fromBits(native.load64(left, 0)) / native.fromBits(native.load64(right, 0)))
+    )
+    native.store64(
+        out,
+        8,
+        native.bits(native.fromBits(native.load64(left, 8)) / native.fromBits(native.load64(right, 8)))
+    )
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
@@ -701,8 +717,8 @@ export function reduceF64x2Add(
 ): uint64
     local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
     local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
-    local sum = native.loadFloat(source, 0)
-    sum = sum + native.loadFloat(source, 1 * 8)
+    local sum = native.fromBits(native.load64(source, 0))
+    sum = sum + native.fromBits(native.load64(source, 1 * 8))
     slots.writeFloat(frame, floats, fieldA(pc), sum)
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)

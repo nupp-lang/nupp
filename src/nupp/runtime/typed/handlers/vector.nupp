@@ -286,8 +286,8 @@ export function splatF64x2(
     local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
     local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
     local value = slots.readFloat(frame, floats, fieldB(pc))
-    native.storeFloat(out, 0, value)
-    native.storeFloat(out, 8, value)
+    native.store64(out, 0, native.bits(value))
+    native.store64(out, 8, native.bits(value))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
@@ -420,7 +420,7 @@ export function insertF64x2(
     local high = native.load64(source, 8)
     native.store64(out, 0, low)
     native.store64(out, 8, high)
-    native.storeFloat(out, at, value)
+    native.store64(out, at, native.bits(value))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
@@ -521,7 +521,7 @@ export function laneF64x2(
     local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
     local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
     local at = (fieldD(pc) & 1) * 8
-    slots.writeFloat(frame, floats, fieldA(pc), native.loadFloat(source, at))
+    slots.writeFloat(frame, floats, fieldA(pc), native.fromBits(native.load64(source, at)))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
