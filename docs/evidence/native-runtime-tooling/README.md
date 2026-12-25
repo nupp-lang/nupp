@@ -24,7 +24,7 @@ project tree and runs the resulting program with empty Lua search paths. The
 generator test exercises a second installed rock and checks the failure output
 from its entry point. [Toolchain pin](../../../scripts/toolchain.pins),
 [bundle test](../../../tests/tools/packaging/bundle/delivery/bundletest.lua),
-[generator test](../../../tests/compiler/project/contracts/generators/projectgeneratortest.lua).
+[generator test](../../../tests/compiler/project/contracts/generators/projectgeneratortest.nupp).
 
 ```sh
 ./scripts/luarocks --version
