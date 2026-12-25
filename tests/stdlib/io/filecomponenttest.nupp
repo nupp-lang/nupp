@@ -1,30 +1,40 @@
+-- A cold project builds files and line readers.
 local test = require("assert")
-local process = require("nupp.compiler.process")
-
-local here = require("helpers.paths").tests
-if not here:match("^/") then
-    here = (assert(require("io.internal.path").cwd()):tostring():gsub("\\", "/")) .. "/" .. here
-end
-local compiler = here .. "/../bin/nupp"
+local loader: any = require
+local process: any = loader("nupp.compiler.process")
 local M = {}
 
-local function quote(text)
-    return "'" .. text:gsub("'", "'\\''") .. "'"
+local function testsDirectory(): string
+    local here: string = loader("helpers.paths").tests
+    if not here:match("^/") then
+        here = (assert(loader("io.internal.path").cwd()):tostring():gsub("\\", "/")) .. "/" .. here
+    end
+
+    return here
 end
 
-local function write(path, text)
+local compiler = testsDirectory() .. "/../bin/nupp"
+
+local function write(path: string, text: string): nil
     local file = assert(io.open(path, "wb"))
     file:write(text)
     file:close()
 end
 
-function M.buildsFilesAndLineReadersInAColdProject()
+local function scratch(): string
     local directory = os.tmpname()
-    if package.config:sub(1, 1) == "\\" then
+    local config: string = (package as any).config
+    if config:sub(1, 1) == "\\" then
         directory = directory:gsub("^/([A-Za-z])/", "%1:/")
     end
     os.remove(directory)
-    assert(require("nupp.compiler.fs").mkdir(directory .. "/src"))
+    assert(loader("nupp.compiler.fs").mkdir(directory .. "/src"))
+
+    return directory
+end
+
+function M.buildsFilesAndLineReadersInAColdProject(): nil
+    local directory = scratch()
     write(directory .. "/nupp.lua", [[
 return {include = {"src"}, build = {outDir = "build", entries = {"fixture"}}}
 ]])
@@ -66,7 +76,7 @@ assert(fixture.read("lines.txt") == string.rep("x", 70000) .. "\n\nlast\n")
 ]]
     )
     local ran, runOutput = process.capture({compiler, "run", "read.nupp"}, {cwd = directory})
-    require("helpers.scratchdir").remove(directory)
+    loader("helpers.scratchdir").remove(directory)
     test.eq(status, 0, output)
     test.eq(ran, 0, runOutput)
 end
