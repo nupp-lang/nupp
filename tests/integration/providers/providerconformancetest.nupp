@@ -20,7 +20,7 @@ local function verify(contract: string, provider: string): nil
     local diagnostics: any = check.check(tree, path, env.new(HERE .. "/.."))
     test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
     local suite: any = program.run(tree, "contract_" .. contract, path)
-    local ok, problem = suite.test(loader(provider))
+    local ok, problem = suite.test((loader(provider)))
     test.truthy(ok, provider .. ": " .. tostring(problem))
 end
 
@@ -96,8 +96,8 @@ end
 
 -- base-passes: protects the retained provider and symbol namespace aliases.
 function M.directAliasesKeepTheProviderObject(): nil
-    test.truthy(rawequal(loader("nupp.codec.json.provider"), loader("nupp.runtime.provider.lunajson")))
-    test.truthy(rawequal(loader("nupp.runtime.provider.suspension"), loader("nupp.suspension.internal.provider")))
+    test.truthy(rawequal(loader("nupp.codec.json.provider"), (loader("nupp.runtime.provider.lunajson"))))
+    test.truthy(rawequal(loader("nupp.runtime.provider.suspension"), (loader("nupp.suspension.internal.provider"))))
     test.truthy(rawequal(loader("nupp.runtime.structvalue"), loader("bytes._representation").structs))
 
     local name = "nupp.runtime.provider.nativecrc"
