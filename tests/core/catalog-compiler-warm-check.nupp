@@ -16,7 +16,7 @@ local function write(name: string, text: string): nil
     file:close()
 end
 
-write("nupp.lua", 'return {include = {"."}}\n')
+write("nupp.lua", "return {include = {\".\"}}\n")
 write("main.nupp", "local total: integer = 1 + 2\nprint(total)\n")
 local first: any = {}
 local second: any = {}

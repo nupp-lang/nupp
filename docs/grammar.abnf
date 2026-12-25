@@ -15,6 +15,11 @@
 ; LEVEL 1: typed layer. Annotations, generics, record/interface/
 ; struct declarations, cdef C declarations, and short-function
 ; parameter annotations. Both levels are implemented.
+;
+; A `.nupp` file is held to the stricter rules of [CS-27]: more reserved
+; words, double-quoted strings only, parenthesized call arguments with the
+; "(" on the callee's line, and one spelling per operator. A `.lua` file
+; keeps the grammar as written here.
 
 ;;; ------------------------------------------------------------------
 ;;; Syntactic grammar
@@ -56,7 +61,7 @@ forin          = namelist "in" explist "do" block "end"
 
 repeatstat     = "repeat" block "until" exp
 
-continuestat   = %s"continue"                   ; soft keyword [CS-13]
+continuestat   = %s"continue"                   ; reserved in .nupp, soft in .lua [CS-13]
 
 funcstat       = "function" funcname funcbody
 funcname       = Name *("." Name) [":" Name]
@@ -166,7 +171,7 @@ functiondef    = "function" funcbody
 newexp         = %s"new" suffixedexp
 
 ; Short function expression: |a, b| -> expr / x -> expr /
-; "||" for no parameters / -> do ... end for a block. "||" is one token,
+; "||" for no parameters (a .nupp file writes "|x|", never bare "x" [CS-27]) / -> do ... end for a block. "||" is one token,
 ; shared with `or`, and position decides which it is [CS-19].
 ; Nupp extension: parameters may carry type annotations.
 shortfn        = shortparams "->" (exp / "do" block "end")
@@ -189,15 +194,16 @@ ffitypearg     = "<" type ">"                   ; ffi.new<T>, ffi.cast<T>, ...
                / callargs
                / "?." safesuffix                ; safe navigation
 ; A method call takes the safe-navigation check on the receiver (through
-; safesuffix, as obj?.:m()), on the method (obj:m?.()), or on both.
+; safesuffix, as obj?.:m()), on the method (obj:m?.(), .lua only [CS-27]),
+; or on both.
 methodcall     = ":" Name ["?."] callargs
 safesuffix     = Name
                / "[" exp "]"
                / callargs
                / methodcall                     ; obj?.:m(...)
 callargs       = "(" [callarg *("," callarg)] ")"
-               / tableconstructor
-               / LiteralString
+               / tableconstructor               ; .lua only [CS-27]
+               / LiteralString                  ; .lua only [CS-27]
 callarg        = exp
                / Name "=" exp
                / "{" namelist "}" "=" exp
@@ -231,6 +237,9 @@ Keyword        = "and" / "break" / "do" / "else" / "elseif" / "end" / "false"
                / "for" / "function" / "goto" / "if" / "in" / "local" / "nil"
                / "not" / "or" / "repeat" / "return" / "then" / "true"
                / "until" / "while"
+               / NuppKeyword                    ; in a .nupp file [CS-27]
+NuppKeyword    = "continue" / "export" / "global" / "interface" / "sealed"
+               / "struct" / "switch"
 
 Numeral        = (HexNumeral / DecNumeral) [NumSuffix] ; separators [CS-11]
 DecNumeral     = 1*DIGIT ["." *DIGIT] [DecExponent]
@@ -259,7 +268,7 @@ IChar          = Escape / %x00-23 / %x25-5B / %x5D-5F / %x61-10FFFF
                / "$"                                ; '$' not followed by '{'
 
 LiteralString  = ShortString / LongString
-ShortString    = DQUOTE *DQChar DQUOTE / "'" *SQChar "'"
+ShortString    = DQUOTE *DQChar DQUOTE / "'" *SQChar "'"   ; "'" .lua only [CS-27]
 DQChar         = Escape / %x00-09 / %x0B-21 / %x23-5B / %x5D-10FFFF  ; not " \ NL
 SQChar         = Escape / %x00-09 / %x0B-26 / %x28-5B / %x5D-10FFFF  ; not ' \ NL
 Escape         = "\" (%s"abfnrtv" / "\" / DQUOTE / "'" / LineBreak
@@ -274,9 +283,9 @@ ANYCHAR        = %x00-10FFFF
 ;;; ------------------------------------------------------------------
 ;;; LEVEL 1: typed layer
 ;;; ------------------------------------------------------------------
-; The typed layer is a strict superset: every level-0 program parses
-; identically under level 1. All new keywords are CONTEXTUAL [CS-5]; no
-; level-0 identifier becomes reserved.
+; The typed layer is a superset: every level-0 program parses identically
+; under level 1. Its keywords are CONTEXTUAL [CS-5] except the ones a
+; `.nupp` file reserves [CS-27].
 
 ; Compound assignment, statement position only, which is what
 ; lets "~=" be exclusive-or assignment here while it stays the inequality
@@ -288,6 +297,7 @@ stat           =/ compoundstat
 compoundstat   = var compoundop exp
 compoundop     = "+=" / "-=" / "*=" / "/=" / "//=" / "%=" / "&=" / "|="
                / "~=" / "<<=" / ">>=" / "~>>=" / "..=" / "??="
+               ; "~=" as exclusive-or assignment is .lua only [CS-27]
 
 ; The checker resolves the extensible annotation registry and validates each
 ; annotation's attachment target. See annotations.md. Parsing remains general
@@ -317,9 +327,8 @@ annotationarg  = [Name "="] exp
 ; `@nosuspend`, `@noalloc`, and `@noraise` annotate `do` blocks through
 ; annotatedstat above. Their regions erase after effect checking.
 
-; Declared modules and typed declaration visibility are contextual [CS-5].
-; `local` is file-private, `export` publishes from a declared module, and
-; `global` enters the project's globals.
+; Declared modules are contextual [CS-5]. `local` is file-private and
+; `export` publishes from a declared module.
 stat           =/ modulestat
 stat           =/ exportstat
 modulestat     = %s"module" Name *("." Name)
@@ -339,7 +348,7 @@ bindname       = Name [":" type]
 bindingpattern = "{" bindingentry *("," bindingentry) [","] "}"
 bindingentry   = [%s"type"] Name [%s"as" Name] [":" type]
 
-typedeclstat   = ["local" / "global"] typedecl
+typedeclstat   = ["local"] typedecl
 typedecl       = "type" declname [generics] "=" type
                / ["sealed"] "interface" declname [generics] [contracts]
                  [refinement] recordbody "end"
@@ -545,9 +554,10 @@ packunion      = typepack 1*("|" typepack)
 ;   has a name after the introducer and is still ordinary Lua. "type",
 ;   "record", "interface", and "struct" are declaration introducers at
 ;   statement position, optionally
-;   directly after "local" or "global", only when the next token is a Name.
-;   In every other position they are ordinary identifiers ("local record = 5",
-;   "global = 5", and "type(x)" keep their level-0 meaning). The contextual
+;   directly after "local", only when the next token is a Name.
+;   In every other position "type" and "record" are ordinary identifiers
+;   ("local record = 5" and "type(x)" keep their level-0 meaning), while
+;   "interface" and "struct" are reserved in a .nupp file [CS-27]. The contextual
 ;   declaration shape keeps Lua's `type(x)` builtin unambiguous. A type alias
 ;   annotated `@comptime` may name compiler-only value types and is available only
 ;   in comptime code. The
@@ -559,8 +569,8 @@ packunion      = typepack 1*("|" typepack)
 ;   meaning explicitly. Every bare declaration form is invalid Lua.
 ;   `sealed` is contextual too: it modifies a declaration only immediately
 ;   before `interface`, after an optional visibility modifier, as in
-;   `local sealed interface Token`. Elsewhere it is an identifier, so
-;   `local sealed = 1` and `t.sealed` keep their Lua meaning. A declared
+;   `local sealed interface Token`. In a .lua file it is an identifier
+;   elsewhere; a .nupp file reserves it [CS-27]. A declared
 ;   `is nupp.Affine<cleanup>` contract selects an inherent cleanup policy.
 ;   `const` is likewise a soft keyword: at statement position it
 ;   introduces a block-scoped immutable local when followed by a Name or
@@ -574,8 +584,8 @@ packunion      = typepack 1*("|" typepack)
 ;   on its line by a dotted Name path. It is semantically restricted to the
 ;   first declaration in a source file. `export` introduces a declaration when
 ;   followed by an exportable declaration form. After a module declaration it
-;   also accepts `export = value`, the migration form for an existing module
-;   table. Both remain ordinary identifiers elsewhere.
+;   also accepts `export = value`, which means what a final `return value` does. `module` remains an ordinary identifier elsewhere; `export` is
+;   reserved in a .nupp file [CS-27].
 ;
 ; [CS-6] Contextual operators. "as" and "is" act as operators only in binary-
 ;   operator position (after a complete operand) AND only when they appear on
@@ -630,8 +640,9 @@ packunion      = typepack 1*("|" typepack)
 ;
 ; [CS-13] Continue. "continue" is recognized as a control-flow statement only
 ;   when it is the last statement of a nested block. It targets the innermost
-;   enclosing loop and cannot cross a function boundary. In all other
-;   positions it remains an ordinary Name.
+;   enclosing loop and cannot cross a function boundary. In a .lua file it
+;   remains an ordinary Name in all other positions; a .nupp file reserves it
+;   and reports a `continue` that is not last in its block [CS-27].
 ;
 ; [CS-14] FFI type arguments. `ffi.new<T>()` and the other operations the
 ;   checker knows about take a type between angle brackets. Only those
@@ -672,6 +683,7 @@ packunion      = typepack 1*("|" typepack)
 ;   token kind and keeps the written bytes as its text, so precedence,
 ;   associativity, narrowing and code generation know only one form, and only
 ;   the `customary-operator` lint and the formatter can tell which was used.
+;   A .nupp file refuses all four customary forms as operators [CS-27].
 ;   "||" is also the empty parameter list of a short function. That is a
 ;   position rather than a form: at the start of an operand "||" can only
 ;   begin "|| -> e", and after a complete operand it can only be "or". So it
@@ -682,7 +694,8 @@ packunion      = typepack 1*("|" typepack)
 ;   The one place the fold is undone is compound assignment. "~=" and "!=" are
 ;   one token kind, but only "~=" is exclusive-or assignment: "!=" means
 ;   inequality and nothing else, so "a != b" at statement position stays what
-;   it was, an expression that is not a statement. Diagnostics likewise quote
+;   it was, an expression that is not a statement. A .nupp file refuses "~="
+;   as an assignment too, so it means inequality everywhere [CS-27]. Diagnostics likewise quote
 ;   the operator that was written rather than the kind it folded to.
 ;
 ; [CS-20] Construction declarations and expressions. `new` begins a
@@ -726,19 +739,42 @@ packunion      = typepack 1*("|" typepack)
 ;   unreachable. `yield exp` supplies the nearest do expression's result, including
 ;   inside its nested statement blocks but never across a function boundary, only
 ;   when the operand starts on the same line, and not when it starts with `(`,
-;   `{`, or LiteralString. Those three forms remain ordinary Lua call sugar.
+;   which remains a call. In a .lua file an operand starting with `{` or a
+;   LiteralString is call sugar too.
 ;
 ; [CS-26] Exit suffixes. `or return`, `or break` and `or continue` are read at
 ;   the "or" tier, so `x + f() or return` groups as `(x + f()) or return`, and
 ;   the exit word must begin on the same line as the `or` that introduces it.
-;   `return` and `break` are reserved words, so neither pair can be an ordinary
-;   disjunction. `continue` is a soft keyword [CS-13] and remains an ordinary
-;   Name everywhere else, including as an operand; only the exact `or continue`
-;   pair is the suffix, so a program holding a variable named `continue` and
-;   writing `a or continue` means the suffix rather than the disjunction it
-;   meant before. The suffix takes no expression after the exit word and does
+;   `return`, `break` and, in a .nupp file, `continue` are reserved words, so
+;   no pair can be an ordinary disjunction. The suffix takes no expression
+;   after the exit word and does
 ;   not chain, and only one may apply to an expression; parentheses say when it
 ;   applies to a whole ternary.
+;
+;
+; [CS-27] Nupp file rules. A file whose name does not end in ".lua" is held to
+;   these on top of the grammar above; a ".lua" file is not.
+;   - NuppKeyword words are reserved like any Keyword: never a Name, so never
+;     a variable, a parameter, a field after "." or ":", or a table key
+;     written `word = value`. `t["struct"]` and `{["struct"] = v}` still work.
+;   - "global" introduces nothing. A "global" declaration is reported and read
+;     as a local one; a module shares a declaration with "export".
+;   - A ShortString uses double quotes. A single-quoted one is reported with
+;     the double-quoted spelling of the same bytes as its fix.
+;   - callargs is only the parenthesized form, and its "(" must start on the
+;     line of the token before it. A "(" that begins a line ends the
+;     expression before it, so the line starts a new statement.
+;   - "!", "&&", "!=" and "||" in operator position are reported with "not",
+;     "and", "~=" and "or" as their fixes. "||" as a short function's empty
+;     parameter list is unaffected.
+;   - "~=" is inequality only: a compoundstat that uses it is reported, with
+;     "x = x ~ y" as the spelling of exclusive-or assignment.
+;   - A method call does not test for its method: "obj:m?.()" is reported,
+;     and "obj?.:m()" still tests the receiver.
+;   - A short function's parameters sit between pipes: "|x| -> e", not
+;     "x -> e".
+;   - `yield` followed on its line by "{" or a LiteralString yields that
+;     value; only "(" keeps the call reading.
 ;
 ; Associativity summary: "..", "^", and the ternary condexp are
 ; right-associative; every other binary layer is left-associative. Precedence from

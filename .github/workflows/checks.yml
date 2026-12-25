@@ -1,0 +1,92 @@
+name: Checks
+
+# What a pull request and the merge queue wait for: the checks that take
+# seconds. Nothing here builds the compiler or runs a suite. Those run locally
+# before a push (AGENTS.md), and on every platform in the nightly run
+# (compiler.yml), which can also be started on any branch or tag:
+#
+#   gh workflow run compiler.yml --ref BRANCH
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+# A draft's skipped run cancels nothing.
+concurrency:
+  group: ${{ github.event.pull_request.draft && 'draft-' || '' }}${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The one status the ruleset requires, so its name is the context.
+  required-ci:
+    name: required-ci
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # The first parent is the base the change lands on.
+      - name: Check out the repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+
+      - name: Restore the Lua interpreter
+        id: interpreter
+        uses: actions/cache/restore@v4
+        with:
+          path: .nupp-cache/classifier-toolchain
+          key: >-
+            nupp-classifier-luajit-${{ runner.os }}-${{ runner.arch }}-${{
+            hashFiles('scripts/toolchain.pins', 'scripts/toolchain', 'scripts/patches/luajit.patch') }}
+
+      - name: Provide a Lua interpreter
+        env:
+          NUPP_TOOLCHAIN_DIR: ${{ github.workspace }}/.nupp-cache/classifier-toolchain
+        run: |
+          interpreter=$(./scripts/toolchain luajit)
+          echo "$interpreter/bin" >> "$GITHUB_PATH"
+
+      # The table goes to the job summary. Only a pull request has a body.
+      - name: Run the author checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          set -- HEAD^1 --summary "$GITHUB_STEP_SUMMARY"
+          if [ -n "$PR" ]; then
+            gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/body.md"
+            set -- "$@" --body "$RUNNER_TEMP/body.md"
+          fi
+          scripts/author-checks "$@"
+
+      - name: Check that the nightly run covers every suite and job
+        run: |
+          luajit .github/scripts/validate-ci-coverage.lua
+          luajit .github/scripts/test-lens-gate.lua
+
+      - name: Look for C changes
+        id: c
+        run: |
+          if git diff --name-only HEAD^1 HEAD | grep -E \
+              '\.(c|h|cmake)$|(^|/)CMakeLists\.txt$|^\.(clang-format|uncrustify\.cfg|gersemirc)$|^scripts/(format-c|toolchain|toolchain\.pins)$'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Restore Uncrustify
+        if: steps.c.outputs.changed == 'true'
+        uses: actions/cache@v4
+        with:
+          path: .nupp-cache/toolchain/uncrustify
+          key: >-
+            nupp-uncrustify-${{ runner.os }}-${{ runner.arch }}-${{
+            hashFiles('scripts/toolchain.pins') }}
+
+      - name: Check C formatting
+        if: steps.c.outputs.changed == 'true'
+        run: ./scripts/format-c --check

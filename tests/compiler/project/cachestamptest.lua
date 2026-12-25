@@ -290,23 +290,23 @@ function M.theModuleStampMovesWhenACarriedLibrarySourceChanges()
         return cache.moduleCompilerFingerprint(nil, nil, list, reader(json, codec, runner, template))
     end
 
-    local stamped = stamp("module serde.json", "return {}", "return 0", "print('hello')")
+    local stamped = stamp("module serde.json", "return {}", "return 0", "print(\"hello\")")
     assert(
-        stamped ~= stamp("module serde.json -- edited", "return {}", "return 0", "print('hello')"),
+        stamped ~= stamp("module serde.json -- edited", "return {}", "return 0", "print(\"hello\")"),
         "an edited carried library module left the module stamp where it was"
     )
     -- A carried Lua module is checked when a carried module requires it.
     assert(
-        stamped ~= stamp("module serde.json", "return {1}", "return 0", "print('hello')"),
+        stamped ~= stamp("module serde.json", "return {1}", "return 0", "print(\"hello\")"),
         "an edited carried Lua module left the module stamp where it was"
     )
     -- Nothing is checked against a carried template or the rest of the carried Lua.
     assert(
-        stamped == stamp("module serde.json", "return {}", "return 0", "print('edited')"),
+        stamped == stamp("module serde.json", "return {}", "return 0", "print(\"edited\")"),
         "a carried template moved the stamp"
     )
     assert(
-        stamped == stamp("module serde.json", "return {}", "return 1", "print('hello')"),
+        stamped == stamp("module serde.json", "return {}", "return 1", "print(\"hello\")"),
         "carried Lua that nothing is checked against moved the stamp"
     )
 end
@@ -451,7 +451,7 @@ function M.environmentsThatKeepNoStoresShareCheckedModules()
     assert(second == first, "and shares the first one's answer")
 
     local file = assert(io.open(dir .. "/src/dep.nupp", "wb"))
-    file:write("module dep\n\nexport function value(): string return 'one' end\n")
+    file:write("module dep\n\nexport function value(): string return \"one\" end\n")
     file:close()
     local thirdChecks, third = resolve()
     assert(thirdChecks == 1 and third ~= first, "an edited module is checked again")

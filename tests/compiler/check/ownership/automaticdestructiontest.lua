@@ -42,7 +42,7 @@ end
 
 local PRELUDE = table.concat(
     {
-        "local calls = ''",
+        "local calls = \"\"",
         "local record Resource",
         "   name: string",
         "end",
@@ -65,9 +65,9 @@ function M.repeatConditionsCanReadBodyOwnersBeforeCleanup()
                 "",
                 "local count = 0",
                 "repeat",
-                "   local value = open_resource('r')",
+                "   local value = open_resource(\"r\")",
                 "   count = count + 1",
-                "until value.name == 'r' and count == 1",
+                "until value.name == \"r\" and count == 1",
                 "return calls",
             },
             "\n"
@@ -85,18 +85,18 @@ function M.repeatContinueClosesEachOwnerOnceAroundTheCondition()
                 "",
                 "local count = 0",
                 "local function seen(name: string): boolean",
-                "   calls = calls .. '?' .. name",
+                "   calls = calls .. \"?\" .. name",
                 "   return count == 3",
                 "end",
                 "repeat",
                 "   count = count + 1",
-                "   local body = open_resource('b' .. count)",
-                "   do local inner = open_resource('i' .. count) ;",
+                "   local body = open_resource(\"b\" .. count)",
+                "   do local inner = open_resource(\"i\" .. count) ;",
                 "      if count == 1 then continue end",
                 "      calls = calls .. inner.name:upper()",
                 "   end",
                 "   if count == 2 then continue end",
-                "   local late = open_resource('l' .. count)",
+                "   local late = open_resource(\"l\" .. count)",
                 "   calls = calls .. late.name:upper()",
                 "until seen(body.name)",
                 "return calls",
@@ -116,7 +116,7 @@ function M.anOrdinaryScopeClosesAnAffineOwner()
 
     local chunk = compile(
         PRELUDE .. table.concat(
-            {"", "do local value = open_resource('w') ;", "   value.name = value.name", "end", "return calls",},
+            {"", "do local value = open_resource(\"w\") ;", "   value.name = value.name", "end", "return calls",},
             "\n"
         )
     )
@@ -129,7 +129,7 @@ function M.aScopeThatMayRaiseKeepsProtectedCleanup()
             {
                 "",
                 "local function run()",
-                "   do local value = open_resource('p') ;",
+                "   do local value = open_resource(\"p\") ;",
                 "      error(value.name)",
                 "   end",
                 "end",
@@ -157,7 +157,7 @@ function M.aScopeWhoseTerminalMayRaiseKeepsProtectedCleanup()
             "   return Resource(name = name)",
             "end",
             "local function run()",
-            "   do local value = open_resource('c') ;",
+            "   do local value = open_resource(\"c\") ;",
             "      value.name = value.name",
             "   end",
             "end",
@@ -174,8 +174,8 @@ function M.scopeAcquisitionsRunLeftToRightAndDropInReverse()
         PRELUDE .. table.concat(
             {
                 "",
-                "do local first = open_resource('a'); local second = open_resource('b') ;",
-                "   calls = calls .. 'x'",
+                "do local first = open_resource(\"a\"); local second = open_resource(\"b\") ;",
+                "   calls = calls .. \"x\"",
                 "end",
                 "return calls",
             },
@@ -191,10 +191,10 @@ function M.scopedOwnersDropOnRaisedAndReturnedExits()
             {
                 "",
                 "local function returning(): string",
-                "   do local value = open_resource('r') ; return value.name end",
+                "   do local value = open_resource(\"r\") ; return value.name end",
                 "end",
                 "local function raising()",
-                "   do local value = open_resource('e') ; error('body') end",
+                "   do local value = open_resource(\"e\") ; error(\"body\") end",
                 "end",
                 "local result = returning()",
                 "local ok = pcall(raising)",
@@ -215,12 +215,12 @@ function M.scopedOwnersCanBeReborrowedExclusively()
         .. "\n"
         .. [[
 local function rename(exclusive value: Resource): nil
-    value.name = 'changed'
+    value.name = "changed"
 end
-do local value = open_resource('fresh') ;
+do local value = open_resource("fresh") ;
     rename(value)
 end
-local owner = open_resource('named')
+local owner = open_resource("named")
 do local value = owner ;
     rename(value)
 end
@@ -234,9 +234,9 @@ function M.scopedReborrowsRejectLiveAliasesAndRecoverAtScopeExit()
     local source = PRELUDE
         .. "\n"
         .. [[
-local function rename(exclusive value: Resource): nil value.name = 'changed' end
+local function rename(exclusive value: Resource): nil value.name = "changed" end
 local function view(borrows value: Resource): Resource borrows(value) return value end
-do local value = open_resource('fresh') ;
+do local value = open_resource("fresh") ;
     do
         local alias = view(value)
         rename(value)
@@ -323,7 +323,7 @@ function M.fallthroughDestroysAnOrdinaryOwner()
             {
                 "",
                 "local function run()",
-                "   local value = open_resource('a')",
+                "   local value = open_resource(\"a\")",
                 "   value.name = value.name",
                 "end",
                 "run()",
@@ -338,7 +338,7 @@ end
 function M.anEmptyNonRaisingIntervalUsesDirectCleanup()
     local chunk = compile(
         PRELUDE .. table.concat(
-            {"", "local function run()", "   local value = open_resource('z')", "end", "run()", "return calls",},
+            {"", "local function run()", "   local value = open_resource(\"z\")", "end", "run()", "return calls",},
             "\n"
         )
     )
@@ -351,7 +351,7 @@ function M.aRaisedBodyStillDestroysTheOwner()
             {
                 "",
                 "local ok = pcall(function()",
-                "   local value = open_resource('e')",
+                "   local value = open_resource(\"e\")",
                 "   error(value.name)",
                 "end)",
                 "return ok, calls",
@@ -370,8 +370,8 @@ function M.ownersDestroyInReverseActivationOrder()
             {
                 "",
                 "local function run()",
-                "   local first = open_resource('a')",
-                "   local second = open_resource('b')",
+                "   local first = open_resource(\"a\")",
+                "   local second = open_resource(\"b\")",
                 "   calls = calls .. first.name .. second.name",
                 "end",
                 "run()",
@@ -385,7 +385,7 @@ end
 
 function M.explicitDropSuppressesAutomaticCleanup()
     local chunk = compile(
-        PRELUDE .. table.concat({"", "local value = open_resource('d')", "own.drop(value)", "return calls",}, "\n")
+        PRELUDE .. table.concat({"", "local value = open_resource(\"d\")", "own.drop(value)", "return calls",}, "\n")
     )
     testAssert.eq(chunk(), "d")
 end
@@ -396,9 +396,9 @@ function M.aMovedBindingCanBeReinitializedForAutomaticCleanup()
             {
                 "",
                 "local function run()",
-                "   local value = open_resource('a')",
+                "   local value = open_resource(\"a\")",
                 "   own.drop(value)",
-                "   value = open_resource('b')",
+                "   value = open_resource(\"b\")",
                 "end",
                 "run()",
                 "return calls",
@@ -420,7 +420,7 @@ function M.aTakesCallReceivesResponsibilityExactlyOnce()
                 "      calls = calls .. raw.name",
                 "   end",
                 "end",
-                "local value = open_resource('t')",
+                "local value = open_resource(\"t\")",
                 "consume(value)",
                 "return calls",
             },
@@ -448,7 +448,7 @@ function M.anOwningReturnTransfersResponsibility()
             {
                 "",
                 "local function make(): affine(Resource, close_resource)",
-                "   local value = open_resource('r')",
+                "   local value = open_resource(\"r\")",
                 "   return value",
                 "end",
                 "local value = make()",
@@ -469,7 +469,7 @@ function M.capabilityPreservingGenericsTransferAutomaticResponsibility()
                 "local function forward<T>(takes value: T): T preserves value",
                 "   return value",
                 "end",
-                "local value = open_resource('f')",
+                "local value = open_resource(\"f\")",
                 "local moved = forward(value)",
                 "own.drop(moved)",
                 "return calls",
@@ -491,7 +491,7 @@ function M.optionalOwnersDestroyOnlyWhenPresent()
             {
                 "",
                 "local function maybe_open(present: boolean): affine(Resource?, close_resource)",
-                "   if present then return Resource(name = 'p') end",
+                "   if present then return Resource(name = \"p\") end",
                 "   return nil",
                 "end",
                 "local function run(present: boolean)",
@@ -514,7 +514,7 @@ function M.protectedCallPacksKeepAutomaticOwnershipCorrelated()
             {
                 "",
                 "local function run()",
-                "   local ok, value = pcall(open_resource, 'k')",
+                "   local ok, value = pcall(open_resource, \"k\")",
                 "   if ok then print(value.name) end",
                 "end",
                 "run()",
@@ -531,10 +531,10 @@ function M.partialAcquisitionCleansOnlySuccessfulOwners()
         PRELUDE .. table.concat(
             {
                 "",
-                "local function fail(): Resource error('acquire') end",
+                "local function fail(): Resource error(\"acquire\") end",
                 "local function failed_open(): affine(Resource, close_resource) return fail() end",
                 "local ok = pcall(function()",
-                "   local first = open_resource('a')",
+                "   local first = open_resource(\"a\")",
                 "   local second = failed_open()",
                 "   print(first.name, second.name)",
                 "end)",
@@ -553,10 +553,10 @@ function M.oneDeclarationRegistersEachSuccessfulAcquisition()
         PRELUDE .. table.concat(
             {
                 "",
-                "local function fail(): Resource error('acquire') end",
+                "local function fail(): Resource error(\"acquire\") end",
                 "local function failed_open(): affine(Resource, close_resource) return fail() end",
                 "local ok = pcall(function()",
-                "   local first, second = open_resource('m'), failed_open()",
+                "   local first, second = open_resource(\"m\"), failed_open()",
                 "   print(first.name, second.name)",
                 "end)",
                 "return ok, calls",
@@ -580,12 +580,12 @@ function M.partialFieldMovesAndReinitializationKeepExactObligations()
                 "end",
                 "local function run()",
                 "   local bundle = Bundle(",
-                "      first = open_resource('a'),",
-                "      second = open_resource('b')",
+                "      first = open_resource(\"a\"),",
+                "      second = open_resource(\"b\")",
                 "   )",
                 "   local first = bundle.first",
                 "   own.drop(first)",
-                "   bundle.first = open_resource('c')",
+                "   bundle.first = open_resource(\"c\")",
                 "end",
                 "run()",
                 "return calls",
@@ -605,20 +605,20 @@ function M.anOwnerMovedIntoAReinitializedOwnerClosesOnce()
                 "   return open_resource(name), #name",
                 "end",
                 "local function run(): string",
-                "   local held = open_resource('a')",
+                "   local held = open_resource(\"a\")",
                 "   own.drop(held)",
                 "   do",
-                "      local moved = open_resource('b')",
+                "      local moved = open_resource(\"b\")",
                 "      held = moved",
                 "   end",
                 "   local closedInside = calls",
                 "   local size: integer",
                 "   own.drop(held)",
-                "   held, size = pair('cc')",
+                "   held, size = pair(\"cc\")",
                 "   own.drop(held)",
                 "   return closedInside .. tostring(size)",
                 "end",
-                "return run() .. ':' .. calls",
+                "return run() .. \":\" .. calls",
             },
             "\n"
         )
@@ -632,7 +632,7 @@ function M.structuredExitsRunCleanup()
             {
                 "",
                 "local function returning(): integer",
-                "   local value = open_resource('r')",
+                "   local value = open_resource(\"r\")",
                 "   return #value.name",
                 "end",
                 "local n = returning()",
@@ -642,7 +642,7 @@ function M.structuredExitsRunCleanup()
                 "   break",
                 "end",
                 "do",
-                "   local value = open_resource('g')",
+                "   local value = open_resource(\"g\")",
                 "   goto done",
                 "end",
                 "::done::",
@@ -664,7 +664,7 @@ function M.aBodyThatOnlyCallsOutStillSharesOneRegion()
                 "local function note(text: string): nil",
                 "   calls = calls .. text",
                 "end",
-                "for _, name in ipairs({'a', 'b', 'c'}) do",
+                "for _, name in ipairs({\"a\", \"b\", \"c\"}) do",
                 "   local value = open_resource(name)",
                 "   note(value.name)",
                 "end",
@@ -682,7 +682,7 @@ function M.aChunkLevelLoopVariableTravelsThroughARegionFrame()
             {
                 "",
                 "for i = 1, 3 do",
-                "   local value = open_resource('x')",
+                "   local value = open_resource(\"x\")",
                 "   calls = calls .. tostring(i)",
                 "end",
                 "return calls",
@@ -701,7 +701,7 @@ function M.aFunctionLocalWriteUsesOneRegionPerInvocation()
                 "local function count(limit: integer): integer",
                 "   local total: integer = 0",
                 "   for i = 1, limit do",
-                "      local value = open_resource('x')",
+                "      local value = open_resource(\"x\")",
                 "      total = total + #value.name",
                 "   end",
                 "   return total",
@@ -727,7 +727,7 @@ function M.recursiveInvocationsDoNotShareRegionUpvalues()
                 "local function descend(depth: integer): number",
                 "   local total: number = depth",
                 "   for once = 1, 1 do",
-                "      local value = open_resource('x')",
+                "      local value = open_resource(\"x\")",
                 "      if depth > 0 then total = total + descend(depth - 1) end",
                 "   end",
                 "   return total",
@@ -758,11 +758,11 @@ function M.aColonMethodRegionDoesNotCacheItsReceiverModuleWide()
                 "   return self.name",
                 "end",
                 "function Client:tell(): string",
-                "   local value = open_resource('x')",
+                "   local value = open_resource(\"x\")",
                 "   return self:label()",
                 "end",
-                "local first = Client(name = 'first')",
-                "local second = Client(name = 'second')",
+                "local first = Client(name = \"first\")",
+                "local second = Client(name = \"second\")",
                 "return first:tell(), second:tell(), calls",
             },
             "\n"
@@ -779,11 +779,11 @@ function M.aLoopLocalWriteTravelsThroughARegionFrame()
         PRELUDE .. table.concat(
             {
                 "",
-                "local totals = ''",
+                "local totals = \"\"",
                 "for outer = 1, 3 do",
                 "   local total: integer = 0",
                 "   for inner = 1, outer do",
-                "      local value = open_resource('x')",
+                "      local value = open_resource(\"x\")",
                 "      total = total + inner",
                 "   end",
                 "   totals = totals .. tostring(total)",
@@ -803,11 +803,11 @@ function M.frameWritebackPrecedesStructuredExitDispatch()
         PRELUDE .. table.concat(
             {
                 "",
-                "local totals = ''",
+                "local totals = \"\"",
                 "for outer = 1, 3 do",
                 "   local total: integer = 0",
                 "   for inner = 1, 3 do",
-                "      local value = open_resource('x')",
+                "      local value = open_resource(\"x\")",
                 "      total = total + inner",
                 "      if inner == 2 then break end",
                 "   end",
@@ -828,9 +828,9 @@ function M.aNestedFunctionReturnsValuesThroughItsOwnRegion()
         PRELUDE .. table.concat(
             {
                 "",
-                "local outer = open_resource('o')",
+                "local outer = open_resource(\"o\")",
                 "local function inner(): (string, integer)",
-                "   local value = open_resource('i')",
+                "   local value = open_resource(\"i\")",
                 "   return value.name, 2",
                 "end",
                 "local name, count = inner()",
@@ -849,7 +849,7 @@ function M.closeableFieldsCloseInReverseOrder()
     local chunk = compile(
         table.concat(
             {
-                "local calls = ''",
+                "local calls = \"\"",
                 "local record Resource is own.Closeable",
                 "   name: string",
                 "   function flush(exclusive self): nil end",
@@ -861,8 +861,8 @@ function M.closeableFieldsCloseInReverseOrder()
                 "end",
                 "do",
                 "   local bundle = Bundle(",
-                "      first = Resource(name = 'a'),",
-                "      second = Resource(name = 'b')",
+                "      first = Resource(name = \"a\"),",
+                "      second = Resource(name = \"b\")",
                 "   )",
                 "end",
                 "return calls",
@@ -901,7 +901,7 @@ function M.aTakingMethodCalledWithAStringArgumentReceivesIt()
     local chunk = compile(
         table.concat(
             {
-                "local calls = ''",
+                "local calls = \"\"",
                 "local record Resource is own.Closeable",
                 "   name: string",
                 "   function flush(exclusive self): nil end",
@@ -913,8 +913,8 @@ function M.aTakingMethodCalledWithAStringArgumentReceivesIt()
                 "   end",
                 "end",
                 "local function use(): string",
-                "   local value = Resource(name = 'r')",
-                "   return value:consume'x'",
+                "   local value = Resource(name = \"r\")",
+                "   return value:consume(\"x\")",
                 "end",
                 "return use(), calls",
             },
@@ -935,11 +935,11 @@ function M.aParenthesisedOwnerMovesIntoItsNewBindingOnce()
             {
                 "",
                 "do",
-                "   local a = open_resource('a')",
+                "   local a = open_resource(\"a\")",
                 "   local b = (a)",
                 "end",
                 "do",
-                "   local a = open_resource('b')",
+                "   local a = open_resource(\"b\")",
                 "   local b = (a) as Resource",
                 "   local raw = @unsafe own.release(b)",
                 "   calls = calls .. raw.name",
@@ -964,17 +964,17 @@ function M.aFieldMovedOnOnePathIsStillDroppedWithTheRecordOnTheOther()
                 "   second: affine(Resource, close_resource)",
                 "end",
                 "local function consume(takes value: affine(Resource, close_resource)): nil",
-                "   calls = calls .. '<' .. value.name .. '>'",
+                "   calls = calls .. \"<\" .. value.name .. \">\"",
                 "   own.drop(value)",
                 "end",
                 "local function run(flag: boolean)",
                 "   local bundle = Bundle(",
-                "      first = open_resource('a'),",
-                "      second = open_resource('b')",
+                "      first = open_resource(\"a\"),",
+                "      second = open_resource(\"b\")",
                 "   )",
                 "   if flag then consume(bundle.first) end",
                 "   own.drop(bundle)",
-                "   calls = calls .. '|'",
+                "   calls = calls .. \"|\"",
                 "end",
                 "run(true)",
                 "run(false)",
@@ -998,7 +998,7 @@ function M.aForInOwnerIsClosedAtTheEndOfEachIteration()
                 "   return control + 1, open_resource(tostring(control + 1))",
                 "end",
                 "for i, r in iter, 0, 0 do",
-                "   if r then calls = calls .. '<' .. r.name .. '>' end",
+                "   if r then calls = calls .. \"<\" .. r.name .. \">\" end",
                 "end",
                 "return calls",
             },
@@ -1015,8 +1015,8 @@ function M.anOptionalSlotFilledLaterIsDroppedAtScopeEnd()
                 "",
                 "local function late(flag: boolean): nil",
                 "   local b: affine(Resource, close_resource)? = nil",
-                "   if flag then b = open_resource('b') end",
-                "   if b ~= nil then calls = calls .. '<' .. b.name .. '>' end",
+                "   if flag then b = open_resource(\"b\") end",
+                "   if b ~= nil then calls = calls .. \"<\" .. b.name .. \">\" end",
                 "end",
                 "late(false)",
                 "late(true)",
@@ -1036,15 +1036,15 @@ function M.aSwitchArmHandsItsOwnerToTheBindingOnce()
             {
                 "",
                 "local function pick(flag: boolean): nil",
-                "   local a = open_resource('a')",
+                "   local a = open_resource(\"a\")",
                 "   local b = switch flag do",
                 "      case true -> a",
-                "      else -> do yield open_resource('b') end",
+                "      else -> do yield open_resource(\"b\") end",
                 "   end",
-                "   calls = calls .. '<' .. b.name .. '>'",
+                "   calls = calls .. \"<\" .. b.name .. \">\"",
                 "end",
                 "pick(true)",
-                "calls = calls .. '|'",
+                "calls = calls .. \"|\"",
                 "pick(false)",
                 "return calls",
             },

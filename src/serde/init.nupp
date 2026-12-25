@@ -12,7 +12,7 @@ local record User
 end
 local users = serde.binding(User)
 local bytes = json.encode(users, User(id = 7, name = "Ada"))
-assert(bytes == '{"id":7,"name":"Ada"}')
+assert(bytes == [=[{"id":7,"name":"Ada"}]=])
 assert(json.decode(users, bytes).name == "Ada")
 ```
 
@@ -71,7 +71,7 @@ export type Binding<T> = core.Binding<T>
 --- end
 --- local nodes = serde.binding(Node)
 --- local tree = Node(name = "root", children = {Node(name = "leaf")})
---- assert(json.encode(nodes, tree) == '{"name":"root","children":[{"name":"leaf","children":[]}]}')
+--- assert(json.encode(nodes, tree) == [[{"name":"root","children":[{"name":"leaf","children":[]}]}]])
 --- ```
 ---
 --- @param target the record or struct declaration
@@ -99,8 +99,8 @@ export const binding = declarations.binding
 ---     fields = {displayName = serde.FieldOptions()},
 ---     unknownmembers = "ignore"
 --- ))
---- assert(json.encode(public, Account(displayName = "Ada", passwordHash = "x")) == '{"display_name":"Ada"}')
---- assert(json.decode(public, '{"display_name":"Ada","admin":true}').passwordHash == nil)
+--- assert(json.encode(public, Account(displayName = "Ada", passwordHash = "x")) == [[{"display_name":"Ada"}]])
+--- assert(json.decode(public, [[{"display_name":"Ada","admin":true}]]).passwordHash == nil)
 --- ```
 ---
 --- A field left out of the whitelist must have a default for decoding to be
@@ -130,8 +130,8 @@ export const FieldOptions = declarations.FieldOptions
 --- local events = serde.binding(Event, serde.Options(
 ---     fields = {at = serde.FieldOptions(representation = serde.iso8601seconds)}
 --- ))
---- assert(json.encode(events, Event(at = 0)) == '{"at":"1970-01-01T00:00:00Z"}')
---- assert(json.decode(events, '{"at":"1970-01-01T00:01:00Z"}').at == 60)
+--- assert(json.encode(events, Event(at = 0)) == [[{"at":"1970-01-01T00:00:00Z"}]])
+--- assert(json.decode(events, [[{"at":"1970-01-01T00:01:00Z"}]]).at == 60)
 --- ```
 export const iso8601seconds = declarations.iso8601seconds
 
@@ -197,7 +197,7 @@ export type Adapter<T, M is core.Member> = core.Adapter<T, M>
 --- local title: serde.Binding<string> = serde.Bound<string, Member>(
 ---     adapter = adapters.text(Member(name = "title"))
 --- )
---- assert(json.codec(json.membernamepolicy):encode(title, "Dune") == '"Dune"')
+--- assert(json.codec(json.membernamepolicy):encode(title, "Dune") == [["Dune"]])
 --- ```
 export type Bound<T is own.Copyable, M is core.Member> = core.Bound<T, M>
 
@@ -327,10 +327,10 @@ export type DocumentEntry<S> = core.DocumentEntry<S>
 --- local record User
 ---     id: integer
 --- end
---- local ok, problem = pcall(json.decode, serde.binding(User), '{"id":"seven"}')
+--- local ok, problem = pcall(json.decode, serde.binding(User), [[{"id":"seven"}]])
 --- assert(not ok)
 --- local failure = problem as serde.Error
---- assert(failure.path == '$["id"]')
+--- assert(failure.path == "$[\"id\"]")
 --- ```
 export type Error = errors.Error
 

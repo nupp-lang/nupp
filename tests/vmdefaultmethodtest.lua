@@ -21,21 +21,21 @@ local function execute(kind)
     local name = "vmdefaultmethodtest." .. kind
     local path = ROOT .. "/tests/" .. name .. ".nupp"
     local source = {
-        "local label: string = 'before'",
+        "local label: string = \"before\"",
         "local integral: integer = 1",
         "local fractional: number = 0.5",
         "local " .. kind .. " Defaults",
     }
     for index = 1, METHODS do
         source[#source + 1] = ("function value%d(self): (string, integer, number, any)"):format(index)
-        source[#source + 1] = ("return label, integral + %d, fractional + %d, _G['marker']"):format(index, index)
+        source[#source + 1] = ("return label, integral + %d, fractional + %d, _G[\"marker\"]"):format(index, index)
         source[#source + 1] = "end"
     end
     source[#source + 1] = "end"
     if kind == "interface" then
         source[#source + 1] = "local record Instance is Defaults end"
     end
-    source[#source + 1] = "label = 'after'; integral = 11; fractional = 2.5"
+    source[#source + 1] = "label = \"after\"; integral = 11; fractional = 2.5"
     source[#source + 1] = kind == "interface" and "return Instance()" or "return Defaults()"
     local result = parser.parse(table.concat(source, "\n"), path)
     test.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg)

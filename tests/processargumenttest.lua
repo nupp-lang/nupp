@@ -22,9 +22,9 @@ local function processForwarding(moduleName, recordName, swapped)
     local file = parser.parse(
         [[
 module io.internal.fileformat
-const host = require('nupp.runtime.hostcalls')
+const host = require("nupp.runtime.hostcalls")
 export function seek(self: any, direction: any, offset: any): (any, any)
-    host.argerror(2, '?', 'invalid option', 2)
+    host.argerror(2, "?", "invalid option", 2)
     return nil, nil
 end
 export function setvbuf(self: any, mode: any, size: any): (any, any)

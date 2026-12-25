@@ -112,7 +112,7 @@ applied to its own parameters, so `Node?` inside `record Node<T>` is the
 local models = {}
 
 local type UserId = uint32
-global type AppId = uint64
+local type AppId = uint64
 
 record models.User
     id: UserId
@@ -1383,8 +1383,8 @@ keep their order. Each do expression produces exactly one value. Comptime
 supports do expressions.
 
 `yield` is contextual. Its operand must begin on the same line, and
-`yield(...)`, `yield {...}`, and `yield "text"` remain calls. Bind such an
-operand to a local first, then yield the name. A switch arm `-> do ... end`
+`yield(...)` remains a call. Bind a parenthesized operand to a local first, then
+yield the name. A switch arm `-> do ... end`
 uses this same do expression.
 ]=],
         example = [=[
@@ -1451,18 +1451,13 @@ failed read, which is the conflation an explicit `if` over a safe call has too.
 The suffix sits at the `or` tier, so `x + f() or return` groups as
 `(x + f()) or return` and `cond ? a : b or return` puts the suffix on `b`.
 Parentheses say when it applies to a whole ternary. The exit word begins on the
-`or`'s own line, takes no operand and does not chain, and `||` is accepted
-wherever `or` is.
+`or`'s own line, takes no operand and does not chain.
 
 `break` and `continue` target the nearest enclosing loop and never cross a
 function boundary. A loop condition is lexically outside its own loop, so a
 suffix written in one targets the loop around it; `or continue` in a `repeat`
 condition is refused, because that condition is what `continue` jumps to.
 Cleanup runs on every exit exactly as it does for the written statement.
-
-`continue` is a soft keyword everywhere else. Only the exact `or continue` pair
-reads it as the exit word, so a program holding a variable named `continue` and
-writing `a or continue` now means the suffix.
 ]=],
         example = [=[
 local m = {}
@@ -1648,10 +1643,9 @@ end
 ```
 
 `yield` remains a contextual name. The block-result reading requires an operand
-on the same line and is available only in a do expression, and call shorthand is
-preserved: `yield(...)`, `yield {...}`, and `yield "text"` are calls. Bind a
-value to a local first to yield an expression that would otherwise start with
-one of those forms.
+on the same line and is available only in a do expression, and `yield(...)` is
+a call. Bind a value to a local first to yield an expression that starts with
+`(`.
 
 ### Evaluation
 
@@ -2421,12 +2415,12 @@ return user
 
     reference.Section(
         title = "Syntax extensions",
-        codes = {"NUPP2504"},
+        codes = {},
         body = [=[
 Nupp supports `continue`; compound assignment (`+= -= *= /= //= %= &= |=`); the
 ternary `c ? a : b`; `??` for nil-coalescing; safe navigation `?.`; short
 functions `|x| -> e`; `const` bindings including `const function` and immutable
-named table fields; and the customary forms `!`, `&&`, `||`, `!=`.
+named table fields.
 
 `const M.field = value` initializes an immutable field. Inside a fresh table
 constructor, `const name = value` does the same for a named slot. `const...`
@@ -2443,9 +2437,9 @@ The checker rejects later writes through those paths. Plain `const M.field`
 remains shallow: ordinary inner fields stay mutable unless they are themselves
 declared `const`.
 
-The customary forms are legal but linted: `not`, `and`, `or` and `~=` are the
-ones Lua already has, and two forms of one thing drift apart across a codebase.
-Suppress per statement with `@allow("customary-operator")`.
+Each operator has one spelling: `not`, `and`, `or` and `~=`. The C forms `!`,
+`&&`, `||` and `!=` are syntax errors, with the word as their fix; `||` still
+opens a short function with no parameters, `|| -> e`.
 ]=],
         example = [=[
 local m = {}
@@ -2490,10 +2484,16 @@ registry default → category → name → `@allow`.
         example = [=[
 local m = {}
 
-function m.toggle(flag: boolean): boolean
-    @allow("customary-operator")
-    local inverted = !flag
-    return inverted
+function m.sign(n: integer): integer
+    @allow("else-if")
+    if n > 0 then
+        return 1
+    else
+        if n < 0 then
+            return -1
+        end
+    end
+    return 0
 end
 
 return m
@@ -3249,7 +3249,7 @@ local function pageSection(source: string, anchor: string): (string?, string?)
             body[#body + 1] = line
         elseif hashes and text and (named or anchor == "" or headingId(text) == anchor) then
             title, level = text:gsub("`", ""), anchor == "" and 0 or #hashes
-        elseif not fence and anchor ~= "" and line:find('<a id="' .. anchor .. '"', 1, true) then
+        elseif not fence and anchor ~= "" and line:find("<a id=\"" .. anchor .. "\"", 1, true) then
             named = true
         end
     end

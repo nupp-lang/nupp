@@ -132,7 +132,7 @@ function M.inspectCarriesTheAutomaticCleanupBoundary()
                 "local function close_handle(value: Handle)",
                 "end",
                 "local function open_handle(): affine(Handle, close_handle)",
-                "   return Handle(name = 'a')",
+                "   return Handle(name = \"a\")",
                 "end",
                 "local function work()",
                 "   local handle = open_handle()",
@@ -207,13 +207,12 @@ function M.actionsAndJsonDiagnosticsAreMachineReadable()
         ["point.nupp"] = "local shapes = {}\nrecord Point\n" .. "    x: number\nend\nreturn shapes\n",
     })
     local actions = json.decode(captureJson(dir, "lsp actions --json --only quickfix point.nupp 2 8"))
-    assert(#actions.actions == 3, "the three visibility fixes are exposed")
+    assert(#actions.actions == 2, "the two visibility fixes are exposed")
     local titles = {}
     for _, action in ipairs(actions.actions) do
         titles[#titles + 1] = action.title
     end
     contains(table.concat(titles, "|"), "mark it local", "local action")
-    contains(table.concat(titles, "|"), "mark it global", "global action")
     -- Nothing produces a refactoring, so offering the kind would answer an empty list
     -- that cannot be told apart from "none here".
     contains(
@@ -226,7 +225,7 @@ function M.actionsAndJsonDiagnosticsAreMachineReadable()
     assert(#checked.diagnostics == 1, "JSON check emits one diagnostic")
     assert(checked.diagnostics[1].code == "NUPP2119", "JSON check preserves the diagnostic code")
     assert(checked.diagnostics[1].severity == "error", "JSON check preserves severity")
-    assert(#checked.diagnostics[1].fixes == 3, "JSON check preserves machine-applicable fixes")
+    assert(#checked.diagnostics[1].fixes == 2, "JSON check preserves machine-applicable fixes")
     assert(
         checked.diagnostics[1].range["end"].column - checked.diagnostics[1].range.start.column == #"Point",
         "JSON range covers the diagnostic token"
@@ -267,31 +266,6 @@ function M.refinementAndSpellingFixesReachLanguageActions()
         "JSON carries the complete token range"
     )
     assert(diagnostic.help and diagnostic.help:find("suggested", 1, true), "JSON preserves structured help")
-    os.execute("rm -rf '" .. dir .. "'")
-end
-
-function M.jsonDiagnosticsCarryCrossFileRelatedRanges()
-    local dir = tempProject({
-        ["nupp.lua"] = [[return {
-   include = {"."},
-   build = {entries = {"use"}},
-}
-]],
-        ["a.nupp"] = "global record Shared end\n",
-        ["b.nupp"] = "global record Shared end\n",
-        ["use.nupp"] = "local value: Shared?\nreturn value\n",
-    })
-    local checked = json.decode(captureJson(dir, "check --json"))
-    local diagnostic = checked.diagnostics[1]
-    assert(diagnostic and diagnostic.code == "NUPP2102", "ambiguous global is serialized")
-    assert(#diagnostic.related == 2, "JSON carries both conflicting declaration locations")
-    for _, related in ipairs(diagnostic.related) do
-        assert(related.file:match("[ab]%.nupp$"), "related file is identified")
-        assert(
-            related.range["end"].column - related.range.start.column == #"Shared",
-            "related range covers the declaration name"
-        )
-    end
     os.execute("rm -rf '" .. dir .. "'")
 end
 

@@ -233,7 +233,7 @@ token carrying the diagnostic rather than only at its first byte.
 | `use bound.name` | the module is already bound in this file |
 | `require("m") and use m.name` | the module is not bound yet |
 | ``drop `local` `` | a qualified name that also states visibility |
-| `mark it local`, `mark it global` | a declaration with no visibility |
+| `mark it local` | a declaration with no visibility |
 | `attach it to <moduleLocal>` | a declaration where the module returns a table |
 | `import module paths` | a project module or its type written as a full path |
 

@@ -126,14 +126,14 @@ end
 -- A string as a JSON string, the way serde writes a member in a path.
 local ESCAPES: {
     [string]: string
-} = {['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t",}
+} = {["\""] = "\\\"", ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t",}
 
 local function quoted(text: string): string
-    local escaped = text:gsub('[%c"\\]', function(character: string): string
+    local escaped = text:gsub("[%c\"\\]", function(character: string): string
         return ESCAPES[character] or ("\\u%04x"):format(character:byte())
     end)
 
-    return '"' .. escaped .. '"'
+    return "\"" .. escaped .. "\""
 end
 
 --- A key or an index as serde writes it in a path: `["name"]` or `[2]`.

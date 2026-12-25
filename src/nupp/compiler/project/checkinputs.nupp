@@ -41,7 +41,7 @@ export function readers(
         local path = project.modulePath(name)
         local semantic = project.moduleSemantic(name, path)
         local described: any = {
-            interface = semantic.interface,
+            ["interface"] = semantic["interface"],
             exports = semantic.exports,
             diags = {},
             annotations = semantic.annotations,

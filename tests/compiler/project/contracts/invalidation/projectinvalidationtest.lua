@@ -30,12 +30,12 @@ function M.exportedComptimeTypeFunctionsInvalidateAndPersistSafely()
     )
     local main = table.concat(
         {
-            "local gen = require('gen')",
+            "local gen = require(\"gen\")",
             "local direct: gen.Maybe(string) = nil",
             "local function choose<T>(value: T, fallback: gen.Maybe(T)): gen.Maybe(T)",
             "   return fallback",
             "end",
-            "local answer: string? = choose('yes', nil)",
+            "local answer: string? = choose(\"yes\", nil)",
             "return answer, direct",
         },
         "\n"
@@ -108,7 +108,7 @@ return {
 ]],
         [
             "src/main.nupp"
-        ] = table.concat({"local lib = require('lib')", "local value: string = lib.answer()", "return value",}, "\n"),
+        ] = table.concat({"local lib = require(\"lib\")", "local value: string = lib.answer()", "return value",}, "\n"),
         [
             "src/lib.nupp"
         ] = table.concat(
@@ -201,7 +201,7 @@ return {
    build = {outDir = "out", entries = {"main"}},
 }
 ]],
-        ["src/main.nupp"] = "local lib = require('lib')\nreturn lib\n",
+        ["src/main.nupp"] = "local lib = require(\"lib\")\nreturn lib\n",
         ["src/lib.nupp"] = library("borrows", "first_cleanup"),
     })
 

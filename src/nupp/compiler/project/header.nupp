@@ -184,10 +184,11 @@ export function of(path: string, moduleName: string?, parsed: parser.ParseResult
     if not parsed or #parsed.errors > 0 then
         return produced
     end
-    local declaredModuleName, moduleNode = cst.declaredModule(parsed.root)
+    local declaredModuleName, moduleNode = cst.declaredModule(parsed.root, moduleName)
     produced.internal = parsed.root.documentationInternal == true
     produced.declaredModuleName = declaredModuleName
-    produced.moduleToken = moduleNode and declarationToken(moduleNode.keyword)
+    local opening = moduleNode and moduleNode.keyword or declaredModuleName and cst.firstToken(parsed.root) or nil
+    produced.moduleToken = opening and declarationToken(opening)
     local moduleLocal = declaredModuleName and (cst.exportedLocal(parsed.root) or "__nuppExports")
         or cst.returnedLocal(parsed.root)
     produced.moduleLocal = moduleLocal
@@ -233,7 +234,7 @@ export function of(path: string, moduleName: string?, parsed: parser.ParseResult
                 )
             if declaration
                 and (declaration.kind == "typeAlias" or declaration.kind == "recordDecl")
-                and (visibility == "module" or visibility == "global")
+                and visibility == "module"
             then
                 produced.declarations[
                     #produced.declarations + 1

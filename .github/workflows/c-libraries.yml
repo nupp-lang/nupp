@@ -8,10 +8,10 @@ on:
   # rebuilds them once a day at most when they were evicted anyway.
   schedule:
     - cron: '23 9 * * *'
-  # The trunks and ready PRs only; a draft or a bare branch runs nothing.
+  # The trunks only. Run it by hand on a branch that changes an input.
   push:
     branches: [main, core-dev]
-    paths: &inputs
+    paths:
       - '.github/workflows/c-libraries.yml'
       - '.github/actions/c-assembler/**'
       - '.github/actions/windows-arm64-tools/**'
@@ -40,9 +40,6 @@ on:
       - 'scripts/core-bridge-windows.sh'
       - 'native/corebridge/**'
       - 'native/httpcurl/**'
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths: *inputs
 permissions:
   contents: read
 env:

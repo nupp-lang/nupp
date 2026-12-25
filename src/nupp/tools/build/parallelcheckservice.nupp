@@ -395,14 +395,14 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
             end
         end
 
-        local _, interface = checkinputs.readers(inc, nil, nil, compareImage)
-        context.coreInterface = interface
+        local _, iface = checkinputs.readers(inc, nil, nil, compareImage)
+        context.coreInterface = iface
     end
     local comparison = {previous = previous and previous.interfaceKey, path = module.path, same = false}
     context.compareInterface = comparison
-    local interface = context.coreInterface(name)
+    local iface = context.coreInterface(name)
     context.compareInterface = nil
-    local record = keptcatalog.moduleRecord(inc, module, request, reached, interface)
+    local record = keptcatalog.moduleRecord(inc, module, request, reached, iface)
     if record.source ~= source.hash then
         return nil, "source"
     end
@@ -419,7 +419,7 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
     record.factsChanged = not keptcatalog.factsHold(inc, source.facts or {})
     -- Digests of one interface can differ between sessions; the text is
     -- what a reader's check sees.
-    record.interfaceChanged = interface ~= previous.interface and not comparison.same
+    record.interfaceChanged = iface ~= previous["interface"] and not comparison.same
     record.cacheCompatible = not record.factsChanged and not record.interfaceChanged
 
     return record, nil
@@ -438,7 +438,7 @@ local function outsideFacts(context: any, source: any, name: string, path: strin
     local facts = context.outsideFacts(name, path)
     facts.source = source.hash
     facts.factsChanged = not keptcatalog.factsHold(inc, source.facts or {})
-    facts.interfaceChanged = source.previous == nil or facts.interface ~= source.previous.interface
+    facts.interfaceChanged = source.previous == nil or facts["interface"] ~= source.previous["interface"]
     facts.compatible = not facts.factsChanged and not facts.interfaceChanged
 
     return facts
@@ -764,10 +764,10 @@ local function checkBatch(request: any): any
     -- decide which of its readers to check.
     local coreChanges: {[string]: any} = {}
     for name, record in pairs(coreRecords) do
-        coreChanges[name] = {interface = record.interfaceChanged == true, facts = record.factsChanged == true}
+        coreChanges[name] = {["interface"] = record.interfaceChanged == true, facts = record.factsChanged == true}
     end
     for name, facts in pairs(coreOutside) do
-        coreChanges[name] = {interface = facts.interfaceChanged == true, facts = facts.factsChanged == true}
+        coreChanges[name] = {["interface"] = facts.interfaceChanged == true, facts = facts.factsChanged == true}
     end
     if context.coreProgram ~= nil then
         if context.coreProgram.discovery then
@@ -812,7 +812,7 @@ local function checkBatch(request: any): any
         coreChanges = coreChanges,
         pieces = pieces,
         codes = codes,
-        interface = produced,
+        ["interface"] = produced,
         diagnostics = diagnostics,
         stats = {
             checkedModules = #(request.sources or {}),
@@ -1050,7 +1050,7 @@ local function readFacts(request: any): any
     local facts: {[string]: any} = {}
     for _, name in ipairs(request.names) do
         local found = context.checkedFacts(name, inc.modulePath(name))
-        facts[name] = {interface = found.interface, interfaceKey = found.interfaceKey, reads = found.reads}
+        facts[name] = {["interface"] = found["interface"], interfaceKey = found.interfaceKey, reads = found.reads}
     end
 
     return {ok = true, facts = facts}

@@ -22,53 +22,53 @@ end
 
 -- distinct tags per case: declarations are global to the compiler's FFI
 local DECL = [[
-local ffi = require('ffi')
-ffi.cdef[==[
+local ffi = require("ffi")
+ffi.cdef([==[
 struct CstA { double x; int n; };
 struct CstB { struct CstA inner; };
-]==]
+]==])
 ]]
 
 local M = {}
 
 function M.aConstantTypeStringIsRead()
-    testAssert.eq(diagsOf(DECL .. "local p = ffi.new('struct CstA')\nlocal v: number = p.x"), "")
-    testAssert.eq(diagsOf(DECL .. "local p = ffi.new('struct CstA')\nlocal s: string = p.x"), "NUPP2001")
-    testAssert.eq(diagsOf(DECL .. "local p = ffi.new('struct CstA')\nlocal v = p.nope"), "NUPP2004")
+    testAssert.eq(diagsOf(DECL .. "local p = ffi.new(\"struct CstA\")\nlocal v: number = p.x"), "")
+    testAssert.eq(diagsOf(DECL .. "local p = ffi.new(\"struct CstA\")\nlocal s: string = p.x"), "NUPP2001")
+    testAssert.eq(diagsOf(DECL .. "local p = ffi.new(\"struct CstA\")\nlocal v = p.nope"), "NUPP2004")
 end
 
 function M.fieldTypesComeFromTheDeclaration()
-    testAssert.eq(diagsOf(DECL .. "local p = ffi.new('struct CstA')\nlocal n: number = p.n"), "")
+    testAssert.eq(diagsOf(DECL .. "local p = ffi.new(\"struct CstA\")\nlocal n: number = p.n"), "")
     -- a nested struct keeps its own fields
-    testAssert.eq(diagsOf(DECL .. "local b = ffi.new('struct CstB')\nlocal v: number = b.inner.x"), "")
-    testAssert.eq(diagsOf(DECL .. "local b = ffi.new('struct CstB')\nlocal s: string = b.inner.x"), "NUPP2001")
+    testAssert.eq(diagsOf(DECL .. "local b = ffi.new(\"struct CstB\")\nlocal v: number = b.inner.x"), "")
+    testAssert.eq(diagsOf(DECL .. "local b = ffi.new(\"struct CstB\")\nlocal s: string = b.inner.x"), "NUPP2001")
 end
 
 function M.sizeofAndCastReadStringsToo()
-    testAssert.eq(diagsOf(DECL .. "local n: number = ffi.sizeof('struct CstA')"), "")
-    testAssert.eq(diagsOf(DECL .. "local s: string = ffi.sizeof('struct CstA')"), "NUPP2001")
+    testAssert.eq(diagsOf(DECL .. "local n: number = ffi.sizeof(\"struct CstA\")"), "")
+    testAssert.eq(diagsOf(DECL .. "local s: string = ffi.sizeof(\"struct CstA\")"), "NUPP2001")
     testAssert.eq(
-        diagsOf(DECL .. "local p = ffi.new('struct CstA')\n" .. "local r: voidptr = ffi.cast('void *', p)"),
+        diagsOf(DECL .. "local p = ffi.new(\"struct CstA\")\n" .. "local r: voidptr = ffi.cast(\"void *\", p)"),
         ""
     )
 end
 
 function M.anUnknownTypeStringIsReported()
-    testAssert.eq(diagsOf(DECL .. "local p = ffi.new('struct CstNoSuch')"), "NUPP2304")
-    testAssert.eq(diagsOf(DECL .. "local p = ffi.new('not a type at all')"), "NUPP2304")
+    testAssert.eq(diagsOf(DECL .. "local p = ffi.new(\"struct CstNoSuch\")"), "NUPP2304")
+    testAssert.eq(diagsOf(DECL .. "local p = ffi.new(\"not a type at all\")"), "NUPP2304")
 end
 
 function M.declarationsThatDoNotParseAreReported()
-    testAssert.eq(diagsOf("local ffi = require('ffi')\nffi.cdef[[ this is not C ]]"), "NUPP2303")
+    testAssert.eq(diagsOf("local ffi = require(\"ffi\")\nffi.cdef([[ this is not C ]])"), "NUPP2303")
 end
 
 function M.aRuntimeTypeStringYieldsCdataNotAny()
     -- leaving the typed path stays visible: cdata, never a silent any
-    testAssert.eq(diagsOf(DECL .. "local name = 'struct CstA'\n" .. "local p: cdata = ffi.new(name)"), "")
-    testAssert.eq(diagsOf(DECL .. "local name = 'struct CstA'\n" .. "local p: number = ffi.new(name)"), "NUPP2001")
+    testAssert.eq(diagsOf(DECL .. "local name = \"struct CstA\"\n" .. "local p: cdata = ffi.new(name)"), "")
+    testAssert.eq(diagsOf(DECL .. "local name = \"struct CstA\"\n" .. "local p: number = ffi.new(name)"), "NUPP2001")
     -- and a cdata does not silently gain fields
     testAssert.eq(
-        diagsOf(DECL .. "local name = 'struct CstA'\n" .. "local p = ffi.new(name)\nlocal v = p.x"),
+        diagsOf(DECL .. "local name = \"struct CstA\"\n" .. "local p = ffi.new(name)\nlocal v = p.x"),
         "NUPP2004"
     )
 end
@@ -108,12 +108,12 @@ function M.cFunctionPointersDecodeAsCallbackTypes()
 end
 
 function M.theCNamespaceIsTypedFromDeclarations()
-    local D = "local ffi = require('ffi')\nffi.cdef[[ int nsA(const char *s); ]]\n"
-    testAssert.eq(diagsOf(D .. "local n: number = ffi.C.nsA('x')"), "")
+    local D = "local ffi = require(\"ffi\")\nffi.cdef([[ int nsA(const char *s); ]])\n"
+    testAssert.eq(diagsOf(D .. "local n: number = ffi.C.nsA(\"x\")"), "")
     testAssert.eq(diagsOf(D .. "ffi.C.nsA(42)"), "NUPP2006")
     testAssert.eq(diagsOf(D .. "ffi.C.nsNoSuch()"), "NUPP2004")
     -- ffi.load holds the same declarations
-    testAssert.eq(diagsOf(D .. "local lib = ffi.load('m')\nlib.nsA(42)"), "NUPP2006")
+    testAssert.eq(diagsOf(D .. "local lib = ffi.load(\"m\")\nlib.nsA(42)"), "NUPP2006")
 end
 
 return M

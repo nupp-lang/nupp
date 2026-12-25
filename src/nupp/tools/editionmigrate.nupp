@@ -300,10 +300,11 @@ local function isGlobal(env: any, node: any, name: string): boolean
         return false
     end
     local globals = env and env.globals
-    local global = globals and globals[name]
+    local globalValue = globals and globals[name]
     local definition = token.definition
 
-    return global ~= nil and (definition == nil or definition == global.definition or definition.kind == "property")
+    return globalValue ~= nil
+        and (definition == nil or definition == globalValue.definition or definition.kind == "property")
 end
 
 --- The library and function a call names, with the index its first written

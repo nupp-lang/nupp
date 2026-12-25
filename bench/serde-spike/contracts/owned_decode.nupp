@@ -91,9 +91,9 @@ end
 local jsonCodec = codec.codec(Factory())
 local accepted = binding(false)
 do
-    local resource = jsonCodec:decode(accepted, '"kept"')
+    local resource = jsonCodec:decode(accepted, "\"kept\"")
     assert2(resource.text == "kept")
-    assert2(jsonCodec:encode(accepted, resource) == '"kept"')
+    assert2(jsonCodec:encode(accepted, resource) == "\"kept\"")
 end
 assert2(counts.created == 1 and counts.closed == 1)
 
@@ -102,9 +102,9 @@ local function decodeAndClose(selected: core.Binding<Resource>, input: string): 
     resource:close()
 end
 
-assert2(not pcall(decodeAndClose, accepted, '"value" trailing'))
+assert2(not pcall(decodeAndClose, accepted, "\"value\" trailing"))
 assert2(counts.created == 2 and counts.closed == 2)
-assert2(not pcall(decodeAndClose, binding(true), '"value"'))
+assert2(not pcall(decodeAndClose, binding(true), "\"value\""))
 assert2(counts.created == 3 and counts.closed == 3)
 print("owning decode results transfer cleanup and aborted construction closes exactly once")
 
@@ -168,13 +168,13 @@ local aggregate: core.Binding<Resource> = core.OwnedBound<Resource, Member>(
     )
 )
 do
-    local result = jsonCodec:decode(aggregate, '{"text":"aggregate"}')
+    local result = jsonCodec:decode(aggregate, "{\"text\":\"aggregate\"}")
     assert2(result.text == "aggregate")
 end
 assert2(counts.created == 4 and counts.closed == 4)
-assert2(not pcall(decodeAndClose, aggregate, '{"text":"partial","unknown":[}'))
+assert2(not pcall(decodeAndClose, aggregate, "{\"text\":\"partial\",\"unknown\":[}"))
 assert2(counts.created == 5 and counts.closed == 5)
-assert2(not pcall(decodeAndClose, aggregate, '{}'))
+assert2(not pcall(decodeAndClose, aggregate, "{}"))
 assert2(counts.created == 6 and counts.closed == 6)
 print("aggregate callbacks borrow owning construction state exclusively")
 
@@ -185,5 +185,5 @@ local unconsumed: core.Binding<Resource> = core.OwnedBound<Resource, Member>(
     end,
     adapter = Adapter(counts = counts, description = Description(member = member), fail = false, consume = false)
 )
-assert2(not pcall(decodeAndClose, unconsumed, '"ignored"'))
+assert2(not pcall(decodeAndClose, unconsumed, "\"ignored\""))
 assert2(counts.closed == before + 1 and counts.closed == counts.created, "JSON publication leaked an owned result")

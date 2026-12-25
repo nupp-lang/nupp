@@ -70,8 +70,8 @@ local function raisesAt(c: state.Checker, node: any): any
     if kind == "call" then
         local callee = node.obj
         local tok = callee and callee.kind == "name" and callee.token or nil
-        local global = c.env and c.env.globals and c.env.globals.error or nil
-        if tok and tok.text == "error" and global and tok.definition == global.definition then
+        local globalValue = c.env and c.env.globals and c.env.globals.error or nil
+        if tok and tok.text == "error" and globalValue and tok.definition == globalValue.definition then
             return tok
         end
     end

@@ -85,12 +85,12 @@ local function quote(arg)
     arg = tostring(arg)
     if windows then
         if arg == "" then
-            return '""'
+            return "\"\""
         end
-        if not arg:find('[%s"]') then
+        if not arg:find("[%s\"]") then
             return arg
         end
-        return '"' .. arg:gsub('(\\*)"', '%1%1\\"'):gsub('(\\+)$', '%1%1') .. '"'
+        return "\"" .. arg:gsub("(\\*)\"", "%1%1\\\""):gsub("(\\+)$", "%1%1") .. "\""
     end
 
     return "'" .. arg:gsub("'", "'\\''") .. "'"
@@ -228,7 +228,7 @@ function process.command(argv: {string}, opts: process.Options?): string
             if windows then
                 -- The closing quote, rather than whitespace before `&&`, ends
                 -- the value. `set NAME=value &&` stores that space in NAME.
-                parts[#parts + 1] = 'set "' .. name .. "=" .. tostring(opts.env[name]) .. '"'
+                parts[#parts + 1] = "set \"" .. name .. "=" .. tostring(opts.env[name]) .. "\""
                 parts[#parts + 1] = "&&"
             else
                 parts[#parts + 1] = name .. "=" .. quote(opts.env[name])

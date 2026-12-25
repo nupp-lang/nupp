@@ -372,7 +372,7 @@ local function parseMode(source: string, probe: string, identity: integer, diagn
     -- An absolute include looks up the exact unsaved-file name on Windows.
     -- Relative lookup can reconstruct a different path for the same directory.
     local include = separator == "\\" and headerName or header
-    local main = '#include "' .. include .. '"\n' .. probe .. "\n"
+    local main = "#include \"" .. include .. "\"\n" .. probe .. "\n"
     local held: {uint64} = {}
     local arguments = Arguments()
     for index, argument in ipairs(spelled) do

@@ -81,10 +81,10 @@ end
 
 function M.nilCoalescingPrefersTheLeft()
     testAssert.eq(run("return 1 ?? 2"), 1)
-    testAssert.eq(run("local a = nil\nreturn a ?? 'fallback'"), "fallback")
+    testAssert.eq(run("local a = nil\nreturn a ?? \"fallback\""), "fallback")
     -- false is a value, not an absence: `or` gets this wrong, `??` must not
-    testAssert.eq(run("return false ?? 'wrong'"), false)
-    testAssert.eq(run("local t = {}\nreturn t.missing ?? 'gone'"), "gone")
+    testAssert.eq(run("return false ?? \"wrong\""), false)
+    testAssert.eq(run("local t = {}\nreturn t.missing ?? \"gone\""), "gone")
 end
 
 function M.nilCoalescingIsLazyAndEvaluatesTheLeftOnce()
@@ -92,8 +92,8 @@ function M.nilCoalescingIsLazyAndEvaluatesTheLeftOnce()
         run(
             [[
 local calls = 0
-local function side() calls = calls + 1 return 'x' end
-local _ = side() ?? 'unused'
+local function side() calls = calls + 1 return "x" end
+local _ = side() ?? "unused"
 return calls]]
         ),
         1
@@ -103,7 +103,7 @@ return calls]]
             [[
 local hits = 0
 local function boom() hits = hits + 1 return 0 end
-local _ = 'present' ?? boom()
+local _ = "present" ?? boom()
 return hits]]
         ),
         0
@@ -123,7 +123,7 @@ function M.compoundArithmetic()
     testAssert.eq(run("local a = 12\na /= 4\nreturn a"), 3)
     testAssert.eq(run("local a = 7\na //= 2\nreturn a"), 3)
     testAssert.eq(run("local a = 7\na %= 4\nreturn a"), 3)
-    testAssert.eq(run("local s = 'a'\ns ..= 'b'\nreturn s"), "ab")
+    testAssert.eq(run("local s = \"a\"\ns ..= \"b\"\nreturn s"), "ab")
 end
 
 function M.compoundBitOperations()
@@ -145,7 +145,7 @@ function M.compoundAssignmentOnFields()
     testAssert.eq(run("local t = {x = 1}\nt.x += 2\nreturn t.x"), 3)
     testAssert.eq(run("local t = {[1] = 5}\nt[1] *= 3\nreturn t[1]"), 15)
     testAssert.eq(run("local t = {n = nil}\nt.n ??= 7\nreturn t.n"), 7)
-    testAssert.eq(run("local t = {s = 'a'}\nt.s ..= 'b'\nreturn t.s"), "ab")
+    testAssert.eq(run("local t = {s = \"a\"}\nt.s ..= \"b\"\nreturn t.s"), "ab")
 end
 
 function M.compoundAssignmentEvaluatesThePrefixOnce()
@@ -187,8 +187,8 @@ return keys]]
 end
 
 function M.compoundAssignmentIsChecked()
-    testAssert.eq(diagsOf("local s = 'text'\ns += 1"), "NUPP2003")
-    testAssert.eq(diagsOf("local n: number = 1\nn ??= 'text'"), "NUPP2001")
+    testAssert.eq(diagsOf("local s = \"text\"\ns += 1"), "NUPP2003")
+    testAssert.eq(diagsOf("local n: number = 1\nn ??= \"text\""), "NUPP2001")
     testAssert.eq(diagsOf("local t = {}\nt.x += 1"), "")
 end
 
@@ -198,57 +198,23 @@ function M.inequalityIsUntouched()
     -- for the two readings to meet in.
     testAssert.eq(run("return 1 ~= 2"), true)
     testAssert.eq(run("local a = 1\nlocal b = 2\nreturn a ~= b"), true)
-    testAssert.eq(run("local a = 1\nreturn (a ~= 2) and 'ne' or 'eq'"), "ne")
+    testAssert.eq(run("local a = 1\nreturn (a ~= 2) and \"ne\" or \"eq\""), "ne")
 end
 
+-- A .nupp file reads `~=` as inequality only, so exclusive-or assignment is
+-- written out; LuaJIT's `a ~= b` statement is .lua only [CS-27].
 function M.compoundExclusiveOr()
-    testAssert.eq(run("local a = 5\na ~= 3\nreturn a"), 6)
-    testAssert.eq(run("local t = {x = 5}\nt.x ~= 3\nreturn t.x"), 6)
-end
-
--- The customary spellings are always linted, so these run past that one code.
-local CUSTOMARY = "NUPP2504"
-
-function M.customaryOperatorsMeanTheClassicOnes()
-    testAssert.eq(run("return 1 < 2 && 2 < 3", CUSTOMARY), true)
-    testAssert.eq(run("return false || 'fallback'", CUSTOMARY), "fallback")
-    testAssert.eq(run("return !false", CUSTOMARY), true)
-    testAssert.eq(run("return 1 != 2", CUSTOMARY), true)
-    -- short-circuiting is the classic behaviour, not a re-implementation
-    testAssert.eq(
-        run(
-            [[
-local hits = 0
-local function boom() hits = hits + 1 return true end
-local _ = false && boom()
-local _ = true || boom()
-return hits]],
-            CUSTOMARY
-        ),
-        0
-    )
-    -- and they mix freely with the words they spell
-    testAssert.eq(run("return (1 < 2 and 3 > 2) == (1 < 2 && 3 > 2)", CUSTOMARY), true)
-end
-
-function M.customaryOperatorsAreLinted()
-    -- the lint is the only thing that notices; the meaning is unchanged
-    testAssert.eq(diagsOf("local a = true\nlocal b = !a"), "NUPP2504")
-    testAssert.eq(diagsOf("local a = true\nlocal b = a && a"), "NUPP2504")
-    testAssert.eq(diagsOf("local a = true\nlocal b = a || a"), "NUPP2504")
-    testAssert.eq(diagsOf("local a = 1\nlocal b = a != 2"), "NUPP2504")
-    testAssert.eq(diagsOf("local a = true\nlocal b = not a"), "")
-    -- and a statement can wave it away
-    testAssert.eq(diagsOf('local a = true\n@allow("customary-operator")\nlocal b = !a'), "")
-    testAssert.eq(diagsOf("local a = true\n@allow(NUPP2504)\nlocal b = !a"), "")
+    testAssert.eq(run("local a = 5\na = a ~ 3\nreturn a"), 6)
+    testAssert.eq(run("local t = {x = 5}\nt.x = t.x ~ 3\nreturn t.x"), 6)
+    assert(#parser.parse("local a = 5\na ~= 3", "test.nupp").errors > 0, "~= is not an assignment")
 end
 
 function M.emptyPipesAreBothOperatorAndParameterList()
     testAssert.eq(run("local f = || -> 7\nreturn f()"), 7)
-    testAssert.eq(run("local a = nil\nreturn a || 'or'", CUSTOMARY), "or")
+    testAssert.eq(run("local a = nil\nreturn a or \"or\""), "or")
     -- one token, two readings, decided by position: the first `||` is `or`
     -- because an operand precedes it, the second is an empty parameter list
-    testAssert.eq(run("local f = false || || -> 'inner'\nreturn type(f)", CUSTOMARY), "function")
+    testAssert.eq(run("local f = false or || -> \"inner\"\nreturn type(f)"), "function")
 end
 
 function M.safeMethodCalls()
@@ -256,24 +222,17 @@ function M.safeMethodCalls()
     testAssert.eq(run("local t = nil\nreturn t?.:m()"), nil)
     testAssert.eq(run([[
 local t = {}
-function t:m() return 'called' end
+function t:m() return "called" end
 return t?.:m()]]), "called")
-    -- `:m?.()` checks the method
-    testAssert.eq(run("local t = {}\nreturn t:m?.()"), nil)
-    testAssert.eq(run([[
-local t = {}
-function t:m(n) return n + self.base end
-t.base = 10
-return t:m?.(5)]]), 15)
-    -- both, and the receiver is evaluated once
+    -- the receiver is evaluated once
     testAssert.eq(
         run(
             [[
 local calls = 0
 local box = {}
-function box:m() return 'ok' end
+function box:m() return "ok" end
 local function get() calls = calls + 1 return box end
-local _ = get()?.:m?.()
+local _ = get()?.:m()
 return calls]]
         ),
         1
@@ -295,7 +254,7 @@ end
 function M.safeNavigationAssignmentTargets()
     testAssert.eq(run("local t = {}\nt?.x = 1\nreturn t.x"), 1)
     testAssert.eq(run("local t = nil\nt?.x = 1\nreturn t"), nil)
-    testAssert.eq(run("local t = {}\nt?.['k'] = 2\nreturn t.k"), 2)
+    testAssert.eq(run("local t = {}\nt?.[\"k\"] = 2\nreturn t.k"), 2)
     testAssert.eq(run("local t = {x = 1}\nt?.x += 4\nreturn t.x"), 5)
     testAssert.eq(run("local t = nil\nt?.x += 4\nreturn t"), nil)
     testAssert.eq(run("local t = {}\nt?.x ??= 9\nreturn t.x"), 9)

@@ -87,7 +87,7 @@ assertRaises(function(): nil
     iterMissing()
 end)
 
-local attached = cliModule.optparser({"-Zno-opt"}, {arity = {['Zno-opt'] = cliModule.attachedonly}})
+local attached = cliModule.optparser({"-Zno-opt"}, {arity = {["Zno-opt"] = cliModule.attachedonly}})
 local attachedToken, attachedProblem = attached:next()
 assert(attachedToken == nil)
 assert(attachedProblem ~= nil and attachedProblem.kind == "needsattachedvalue")

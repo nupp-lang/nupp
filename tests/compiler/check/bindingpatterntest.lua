@@ -53,10 +53,10 @@ function M.sourceAndFieldsEvaluateOnceFromLeftToRight()
         pair .. "\n" .. table.concat(
             {
                 "local calls = 0",
-                "local fields = ''",
+                "local fields = \"\"",
                 "local point = setmetatable({}, {__index = function(_, key)",
                 "   fields = fields .. key",
-                "   return key == 'x' and 3 or 4",
+                "   return key == \"x\" and 3 or 4",
                 "end}) as Pair",
                 "local function source(): Pair calls += 1 return point end",
                 "local {x, y as vertical} = source()",
@@ -134,7 +134,7 @@ end
 
 function M.formattingUsesReadableBraces()
     testAssert.eq(fmt.format("const{x,y as vertical}=point"), "const {x, y as vertical} = point\n")
-    testAssert.eq(fmt.format("draw({x,y}=point,color='blue')"), "draw({x, y} = point, color = 'blue')\n")
+    testAssert.eq(fmt.format("draw({x,y}=point,color=\"blue\")"), "draw({x, y} = point, color = \"blue\")\n")
 end
 
 function M.oldAndAliasedPlucksCarryWholeFixes()

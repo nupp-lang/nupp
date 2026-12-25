@@ -29,7 +29,7 @@ function M.protocolClausesBeforeResultsKeepCheckedCoroutinePacks()
         [[
 local type Producer = function(start: number) yields(number, string) resumes(boolean): string
 local function worker(start: number) yields(number, string) resumes(boolean): string
-    local again: boolean = coroutine.yield(start, 'paused')
+    local again: boolean = coroutine.yield(start, "paused")
     return tostring(again)
 end
 local type Feed = thread<(number), (boolean), (number, string), (string)>
@@ -44,7 +44,7 @@ local ok, value, label = coroutine.resume(co, 1)
 local type Producer = function() yields(string) resumes(boolean): string
 local function worker() yields(number) resumes(boolean): string
     coroutine.yield(1)
-    return 'done'
+    return "done"
 end
 local producer: Producer = worker
 ]]
@@ -87,7 +87,7 @@ function M.functionTypesSupplyAllFourCoroutinePacks()
         [[
 local type Producer = function(number) yields(number, string) resumes(boolean): string
 local producer: Producer = function(start: number) yields(number, string) resumes(boolean): string
-    local again: boolean = coroutine.yield(start, 'paused')
+    local again: boolean = coroutine.yield(start, "paused")
     return tostring(again)
 end
 local co: thread<Producer> = coroutine.create(producer)
@@ -112,7 +112,7 @@ local function create<F>(body: F): thread<F>
 end
 local producer: Producer<number> = function(value: number) yields(number) resumes(boolean): string
     coroutine.yield(value)
-    return 'done'
+    return "done"
 end
 local co: Handle<Producer<number>> = create(producer)
 local ok, value = coroutine.resume(co, 1)
@@ -126,11 +126,11 @@ function M.functionThreadTypesStillRefuseWrongTransfers()
 local type Producer = function(number) yields(number) resumes(boolean): string
 local producer: Producer = function(value: number) yields(number) resumes(boolean): string
     coroutine.yield(value)
-    return 'done'
+    return "done"
 end
 local co: thread<Producer> = coroutine.create(producer)
 ]]
-    testAssert.eq(codes(prefix .. "coroutine.resume(co, 'wrong')"), "NUPP2010")
+    testAssert.eq(codes(prefix .. "coroutine.resume(co, \"wrong\")"), "NUPP2010")
     testAssert.eq(codes(prefix .. "coroutine.resume(co, 1)\ncoroutine.resume(co, 2)"), "NUPP2010")
     testAssert.eq(codes("local type Bad = thread<number>"), "NUPP2121")
     testAssert.eq(codes("local type Bad = thread<(number), (string)>"), "NUPP2121")
@@ -164,7 +164,7 @@ function M.genericForChecksIteratorInputsAndNextControl()
                 "   local index = previous + 1",
                 "   return names[index] and index or nil, names[index]",
                 "end",
-                "for index, name in nextName, {'Ada', 'Lin'}, 0 do",
+                "for index, name in nextName, {\"Ada\", \"Lin\"}, 0 do",
                 "   print(index, name)",
                 "end",
                 "local record Counter",
@@ -180,10 +180,10 @@ function M.genericForChecksIteratorInputsAndNextControl()
             table.concat(
                 {
                     "local function nextBad(state: number, control: number): string?",
-                    "   return 'bad'",
+                    "   return \"bad\"",
                     "end",
                     "for value in nextBad, 1, 0 do print(value) end",
-                    "for value in nextBad, 'bad', 0 do print(value) end",
+                    "for value in nextBad, \"bad\", 0 do print(value) end",
                 },
                 "\n"
             )
@@ -233,7 +233,7 @@ function M.genericPacksPreserveHeterogeneousValues()
                 "local function forward<A...>(...: A...): A...",
                 "   return ...",
                 "end",
-                "local count, name, active = forward(3, 'nupp', true)",
+                "local count, name, active = forward(3, \"nupp\", true)",
                 "local n: number = count",
                 "local s: string = name",
                 "local b: boolean = active",
@@ -255,7 +255,7 @@ function M.callbackAdaptersInferArgumentAndResultPacks()
                 "local function pair(n: number, s: string): (boolean, string)",
                 "   return n > 0, s",
                 "end",
-                "local ok, text = apply(pair, 1, 'ready')",
+                "local ok, text = apply(pair, 1, \"ready\")",
                 "local b: boolean = ok",
                 "local s: string = text",
             },
@@ -345,7 +345,7 @@ function M.luaOnlyExpandsTheFinalUnparenthesizedExpression()
         table.concat(
             {
                 "local function pair(): (number, string)",
-                "   return 1, 'one'",
+                "   return 1, \"one\"",
                 "end",
                 "local function consume(n: number, s: string) end",
                 "consume(pair())",
@@ -366,7 +366,7 @@ function M.missingExpandedResultsAreNilRatherThanAny()
             table.concat(
                 {
                     "local function pair(): (number, string)",
-                    "   return 1, 'one'",
+                    "   return 1, \"one\"",
                     "end",
                     "local first, second, missing = pair()",
                     "local text: string = missing",
@@ -385,7 +385,7 @@ function M.finalTableItemsExpandTheirResultPack()
             table.concat(
                 {
                     "local function pair(): (number, string)",
-                    "   return 1, 'one'",
+                    "   return 1, \"one\"",
                     "end",
                     "local values: {number} = {pair()}",
                     "return values",
@@ -400,7 +400,7 @@ function M.finalTableItemsExpandTheirResultPack()
         table.concat(
             {
                 "local function pair(): (number, string)",
-                "   return 1, 'one'",
+                "   return 1, \"one\"",
                 "end",
                 "local values: {number | string} = {pair()}",
                 "return values",
@@ -420,12 +420,12 @@ function M.anInnerCallDoesNotSupplyTheEnclosingCallsResults()
             {
                 "local function want(message: string) end",
                 "local function maybe(value: any): string?",
-                "   return value and 'owned' or nil",
+                "   return value and \"owned\" or nil",
                 "end",
                 "local function main(value: unknown, name: string): nil",
-                "   want(('%s %q'):format(maybe(value), name))",
-                "   want(('%s %q'):format(name, maybe(value)))",
-                "   local formatted = ('%s'):format(maybe(value))",
+                "   want((\"%s %q\"):format(maybe(value), name))",
+                "   want((\"%s %q\"):format(name, maybe(value)))",
+                "   local formatted = (\"%s\"):format(maybe(value))",
                 "   want(formatted)",
                 "end",
                 "return main",
@@ -441,15 +441,15 @@ end
 function M.aStringLiteralReachesTheStringLibrary()
     testAssert.eq(
         codes(
-            table.concat({"local function want(n: number): nil end", "want(('%s'):format(1))", "return want",}, "\n")
+            table.concat({"local function want(n: number): nil end", "want((\"%s\"):format(1))", "return want",}, "\n")
         ),
         "NUPP2006"
     )
     clean(
         table.concat(
             {
-                "local repeated: string = ('ab'):rep(2)",
-                "local width: number = #('ab'):upper()",
+                "local repeated: string = (\"ab\"):rep(2)",
+                "local width: number = #(\"ab\"):upper()",
                 "return repeated, width",
             },
             "\n"
@@ -463,7 +463,7 @@ function M.expandedSurplusArgumentsKeepTheArityDiagnostic()
             table.concat(
                 {
                     "local function pair(): (number, string)",
-                    "   return 1, 'one'",
+                    "   return 1, \"one\"",
                     "end",
                     "local function one(n: number) end",
                     "one(pair())",
@@ -507,7 +507,7 @@ function M.declaredPackUnionsKeepCorrelatedResultArms()
         table.concat(
             {
                 "local function run(): ((true, number, string) | (false, any))",
-                "   return true, 1, 'one'",
+                "   return true, 1, \"one\"",
                 "end",
                 "local ok, value, text = run()",
                 "if ok == true then",
@@ -526,7 +526,7 @@ function M.declaredPackUnionsCheckTheBodyAgainstEveryArm()
             table.concat(
                 {
                     "local function run(): ((true, number, string) | (false, any))",
-                    "   return true, 'wrong', 'one'",
+                    "   return true, \"wrong\", \"one\"",
                     "end",
                     "return run",
                 },
@@ -546,7 +546,7 @@ function M.genericWrappersPreserveTheirCallbacksResultArms()
         "   ((true, R...) | (false, any))",
         "   return pcall(callback)",
         "end",
-        "local function pair(): (number, string) return 1, 'one' end",
+        "local function pair(): (number, string) return 1, \"one\" end",
         "local ok, value, text = protect(pair)",
         "if ok == true then",
     }
@@ -572,11 +572,11 @@ function M.selectTransformsPacksWithoutAny()
     clean(
         table.concat(
             {
-                "local text, flag = select(2, 1, 'two', true)",
+                "local text, flag = select(2, 1, \"two\", true)",
                 "local s: string = text",
                 "local b: boolean = flag",
-                "local last: boolean = select(-1, 1, 'two', true)",
-                "local count: integer = select('#', 1, 'two', true)",
+                "local last: boolean = select(-1, 1, \"two\", true)",
+                "local count: integer = select(\"#\", 1, \"two\", true)",
             },
             "\n"
         )
@@ -594,7 +594,7 @@ function M.selectChoosesFromEachAlternativeOfAProtectedCall()
             {
                 "local first = select(2, pcall(three))",
                 "local either: integer | unknown = first",
-                "local count: integer = select('#', pcall(three))",
+                "local count: integer = select(\"#\", pcall(three))",
                 "local last = select(-1, pcall(three))",
             },
             "\n"
@@ -612,7 +612,7 @@ function M.unpackPreservesTupleAndArrayElementTypes()
                 "   local exactNumber: number = n",
                 "   local exactString: string = s",
                 "end",
-                "local list: {string} = {'a', 'b'}",
+                "local list: {string} = {\"a\", \"b\"}",
                 "local a, b = unpack(list)",
                 "local first: string = a",
                 "local second: string = b",
@@ -725,7 +725,7 @@ function M.coroutineStatusNarrowsADeadHandle()
                     "local co = coroutine.create(worker)",
                     "coroutine.resume(co, 1)",
                     "local state = coroutine.status(co)",
-                    "if state == 'dead' then",
+                    "if state == \"dead\" then",
                     "   coroutine.resume(co, true)",
                     "end",
                 },
@@ -975,7 +975,7 @@ local function a() yields(number) resumes(boolean | string): nil
     coroutine.yield(1)
 end
 local function b() yields(string) resumes(boolean | number): nil
-    coroutine.yield('x')
+    coroutine.yield("x")
 end
 local function both(): nil
     a()
@@ -985,7 +985,7 @@ local co = coroutine.create(both)
 coroutine.resume(co)
 ]]
     clean(declaration .. "coroutine.resume(co, true)")
-    testAssert.eq(codes(declaration .. "coroutine.resume(co, 'x')"), "NUPP2010")
+    testAssert.eq(codes(declaration .. "coroutine.resume(co, \"x\")"), "NUPP2010")
     testAssert.eq(codes(declaration .. "coroutine.resume(co, 1)"), "NUPP2010")
 end
 
@@ -1018,7 +1018,7 @@ end
 local function driver() yields(string) resumes(number): nil
     local co = coroutine.create(leaf)
     coroutine.resume(co)
-    coroutine.yield('ready')
+    coroutine.yield("ready")
 end
 ]]
     )
@@ -1029,7 +1029,7 @@ function M.forwardedYieldPacksKeepArityAndCorrelation()
         codes(
             [[
 local function leaf() yields(number, string) resumes(boolean): nil
-    coroutine.yield(1, 'x')
+    coroutine.yield(1, "x")
 end
 local function wrong() yields(number) resumes(boolean): nil
     leaf()
@@ -1041,10 +1041,10 @@ end
     clean(
         [[
 local function a() yields(number, string) resumes(boolean): nil
-    coroutine.yield(1, 'x')
+    coroutine.yield(1, "x")
 end
 local function b() yields(string, number) resumes(boolean): nil
-    coroutine.yield('x', 1)
+    coroutine.yield("x", 1)
 end
 local function worker(flag: boolean) yields((number, string) | (string, number)) resumes(boolean): nil
     if flag then a() else b() end
@@ -1079,7 +1079,7 @@ function M.yieldAliasesCheckAndForwardTheirValuePacks()
             [[
 local pause = coroutine.yield
 local function leaf() yields(number) resumes(boolean): nil
-    local again: boolean = pause('wrong')
+    local again: boolean = pause("wrong")
 end
 ]]
         ),
@@ -1129,7 +1129,7 @@ function M.unsafeYieldAliasesKeepTheirValueProtocol()
 local pause = coroutine.yield
 local function leaf() yields(number) resumes(boolean): nil
     @unsafe do
-        pause('wrong')
+        pause("wrong")
     end
 end
 ]]

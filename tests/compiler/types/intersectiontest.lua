@@ -88,13 +88,13 @@ function M.intersectionSurfacesComposeReadsWritesAndIndexers()
                 "local type ReadBoth = {@readonly [string]: string}",
                 "   & {@readonly [integer]: integer}",
                 "local reads: ReadBoth = nil as any",
-                "local text: string? = reads['name']",
+                "local text: string? = reads[\"name\"]",
                 "local count: integer? = reads[1]",
                 "local type WriteBoth = {@writeonly [string]: string}",
                 "   & {@writeonly [string]: integer}",
                 "local writes: WriteBoth = nil as any",
-                "writes['name'] = 'ready'",
-                "writes['count'] = 1",
+                "writes[\"name\"] = \"ready\"",
+                "writes[\"count\"] = 1",
             },
             "\n"
         )
@@ -108,7 +108,7 @@ end
 
 function M.provablyEmptyIntersectionsAreRejected()
     testAssert.eq(codes("local value: string & number"), "NUPP2124")
-    testAssert.eq(codes("local value: {kind: 'a'} & {kind: 'b'}"), "NUPP2124")
+    testAssert.eq(codes("local value: {kind: \"a\"} & {kind: \"b\"}"), "NUPP2124")
     testAssert.eq(relations.disjoint(T.string, T.number), "different runtime categories")
 end
 
@@ -119,8 +119,8 @@ function M.callsSelectExactlyOneFunctionMember()
                 "local type Parse = function(text: string): integer",
                 "   & function(text: string, base: integer): string",
                 "local parse: Parse = nil as any",
-                "local value: integer = parse('10')",
-                "local text: string = parse('10', 16)",
+                "local value: integer = parse(\"10\")",
+                "local text: string = parse(\"10\", 16)",
             },
             "\n"
         )
@@ -134,7 +134,7 @@ function M.selectedOverloadsPreserveCompleteResultPacks()
                 "local type Read = function(path: string): string",
                 "   & function(path: string, offset: integer): (string, integer)",
                 "local read: Read = nil as any",
-                "local data, nextOffset = read('file', 0)",
+                "local data, nextOffset = read(\"file\", 0)",
                 "local text: string = data",
                 "local offset: integer = nextOffset",
             },
@@ -150,7 +150,7 @@ function M.methodsAndMetamethodsKeepTheirOverloadSets()
                 "local type Methods = {@readonly convert: function(self: any, value: string): string}",
                 "   & {@readonly convert: function(self: any, value: integer): integer}",
                 "local methods: Methods = nil as any",
-                "local text: string = methods:convert('ready')",
+                "local text: string = methods:convert(\"ready\")",
                 "local count: integer = methods:convert(1)",
                 "local interface CallsText",
                 "   metamethod __call: function(self, value: string): string",
@@ -159,7 +159,7 @@ function M.methodsAndMetamethodsKeepTheirOverloadSets()
                 "   metamethod __call: function(self, value: integer): integer",
                 "end",
                 "local callable: CallsText & CallsNumber = nil as any",
-                "local calledText: string = callable('ready')",
+                "local calledText: string = callable(\"ready\")",
                 "local calledNumber: integer = callable(1)",
             },
             "\n"
@@ -174,7 +174,7 @@ function M.genericOverloadsSpecializeCandidatesIndependently()
                 "local type Convert = function<T is string>(value: T): T",
                 "   & function(value: integer): integer",
                 "local convert: Convert = nil as any",
-                "local text: string = convert('ready')",
+                "local text: string = convert(\"ready\")",
                 "local count: integer = convert(1)",
             },
             "\n"
@@ -186,13 +186,13 @@ function M.packGenericOverloadsPreserveHeterogeneousTails()
     clean(
         table.concat(
             {
-                "local type Forward = function<A...>(tag: 'many', A...): A...",
-                "   & function(tag: 'none'): string",
+                "local type Forward = function<A...>(tag: \"many\", A...): A...",
+                "   & function(tag: \"none\"): string",
                 "local forward: Forward = nil as any",
-                "local count, text = forward('many', 3, 'ready')",
+                "local count, text = forward(\"many\", 3, \"ready\")",
                 "local n: number = count",
                 "local s: string = text",
-                "local empty: string = forward('none')",
+                "local empty: string = forward(\"none\")",
             },
             "\n"
         )
@@ -233,7 +233,7 @@ function M.overloadFailuresAndAmbiguitiesHaveDedicatedDiagnostics()
         },
         "\n"
     )
-    testAssert.eq(codes(prefix .. "\nlocal value = f('no')"), "NUPP2125")
+    testAssert.eq(codes(prefix .. "\nlocal value = f(\"no\")"), "NUPP2125")
     testAssert.eq(codes(prefix .. "\nlocal value = f(1)"), "NUPP2126")
 end
 

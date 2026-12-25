@@ -47,7 +47,7 @@ for index, value in ipairs(corpora) do
         and (decoded as ModuleCache).interfaceHash == value.interfaceHash
 end
 local rejected, failure = decode(serde.binding(ModuleCache),
-    '{"sourceHash":"x","interfaceHash":"y","dependencies":[],"effects":[],"extra":1}'
+    "{\"sourceHash\":\"x\",\"interfaceHash\":\"y\",\"dependencies\":[],\"effects\":[],\"extra\":1}"
 )
 return {bytes = bytes, accepted = accepted, rejected = rejected, failure = failure}
 ]]

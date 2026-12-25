@@ -713,12 +713,12 @@ end
 
 function M.dynamicStringReadsCarryCanonicalLibrary()
     for _, source in ipairs({
-        "return getmetatable('abc')",
-        "return _G.getmetatable('abc')",
-        "local get=getmetatable; return get('abc')",
-        "local function use(value) return value:sub(2) end; return use('abc')",
-        "local function use(value,key) return value[key] end; return use('abc','sub')",
-        "local function use(value) return value.sub end; return use('abc')"
+        "return getmetatable(\"abc\")",
+        "return _G.getmetatable(\"abc\")",
+        "local get=getmetatable; return get(\"abc\")",
+        "local function use(value) return value:sub(2) end; return use(\"abc\")",
+        "local function use(value,key) return value[key] end; return use(\"abc\",\"sub\")",
+        "local function use(value) return value.sub end; return use(\"abc\")"
     }) do
         assert(graph.mayTakeLibraryValue(parser.parse(source, "=string-meta-discovery.nupp").root), source)
         if not source:find("_G", 1, true) and not source:find("local get=", 1, true) then
@@ -736,7 +736,7 @@ function M.indexingFreshTableOnlyScansItsContentsAndKey()
 
     assert(not needsLibrary("local i = 1; return ({10, 20})[i]"))
     assert(needsLibrary("return ({string.sub})[1]"))
-    assert(needsLibrary("local s = 'a'; return ({1})[s:byte()]"))
+    assert(needsLibrary("local s = \"a\"; return ({1})[s:byte()]"))
 end
 
 function M.privateStringMetatableCallUsesCanonicalId()
@@ -753,7 +753,7 @@ end
 function M.stringMethodsReadTheCurrentCallee()
     local p = checked(
         [[local function typed(value: string): string return value:sub(2) end
-return ('abc'):sub(2), typed('abc'), ('abc'):byte(1, -1)]]
+return ("abc"):sub(2), typed("abc"), ("abc"):byte(1, -1)]]
     )
     local count = 0
     for _, site in ipairs(p.calls) do
@@ -794,7 +794,7 @@ end
 
 function M.stringFieldAliasesReadCurrentIndexWithoutAdmittingWrites()
     local p = checked([[local function alias(value: string): any return value.sub end
-return ('abc').sub, alias('abc')]])
+return ("abc").sub, alias("abc")]])
     local compiled = program.compile(p, route.profile())
     local reads = 0
     for _, g in ipairs(compiled.graphs) do
@@ -802,7 +802,7 @@ return ('abc').sub, alias('abc')]])
     end
     assert(reads == 2)
     local path = "=string-field-write.nupp"
-    local parsed = parser.parse("local value: string='abc'; value.sub=value.sub", path)
+    local parsed = parser.parse("local value: string=\"abc\"; value.sub=value.sub", path)
     assert(#parsed.errors == 0)
     local diagnostics = checker.check(
         parsed,
@@ -828,7 +828,7 @@ end
 
 function M.directStringIteratorReadsCurrentFunction()
     local entry = checked([[local n=0
-for char in string.gmatch('ab', '.') do n=n+#char end
+for char in string.gmatch("ab", ".") do n=n+#char end
 return n]], nil, true)
     local base = checked(
         [[module nupp.runtime.libraryvalues

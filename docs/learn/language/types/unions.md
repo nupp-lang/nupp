@@ -99,7 +99,7 @@ end
 Construction fills the tag like any other field:
 
 ```nupp:fragment
-local s: Shape = Circle{kind = "circle", radius = 2}
+local s: Shape = Circle({kind = "circle", radius = 2})
 ```
 
 The tag is an ordinary field, so it survives to run time and a `print` of the

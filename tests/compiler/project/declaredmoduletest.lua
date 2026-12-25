@@ -273,18 +273,147 @@ export = setmetatable(legacy, {__call = function(self, value) return self.add(va
     )
 end
 
-function M.rejectsWrongCanonicalNameAndTopLevelReturn()
-    withProject({["src/right.nupp"] = "module wrong\nreturn {}\n",}, function(dir)
+function M.rejectsWrongCanonicalNameAndEarlyReturn()
+    withProject({["src/right.nupp"] = "module wrong\nif ... then\n    return {}\nend\n",}, function(dir)
         local path = dir .. "/src/right.nupp"
         local parsed = parser.parse(readFile(path), path)
         local diags = check.check(parsed, path, projectEnv(dir))
         assert(diags[1] and diags[1].msg:find("canonical module name", 1, true))
         local sawReturn = false
         for _, diag in ipairs(diags) do
-            sawReturn = sawReturn or diag.msg:find("no top-level return", 1, true) ~= nil
+            sawReturn = sawReturn or diag.msg:find("at the end of the file", 1, true) ~= nil
         end
-        assert(sawReturn, "declared modules reject a return table")
+        assert(sawReturn, "a module returns its value only at the end of the file")
     end)
+end
+
+-- Requires a project's module and calls one of its functions with the project's loader
+-- still installed, since a qualified path is required where the call reaches it.
+local function callFrom(dir, name, member)
+    package.loaded[name] = nil
+    local removeLoader = installProject(projectEnv(dir))
+    local ok, value = pcall(function()
+        return require(name)[member]()
+    end)
+    removeLoader()
+    package.loaded[name] = nil
+    assert(ok, value)
+
+    return value
+end
+
+function M.aFileExportsWithoutAModuleLine()
+    withProject(
+        {
+            [
+                "src/linefree/shapes.nupp"
+            ] = [[
+export record Point
+   x: integer
+end
+
+export function at(x: integer): Point
+   return Point(x = x)
+end
+]],
+            ["src/linefreeuser.nupp"] = "export function x(): integer\n   return linefree.shapes.at(42).x\nend\n",
+        },
+        function(dir)
+            local env = projectEnv(dir)
+            for _, name in ipairs({"linefree/shapes", "linefreeuser"}) do
+                local path = dir .. "/src/" .. name .. ".nupp"
+                local diags = check.check(parser.parse(readFile(path), path), path, env)
+                testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
+            end
+            testAssert.eq(callFrom(dir, "linefreeuser", "x"), 42, "the path names the module")
+        end
+    )
+end
+
+function M.aReturnedValueIsTheDeclaredModulesValue()
+    for name, opening in pairs({namedholder = "module namedholder\n", bareholder = ""}) do
+        withProject(
+            {
+                [
+                    "src/" .. name .. ".nupp"
+                ] = opening
+                .. [[
+export type Count = integer
+local holder = {}
+
+function holder.two(): Count
+   return 2
+end
+
+return holder
+]],
+            },
+            function(dir)
+                local path = dir .. "/src/" .. name .. ".nupp"
+                local parsed = parser.parse(readFile(path), path)
+                local diags, _, exports = check.check(parsed, path, projectEnv(dir))
+                testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
+                assert(exports.types.Count, "an erased export sits beside the returned value")
+                assert(exports.values.two, "the returned table's members are the module's")
+                testAssert.eq(callFrom(dir, name, "two"), 2)
+            end
+        )
+    end
+end
+
+function M.aValueCarryingExportIsRefusedBesideAReturnedValue()
+    withProject({["src/m.nupp"] = "local api = {}\n\nexport const ANSWER = 42\n\nreturn api\n"}, function(dir)
+        local path = dir .. "/src/m.nupp"
+        local diags = check.check(parser.parse(readFile(path), path), path, projectEnv(dir))
+        testAssert.eq(#diags, 1)
+        testAssert.eq(diags[1].code, "NUPP2143")
+    end)
+end
+
+function M.aFileOutsideEveryIncludeRootExports()
+    withProject({["scripts/tool.nupp"] = "export const ANSWER = 42\n"}, function(dir)
+        local path = dir .. "/scripts/tool.nupp"
+        local diags, _, exports = check.check(parser.parse(readFile(path), path), path, projectEnv(dir))
+        testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
+        assert(exports.values.ANSWER, "an anonymous module keeps its exports")
+    end)
+end
+
+function M.cyclesKeepTheirTypesWithoutModuleLines()
+    withProject(
+        {
+            [
+                "src/a.nupp"
+            ] = [[
+const b = require("b")
+export function fromA(value: integer): integer
+   return b.fromB(value)
+end
+]],
+            [
+                "src/b.nupp"
+            ] = [[
+const a = require("a")
+export function fromB(value: integer): integer
+   return value + 1
+end
+export function throughA(value: integer): integer
+   return a.fromA(value)
+end
+export function wrong(): string
+   return a.fromA(1)
+end
+]],
+        },
+        function(dir)
+            local inc = incremental.new(dir, {config = qualifiedPaths()})
+            local first = inc.checkFile(dir .. "/src/a.nupp")
+            testAssert.eq(#first.diags, 0, first.diags[1] and first.diags[1].msg)
+            local second = inc.checkFile(dir .. "/src/b.nupp")
+            testAssert.eq(#second.diags, 1, "only the integer returned as a string is wrong")
+            testAssert.eq(second.diags[1].line, 9)
+        end
+    )
 end
 
 function M.recursiveChecksUsePublishedInterfacesInsteadOfAny()
@@ -521,7 +650,7 @@ module sample
 end
 
 function M.moduleWordsRemainContextualNames()
-    local parsed = parser.parse("export = function() end\nexport()\nmodule('legacy')\n", "names.lua")
+    local parsed = parser.parse("export = function() end\nexport()\nmodule(\"legacy\")\n", "names.lua")
     testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
     testAssert.eq(parsed.root.blocks[1].stats[1].kind, "assignStmt")
     testAssert.eq(parsed.root.blocks[1].stats[2].kind, "callStmt")
@@ -1235,9 +1364,9 @@ interface methods.Named
 end
 function methods.derivedName(): string return "derived" end
 @comptime function methods.NamedRecord(_info: types.derive.Info): types.derive.Result<methods.Named>
-    return types.derive.implement{methods = {name = types.derive.forward{
+    return types.derive.implement({methods = {name = types.derive.forward({
         helper = types.derive.helper(methods, "derivedName"), arguments = {},
-    }}}
+    })}})
 end
 local argv: {string} = {"one", "two"}
 export = setmetatable(argv, {__index = methods})

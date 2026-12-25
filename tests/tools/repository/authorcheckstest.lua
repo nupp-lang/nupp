@@ -466,6 +466,42 @@ function M.aRemovedExportStillNamedInTheDocsFails()
     test(joined(found):find("docs/w.md:4: names `widget.draw`", 1, true))
 end
 
+function M.aContractSectionOrMemberSpecNeedsItsConformanceCase()
+    local contract, order = "specs/design/planning/rewrite-core/core.md", "specs/todo/planning/rewrite-core.md"
+    local design = "# Core\n\n## Goals\n\n### Speed\n\n## Design\n\n### Numbers\n"
+
+    local function row(names)
+        return "| Stage | Specs |\n| 1 | rewrite-core and its member specs: "
+            .. names
+            .. " as their phases write them | x |\n"
+    end
+
+    local cases = 'tests/conformance/core/t.nupp:3:local LATER = {pending = "regions"}\n'
+        .. 'tests/conformance/core/t.nupp:6:    "core#numbers",\n'
+    local function found(head, base)
+        local ctx = context({{"git grep", cases}})
+        local answer = text.conformance(fixture(base, head), ctx)
+
+        return answer, #ctx.ran
+    end
+
+    local missing = found({[contract] = design .. "\n### Regions\n\n### Rejected alternatives\n"}, {
+        [contract] = design
+    })
+    test.eq(joined(missing), "core#regions has no conformance case (tests/conformance/core)")
+    test.eq(joined(found({[contract] = design .. "More.\n"}, {[contract] = design})), "")
+    test.eq(joined(found({[order] = row("gates, then nogc and regions")}, {[order] = row("gates")})), "")
+    test(
+        joined(
+            found({[order] = row("gates and nogc")}, {
+                [order] = row("gates")
+            })
+        ):find("t.nupp:3: regions is not a member spec", 1, true)
+    )
+    local _, ran = found({["specs/todo/t/s.md"] = "b\n"}, {["specs/todo/t/s.md"] = "a\n"})
+    test.eq(ran, 0, "other changes read no suite")
+end
+
 function M.anAddedSpecLineHoldsNoHistoryNote()
     local c = fixture({["specs/todo/t/s.md"] = "This was Superseded long ago.\n"}, {
         [
@@ -795,7 +831,7 @@ function M.eachPublicSurfaceAChangeTouchesIsFlaggedByName()
             ["src/nupp/compiler/vm/corelibrary.nupp"] = '{name = "SNAP", id = 9, call = "x"},\n',
             ["src/nupp/tools/run.nupp"] = 'local a = os.getenv("NUPP_OLD")\nlocal b = os.getenv("NUPP_MOVED")\n',
             ["src/nupp/tools/other.nupp"] = "local c = 1\n",
-            ["src/os/path.nupp"] = "export function join(): string return '' end\n",
+            ["src/os/path.nupp"] = "export function join(): string return \"\" end\n",
             ["src/nupp/tools/cli/duplicates.nupp"] = SCHEMA,
             ["src/nupp/tools/cli/plain.nupp"] = SCHEMA,
             ["bin/old-tool"] = "x\n",
@@ -808,7 +844,7 @@ function M.eachPublicSurfaceAChangeTouchesIsFlaggedByName()
             ["src/nupp/compiler/vm/corelibrary.nupp"] = '{name = "SNAP", id = 10, call = "x"},\n',
             ["src/nupp/tools/run.nupp"] = 'local a = os.getenv("NUPP_NEW")\n',
             ["src/nupp/tools/other.nupp"] = 'local c = os.getenv("NUPP_MOVED")\n',
-            ["src/os/path.nupp"] = "export function join(): string return '' end\nexport function split(): nil end\n",
+            ["src/os/path.nupp"] = "export function join(): string return \"\" end\nexport function split(): nil end\n",
             ["src/nupp/tools/cli/duplicates.nupp"] = SCHEMA:gsub('ok = {type = "boolean"},', 'ok = {type = "string"},'),
             ["src/nupp/tools/cli/plain.nupp"] = SCHEMA:gsub("local other = 1", "local other = 2"),
             ["tests/tools/envtest.lua"] = 'os.getenv("NUPP_TEST_ONLY")\n',
@@ -970,7 +1006,7 @@ function M.aDocClaimComparesSpacesLooselyAndTakesDotsAndNotes()
         body = {
             "print(a, b)       --> 1 two",
             "print(tostring({})) --> table: 0x... -- an address",
-            "print(debug.traceback(co, 'where'))  --> where",
+            "print(debug.traceback(co, \"where\"))  --> where",
             "--> stack traceback:",
             "print(x) -- 1 here",
         },
@@ -1001,7 +1037,7 @@ function M.aMarkedDocBlockDoesNotRunAndAnUnmarkedOneDoes()
         "```",
         "````",
         "```lua [nupp.lua]",
-        "return {include = {'src'}}",
+        "return {include = {\"src\"}}",
         "```",
         "```nupp",
         "print(1)",

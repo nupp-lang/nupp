@@ -113,8 +113,8 @@ end
 -- the program raised.
 local function runReference(cases)
     local driver = {
-        "local function show(v) return (math.type(v) or type(v)) .. ':' .. tostring(v) end",
-        "local function step() error('step limit', 0) end"
+        "local function show(v) return (math.type(v) or type(v)) .. \":\" .. tostring(v) end",
+        "local function step() error(\"step limit\", 0) end"
     }
     for _, case in ipairs(cases) do
         driver[#driver + 1] = "do"
@@ -131,11 +131,11 @@ local function runReference(cases)
             end
             driver[
                 #driver + 1
-            ] = "if ok then debug.sethook(step, '', 100000000) local fine, v = pcall(f, " .. table.concat(
+            ] = "if ok then debug.sethook(step, \"\", 100000000) local fine, v = pcall(f, " .. table.concat(
                 values,
                 ", "
             )
-                .. ") debug.sethook() io.write(fine and show(v) or ('error:' .. tostring(v)), '\\n') else io.write('error:', tostring(f), '\\n') end"
+                .. ") debug.sethook() io.write(fine and show(v) or (\"error:\" .. tostring(v)), \"\\n\") else io.write(\"error:\", tostring(f), \"\\n\") end"
         end
         driver[#driver + 1] = "end"
     end

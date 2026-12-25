@@ -1162,7 +1162,7 @@ view:close()
         escape:format("Reader", "reader"),
         escape:format("Writer", "writer"),
         closedUnder:format("reader", "read(1)"),
-        closedUnder:format("writer", "write('x')"),
+        closedUnder:format("writer", "write(\"x\")"),
         [[
 local function escape(): affine(io.Lines)
     local file = assert(io.open("input.bin", "rb"))

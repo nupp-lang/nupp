@@ -121,7 +121,7 @@ local dynamic = layout:binding()
 local documentBinding = smithy.binding(shape)
 local dates = json.codec(smithy.policy(false, true))
 local epochs = json.codec(smithy.policy(true, false))
-local source = '{"Name":"Ada & Bob","token":"secret","created":"1970-01-01T00:00:02Z","payload":[null,true]}'
+local source = "{\"Name\":\"Ada & Bob\",\"token\":\"secret\",\"created\":\"1970-01-01T00:00:02Z\",\"payload\":[null,true]}"
 local value = dates:decode(typed, source)
 local slots = dates:decode(dynamic, source)
 local doc = dates:decode(documentBinding, source)
@@ -140,7 +140,7 @@ assert2(routing.query(parameters:encode(typed, value)) == "name=Ada%20%26%20Bob"
 assert2(routing.query(parameters:encode(dynamic, slots)) == "name=Ada%20%26%20Bob")
 assert2(routing.query(parameters:encode(documentBinding, doc)) == "name=Ada%20%26%20Bob")
 local bodyBytes = body:encode(typed, value)
-assert2(bodyBytes == '{"created":2,"payload":[null,true]}')
+assert2(bodyBytes == "{\"created\":2,\"payload\":[null,true]}")
 assert2(body:encode(dynamic, slots) == bodyBytes and body:encode(documentBinding, doc) == bodyBytes)
 assert2(
     not pcall(function(): nil
@@ -181,9 +181,12 @@ local apiModel = api.model()
 local apiBinding = api.binding(apiModel)
 local apiJson = json.codec(api.policy("request"))
 for iteration = 1, 2 do
-    local ordinary = apiJson:decode(apiBinding, '{"name":"other","secret":"hidden","payload":7,"extra":true}')
+    local ordinary = apiJson:decode(
+        apiBinding,
+        "{\"name\":\"other\",\"secret\":\"hidden\",\"payload\":7,\"extra\":true}"
+    )
     assert2(ordinary.name == "other" and ordinary.additional.extra ~= nil)
     assert2(dates:encode(typed, value) == source)
-    assert2(apiJson:encode(apiBinding, ordinary):find('"extra":true', 1, true))
+    assert2(apiJson:encode(apiBinding, ordinary):find("\"extra\":true", 1, true))
     assert2(epochs:decode(dynamic, epochs:encode(typed, value)):get(nameSlot) == value.name)
 end

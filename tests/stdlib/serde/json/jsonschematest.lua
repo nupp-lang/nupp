@@ -228,7 +228,9 @@ end
 function M.docOutputMatchesItsSchema()
     local dir = tempProject({
         ["nupp.lua"] = 'return {include = {"."}}\n',
-        ["good.nupp"] = "--- A point in the plane.\nglobal record Point\n" .. "    x: number\nend\n"
+        [
+            "good.nupp"
+        ] = "local good = {}\n\n--- A point in the plane.\nrecord good.Point\n    x: number\nend\n\nreturn good\n"
     })
     local decoded = agrees(dir, "doc --kind markdown -o out/api.md")
     assert(decoded.kind == "markdown", "what was produced is reported")

@@ -252,7 +252,7 @@ one:
 ```nupp:fragment
 @comptime
 function M.Component(info: types.derive.Info): types.derive.Result<M.Value>
-    return types.derive.implement {data = {component = {name = info.qualifiedname}}}
+    return types.derive.implement ({data = {component = {name = info.qualifiedname}}})
 end
 
 function M.find(name: string): Type<unknown>?
@@ -278,14 +278,14 @@ reads it with `types.derive.file`:
 @comptime
 function M.derive(info: types.derive.Info): types.derive.Result<M.Inspect>
     local schema = types.derive.file("schemas/inspect.txt")
-    return types.derive.implement {
+    return types.derive.implement ({
         methods = {
-            inspect = types.derive.forward {
+            inspect = types.derive.forward ({
                 helper = types.derive.helper(M, "renderschema"),
                 arguments = {types.derive.constant(schema)},
-            },
+            }),
         },
-    }
+    })
 end
 ```
 
@@ -310,17 +310,17 @@ result interface. Parameter names are non-empty and unique, and every recipe
 array is dense.
 
 ```nupp:fragment
-return types.derive.implement {
+return types.derive.implement ({
     methods = {
-        inspect = types.derive.forward {
+        inspect = types.derive.forward ({
             helper = types.derive.helper(M, "renderrecord"),
             arguments = {
                 types.derive.constant(names),
                 types.derive.array(values),
             },
-        },
+        }),
     },
-}
+})
 ```
 
 Both forms lower through `forward.v1`, which names one ordinary runtime helper

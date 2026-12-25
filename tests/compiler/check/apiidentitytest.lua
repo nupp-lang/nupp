@@ -286,14 +286,14 @@ export const answer: integer = 17
 export type Debug = nupp.__Debug
 @comptime
 export function debug(info: types.derive.Info): types.derive.Result<types.Debug>
-    return types.derive.implement{
+    return types.derive.implement({
         methods = {
-            debug = types.derive.forward{
+            debug = types.derive.forward({
                 helper = types.derive.helper(types, "render"),
                 arguments = {types.derive.receiver()},
-            },
+            }),
         },
-    }
+    })
 end
 export function render(value: any): string return "ready" end
 ]],

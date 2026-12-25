@@ -205,7 +205,7 @@ local function hint(text: string, palette: terminalhighlight.Palette): string
     local out: {string} = {}
     local cursor = 1
     while true do
-        local opens, closes = text:find('"[^"]*"', cursor)
+        local opens, closes = text:find("\"[^\"]*\"", cursor)
         if opens == nil then
             break
         end

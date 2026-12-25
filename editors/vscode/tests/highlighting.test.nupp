@@ -40,13 +40,6 @@ local sealed interface Token
 --                     ^^^^^ entity.name.type.nupp
 end
 
-global sealed interface Exported
--- <- storage.modifier.global.nupp
---     ^^^^^^ keyword.control.nupp
---            ^^^^^^^^^ storage.type.declaration.nupp
---                      ^^^^^^^^ entity.name.type.nupp
-end
-
 local record Factory<P...>
    constructor(self, ...: P...)
 -- ^^^^^^^^^^^ storage.type.function.nupp
@@ -128,13 +121,6 @@ record ProjectTask
    id: uint32
 end
 
-global struct ProjectPoint
--- <- storage.modifier.global.nupp
---     ^^^^^^ storage.type.declaration.nupp
---            ^^^^^^^^^^^^ entity.name.type.nupp
-   x: float
-end
-
 local type ProjectId = uint64
 -- <- storage.modifier.local.nupp
 --    ^^^^ storage.type.declaration.nupp
@@ -144,9 +130,9 @@ local function render(task: Task): string
 -- <- storage.modifier.local.nupp
 --    ^^^^^^^^ storage.type.function.nupp
 --             ^^^^^^ entity.name.function.nupp
-   local suffix = task.title ~= '' and `title: ${task.title}` or 'none'
+   local suffix = task.title ~= "" and `title: ${task.title}` or "none"
 --                           ^^ keyword.operator.nupp
---                              ^^ string.quoted.single.nupp
+--                              ^^ string.quoted.double.nupp
 --                                     ^^^^^^^^^^^^^^^^^^^^^ string.quoted.other.interpolated.nupp
 --                                             ^^ punctuation.section.interpolation.begin.nupp
 --                                               ^^^^ source.nupp.embedded
@@ -323,15 +309,8 @@ type shapes.Drawable = shapes.Point
 --   ^^^^^^ entity.name.namespace.nupp
 --          ^^^^^^^^ entity.name.type.nupp
 
-local ready = !done && (left || right) != none
---            ^ keyword.operator.nupp
---                  ^^ keyword.operator.nupp
---                           ^^ keyword.operator.nupp
---                                     ^^ keyword.operator.nupp
-
-local reply = handler?.:respond?.(payload) ?? fallback
+local reply = handler?.:respond(payload) ?? fallback
 --                   ^^ keyword.operator.nupp
---                             ^^ keyword.operator.nupp
 --                                         ^^ keyword.operator.nupp
 
 local type Events<T> = {

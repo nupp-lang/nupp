@@ -298,8 +298,8 @@ complete.completionKinds = {
     module = 9,
     keyword = 14,
     type = 25,
-    struct = 22,
-    interface = 8,
+    ["struct"] = 22,
+    ["interface"] = 8,
     typeParameter = 25,
 }
 
@@ -318,7 +318,6 @@ complete.completionWords = {
     "false",
     "for",
     "function",
-    "global",
     "goto",
     "if",
     "in",
@@ -354,7 +353,7 @@ complete.completionWords = {
 
 -- Kinds that can stand where a type is expected. A value's name there completes to
 -- something the checker will refuse, so it is not offered.
-local TYPE_KINDS = {type = true, struct = true, interface = true, typeParameter = true,}
+local TYPE_KINDS = {type = true, ["struct"] = true, ["interface"] = true, typeParameter = true,}
 
 --- The module path being written in a short quoted `require` argument. Nil everywhere
 --- else. Completion is asked before the string or call necessarily parses, so this is
@@ -573,8 +572,8 @@ function complete.install(s: complete.Session, nav: complete.Navigation): comple
                 end
             end
             if inComptime and not t and not moduleName then
-                local global = s.inc.env.globals and s.inc.env.globals[context.path[1]]
-                t = global and global.t or nil
+                local globalValue = s.inc.env.globals and s.inc.env.globals[context.path[1]]
+                t = globalValue and globalValue.t or nil
                 for index = 2, #context.path do
                     local member = membersOf(t, doc.result.moduleName)[context.path[index]]
                     t = member and member.type or nil
@@ -630,24 +629,6 @@ function complete.install(s: complete.Session, nav: complete.Navigation): comple
         end
         for name, t in pairs(s.inc.env.globalTypes or {}) do
             add(name, "type", t, s.inc.env.globalTypeDefs and s.inc.env.globalTypeDefs[name], 2)
-        end
-        if not inComptime and s.inc.env.ensureProjectIndex then
-            -- Only a global can be written as it stands. A module member is reached
-            -- through the table it was declared on, so offering its bare name would
-            -- complete to something that does not resolve.
-            local index = s.inc.env.ensureProjectIndex(s.inc.env)
-            for name, entries in pairs(index.byName or {}) do
-                local entry = entries[1]
-                if #entries == 1 and entry.visibility == "global" then
-                    add(
-                        name,
-                        entry.kind == "struct" and "struct" or entry.kind == "interface" and "interface" or "type",
-                        entry.type,
-                        entry.definition,
-                        2
-                    )
-                end
-            end
         end
         local roots: {boolean} = {}
         for moduleName in pairs(s.inc.projectIndex().declaredModules or {}) do

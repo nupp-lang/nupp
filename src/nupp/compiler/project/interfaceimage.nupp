@@ -290,7 +290,7 @@ export function encode(semantics: {[string]: any}, options: EncodeOptions?): (an
         end
         local entry = {
             name = moduleName,
-            interface = addRoot(semantic.interface and semantic.interface.type or T.unknown),
+            ["interface"] = addRoot(semantic["interface"] and semantic["interface"].type or T.unknown),
             types = {},
             values = {},
             typeDefs = copyDefinitions(exports.typeDefs),
@@ -723,7 +723,7 @@ export function encode(semantics: {[string]: any}, options: EncodeOptions?): (an
         return nil, "module interface root is not a tuple"
     end
     for _, entry in ipairs(entries) do
-        entry.interface = tuple.members[entry.interface]
+        entry["interface"] = tuple.members[entry["interface"]]
         for _, exported in ipairs(entry.types) do
             exported.root = tuple.members[exported.root]
         end
@@ -1547,8 +1547,10 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
         semantics[
             entry.name
         ] = {
-            interface = {
-                type = build(entry.interface),
+            [
+                "interface"
+            ] = {
+                type = build(entry["interface"]),
                 nominalEffectFingerprint = entry.nominalEffectFingerprint,
                 deriveInterfaceFingerprint = entry.deriveInterfaceFingerprint,
             },

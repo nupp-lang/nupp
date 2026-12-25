@@ -34,7 +34,7 @@ local function stablejson(value: any): string
     local id = value.PointerId
     if type(id) == "table" and next(value, "PointerId") == nil then
         assert(#id == 1 and math.tointeger(id[1]) ~= nil and id[1] > 0, "invalid fixture resource ID")
-        return '{"PointerId":[' .. tostring(id[1]) .. ',1]}'
+        return "{\"PointerId\":[" .. tostring(id[1]) .. ",1]}"
     end
     local records: {string} = {}
     if json.isarray(value) then
