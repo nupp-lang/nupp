@@ -147,7 +147,7 @@
     {"suite": "fmtwidthtest", "path": "tests/tools/fmt/fmtwidthtest.lua", "outcome": "passed", "tests": 42, "passed": 42, "failed": 0},
     {"suite": "functioncleanuptest", "path": "tests/functioncleanuptest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "generatedloadtest", "path": "tests/integration/runtime/generatedloadtest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
-    {"suite": "gpudevicetest", "path": "tests/stdlib/io/gpu/gpudevicetest.lua", "outcome": "no-report", "cause": "\tsrc/nupp/runtime/provider/wgpumemory.nupp: tagged graph: unresolved lexical or external value: name WGPUStringView at src/nupp/runtime/provider/wgpumemory.nupp", "first": "\tsrc/nupp/runtime/provider/wgpumemory.nupp: tagged graph: unresolved lexical or external value: name WGPUStringView at src/nupp/runtime/provider/wgpumemory.nupp:360 at src/nupp/runtime/provider/wgpumemory.nupp:360:23"},
+    {"suite": "gpudevicetest", "path": "tests/stdlib/io/gpu/gpudevicetest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "gputest", "path": "tests/stdlib/io/gpu/gputest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "graphcallfronttest", "path": "tests/graphcallfronttest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "graphclosuretest", "path": "tests/graphclosuretest.lua", "outcome": "passed", "tests": 11, "passed": 11, "failed": 0},

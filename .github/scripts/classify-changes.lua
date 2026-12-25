@@ -269,7 +269,9 @@ local rules = {
         {"tests"},
         {
             ["tests/tools/packaging/pages-current.test.mjs"] = true,
-            ["tests/stdlib/io/gpu/gpudevicetest.lua"] = true,
+            ["tests/stdlib/io/gpu/gpudevicetest.nupp"] = true,
+            ["tests/stdlib/io/gpu/gpuspirvtest.nupp"] = true,
+            ["tests/stdlib/io/gpu/gpusupport.nupp"] = true,
             ["tests/tools/toolchain/wgpunativepintest.mjs"] = true,
             ["tests/fixtures/wgpu/abi.c"] = true,
             ["tests/fixtures/naga-panic.spv"] = true
