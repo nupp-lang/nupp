@@ -1,0 +1,256 @@
+--[[
+`@inline` calls, expanded in the checked tree before the program graph describes it.
+
+A call of an `@inline` function becomes an expression block: the parameters bound to
+the arguments, then a copy of the checked body, whose `return`s give the block its
+value. Everything after the checker then sees ordinary statements of the function the
+call is in: its captures, callsites, owners and cleanups are found as those of code
+written there, and nothing is called in the interpreter either.
+
+A copy has declarations of its own. Each expansion copies the body's syntax, the
+definitions its tokens declare and the checker's records of them (an owner, its scope
+entry), and shares everything else: types, and the definitions the body reads from
+outside. The checker has refused what could not be expanded
+(`nupp.compiler.check.inlining`), so an expansion always ends.
+
+The node stays the call's own table, so whatever names it (the statement it is in, an
+owner it makes) still does. Its fields as a block:
+
+- `kind` is `doExpr`, with `inlined` set;
+- `binding`, a `localStmt` of the parameters, nil for a function of none;
+- `taken`, the owners among the parameters, each with the index it is bound at;
+- `body`, the copied block;
+- `inlineWidth`, how many values the place it stands in takes, where that is not one.
+]]
+module nupp.compiler.vm.inlineexpansion
+
+local cst = require("nupp.compiler.syntax.cst")
+local tokenarena = require("nupp.compiler.syntax.tokenarena")
+local namedarguments = require("nupp.compiler.vm.namedarguments")
+
+-- How far an annotation is followed to find whether it names what is copied.
+const REACH = 3
+
+-- What a call keeps when it becomes a block: its value's type, and the records of
+-- the owner that value may be.
+const KEPT: {
+    [string]: boolean
+} = {
+    inferredType = true,
+    statementOwner = true,
+    automaticOwnerMove = true,
+    automaticOwnerReinit = true,
+    temporaryConsumed = true,
+    temporaryStatementCleanup = true,
+    capabilityFacts = true,
+    unstableFact = true,
+}
+
+-- Every node and token of the syntax under `node`.
+local function gather(node: any, into: {[any]: boolean}): nil
+    if type(node) ~= "table" or into[node] then
+        return
+    end
+    into[node] = true
+    if cst.isToken(node) then
+        return
+    end
+    for _, child in ipairs(node) do
+        gather(child, into)
+    end
+    if node.kind == "block" then
+        for _, stat in ipairs(node.stats or {}) do
+            gather(stat, into)
+        end
+    end
+end
+
+-- A copy of function body `body`, declared by statement `declared`.
+local function copied(body: any, declared: any): any
+    local syntax: {[any]: boolean} = {}
+    gather(body, syntax)
+    local copies: {[any]: any} = {}
+
+    -- Whether `value`, an annotation, names any of the syntax copied.
+    local reaches: function(any, integer): boolean
+    reaches = function(value: any, depth: integer): boolean
+        for _, part in pairs(value) do
+            if type(part) == "table" then
+                if syntax[part] then
+                    return true
+                elseif depth > 1 and part.tag == nil and part ~= declared and reaches(part, depth - 1) then
+                    return true
+                end
+            end
+        end
+
+        return false
+    end
+
+    local function copies_(value: any): boolean
+        if syntax[value] then
+            return true
+        elseif value.tag ~= nil or value == declared or cst.isToken(value) then
+            return false
+        elseif value.lexical ~= nil then
+            -- A definition is copied with the token that declares it.
+            return value.token ~= nil and syntax[value.token] == true
+        elseif value.definition ~= nil and value.kind == nil then
+            -- So is the scope entry of one.
+            local token = value.definition.token
+            return token ~= nil and syntax[token] == true
+        end
+
+        return reaches(value, REACH)
+    end
+
+    local copy: function(any): any
+    copy = function(value: any): any
+        if type(value) ~= "table" then
+            return value
+        end
+        local made = copies[value]
+        if made ~= nil then
+            return made
+        elseif not copies_(value) then
+            copies[value] = value
+            return value
+        end
+        if cst.isToken(value) then
+            -- A token reads its place and text from its file's columns.
+            local token: {[any]: any} = tokenarena.copy(value)
+            copies[value] = token
+            for key, part in pairs(token) do
+                token[key] = copy(part)
+            end
+
+            return token
+        end
+        made = {}
+        copies[value] = made
+        for key, part in pairs(value) do
+            made[copy(key)] = copy(part)
+        end
+
+        return setmetatable(made, getmetatable(value))
+    end
+
+    return copy(body)
+end
+
+-- How many values the last expression of statement `stat` gives it, when that
+-- expression is a call: what is left of the names a `local` or an assignment has,
+-- or every result of `body` for a `return`.
+local function wanted(stat: any, body: any): integer
+    local exprs = stat.exprs
+    local results = body.signatureType and #(body.signatureType.rets or {}) or 1
+    if results < 2 then
+        return 1
+    elseif stat.kind == "localStmt" then
+        return math.max(1, #stat.names - #exprs + 1)
+    elseif stat.kind == "assignStmt" then
+        return math.max(1, #stat.targets - #exprs + 1)
+    end
+
+    return results
+end
+
+-- Makes `call` the block that calling the function `declared` declares runs.
+local function expand(call: any, declared: any, width: integer): nil
+    namedarguments.normalize(call)
+    local exprs = call.args.exprs or {}
+    local anchor: any = tokenarena.copy(cst.firstToken(call))
+    -- Where the call was written, which declares and reads nothing.
+    anchor.definition = nil
+    local body = copied(declared.body, declared)
+    -- It is a call record no more, whose fields are typed.
+    setmetatable(call, nil)
+    for key in pairs(call) do
+        if not KEPT[key as string] then
+            call[key] = nil
+        end
+    end
+    call.kind, call.inlined, call[1] = "doExpr", true, anchor
+    if #body.params > 0 then
+        local names: {any} = {}
+        for index, param in ipairs(body.params) do
+            names[index] = param.name
+        end
+        local binding: any = {kind = "localStmt", names = names, types = {}, exprs = exprs, anchor}
+        for _, name in ipairs(names) do
+            binding[#binding + 1] = name
+        end
+        for _, expr in ipairs(exprs) do
+            binding[#binding + 1] = expr
+        end
+        call.binding, call[#call + 1] = binding, binding
+    end
+    for _, owner in ipairs(body.takenParameters or {}) do
+        for index, param in ipairs(body.params) do
+            if param.name == owner.token then
+                call.taken = call.taken or {}
+                call.taken[#call.taken + 1] = {index = index, owner = owner}
+            end
+        end
+    end
+    call.body, call[#call + 1] = body.body, body.body
+    call.inlineWidth = width > 1 and width or nil
+end
+
+-- The `@inline` functions under `node`, by the definition their name declares.
+local function declarations(node: any, into: {[any]: any}): nil
+    if cst.isToken(node) then
+        return
+    end
+    if node.kind == "localFuncStmt" and node.body and node.body.declaredInline and node.name.definition then
+        into[node.name.definition] = node
+    end
+    for _, child in ipairs(node) do
+        declarations(child, into)
+    end
+end
+
+--- Expands every call of an `@inline` function in the checked tree `root`. A
+--- tree expanded before holds none.
+export function apply(root: any): nil
+    local inline: {[any]: any} = {}
+    declarations(root, inline)
+    if next(inline) == nil then
+        return
+    end
+
+    local visit: function(any, integer): nil
+    visit = function(node: any, width: integer): nil
+        if cst.isToken(node) then
+            return
+        end
+        local callee = node.kind == "call" and node.obj or nil
+        while callee ~= nil and callee.kind == "paren" do
+            callee = callee.expr
+        end
+        local declared = callee ~= nil and callee.kind == "name" and inline[callee.token.definition] or nil
+        if declared ~= nil then
+            expand(node, declared, width)
+        end
+        local last: any = nil
+        if node.kind == "localStmt" or node.kind == "assignStmt" or node.kind == "returnStmt" then
+            local expr = node.exprs and node.exprs[#node.exprs] or nil
+            local target = expr ~= nil
+                and expr.kind == "call"
+                and expr.obj.kind == "name"
+                and inline[expr.obj.token.definition]
+                or nil
+            if target ~= nil then
+                last = expr
+                visit(expr, wanted(node, target.body))
+            end
+        end
+        for _, child in ipairs(node) do
+            if child ~= last then
+                visit(child, 1)
+            end
+        end
+    end
+
+    visit(root, 1)
+end

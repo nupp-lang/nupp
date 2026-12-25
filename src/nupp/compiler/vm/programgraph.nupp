@@ -7,6 +7,7 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local types = require("nupp.compiler.types")
 local analysis = require("nupp.compiler.analysis")
 local graph = require("nupp.compiler.vm.graph")
+local inlineexpansion = require("nupp.compiler.vm.inlineexpansion")
 local construction = require("nupp.compiler.vm.construction")
 local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 local builtinextensions = require("nupp.compiler.builtinextensions")
@@ -999,6 +1000,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         end
         local parsed = need(input.parsed, "checked parse required")
         need(parsed.root and parsed.symbols and parsed.moduleName == input.name, "checked module identity required")
+        inlineexpansion.apply(parsed.root)
         -- A record passed where a `Type<T>` is taken (`serde.binding(Show)`)
         -- carries its reflection blueprint, in a module as in a chunk. Each
         -- blueprint holds every declaration its record reaches, so a module
@@ -2687,6 +2689,10 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 cleanupToken(owner.body, taken.type, taken.token or cst.firstToken(node) or cst.firstToken(owner.body))
             end
         end
+        -- Nor is one an `@inline` call gave the block it became.
+        for _, taken in ipairs(node.taken or {}) do
+            cleanupToken(node.binding, taken.owner.type, cst.firstToken(node))
+        end
         -- A generic function keeps the pack it leaves without handing on.
         if node == owner.body.body and owner.body.handsPack then
             p.cleanupOwners[owner.id] = p.cleanupOwners[owner.id] or "pack"
@@ -3126,45 +3132,6 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             seen[stringbase.name] = eagerLoad(currentChunk, stringbase, cst.firstToken(module.parsed.root), true)
         end
         collect(module.parsed.root, currentChunk)
-    end
-    -- An `@inline` function's body runs in each function that calls it, which
-    -- so captures what the body reads from outside.
-    local inlineCalls: {[any]: {any}} = {}
-    local expanded: {[any]: boolean} = {}
-
-    local function captureInlined(owner: any): nil
-        if expanded[owner] then
-            return
-        end
-        expanded[owner] = true
-        for _, target in ipairs(inlineCalls[owner] or {}) do
-            -- What it calls inline first, whose captures are then its own.
-            captureInlined(target)
-            for _, item in ipairs(target.captures) do
-                local b = p.bindings[item.binding + 1]
-                if b.owner ~= owner.id then
-                    capture(owner, b, nil)
-                end
-            end
-        end
-    end
-
-    for _, call in ipairs(p.calls) do
-        local callee = call.node.kind == "call" and call.node.obj
-        while callee and callee.kind == "paren" do
-            callee = callee.expr
-        end
-        local definition = callee and callee.kind == "name" and callee.token.definition
-        local target = definition and p.functionsByDefinition[definition]
-        if target and target.body.declaredInline then
-            local owner = p.owners[call.owner + 1]
-            local targets: {any} = inlineCalls[owner] or {}
-            targets[#targets + 1] = target
-            inlineCalls[owner] = targets
-        end
-    end
-    for _, owner in ipairs(p.owners) do
-        captureInlined(owner)
     end
     for _, b in ipairs(p.bindings) do
         local required = b.definition.requiredModule

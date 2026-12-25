@@ -59,6 +59,8 @@ export function rewrite(c: state.Checker, stat: any): boolean
             break
         end
     end
+    -- It is a generic loop's record no more, whose fields are typed.
+    setmetatable(stat, nil)
     stat.kind = "fornumStmt"
     stat.var, stat.start, stat.stop = stat.names[1], start, stop
     stat.names, stat.exprs = nil, nil

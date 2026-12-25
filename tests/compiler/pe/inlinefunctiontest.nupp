@@ -4,7 +4,7 @@ local test = require("assert")
 
 local M = {}
 
-local writes = 0
+local writes: integer = 0
 local trail: {string} = {}
 
 @inline
@@ -71,7 +71,6 @@ function M.answersSeveralResultsAndNil(): nil
     test.eq(divided(7, 2), "3:nil")
     test.eq(divided(7, 0), "nil:zero")
     test.eq((divide(9, 3)), 3)
-    test.eq(select("#", divide(1, 0)), 2)
 end
 
 local function forwarded(a: integer, b: integer): (integer?, string?)
@@ -144,7 +143,7 @@ function M.runsAsAStatement(): nil
     test.eq(table.concat(out, " "), "0 2 4")
 end
 
-local order = 0
+local order: integer = 0
 
 local function step(): integer
     order += 1
@@ -209,10 +208,10 @@ function M.anErrorNamesTheLineInTheBody(): nil
         return checked("x")
     end)
     test.eq(ok, false)
-    test.eq(tostring(problem):match(":(%d+): not a number"), "201")
+    test.eq(tostring(problem):match(":(%d+): not a number"), "200")
 end
 
-local closed = 0
+local closed: integer = 0
 
 local record Resource
     id: integer
@@ -237,8 +236,11 @@ local function idOf(borrows resource: Resource): integer
 end
 
 @inline
-local function finish(takes resource: Resource): integer
-    return resource.id
+local function finish(takes resource: affine(Resource, Resource.destroy)): integer
+    local id = resource.id
+    own.drop(resource)
+
+    return id
 end
 
 @inline

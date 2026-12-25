@@ -634,6 +634,18 @@ export function track(ev: any, node: any, value: integer): nil
     register(ev, node, node.statementOwner or node, functioncleanup.affine(node.inferredType), value)
 end
 
+-- Whether `given`, what taken parameter `owner` was passed at `node`, is an
+-- owner where only a run can tell: nil for one that always is.
+local function present(ev: any, node: any, owner: any, given: integer): integer?
+    if not owner.optional or not builder.reachable(ev.b) then
+        return nil
+    end
+    local none = ev.ctx.emit(node, "Nil", {}, "tagged")
+    local absent = ev.ctx.emit(node, "Eq", {given, none}, "tagged")
+
+    return ev.ctx.emit(node, "Not", {absent}, "tagged")
+end
+
 --- The parameters function body `body` takes, each held from its entry: the checker has
 --- the body discharge them, so a raise before that is what releases one, or a return
 --- past an operand that moves one and did not run. `params` are its parameters and
@@ -650,12 +662,7 @@ export function parameters(ev: any, body: any, params: {any}, value: function(in
                 and (param.name == owner.token or owner.token == nil and param.name.text == owner.name)
             then
                 local given = value(index)
-                local live: integer? = nil
-                if owner.optional and builder.reachable(ev.b) then
-                    local none = ev.ctx.emit(body, "Nil", {}, "tagged")
-                    local absent = ev.ctx.emit(body, "Eq", {given, none}, "tagged")
-                    live = ev.ctx.emit(body, "Not", {absent}, "tagged")
-                end
+                local live = present(ev, body, owner, given)
                 register(ev, body, owner, owner.type, given, false, live)
                 break
             end
@@ -664,6 +671,31 @@ export function parameters(ev: any, body: any, params: {any}, value: function(in
     for _, held in ipairs(body.constructorFields or {}) do
         local none = ev.cleanups.profile.missingLocal(ev.ctx, body, nil)
         register(ev, held.target, held, held.type, none, true)
+    end
+end
+
+--- Parameter `owner` of an `@inline` function takes checked argument `node`,
+--- whose value is `value`, in the block its call became: the obligation of
+--- a fresh result or a moved owner is the parameter's from here. `binding` is
+--- the statement that binds the parameters, which its cleanup is planned by.
+export function receive(ev: any, node: any, binding: any, owner: any, value: integer): nil
+    local given = expressionOwner(node)
+    if given ~= nil and ev.cleanups.byOwner[given.owner or given] ~= nil then
+        take(ev, node, given)
+    end
+    register(ev, binding, owner, owner.type, value, false, present(ev, node, owner, value))
+end
+
+--- On a `return` of an `@inline` function's block, which holds the entries
+--- past `mark`: a record the body takes apart is discharged field by field,
+--- as it is where a function returns (`ret`).
+export function partsDischarged(ev: any, mark: integer): nil
+    local entries = ev.cleanups.entries
+    for index = mark + 1, #entries do
+        local owner = entries[index].owner
+        if owner.parameter and owner.movedFields ~= nil and builder.reachable(ev.b) then
+            builder.write(ev.b, entries[index].flag, {known = true, value = false})
+        end
     end
 end
 

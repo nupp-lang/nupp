@@ -263,6 +263,7 @@ local expression: any
 local block: any
 local chosenInto: any
 local exitValue: any
+local inlinedValues: function(any, {any}, {any}?): any
 
 -- A coverage build's count of site `id` of the module, with the outcome
 -- `outcome` when the site is a branch: a statement the tagged profile's
@@ -946,9 +947,12 @@ local function assignment(st: any, out: {any}, stat: any): nil
     for i, target in ipairs(targets) do
         temps[i] = temp(st, target.type)
     end
-    local values: {any} = {}
-    for i, node in ipairs(stat.exprs) do
-        values[i] = expression(st, node)
+    local values: any = inlinedValues(st, out, stat.exprs)
+    if values == nil then
+        values = {}
+        for i, node in ipairs(stat.exprs) do
+            values[i] = expression(st, node)
+        end
     end
     -- An owner a call's spread results refill is its target's.
     push(out, {kind = "bind", vars = temps, values = values, node = stat})
@@ -1272,6 +1276,106 @@ local function switchStatements(st: any, out: {any}, node: any, deliver: any): n
     end
 end
 
+local locals: function(any, {any}, any): nil
+
+-- The statements of an `@inline` call's block `node`
+-- (`nupp.compiler.vm.inlineexpansion`), its value given to `deliver(out, e)`,
+-- or each of its `node.inlineWidth` values by its place, `deliver(out, e, i)`:
+-- the parameters bound to the arguments, whose temporaries are those of the
+-- statement the call is in, then the body, which each `return` leaves.
+local function inlinedStatements(st: any, out: {any}, node: any, deliver: any): nil
+    if node.binding ~= nil then
+        locals(st, out, node.binding)
+    end
+    local region: any = {kind = "region", body = {}}
+    -- The body is its own: what is around the call takes no yield, break or
+    -- `goto` from it.
+    local outer, labels, header, returns = st.deliver, st.labels, st.header, st.returns
+    st.deliver, st.labels, st.header = nil, {}, nil
+    st.returns = {region = region, deliver = deliver, width = node.inlineWidth or 1}
+    for _, taken in ipairs(node.taken or {}) do
+        local token = node.binding.names[taken.index]
+        push(
+            region.body,
+            position(node, {
+                kind = "takes",
+                var = st.byDefinition[token.definition],
+                owner = taken.owner,
+                binding = node.binding,
+                node = node.binding.exprs[taken.index] or node
+            })
+        )
+    end
+    for _, s in ipairs(block(st, node.body)) do
+        push(region.body, s)
+    end
+    if not leaves(region.body, false) then
+        -- Falling off the end returns nothing.
+        for i = 1, st.returns.width do
+            deliver(region.body, const(nil), i)
+        end
+    end
+    st.deliver, st.labels, st.header, st.returns = outer, labels, header, returns
+    region.body[1].opens = (region.body[1].opens or 0) + 1
+    local last = region.body[#region.body]
+    last.closes = (last.closes or 0) + 1
+    push(out, position(node, region))
+end
+
+-- A return, written at `at` as checked `node`, of `values`: the function's, or
+-- in an `@inline` call's block the block's end. `staged` is the nodes the
+-- profile's staged return reads values the core form computed by.
+local function returned(st: any, out: {any}, at: any, node: any, values: {any}, staged: {any}?): nil
+    local into = st.returns
+    if into == nil then
+        push(out, position(at, {kind = "return", values = values, node = node, staged = staged}))
+        return
+    end
+    if into.width == 1 then
+        into.deliver(out, values[1] or const(nil), 1)
+        position(at, out[#out])
+    else
+        -- Every value is computed before one is delivered.
+        local temps: {integer} = {}
+        for i = 1, into.width do
+            temps[i] = temp(st, #values == into.width and values[i].type or nil)
+        end
+        push(out, position(at, {kind = "bind", vars = temps, values = values}))
+        for i, t in ipairs(temps) do
+            into.deliver(out, var(t), i)
+        end
+    end
+    push(out, position(at, {kind = "leave", region = into.region, returns = true}))
+end
+
+-- The values of expression list `exprs`, whose last is an `@inline` call that
+-- gives the list several: each expression before it bound, then its statements,
+-- then a variable for every value. Nil for any other list.
+inlinedValues = function(st: any, out: {any}, exprs: {any}?): any
+    local last = exprs ~= nil and exprs[#exprs] or nil
+    local width: integer? = last ~= nil and last.inlineWidth or nil
+    if exprs == nil or width == nil then
+        return nil
+    end
+    local values: {any} = {}
+    for i = 1, #exprs - 1 do
+        local t = temp(st, exprs[i].inferredType)
+        push(out, position(exprs[i], {kind = "bind", vars = {t}, values = {expression(st, exprs[i])}}))
+        values[i] = var(t, exprs[i].inferredType)
+    end
+    local temps: {integer} = {}
+    for i = 1, width do
+        temps[i] = temp(st, nil)
+        values[#exprs - 1 + i] = var(temps[i])
+        push(out, {kind = "bind", vars = {temps[i]}, values = {const(nil)}, uninitialized = true})
+    end
+    inlinedStatements(st, out, last, function(body: {any}, value: any, i: integer): nil
+        push(body, {kind = "set", var = temps[i], value = value})
+    end)
+
+    return values
+end
+
 -- `do ... yield v ... end` node `node` as statements, its value given to
 -- `deliver(out, e)` by the `yield` that runs, as a `do` arm of a switch
 -- gives its own. The block's scope opens at its first statement and closes
@@ -1301,7 +1405,9 @@ end
 -- `switch` or `do` expression `node` as statements, its value given to
 -- `deliver(out, e)`.
 local function chosenStatements(st: any, out: {any}, node: any, deliver: any): nil
-    if node.kind == "doExpr" then
+    if node.inlined then
+        inlinedStatements(st, out, node, deliver)
+    elseif node.kind == "doExpr" then
         doStatements(st, out, node, deliver)
     else
         switchStatements(st, out, node, deliver)
@@ -1338,7 +1444,7 @@ exitValue = function(st: any, out: {any}, node: any, residual: boolean?): any
             staged[i] = {kind = "paren", expr = {kind = "nilExpr"}}
         end
         local checked = {kind = "returnStmt", exprs = staged, node.exitToken}
-        push(exit, position(node.exitToken, {kind = "return", values = values, node = checked, staged = staged}))
+        returned(st, exit, node.exitToken, checked, values, staged)
     else
         transfer(st, exit, node.exitToken, node.exitKind, nil)
     end
@@ -1359,7 +1465,7 @@ chosenInto = function(st: any, out: {any}, node: any): integer
     return r
 end
 
-local function locals(st: any, out: {any}, stat: any): nil
+locals = function(st: any, out: {any}, stat: any): nil
     if stat.pattern and #stat.pattern > 0 then
         -- `const {type T} = require(...)` binds types only, which the tagged
         -- profile erases (`erasedPattern`).
@@ -1375,6 +1481,15 @@ local function locals(st: any, out: {any}, stat: any): nil
     end
     if stat.pattern or (stat.attribs and #stat.attribs > 0) then
         refuse(stat, "local binding pattern or attribute")
+    end
+    local given = inlinedValues(st, out, stat.exprs)
+    if given ~= nil then
+        local vars: {integer} = {}
+        for i, token in ipairs(stat.names) do
+            vars[i] = declare(st, token)
+        end
+        push(out, position(stat, {kind = "bind", vars = vars, values = given, node = stat}))
+        return
     end
     local chosen = onlyChosen(stat.exprs)
     if chosen ~= nil and #stat.names == 1 then
@@ -1714,7 +1829,17 @@ local function statement(st: any, out: {any}, stat: any): nil
         -- `const t.x = v` among them: a field the checker holds constant,
         -- stored as any other is.
         assignment(st, out, stat)
-    elseif kind == "returnStmt" and onlyChosen(stat.exprs) then
+    elseif kind == "returnStmt" and stat.exprs[#stat.exprs] ~= nil and stat.exprs[#stat.exprs].inlineWidth then
+        local values = inlinedValues(st, out, stat.exprs)
+        local staged: {any} = {}
+        for i in ipairs(values) do
+            staged[i] = {kind = "paren", expr = {kind = "nilExpr"}}
+        end
+        returned(st, out, stat, {kind = "returnStmt", exprs = staged, cst.firstToken(stat)}, values, staged)
+    elseif kind == "returnStmt" and st.returns ~= nil and onlyChosen(stat.exprs) and st.returns.width == 1 then
+        local chosen = onlyChosen(stat.exprs)
+        returned(st, out, stat, stat, {var(chosenInto(st, out, chosen), chosen.inferredType)}, nil)
+    elseif kind == "returnStmt" and st.returns == nil and onlyChosen(stat.exprs) then
         -- `return switch ... end` or `return do ... end`: each arm or yield
         -- returns its value, prepared for the profile's staged return in a
         -- function that holds owners, as an or-exit's is.
@@ -1748,7 +1873,7 @@ local function statement(st: any, out: {any}, stat: any): nil
         for i, node in ipairs(stat.exprs) do
             values[i] = expression(st, node)
         end
-        push(out, position(stat, {kind = "return", values = values, node = stat}))
+        returned(st, out, stat, stat, values, nil)
     elseif kind == "ifStmt" then
         conditional(st, out, stat)
     elseif kind == "whileStmt" then
@@ -2222,7 +2347,7 @@ end
 local function defineFunction(st: any, fn: any): any
     local body = fn.node
     st.owner = fn.index
-    st.deliver, st.labels, st.header = nil, {}, nil
+    st.deliver, st.labels, st.header, st.returns = nil, {}, nil, nil
     unsigned = false
     local params: {integer} = {}
     -- Each parameter's ownership mode, `takes`, `borrows` or `exclusive`: a
@@ -2485,7 +2610,7 @@ end
 -- Every function the chunk holds is numbered already.
 local function initializer(st: any, root: any): any
     st.owner = INITIALIZER
-    st.deliver, st.labels, st.header = nil, {}, nil
+    st.deliver, st.labels, st.header, st.returns = nil, {}, nil, nil
     st.numbered, st.declared, st.hoisted = {}, {}, {}
     for _, fn in ipairs(st.functions) do
         st.numbered[fn.node] = fn.index

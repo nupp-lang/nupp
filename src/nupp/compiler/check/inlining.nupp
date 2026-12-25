@@ -8,12 +8,14 @@ called directly by its name. Taking it as a value, which is how it would leave
 the file or be called through something the compiler cannot follow, is refused.
 A body that reaches itself again through `@inline` calls could never be fully
 expanded, so recursion, direct or through other `@inline` functions, is refused
-too, as is a variadic function, whose extra arguments have no expansion.
+too, as is a variadic function, whose extra arguments have no expansion, and one
+whose results have no fixed count. A call giving several results is expanded into
+names, so it stands where names or a `return` take them.
 
 The functions are registered as the walk declares them and judged at the end of
 the file, once every use has been seen. The expansion itself is the partial
-evaluator's (`nupp.compiler.pe.evaluate`), which inlines a call whose callee is
-marked `declaredInline` in every profile.
+program graph's (`nupp.compiler.vm.inlineexpansion`), which copies the body of a
+function marked `declaredInline` to each call.
 ]]
 module nupp.compiler.check.inlining
 
@@ -67,9 +69,72 @@ export function install(c: state.Checker): Ops
             end
         end
 
+        for _, declaration in ipairs(declarations) do
+            local signature = declaration.body.signatureType
+            local rets = signature and signature.rets or {}
+            local pack = signature and signature.retPack or nil
+            declaration.results = #rets
+            local owned = false
+            for _, result in ipairs(rets) do
+                owned = owned or result.tag == "affine"
+            end
+            if pack ~= nil and (pack.tail ~= nil or pack.alternatives ~= nil) then
+                c.diag(
+                    "NUPP2158",
+                    declaration.stat.name or declaration.stat,
+                    "an @inline function must return a fixed number of results"
+                )
+            elseif #rets > 1 and owned then
+                c.diag(
+                    "NUPP2158",
+                    declaration.stat.name or declaration.stat,
+                    "an @inline function that returns an owned value can return nothing else"
+                )
+            end
+        end
+
+        -- Whether `node` can take several results from its last expression: the
+        -- names of a `local` or an assignment, a `return`, or the parameters of
+        -- another inline function.
+        local function takesSeveral(node: any, holder: any): boolean
+            if node.kind == "args" then
+                local target = holder.kind == "call" and holder.obj.kind == "name" and holder.obj.token or nil
+                return target ~= nil and target.definition ~= nil and byDefinition[target.definition] ~= nil
+            end
+
+            return node.kind == "localStmt" or node.kind == "assignStmt" or node.kind == "returnStmt"
+        end
+
+        -- Refuses an inline call whose several results `node`, held by `holder`,
+        -- takes where no names can.
+        local function judgeResults(node: any, holder: any)
+            local last: any = nil
+            if node.kind == "tableExpr" then
+                local field = node.fields and node.fields[#node.fields]
+                last = field and field.kind == "fieldItem" and field.value or nil
+            elseif node.kind == "orExitExpr" then
+                last = node.operand
+            elseif node.exprs ~= nil then
+                last = node.exprs[#node.exprs]
+            end
+            local token = last and last.kind == "call" and last.obj.kind == "name" and last.obj.token or nil
+            local target = token and token.definition and byDefinition[token.definition] or nil
+            if target ~= nil and target.results > 1 and not takesSeveral(node, holder) then
+                c.diag(
+                    "NUPP2158",
+                    token,
+                    (
+                        "@inline function %s gives %d results here, which only names or a return can take"
+                    ):format(token.text, target.results),
+                    nil,
+                    {help = "bind the results to locals first, or write the call in parentheses to keep one"}
+                )
+            end
+        end
+
         -- Every reference to an inline function, as the callee of a call or as a
         -- value, with the inline function whose body it is written in.
-        local function walk(node: any, within: any, callee: any)
+        local function walk(node: any, within: any, callee: any, holder: any)
             if not node or cst.isToken(node) then
                 return
             end
@@ -92,13 +157,14 @@ export function install(c: state.Checker): Ops
                     end
                 end
             end
+            judgeResults(node, holder)
             local direct = node.kind == "call" and node.obj or nil
             for _, child in ipairs(node) do
-                walk(child, entered, direct)
+                walk(child, entered, direct, node)
             end
         end
 
-        walk(root, nil, nil)
+        walk(root, nil, nil, nil)
 
         -- A cycle of inline calls never finishes expanding.
         local visiting: {[any]: boolean} = {}
