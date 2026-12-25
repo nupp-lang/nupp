@@ -172,10 +172,10 @@ editiontest                   | port        | -                     | the checke
 effectregiontest              | port        | -                     | the checker: same file calls use the existing summary; direct operations are checked and regions erase; drop the process starts a direct call can replace
 effecttransporttest           | port        | -                     | the checker: same signature exports get distinct types; an alias of a non yielding export stays non yielding; drop the process starts a direct call can replace
 elseiftest                    | port        | -                     | the parser: flags an else containing only an if; offers a machine applicable fix
-evalcatalogtest               | port        | -                     | integration: keeps runnable diagnostics in the concurrent corpus scan
-evalfilesystemtest            | port        | -                     | integration: copies diffs and writes readable records
-evalsemanticstest             | port        | -                     | integration: grades and summarizes evaluation results
-evalstest                     | port        | -                     | integration: the evaluation harness is implemented and tested in nupp; drop the process starts a direct call can replace
+evalcatalogtest               | keep        | -                     | integration: keeps runnable diagnostics in the concurrent corpus scan
+evalfilesystemtest            | keep        | -                     | integration: copies diffs and writes readable records
+evalsemanticstest             | keep        | -                     | integration: grades and summarizes evaluation results
+evalstest                     | keep        | -                     | integration: the evaluation harness is implemented and tested in nupp
 eventschecktest               | port        | -                     | the checker: bus state is private; function literals adopt the slots modes; drop the process starts a direct call can replace
 eventstest                    | keep        | -                     | events: addressed synchronous delivery over pooled and arena-backed storage
 examplestest                  | port        | -                     | the tools: Every Nupp example the documentation shows, checked as the program it claims to be; drop the process starts a direct call can replace

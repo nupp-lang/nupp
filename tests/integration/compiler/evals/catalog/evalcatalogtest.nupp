@@ -1,0 +1,14 @@
+-- The evaluation catalog scans its corpus concurrently and keeps each runnable
+-- diagnostic: tests/fixtures/evals/catalog.nupp runs on one project environment and
+-- reports that its self-test passed.
+local test = require("assert")
+local M = {}
+
+function M.keepsRunnableDiagnosticsInTheConcurrentCorpusScan(): nil
+    local loader: any = require
+    local project = loader("helpers.contractproject").open(loader("helpers.paths").root)
+    local output = tostring(project.run("tests/fixtures/evals/catalog.nupp", true))
+    test(output:find("evaluation harness self-test passed", 1, true) ~= nil, output)
+end
+
+return M
