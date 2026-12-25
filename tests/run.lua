@@ -3010,7 +3010,6 @@ end
 -- several suites share each worker, and a failed case does not end its queue.
 local PROCESS_ISOLATED = {
     -- Debug type witnesses and schema extensions need a fresh runtime context.
-    serdedebugcontracttest = true,
     contractprojecttest = true,
     evalfilesystemtest = true,
     evalcatalogtest = true,
@@ -3184,7 +3183,6 @@ local SHELLING = {
     projectsyntaxtest = true,
 
     serdecontracttest = true,
-    serdecapabilitycontracttest = true,
     -- Shelling happens in the helper so source inspection would otherwise rely
     -- on an explanatory comment retaining the implementation's exact spelling.
 }

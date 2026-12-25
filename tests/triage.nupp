@@ -403,13 +403,7 @@ sdlruntimetest                | port        | -                     | the standa
 sdlwindowtest                 | port        | -                     | the standard library: The SDL3 window provider
 selfhosttest                  | port        | -                     | integration: private record fields belong to their canonical module; forward generic nominals preserve their applications
 sendabletest                  | port        | -                     | the checker: accepts a member of a module; refuses a private function
-serdebindingcontracttest      | merge       | serdecontracttest     | one serde contract package of a few cases
-serdecapabilitycontracttest   | merge       | serdecontracttest     | one serde contract package of a few cases
-serdecheckcontracttest        | merge       | serdecontracttest     | one serde contract package of a few cases
-serdecontracttest             | port        | -                     | the standard library: CLI smoke for open-binding contracts; keeps the process starts that test exit codes
-serdedebugcontracttest        | merge       | serdecontracttest     | one serde contract package of a few cases
-serdedocumentcontracttest     | merge       | serdecontracttest     | one serde contract package of a few cases
-serdeprotocolcontracttest     | merge       | serdecontracttest     | one serde contract package of a few cases
+serdecontracttest             | port        | -                     | the standard library: the serde contract package's programs run and its negative fixtures are refused; keeps the process starts a fresh runtime needs
 serdetest                     | port        | -                     | the standard library: read plans preserve recursive descriptions and reject duplicate names; public namespaces keep one json identity and respect local shadowing
 sharedcachetest               | retire-with | stencil-tier          | keys the shared cache by the current core's bytecode target, which stencil-tier deletes
 sharedservertest              | port        | -                     | the tools: The sharing pilot's disposable server, with CLI, LSP and MCP clients at once

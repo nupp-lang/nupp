@@ -251,7 +251,6 @@ end
 for name in ("pooltest structpooltest randomtest nuppsuitetest windowtest gamepadtest"):gmatch("%S+") do
     scopes[name] = "component"
 end
-scopes.serdecheckcontracttest = "component"
 for name in (
     "xmlreadertest xmlcodecdecodetest xmlcodecencodetest xmlstreamingtest xmlnamespacestest xmlencodingtest"
     .. " xmltreetest xmlwritertest xmldifferentialtest xmlfeedstest"
@@ -276,11 +275,6 @@ scopes.bigbackingstest = "integration"
 scopes.testcachetest = "integration"
 scopes.modulecachetest = "unit"
 scopes.sharedcachetest = "integration"
-for name in (
-    "serdecapabilitycontracttest serdedocumentcontracttest serdeprotocolcontracttest serdebindingcontracttest"
-):gmatch("%S+") do
-    scopes[name] = "integration"
-end
 
 -- The surviving core runner uses the same policy after integration.
 for name in (
@@ -483,8 +477,6 @@ scopes.projectcrosscontracttest = "integration"
 
 scopes.projectcrossaggregatetest = "integration"
 
-scopes.serdedebugcontracttest = "integration"
-
 -- A suite no name above claims takes the scope of the glob it matches, so a new
 -- suite in one of these areas needs no entry here. A glob matching no suite is
 -- an error, as a group's is. A suite named above keeps its own scope, which is
@@ -685,12 +677,6 @@ stdlib/nupp
 stdlib/os
 stdlib/package/nupp
 stdlib/serde
-stdlib/serde/contract/bindings
-stdlib/serde/contract/capabilities
-stdlib/serde/contract/checker
-stdlib/serde/contract/debug
-stdlib/serde/contract/documents
-stdlib/serde/contract/protocol
 stdlib/serde/json
 stdlib/serde/xml
 stdlib/serde/yaml
@@ -978,7 +964,6 @@ local processes = {
         projectgeneratortest = "exit codes",
         projectmanifesttest = "exit codes",
         runtimetest = "exit codes",
-        serdecapabilitycontracttest = "exit codes",
         tlstest = "exit codes",
         -- The runner, which starts its workers: a scaffold's own `nupp test`, coverage
         -- and timings.
