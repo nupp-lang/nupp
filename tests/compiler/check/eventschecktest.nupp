@@ -1,3 +1,4 @@
+local loader: any = require
 local testAssert = require("assert")
 -- The checker rules supporting typed events: closure literals adopting
 -- the modes of the slot they are passed to, pack binders forwarding the contracts
@@ -5,15 +6,15 @@ local testAssert = require("assert")
 -- named pack, and the derive's refusals. The end-to-end fixtures run the compiler
 -- so the derive worker and the generated initializer are exercised as shipped.
 
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
-local incli = require("helpers.incli")
+local HERE: any = loader("helpers.paths").tests
+local incli: any = loader("helpers.incli")
 
 -- `nupp ARGV...` in this process: its status and both streams, in order.
-local function nupp(argv)
+local function nupp(argv: any): (any, any)
     local status, _, _, output = incli.run(argv, {descriptors = true, merge = true})
 
     return status, output
@@ -23,7 +24,7 @@ local env = envMod.new(HERE .. "/..")
 
 local run = 0
 
-local function diagnostics(source)
+local function diagnostics(source: any): any
     run = run + 1
     env.loaded = {}
     local filename = ("eventscheck-%d.nupp"):format(run)
@@ -33,7 +34,7 @@ local function diagnostics(source)
     return check.check(parsed, filename, env)
 end
 
-local function codes(source)
+local function codes(source: any): any
     local out = {}
     for j, diagnostic in ipairs(diagnostics(source)) do
         out[j] = diagnostic.code
@@ -42,7 +43,7 @@ local function codes(source)
     return table.concat(out, " ")
 end
 
-local function clean(source)
+local function clean(source: any): any
     local found = diagnostics(source)
     testAssert.eq(
         #found,
@@ -51,7 +52,7 @@ local function clean(source)
     )
 end
 
-local function contains(text, needle)
+local function contains(text: any, needle: any): any
     assert(text:find(needle, 1, true), ("expected %q in:\n%s"):format(needle, text))
 end
 
@@ -79,7 +80,7 @@ local bus = Bus(handlers = {})
 
 local M = {}
 
-function M.busStateIsPrivate()
+function M.busStateIsPrivate(): nil
     testAssert.eq(
         codes(
             [[
@@ -99,7 +100,7 @@ end
 
 -- A short function, a long one, and one taking fewer parameters than the slot
 -- each adopt the slot's modes.
-function M.functionLiteralsAdoptTheSlotsModes()
+function M.functionLiteralsAdoptTheSlotsModes(): nil
     clean(
         OBSERVED
         .. [[
@@ -116,7 +117,7 @@ bus:observe(|event| -> print(event.amount))
     )
 end
 
-function M.anAdoptedBorrowCannotBeStored()
+function M.anAdoptedBorrowCannotBeStored(): nil
     testAssert.eq(
         codes(OBSERVED .. [[
 local kept: {Damage} = {}
@@ -129,7 +130,7 @@ end)
     )
 end
 
-function M.anAdoptedBorrowCannotBeReturnedFromANestedFunction()
+function M.anAdoptedBorrowCannotBeReturnedFromANestedFunction(): nil
     testAssert.eq(
         codes(
             OBSERVED
@@ -147,7 +148,7 @@ end)
     )
 end
 
-function M.aWrittenModeIsKept()
+function M.aWrittenModeIsKept(): nil
     -- A type annotation alone is still bare of a mode and adopts; a mode the
     -- literal writes is kept, and a written `borrows` where the slot asks for
     -- `exclusive` is the mismatch it always was.
@@ -170,7 +171,7 @@ end)
     )
 end
 
-function M.takesIsNeverAdopted()
+function M.takesIsNeverAdopted(): nil
     testAssert.eq(
         codes(
             [[
@@ -193,7 +194,7 @@ consume(|token| -> print(token.closed))
     )
 end
 
-function M.anAnnotatedLocalHandsItsCallableTypeToALiteral()
+function M.anAnnotatedLocalHandsItsCallableTypeToALiteral(): nil
     clean(
         OBSERVED
         .. [[
@@ -222,7 +223,7 @@ bus:observe(h)
     )
 end
 
-function M.aCallbackBodyKeepsOnlyItsSecondPassDiagnostics()
+function M.aCallbackBodyKeepsOnlyItsSecondPassDiagnostics(): nil
     -- A generic call infers a callback once with `any` parameters to bind its
     -- generics. A named argument on a method of such a parameter is refused in
     -- that pass and accepted in the real one; only the real one is reported.
@@ -253,7 +254,7 @@ end)
     )
 end
 
-function M.aParameterBorrowSuspendsThroughAHandledCallOnly()
+function M.aParameterBorrowSuspendsThroughAHandledCallOnly(): nil
     -- A handled suspension leaves a handler responsible for the continuation,
     -- so an observer holding the borrowed event may park. A raw yield leaves
     -- nobody responsible, and the caller's owner would be stranded through
@@ -294,7 +295,7 @@ print(observe)
     )
 end
 
-function M.aCallbackTypedWithAUnionDoesNotWidenAWitnessBoundBinder()
+function M.aCallbackTypedWithAUnionDoesNotWidenAWitnessBoundBinder(): nil
     -- The witness binds E; what the callback accepts is contravariant and is
     -- checked by subtyping, so a callback written against the shape union fits
     -- a slot for one of its members.
@@ -324,7 +325,7 @@ end)
     )
 end
 
-function M.anIsTestAcceptsAUnionOfRecords()
+function M.anIsTestAcceptsAUnionOfRecords(): nil
     clean(
         [[
 local record Down
@@ -389,7 +390,7 @@ local function apply<A..., R...>(scoped f: function(A...): R..., ...: A...): R..
 end
 ]]
 
-function M.aProtectedCallForwardsAnExclusiveView()
+function M.aProtectedCallForwardsAnExclusiveView(): nil
     clean(
         FORWARDED
         .. [[
@@ -408,7 +409,7 @@ end
     )
 end
 
-function M.aForwardedViewHoldsTheCalleeToItsMode()
+function M.aForwardedViewHoldsTheCalleeToItsMode(): nil
     testAssert.eq(
         codes(
             FORWARDED
@@ -428,7 +429,7 @@ end
     )
 end
 
-function M.aProtectedCallForwardsABorrow()
+function M.aProtectedCallForwardsABorrow(): nil
     clean(
         FORWARDED
         .. [[
@@ -473,7 +474,7 @@ local function count<E>(event: Type<E>, ...: unpackof Construction(E)): integer
 end
 ]]
 
-function M.aComputedTailBindsNamedArguments()
+function M.aComputedTailBindsNamedArguments(): nil
     clean(
         CONSTRUCTED
         .. [[
@@ -486,7 +487,7 @@ print(count(Diagonal, 4))
     )
 end
 
-function M.aComputedTailRefusesAnUnknownName()
+function M.aComputedTailRefusesAnUnknownName(): nil
     testAssert.eq(
         codes(CONSTRUCTED .. [[
 print(count(Damage, amount = 1, sauce = 2))
@@ -496,13 +497,13 @@ print(count(Damage, amount = 1, sauce = 2))
     )
 end
 
-function M.aComputedTailRefusesAMissingRequiredSlot()
+function M.aComputedTailRefusesAMissingRequiredSlot(): nil
     testAssert.eq(codes(CONSTRUCTED .. [[
 print(count(Damage, amount = 1))
 ]]), "NUPP2125", "an omitted required slot")
 end
 
-function M.severalConstructorsHaveNoContract()
+function M.severalConstructorsHaveNoContract(): nil
     local found = diagnostics(
         [[
 local record Overloaded
@@ -534,7 +535,7 @@ end
 -- End to end
 ---------------------------------------------------------------------------
 
-function M.theConsumerFixtureChecksStrictlyAndRuns()
+function M.theConsumerFixtureChecksStrictlyAndRuns(): nil
     local consumer = HERE .. "/fixtures/events_consumer.nupp"
     local checked, checkOutput = nupp({"check", consumer})
     assert(checked == 0, checkOutput)
@@ -562,7 +563,7 @@ function M.theConsumerFixtureChecksStrictlyAndRuns()
     )
 end
 
-function M.theDeriveRefusesWhatReusedStorageCannotHold()
+function M.theDeriveRefusesWhatReusedStorageCannotHold(): nil
     local refusals = HERE .. "/fixtures/events_refusals.nupp"
     local refused, output = nupp({"check", refusals})
     assert(refused ~= 0, "the refusal fixture was accepted")

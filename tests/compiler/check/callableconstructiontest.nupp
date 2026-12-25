@@ -1,9 +1,10 @@
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local program = require("program")
-local env = require("nupp.compiler.project.env").new(require("helpers.paths").tests .. "/..")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local program: any = loader("program")
+local env: any = loader("nupp.compiler.project.env").new(loader("helpers.paths").tests .. "/..")
 
-local function compile(source)
+local function compile(source: any): (any, any)
     local parsed = parser.parse(source, "callable.nupp")
     assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
     local diagnostics = check.check(parsed, "callable.nupp", env)
@@ -21,7 +22,7 @@ end
 -- in stay distinct.
 local programs = 0
 
-local function run(source)
+local function run(source: any): ...any
     programs = programs + 1
     local name = "callable" .. programs
     local parsed = parser.parse(source, name .. ".nupp")
@@ -36,12 +37,12 @@ end
 
 local suite = {}
 
-function suite.legacyKeywordIsAnUnboundIdentifier()
+function suite.legacyKeywordIsAnUnboundIdentifier(): nil
     local _, errors = compile("local record Point end\nlocal value = new Point()\nreturn value")
     assert(table.concat(errors, "\n"):find('unknown variable "new"', 1, true))
 end
 
-function suite.defaultConstructionAndAliases()
+function suite.defaultConstructionAndAliases(): nil
     local Point, direct, alias, chained = run(
         [[
 local record Point
@@ -57,8 +58,9 @@ return Point, a:total(), b:total(), Point(x = 7):total()
     )
     assert(direct == 7 and alias == 9 and chained == 11)
     assert(Point(10):total() == 14, "declarations are callable from Lua")
+    local untypedSetmetatable: any = setmetatable
     assert(
-        not pcall(setmetatable, Point, {
+        not pcall(untypedSetmetatable, Point, {
             __call = function()
                 return {}
             end
@@ -67,7 +69,7 @@ return Point, a:total(), b:total(), Point(x = 7):total()
     )
 end
 
-function suite.instanceCallIsSeparateFromConstruction()
+function suite.instanceCallIsSeparateFromConstruction(): nil
     local Handler, result = run(
         [[
 local record Handler
@@ -86,7 +88,7 @@ return Handler, handler("world")
     assert(Handler("Lua ")("caller") == "Lua caller")
 end
 
-function suite.overloadsAgreeWithLuaCalls()
+function suite.overloadsAgreeWithLuaCalls(): nil
     local Value, numberValue, textValue = run(
         [[
 local record Value
@@ -103,7 +105,7 @@ return Value, Value(42).text, Make("ready").text
     assert(not pcall(Value, true))
 end
 
-function suite.structAliasesUseExplicitConstructors()
+function suite.structAliasesUseExplicitConstructors(): nil
     local Vec, result = run(
         [[
 local struct Vec
@@ -121,7 +123,7 @@ return Vec, value.x + value.y
     assert(value.x == 5 and value.y == 5)
 end
 
-function suite.defaultsAreFreshAndDistinguishOmission()
+function suite.defaultsAreFreshAndDistinguishOmission(): nil
     local Box = run([[
 local record Box
     values: {integer} = {}
@@ -136,7 +138,7 @@ return Box
     assert(Box({}, nil).label == nil)
 end
 
-function suite.instancesAndGenericBoundsDoNotImplyConstructors()
+function suite.instancesAndGenericBoundsDoNotImplyConstructors(): nil
     for _, source in ipairs({
         "local record R end local value = R() return value()",
         [[local interface Callable metamethod __call: function(self): self end
@@ -147,7 +149,7 @@ local function build<T is Callable>(declaration: Type<T>): T return declaration(
     end
 end
 
-function suite.erasedOverloadDifferencesAreRejected()
+function suite.erasedOverloadDifferencesAreRejected(): nil
     local _, errors = compile(
         [[
 local record Box<T> value: T end
@@ -160,7 +162,7 @@ end
     assert(table.concat(errors, " "):find("cannot be distinguished at runtime", 1, true))
 end
 
-function suite.declarationsWorkAsTypedReferences()
+function suite.declarationsWorkAsTypedReferences(): nil
     local a, b = run(
         [[
 local record Point x: integer end
@@ -176,7 +178,7 @@ return point(Point), value(Value)
     assert(a == 3 and b == 4)
 end
 
-function suite.computedCalleeRunsBeforeArgumentsOnce()
+function suite.computedCalleeRunsBeforeArgumentsOnce(): nil
     local result = run(
         [[
 local order: string = ""
@@ -190,7 +192,7 @@ return order .. tostring(point.x)
     assert(result == "cv9", result)
 end
 
-function suite.runtimeOverloadsUseArityLiteralsNominalsAndOptionalArguments()
+function suite.runtimeOverloadsUseArityLiteralsNominalsAndOptionalArguments(): nil
     local Value, A, B = run(
         [[
 local record A end
@@ -224,7 +226,7 @@ return Optional
     assert(Optional("text").text == "text" and Optional(5).text == "5")
 end
 
-function suite.checkedDeclarationReplacementIsRejectedThroughAliases()
+function suite.checkedDeclarationReplacementIsRejectedThroughAliases(): nil
     local _, errors = compile(
         [[
 local record R end
@@ -235,8 +237,8 @@ setmetatable(Alias, {__call = function(): R return R() end})
     assert(table.concat(errors, " "):find("construction handler cannot be replaced", 1, true))
 end
 
-function suite.portableStructHookKeepsRawAllocationSeparate()
-    local structs = require("nupp.runtime.provider.tablestruct")
+function suite.portableStructHookKeepsRawAllocationSeparate(): nil
+    local structs = loader("nupp.runtime.provider.tablestruct")
     local count = 0
     local S = structs.define({name = "S", fields = {{name = "x", kind = "int32"}}}, {
         __index = {},
@@ -251,14 +253,14 @@ function suite.portableStructHookKeepsRawAllocationSeparate()
     assert(S:zero().x == 0 and count == 1)
 end
 
-function suite.generatedConstructorExposesSignatureHelp()
+function suite.generatedConstructorExposesSignatureHelp(): nil
     local parsed, errors = compile("local record Point x: integer y: string end return Point(x = 1, y = 's')")
     assert(#errors == 0, table.concat(errors, "\n"))
     local found
 
-    local function visit(node)
+    local function visit(node: any): any
         if node.construction then
-            found = require("nupp.compiler.constructors").signatureAt(node)
+            found = loader("nupp.compiler.constructors").signatureAt(node)
         end
         for _, child in ipairs(node) do
             if child.kind then
@@ -272,7 +274,7 @@ function suite.generatedConstructorExposesSignatureHelp()
     assert(found.paramNames[1] == "x" and found.paramNames[2] == "y")
 end
 
-function suite.callableConstructionRetainsAllocationEffect()
+function suite.callableConstructionRetainsAllocationEffect(): nil
     local _, errors = compile("local record R end @noalloc do local value = R() end")
     assert(table.concat(errors, " "):find("constructs a managed value", 1, true))
     local _, explicitErrors = compile(
@@ -285,7 +287,7 @@ local function make(): R return R() end
     assert(#explicitErrors > 0, "an explicit constructor allocates even when its body is empty")
 end
 
-function suite.interfacesCanOwnFactoryAndDescriptorNamespaces()
+function suite.interfacesCanOwnFactoryAndDescriptorNamespaces(): nil
     local Factory, value, size = run(
         [[
 local interface Factory
@@ -305,7 +307,7 @@ return Factory, Value():read(), Factory.of(options.size).size
     assert(not pcall(Factory), "interfaces have no constructor")
 end
 
-function suite.largeGeneratedConstructorsStayWithinLuaLocalLimit()
+function suite.largeGeneratedConstructorsStayWithinLuaLocalLimit(): nil
     local fields = {}
     for index = 1, 220 do
         fields[index] = "f" .. index .. ": integer?"
@@ -321,7 +323,7 @@ function suite.largeGeneratedConstructorsStayWithinLuaLocalLimit()
     assert(built.f128 == 128 and built.f220 == nil)
 end
 
-function suite.constructorsInitializeReadonlyFieldsOnlyThroughTheirReceiver()
+function suite.constructorsInitializeReadonlyFieldsOnlyThroughTheirReceiver(): nil
     assert(
         run(
             [[
@@ -348,7 +350,7 @@ constructor(self) self.x = 1 local self = V() self.x = 2 end end]],
     end
 end
 
-function suite.exportedInterfacesExposeTheirStaticNamespace()
+function suite.exportedInterfacesExposeTheirStaticNamespace(): nil
     local parsed, errors = compile(
         [[
 module callable
@@ -366,7 +368,7 @@ end
     assert(make("held factory") == "held factory")
 end
 
-function suite.interfaceCallContractsBelongToInstances()
+function suite.interfaceCallContractsBelongToInstances(): nil
     local _, errors = compile(
         [[
 local interface Callable
@@ -387,7 +389,7 @@ local function invoke(value: Callable): string return value() end
     assert(#valid == 0, table.concat(valid, "\n"))
 end
 
-function suite.ownedDeclarationsKeepTheirWitnessThroughAnnotations()
+function suite.ownedDeclarationsKeepTheirWitnessThroughAnnotations(): nil
     local result = run(
         [[
 local record Owner is own.Closeable

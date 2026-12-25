@@ -1,13 +1,14 @@
+local loader: any = require
 local testAssert = require("assert")
 -- @allow: saying that a lint is understood and unwanted here. It reaches any
 -- lint, at any level, because a lint is a judgement a project may disagree
 -- with. It does not reach a type error, which is not a judgement.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local compilerCheck = require("nupp.compiler.check")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local compilerCheck: any = loader("nupp.compiler.check")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 -- These cases are about how a level resolves, so a fixture carries one lint on
@@ -15,7 +16,7 @@ local env = envMod.new(HERE .. "/..")
 -- that lint reports before the one under test, so the fragment defaults go
 -- underneath whatever a case asked for. A case about one of them says so and
 -- wins, since its own entry is merged over these.
-local function withFragmentDefaults(lints)
+local function withFragmentDefaults(lints: any): any
     local merged = {["unused-binding"] = "off", ["discarded-result"] = "off"}
     for key, value in pairs(lints or {}) do
         merged[key] = value
@@ -24,7 +25,7 @@ local function withFragmentDefaults(lints)
     return merged
 end
 
-local function checkOf(src, opts)
+local function checkOf(src: any, opts: any): any
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
     local merged = {}
@@ -36,7 +37,7 @@ local function checkOf(src, opts)
     return check.check(result, "test.nupp", env, merged)
 end
 
-local function diagsOf(src, opts)
+local function diagsOf(src: any, opts: any): any
     local out = {}
     for j, d in ipairs(checkOf(src, opts)) do
         out[j] = d.code
@@ -45,7 +46,7 @@ local function diagsOf(src, opts)
     return table.concat(out, " ")
 end
 
-local function applyFix(source, fix)
+local function applyFix(source: any, fix: any): any
     local edits = {}
     for _, edit in ipairs(fix.edits or {}) do
         edits[#edits + 1] = edit
@@ -66,7 +67,7 @@ local CHAIN = table.concat(
     "\n"
 )
 
-local function source(...)
+local function source(...): any
     return table.concat({...}, "\n")
 end
 
@@ -243,7 +244,7 @@ local lintFixtures = {
 
 local M = {}
 
-local function environmentWithPreludeDiagnostic(severity)
+local function environmentWithPreludeDiagnostic(severity: any): (any, any, any)
     local original = compilerCheck.check
     compilerCheck.check = function(...)
         local diags, moduleType, exports = original(...)
@@ -273,7 +274,7 @@ end
 
 -- Prelude declarations are load-bearing, but a configured lint warning does not make
 -- them ill-typed. Only a fatal diagnostic prevents the environment from being built.
-function M.preludeWarningsDoNotBecomeTypeErrors()
+function M.preludeWarningsDoNotBecomeTypeErrors(): nil
     local warned, warningFailure = environmentWithPreludeDiagnostic("warning")
     assert(warned, tostring(warningFailure))
 
@@ -282,7 +283,7 @@ function M.preludeWarningsDoNotBecomeTypeErrors()
     assert(tostring(errorFailure):find("injected prelude diagnostic", 1, true), tostring(errorFailure))
 end
 
-function M.everyDiagnosticCarriesASeverity()
+function M.everyDiagnosticCarriesASeverity(): nil
     local errs = checkOf('local x: number = "no"')
     testAssert.eq(errs[1].severity, "error")
     local warns = checkOf(COLOR .. "\n" .. CHAIN)
@@ -293,7 +294,7 @@ end
 -- make a lint that nothing could configure and nothing reported, so the shape
 -- is checked here rather than at load, where a typo would brick a build tree
 -- until it was deleted.
-function M.everyLintIsWellFormed()
+function M.everyLintIsWellFormed(): nil
     local seen = {}
     local categoryMembers = {}
     for _, lint in ipairs(check.lints) do
@@ -325,14 +326,14 @@ function M.everyLintIsWellFormed()
     end
 end
 
-function M.everyLintHasAReportingAndQuietFixture()
+function M.everyLintHasAReportingAndQuietFixture(): nil
     local registered = {}
     for _, lint in ipairs(check.lints) do
         registered[lint.code] = true
         local fixture = lintFixtures[lint.code]
         assert(fixture, "lint " .. lint.name .. ": needs a fixture pair")
 
-        local function diagnosticsFor(src)
+        local function diagnosticsFor(src: any): any
             local opts = {}
             for key, value in pairs(fixture.opts or {}) do
                 opts[key] = value
@@ -360,10 +361,10 @@ function M.everyLintHasAReportingAndQuietFixture()
 end
 
 -- A project moves a level; the level decides only whether the build stops.
-function M.aProjectMovesALintsLevel()
+function M.aProjectMovesALintsLevel(): nil
     local src = COLOR .. "\n" .. CHAIN
 
-    local function levelOf(lints)
+    local function levelOf(lints: any): any
         local d = checkOf(src, {lints = lints})[1]
         return d and (d.severity .. " " .. d.code) or "none"
     end
@@ -375,7 +376,7 @@ function M.aProjectMovesALintsLevel()
 end
 
 -- A category sets a group; a name written beside it still wins.
-function M.aNameBeatsItsCategory()
+function M.aNameBeatsItsCategory(): nil
     local src = COLOR .. "\n" .. CHAIN
     local d = checkOf(src, {lints = {correctness = "off"}})[1]
     testAssert.eq(d and d.code or "none", "none", "the category reached it")
@@ -384,10 +385,10 @@ function M.aNameBeatsItsCategory()
 end
 
 -- The style category exists so a project that prefers `&&` can say so once.
-function M.aProjectTurnsOffTheCustomaryOperatorLint()
+function M.aProjectTurnsOffTheCustomaryOperatorLint(): nil
     local src = "local a = true\nlocal b = a && a"
 
-    local function levelOf(lints)
+    local function levelOf(lints: any): any
         local d = checkOf(src, {lints = lints})[1]
         return d and (d.severity .. " " .. d.code) or "none"
     end
@@ -399,14 +400,14 @@ function M.aProjectTurnsOffTheCustomaryOperatorLint()
 end
 
 -- A lint carries the name a person writes alongside the code tooling keys on.
-function M.diagnosticsCarryTheLintName()
+function M.diagnosticsCarryTheLintName(): nil
     local d = checkOf(COLOR .. "\n" .. CHAIN)[1]
     testAssert.eq(d.lint, "exhaustiveness", "the name travels with the report")
     d = checkOf('local x: number = "no"')[1]
     testAssert.eq(d.lint, nil, "a type error is not a lint and has no name")
 end
 
-function M.anErrorCannotBeAllowed()
+function M.anErrorCannotBeAllowed(): nil
     -- A type error is not a judgement to disagree with. The error still stands,
     -- and naming it is itself reported.
     testAssert.eq(diagsOf('@allow(NUPP2001)\nlocal x: number = "no"'), "NUPP2108 NUPP2001")
@@ -416,19 +417,19 @@ end
 
 -- A lint is a judgement, so a statement may disagree with one at any level --
 -- including a lint that a build would otherwise fail on. A type error is not.
-function M.allowReachesALintAtAnyLevel()
+function M.allowReachesALintAtAnyLevel(): nil
     testAssert.eq(diagsOf(COLOR .. "\n@allow\n" .. CHAIN), "")
     testAssert.eq(diagsOf('@allow\nlocal x: number = "no"'), "NUPP2001")
 end
 
 -- The name is what a person writes; the code is what tooling keys on, bare or quoted.
-function M.allowTakesALintByNameOrCode()
+function M.allowTakesALintByNameOrCode(): nil
     testAssert.eq(diagsOf(COLOR .. '\n@allow("exhaustiveness")\n' .. CHAIN), "")
     testAssert.eq(diagsOf(COLOR .. "\n@allow(NUPP2107)\n" .. CHAIN), "")
     testAssert.eq(diagsOf(COLOR .. '\n@allow("NUPP2107")\n' .. CHAIN), "")
 end
 
-function M.itCoversOnlyWhatItDecorates()
+function M.itCoversOnlyWhatItDecorates(): nil
     testAssert.eq(
         diagsOf(COLOR .. "\n@allow(NUPP2107)\n" .. CHAIN .. "\n" .. CHAIN:gsub("name", "other")),
         "NUPP2107",
@@ -436,7 +437,7 @@ function M.itCoversOnlyWhatItDecorates()
     )
 end
 
-function M.severalCodesAtOnce()
+function M.severalCodesAtOnce(): nil
     local src = table.concat(
         {COLOR, "@allow(NUPP2107, NUPP2504)", "do", CHAIN, "    local both = true && true", "end",},
         "\n"
@@ -445,15 +446,15 @@ function M.severalCodesAtOnce()
     testAssert.eq(diagsOf((src:gsub("@allow%(NUPP2107, NUPP2504%)", "@allow(NUPP2107)")), {strict = true}), "NUPP2504")
 end
 
-function M.itReachesNestedStatements()
+function M.itReachesNestedStatements(): nil
     testAssert.eq(diagsOf(COLOR .. "\n@allow(NUPP2107)\ndo\n" .. CHAIN .. "\nend"), "")
 end
 
-function M.aCodeThatNeverFiresIsHarmless()
+function M.aCodeThatNeverFiresIsHarmless(): nil
     testAssert.eq(diagsOf(COLOR .. "\n@allow(NUPP2501)\n" .. CHAIN), "NUPP2107")
 end
 
-function M.strictLintsAreWarnings()
+function M.strictLintsAreWarnings(): nil
     local strict = {strict = true}
     local d = checkOf("local a = true\nlocal both = a && a", strict)
     testAssert.eq(d[1].code, "NUPP2504")
@@ -464,7 +465,7 @@ function M.strictLintsAreWarnings()
     )
 end
 
-function M.fixedWidthMigrationFixesAreComplete()
+function M.fixedWidthMigrationFixesAreComplete(): nil
     local strict = {strict = true}
     local source = table.concat(
         {"local type Small = int32", "local wide: number = 5", "local small: Small = wide",},
@@ -491,7 +492,7 @@ function M.fixedWidthMigrationFixesAreComplete()
     testAssert.eq(diagsOf(rewritten, strict), "", "the conversion establishes the value")
 end
 
-function M.strictUnknownNamesOfferSafeSpellingFixes()
+function M.strictUnknownNamesOfferSafeSpellingFixes(): nil
     local source = "local answer: number = 42\nprint(asnwer)"
     local diagnostics = checkOf(source, {strict = true})
     testAssert.eq(diagnostics[1] and diagnostics[1].code, "NUPP2105")

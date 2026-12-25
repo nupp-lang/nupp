@@ -1,11 +1,12 @@
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local program = require("program")
-local envMod = require("nupp.compiler.project.env")
-local HERE = require("helpers.paths").tests
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local program: any = loader("program")
+local envMod: any = loader("nupp.compiler.project.env")
+local HERE: any = loader("helpers.paths").tests
 local M = {}
 
-local function compile(source, opts)
+local function compile(source: any, opts: any): any
     local result = parser.parse(source, "ownership-region.nupp")
     assert(#result.errors == 0, result.errors[1] and result.errors[1].msg)
     local diagnostics = check.check(result, "ownership-region.nupp", envMod.new(HERE .. "/.."), opts)
@@ -15,7 +16,7 @@ local function compile(source, opts)
 end
 
 -- What the checked fragment returns when run. `path` names it in error positions.
-local function execute(result, path)
+local function execute(result: any, path: any): ...any
     return program.run(result, "ownershipregion", path)
 end
 
@@ -34,7 +35,7 @@ local function create(id: integer): affine(Resource, Resource.destroy)
 end
 ]]
 
-function M.cachedMultiOwnerRegionsKeepIndependentStateAndPartialAcquisitions()
+function M.cachedMultiOwnerRegionsKeepIndependentStateAndPartialAcquisitions(): nil
     local checked = compile(
         RESOURCE
         .. [[
@@ -74,7 +75,7 @@ return run, closed
     assert(table.concat(coldClosed, ",") == "111,110,121,120", "the first invocation must support recursion")
 end
 
-function M.moduleOwnerErrorsReportTheirBodyLine()
+function M.moduleOwnerErrorsReportTheirBodyLine(): nil
     local source = RESOURCE
         .. [[
 local function run(value: integer, fail: boolean): integer
@@ -101,7 +102,7 @@ return run, closed
     assert(table.concat(closed, ",") == "12,11,22,21,32,31")
 end
 
-function M.publishingAQualifiedWrapperCanCallItImmediately()
+function M.publishingAQualifiedWrapperCanCallItImmediately(): nil
     local checked = compile(
         RESOURCE
         .. [[
@@ -125,7 +126,7 @@ return target.run, observed, closed
     assert(table.concat(closed, ",") == "11,10,21,20")
 end
 
-function M.multiOwnerRegionsPreserveObservableCapturedWrites()
+function M.multiOwnerRegionsPreserveObservableCapturedWrites(): nil
     local checked = compile(
         RESOURCE
         .. [[
@@ -152,7 +153,7 @@ return run
     assert(run(40) == 81)
 end
 
-function M.cachedAcquisitionsReadEachCallsArguments()
+function M.cachedAcquisitionsReadEachCallsArguments(): nil
     local checked = compile(
         RESOURCE
         .. [[
@@ -172,7 +173,7 @@ return run, closed
     )
 end
 
-function M.cachedRegionsDoNotSnapshotLocalsWrittenByOtherClosures()
+function M.cachedRegionsDoNotSnapshotLocalsWrittenByOtherClosures(): nil
     local checked = compile(
         RESOURCE
         .. [[
@@ -193,7 +194,7 @@ return run
     assert(run(40) == 50)
 end
 
-function M.multiOwnerRegionsForwardTheStateFrame()
+function M.multiOwnerRegionsForwardTheStateFrame(): nil
     local checked = compile(
         RESOURCE
         .. [[
@@ -211,7 +212,7 @@ return run, closed
     assert(table.concat(closed, ",") == "1,20,1,40")
 end
 
-function M.nestedCleanupBodiesReadTheCurrentOuterFrame()
+function M.nestedCleanupBodiesReadTheCurrentOuterFrame(): nil
     local checked = compile(
         RESOURCE
         .. [[
@@ -233,7 +234,7 @@ return run, seen
     assert(table.concat(seen, ",") == "20,40", "nested cleanup must not retain an earlier outer frame")
 end
 
-function M.cachedMixedDeclarationsReadEveryInitializer()
+function M.cachedMixedDeclarationsReadEveryInitializer(): nil
     local checked = compile(
         RESOURCE
         .. [[
@@ -250,7 +251,7 @@ return run
     assert(run(40) == 40, "non-owner initializer must use the current call's argument")
 end
 
-function M.cachedAcquisitionsForwardVarargs()
+function M.cachedAcquisitionsForwardVarargs(): nil
     local checked = compile(
         RESOURCE
         .. [[
@@ -267,7 +268,7 @@ return run
     assert(run(40) == 40)
 end
 
-function M.constructorCleanupReturnsEachNewInstance()
+function M.constructorCleanupReturnsEachNewInstance(): nil
     for _, extra in ipairs({"", "local second = create(2)"}) do
         local checked = compile(
             RESOURCE
@@ -291,7 +292,7 @@ return function(): Box return Box() end
     end
 end
 
-function M.localTypeIdentitiesRemainPerInvocation()
+function M.localTypeIdentitiesRemainPerInvocation(): nil
     local checked = compile(
         RESOURCE
         .. [[
@@ -333,7 +334,7 @@ return run
     assert(run(20) and run(40), "type tests must use this invocation's type identity")
 end
 
-function M.functionDeclarationsMutateTheirActualCapturedBinding()
+function M.functionDeclarationsMutateTheirActualCapturedBinding(): nil
     for _, extra in ipairs({"", "local second = create(2)"}) do
         local checked = compile(
             RESOURCE
@@ -363,7 +364,7 @@ return run
     end
 end
 
-function M.bodyFunctionDeclarationsKeepLoopBindingWrites()
+function M.bodyFunctionDeclarationsKeepLoopBindingWrites(): nil
     -- The declaration is intentionally inside the loop: this tests its binding
     -- write, so only the corresponding closure-allocation lint is suppressed.
     for _, extra in ipairs({"", "local second = create(2)"}) do
@@ -395,7 +396,7 @@ return seen
     end
 end
 
-function M.unrelatedFunctionDeclarationsDoNotDisableOwnerHoisting()
+function M.unrelatedFunctionDeclarationsDoNotDisableOwnerHoisting(): nil
     local checked = compile(
         RESOURCE
         .. [[

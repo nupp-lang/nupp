@@ -4,11 +4,12 @@
 -- import instead, and its fix does the spelling. Every case here checks a source,
 -- applies the fix the lint attached, and checks the result again: a fix that leaves
 -- the lint reporting, or that changes what the program means, is the failure.
-local fmt = require("nupp.tools.fmt")
-local envMod = require("nupp.compiler.project.env")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("nupp.compiler.check")
-local program = require("program")
+local loader: any = require
+local fmt: any = loader("nupp.tools.fmt")
+local envMod: any = loader("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("nupp.compiler.check")
+local program: any = loader("program")
 
 local CODE = "NUPP2520"
 local FILE = "format.nupp"
@@ -16,12 +17,12 @@ local FILE = "format.nupp"
 local M = {}
 local sharedEnv, userEnv, userDir
 
-local function environment()
+local function environment(): any
     sharedEnv = sharedEnv or envMod.new(".")
     return sharedEnv
 end
 
-local function diagnostics(source, env, filename)
+local function diagnostics(source: any, env: any, filename: any): (any, any)
     local result = parser.parse(source, filename or FILE)
     assert(#result.errors == 0, result.errors[1] and result.errors[1].msg)
     local reported = check.check(result, filename or FILE, env or environment())
@@ -35,7 +36,7 @@ local function diagnostics(source, env, filename)
     return found, reported
 end
 
-local function apply(source, edits)
+local function apply(source: any, edits: any): any
     local sorted = {}
     for index, edit in ipairs(edits) do
         sorted[index] = edit
@@ -53,7 +54,7 @@ end
 
 --- The source once the lint's fix is applied, which has to leave nothing for the lint
 --- to say. Every report in a file carries the same fix.
-local function organized(source, env, filename)
+local function organized(source: any, env: any, filename: any): any
     local found = diagnostics(source, env, filename)
     if #found == 0 then
         return source
@@ -72,7 +73,7 @@ local function organized(source, env, filename)
     return output
 end
 
-local function compile(source, environment)
+local function compile(source: any, environment: any): any
     if not environment then
         sharedEnv = sharedEnv or envMod.new(".")
     end
@@ -86,17 +87,17 @@ local function compile(source, environment)
     return result
 end
 
-local function image(source)
+local function image(source: any): any
     return program.image(compile(source), "format", FILE)
 end
 
-local function withUserModules(run)
+local function withUserModules(run: any): any
     if userEnv then
         return run(userEnv)
     end
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/src/app"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/src/app"))
     local sources = {
         [
             "files.nupp"
@@ -124,20 +125,20 @@ export type Span<T> = bytes.span.Span<T>
     return run(userEnv)
 end
 
-function M.afterAll()
+function M.afterAll(): nil
     if userDir then
         assert(os.remove(userDir, true))
     end
     userEnv, userDir, sharedEnv = nil, nil, nil
 end
 
-local function userOrganized(source)
+local function userOrganized(source: any): any
     return withUserModules(function(env)
         return organized(source, env)
     end)
 end
 
-function M.reportsEachPathWithAnImportFix()
+function M.reportsEachPathWithAnImportFix(): nil
     withUserModules(function(env)
         local source = 'return app.files.read("a"), app.files.exists("b")\n'
         local found = diagnostics(source, env)
@@ -156,7 +157,7 @@ function M.reportsEachPathWithAnImportFix()
     end)
 end
 
-function M.honorsLevelAndSuppression()
+function M.honorsLevelAndSuppression(): nil
     withUserModules(function(env)
         local result = parser.parse('return app.files.read("a")\n', FILE)
         local reported = check.check(result, FILE, env, {lints = {["inline-module-path"] = "off"}})
@@ -181,12 +182,12 @@ function M.honorsLevelAndSuppression()
     end)
 end
 
-function M.retainsBuiltinNamespaceCalls()
+function M.retainsBuiltinNamespaceCalls(): nil
     local source = 'return io.http.file("a"), io.http.file("b")\n'
     assert(#diagnostics(source) == 0)
 end
 
-function M.builtinTypeAccessRemainsQualifiedAndErased()
+function M.builtinTypeAccessRemainsQualifiedAndErased(): nil
     local source = 'local function count(value: bytes.span.Span<uint8>): integer\nreturn #value\nend\nreturn count\n'
     assert(#diagnostics(source) == 0)
     -- The image does not require the module at run time.
@@ -194,11 +195,11 @@ function M.builtinTypeAccessRemainsQualifiedAndErased()
     assert(not built:find('"nupp.mem.span"', 1, true), built)
 end
 
-function M.keepsDirectBuiltinAliases()
+function M.keepsDirectBuiltinAliases(): nil
     assert(#diagnostics('local files = io.http\nreturn files.file("a"), io.http.file("b")\n') == 0)
 end
 
-function M.avoidsCapturingNamesInAnyScope()
+function M.avoidsCapturingNamesInAnyScope(): nil
     local output = userOrganized(
         'local files = 1\nlocal function read(files2)\nreturn app.files.read("a"), files2\nend\nreturn read, files\n'
     )
@@ -206,7 +207,7 @@ function M.avoidsCapturingNamesInAnyScope()
     assert(output:find('return files3.read("a"), files2', 1, true), output)
 end
 
-function M.respectsShadowedPackageRoots()
+function M.respectsShadowedPackageRoots(): nil
     local output = userOrganized(
         'local function fake(app)\nreturn app.files.read("a")\nend\nreturn app.files.read("b"), fake\n'
     )
@@ -214,7 +215,7 @@ function M.respectsShadowedPackageRoots()
     assert(output:find('return files.read("b"), fake', 1, true), output)
 end
 
-function M.avoidsTheLeafNameOfAQualifiedDeclaration()
+function M.avoidsTheLeafNameOfAQualifiedDeclaration(): nil
     withUserModules(function(env)
         local output = organized(
             'local process = {}\ninterface process.Reader is app.files.Reader\nend\nreturn process\n',
@@ -226,12 +227,12 @@ function M.avoidsTheLeafNameOfAQualifiedDeclaration()
     end)
 end
 
-function M.leavesIntrinsicsAndExplicitRequirePlacement()
+function M.leavesIntrinsicsAndExplicitRequirePlacement(): nil
     local source = 'local function size()\nreturn types.sizeof(int32), require("io.http").file("a")\nend\nreturn size\n'
     assert(#diagnostics(source) == 0)
 end
 
-function M.preservesCommentsAndStrings()
+function M.preservesCommentsAndStrings(): nil
     withUserModules(function(env)
         local output = organized('-- app.files.read\nreturn "app.files.read", app.files.read("a")\n', env)
         assert(output:find('-- app.files.read', 1, true), output)
@@ -240,7 +241,7 @@ function M.preservesCommentsAndStrings()
     end)
 end
 
-function M.importsFollowModuleHeaderAndPreserveDocblocks()
+function M.importsFollowModuleHeaderAndPreserveDocblocks(): nil
     local output = userOrganized(
         'module app.reader -- module comment\n\n--- Read a file.\nexport function read(): string?\nreturn app.files.read("a")\nend\n'
     )
@@ -251,18 +252,18 @@ function M.importsFollowModuleHeaderAndPreserveDocblocks()
     assert(output:find('--- Read a file.\nexport function read', 1, true), output)
 end
 
-function M.keepsModuleDocumentationAheadOfImports()
+function M.keepsModuleDocumentationAheadOfImports(): nil
     local output = userOrganized(
         '--[[A documented module.]]\nmodule format\n\nexport function read(): (string?, string?)\nreturn app.files.read("a")\nend\n'
     )
     assert(output:find('--[[A documented module.]]\nmodule format\n\nconst files', 1, true), output)
-    local documented = require("nupp.tools.doc.extract").extract(output, FILE, "format")
+    local documented = loader("nupp.tools.doc.extract").extract(output, FILE, "format")
     assert(documented.text == "A documented module.", documented.text)
 end
 
 -- What the fix writes is what the formatter would: one blank line under the
 -- header, one after the imports, and nothing for `nupp fmt` to move.
-function M.theFixWritesFormattedSource()
+function M.theFixWritesFormattedSource(): nil
     withUserModules(function(env)
         for _, source in ipairs({
             'module app.reader\n\nexport function read(): (string?, string?)\n    return app.files.read("a")\nend\n',
@@ -281,7 +282,7 @@ function M.theFixWritesFormattedSource()
     end)
 end
 
-function M.skipsPlainLuaAndGeneratedFiles()
+function M.skipsPlainLuaAndGeneratedFiles(): nil
     withUserModules(function(env)
         local source = 'return app.files.read("a")\n'
         assert(#diagnostics(source, env, "example.lua") == 0)
@@ -296,7 +297,7 @@ function M.skipsPlainLuaAndGeneratedFiles()
     end)
 end
 
-function M.formattingLeavesInlinePathsAlone()
+function M.formattingLeavesInlinePathsAlone(): nil
     withUserModules(function(env)
         local source = 'local value: app.files.Reader = nil as any\nreturn app.files.read("a"), value\n'
         local output, errors = fmt.format(source, FILE)
@@ -306,20 +307,20 @@ function M.formattingLeavesInlinePathsAlone()
     end)
 end
 
-function M.leavesTypesReachedThroughAnExplicitBinding()
+function M.leavesTypesReachedThroughAnExplicitBinding(): nil
     withUserModules(function(env)
         local source = 'local files = require("app.files")\nlocal value: files.Reader = nil as any\nreturn value\n'
         assert(#diagnostics(source, env) == 0)
     end)
 end
 
-function M.leavesAuthoredBuiltinImportsAndOtherQualifiedAccesses()
+function M.leavesAuthoredBuiltinImportsAndOtherQualifiedAccesses(): nil
     assert(#diagnostics('local files = require("io.http")\nreturn io.http.file("a"), files.file("b")\n') == 0)
 end
 
 -- A path that starts at a local binding goes through an import that is already
 -- written, however the binding was made, so there is no module path to replace.
-function M.leavesPathsThroughALocalBinding()
+function M.leavesPathsThroughALocalBinding(): nil
     for _, source in ipairs({
         "local pool = require('table')\nlocal record Event\n    id: integer\nend\nreturn pool.Pool(Event, 4)\n",
         "local arena = table\nlocal struct Sample\n    value: float\nend\nreturn arena.Pool(Sample, 8)\n",
@@ -329,18 +330,18 @@ function M.leavesPathsThroughALocalBinding()
     end
 end
 
-function M.keepsInnerAnnotationsBeforeImports()
+function M.keepsInnerAnnotationsBeforeImports(): nil
     local output = userOrganized('@!internal\nreturn app.files.read("a")\n')
     assert(output:find('@!internal\nconst files', 1, true), output)
 end
 
-function M.keepsDirectBuiltinTypeAliases()
+function M.keepsDirectBuiltinTypeAliases(): nil
     local source = 'local type Bytes = bytes.span.Span\nlocal function count(values: Bytes<uint8>): integer\nreturn #values\nend\nreturn count\n'
     assert(#diagnostics(source) == 0)
     compile(source)
 end
 
-function M.constructsTheSameRecordThroughItsBuiltinNamespace()
+function M.constructsTheSameRecordThroughItsBuiltinNamespace(): nil
     local source = 'local function make(): io.http.FileBody\nreturn io.http.FileBody(path = "fmt-test")\nend\nreturn make()\n'
     assert(#diagnostics(source) == 0)
     local baseline = 'local files = require("io.http")\n' .. source:gsub("io%.http%.FileBody", "files.FileBody")
@@ -350,7 +351,7 @@ function M.constructsTheSameRecordThroughItsBuiltinNamespace()
     assert(getmetatable(original) == getmetatable(qualified))
 end
 
-function M.preservesCodeOnTheModuleHeadersLine()
+function M.preservesCodeOnTheModuleHeadersLine(): nil
     local output = userOrganized(
         'module app; export function read(): (string?, string?) return app.files.read("a") end\n'
     )
@@ -358,7 +359,7 @@ function M.preservesCodeOnTheModuleHeadersLine()
     assert(output:find('return files.read("a")', 1, true), output)
 end
 
-function M.compileTimeCapabilitiesDoNotIntroduceRuntimeImports()
+function M.compileTimeCapabilitiesDoNotIntroduceRuntimeImports(): nil
     local source = [[
 @comptime local function Items(Element: type): type
     local files = Element
@@ -381,13 +382,13 @@ return kind
     assert(mixed:find("types.array(files)", 1, true), mixed)
 end
 
-function M.ambientDeclarationsKeepTheirQualifiedNamespaces()
+function M.ambientDeclarationsKeepTheirQualifiedNamespaces(): nil
     local source = '@comptime local function read(): io.http.FileBody return io.http.file("a") end\n'
     assert(#diagnostics(source) == 0)
     assert(#diagnostics((source:gsub("@comptime ", ""))) == 0)
 end
 
-function M.shortensUserModuleAndGenericTypeAliases()
+function M.shortensUserModuleAndGenericTypeAliases(): nil
     withUserModules(function(env)
         local output = organized('local files = app.files\nreturn files.read("a"), app.files.read("b")\n', env)
         assert(output == 'local files = require("app.files")\nreturn files.read("a"), files.read("b")\n', output)
@@ -400,7 +401,7 @@ function M.shortensUserModuleAndGenericTypeAliases()
     end)
 end
 
-function M.builtinNamespacesRemainQualifiedBesideUserImportsAndLexicalShadows()
+function M.builtinNamespacesRemainQualifiedBesideUserImportsAndLexicalShadows(): nil
     local output = userOrganized(
         [[
 local function fake(io)
@@ -419,7 +420,7 @@ return app.files.read("user"), io.http.file("builtin"), files, fake
     assert(not output:find('require("io.http")', 1, true) and not output:find('require("bytes.span")', 1, true), output)
 end
 
-function M.keepsBuiltinScopeBorrowingAndCallableLastSubmission()
+function M.keepsBuiltinScopeBorrowingAndCallableLastSubmission(): nil
     local source = [[
 module format
 export function start(borrows scope: coroutine.Scope): integer

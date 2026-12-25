@@ -1,3 +1,4 @@
+local loader: any = require
 local testAssert = require("assert")
 -- Declaration checking for associated types.
 --
@@ -5,14 +6,14 @@ local testAssert = require("assert")
 -- before anything resolves, and conformance runs once every member is known. That is
 -- what makes a body order-independent -- both for a member naming one, and for a
 -- collision, which has to report the same either way round.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function codes(source)
+local function codes(source: any): any
     env.loaded = {}
     local parsed = parser.parse(source, "test.nupp")
     testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].msg or ""))
@@ -24,15 +25,15 @@ local function codes(source)
     return table.concat(out, " ")
 end
 
-local function src(...)
+local function src(...): any
     return table.concat({...}, "\n") .. "\n"
 end
 
-local function clean(source)
+local function clean(source: any): any
     testAssert.eq(codes(source), "", "expected clean check for:\n" .. source)
 end
 
-local function reports(source, want)
+local function reports(source: any, want: any): any
     testAssert.eq(codes(source), want, "for:\n" .. source)
 end
 
@@ -48,11 +49,11 @@ local READER = src(
 
 local M = {}
 
-function M.anAnswerSatisfiesItsContract()
+function M.anAnswerSatisfiesItsContract(): nil
     clean(READER .. src("local record Lines is Reader", "   associated type Item = string", "end", "return Lines"))
 end
 
-function M.anExplicitAnswerReplacesAnInheritedDefault()
+function M.anExplicitAnswerReplacesAnInheritedDefault(): nil
     clean(
         READER .. src(
             "local record Lines is Reader",
@@ -64,11 +65,11 @@ function M.anExplicitAnswerReplacesAnInheritedDefault()
     )
 end
 
-function M.anInterfaceIsNotHeldToItsInheritedRequirements()
+function M.anInterfaceIsNotHeldToItsInheritedRequirements(): nil
     clean(READER .. src("local interface Buffered is Reader", "end", "return Buffered"))
 end
 
-function M.aMissingTransitiveRequirementReports()
+function M.aMissingTransitiveRequirementReports(): nil
     reports(
         READER .. src(
             "local interface Buffered is Reader",
@@ -81,15 +82,15 @@ function M.aMissingTransitiveRequirementReports()
     )
 end
 
-function M.aRequirementOutsideAnInterfaceReports()
+function M.aRequirementOutsideAnInterfaceReports(): nil
     reports(src("local record Box", "   associated type Item", "end", "return Box"), "NUPP2128")
 end
 
-function M.anAnswerForNoContractReports()
+function M.anAnswerForNoContractReports(): nil
     reports(src("local record Box", "   associated type Item = string", "end", "return Box"), "NUPP2128")
 end
 
-function M.anAnswerMayNotRestateTheBound()
+function M.anAnswerMayNotRestateTheBound(): nil
     reports(
         READER .. src(
             "local record Lines is Reader",
@@ -101,7 +102,7 @@ function M.anAnswerMayNotRestateTheBound()
     )
 end
 
-function M.aDefaultMustFitItsOwnBound()
+function M.aDefaultMustFitItsOwnBound(): nil
     reports(
         src(
             "local interface Named",
@@ -116,7 +117,7 @@ function M.aDefaultMustFitItsOwnBound()
     )
 end
 
-function M.anAnswerMustFitEveryInheritedBound()
+function M.anAnswerMustFitEveryInheritedBound(): nil
     local contracts = src(
         "local interface Named",
         "   name: string",
@@ -149,7 +150,7 @@ function M.anAnswerMustFitEveryInheritedBound()
     )
 end
 
-function M.conflictingDefaultsNeedAnExplicitAnswer()
+function M.conflictingDefaultsNeedAnExplicitAnswer(): nil
     local contracts = src(
         "local interface A",
         "   associated type Item = string",
@@ -162,7 +163,7 @@ function M.conflictingDefaultsNeedAnExplicitAnswer()
     clean(contracts .. src("local record Taker is A, B", "   associated type Item = string", "end", "return Taker"))
 end
 
-function M.aStructMayAnswerARequirement()
+function M.aStructMayAnswerARequirement(): nil
     clean(
         src(
             "local interface Sized",
@@ -178,7 +179,7 @@ function M.aStructMayAnswerARequirement()
 end
 
 -- Collisions. All of these are one namespace saying two things.
-function M.duplicateAssociatedNamesReport()
+function M.duplicateAssociatedNamesReport(): nil
     reports(
         src("local interface Reader", "   associated type Item", "   associated type Item", "end", "return Reader"),
         "NUPP2129"
@@ -205,7 +206,7 @@ function M.duplicateAssociatedNamesReport()
     )
 end
 
-function M.anAssociatedNameCollidesWithATypeMemberEitherWayRound()
+function M.anAssociatedNameCollidesWithATypeMemberEitherWayRound(): nil
     reports(
         src("local interface Reader", "   type Item = string", "   associated type Item", "end", "return Reader"),
         "NUPP2129"
@@ -229,7 +230,7 @@ function M.anAssociatedNameCollidesWithATypeMemberEitherWayRound()
 end
 
 -- Types and values are separate namespaces already, and this changes nothing there.
-function M.aFieldMayShareTheSpelling()
+function M.aFieldMayShareTheSpelling(): nil
     clean(
         READER .. src(
             "local record Lines is Reader",
@@ -242,7 +243,7 @@ function M.aFieldMayShareTheSpelling()
 end
 
 -- The two passes exist so a body reads the same in either order.
-function M.conformanceDoesNotDependOnOrder()
+function M.conformanceDoesNotDependOnOrder(): nil
     clean(
         READER .. src(
             "local record Lines is Reader",
@@ -277,7 +278,7 @@ end
 
 -- `= self` in both shapes. Whether it resolves to the implementor is item 4's to
 -- assert; what conformance has to say now is that the copied default answers.
-function M.selfDefaultsAnswerForEveryImplementor()
+function M.selfDefaultsAnswerForEveryImplementor(): nil
     local contract = src("local interface Holds", "   associated type Value = self", "end")
     clean(contract .. src("local record Plain is Holds", "   count: integer", "end", "return Plain"))
     clean(contract .. src("local record Boxed<T> is Holds", "   held: T", "end", "return Boxed"))
@@ -293,7 +294,7 @@ function M.selfDefaultsAnswerForEveryImplementor()
 end
 
 -- A generic interface's requirement is owed by whatever takes it.
-function M.aGenericInterfaceStillOwesItsAnswer()
+function M.aGenericInterfaceStillOwesItsAnswer(): nil
     local contract = src("local interface Source<K>", "   associated type Item", "   key: K", "end")
     reports(
         contract .. src("local record Silent is Source<string>", "   key: string", "end", "return Silent"),
@@ -314,7 +315,7 @@ end
 -- not depend on the order it was written in. The method here is checked against
 -- `self.Item`, which is the answer written beside it -- before it in one and after it
 -- in the other.
-function M.aMemberSeesTheAnswerWhereverItSits()
+function M.aMemberSeesTheAnswerWhereverItSits(): nil
     local contract = src("local interface Reader", "   associated type Item", "end")
     local wrongEarly = contract .. src(
         "local record Early is Reader",
@@ -361,7 +362,7 @@ function M.aMemberSeesTheAnswerWhereverItSits()
 end
 
 -- Resolution asks the query rather than assuming a binder is a namespace.
-function M.aProjectionIsOnlyATypeWhenSomethingStatesIt()
+function M.aProjectionIsOnlyATypeWhenSomethingStatesIt(): nil
     reports(src("local function stray<T>(x: T): T.Item", "   return nil as any", "end"), "NUPP2134")
     reports(
         src(
@@ -390,7 +391,7 @@ end
 
 -- A concrete declaration answers through `associatedAnswers`; a nested alias of the
 -- same name answers nothing.
-function M.aPathReachesTheAnswerAndNotAnAlias()
+function M.aPathReachesTheAnswerAndNotAnAlias(): nil
     clean(
         src(
             "local interface Reader",

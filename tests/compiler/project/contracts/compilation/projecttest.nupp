@@ -1,15 +1,15 @@
-local fixture = require("helpers.projectfixture")
-local testAssert = fixture.testAssert
-local project = fixture.project
-local compilerEnv = fixture.compilerEnv
-local write = fixture.write
-local read = fixture.read
-local exists = fixture.exists
-local tempProject = fixture.tempProject
-local remove = fixture.remove
+local loader: any = require
+local fixture: any = loader("helpers.projectfixture")
+local testAssert: any = fixture.testAssert
+local project: any = fixture.project
+local compilerEnv: any = fixture.compilerEnv
+local write: any = fixture.write
+local read: any = fixture.read
+local exists: any = fixture.exists
+local tempProject: any = fixture.tempProject
+local remove: any = fixture.remove
 
-local hostSystem = require("helpers.projectfixture").hostSystem
-local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
+local compiledRuntimeSources: any = loader("helpers.projectfixture").compiledRuntimeSources
 
 local M = {}
 
@@ -17,7 +17,7 @@ local M = {}
 -- directory; the generator has its own, and for markdown it is not even under
 -- it. `nupp clean` removes what the task table names, so naming the wrong
 -- place left the output behind and took an unrelated directory with it.
-function M.aDocsTaskReportsWhereTheGeneratorWillWrite()
+function M.aDocsTaskReportsWhereTheGeneratorWillWrite(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -43,7 +43,7 @@ end
 
 -- `all` and `includePrivate` include different things, and the task table
 -- reported the first under the second's name while never mentioning the second.
-function M.docsTaskReportsItsPrivacySetting()
+function M.docsTaskReportsItsPrivacySetting(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -62,7 +62,7 @@ return {
     remove(dir)
 end
 
-function M.strictnessFollowsTheFileExtensionThroughTheProject()
+function M.strictnessFollowsTheFileExtensionThroughTheProject(): nil
     -- The extension decides, and it has to survive the whole path from the file on
     -- disk to the checker: a `.nupp` reports an unknown name, a `.lua` does not.
     local luaDir = tempProject({
@@ -78,12 +78,15 @@ return {include = {"src"}, build = {entries = {"main"}}}
         ["src/main.nupp"] = "return unknown_project_value\n",
     })
     local errorPath = os.tmpname()
-    local originalStderr = io.stderr
-    io.stderr = assert(io.open(errorPath, "wb"))
+    -- Through an untyped io: a typed file handle cannot be stored through io.stderr.
+    local stdio: any = io
+    local originalStderr: any = stdio.stderr
+    local sink: any = assert(stdio.open(errorPath, "wb"))
+    stdio.stderr = sink
     local plain = project.check(luaDir)
     local strict = project.check(strictDir)
-    io.stderr:close()
-    io.stderr = originalStderr
+    sink:close()
+    stdio.stderr = originalStderr
     os.remove(errorPath)
     testAssert.eq(plain, 0, ".lua permits unknown globals")
     testAssert.eq(strict, 1, ".nupp reports an unknown name")
@@ -91,7 +94,7 @@ return {include = {"src"}, build = {entries = {"main"}}}
     remove(strictDir)
 end
 
-function M.manifestBuildDiscoversModulesAndPreservesPaths()
+function M.manifestBuildDiscoversModulesAndPreservesPaths(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -122,7 +125,7 @@ return {
     -- covered every edit made while the build was running: an edit that landed too late
     -- to be compiled was also too old to ask for another build, and the tree stayed one
     -- edit behind until something unrelated happened to move.
-    local files = require("io.internal.files")
+    local files = loader("io.internal.files")
     local _, _, completed = files.stat(dir .. "/out/.nupp-complete")
     local _, _, stated = files.stat(dir .. "/out/.nupp-state.json")
     assert(completed and stated, "the build wrote its marker and its state")
@@ -136,7 +139,7 @@ end
 -- Advice about a program is not a reason to refuse to compile it. A note and a
 -- warning are said and stepped over; only an error withholds the generated Lua
 -- and fails the build.
-function M.onlyAnErrorStopsAManifestBuild()
+function M.onlyAnErrorStopsAManifestBuild(): nil
     local dir = tempProject({
         ["nupp.lua"] = [[
 return {
@@ -179,7 +182,7 @@ return {
     remove(dir)
 end
 
-function M.warmBuildReusesReadersOfCheckOnlyRuntimeModules()
+function M.warmBuildReusesReadersOfCheckOnlyRuntimeModules(): nil
     local dir = tempProject({
         ["nupp.lua"] = [[return {include = {"src"}}]],
         ["src/main.nupp"] = [[
@@ -197,7 +200,7 @@ return true
     remove(dir)
 end
 
-function M.moduleBuildCacheUsesDependencyInterfaces()
+function M.moduleBuildCacheUsesDependencyInterfaces(): nil
     local depV1 = table.concat(
         {"local function answer(): number", "   return 1", "end", "return { answer = answer }",},
         "\n"
@@ -258,7 +261,7 @@ return {
     remove(dir)
 end
 
-function M.moduleBuildCacheIncludesDeprecationMetadata()
+function M.moduleBuildCacheIncludesDeprecationMetadata(): nil
     local lib = table.concat({"local M = {}", "function M.answer(): number", "   return 42", "end", "return M",}, "\n")
     local dir = tempProject({
         ["nupp.lua"] = [[
@@ -290,7 +293,7 @@ return {
     remove(dir)
 end
 
-function M.warmBuildInvalidatesOnlyReadersOfAChangedProjectType()
+function M.warmBuildInvalidatesOnlyReadersOfAChangedProjectType(): nil
     local model = table.concat({"global record ReflectedModel", "   name: string", "end", "return {}",}, "\n")
     local unrelated = table.concat({"global record UnrelatedModel", "   value: number", "end", "return {}",}, "\n")
     local dir = tempProject({
@@ -339,7 +342,7 @@ return {
     remove(dir)
 end
 
-function M.checkingKeepsARecursiveEntryInItsPendingModule()
+function M.checkingKeepsARecursiveEntryInItsPendingModule(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return {include = {"src"}}\n',
         [
@@ -376,16 +379,16 @@ export = {commandType = entry.commandType, ready = true}
     local env = compilerEnv.new(dir, {cache = false})
     local path = dir .. "/src/example/entry.nupp"
     local diagnostics = {}
-    local checked = require("nupp.tools.cli.compile").check(path, env, {moduleName = "example.entry"}, diagnostics)
+    local checked = loader("nupp.tools.cli.compile").check(path, env, {moduleName = "example.entry"}, diagnostics)
     testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
     assert(checked ~= nil, "the recursive entry checks")
     assert(env.loaded["example.entry"] == env.loadedPaths[path], "the entry keeps one module record")
     assert(not env.loaded["example.entry"].inProgress, "the entry check completes")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.manifestValidatesPrebuiltArtifacts()
-    local host = require("nupp.compiler.targetlayout").hostKey()
+function M.manifestValidatesPrebuiltArtifacts(): nil
+    local host = loader("nupp.compiler.targetlayout").hostKey()
     local valid = tempProject({
         [
             "nupp.lua"

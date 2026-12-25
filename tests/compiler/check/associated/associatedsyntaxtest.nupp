@@ -1,27 +1,28 @@
+local loader: any = require
 local testAssert = require("assert")
 -- The `associated type` surface: parsing, round-tripping, formatting, erasure.
 --
 -- What an occurrence means -- stating a requirement or answering one -- is not the
 -- parser's to decide, so nothing here asserts it. These are the shapes only.
-local parser = require("nupp.compiler.syntax.parser")
-local cst = require("nupp.compiler.syntax.cst")
-local fmt = require("nupp.tools.fmt")
-local semantic = require("nupp.tools.lsp.semantic")
-local program = require("program")
-local coreinspect = require("nupp.compiler.vm.coreinspect")
-local fs = require("nupp.compiler.fs")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local cst: any = loader("nupp.compiler.syntax.cst")
+local fmt: any = loader("nupp.tools.fmt")
+local semantic: any = loader("nupp.tools.lsp.semantic")
+local program: any = loader("program")
+local coreinspect: any = loader("nupp.compiler.vm.coreinspect")
+local fs: any = loader("nupp.compiler.fs")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function parse(src)
+local function parse(src: any): any
     local result = parser.parse(src, "test.nupp")
     return result
 end
 
-local function roundtrip(src)
+local function roundtrip(src: any): any
     local result = parse(src)
     testAssert.eq(#result.errors, 0, "parse errors: " .. (result.errors[1] and result.errors[1].msg or ""))
     testAssert.eq(cst.textOf(result.root), src, "round trip")
@@ -29,7 +30,7 @@ local function roundtrip(src)
 end
 
 -- Every entry of the declaration, by kind, so a test can say what the body holds.
-local function entryKinds(src)
+local function entryKinds(src: any): (any, any)
     local result = roundtrip(src)
     local decl
     for _, stat in ipairs(result.root.blocks[1].stats) do
@@ -48,7 +49,7 @@ end
 
 local M = {}
 
-function M.everyFormParsesAndRoundTrips()
+function M.everyFormParsesAndRoundTrips(): nil
     local kinds = entryKinds(
         table.concat(
             {
@@ -66,7 +67,7 @@ function M.everyFormParsesAndRoundTrips()
     testAssert.eq(kinds, "associatedDecl associatedDecl associatedDecl associatedDecl")
 end
 
-function M.theBoundAndTheValueAreBothRecorded()
+function M.theBoundAndTheValueAreBothRecorded(): nil
     local _, decl = entryKinds(
         table.concat(
             {"local interface Reader", "    associated type Tag is Named = Label", "end", "return Reader",},
@@ -83,7 +84,7 @@ function M.theBoundAndTheValueAreBothRecorded()
 end
 
 -- Contextual, on the same rule as the rest of the added words.
-function M.aFieldMayStillBeCalledAssociatedOrType()
+function M.aFieldMayStillBeCalledAssociatedOrType(): nil
     local kinds = entryKinds(
         table.concat(
             {"local record Row", "    associated: boolean", "    type: string", "end", "return Row",},
@@ -95,7 +96,7 @@ end
 
 -- `type` has to sit on the introducer's own line, or a field named `type` following
 -- a field named `associated` would be swallowed.
-function M.aNewlineBetweenTheWordsIsNotTheConstruct()
+function M.aNewlineBetweenTheWordsIsNotTheConstruct(): nil
     local kinds = entryKinds(
         table.concat(
             {
@@ -112,7 +113,7 @@ function M.aNewlineBetweenTheWordsIsNotTheConstruct()
     testAssert.eq(kinds, "fieldDecl fieldDecl fieldDecl")
 end
 
-function M.nestedGenericBoundsAndValuesClose()
+function M.nestedGenericBoundsAndValuesClose(): nil
     roundtrip(
         table.concat(
             {
@@ -128,7 +129,7 @@ function M.nestedGenericBoundsAndValuesClose()
 end
 
 -- Recovery: a broken member must not eat the ones after it.
-function M.aMalformedMemberDoesNotSwallowTheRest()
+function M.aMalformedMemberDoesNotSwallowTheRest(): nil
     local result = parse(
         table.concat(
             {
@@ -158,7 +159,7 @@ function M.aMalformedMemberDoesNotSwallowTheRest()
     testAssert.eq(fields, 2, "the members after the broken one were swallowed")
 end
 
-function M.commentsAndAnnotationsSurvive()
+function M.commentsAndAnnotationsSurvive(): nil
     roundtrip(
         table.concat(
             {
@@ -176,7 +177,7 @@ function M.commentsAndAnnotationsSurvive()
     )
 end
 
-function M.formattingIsCanonicalAndIdempotent()
+function M.formattingIsCanonicalAndIdempotent(): nil
     local ugly = table.concat(
         {"local interface Reader", "    associated   type   Tag   is   Named   =   Label", "end", "return Reader",},
         "\n"
@@ -189,7 +190,7 @@ function M.formattingIsCanonicalAndIdempotent()
 end
 
 -- Removes the directory `dir` and what it holds.
-local function removeTree(dir)
+local function removeTree(dir: any): any
     local names = {}
     for name, kind in fs.children(dir) do
         names[#names + 1] = {name, kind}
@@ -207,7 +208,7 @@ end
 
 -- The core listing of `source` as `test.nupp`, in a project of its own, which
 -- the check leaves its cache in.
-local function listed(source)
+local function listed(source: any): any
     local dir = os.tmpname()
     os.remove(dir)
     assert(fs.mkdir(dir))
@@ -226,7 +227,7 @@ end
 -- reflection blueprint, and reflection does answer a type's associated types
 -- (`reflection.describe`), so the two blueprints differ and the chunks cannot
 -- be compared byte for byte, as the images of the legacy lowering were.
-function M.associatedDeclarationsEraseCompletely()
+function M.associatedDeclarationsEraseCompletely(): nil
     local lines = {
         "local interface Reader",
         "    associated type Item",
@@ -278,7 +279,7 @@ end
 -- The record here implements nothing, so its blueprint names no associated
 -- type and nothing is left out of the comparison. Each declaration is blanked
 -- to spaces of its own length, as above.
-local function generate(src)
+local function generate(src: any): any
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors: " .. (result.errors[1] and result.errors[1].msg or ""))
     env.loaded = {}
@@ -288,7 +289,7 @@ local function generate(src)
     return program.image(result, "test")
 end
 
-function M.anInterfacesAssociatedDeclarationsLeaveTheChunkUnchanged()
+function M.anInterfacesAssociatedDeclarationsLeaveTheChunkUnchanged(): nil
     local interface = {
         "local interface Reader",
         "    associated type Item",
@@ -314,7 +315,7 @@ end
 
 -- A record holding an associated declaration is built and read as the record
 -- without one is.
-function M.aRecordHoldingAnAssociatedDeclarationRuns()
+function M.aRecordHoldingAnAssociatedDeclarationRuns(): nil
     local result = parser.parse(
         table.concat(
             {
@@ -339,7 +340,7 @@ function M.aRecordHoldingAnAssociatedDeclarationRuns()
     testAssert.eq(program.run(result, "test"), 2, "the record's field")
 end
 
-function M.functionSignaturesKeepProjectionEqualities()
+function M.functionSignaturesKeepProjectionEqualities(): nil
     local source = [[local function read<S is Source, T is Source>(source: S): S.Item
     where S.Item == T.Item, T.Item == string
     return source:next()
@@ -368,7 +369,7 @@ end
     testAssert.eq(fmt.format(formatted, "test.nupp"), formatted)
 end
 
-function M.functionEqualitiesEraseFromTheRuntimeImage()
+function M.functionEqualitiesEraseFromTheRuntimeImage(): nil
     local withEquality = [[local interface Source
     associated type Item
 end

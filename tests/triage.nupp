@@ -41,7 +41,7 @@ local RECORD: {string} = {
     [==[
 absoluteentrytest             | keep        | -                     | the tools: `nupp run` must derive an entry file's module identity from the project, independently of how the command line spells its path; keeps the process starts that test argument parsing
 allocatorcontracttest         | keep        | -                     | the standard library: growable storage uses both providers; system arena and limit use matching cleanup
-allowtest                     | port        | -                     | the checker: prelude warnings do not become type errors; every diagnostic carries a severity
+allowtest                     | keep        | -                     | the checker: prelude warnings do not become type errors; every diagnostic carries a severity
 analysisquerytest             | port        | -                     | the project model: its cases
 annotationtest                | port        | -                     | the parser: policy annotations compose across types declarations members and regions; type qualifiers preserve borrowed function results
 apiidentitytest               | port        | -                     | the checker: canonicalizes only registered public identities; preserves one nominal and one evaluator library; drop the process starts a direct call can replace
@@ -52,12 +52,12 @@ associatedcompletetest        | keep        | -                     | the checke
 associatedcomposetest         | keep        | -                     | the checker: indexed member and keyof over a concrete projection; indexed member over an opaque projection stays blocked
 associatedconformancetest     | keep        | -                     | the checker: a structural value cannot satisfy an associated interface; a concrete record with a fitting answer satisfies it
 associatedcycletest           | keep        | -                     | the checker: a direct cycle reports; an indirect cycle reports once
-associateddecltest            | port        | -                     | the checker: an answer satisfies its contract; an explicit answer replaces an inherited default
+associateddecltest            | keep        | -                     | the checker: an answer satisfies its contract; an explicit answer replaces an inherited default
 associatedgradualtest         | keep        | -                     | the checker: a concrete or fixed answer is reifiable; an opaque projection is not reifiable
 associatedlookuptest          | keep        | -                     | the checker: requirements collect directly and transitively; a diamond deduplicates by requirement identity
 associatedmetadatatest        | keep        | -                     | the checker: a generic answer follows the instantiation; an unrelated binder in an answer survives
 associatedprojectiontest      | port        | -                     | the checker: a projection that closes a multi member cycle reports once; a bound field is readable and writable
-associatedsyntaxtest          | port        | -                     | the checker: every form parses and round trips; the bound and the value are both recorded
+associatedsyntaxtest          | keep        | -                     | the checker: every form parses and round trips; the bound and the value are both recorded
 associatedtoolingtest         | keep        | -                     | the tools: a copied default keeps its site and reports its answer; an opaque projection reports its bound
 authorcheckstest              | port        | -                     | the tools: The author checks (scripts/author-checks.lua), called in process on fixture changes: each check with a change that passes, one that fails, and one whose problem is already on the base
 automaticdestructiontest      | port        | -                     | the checker: repeat conditions can read body owners before cleanup; repeat continue closes each owner once around the condition
@@ -95,7 +95,7 @@ bundlethreadtest              | port        | -                     | the tools:
 bytecodeformattest            | keep        | -                     | the typed image format: every instruction form, EXT and WIDE, constant pools and frame layout tables round-trip
 cabitest                      | keep        | -                     | C interop: canonical identity is nominal and module qualified; description carries target layout and semantic fingerprints
 cachestamptest                | port        | -                     | the project model: What a stored answer is stamped with, and where it is stored; drop the process starts a direct call can replace
-callableconstructiontest      | port        | -                     | the checker: legacy keyword is an unbound identifier; default construction and aliases
+callableconstructiontest      | keep        | -                     | the checker: legacy keyword is an unbound identifier; default construction and aliases
 callargumenttest              | retire-with | optimizing-tier       | checks call arguments in the old route's graph, which optimizing-tier deletes
 carraytest                    | keep        | -                     | C interop: elements are reachable and typed; index must be numeric and element type is a struct
 cdecltest                     | keep        | -                     | C interop: declaration functions extend the model table in place; inspection returns neutral declarations
@@ -168,15 +168,15 @@ duplicateclitest              | port        | -                     | the tools:
 duplicatestest                | keep        | -                     | the tools: matches whole functions across files and ignores trivia; renames locals consistently but exact mode keeps names
 edgestest                     | keep        | -                     | the project model: What a check read (nupp.compiler.project.edges): a record holds in a later session exactly while the module and everything it read are unchanged
 editionmigratetest            | retire-with | editions-and-migration | the tools: nupp migrate --edition 2 rewrites each site the design lists and flags the rest; a package migrated twice changes nothing the second time
-editiontest                   | port        | -                     | the checker: one source checks differently under editions 1 and 2; zero-based indexing, literals and sized names in edition 2
+editiontest                   | keep        | -                     | the checker: one source checks differently under editions 1 and 2; zero-based indexing, literals and sized names in edition 2
 effectregiontest              | port        | -                     | the checker: same file calls use the existing summary; direct operations are checked and regions erase; drop the process starts a direct call can replace
-effecttransporttest           | port        | -                     | the checker: same signature exports get distinct types; an alias of a non yielding export stays non yielding; drop the process starts a direct call can replace
+effecttransporttest           | keep        | -                     | the checker: same signature exports get distinct types; an alias of a non yielding export stays non yielding
 elseiftest                    | keep        | -                     | the parser: flags an else containing only an if; offers a machine applicable fix
 evalcatalogtest               | keep        | -                     | integration: keeps runnable diagnostics in the concurrent corpus scan
 evalfilesystemtest            | keep        | -                     | integration: copies diffs and writes readable records
 evalsemanticstest             | keep        | -                     | integration: grades and summarizes evaluation results
 evalstest                     | keep        | -                     | integration: the evaluation harness is implemented and tested in nupp
-eventschecktest               | port        | -                     | the checker: bus state is private; function literals adopt the slots modes; drop the process starts a direct call can replace
+eventschecktest               | keep        | -                     | the checker: bus state is private; function literals adopt the slots modes
 eventstest                    | keep        | -                     | events: addressed synchronous delivery over pooled and arena-backed storage
 examplestest                  | port        | -                     | the tools: Every Nupp example the documentation shows, checked as the program it claims to be; drop the process starts a direct call can replace
 exhausttest                   | keep        | -                     | the checker: a failing arm does not hide the dispatch; a dispatch missing a member is reported
@@ -196,7 +196,7 @@ fmtoptionclitest              | keep        | -                     | the tools:
 fmttest                       | keep        | -                     | the tools: protocols after results remain refused by formatting; switch expression indentation
 fmttreetest                   | keep        | -                     | the tools: every source is formatted, in four parts
 fmttypetest                   | keep        | -                     | the tools: supertypes stay on the declaration line; several supertypes still fit on one line
-fmtwidthtest                  | port        | -                     | the tools: internal inner annotation stays tight and at file scope; indent is four spaces
+fmtwidthtest                  | keep        | -                     | the tools: internal inner annotation stays tight and at file scope; indent is four spaces
 functioncleanuptest           | port        | -                     | the compiler: Owners released by `affine` cleanups, as a program runs: each case notes the calls it makes, so the order owners are released in is what is held
 ]==],
     -- g to p
@@ -224,7 +224,7 @@ importctest                   | port        | -                     | C interop:
 incrementaltest               | port        | -                     | the project model: scanned syntax is reusable only for the same source; cached standard members retain each modules effects and dependencies; drop the process starts a direct call can replace
 indexedassignmenttest         | keep        | -                     | the checker: span assignments preserve locations order and tuple adjustment; mixed assignments freeze table receivers before rebinding
 inlinemethodtest              | port        | -                     | the checker: static and instance functions generate distinct forms; parameters beside the receiver survive
-inlinepathtest                | port        | -                     | the checker: The `inline-module-path` lint and the import its fix writes; drop the process starts a direct call can replace
+inlinepathtest                | keep        | -                     | the checker: The `inline-module-path` lint and the import its fix writes
 interfaceimagetest            | port        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
 intersectiontest              | keep        | -                     | the type system: parser gives intersection higher precedence than union; intersections canonicalize and render with precedence
 iofilepositionstest           | port        | -                     | the compiler: Receiver and argument positions of real file handles' errors, called as a method and with the receiver written out
@@ -239,7 +239,7 @@ lexertest                     | port        | -                     | the parser
 libcurlpintest                | keep        | -                     | the C library provisioning contracts (tests/tools/toolchain/clibraries.test.mjs), a Node test the suite starts as its subject
 librarytextstest              | retire-with | stencil-tier          | holds the current core's generated library texts, which stencil-tier deletes
 logtest                       | port        | -                     | the standard library: severity contains only emitted levels; writer sink carries the writer ownership
-lspclitest                    | port        | -                     | the tools: Command-line semantic operations, driven through the real launcher; keeps the process starts that test stdout and stderr
+lspclitest                    | keep        | -                     | the tools: Command-line semantic operations, driven through the real launcher; keeps the process starts that test stdout and stderr
 lsptest                       | port        | -                     | the tools: Exercises framed JSON-RPC against LSP sessions and the stdio server; keeps the process starts that test stdout and stderr
 materializeirtest             | port        | -                     | comptime and derive: renders a direct value without source fragments; renders a hygienic factory on one line; drop the process starts a direct call can replace
 materializeobservetest        | keep        | -                     | comptime and derive: collections keep their own source context; public records omit cache payloads
@@ -283,7 +283,7 @@ orexittest                    | port        | -                     | the checke
 overloaddoctest               | keep        | -                     | the tools: every overload guide example checks as documented
 ownedcallablestest            | retire-with | optimizing-tier       | checks owned callables in the old route's graph, which optimizing-tier deletes
 ownershipflowtest             | port        | -                     | the checker: Table-driven capability laundering matrix
-ownershipregiontest           | port        | -                     | the checker: cached multi owner regions keep independent state and partial acquisitions; module owner errors report their body line
+ownershipregiontest           | keep        | -                     | the checker: cached multi owner regions keep independent state and partial acquisitions; module owner errors report their body line
 ownershiptest                 | port        | -                     | the checker: a closeable bound destroys factory results on every exit; a callable bound retains the actual owning result; drop the process starts a direct call can replace
 packtest                      | port        | -                     | the checker: protocol clauses before results keep checked coroutine packs; thread methods and bound create check
 parallelcheckprotocoltest     | keep        | -                     | the project model: round trips binary payloads; rejects malformed and trailing payloads
@@ -360,7 +360,7 @@ projectpathtest               | keep        | -                     | the projec
 projectprocesstest            | keep        | -                     | the project model: isolated process stops at its wall clock deadline; isolated process captures a completed response
 projectsyntaxtest             | keep        | -                     | the project model: pkg config flags use shell word quoting without running a shell; shell words reject incomplete quoting and escapes
 projecttasktest               | keep        | -                     | the project model: named task runs its argv without building by default; named task runs from its configured working directory
-projecttest                   | port        | -                     | the project model: a docs task reports where the generator will write; docs task reports its privacy setting; drop the process starts a direct call can replace
+projecttest                   | keep        | -                     | the project model: a docs task reports where the generator will write; docs task reports its privacy setting
 projecttestcommandtest        | port        | -                     | the project model: test command builds then runs argv; test command defaults to bundled runner; keeps the process starts that test exit codes
 providerconformancetest       | port        | -                     | integration: scalar bitops match signed word vectors; json preserves markers and generic arrays
 publicclitest                 | port        | -                     | the standard library: runs the public option stream; runs a program requiring the process module from the repository root; keeps the process starts that test argument parsing
@@ -369,7 +369,7 @@ publicclitest                 | port        | -                     | the standa
     [==[
 queryenginetest               | keep        | -                     | the query engine: unchanged inputs rerun nothing, equal results cut off, recursive groups reach one fixed point, records match across worker counts
 quaterniontest                | port        | -                     | the standard library: The rotation half of `math`, checked against references that are not the implementation written a second time
-raisestest                    | port        | -                     | the checker: rejects docblocks naming missing parameters; accepts the contextual self parameter in function types
+raisestest                    | keep        | -                     | the checker: rejects docblocks naming missing parameters; accepts the contextual self parameter in function types
 randomtest                    | keep        | -                     | reproduces the tecs sequence and state; reproduces the tecs integer sequence
 recordcallabletest            | retire-with | optimizing-tier       | checks record callables in the old route's graph, which optimizing-tier deletes
 referencetest                 | port        | -                     | the tools: documented module examples use their canonical paths; the reference contains examples; drop the process starts a direct call can replace
@@ -400,7 +400,7 @@ serdecontracttest             | port        | -                     | the standa
 serdetest                     | port        | -                     | the standard library: read plans preserve recursive descriptions and reject duplicate names; public namespaces keep one json identity and respect local shadowing
 sharedcachetest               | retire-with | stencil-tier          | keys the shared cache by the current core's bytecode target, which stencil-tier deletes
 sharedservertest              | port        | -                     | the tools: The sharing pilot's disposable server, with CLI, LSP and MCP clients at once
-sharedstatetest               | port        | -                     | the tools: The sharing pilot's correctness gate: every answer the shared server gives after an edit, a change on disk, a cancellation or a restart is the answer a fresh one-shot run gives for the same bytes; drop the process starts a direct call can replace
+sharedstatetest               | keep        | -                     | the tools: The sharing pilot's correctness gate: every answer the shared server gives after an edit, a change on disk, a cancellation or a restart is the answer a fresh one-shot run gives for the same bytes
 shellsyntaxtest               | keep        | -                     | the compiler: shell words preserve quoting and empty arguments; depfiles preserve escaped paths and continuations
 simdapiidentitytest           | port        | -                     | integration: final module keeps vector storage and native boundaries; call aliases keep semantic identity and shadowing
 simdfixedlanestest            | port        | -                     | integration: A fixed species: `simd.species(array.float, 4)` is four lanes wherever the kernel runs

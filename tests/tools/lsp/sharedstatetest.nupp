@@ -8,12 +8,13 @@
 -- files as `nupp lsp` builds one per command. Disk edits are made with no
 -- watcher event, as an editor that missed one, or a CLI agent, would leave
 -- them.
+local loader: any = require
 local test = require("assert")
-local fs = require("nupp.compiler.fs")
-local text = require("nupp.tools.lsp.text")
-local shared = require("helpers.sharedclient")
-local served = require("helpers.sharedserver")
-local scratchdir = require("helpers.scratchdir")
+local fs: any = loader("nupp.compiler.fs")
+local text: any = loader("nupp.tools.lsp.text")
+local shared: any = loader("helpers.sharedclient")
+local served: any = loader("helpers.sharedserver")
+local scratchdir: any = loader("helpers.scratchdir")
 
 local SHAPES = table.concat(
     {"module shapes", "", "export record Point", "    x: integer", "    y: integer", "end", "",},
@@ -46,7 +47,7 @@ local MAIN = table.concat(
     "\n"
 )
 
-local function project(extra)
+local function project(extra: any): any
     local files = {
         ["nupp.lua"] = 'return {include = {"."}}\n',
         ["shapes.nupp"] = SHAPES,
@@ -60,15 +61,15 @@ local function project(extra)
     return scratchdir.holding(files)
 end
 
-local function write(dir, name, source)
+local function write(dir: any, name: any, source: any): any
     assert(fs.writeFile(dir .. "/" .. name, source))
 end
 
-local function textDocument(path)
+local function textDocument(path: any): any
     return {uri = text.pathToUri(path)}
 end
 
-local function codes(diagnostics)
+local function codes(diagnostics: any): any
     local found = {}
     for _, diagnostic in ipairs(diagnostics or {}) do
         found[#found + 1] = tostring(diagnostic.code)
@@ -78,7 +79,7 @@ local function codes(diagnostics)
     return table.concat(found, ",")
 end
 
-local function same(got, wanted, label)
+local function same(got: any, wanted: any, label: any): any
     test.eq(shared.canonical(got), shared.canonical(wanted), label)
 end
 
@@ -87,7 +88,7 @@ end
 -- fresh run over the disk. Returns the diagnostics. Bytecode stands for every
 -- artifact: the image is written from the same lowering, and what a module
 -- generates is decided by the instructions the listing spells out in full.
-local function agrees(dir, client, name, line, character, label)
+local function agrees(dir: any, client: any, name: any, line: any, character: any, label: any): any
     local path = dir .. "/" .. name
     local document = textDocument(path)
     local diagnostics = client.request("textDocument/diagnostic", {textDocument = document}).result.items
@@ -113,7 +114,7 @@ end
 
 local M = {}
 
-function M.bodyAndInterfaceEditsAndARevertMatchAFreshRun()
+function M.bodyAndInterfaceEditsAndARevertMatchAFreshRun(): nil
     local dir = project()
     local server, connect = shared.inProcess(dir)
     local agent = connect("lines")
@@ -130,9 +131,9 @@ function M.bodyAndInterfaceEditsAndARevertMatchAFreshRun()
     write(dir, "lib.nupp", (LIB:gsub("x = 1", "z = 1")))
     local broken = agrees(dir, agent, "main.nupp", 1, 19, "main after an interface edit")
     assert(codes(broken):find("NUPP2004", 1, true), "the stale field is reported: " .. codes(broken))
-    local clean = require("helpers.incli")
+    local clean = loader("helpers.incli")
     local _, out = clean.run({"check", "--json", "main.nupp"}, {cwd = dir})
-    local checked = require("testjson").decode(out)
+    local checked = loader("testjson").decode(out)
     test.eq(codes(checked.diagnostics), codes(broken), "a check of the files says the same")
 
     -- And back.
@@ -146,7 +147,7 @@ function M.bodyAndInterfaceEditsAndARevertMatchAFreshRun()
     scratchdir.remove(dir)
 end
 
-function M.addedDeletedAndRenamedFilesMatchAFreshRun()
+function M.addedDeletedAndRenamedFilesMatchAFreshRun(): nil
     local dir = project({["user.nupp"] = 'local extra = require("extra")\nprint(extra.value)\n'})
     local server, connect = shared.inProcess(dir)
     local cli = connect("headers")
@@ -171,7 +172,7 @@ function M.addedDeletedAndRenamedFilesMatchAFreshRun()
     scratchdir.remove(dir)
 end
 
-function M.retiredEditorBuffersNeverSupplyModules()
+function M.retiredEditorBuffersNeverSupplyModules(): nil
     local dir = project({["user.nupp"] = 'local outside = require("outside")\nprint(outside.value + 1)\n'})
     local server, connect = shared.inProcess(dir)
     local cli = connect("headers")
@@ -215,7 +216,7 @@ local COLORS = table.concat(
     "\n"
 )
 
-function M.manifestAndExternalInputChangesMatchAFreshRun()
+function M.manifestAndExternalInputChangesMatchAFreshRun(): nil
     local dir = project({
         ["colors.nupp"] = COLORS,
         ["api.h"] = "int shared_header_value(void);\n",
@@ -255,7 +256,7 @@ end
 -- the disk between them: each sees its own bytes and nobody else's.
 --
 -- base-passes: it tests the pilot's server, which lives in tests/
-function M.twoConflictingEditorOverlaysEachMatchAFreshRun()
+function M.twoConflictingEditorOverlaysEachMatchAFreshRun(): nil
     local dir = project()
     local main = dir .. "/main.nupp"
     local uri = text.pathToUri(main)
@@ -304,7 +305,7 @@ end
 -- two over the disk, and only the two disk questions share an answer.
 --
 -- base-passes: it tests the pilot's server, which lives in tests/
-function M.simultaneousClientsWithAnUnsavedBufferMatchAFreshRun()
+function M.simultaneousClientsWithAnUnsavedBufferMatchAFreshRun(): nil
     local dir = project()
     local main = dir .. "/main.nupp"
     local uri = text.pathToUri(main)
@@ -342,8 +343,8 @@ end
 
 -- Asking again about an unchanged file lowers nothing; an edit to it, or to
 -- an interface it reads, lowers it again.
-function M.anArtifactIsLoweredAgainOnlyWhenItsCheckChanges()
-    local inspect = require("nupp.compiler.vm.coreinspect")
+function M.anArtifactIsLoweredAgainOnlyWhenItsCheckChanges(): nil
+    local inspect = loader("nupp.compiler.vm.coreinspect")
     local original = inspect.inspect
     local lowered = 0
     inspect.inspect = function(...)
@@ -361,7 +362,7 @@ function M.anArtifactIsLoweredAgainOnlyWhenItsCheckChanges()
         test.eq(agent.request("nupp/artifact", artifact).result.text, first.text, "the same bytecode again")
         test.eq(lowered, 1, "without lowering it again")
 
-        local function relowered(label)
+        local function relowered(label: any): any
             local before = lowered
             local got = agent.request("nupp/artifact", artifact).result
             test.eq(lowered, before + 1, label .. ": lowered once more")
@@ -386,7 +387,7 @@ end
 -- save although the check, which read the buffer, does not.
 --
 -- base-passes: the base keeps no artifact, so none goes stale there
-function M.aSavedDependencyReachesAnArtifactAskedForBeforeTheSave()
+function M.aSavedDependencyReachesAnArtifactAskedForBeforeTheSave(): nil
     local dir = project()
     local server, connect = shared.inProcess(dir)
     local editor = connect("headers")
@@ -417,7 +418,7 @@ end
 -- while it is answered, which is the only work a cancellation may abandon.
 --
 -- base-passes: it tests the pilot's server, which lives in tests/
-function M.aCancellationDuringAnInterfaceRecheckLeavesFreshAnswers()
+function M.aCancellationDuringAnInterfaceRecheckLeavesFreshAnswers(): nil
     local dir = project()
     local main = dir .. "/main.nupp"
     local server, connect = shared.inProcess(dir)
@@ -447,7 +448,7 @@ end
 
 -- An editor whose dependency changed on disk with no watcher event is sent
 -- the new diagnostics with its next answer.
-function M.aMissedWatcherEventStillReachesTheEditor()
+function M.aMissedWatcherEventStillReachesTheEditor(): nil
     local dir = project()
     local main = dir .. "/main.nupp"
     local uri = text.pathToUri(main)
@@ -470,7 +471,7 @@ end
 -- rebuilt, not lost or stale.
 --
 -- base-passes: it tests the pilot's server, which lives in tests/
-function M.evictionsMatchAFreshRun()
+function M.evictionsMatchAFreshRun(): nil
     local dir = project()
     local server, connect = shared.inProcess(dir)
     local agent = connect("lines")
@@ -495,7 +496,7 @@ end
 -- buffer with it; a restarted server answers as the first one did.
 --
 -- base-passes: it tests the pilot's server, which lives in tests/
-function M.compilerReplacementAndRestartsMatchAFreshRun()
+function M.compilerReplacementAndRestartsMatchAFreshRun(): nil
     local dir = project()
     local main = dir .. "/main.nupp"
     local uri = text.pathToUri(main)

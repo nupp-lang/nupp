@@ -1,14 +1,15 @@
 -- Command-line semantic operations, driven through the real launcher.
-local json = require("testjson")
+local loader: any = require
+local json: any = loader("testjson")
 local test = require("assert")
 
-local HERE = require("helpers.paths").absoluteTests
-local incli = require("helpers.incli")
+local HERE: any = loader("helpers.paths").absoluteTests
+local incli: any = loader("helpers.incli")
 
-local function tempProject(files)
+local function tempProject(files: any): any
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     for name, source in pairs(files) do
         local file = assert(io.open(dir .. "/" .. name, "wb"))
         file:write(source)
@@ -20,7 +21,7 @@ end
 
 -- `command` may end the way a shell line here did: `2>&1` (both streams are
 -- captured anyway) and `; echo LABEL$?`, which appends the label and status.
-local function capture(dir, command)
+local function capture(dir: any, command: any): any
     local label = command:match(';%s*echo%s+"?([^"$]*)%$%?"?%s*$')
     command = command:gsub(';%s*echo%s+.*$', ""):gsub("%s*2>&1%s*$", "")
     local code, _, _, both = incli.run(incli.words(command), {cwd = dir})
@@ -35,19 +36,19 @@ end
 -- it. The launcher writes "building the compiler" there when the cache is cold,
 -- which never happens in a warm single-suite run and lands in front of the
 -- payload under a full parallel one.
-local function captureJson(dir, command)
+local function captureJson(dir: any, command: any): any
     local _, output = incli.run(incli.words(command), {cwd = dir})
     return output
 end
 
-local function readFile(path)
+local function readFile(path: any): any
     local file = assert(io.open(path, "rb"))
     local source = file:read("*a")
     file:close()
     return source
 end
 
-local function contains(text, wanted, label)
+local function contains(text: any, wanted: any, label: any): any
     assert(text:find(wanted, 1, true), (label or "missing text") .. ": " .. wanted .. " in\n" .. text)
 end
 
@@ -72,13 +73,13 @@ local LIB = table.concat(
 
 local MAIN = table.concat({"local lib = require(\"lib\")", "local answer = lib.double(21)", "print(answer)", "",}, "\n")
 
-local function project()
+local function project(): any
     return tempProject({["nupp.lua"] = 'return {include = {"."}}\n', ["lib.nupp"] = LIB, ["main.nupp"] = MAIN,})
 end
 
 local M = {}
 
-function M.inspectDefinitionReferencesAndSymbols()
+function M.inspectDefinitionReferencesAndSymbols(): nil
     local dir = project()
 
     local inspected = json.decode(captureJson(dir, "lsp inspect --json main.nupp 2 20"))
@@ -116,10 +117,10 @@ function M.inspectDefinitionReferencesAndSymbols()
         "document symbols expose the source outline"
     )
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.inspectCarriesTheAutomaticCleanupBoundary()
+function M.inspectCarriesTheAutomaticCleanupBoundary(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return {include = {"."}}\n',
         [
@@ -150,10 +151,10 @@ function M.inspectCarriesTheAutomaticCleanupBoundary()
         "inspect preserves the checker's cleanup boundary"
     )
     assert(cleanup.cleanups[1] == "close_handle", "inspect names the cleanup that runs there")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.renamePreviewsThenWritesEverySemanticReference()
+function M.renamePreviewsThenWritesEverySemanticReference(): nil
     local dir = project()
     local preview = json.decode(captureJson(dir, "lsp rename --json main.nupp 2 20 twice"))
     assert(preview.written == false, "rename previews by default")
@@ -167,13 +168,13 @@ function M.renamePreviewsThenWritesEverySemanticReference()
     contains(readFile(dir .. "/main.nupp"), "lib.twice(21)", "use was renamed")
     assert(capture(dir, "check main.nupp lib.nupp") == "", "renamed project checks clean")
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A rename that would rebind a name is refused and writes nothing: a member the
 -- module already declares, and a local whose new name a later declaration
 -- already holds, where the calls would silently run the other function.
-function M.renameRefusesToRebindANameAndWritesNothing()
+function M.renameRefusesToRebindANameAndWritesNothing(): nil
     local main = "local function first(): string\n    return \"first\"\nend\n\n"
         .. "local function second(): string\n    return \"second\"\nend\n\n"
         .. "print(first(), second())\n"
@@ -189,10 +190,10 @@ function M.renameRefusesToRebindANameAndWritesNothing()
     contains(output, "rc=1", "the colliding member rename fails")
     contains(output, "already declares a member named triple", "the refusal names the member")
     assert(readFile(dir .. "/lib.nupp") == lib, "a refused member rename writes nothing")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.actionsAndJsonDiagnosticsAreMachineReadable()
+function M.actionsAndJsonDiagnosticsAreMachineReadable(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -242,10 +243,10 @@ function M.actionsAndJsonDiagnosticsAreMachineReadable()
         "project checking uses the same JSON diagnostic contract"
     )
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.refinementAndSpellingFixesReachLanguageActions()
+function M.refinementAndSpellingFixesReachLanguageActions(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return {include = {"."}}\n',
         ["main.nupp"] = "local wide: integer = 5\n" .. "local small: int32 = wide\n",
@@ -267,10 +268,10 @@ function M.refinementAndSpellingFixesReachLanguageActions()
         "JSON carries the complete token range"
     )
     assert(diagnostic.help and diagnostic.help:find("suggested", 1, true), "JSON preserves structured help")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.jsonDiagnosticsCarryCrossFileRelatedRanges()
+function M.jsonDiagnosticsCarryCrossFileRelatedRanges(): nil
     local dir = tempProject({
         ["nupp.lua"] = [[return {
    include = {"."},
@@ -292,7 +293,7 @@ function M.jsonDiagnosticsCarryCrossFileRelatedRanges()
             "related range covers the declaration name"
         )
     end
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- The artifact operations, which are what a client other than VS Code has.
@@ -322,10 +323,10 @@ local ARTIFACT_PROJECT = {
     ) .. "\n",
 }
 
-function M.artifactsListsWhatIsAvailableAndNamesTheEnclosingFunction()
+function M.artifactsListsWhatIsAvailableAndNamesTheEnclosingFunction(): nil
     local dir = tempProject(ARTIFACT_PROJECT)
     local decoded = json.decode(captureJson(dir, "lsp artifacts --json sample.nupp 4 9"))
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     local kinds = {}
     for _, entry in ipairs(decoded.artifacts) do
         kinds[entry.kind] = entry
@@ -337,20 +338,20 @@ function M.artifactsListsWhatIsAvailableAndNamesTheEnclosingFunction()
     assert(decoded["function"].range.start.line == 1, "and positioned in source coordinates")
 end
 
-function M.artifactTakesNoOptimizationLevel()
+function M.artifactTakesNoOptimizationLevel(): nil
     local dir = tempProject(ARTIFACT_PROJECT)
     local attached = capture(dir, "lsp artifact --kind bytecode -O2 sample.nupp; echo \"__exit__:$?\"")
     local lua = capture(dir, "lsp artifact --kind lua sample.nupp; echo \"__exit__:$?\"")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     contains(attached, "__exit__:2", "the VM has one lowering, so -O is not an option")
     contains(lua, "__exit__:2", "and generated Lua is not a kind")
 end
 
-function M.artifactLaysTheBytecodeOutAgainstTheSource()
+function M.artifactLaysTheBytecodeOutAgainstTheSource(): nil
     local dir = tempProject(ARTIFACT_PROJECT)
     local text = captureJson(dir, "lsp artifact --kind bytecode sample.nupp")
     local decoded = json.decode(captureJson(dir, "lsp artifact --kind bytecode --json sample.nupp"))
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     assert(decoded.available, "the file lowers: " .. tostring(decoded.unavailable and decoded.unavailable.detail))
     assert(decoded.text == text, "the terminal gets the artifact's text")
     assert(decoded.metadata.backend == "core", "the core lowered it")
@@ -375,10 +376,10 @@ function M.artifactLaysTheBytecodeOutAgainstTheSource()
     assert(fourth, "the mapping names the loop body")
 end
 
-function M.artifactPrintsTheModulesImageWithItsLineTable()
+function M.artifactPrintsTheModulesImageWithItsLineTable(): nil
     local dir = tempProject(ARTIFACT_PROJECT)
     local decoded = json.decode(captureJson(dir, "lsp artifact --kind image --json sample.nupp"))
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     assert(decoded.available, "the file lowers: " .. tostring(decoded.unavailable and decoded.unavailable.detail))
     contains(decoded.text, "function scale ", "the image holds the function")
     contains(decoded.text, "\n  lines ", "with its line table")
@@ -401,14 +402,14 @@ function M.artifactPrintsTheModulesImageWithItsLineTable()
     assert(fourth, "an instruction is mapped to the loop body")
 end
 
-function M.artifactSaysWhyItCouldNotResolveOne()
+function M.artifactSaysWhyItCouldNotResolveOne(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return {include = {"."}}\n',
         ["broken.nupp"] = "local value: integer = \n",
     })
     local text = capture(dir, "lsp artifact --kind bytecode broken.nupp; echo \"__exit__:$?\"")
     local decoded = json.decode(captureJson(dir, "lsp artifact --kind bytecode --json broken.nupp"))
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     contains(text, "__exit__:1", "an unresolvable artifact is a failure at the terminal")
     assert(decoded.available == false, "and says so in JSON")
     assert(decoded.unavailable.reason == "not-lowered", "with the reason it refused")
@@ -418,7 +419,7 @@ end
 -- A line or column that is not a positive integer is an argument the command
 -- cannot use, which the page defines as status 2, the same as an unknown option.
 -- A position the file does not have is work that was attempted, status 1.
-function M.positionArgumentsThatAreNotPositionsAreUsageErrors()
+function M.positionArgumentsThatAreNotPositionsAreUsageErrors(): nil
     local dir = tempProject({["main.nupp"] = "local x = 1\nreturn x\n"})
     for _, arguments in ipairs({"0 0", "1 abc", "1.5 2", "1"}) do
         local output = capture(dir, "lsp inspect main.nupp " .. arguments .. " 2>&1; echo \"__exit__:$?\"")
@@ -430,12 +431,12 @@ function M.positionArgumentsThatAreNotPositionsAreUsageErrors()
         "__exit__:1",
         "a line past the end is a failed attempt"
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- The group's help text is held to docs/reference/cli.md by clidoctest; what is
 -- left here is that every operation answers a schema and the group does not.
-function M.artifactOperationsPublishTheirSchemasAndTheGroupHasNone()
+function M.artifactOperationsPublishTheirSchemasAndTheGroupHasNone(): nil
     local root = HERE .. "/.."
     local discovery = json.decode(captureJson(root, "lsp artifacts --schema"))
     local resolution = json.decode(captureJson(root, "lsp artifact --schema"))
