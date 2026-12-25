@@ -1,8 +1,10 @@
+-- The shell syntax the native build reads (nupp.compiler.shellsyntax): shell
+-- words, depfiles and path globs.
 local test = require("assert")
 local syntax = require("nupp.compiler.shellsyntax")
 local M = {}
 
-function M.shellWordsPreserveQuotingAndEmptyArguments()
+function M.shellWordsPreserveQuotingAndEmptyArguments(): nil
     test.deepeq(syntax.shellWords([[-I"include dir" '-DNAME=two words' plain\ flag "" ab"cd"'ef']]), {
         "-Iinclude dir",
         "-DNAME=two words",
@@ -17,7 +19,7 @@ function M.shellWordsPreserveQuotingAndEmptyArguments()
     end
 end
 
-function M.depfilesPreserveEscapedPathsAndContinuations()
+function M.depfilesPreserveEscapedPathsAndContinuations(): nil
     test.deepeq(syntax.depfile("nupp_header: one.h two\\ three.h \\\n four\\#five.h one.h # ignored\n"), {
         "one.h",
         "two three.h",
@@ -26,21 +28,22 @@ function M.depfilesPreserveEscapedPathsAndContinuations()
     })
     test.deepeq(syntax.depfile("escaped\\:target: \\\r\n first.h\\\n second.h"), {"first.h", "second.h"})
     test.deepeq(syntax.depfile(":"), {})
-    test.eq(syntax.depfile("not a depfile"), nil)
-    test.eq(syntax.depfile("target: trailing\\"), nil)
-    test.eq(syntax.depfile("target: # comment\nextra"), nil)
+    for _, source in ipairs({"not a depfile", "target: trailing\\", "target: # comment\nextra"}) do
+        test.eq(syntax.depfile(source), nil, source)
+    end
 end
 
-function M.globsRespectPathSegments()
+function M.globsRespectPathSegments(): nil
     local component = syntax.glob("src/*/file?.nupp")
-    assert(component("src/one/file1.nupp"))
-    assert(not component("src/one/two/file1.nupp"))
-    assert(not component("src/one/file12.nupp"))
+    test(component("src/one/file1.nupp"), "a star matches one segment")
+    test(not component("src/one/two/file1.nupp"), "but not two")
+    test(not component("src/one/file12.nupp"), "a question mark matches one character")
     local directories = syntax.glob("src/**/file.nupp")
-    assert(directories("src/file.nupp"))
-    assert(directories("src/one/two/file.nupp"))
-    assert(not directories("src/one/two/not-file.nupp"))
-    assert(syntax.glob("")("") and not syntax.glob("")("x"))
+    test(directories("src/file.nupp"), "a double star matches no segment")
+    test(directories("src/one/two/file.nupp"), "or several")
+    test(not directories("src/one/two/not-file.nupp"), "and still matches the name")
+    local empty = syntax.glob("")
+    test(empty("") and not empty("x"), "an empty glob matches only the empty path")
 end
 
 return M

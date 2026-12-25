@@ -691,6 +691,7 @@ tools/fmt/tree
 ]]
 )
 enable("documentation", [[
+nupp/tools/doc
 tools/docs
 ]])
 enable("runner", [[

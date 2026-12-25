@@ -161,7 +161,7 @@ digestprovidertest            | port        | -                     | the standa
 digesttest                    | port        | -                     | the standard library: Behavioral tests for the compiler's private one-shot SHA-256 implementation
 discardtest                   | port        | -                     | the checker: flags a pure call whose result is dropped; flags a pure expression short function whose result is dropped
 docheadingstest               | port        | -                     | the tools: repeated headings have unique anchors and matching outline links; separate api descriptions scope their headings and local links
-doclinkstest                  | port        | -                     | the tools: longer and tilde fences preserve links until their real closer; inline code requires an exact run and labels remain links
+doclinkstest                  | keep        | -                     | the tools: longer and tilde fences preserve links until their real closer; inline code requires an exact run and labels remain links
 doctest                       | port        | -                     | the tools: checkout markdown copies the exact bytes; stable json preserves nested sentinels and rejects object indexes; drop the process starts a direct call can replace
 doexpressiontest              | port        | -                     | the checker: early yield and nested expressions; lazy operands and falsy results
 duplicateclitest              | port        | -                     | the tools: project audit uses include roots and produces navigable json; explicit files restrict the comparison corpus; keeps the process starts that test stdout and stderr
@@ -402,7 +402,7 @@ serdetest                     | port        | -                     | the standa
 sharedcachetest               | retire-with | stencil-tier          | keys the shared cache by the current core's bytecode target, which stencil-tier deletes
 sharedservertest              | port        | -                     | the tools: The sharing pilot's disposable server, with CLI, LSP and MCP clients at once
 sharedstatetest               | port        | -                     | the tools: The sharing pilot's correctness gate: every answer the shared server gives after an edit, a change on disk, a cancellation or a restart is the answer a fresh one-shot run gives for the same bytes; drop the process starts a direct call can replace
-shellsyntaxtest               | port        | -                     | the compiler: shell words preserve quoting and empty arguments; depfiles preserve escaped paths and continuations
+shellsyntaxtest               | keep        | -                     | the compiler: shell words preserve quoting and empty arguments; depfiles preserve escaped paths and continuations
 simdapiidentitytest           | port        | -                     | integration: final module keeps vector storage and native boundaries; call aliases keep semantic identity and shadowing
 simdfixedlanestest            | port        | -                     | integration: A fixed species: `simd.species(array.float, 4)` is four lanes wherever the kernel runs
 simdreducertest               | port        | -                     | integration: Independent reducer contracts: a level-at-a-time tree, never the runtime's online partial stack, decides the expected association
