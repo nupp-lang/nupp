@@ -16,10 +16,10 @@ local function hasModuleSyntax(result)
 end
 
 -- What a fragment body holds outside every function body: its `return`
--- statements, whether it reads `...`, and whether it declares an `@aot`
+-- statements, whether it reads `...`, and whether it declares an `@gpu`
 -- function.
 local function chunkLevel(root)
-    local returns, varargs, aot = {}, false, false
+    local returns, varargs, gpu = {}, false, false
 
     local function visit(node)
         if type(node) ~= "table" or node.trivia ~= nil or node.kind == "funcbody" then
@@ -31,9 +31,9 @@ local function chunkLevel(root)
             varargs = true
         elseif (node.kind == "pragmaStmt" or node.kind == "annotationApply")
             and node.name
-            and node.name.text == "aot"
+            and node.name.text == "gpu"
         then
-            aot = true
+            gpu = true
         end
         for _, child in ipairs(node) do
             visit(child)
@@ -42,7 +42,7 @@ local function chunkLevel(root)
 
     visit(root)
 
-    return returns, varargs, aot
+    return returns, varargs, gpu
 end
 
 local PACK = "__nupp_fragment_results"
@@ -90,10 +90,10 @@ local function coreSource(result, name, path)
     local shape = "module"
     local source = result.source
     if not hasModuleSyntax(result) then
-        local returns, varargs, aot = chunkLevel(result.root)
-        local rewritten = aot and not varargs and packedReturns(source, returns)
+        local returns, varargs, gpu = chunkLevel(result.root)
+        local rewritten = gpu and not varargs and packedReturns(source, returns)
         if rewritten then
-            -- An `@aot` function is refused inside another function, so a
+            -- An `@gpu` function is refused inside another function, so a
             -- body declaring one stays the module initializer, and each of
             -- its returns publishes every result, nils included, as one table.
             source, shape = rewritten, "packed"
@@ -162,7 +162,7 @@ local function coreLoad(result, name, path)
             error(failure, 0)
         end
         if shape == "packed" then
-            assert(select("#", ...) == 0, "a fragment declaring an @aot function takes no arguments on the core")
+            assert(select("#", ...) == 0, "a fragment declaring an @gpu function takes no arguments on the core")
             if value == nil then
                 return
             end

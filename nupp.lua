@@ -755,12 +755,9 @@ return {
                 stub = "nupp",
                 output = "build/nupp-test",
             },
-            -- The compiler as one self-contained executable: its image stamped
-            -- onto the VM runtime. A packager that cannot package itself has no
-            -- business claiming it packages anything.
             dist = {
                 kind = "binary",
-                description = "Stamp the compiler into a self-contained binary",
+                description = "Build the compiler launcher and runtime",
                 entries = {"nupp.tools.main"},
                 nativeFeatures = {gpu = true, workers = false},
                 resources = RESOURCES,
@@ -793,7 +790,7 @@ return {
                 outDir = "build/docs",
                 title = "Nupp API",
                 name = "Nupp",
-                description = "A statically typed Lua dialect with its own VM.",
+                description = "A statically typed language with refinement types, JIT and AOT compilation, SIMD and GPU compute.",
                 github = "https://github.com/nupp-lang/nupp",
                 logo = "images/nupp.svg",
                 favicon = "images/nupp-icon-32.png",
@@ -808,7 +805,7 @@ return {
                     title = "Diagnostics",
                     source = "docs/reference/diagnostics.md",
                 },
-                -- The LuaJIT surface on one page, read from the declarations the
+                -- The standard library on one page, read from the declarations the
                 -- checker itself loads. The prelude is public API written in a
                 -- private tree, so without this the one library every program uses
                 -- is the one the site never shows. It sits in the API reference

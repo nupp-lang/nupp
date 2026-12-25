@@ -185,7 +185,7 @@ export const create: suspensionContract.Create = constructors.create
 
 --- Returns a callable coroutine inheriting the handler active at creation.
 ---
---- Arguments, yielded values and results retain Lua's value packs. Failures
+--- Arguments, yielded values and results keep their value packs. Failures
 --- raise in the caller, including cancellation from the inherited installation.
 export const wrap = constructors.wrap
 

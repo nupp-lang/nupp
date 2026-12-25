@@ -1138,14 +1138,14 @@ function M.constantShiftsMustFitAnExplicitWidth()
 end
 
 -- A byte read is typed `uint32` but holds an `int32` as surely, so inside an
--- `@aot` body an `int32` accumulator takes it as the wrapping signed add of
+-- `@gpu` body an `int32` accumulator takes it as the wrapping signed add of
 -- two `int32` values. Outside one the mixed widths still
 -- answer `integer`, which the accumulator then refuses.
-function M.aNarrowUnsignedLoadAccumulatesIntoASignedWidthInsideAot()
+function M.aNarrowUnsignedLoadAccumulatesIntoASignedWidthInsideGpu()
     local body = table.concat(
         {
             'local span = require("bytes.span")',
-            "@aot",
+            "@gpu",
             "local function sum(borrows input: span.Span<uint8>, factor: int32): int32",
             "   local carry: int32 = 0",
             "   for i = 1, #input do",
@@ -1158,9 +1158,9 @@ function M.aNarrowUnsignedLoadAccumulatesIntoASignedWidthInsideAot()
         },
         "\n"
     )
-    testAssert.eq(errorCodes(body), "", "an int32 accumulator takes a byte read inside an @aot body")
-    local plain = body:gsub("@aot\n", "")
-    assert(errorCodes(plain):find("NUPP2011", 1, true), "outside an @aot body the mixed widths stay an integer")
+    testAssert.eq(errorCodes(body), "", "an int32 accumulator takes a byte read inside a @gpu body")
+    local plain = body:gsub("@gpu\n", "")
+    assert(errorCodes(plain):find("NUPP2011", 1, true), "outside a @gpu body the mixed widths stay an integer")
     local result = parser.parse(body, "byte-carry.nupp")
     testAssert.eq(#result.errors, 0, "the body parses")
     testAssert.eq(#check.check(result, "byte-carry.nupp", sharedEnv), 0, "and checks")

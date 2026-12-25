@@ -184,6 +184,17 @@ module's interface digest and its symbol, not an image-local index. An
 exact checkpoint restores into the same build. Hot reload maps frames
 across builds through its own migration.
 
+A function's symbol is its definition key, the one a module piece names
+it by across builds (`nupp.compiler.vm.corepiece`): its name, `Parser:read`
+for a method written in a record's body, and `<function>` for one without a
+name; a nested function's has its enclosing function's key and a `/` before
+it, as in `parse/step`; and a key that repeats within its module takes
+`#2`, `#3` and so on, in discovery order. The module's body has the empty
+symbol. A name holds when a function is inserted beside it, where a
+position would not. A module whose build records no interface digest, a
+chunk Lua's `load` compiles or a stub, has the empty digest until every
+module gets one.
+
 Code compiled by tiers 1 and 2 may hold frames in other forms while it
 runs. It writes the canonical form at suspension or when a snapshot asks,
 as [handlers and staging](handlers-and-staging.md#deopt-and-recovery)

@@ -38,12 +38,10 @@ local p = Point(x = 3, y = 4)
 print(p:length())
 ```
 
-The declaration is callable at runtime, including from Lua.
-
-Named construction is preferred because a record's table field order is not
-meaningful. Positional construction in declaration order is also accepted for
-Lua compatibility, but the `positional-record-construction` lint recommends
-naming the fields.
+Call the declaration to construct an instance. Named fields make the
+arguments independent of declaration order. The checker also accepts
+positional arguments in declaration order, but the
+`positional-record-construction` lint recommends named fields.
 
 The shape is the type's identity at run time, which is what lets `p is Point`
 answer without a tag field. A plain table and another record's instance both
@@ -63,7 +61,7 @@ Neither stands where the other is wanted. `Point` may be written to when a
 [metamethod contract](../metamethods.md#declaring-a-contract) is
 installed; `p` may not. `p` may be read for its fields and passed where a
 `Point` is wanted; `Point` may not. A record name is not implicitly a
-`metatable<Point>`: that type remains for an explicit table passed to Lua's
+`metatable<Point>`: that type remains for an explicit table passed to the
 metatable functions. `Point is Point` is answered without running, because a
 declaration's own table is never one of the values it stamps.
 
@@ -98,7 +96,7 @@ A constructor reference retains its `Type<Point>` witness. A generic `Type<T>`
 needs a known construction signature; an instance `__call` contract on `T` does
 not provide one. To pass construction to an API taking a function, use a lambda
 such as `|x: integer| -> Point(x = x)`. Callable declarations remain type
-declarations at runtime, so they do not claim to be Lua functions.
+declarations at runtime, so they do not have a function type.
 
 Interfaces have no generated constructors. They can declare static factories
 that return an implementation, including an error result pack.
@@ -207,7 +205,7 @@ The declaring module may construct, read, and write it; another checked module
 sees the nominal type and its public operations but cannot access or initialize
 the field. Privacy applies through generic instantiation and module summaries.
 It is a checked-language abstraction boundary, not a runtime sandbox against
-plain Lua or explicit `any` interop.
+dynamic access through `any`.
 
 Records alone support private fields, and the checker says so anywhere else.
 Structs expose C layout and interfaces declare public contracts, so both reject
@@ -222,7 +220,7 @@ hoisted before any body is checked, so methods may call each other in any order.
 Bodies wait until every declaration written beside their record is filled, so a
 method may read a field written below it, or build a nested record or a
 table-qualified one declared after it. A later `local` declaration is still out
-of an earlier method's scope, as it is in Lua.
+of an earlier method's scope.
 
 ```nupp
 local record Counter
@@ -262,7 +260,7 @@ Inside its own body a declaration answers to its simple name:
 ```nupp:fragment
 local record Path
     points: {Point}
-    cutFrom: Path?
+    cutfrom: Path?
 end
 ```
 
@@ -424,17 +422,17 @@ By value it cannot, since `next: Node` would have to contain a copy of itself
 and so has no size. That is refused, and the repair it names is the pointer.
 
 Storing `tail` takes its address and nothing else: the pointer does not keep
-`tail` alive, so once every Lua reference to `tail` is gone the memory it
+`tail` alive, so once every reference to `tail` is gone the memory it
 points at may be reused. That is why the field reads back as a raw `Node*`
 rather than the struct that was written, and following it is confined to
 `@unsafe` (`NUPP2604`), where the author vouches that the target is still
-live. Keep a Lua reference to every node the structure links, or allocate the
+live. Keep a reference to every node the structure links, or allocate the
 nodes from an arena that outlives it.
 
 ### Value or reference
 
 A struct is a value type in native memory, and a nested struct field is stored
-by value. A struct held in a Lua variable refers to its runtime representation,
+by value. A struct held in a local variable refers to its runtime representation,
 so passing one to a function and mutating a field is visible to the caller:
 
 ```nupp:fragment

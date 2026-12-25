@@ -147,7 +147,7 @@ local function numbers(invocation: Invocation): any
     return values
 end
 
-local function byPairs(values: any, _: Invocation): number
+local function bypairs(values: any, _: Invocation): number
     local total = 0.0
     for _, value in ipairs(values as {number}) do
         total = total + value
@@ -156,7 +156,7 @@ local function byPairs(values: any, _: Invocation): number
     return total
 end
 
-local function byIndex(values: any, _: Invocation): number
+local function byindex(values: any, _: Invocation): number
     local total = 0.0
     const rows = values as {number}
     for index = 1, #rows do
@@ -171,8 +171,8 @@ bench.suite(
         name = "sum",
         baseline = "ipairs",
         variants = {
-            {name = "ipairs", setup = numbers, run = byPairs},
-            {name = "index", setup = numbers, run = byIndex},
+            {name = "ipairs", setup = numbers, run = bypairs},
+            {name = "index", setup = numbers, run = byindex},
         },
         cases = {{name = "floats", parameters = {size = {100, 10000}}},},
         batch = 1000,

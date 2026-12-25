@@ -183,6 +183,7 @@ doexpressiontest              | port        | -                     | the checke
 duplicateclitest              | port        | -                     | the tools: project audit uses include roots and produces navigable json; explicit files restrict the comparison corpus; keeps the process starts that test stdout and stderr
 duplicatestest                | port        | -                     | the tools: matches whole functions across files and ignores trivia; renames locals consistently but exact mode keeps names
 edgestest                     | port        | -                     | the project model: What a check read (nupp.compiler.project.edges): a record holds in a later session exactly while the module and everything it read are unchanged; drop the process starts a direct call can replace
+editionmigratetest            | retire-with | editions-and-migration | the tools: nupp migrate --edition 2 rewrites each site the design lists and flags the rest; a package migrated twice changes nothing the second time
 editiontest                   | port        | -                     | the checker: one source checks differently under editions 1 and 2; zero-based indexing, literals and sized names in edition 2
 effectregiontest              | port        | -                     | the checker: same file calls use the existing summary; direct operations are checked and regions erase; drop the process starts a direct call can replace
 effecttransporttest           | port        | -                     | the checker: same signature exports get distinct types; an alias of a non yielding export stays non yielding; drop the process starts a direct call can replace
@@ -391,6 +392,7 @@ publicclitest                 | port        | -                     | the standa
 ]==],
     -- q to y
     [==[
+queryenginetest               | keep        | -                     | the query engine: unchanged inputs rerun nothing, equal results cut off, recursive groups reach one fixed point, records match across worker counts
 quaterniontest                | port        | -                     | the standard library: The rotation half of `math`, checked against references that are not the implementation written a second time
 raisestest                    | port        | -                     | the checker: rejects docblocks naming missing parameters; accepts the contextual self parameter in function types
 randomtest                    | keep        | -                     | reproduces the tecs sequence and state; reproduces the tecs integer sequence

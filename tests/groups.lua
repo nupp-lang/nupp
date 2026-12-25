@@ -179,6 +179,7 @@ aotverifytest aotvisittest allowtest apishortnamestest argumentplucktest
 associatedcompletetest associatedcomposetest associatedconformancetest associatedcycletest associateddecltest
 associatedgradualtest associatedlookuptest associatedmetadatatest associatedprojectiontest associatedsyntaxtest
 bindingpatterntest callableconstructiontest checktest declarationwitnessestest discardtest editiontest
+editionmigratetest
 doexpressiontest channelcontracttest nosuspendlooptest nosuspendtest raisestest
 sendabletest exhausttest indexedassignmenttest inlinemethodtest memberstest
 methodtest orexittest automaticdestructiontest ownershipflowtest ownershipregiontest
@@ -337,6 +338,9 @@ scopes.nativecodecabittest = "integration"
 for name in ("s0allocationtest s0arm64test s0framepairtest s0oracletest s0readertest s0selectiontest"):gmatch("%S+") do
     scopes[name] = "component"
 end
+
+-- The query engine the incremental core is built on (nupp.compiler.queries).
+scopes.queryenginetest = "unit"
 
 -- Independent packages retain the original suite obligations.
 scopes.derivemanifesttest = "component"
@@ -862,6 +866,7 @@ packages[
 ] = {cache = false, reason = "Local generator rocks also read external LuaRocks configuration."}
 
 enable("repository", [[
+nupp/compiler/queries
 nupp/compiler/s0
 nupp/test
 ]])

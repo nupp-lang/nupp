@@ -5,8 +5,8 @@ redirects: learn/language/gradual-typing
 
 # File types
 
-A project can mix checked `.nupp` modules and plain `.lua` files.
-Import either by module name, without the file extension.
+Write new modules in `.nupp` files. Define the public types and the code
+that uses them in the same file.
 
 ```nupp
 module models
@@ -26,14 +26,13 @@ end
 | Extension | Holds |
 | --- | --- |
 | `.nupp` | Nupp source; unknown variables and untyped exports are errors |
-| `.lua` | plain Lua syntax; recognized type comments are imported |
+| `.lua` | Legacy input with optional type comments |
 
 ## Unknown variables and untyped exports
 
-Every `.nupp` file is held to two rules beyond ordinary checking. An unknown
-variable is reported instead of typing as `any`, and an exported declaration
-without an annotation is reported too, so nothing untyped crosses a module
-boundary.
+In a `.nupp` file, the checker reports unknown variables and missing types
+on public declarations. Here `double` needs a parameter type and a result
+type, and the name `factr` has no definition.
 
 ```nupp:fragment
 module models
@@ -53,10 +52,11 @@ Inside the file nothing more is asked. An unannotated local takes the type its
 initializer settles and an unannotated parameter is `any`, as
 [Inference](types/index.md#inference) describes.
 
-## Plain Lua files
+## Legacy Lua files
 
-The toolchain requires, builds, and runs a `.lua` file unchanged. Nupp syntax is
-refused there because the runtime file must remain Lua:
+The compiler accepts `.lua` files for migration. Nupp makes no guarantee
+of [Lua compatibility](lua-differences.md). Put Nupp declarations and type
+annotations in `.nupp` files. In a `.lua` file this annotation is an error.
 
 ```lua:refused
 local function double(n: integer): integer
@@ -68,9 +68,7 @@ end
 error: NUPP1006: a type annotation is not plain Lua
 ```
 
-LuaCATS, EmmyLua, and typed LuaDoc comments are always imported as checker
-facts, so a Lua file can state the same contract without changing its runtime
-syntax:
+LuaCATS, EmmyLua, and typed LuaDoc comments can describe types in legacy files.
 
 ```lua
 ---@param n integer
@@ -125,7 +123,7 @@ label when reading a dynamically supplied table.
 ```nupp [labels.nupp]
 module labels
 
-local function checkedLabel(value: any): string
+local function checkedlabel(value: any): string
     if type(value) ~= "string" then
         error("expected a string label")
     end
@@ -133,7 +131,7 @@ local function checkedLabel(value: any): string
 end
 
 export function read(values: {[string]: string}, id: string): string
-    return checkedLabel(values[id])
+    return checkedlabel(values[id])
 end
 ```
 
@@ -141,8 +139,7 @@ end
 
 A `struct` has a checked fixed C layout, and the program keeps that layout at
 run time. A C header imports as checked declarations that load native symbols.
-Annotations, generics, interfaces, affine policies, and `as` leave nothing in
-the compiled program.
+A type assertion with `as` performs no runtime conversion.
 
 ```nupp
 local struct Vec2

@@ -1,5 +1,5 @@
 --[[
-Extracts LuaJIT declarations into module documentation and a library index.
+Extracts standard library declarations into module documentation and a library index.
 
 The module pages combine the compiler's builtin declarations with the APIs
 implemented in Nupp. The index keeps globals, intrinsic types, and links to
@@ -231,8 +231,9 @@ local function markLua(items)
     end
 end
 
-local INTRO = "The API reference includes Lua functions and the libraries implemented in Nupp. "
-    .. "Each module page documents both in one place; a Lua badge identifies functions with Lua API names."
+local INTRO = "The Nupp standard library includes global functions and modules. "
+    .. "A Lua badge marks a name shared with the Lua standard library. "
+    .. "Use the Nupp signature here for parameter and result types."
 
 local FUNCTIONS = "These functions are available without a require."
 local GLOBALS = "These global variables are available without a require."

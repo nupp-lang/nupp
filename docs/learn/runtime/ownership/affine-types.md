@@ -76,16 +76,16 @@ local record File
     end
 
     function read(self, count: integer): string
-        return nativeRead(self.descriptor, count)
+        return nativeread(self.descriptor, count)
     end
 
     function destroy(takes self): nil
-        nativeClose(self.descriptor)
+        nativeclose(self.descriptor)
     end
 end
 
 do
-    local file = File(nativeOpen("notes.txt"))
+    local file = File(nativeopen("notes.txt"))
     print(file:read(128))
 end -- calls File.destroy exactly once
 ```
@@ -125,7 +125,7 @@ local record Child is own.Closeable
 end
 
 do
-    local child = Child(stdin = openWriter())
+    local child = Child(stdin = writer())
     if child.stdin ~= nil then
         child.stdin:close() -- takes the writer; child.stdin is now nil
     end

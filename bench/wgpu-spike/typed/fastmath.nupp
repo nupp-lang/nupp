@@ -2,7 +2,7 @@ module fastmath
 
 local span = require("bytes.span")
 
-@aot(target = "gpu")
+@gpu
 local function exactExp(exclusive output: span.WriteSpan<float>, borrows input: span.Span<float>): nil
     if #output ~= #input then
         error("length mismatch", 2)
@@ -13,7 +13,7 @@ local function exactExp(exclusive output: span.WriteSpan<float>, borrows input: 
 end
 
 @relax("fp-transcendentals")
-@aot(target = "gpu")
+@gpu
 local function nativeExp(exclusive output: span.WriteSpan<float>, borrows input: span.Span<float>): nil
     if #output ~= #input then
         error("length mismatch", 2)

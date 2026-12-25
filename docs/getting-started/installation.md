@@ -10,7 +10,34 @@ These guides describe `main`. The packaged
 predates the current virtual machine. To follow the guides with the
 current compiler, [build from source](#build-from-source).
 
+## Build from source
+
+To build the compiler, follow the
+[contributing guide](https://github.com/nupp-lang/nupp/blob/main/CONTRIBUTING.md).
+It covers the C toolchain and the compiler used for the first build.
+From a checkout on macOS or Linux, put its `bin` directory first on
+`PATH` so project tasks use the same compiler as the shell.
+
+```bash
+export PATH="$PWD/bin:$PATH"
+nupp --version
+```
+
+## Start a project
+
+```bash
+nupp init app hello
+cd hello
+nupp check
+nupp test
+nupp task start
+```
+
+Continue with [Getting started](index.md) for the project loop and templates.
+
 ## Homebrew on macOS
+
+Use Homebrew, Scoop or an archive for the released compiler.
 
 The Homebrew tap supports Apple-silicon macOS:
 
@@ -67,28 +94,3 @@ nupp --version
 
 That prints one line, `nupp` and the release, which is the release you
 downloaded. `nupp --help` lists what it can do.
-
-## Build from source
-
-To build the compiler, follow the
-[contributing guide](https://github.com/nupp-lang/nupp/blob/main/CONTRIBUTING.md).
-It covers the C toolchain and the compiler used for the first build.
-From a checkout on macOS or Linux, put its `bin` directory first on
-`PATH` so project tasks use the same compiler as the shell.
-
-```bash
-export PATH="$PWD/bin:$PATH"
-nupp --version
-```
-
-## Start a project
-
-```bash
-nupp init app hello
-cd hello
-nupp check
-nupp test
-nupp task start
-```
-
-Continue with [Getting started](index.md) for the project loop and templates.

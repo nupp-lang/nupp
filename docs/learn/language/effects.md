@@ -88,7 +88,7 @@ a C declaration does and does not carry.
 
 ```nupp
 @effects(reads = {"source[*]"}, writes = {"destination[*]"}, external = true)
-cdef function copyBytes(destination: voidptr, source: voidptr, count: uint64): int32
+cdef function copybytes(destination: voidptr, source: voidptr, count: uint64): int32
 ```
 
 `external = true` says the call may interact with state outside the
@@ -101,9 +101,9 @@ the function stays the same.
 
 ```nupp
 @effects(external = true)
-cdef function monotonicNow(): int64
+cdef function now(): int64
 
-const now = monotonicNow
+const now = now
 print(now())
 ```
 
@@ -152,7 +152,7 @@ Paths are symbolic strings. Use these canonical roots:
 
 ```nupp
 @effects(reads = {"destination", "source", "source[*]"}, writes = {"destination[*]"}, shapes = {"destination"}, allocates = true)
-local function appendAll(destination: {string}, source: {string})
+local function appendall(destination: {string}, source: {string})
     for _, value in ipairs(source) do
         destination[#destination + 1] = value
     end
@@ -256,9 +256,9 @@ scheduling decision a `suspends` contract permits.
 
 ## Allocation and raising regions
 
-`@noalloc do ... end` requires every reachable modeled operation to avoid Nupp-
-or Lua-managed allocation, and `@noraise do ... end` independently requires that
-no modeled path raises a catchable Nupp or Lua error. Both are lexical static
+`@noalloc do ... end` requires every reachable modeled operation to avoid
+VM-managed allocation, and `@noraise do ... end` independently requires that
+no modeled path raises a catchable error. Both are lexical static
 checks and erase to ordinary `do` blocks, with no guard and no protected call.
 
 ```nupp

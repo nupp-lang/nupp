@@ -1,6 +1,5 @@
 local span = require("bytes.span")
 
-@aot
 local function signed(first: int32, last: int32): (number, number)
     local low = first
     local stop = last
@@ -24,7 +23,6 @@ local function signed(first: int32, last: int32): (number, number)
     return visits + evaluated * 100 + low, total
 end
 
-@aot
 local function general(first: number, last: number): (number, number)
     local stop = last
     local visits = 0
@@ -42,7 +40,6 @@ local function general(first: number, last: number): (number, number)
     return visits, final
 end
 
-@aot
 local function unsigned(first: uint32, last: uint32): (number, number)
     local visits = 0
     local total = 0
@@ -55,7 +52,6 @@ local function unsigned(first: uint32, last: uint32): (number, number)
     return visits, total
 end
 
-@aot
 local function indexed(borrows input: span.Span<uint32>): number
     local total = 0
     for outer = 1, 2 do
@@ -71,7 +67,6 @@ local function indexed(borrows input: span.Span<uint32>): number
     return total
 end
 
-@aot
 local function vector(
     exclusive output: span.WriteSpan<number>,
     borrows starts: span.Span<int32>,
@@ -117,7 +112,6 @@ local function vector(
     end
 end
 
-@aot
 local function scalarVector(
     exclusive output: span.WriteSpan<number>,
     borrows starts: span.Span<int32>,
@@ -163,7 +157,6 @@ local function scalarVector(
     end
 end
 
-@aot
 local function vectorWide(
     exclusive output: span.WriteSpan<number>,
     borrows starts: span.Span<number>,
@@ -185,7 +178,6 @@ local function vectorWide(
     end
 end
 
-@aot
 local function literal(): number
     local total = 0
     for cursor = 2147483647, 2147483648 do
@@ -202,7 +194,6 @@ local function literal(): number
     return total
 end
 
-@aot
 local function negativeZero(): number
     for cursor = -0.0, 0 do
         return 1 / cursor
@@ -210,7 +201,6 @@ local function negativeZero(): number
     return 0
 end
 
-@aot
 local function uniformAssigned(
     exclusive output: span.WriteSpan<number>,
     borrows input: span.Span<int32>,
@@ -231,7 +221,6 @@ local function uniformAssigned(
     end
 end
 
-@aot
 local function unsignedVector(
     exclusive output: span.WriteSpan<uint32>,
     borrows starts: span.Span<uint32>,
@@ -247,7 +236,6 @@ local function unsignedVector(
     end
 end
 
-@aot
 local function signedVector(
     exclusive output: span.WriteSpan<uint32>,
     borrows starts: span.Span<int32>,
@@ -266,7 +254,6 @@ local function signedVector(
     end
 end
 
-@aot
 local function signedReadonly(first: int32, last: int32): number
     local visits = 0
     for cursor = first, last do
@@ -279,7 +266,6 @@ local function signedReadonly(first: int32, last: int32): number
     return visits
 end
 
-@aot
 local function regions(exclusive output: span.WriteSpan<uint32>, repeats: int32): nil
     for index = 1, #output do
         local count: uint32 = 0
@@ -305,7 +291,6 @@ local function regions(exclusive output: span.WriteSpan<uint32>, repeats: int32)
     end
 end
 
-@aot
 local function liveness(exclusive output: span.WriteSpan<number>, trips: int32, mode: int32): nil
     for index = 1, #output do
         local control = output[index]

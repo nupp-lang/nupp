@@ -281,7 +281,7 @@ function M.derive(info: types.derive.Info): types.derive.Result<M.Inspect>
     return types.derive.implement {
         methods = {
             inspect = types.derive.forward {
-                helper = types.derive.helper(M, "renderSchema"),
+                helper = types.derive.helper(M, "renderschema"),
                 arguments = {types.derive.constant(schema)},
             },
         },
@@ -313,7 +313,7 @@ array is dense.
 return types.derive.implement {
     methods = {
         inspect = types.derive.forward {
-            helper = types.derive.helper(M, "renderRecord"),
+            helper = types.derive.helper(M, "renderrecord"),
             arguments = {
                 types.derive.constant(names),
                 types.derive.array(values),

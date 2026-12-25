@@ -41,7 +41,7 @@ end
 ```
 
 An error prints as its message and joins text the same way.
-`io.open`, `io.popen`, `os.remove`, `os.rename`, Lua File methods, and the
+`io.open`, `io.popen`, `os.remove`, `os.rename`, `File` methods, and the
 byte-stream contracts return string reasons. Process controls such as `communicate` retain structured
 errors.
 ]]
@@ -81,7 +81,7 @@ export const URI = uriTypes.URI
 --- accept a string or another path. `Path` has no public constructor; creation
 --- goes through `Path.of`, which interns recent filesystem paths in a bounded
 --- LRU cache. Passing an app path as the first component preserves its storage
---- identity; constructing one from text does not grant browser storage access.
+--- identity; constructing a path from text does not restore that identity.
 ---
 --- ```nupp
 --- local native = io.Path.of("out"):join("lib", "native")
@@ -129,9 +129,8 @@ export const URI = uriTypes.URI
 --- Paths from [](os.appdir) retain their storage identity when joined or renamed.
 --- Their components must be portable names, and `parent` stops at the app root.
 --- They are already absolute and normalized, so `absolute` and `normalize`
---- preserve them and `resolve` appends components. App paths refuse `relativeto`;
---- browser storage paths also refuse `canonicalize`. Native canonicalization
---- returns an ordinary filesystem path.
+--- preserve them and `resolve` appends components. App paths refuse `relativeto`.
+--- `canonicalize` returns an ordinary filesystem path.
 ---
 --- #### Path components
 ---
@@ -167,12 +166,9 @@ export type Path = PathType
 
 export const Path = require("io.internal.pathtypes").Path
 
---- A file handle with Lua methods and borrowed byte-stream views.
+--- A file handle with borrowed byte-stream views.
 ---
---- `reader` and `writer` share its cursor and must close before the file. Native
---- files retain Lua userdata handles. Browser app files can suspend while
---- reading, writing, or seeking; close does not suspend. Browser writes are
---- unbuffered, and `setvbuf` refuses other buffering modes.
+--- `reader` and `writer` share its cursor and must close before the file.
 export type File = io.File
 
 --- Supplies the borrowed byte-stream methods of `File`.
@@ -458,7 +454,7 @@ local function outputFile(file: any): any
     return result
 end
 
---- Opens a file from a filename or path using Lua file modes.
+--- Opens a file from a filename or path using the requested mode.
 ---
 --- ```nupp
 --- local path = io.Path.of("README.md")
@@ -466,11 +462,10 @@ end
 --- print(file:read("*a"))
 --- ```
 ---
---- Native hosts accept a filename or `io.Path`; browser hosts accept an app path
---- from [](os.appdir). Byte-stream views from `reader` and `writer` share the file
---- cursor and borrow its lifetime. Closing a view leaves the file open.
+--- Byte-stream views from `reader` and `writer` share the file cursor
+--- and borrow its lifetime. Closing a view leaves the file open.
 ---
---- @param path the filename, native path, or browser app path to open
+--- @param path the filename or `io.Path` to open
 --- @param mode the mode to open it in, "r" by default
 --- @return the owned file handle, or nil on failure
 --- @return a failure reason, when unsuccessful
@@ -478,11 +473,11 @@ export const open = openFile as function(path: string | Path, mode: string?): (i
 
 --- Iterates over a named file, closing it at EOF, or reads the default input.
 ---
---- Browser app files may suspend between lines. Named files close at EOF or
+--- Named files close at EOF or
 --- a read error. Use `File:reader():lines(limit)` for bounded, owned line reads.
 --- @param path the filename or path, or nil for the default input
---- @param format the first Lua read format, when supplied
---- @param ... the remaining Lua read formats
+--- @param format the first read format, when supplied
+--- @param ... the remaining read formats
 --- @return an iterator yielding the selected read formats
 export const lines = fileLines as(function(path: (string | Path)?): function(): string?)
     & (function(path: (string | Path)?, format: string | number, ...: any): function(): ...any)
@@ -518,7 +513,7 @@ end
 --- Starts a shell command or argument vector and returns an owned process.
 ---
 --- A string invokes the shell; an argument array starts its first entry directly.
---- The second argument accepts Lua's "r" or "w" pipe mode, or process options.
+--- The second argument accepts "r" or "w" pipe mode, or process options.
 --- The default reads stdout, inherits stdin, and inherits stderr. Set `stdin`
 --- and `stderr` to "pipe" for a complete duplex exchange with `communicate`.
 --- Set `mode` in an options table to choose the same file profile with other
@@ -535,7 +530,7 @@ end
 --- print(result.output)
 --- ```
 ---
---- Existing Lua calls keep file operations on the same process object:
+--- Use file methods on the same process object.
 ---
 --- ```nupp
 --- local pipe = assert(io.popen("git status --short", "r"))
@@ -548,7 +543,7 @@ end
 --- unfinished owner terminates and reaps it. See [](io.Process) for process controls.
 ---
 --- @param command the shell command or program and arguments
---- @param options a process options table or Lua pipe mode, "r" by default
+--- @param options a process options table or pipe mode, "r" by default
 --- @return the owned process on success
 --- @return the failure message when the child could not be started
 --- @return the operating-system error code, when available

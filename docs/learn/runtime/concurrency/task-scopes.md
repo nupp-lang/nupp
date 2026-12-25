@@ -14,13 +14,13 @@ failure.
 ```nupp:fragment
 export function load(): string
     local scope = coroutine.scope()
-    const atlas = scope:spawn("load atlas", || -> readAtlas())
-    const settings = scope:spawn(|| -> readSettings())
+    const atlas = scope:spawn("load atlas", || -> readatlas())
+    const settings = scope:spawn(|| -> readsettings())
     return atlas:await() .. settings:await()
 end
 ```
 
-The standard library is reached by nesting; nothing here is required.
+Use `coroutine.scope()` directly. The `coroutine` namespace needs no import.
 
 ## Children
 
@@ -29,7 +29,7 @@ a worker lane. Both have one shape: arguments first, callable last, and both
 return a `Task<F>`.
 
 ```nupp:fragment
-const page = scope:spawn(|| -> fetchPage())
+const page = scope:spawn(|| -> fetchpage())
 const size = scope:spawn(url, measure)                 -- measure(url: string): integer
 const thumbnail = scope:work(bytes, jobs.thumbnail)    -- on a worker lane
 ```
@@ -62,7 +62,7 @@ holds a slot until its lane answers.
 const sizes: {integer} = {}
 local scope = coroutine.scope(limit = 8)
 for index, url in ipairs(urls) do
-    scope:spawn(sizes, index, url, storeSize)
+    scope:spawn(sizes, index, url, storesize)
 end
 ```
 
@@ -94,7 +94,7 @@ added meanwhile.
 
 `Task:cancel(reason)` makes the first cancellation request and reports whether
 this call was first. A queued coroutine child never enters its body. A parked
-child is resumed far enough to unwind its cleanup. Running Lua is cooperative:
+child is resumed far enough to unwind its cleanup. Scheduling is cooperative.
 it notices cancellation when it suspends, returns, or calls
 `coroutine.checkpoint()`.
 
@@ -195,8 +195,8 @@ or failed, which lexical cleanup alone cannot tell its scope:
 
 ```nupp:fragment
 const total = coroutine.run(limit = 8, body = function(borrows scope: coroutine.Scope): integer
-    const left = scope:spawn(|| -> countLeft())
-    const right = scope:spawn(|| -> countRight())
+    const left = scope:spawn(|| -> countleft())
+    const right = scope:spawn(|| -> countright())
 
     return left:await() + right:await()
 end)
@@ -274,7 +274,7 @@ index(scope:spawn(url, fetch):await())
 ```
 
 Expiry requests ordinary structured cancellation, and it reaches the block's own
-wait as it reaches a child's. It does not preempt running Lua, C, or
+wait as it reaches a child's. It does not preempt running Nupp, C, or
 operating-system code, and the scope still waits for cleanup: settling drives
 every parked child far enough to unwind through its cleanup, exactly as
 `cancel` does, before anything is raised. A deadline's cancellation is the
@@ -297,7 +297,7 @@ parked on, still gives the frame back and forgets the scope.
 
 ```nupp:fragment
 local scope = coroutine.scope()
-const task = scope:spawn(|| -> fetchPage())
+const task = scope:spawn(|| -> fetchpage())
 const page = task:await()
 own.drop(scope)
 ```

@@ -27,7 +27,7 @@ local function maxDepth(depth)
     local lines = {
         "module gputestdepth",
         'local span = require("bytes.span")',
-        '@aot(target = "gpu")',
+        '@gpu',
         "local function run(exclusive output: span.WriteSpan<uint32>, borrows input: span.Span<uint32>, last: int32): nil",
         "    assert(#output == #input)",
         "    for index = 1, #output do",
@@ -77,7 +77,7 @@ function M.refusals()
     local kernels = require("nupp.compiler.gpu.kernels")
     local template = [[module gputestrefusal
 local span = require("bytes.span")
-@aot(target = "gpu")
+@gpu
 local function run(exclusive output: span.WriteSpan<uint32>%s): nil
     for index = 1, #output do
         %s
@@ -186,7 +186,7 @@ function M.elements(open, check, upload, readdownload, dispatch)
 local simd = require("simd")
 local span = require("bytes.span")
 local type Element = %s
-@aot(target = "gpu")
+@gpu
 local function run(exclusive output: span.WriteSpan<Element>, borrows input: span.Span<Element>): nil
     assert(#output == #input)
     for index = 1, #output do
@@ -254,7 +254,7 @@ function M.geometryProjection(open, check, upload, readdownload, dispatch)
     -- also exact in the scalar binary32 reference.
     local source = [[module gpugeometry
 local span = require("bytes.span")
-@aot(target = "gpu")
+@gpu
 local function project(exclusive output: span.WriteSpan<int32>, borrows x: span.Span<int32>,
     borrows y: span.Span<int32>, borrows z: span.Span<int32>): nil
     assert(#output == #x)
@@ -356,7 +356,7 @@ local function publicSpec(element, extra, value, uniforms)
     local internal = require("nupp.gpu.internal")
     local template = [[module gputestspec
 local span = require("bytes.span")
-@aot(target = "gpu")
+@gpu
 local function run(exclusive output: span.WriteSpan<%s>, borrows input: span.Span<%s>%s): nil
     assert(#output == #input)
     for index = 1, #output do

@@ -4,9 +4,8 @@ order: 50
 
 # Nupp syntax
 
-Nupp adds type annotations and declarations to a Lua-based expression and
-statement syntax. See [the grammar](../../reference/grammar.md) for the
-complete rules.
+Use `local` to bind a name and `for` to iterate over values. The compiler
+infers the types of `prices` and `total` from their initial values.
 
 ```nupp
 local prices = {10, 20, 30}
@@ -16,13 +15,7 @@ for _, price in ipairs(prices) do
 end
 ```
 
-Everything there is level 0, the untyped base. Level 1 is the annotations,
-declarations, and contracts the checker reads.
-
-## Level 0: untyped base
-
-The base language includes bit operators, compound assignment, short
-functions and nil-aware access.
+## Expressions and statements
 
 ### Bit and arithmetic operators
 
@@ -152,7 +145,7 @@ local greeting = `hello ${user}, you have ${1 + 1} messages`
 block of text can be indented with the code around it. An own-line closing
 `]]` supplies the margin; an inline closing delimiter uses the longest
 indentation every nonblank line has in common. Ordinary `[[...]]` strings stay
-exact Lua strings.
+exact strings.
 
 ```nupp
 local function usage(): string
@@ -190,10 +183,10 @@ The checker rejects later writes through those paths. Plain `const M.field`
 remains shallow: inner fields stay mutable unless they are themselves declared
 `const`.
 
-## Level 1: typed layer
+## Types and declarations
 
-Level 1 is what a `.nupp` file adds, and a `.lua` file may not use it. See
-[File extensions](file-types.md#file-extensions) for what each extension holds.
+Write type information alongside the code it describes. The
+[grammar](../../reference/grammar.md) lists the complete syntax.
 
 ### Annotations and aliases
 
@@ -211,7 +204,7 @@ end
 
 ### Declaration kinds
 
-A `record` is a nominal Lua table with named fields.
+A `record` is a nominal table with named fields.
 
 ```nupp
 local record Point
@@ -253,11 +246,11 @@ local record Point
     y: number
 end
 
-local function firstOr<T>(xs: {T}, fallback: T): T
+local function first<T>(xs: {T}, fallback: T): T
     return xs[1] ?? fallback
 end
 
-local function isPoint(v: any): v is Point
+local function ispoint(v: any): v is Point
     return type(v) == "table"
 end
 ```
@@ -285,16 +278,16 @@ local record File
     closed: boolean
 end
 
-local function closeFile(takes file: File): nil
+local function close(takes file: File): nil
     file.closed = true
 end
 
-local function openFile(): affine(File, closeFile)
+local function open(): affine(File, close)
     return File(closed = false)
 end
 
-local function readOnce(): nil
-    local file = openFile()
+local function readonce(): nil
+    local file = open()
     print(file.closed)
 end
 ```
@@ -366,7 +359,7 @@ Types are built from a fixed set of forms.
 | `T*` | pointer to T |
 | `T*?` | pointer that may be NULL |
 | `T[4]`, `T[?]` | C array, zero-based |
-| `{T}` | Lua array, one-based |
+| `{T}` | Array, one-based in [edition 1](../projects/build.md#editions) |
 | `{T, U}` | tuple |
 | `{[K]: V}` | map |
 | `{x: T, y: U}` | inline shape |
@@ -391,7 +384,7 @@ None of the level-1 introducers is reserved. `type`, `record`, `interface`,
 `struct`, `const`, `cdef`, `from`, `continue`, `module`, `export`,
 `global`, `as`, `is`, `comptime`, `metamethod`, `takes`,
 `borrows`, `exclusive`, `retains`, `releases`, `out`, `switch`, `case`,
-`where`, and `yield` all keep their Lua meaning wherever a declaration cannot
+`where`, and `yield` remain ordinary names wherever a declaration cannot
 start.
 
 ```nupp
@@ -405,11 +398,11 @@ local called = switch(record)
 
 The expression form is recognized only as `switch selector do ... end`. The
 required `do` is the unambiguous boundary after an arbitrary selector, and it
-keeps `switch(x)`, `switch {x}`, and `switch "x"` as ordinary Lua calls.
+keeps `switch(x)`, `switch {x}`, and `switch "x"` as ordinary calls.
 
 ## Compatibility with Lua
 
-A `.lua` file uses the untyped language. In a `.nupp` file, the parser also
+When migrating a legacy `.lua` file, check for ambiguity. The `.nupp` parser
 recognizes declarations and the checker validates their uses. For runtime
 differences, see [Differences from Lua](lua-differences.md).
 

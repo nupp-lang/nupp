@@ -96,7 +96,7 @@ export type ModuleRecord = {
     --- Checked WGSL and its bindings, used when packaging the target.
     gpuKernels: {any}?,
 
-    --- What a build of the checked target would refuse about the module's `@aot`
+    --- What a build of the checked target would refuse about the module's native code
     --- functions. Written by a check, empty for a module it did not lower, and kept
     --- apart from `diags` because whether it is reported depends on whether the
     --- target reaches the module, which the modules requiring it decide.
@@ -107,7 +107,7 @@ export type ModuleRecord = {
     --- backend, so a record whose verdict another backend gave is not reused.
     aotKey: string?,
 
-    --- The names of the module's `@aot` const-generic families. A family is
+    --- The names of the module's native const-generic families. A family is
     --- specialized for the calls every module makes into it, so a check lowers it
     --- again with those calls once any module might.
     aotFamilies: {string}?,
@@ -237,7 +237,7 @@ export type State = {
     aotLibrary: string?,
 
     --- `(source, tier)` identity -> the key its native object file was compiled
-    --- under. This is what lets a project with several `@aot` units recompile
+    --- under. This is what lets a project with several native code units recompile
     --- only the one that changed: the library key says a link is owed, and these
     --- say which objects it is owed for. Disposable in exactly the same way --
     --- a missing or different key recompiles that object and nothing else.

@@ -291,7 +291,7 @@ export function install(c: state.Checker): state.ExprHandlers
     --- `as uint32` beside one is not, and `1 + 1` is still an integer. A
     --- literal spelled as a number, `x * 1.0`, asks for a number and gets one.
     --- Mixed widths answer nothing rather than guess which one wins -- except
-    --- in an `@aot` body, where a `uint32`-typed operand established at
+    --- in a `@gpu` body, where a `uint32`-typed operand established at
     --- `int32` too (a byte read, which holds either) beside an `int32` takes
     --- the signed reading, so an `int32` carry accumulates bytes as the
     --- wrapping signed add would.
@@ -319,7 +319,7 @@ export function install(c: state.Checker): state.ExprHandlers
         local other = target == T.uint32 and "int32" or "uint32"
         if leftTag == other or rightTag == other then
             local body = c.functionBodies[#c.functionBodies]
-            if body == nil or body.aotRequired ~= true then
+            if body == nil or body.gpuKernel ~= true then
                 return nil
             end
             for _, width in ipairs({T.int32, T.uint32}) do

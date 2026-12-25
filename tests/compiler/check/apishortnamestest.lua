@@ -77,7 +77,6 @@ end
 
 local BUILDER = [[
 local builder = require("serde.valuebuilder")
-@aot
 local function decode(source: string, nullValue: any): any
     local count: uint32 = builder.len(source)
     local state = builder.newsized(nullValue, count, count)

@@ -2,7 +2,7 @@ module counted
 
 local span = require("bytes.span")
 
-@aot(target = "gpu")
+@gpu
 local function literal(exclusive output: span.WriteSpan<uint32>, borrows input: span.Span<uint32>): nil
     assert(#output == #input)
     for index = 1, #output do
@@ -23,7 +23,7 @@ local function literal(exclusive output: span.WriteSpan<uint32>, borrows input: 
     end
 end
 
-@aot(target = "gpu")
+@gpu
 local function boundaries(
     exclusive output: span.WriteSpan<uint32>,
     borrows input: span.Span<uint32>,
@@ -48,7 +48,7 @@ local function boundaries(
     end
 end
 
-@aot(target = "gpu")
+@gpu
 local function snapshots(
     exclusive output: span.WriteSpan<uint32>,
     borrows input: span.Span<uint32>,
@@ -79,7 +79,7 @@ local function snapshots(
     end
 end
 
-@aot(target = "gpu")
+@gpu
 local function control(
     exclusive output: span.WriteSpan<uint32>,
     borrows input: span.Span<uint32>,

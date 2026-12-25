@@ -34,10 +34,21 @@ export type Span = {
     durationMs: number
 }
 
---- A module and the time charged to it, exclusive of its dependencies.
+--- A module and the time charged to it, exclusive of its dependencies. The
+--- module is also named as the query that checked it, `kind` and `key`.
 export type ModuleSpan = {
     module: string,
+    kind: string?,
+    key: string?,
     durationMs: number
+}
+
+--- One query kind's work in a run: entries that ran and entries validated
+--- without running.
+export type QueryCount = {
+    kind: string,
+    reran: number,
+    reused: number
 }
 
 --- What a build's ahead-of-time policy did, when it ran one.
@@ -83,6 +94,10 @@ export type Timing = {
 
     compiledModules: number,
     reusedModules: number,
+
+    --- Each query kind's reran and reused counts.
+    queries: {QueryCount},
+
     optimizerFacts: OptimizerFacts?,
 
     --- Every activity that took measurable time, longest first.
@@ -189,6 +204,7 @@ export record Reporter
 
     compiled: number
     reused: number
+    queries: {QueryCount}
 
     --- What the ahead-of-time policy did, when a build ran one.
     aotFacts: AotFacts?
@@ -295,6 +311,12 @@ export record Reporter
         self.compiled, self.reused = compiled, reused
     end
 
+    --- What each query kind did, once the run has settled it. Set rather than
+    --- accumulated, like `counted`.
+    function queried(self, counts: {QueryCount}): nil
+        self.queries = counts
+    end
+
     --- What the ahead-of-time policy did, once it has finished doing it.
     function aotCounted(self, facts: AotFacts?): nil
         self.aotFacts = facts
@@ -328,7 +350,7 @@ export record Reporter
         end)
         local modules: {ModuleSpan} = {}
         for _, name in ipairs(self.moduleOrder) do
-            modules[#modules + 1] = {module = name, durationMs = self.moduleMs[name] or 0}
+            modules[#modules + 1] = {module = name, kind = "module", key = name, durationMs = self.moduleMs[name] or 0}
         end
         table.sort(modules, function(a: ModuleSpan, b: ModuleSpan): boolean
             return a.durationMs > b.durationMs
@@ -346,6 +368,7 @@ export record Reporter
             totalMs = clock.now() - self.startedAt,
             compiledModules = self.compiled,
             reusedModules = self.reused,
+            queries = self.queries,
             optimizerFacts = self.optimizerFacts,
             phases = phases,
             slowest = slowest,
@@ -446,6 +469,7 @@ export function new(mode: string?, stream: io.File?): Reporter
         done = 0,
         compiled = 0,
         reused = 0,
+        queries = {},
         aotFacts = nil,
         parallelFacts = nil,
         checking = "check",

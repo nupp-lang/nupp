@@ -2,7 +2,7 @@ local test = require("assert")
 local library = require("${moduleName}")
 local suite = {}
 
-function suite.greetsByName(): nil
+function suite.greeting(): nil
     test.eq(library.greet("Nupp"), "Hello, Nupp!")
 end
 
