@@ -293,6 +293,7 @@ function M.lazyPlucksPreserveFalseNilAndSelectedBranches()
         [[
 local function apply(enabled: boolean?): string
     local a = enabled and draw({x, y} = entity.body.position)
+    @allow("false-default")
     local b = enabled or draw({x, y} = entity.body.position)
     local c = enabled ?? draw({x, y} = entity.body.position)
     local d = enabled ? draw({x, y} = entity.body.position) : 0
