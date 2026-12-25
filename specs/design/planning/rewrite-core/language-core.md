@@ -243,6 +243,7 @@ a call through a known type is a direct call.
 | `__len` | `#` | `(self): i64` |
 | `__index` | `x[k]` | `(self, key: K): V`. Real indexing, not a fallback lookup |
 | `__newindex` | `x[k] = v` | `(self, key: K, value: V)` |
+| `__indexmut` | `x[k]` written in place | `(self, key: K): V`, a writable borrow of `self`. [Write tracking](../../../todo/language/write-tracking.md) builds it |
 | `__call` | `x(...)` | Any signature |
 | `__iter` | `for a, b in x` | `(self): I`, where `I` has `__next` |
 | `__next` | Each step of a loop | `(self): (A?, B?)`. The loop ends when the first result is `nil` |
@@ -361,14 +362,15 @@ to user types under the same rules.
 
 ### Errors
 
-A function that can fail in an expected way returns a result type, and the
-caller handles it with the existing narrowing rules. A panic is for a broken
-invariant: `error`, `assert`, a failed checked conversion, an overflow or an
+A function that can fail in an expected way returns a typed error as its
+last result, `T, E?`, where `E` satisfies the root `Error` interface, and
+the caller narrows on the error slot. A panic is for a broken invariant:
+`error`, `assert`, a failed checked conversion, an overflow or an
 out-of-bounds index. A panic unwinds to the nearest task or worker boundary,
-runs the cleanups of the scopes it leaves, and is reported there. General
-`pcall` is retired; a task boundary is where a program contains a panic. The
-existing `raises` effect and `@raises` documentation describe which calls can
-panic.
+runs the cleanups of the scopes it leaves, and arrives there as a `Panic`
+value. `pcall` and `xpcall` are retired. The `raises` effect and `@raises`
+documentation describe which calls can panic.
+[Error handling](../../../todo/language/error-handling.md) builds this.
 
 ### Closures and module state
 
@@ -428,6 +430,11 @@ yield across a foreign call.
 
 The [effect system](../../../../docs/learn/language/effects.md) stays inferred,
 with `@effects` as an optional checked contract. The core adds four rules.
+[Effect bounds](../../../todo/language/effect-bounds.md) builds the
+first three, with bounds inferred for private and sealed interfaces rather
+than written, and holds `switch` guards to an observing bound;
+[incremental core](../../../todo/compiler/incremental-core.md) interns the
+paths.
 
 1. **Interface methods and function types carry effect bounds.** A bound is an
    upper limit on the effects of any implementation. A record satisfies an
