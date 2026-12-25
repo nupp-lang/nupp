@@ -1,12 +1,13 @@
-local types = require("nupp.compiler.types")
-local modules = require("nupp.tools.build.modules")
+local loader: any = require
+local types: any = loader("nupp.compiler.types")
+local modules: any = loader("nupp.tools.build.modules")
 
 local M = {}
 
 -- Annotation constants retain the declared union's domain while their value keeps
 -- its own primitive kind. A diagnostic must render that mismatch rather than crash
 -- while trying to count a boolean as string bytes.
-function M.stringDomainConstantsRenderNonStringValues()
+function M.stringDomainConstantsRenderNonStringValues(): nil
     local term = types.constLiteral("string", false)
     assert(types.tostringConst(term) == "false")
 end
@@ -14,7 +15,7 @@ end
 -- Two binders that shadow each other are two types with one name. The module
 -- fingerprint decides whether a dependent rebuilds, so rendering both by name is
 -- how an interface that changed compares unchanged and nothing downstream is told.
-function M.shadowedBindersDoNotCollide()
+function M.shadowedBindersDoNotCollide(): nil
     local outer = types.typevar("T", "m.nupp:10:generic")
     local inner = types.typevar("T", "m.nupp:40:generic")
     assert(outer ~= inner, "distinct binders should intern distinctly")
@@ -30,7 +31,7 @@ end
 -- dependent's compiled boundary exactly as it was. The two binders here carry
 -- distinct identities because interning keys on identity and would otherwise hand
 -- back the first type again, comparing it with itself.
-function M.renamingABinderIsNotAChange()
+function M.renamingABinderIsNotAChange(): nil
     local named = types.func({types.typevar("T", "before:10:generic")}, {types.typevar("T", "before:10:generic")})
     local renamed = types.func({types.typevar("Element", "after:10:generic")}, {
         types.typevar("Element", "after:10:generic")
@@ -46,7 +47,7 @@ end
 
 -- A binder is one type wherever it appears, so a signature using one twice numbers
 -- it once and a signature using two numbers both.
-function M.bindersNumberByFirstEncounter()
+function M.bindersNumberByFirstEncounter(): nil
     local first = types.typevar("T", "m.nupp:10:generic")
     local second = types.typevar("U", "m.nupp:20:generic")
     local one = modules.typeFingerprint(types.func({first, first}, {first}))
@@ -59,7 +60,7 @@ end
 -- A projection is a boundary too, and it inherits the head's identity. Two of them
 -- off binders that share a name have to compare unequal for the same reason the
 -- binders do.
-function M.projectionsOffDistinctBindersDoNotCollide()
+function M.projectionsOffDistinctBindersDoNotCollide(): nil
     local first = types.typevar("T", "m.nupp:10:generic")
     local second = types.typevar("T", "m.nupp:40:generic")
     local a = types.func({first, second}, {types.projection(first, "Item")})
@@ -71,7 +72,7 @@ function M.projectionsOffDistinctBindersDoNotCollide()
     )
 end
 
-function M.constBindersRenameCanonicallyAndValuesStayDistinct()
+function M.constBindersRenameCanonicallyAndValuesStayDistinct(): nil
     local rows = types.constvar("Rows", "integer", "before:10:const")
     local renamed = types.constvar("Height", "integer", "after:10:const")
     local four = types.constLiteral("integer", 4)

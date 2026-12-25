@@ -1,11 +1,10 @@
-local fixture = require("helpers.deriveacceptance")
-local run = fixture.run
-
-local program = require("helpers.deriveacceptance").program
+local loader: any = require
+local fixture: any = loader("helpers.deriveacceptance")
+local run: any = fixture.run
 
 local M = {}
 
-function M.matchesManifestAndBuildCacheJSONCorpora()
+function M.matchesManifestAndBuildCacheJSONCorpora(): nil
     local result = run(
         [[
 local record ModuleCache

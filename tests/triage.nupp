@@ -66,7 +66,7 @@ benchprojectstest             | port        | -                     | the tools:
 benchrunnertest               | port        | -                     | the tools: the bench runner's process boundary: case listing, selection, suites, replication, the pilot, comparisons, history, baseline schemas and GPU cost files; keeps the process starts that test exit codes
 benchtest                     | port        | -                     | the standard library: bundled benchmark checks with its final names without checkout module roots; every top level nupp benchmark uses the harness
 bigbackingstest               | keep        | -                     | integration: A program may hold many more large tables than the runtime once kept page mappings for: on the core each array part past 4,096 words is a mapping of its own, and the ledger used to refuse the 4,097th
-binderidentitytest            | port        | -                     | the type system: string domain constants render non string values; shadowed binders do not collide
+binderidentitytest            | keep        | -                     | the type system: string domain constants render non string values; shadowed binders do not collide
 bindingpatterntest            | port        | -                     | the checker: syntax round trips and records aliases and annotations; source and fields evaluate once from left to right
 bitsettest                    | port        | -                     | the standard library: Behavioral tests for bytes.Bitset
 bootstraptest                 | port        | -                     | the tools: The repository must remain runnable when the ignored build tree is absent; keeps the process starts that test exit codes
@@ -142,14 +142,14 @@ declaredborrowtest            | port        | -                     | the checke
 declaredmoduletest            | port        | -                     | the project model: parses checks and runs declared exports; a value carrying export is refused beside an export assignment; drop the process starts a direct call can replace
 densecstwalktest              | port        | -                     | the compiler: dense children remain stable across analysis and queries
 deriveacceptancetest          | keep        | -                     | comptime and derive: replaces compiler configuration boilerplate
-derivediagnostictest          | port        | -                     | comptime and derive: reports provider and schema failures at the declaration; requires resolved provider symbols
+derivediagnostictest          | keep        | -                     | comptime and derive: reports provider and schema failures at the declaration; requires resolved provider symbols
 deriveemissiontest            | keep        | -                     | comptime and derive: records the exact runtime feature manifest; delimits the runtime from an emitted first line
 deriveexportprovidertest      | keep        | -                     | comptime and derive: attaches a derive through an export wrapper; publishes an exported record as its witness
 deriveexternalprovidertest    | keep        | -                     | comptime and derive: runs a provider naming its own module from outside the project
 deriveidentitytest            | port        | -                     | comptime and derive: rechecking a derived declaration is idempotent; fingerprints debug annotation changes
 deriveinternalprovidertest    | keep        | -                     | comptime and derive: declared providers preserve names columns and witness capabilities
 derivelimittest               | port        | -                     | comptime and derive: bounds fields and semantic recipe nodes at their exact limits; cancels without publishing a partial recipe and recovers
-derivemanifesttest            | port        | -                     | comptime and derive: matches manifest and build cache json corpora
+derivemanifesttest            | keep        | -                     | comptime and derive: matches manifest and build cache json corpora
 derivematerializetest         | port        | -                     | comptime and derive: rejects sparse recipe arrays; orders boolean view keys deterministically
 deriveprovidertest            | keep        | -                     | comptime and derive: runs the public comptime forwarding recipe end to end
 derivepublicprovidertest      | keep        | -                     | comptime and derive: runs a provider that declares its own member; a package reads its derive data through reflection
@@ -286,7 +286,7 @@ ownershipflowtest             | port        | -                     | the checke
 ownershipregiontest           | port        | -                     | the checker: cached multi owner regions keep independent state and partial acquisitions; module owner errors report their body line
 ownershiptest                 | port        | -                     | the checker: a closeable bound destroys factory results on every exit; a callable bound retains the actual owning result; drop the process starts a direct call can replace
 packtest                      | port        | -                     | the checker: protocol clauses before results keep checked coroutine packs; thread methods and bound create check
-parallelcheckprotocoltest     | port        | -                     | the project model: round trips binary payloads; rejects malformed and trailing payloads
+parallelcheckprotocoltest     | keep        | -                     | the project model: round trips binary payloads; rejects malformed and trailing payloads
 parallelchecktest             | port        | -                     | the project model: recursively staged runtime sources remain compiler owned; late runtime linking updates an existing record; drop the process starts a direct call can replace
 parsertest                    | port        | -                     | the parser: protocol clauses before results keep the existing packs; protocol clauses after results have machine applicable fixes; drop the process starts a direct call can replace
 pathtest                      | port        | -                     | the standard library: `io.Path` through the real provider; drop the process starts a direct call can replace

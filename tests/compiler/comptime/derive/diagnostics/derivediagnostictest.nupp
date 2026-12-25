@@ -1,13 +1,12 @@
-local fixture = require("helpers.derive")
-local testAssert = fixture.testAssert
-local compile = fixture.compile
-local errorsOf = fixture.errorsOf
-
-local program = require("helpers.derive").program
+local loader: any = require
+local fixture: any = loader("helpers.derive")
+local testAssert: any = fixture.testAssert
+local compile: any = fixture.compile
+local errorsOf: any = fixture.errorsOf
 
 local M = {}
 
-function M.reportsProviderAndSchemaFailuresAtTheDeclaration()
+function M.reportsProviderAndSchemaFailuresAtTheDeclaration(): nil
     local cases = {
         {"NUPP2801", [[
 @derive(types.debug, types.debug)
@@ -42,7 +41,7 @@ end
     end
 end
 
-function M.requiresResolvedProviderSymbols()
+function M.requiresResolvedProviderSymbols(): nil
     local codes = errorsOf([[
 @derive(Debug)
 local record Legacy
@@ -52,7 +51,7 @@ end
     testAssert.eq(codes[1], "NUPP2809", "bare built-in derive names are removed")
 end
 
-function M.offersWholeFixesForDuplicateAndConflictingProviders()
+function M.offersWholeFixesForDuplicateAndConflictingProviders(): nil
     local _, duplicateDiagnostics = compile(
         [[
 @derive(types.debug, types.debug)
@@ -68,7 +67,7 @@ end
 ]]
     )
 
-    local function hasFix(diagnostics, title)
+    local function hasFix(diagnostics: any, title: any): any
         for _, diagnostic in ipairs(diagnostics) do
             for _, fix in ipairs(diagnostic.fixes or {}) do
                 if fix.title == title and #fix.edits == 1 then
