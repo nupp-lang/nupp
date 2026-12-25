@@ -81,7 +81,7 @@ local groups = {
         "templatevariabletest",
     },
 
-    ["gpu"] = {"gputest", "gpudevicetest"},
+    ["gpu"] = {"gputest", "gpudevicetest", "gpuspirvtest"},
     -- The SDL3 device bindings and runtime module, which a live SDL3 library
     -- turns from skips into conformance.
     ["device"] = {"gamepadtest", "sdlbindingstest", "sdlgamepadtest", "sdlpumptest", "sdlruntimetest", "sdlwindowtest"},
@@ -153,8 +153,10 @@ for name in (
     [[
 asserttest base64test bitsettest bufferapitest compressiondifferentialtest compressionprovidertest
 digestprovidertest digesttest sustest taskfailuretest taskstest
+tasksfamilytest taskslifecycletest
 workerstartuptest workersupporttest boundedcachetest portablefiletest
 processfiletest processprovidertest processtest scalaradapterstest jsonfuseddifferentialtest
+processlifecycletest processdrivingtest processteardowntest
 jsonpolicytest valuebuildertest standardtabletest typefactoriestest
 ]]
 ):gmatch("%S+") do
@@ -185,7 +187,7 @@ substitutiontest typeleveltest susinstallationtest benchtest
 logtest cliargtest fileviewstest nettest mathnamespacetest
 quaterniontest geometrycontrolstest geometryapitest soatest standardostest spiinterfacetest serdetest
 stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelistingtest
-docheadingstest doclinkstest overloaddoctest duplicatestest fmtfuzztest
+docheadingstest doclinkstest overloaddoctest duplicatestest compilercheckstest
 fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest authorcheckstest
 toollayeringtest testrunnertest declarationstest typedruntest bytecodeformattest
 ]]
@@ -203,13 +205,16 @@ perfbudgettest cachestamptest declaredmoduletest incrementaltest edgestest paral
 preludecachetest projectlinktest projecttest targetprofiletest
 fixedwidthtest browserhosttest browserprovidertest browserworkerstest lua51compattest
 evalstest selfhosttest timerstest fleettest
+selfhostnarrowingtest selfhostdeclarationstest
 lpegtest ffitest nativefoundationstest profiletest
+hotreloadwatchtest hotreloadsessiontest hotreloadnativetest
 providerconformancetest spirepresentationtest hotreloadguaranteetest hotreloadtest generatedloadtest
 runtimetest simdapiidentitytest simdequivalencedrivertest simdequivalencetest simdfixedlanestest
 simdfleetequivalencetest simdlanetest simdmapinventorytest simdmatrixreporttest simdnativealgorithmdifferentialtest
 simdobligationtest simdpackbudgettest simdprimitivedifferentialtest simdreducerdifferentialtest simdreducertest
 simdruntimeboundarytest simdruntimeidentitytest simdwasmalgorithmdifferentialtest simdwasmbrowsersmoketest simdwasmtimeconformancetest
 hostfacadestest stdlibtest templatetest publicclitest filecomponenttest
+stdlibbrowsertest stdlibbrowsereffectstest stdlibiotest stdlibsurfacestest
 httpnativetest netnativetest tlstest pathtest processnativetest
 uritest filestest hostchanneltest jsonfacadedefaulttest jsonschematest
 serdecontracttest benchprojectstest benchrunnertest bctest absoluteentrytest
@@ -233,7 +238,7 @@ rusttoolchaintest toolchaintest
 end
 
 for name in (
-    "compressiontest digestboundarytest eventstest gpudevicetest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest sdlgamepadtest sdlpumptest sdlruntimetest sdlwindowtest streamadapterstest"
+    "compressiontest digestboundarytest eventstest gpudevicetest gpuspirvtest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest sdlgamepadtest sdlpumptest sdlruntimetest sdlwindowtest streamadapterstest"
 ):gmatch("%S+") do
     scopes[name] = "integration"
 end
@@ -273,6 +278,7 @@ corebuildoutputtest coregraphcatalogtest coregraphcodectest coregraphcontractste
 coretaskownershiptest ownedcallablestest corewarnlogtest declaredborrowtest densecstwalktest corelibrarycallstest
 functioncleanuptest graphcallfronttest graphclosuretest graphguestbranchtest graphinvoketest
 guestartifactcallstest guestshardtest imagebytestest iofilepositionstest
+guestrunnerfilestest guestrunnerproviderstest
 librarytextstest
 nativecatalogbudgettest nativefloatingcontracttest nativegraphcontracttest
 nativegraphswitchtest
@@ -594,6 +600,7 @@ compiler/check/associated
 compiler/check/effects
 compiler/check/effects/channel
 compiler/check/ownership
+compiler/checks
 compiler/comptime
 compiler/comptime/derive/acceptance/configuration
 compiler/comptime/derive/acceptance/manifest
@@ -629,6 +636,7 @@ compiler/project/contracts/syntax
 compiler/project/contracts/tasks
 compiler/project/contracts/test
 compiler/types
+core/guests
 core/typed
 integration/providers
 integration/stdlib
@@ -636,7 +644,6 @@ integration/templates/contracts/app
 integration/templates/contracts/lib
 integration/templates/contracts/manifest
 integration/templates/contracts/paths
-integration/templates/contracts/resolution
 integration/templates/contracts/resources
 integration/templates/contracts/sandbox
 integration/templates/contracts/tree
@@ -807,7 +814,9 @@ packages[
     "compiler/project/contracts/generators"
 ] = {cache = false, reason = "Local generator rocks also read external LuaRocks configuration."}
 
-enable("repository", [[
+enable(
+    "repository",
+    [[
 nupp/compiler
 nupp/digest
 nupp/serde/yaml
@@ -817,7 +826,8 @@ nupp/tools/template
 nupp/compiler/queries
 nupp/compiler/s0
 nupp/test
-]])
+]]
+)
 packages["."] = {cache = false, reason = "Native compiler, core ABI and external C oracle inputs share this package."}
 
 -- Suites and cases that run on one runtime only, keyed by suite name or by
@@ -843,6 +853,7 @@ projectnativetest/logicalLibrariesTravelWithCoreBinariesAndSurviveBothCaches
 )
 requires("core", "the GPU providers, which bind their libraries only on the core", [[
 gpudevicetest
+gpuspirvtest
 ]])
 requires(
     "core",
@@ -883,7 +894,6 @@ local processes = {
         publicclitest = "argument parsing",
         benchrunnertest = "exit codes",
         bootstraptest = "exit codes",
-        processtest = "exit codes",
         projecttestcommandtest = "exit codes",
         runnertest = "exit codes",
         serdecontracttest = "exit codes",
@@ -936,7 +946,6 @@ local processes = {
         templatemanifesttest = "exit codes",
         templatepathtest = "exit codes",
         templateremotetest = "exit codes",
-        templateresolutiontest = "exit codes",
         templateresourcetest = "exit codes",
         templatesandboxtest = "exit codes",
         templatetest = "exit codes",

@@ -138,7 +138,7 @@ jq -es --arg tier "$tier" --argjson jobs "$selection" --arg proofs "$proofs" '
        any(.windows[]; (.target | split("-")[0]) != $arch) or
        any($jobs|del(.surfaces)[]; type != "boolean") or
        any(.linux[],.windows[]; (.kind != "lane" and .kind != "native-core" and .kind != "gates")) or
-       ($jobs|del(.surfaces)|keys) != ["docs-site","fast-checks","fixpoint","gpu-linux","gpu-windows",
+       ($jobs|del(.surfaces)|keys) != ["compiler-checks","docs-site","fast-checks","fixpoint","gpu-linux","gpu-windows",
                                      "linux-integration","linux-x64","macos-integration","macos-smoke","proofs","windows-integration"]
     then error("unsupported validation matrix") else . end |
     {jobs:$jobs, proofs:$proofs, windowsTarget, tierGroup:$tier, linux:(if $jobs["linux-integration"] then .linux else [] end),
@@ -529,6 +529,11 @@ worker() {
             git diff --name-only "$base" HEAD > "$tmp/changed"
             NUPP_DIFFERENTIAL_SEED="$candidate" NUPP_DIFFERENTIAL_BUDGET=60 NUPP_DIFFERENTIAL_CHANGED="$tmp/changed" \
                 ./bin/nupp test pecappeddifferentialtest
+            # The base's classifier has no checkout to list the check files in,
+            # so the candidate's runner selects them from the changed paths.
+            if [[ -f .github/scripts/run-compiler-check.lua ]]; then
+                ./bin/nupp run .github/scripts/run-compiler-check.lua --changed "$tmp/changed"
+            fi
             if selected docs-site; then
                 node --test tests/tools/packaging/pages-current.test.mjs
                 ./bin/nupp build --target docs

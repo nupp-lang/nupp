@@ -1,0 +1,84 @@
+-- A cold project builds files and line readers.
+local test = require("assert")
+local loader: any = require
+local process: any = loader("nupp.compiler.process")
+local M = {}
+
+local function testsDirectory(): string
+    local here: string = loader("helpers.paths").tests
+    if not here:match("^/") then
+        here = (assert(loader("io.internal.path").cwd()):tostring():gsub("\\", "/")) .. "/" .. here
+    end
+
+    return here
+end
+
+local compiler = testsDirectory() .. "/../bin/nupp"
+
+local function write(path: string, text: string): nil
+    local file = assert(io.open(path, "wb"))
+    file:write(text)
+    file:close()
+end
+
+local function scratch(): string
+    local directory = os.tmpname()
+    local config: string = (package as any).config
+    if config:sub(1, 1) == "\\" then
+        directory = directory:gsub("^/([A-Za-z])/", "%1:/")
+    end
+    os.remove(directory)
+    assert(loader("nupp.compiler.fs").mkdir(directory .. "/src"))
+
+    return directory
+end
+
+function M.buildsFilesAndLineReadersInAColdProject(): nil
+    local directory = scratch()
+    write(directory .. "/nupp.lua", [[
+return {include = {"src"}, build = {outDir = "build", entries = {"fixture"}}}
+]])
+    write(
+        directory .. "/src/fixture.nupp",
+        [[
+module fixture
+export function read(path: string): string
+    local file = assert(io.open(path, "rb"))
+    local reader = file:reader()
+    local lines = reader:lines(1048576)
+    local text = ""
+    while true do
+        local line, reason = lines:read()
+        collectgarbage("collect")
+        if line == nil then
+            assert(reason == nil, reason)
+            break
+        end
+        text = text .. line .. "\n"
+    end
+    return text
+end
+]]
+    )
+    -- A preceding check can warm declarations and hide incorrect ownership
+    -- contracts when the build checks the standard modules it reaches. So a
+    -- process: the subject is a cold separate-process build.
+    local status, output = process.capture({compiler, "build"}, {
+        cwd = directory,
+        env = {NUPP_CACHE_DIR = directory .. "/cache"},
+    })
+    write(directory .. "/lines.txt", string.rep("x", 70000) .. "\r\n\nlast")
+    write(
+        directory .. "/read.nupp",
+        [[
+local fixture = require("fixture")
+assert(fixture.read("lines.txt") == string.rep("x", 70000) .. "\n\nlast\n")
+]]
+    )
+    local ran, runOutput = process.capture({compiler, "run", "read.nupp"}, {cwd = directory})
+    loader("helpers.scratchdir").remove(directory)
+    test.eq(status, 0, output)
+    test.eq(ran, 0, runOutput)
+end
+
+return M

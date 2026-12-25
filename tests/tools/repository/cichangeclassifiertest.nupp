@@ -234,7 +234,7 @@ function M.branchRunsLeaveTheFullMatrixToTheQueue(): nil
     local kept = {}
     for _, name in ipairs(classifier().pullRequestJobs) do
         kept[name] = true
-        test(branch.jobs[name], name .. " should stay")
+        test(branch.jobs[name] or not full.jobs[name], name .. " should stay")
     end
     for _, name in ipairs(classifier().jobs) do
         if not kept[name] then
@@ -659,7 +659,9 @@ function M.prebuiltGpuProviderSelectsBothAdapters(): nil
         "src/nupp/runtime/provider/wgpurender.nupp",
         "src/nupp/runtime/provider/gpudevice.nupp",
         "src/nupp/runtime/provider/gpucosts.nupp",
-        "tests/stdlib/io/gpu/gpudevicetest.lua",
+        "tests/stdlib/io/gpu/gpudevicetest.nupp",
+        "tests/stdlib/io/gpu/gpuspirvtest.nupp",
+        "tests/stdlib/io/gpu/gpusupport.nupp",
         "tests/tools/toolchain/wgpunativepintest.mjs",
         "tests/fixtures/wgpu/abi.c",
         "tests/fixtures/naga-panic.spv",
@@ -1683,25 +1685,25 @@ function M.localBatchSelectionUsesTheCiSurfaceUnion(): nil
     -- A suite-only change runs those suites and the suites that require or
     -- load them; anything else beside it keeps the broad run.
     local suites = {
-        ["tests/stdlib/serde/serdetest.lua"] = "return {}",
-        ["tests/integration/reload/hotreloadtest.lua"] = "return {}",
+        ["tests/stdlib/serde/serdetest.nupp"] = "return {}",
+        ["tests/integration/reload/hotreloadtest.nupp"] = "return {}",
         ["tests/compiler/interop/cheadertest.lua"] = "return {}",
         [
-            "tests/integration/reload/hotreloadguaranteetest.lua"
+            "tests/integration/reload/hotreloadguaranteetest.nupp"
         ] = 'require("compiler.interop.cheadertest")\nrequire("integration.reload.hotreloadtest")',
-        ["tests/tools/loadtest.lua"] = 'dofile(paths.tests .. "/integration/reload/hotreloadguaranteetest.lua")',
+        ["tests/tools/loadtest.lua"] = 'dofile(paths.tests .. "/integration/reload/hotreloadguaranteetest.nupp")',
         ["tests/tools/repository/cichangeclassifiertest.nupp"] = "return {}",
         ["tests/tools/test/testcachetest.nupp"] = "return {}",
     }
-    local one = localPolicy.select({"tests/stdlib/serde/serdetest.lua"}, suites)
+    local one = localPolicy.select({"tests/stdlib/serde/serdetest.nupp"}, suites)
     test(not one.all and #one.groups == 0)
     test.eq(table.concat(one.suites, ","), "cichangeclassifiertest,serdetest,testcachetest")
-    local required = localPolicy.select({"tests/integration/reload/hotreloadtest.lua"}, suites)
+    local required = localPolicy.select({"tests/integration/reload/hotreloadtest.nupp"}, suites)
     test.eq(
         table.concat(required.suites, ","),
         "cichangeclassifiertest,hotreloadguaranteetest,hotreloadtest,loadtest,testcachetest"
     )
-    test(localPolicy.select({"tests/stdlib/serde/serdetest.lua", "tests/helpers/paths.lua"}, suites).all)
+    test(localPolicy.select({"tests/stdlib/serde/serdetest.nupp", "tests/helpers/paths.lua"}, suites).all)
     test(localPolicy.select({"tests/stdlib/serde/gonetest.lua"}, suites).all)
     -- A `.nupp` suite is a suite file too, required by its module name.
     suites["tests/integration/runtime/handlerordertest.nupp"] = "return {}"

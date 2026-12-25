@@ -3015,7 +3015,6 @@ local PROCESS_ISOLATED = {
     evalcatalogtest = true,
     evalsemanticstest = true,
     evalstest = true,
-    templateresolutiontest = true,
     templatemanifesttest = true,
     templatetreetest = true,
     templatesandboxtest = true,

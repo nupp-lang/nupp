@@ -835,7 +835,7 @@ local ROOTED = {testrunner = "tests/tools/test/runner", benchworkloads = "bench/
 -- Lua sources a case loads, compiled here to chunks it finds where
 -- NUPP_CORE_CHUNKS names (nupp.runtime.chunkfiles), as the core cannot
 -- compile text itself yet.
-local RUNNER_SUITES = {"iofilepositionstest", "corewarnlogtest", "typefactoriestest"}
+local RUNNER_SUITES = {"guestrunnerfilestest", "corewarnlogtest", "guestrunnerproviderstest"}
 -- The runner exits successfully rather than publishing a guest result. Its
 -- report must account for every requested suite and every executed test.
 OUTPUT.testrunner = function(printed)
@@ -909,10 +909,9 @@ local SOURCES = {
     testrunner = {
         "tests/run.lua",
         "tests/groups.lua",
-        "tests/iofilepositionstest.lua",
-        "tests/helpers/iofilecalls.lua",
+        "tests/core/guests/guestrunnerfilestest.lua",
         "tests/corewarnlogtest.lua",
-        "tests/stdlib/typefactoriestest.lua",
+        "tests/core/guests/guestrunnerproviderstest.lua",
         "tests/helpers/providerstate.lua"
     }
 }

@@ -47,7 +47,7 @@ annotationtest                | keep        | -                     | the parser
 apiidentitytest               | keep        | -                     | the checker: canonicalizes only registered public identities; preserves one nominal and one evaluator library
 apishortnamestest             | keep        | -                     | the checker: short math names keep the existing functions and contracts; soa alloc keeps the existing allocation operation
 argumentplucktest             | keep        | -                     | the checker: a final function literal binds an explicit constructor callback; a final function literal fills the final parameter after named arguments
-asserttest                    | port        | -                     | the standard library: public helpers use final names without compatibility keys; describes different values
+asserttest                    | keep        | -                     | the standard library: public helpers use final names without compatibility keys; describes different values
 associatedcompletetest        | keep        | -                     | the checker: runtime completion never offers an associated name; members through an opaque projection keep the projection as receiver
 associatedcomposetest         | keep        | -                     | the checker: indexed member and keyof over a concrete projection; indexed member over an opaque projection stays blocked
 associatedconformancetest     | keep        | -                     | the checker: a structural value cannot satisfy an associated interface; a concrete record with a fitting answer satisfies it
@@ -64,14 +64,14 @@ automaticdestructiontest      | keep        | -                     | the checke
 base64test                    | keep        | -                     | the standard library: Behavioral tests for binary Base64 encoding
 benchprojectstest             | keep        | -                     | the tools: Every benchmark project under `bench/` still checks against the tree it sits in; keeps the process start that asks pkg-config
 benchrunnertest               | keep        | -                     | the tools: the bench runner's process boundary: case listing, selection, suites, replication, the pilot, comparisons, history, baseline schemas and GPU cost files; keeps the process starts that test exit codes
-benchtest                     | port        | -                     | the standard library: bundled benchmark checks with its final names without checkout module roots; every top level nupp benchmark uses the harness
+benchtest                     | keep        | -                     | the standard library: bundled benchmark checks with its final names without checkout module roots; every top level nupp benchmark uses the harness
 bigbackingstest               | keep        | -                     | integration: A program may hold many more large tables than the runtime once kept page mappings for: on the core each array part past 4,096 words is a mapping of its own, and the ledger used to refuse the 4,097th
 binderidentitytest            | keep        | -                     | the type system: string domain constants render non string values; shadowed binders do not collide
 bindingpatterntest            | keep        | -                     | the checker: syntax round trips and records aliases and annotations; source and fields evaluate once from left to right
-bitsettest                    | port        | -                     | the standard library: Behavioral tests for bytes.Bitset
+bitsettest                    | keep        | -                     | the standard library: Behavioral tests for bytes.Bitset
 bootstraptest                 | keep        | -                     | the tools: The repository must remain runnable when the ignored build tree is absent; keeps the process starts that test exit codes
 boundedcachetest              | keep        | -                     | the standard library: promotion and replacement preserve the eviction order; independent caches do not share keys or evictions
-bufferapitest                 | port        | -                     | the standard library: lua consumers see unread length and text; buffer readers consume without taking the buffer
+bufferapitest                 | keep        | -                     | the standard library: lua consumers see unread length and text; buffer readers consume without taking the buffer
 buildprogressclitest          | keep        | -                     | the tools: a build is quiet when nobody is watching; progress always reports to standard error; keeps the process starts that test stdout and stderr
 buildprogresstest             | keep        | -                     | the tools: the host wall clock reports epoch milliseconds; durations read as milliseconds then seconds
 buildtest                     | keep        | -                     | the tools: bundle resources preserve every byte; build emits the dependency closure; keeps the process starts that run the built program
@@ -104,14 +104,15 @@ channelcontracttest           | keep        | -                     | the checke
 cheadertest                   | keep        | -                     | C interop: anonymous typedef keeps its fields and identity; signatures come from lua ji ts own parse; keeps the process starts that ask the C compiler
 checktest                     | keep        | -                     | the checker: interning identity; union
 cichangeclassifiertest        | keep        | -                     | the tools: The classifier decides which correctness obligations a change has, so a mistake in it is a defect reaching `main` with a green tick beside it; keeps the process starts that run the CI scripts' own tests
-cliargtest                    | port        | -                     | the standard library: the cli library keeps the raw argv separate; the cli module keeps terminal helpers off the io facade
+cliargtest                    | keep        | -                     | the standard library: the cli library keeps the raw argv separate; the cli module keeps terminal helpers off the io facade
 clibrarypathstest             | keep        | -                     | the tools: `scripts/c-library-paths` and the standard bindings that ask it (`nupp.compiler.project.libraries`) build only the library a program binds; keeps the process starts that test stdout and stderr
 clidoctest                    | keep        | -                     | the tools: The CLI page, held to what the binary prints; keeps the process starts that test stdout and stderr
 clitest                       | keep        | -                     | the tools: The derived command registry and shared terminal policy; keeps the process starts that test argument parsing
 compilerbackendtest           | keep        | -                     | the compiler: compression facade requires its catalog backend; backend prerequisite does not change import effects
-compressiondifferentialtest   | port        | -                     | the standard library: Differential compression coverage
+compilercheckstest            | keep        | -                     | the compiler checks: the budget, the runner's verdict and how a check file becomes a CI leg
+compressiondifferentialtest   | keep        | -                     | the standard library: Differential compression coverage
 compressionnativeprovidertest | keep        | -                     | independent block kinds match the facade at one byte boundaries; independent stream vectors match whole value decompress
-compressionprovidertest       | port        | -                     | the standard library: compression names use canonical keys only; decoder eof can fill more than one output span
+compressionprovidertest       | keep        | -                     | the standard library: compression names use canonical keys only; decoder eof can fill more than one output span
 compressiontest               | keep        | -                     | root namespace retains factory references; builtin formats round trip binary input
 comptimetest                  | keep        | -                     | comptime and derive: interns structurally distinct types apart; flattens optional into the union it names
 conformancebytecodetest       | keep        | -                     | the typed bytecode contract, a case or more for each of its sections
@@ -129,7 +130,7 @@ coregraphcodectest            | retire-with | stencil-tier          | checks the
 coregraphcontractstest        | retire-with | stencil-tier          | checks the current core's graph contracts, which stencil-tier deletes
 coregraphexecutabletest       | retire-with | stencil-tier          | checks the current core's executable graph, which stencil-tier deletes
 coreinspecttest               | retire-with | stencil-tier          | holds `nupp bc`'s listing of the untyped bytecode, which stencil-tier deletes
-corelibrarycallstest          | port        | -                     | the compiler: Checked calls into the core's grouped host libraries (`nupp.runtime.filesystemcalls`, `processcalls` and `storagecalls`) lower to their canonical library call with the operation as its selector; a changed arity, an unknown name, an untrusted module or a same-named ordinary value acquires no such authority
+corelibrarycallstest          | keep        | -                     | the compiler: Checked calls into the core's grouped host libraries (`nupp.runtime.filesystemcalls`, `processcalls` and `storagecalls`) lower to their canonical library call with the operation as its selector; a changed arity, an unknown name, an untrusted module or a same-named ordinary value acquires no such authority
 coreopcodeidstest             | retire-with | stencil-tier          | holds the untyped bytecode's opcode ids as a shipped format, which stencil-tier deletes
 corepiecetest                 | retire-with | stencil-tier          | builds the current core's module pieces of untyped bytecode, which stencil-tier deletes
 coretaskownershiptest         | retire-with | optimizing-tier       | checks task-owned cleanups through the old route's graph and tagged profile, which optimizing-tier deletes
@@ -140,7 +141,7 @@ declarationstest              | keep        | -                     | the typed 
 declarationwitnessestest      | keep        | -                     | the checker: interface witnesses preserve nominal capabilities; annotation sources normalize equivalent paths
 declaredborrowtest            | keep        | -                     | the checker: a definition keeps its declared self borrow; a definition borrows its renamed explicit argument
 declaredmoduletest            | keep        | -                     | the project model: parses checks and runs declared exports; a value carrying export is refused beside an export assignment
-densecstwalktest              | port        | -                     | the compiler: dense children remain stable across analysis and queries
+densecstwalktest              | retire-with | incremental-core      | checks the record-tree syntax children, which incremental-core deletes (incr-delete-record-syntax)
 deriveacceptancetest          | keep        | -                     | comptime and derive: replaces compiler configuration boilerplate
 derivediagnostictest          | keep        | -                     | comptime and derive: reports provider and schema failures at the declaration; requires resolved provider symbols
 deriveemissiontest            | keep        | -                     | comptime and derive: records the exact runtime feature manifest; delimits the runtime from an emitted first line
@@ -157,7 +158,7 @@ derivetecstest                | keep        | -                     | comptime a
 derivetest                    | keep        | -                     | comptime and derive: constructs fresh mutable defaults; supports nested and bounded generic debug records
 diagnosticgoldentest          | keep        | -                     | the tools: Curated diagnostic messages are reviewed as one artifact
 digestboundarytest            | keep        | -                     | independent boundary vectors
-digestprovidertest            | port        | -                     | the standard library: bytes root does not initialize storage or algorithm families; bytes context names use canonical keys only
+digestprovidertest            | keep        | -                     | the standard library: bytes root does not initialize storage or algorithm families; bytes context names use canonical keys only
 digesttest                    | keep        | -                     | the standard library: Behavioral tests for the compiler's private one-shot SHA-256 implementation
 discardtest                   | keep        | -                     | the checker: flags a pure call whose result is dropped; flags a pure expression short function whose result is dropped
 docheadingstest               | keep        | -                     | the tools: repeated headings have unique anchors and matching outline links; separate api descriptions scope their headings and local links
@@ -181,44 +182,49 @@ eventstest                    | keep        | -                     | events: ad
 examplestest                  | keep        | -                     | the tools: Every Nupp example the documentation shows, checked as the program it claims to be
 exhausttest                   | keep        | -                     | the checker: a failing arm does not hide the dispatch; a dispatch missing a member is reported
 explaintest                   | keep        | -                     | the tools: The worked examples in the diagnostic catalogue, compiled
-ffitest                       | port        | -                     | integration: new returns the type it was given; a fieldless cdef struct is never allocated
+ffitest                       | keep        | -                     | integration: new returns the type it was given; a fieldless cdef struct is never allocated
 fieldcodecmaterializetest     | keep        | -                     | comptime and derive: materializes a keyed record codec from reflection; passes reflection through a typed comptime helper
-filecomponenttest             | port        | -                     | the standard library: builds files and line readers in a cold project; drop the process starts a direct call can replace
-filestest                     | port        | -                     | the standard library: directories are created with their parents; stat rejects non boolean link flags; drop the process starts a direct call can replace
-fileviewstest                 | port        | -                     | the standard library: native handles keep lua methods and one cursor across views; span and buffer reads share the native cursor and preserve other bytes
+filecomponenttest             | keep        | -                     | the standard library: builds files and line readers in a cold project
+filestest                     | keep        | -                     | the standard library: directories are created with their parents; stat rejects non boolean link flags
+fileviewstest                 | keep        | -                     | the standard library: native handles keep lua methods and one cursor across views; span and buffer reads share the native cursor and preserve other bytes
 fixedwidthtest                | keep        | -                     | the type system: surface has fixed static results; value refinements require establishment; keeps the process starts that compile its C oracle
 fmtcacheclitest               | keep        | -                     | the tools: the project answer is the same warm as cold; write still rewrites a file already known to be unformatted; keeps the process starts that test exit codes
 fmtclitest                    | keep        | -                     | the tools: reports the project files that are not formatted; writes the project and says what it changed; keeps the process starts that test argument parsing
 fmtcorpustest                 | keep        | -                     | the tools: The formatter's golden corpus
-fmtfuzztest                   | keep        | -                     | the tools: Idempotency fuzz for the formatter
 fmtlayouttest                 | keep        | -                     | the tools: unary vs binary; short functions and istrings
 fmtoptionclitest              | keep        | -                     | the tools: method call parens are on by default and the flag turns them off; manifest can turn method parens off project wide; keeps the process starts that test argument parsing
 fmttest                       | keep        | -                     | the tools: protocols after results remain refused by formatting; switch expression indentation
 fmttreetest                   | keep        | -                     | the tools: every source is formatted, in four parts
 fmttypetest                   | keep        | -                     | the tools: supertypes stay on the declaration line; several supertypes still fit on one line
 fmtwidthtest                  | keep        | -                     | the tools: internal inner annotation stays tight and at file scope; indent is four spaces
-functioncleanuptest           | port        | -                     | the compiler: Owners released by `affine` cleanups, as a program runs: each case notes the calls it makes, so the order owners are released in is what is held
+functioncleanuptest           | keep        | -                     | the compiler: Owners released by `affine` cleanups, as a program runs: each case notes the calls it makes, so the order owners are released in is what is held
 ]==],
     -- g to p
     [==[
-gamepadtest                   | port        | -                     | the standard library: io.gamepad on the deterministic provider: the slot table, the typed events at a slot's address, the level queries, and the handle's lifecycle
+gamepadtest                   | keep        | -                     | the standard library: io.gamepad on the deterministic provider: the slot table, the typed events at a slot's address, the level queries, and the handle's lifecycle
 generatedloadtest             | keep        | -                     | integration: Programs that lower from what the checker resolved rather than from what they wrote
-geometryapitest               | port        | -                     | the standard library: The proposed `math.geometry` API, checked before the library is built: the example in tests/fixtures/geometry-api declares the everyday-geometry spec's types, families, returned and destination forms and alias rules, reads back their layouts, and runs the worked examples of its conventions and exceptional inputs against their expected results
+geometryapitest               | keep        | -                     | the standard library: The proposed `math.geometry` API, checked before the library is built: the example in tests/fixtures/geometry-api declares the everyday-geometry spec's types, families, returned and destination forms and alias rules, reads back their layouts, and runs the worked examples of its conventions and exceptional inputs against their expected results
 geometrycontrolstest          | keep        | -                     | the standard library: The geometry controls: the Tecs camera matrices, scalar dot and cross chains, and batch point and bounds transforms, written as game code writes them today and run against their current outputs
-gpudevicetest                 | port        | -                     | the standard library: The native GPU device over wgpu-native: its range, handle and SPIR-V checks, the cost output, and, where the machine has an adapter, real dispatches
+gpudevicetest                 | keep        | -                     | the standard library: The native GPU device over wgpu-native: its range and handle checks, the cost output, and, where the machine has an adapter, real dispatches
+gpuspirvtest                  | keep        | -                     | the standard library: the native GPU device bounds SPIR-V ingestion and refuses, before naga sees them, the types and structures it would panic on
 gputest                       | keep        | -                     | portable limits have canonical public keys; workgroup phases have deterministic cpu meaning
 graphcallfronttest            | retire-with | optimizing-tier       | checks call fronts in the old route's graph, which optimizing-tier deletes
 graphclosuretest              | retire-with | optimizing-tier       | checks closures in the old route's graph, which optimizing-tier deletes
 graphguestbranchtest          | retire-with | optimizing-tier       | checks guest branches in the old route's graph, which optimizing-tier deletes
 graphinvoketest               | retire-with | optimizing-tier       | checks invocation in the old route's graph, which optimizing-tier deletes
 guestartifactcallstest        | retire-with | stencil-tier          | holds the current core's generated library call ids, which stencil-tier deletes
+guestrunnerfilestest          | retire-with | test-suite-reset      | a Lua suite the core guests' testrunner case runs on the core, which the runner port (suite-reset-runner-port) replaces
+guestrunnerproviderstest      | retire-with | test-suite-reset      | a Lua suite with a helper chunk the core guests' testrunner case runs on the core, which the runner port (suite-reset-runner-port) replaces
 guestshardtest                | keep        | -                     | the tools: its cases
 handlerordertest              | keep        | -                     | An xpcall's message handler runs where the error was raised, before the frames on its way destroy the affine values they own, as Lua calls it before the stack unwinds; the frames then destroy them, and the protected call answers what the handler made of the error
 hashstreamtest                | port        | -                     | hash families keep separate algorithm catalogs; descriptors are reusable and do not retain mac keys; 117 s on the reference runner, over the 60 s cap
-hostfacadestest               | port        | -                     | integration: generator namespace preserves the host random function; system reports executing abi without workers; drop the process starts a direct call can replace
-hotreloadguaranteetest        | port        | -                     | integration: One executable index from the public hot-reload promises to the tests that enforce them
-hotreloadtest                 | port        | -                     | integration: The compiler matches a changed module's functions to their running definitions; drop the process starts a direct call can replace
-httpnativetest                | port        | -                     | the standard library: The public HTTP state machine joined to the real native provider and a loopback HTTP/1.1 peer; drop the process starts a direct call can replace
+hostfacadestest               | keep        | -                     | integration: generator namespace preserves the host random function; system reports executing abi without workers
+hotreloadguaranteetest        | keep        | -                     | integration: One executable index from the public hot-reload promises to the tests that enforce them
+hotreloadnativetest           | keep        | -                     | integration: a hot-reload session tracks raw FFI declarations, derive provider files, C headers and pinned native libraries
+hotreloadsessiontest          | keep        | -                     | integration: a hot-reload session treats moved lines as no change, rechecks loaded modules and refuses or restarts for interface changes
+hotreloadtest                 | keep        | -                     | integration: the watch command in a child compiler commits compatible edits, keeps the last good generation and restarts for replaced native libraries; keeps the process starts that test exit codes
+hotreloadwatchtest            | keep        | -                     | integration: a watched program in this process keeps function identity and captured cells across commits and refuses what it cannot take
+httpnativetest                | keep        | -                     | the standard library: The public HTTP state machine joined to the real native provider and a loopback HTTP/1.1 peer
 imagebytestest                | retire-with | stencil-tier          | checks the current core's image byte encodings, which stencil-tier deletes
 importctest                   | keep        | -                     | C interop: windows source directory stays absolute; import emits typed declarations; keeps the process starts that compile the C it generates
 incrementaltest               | keep        | -                     | the project model: scanned syntax is reusable only for the same source; cached standard members retain each modules effects and dependencies
@@ -227,23 +233,23 @@ inlinemethodtest              | keep        | -                     | the checke
 inlinepathtest                | keep        | -                     | the checker: The `inline-module-path` lint and the import its fix writes
 interfaceimagetest            | keep        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
 intersectiontest              | keep        | -                     | the type system: parser gives intersection higher precedence than union; intersections canonicalize and render with precedence
-iofilepositionstest           | port        | -                     | the compiler: Receiver and argument positions of real file handles' errors, called as a method and with the receiver written out
-jsonfacadedefaulttest         | port        | -                     | the standard library: Using JSON must not depend on AOT; drop the process starts a direct call can replace
+iofilepositionstest           | keep        | -                     | the compiler: Receiver and argument positions of real file handles' errors, called as a method and with the receiver written out
+jsonfacadedefaulttest         | keep        | -                     | the standard library: Using JSON must not depend on AOT
 jsonfastpathtest              | keep        | -                     | the standard library: the typed JSON one-pass encoder and schema decoder answer as the checked writer and reader do
-jsonfuseddifferentialtest     | port        | -                     | the standard library: The AOT fused JSON decoder and the Lunajson provider are two independent readings of the same grammar: one scans with vectors and walks a structural tape, the other is a third-party byte-at-a-time parser Nupp did not write
-jsonpolicytest                | port        | -                     | the standard library: The public JSON policy is fixed by Nupp rather than inherited from a provider's build options
-jsonschematest                | port        | -                     | the standard library: What `--schema` promises against what `--json` actually writes; keeps the process starts that test stdout and stderr
-kernelidentitytest            | port        | -                     | the compiler: checked inputs ignore unread bodies and track semantic reads; member reads observe only their modules declarations
+jsonfuseddifferentialtest     | keep        | -                     | the standard library: The AOT fused JSON decoder and the Lunajson provider are two independent readings of the same grammar: one scans with vectors and walks a structural tape, the other is a third-party byte-at-a-time parser Nupp did not write
+jsonpolicytest                | keep        | -                     | the standard library: The public JSON policy is fixed by Nupp rather than inherited from a provider's build options
+jsonschematest                | keep        | -                     | the standard library: What `--schema` promises against what `--json` actually writes; keeps the process starts that test stdout and stderr
+kernelidentitytest            | keep        | -                     | the compiler: checked inputs ignore unread bodies and track semantic reads; member reads observe only their modules declarations
 layouttest                    | keep        | -                     | C interop: descriptor types use their owning namespaces; assertion helpers are available through the prelude
 lexertest                     | keep        | -                     | the parser: trivia arena providers share one contract; packed fields and plain copies
 libcurlpintest                | keep        | -                     | the C library provisioning contracts (tests/tools/toolchain/clibraries.test.mjs), a Node test the suite starts as its subject
 librarytextstest              | retire-with | stencil-tier          | holds the current core's generated library texts, which stencil-tier deletes
-logtest                       | port        | -                     | the standard library: severity contains only emitted levels; writer sink carries the writer ownership
+logtest                       | keep        | -                     | the standard library: severity contains only emitted levels; writer sink carries the writer ownership
 lspclitest                    | keep        | -                     | the tools: Command-line semantic operations, driven through the real launcher; keeps the process starts that test stdout and stderr
 lsptest                       | keep        | -                     | the tools: Exercises framed JSON-RPC against LSP sessions and the stdio server; keeps the process starts that test stdout and stderr
 materializeirtest             | keep        | -                     | comptime and derive: renders a direct value without source fragments; renders a hygienic factory on one line
 materializeobservetest        | keep        | -                     | comptime and derive: collections keep their own source context; public records omit cache payloads
-mathnamespacetest             | port        | -                     | the standard library: unsupported math members are rejected as calls and values; final math calls keep the existing numeric contracts
+mathnamespacetest             | keep        | -                     | the standard library: unsupported math members are rejected as calls and values; final math calls keep the existing numeric contracts
 memberstest                   | keep        | -                     | the checker: semantic view keeps read and write capabilities separate; const view removes every write capability
 methodtest                    | keep        | -                     | the checker: record methods type at call sites; self is bound inside methods
 modulecachetest               | retire-with | stencil-tier          | keeps the current core's module chunks across processes, which stencil-tier deletes
@@ -270,8 +276,8 @@ nativerefusaltest             | retire-with | optimizing-tier       | checks wha
 nativetablestest              | retire-with | collector-and-barrier | holds the current core's tables, metatables included, to the runtime contracts, which collector-and-barrier deletes
 nativeunittest                | retire-with | optimizing-tier       | builds the old route's native units, which optimizing-tier deletes
 nativevoidleaftest            | retire-with | optimizing-tier       | checks the old route's native leaf calls, which optimizing-tier deletes
-netnativetest                 | port        | -                     | the standard library: the module example connects its own peer; a half close is the end in one direction only; drop the process starts a direct call can replace
-nettest                       | port        | -                     | the standard library: public network import does not initialize tls; a quiet connection is not the end
+netnativetest                 | keep        | -                     | the standard library: the module example connects its own peer; a half close is the end in one direction only
+nettest                       | keep        | -                     | the standard library: public network import does not initialize tls; a quiet connection is not the end
 neutralpolicytest             | keep        | -                     | lowering: every audited boundary has an explicit neutral policy
 nominaleffectpublicationtest  | keep        | -                     | the checker: fresh pool applications keep finalized effects; restored pool effects match fresh source without replacing members
 normalizetest                 | keep        | -                     | the type system: one hop reduces; many hops reduce to a fixed point
@@ -289,7 +295,7 @@ packtest                      | keep        | -                     | the checke
 parallelcheckprotocoltest     | keep        | -                     | the project model: round trips binary payloads; rejects malformed and trailing payloads
 parallelchecktest             | keep        | -                     | the project model: recursively staged runtime sources remain compiler owned; late runtime linking updates an existing record; keeps the process starts that test exit codes and signals
 parsertest                    | keep        | -                     | the parser: protocol clauses before results keep the existing packs; protocol clauses after results have machine applicable fixes
-pathtest                      | port        | -                     | the standard library: `io.Path` through the real provider; drop the process starts a direct call can replace
+pathtest                      | keep        | -                     | the standard library: `io.Path` through the real provider
 pebackgroundtest              | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The data a compile off the running task is sent and answers as (`nupp.compiler.pe.background`): what `encode` writes, `decode` reads back as it was
 pebuildertest                 | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The partial evaluator's graph builder: on-demand SSA, closed blocks, known values across joins, structured region identities and linear build time
 pecappeddifferentialtest      | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
@@ -328,16 +334,19 @@ pevarargstest                 | retire-with | core-interpreter      | checks the
 pevectorizetest               | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The graph stage's vectorizer (nupp.compiler.pe.vectorize): a loop that sums an array of integers is entered through a vector loop and answers what it answered, for every count and start, and any other loop is left as it was
 plaincodectest                | keep        | -                     | the project model: scalar values cross both codecs without changing their subtype; ordered frames preserve mixed keys and shared binary string maps
 pooltest                      | keep        | -                     | table.Pool: retained record instances, cleared on release
-portablefiletest              | port        | -                     | the standard library: portable files read lua formats and retain one logical cursor; portable files reconcile lookahead before writing and flush before reading
+portablefiletest              | keep        | -                     | the standard library: portable files read lua formats and retain one logical cursor; portable files reconcile lookahead before writing and flush before reading
 portableiocontractstest       | keep        | -                     | upload bodies use the shared reader contract; byte readers borrow buffers and spans
 prefercomptimetest            | keep        | -                     | comptime and derive: reports closed runtime work with the computed result; offers an api preserving comptime fix
 preludecachetest              | keep        | -                     | the project model: The cached prelude has to be the checked prelude
 privateexporttest             | keep        | -                     | the checker: warns when an exported record reaches a private record; walks function signatures and containers
-processargumenttest           | port        | -                     | the compiler: only issued process record and exact file import forward errors; process forwarding rejects changed callee and missing import site; drop the process starts a direct call can replace
+processargumenttest           | keep        | -                     | the compiler: only issued process record and exact file import forward errors; process forwarding rejects changed callee and missing import site
+processdrivingtest            | keep        | -                     | the standard library: the process state machine under a suspension handler and in task scopes makes progress on every stream without blocking the platform
 processcompat_test            | keep        | -                     | The tecs Process surface, using the shared popen command argument
-processfiletest               | port        | -                     | the standard library: read formats and eof match lua files across chunk boundaries; numeric reads match lua and preserve unread input
-processnativetest             | port        | -                     | the standard library: The public process state machine joined to the real native provider; keeps the process starts that test signals
-processtest                   | port        | -                     | the standard library: drains both pipes and waits; writes and closes standard input; keeps the process starts that test exit codes
+processfiletest               | keep        | -                     | the standard library: read formats and eof match lua files across chunk boundaries; numeric reads match lua and preserve unread input
+processlifecycletest          | keep        | -                     | the standard library: the process state machine drains both pipes, writes standard input, and measures and enforces its deadlines
+processnativetest             | keep        | -                     | the standard library: The public process state machine joined to the real native provider; keeps the process starts that test signals
+processteardowntest           | keep        | -                     | the standard library: the process state machine's teardown survives malformed provider results, failed and repeated closes, and second closers
+processtest                   | keep        | -                     | the standard library: popen keeps one implementation and failure pack, explicit close returns exit status, and exit values are plain data
 programgraphtest              | retire-with | optimizing-tier       | builds the old route's program graph, which optimizing-tier deletes
 projectchecktest              | keep        | -                     | the project model: store keeps what it was given and forgets nothing live; check reuses unchanged modules and still reports them
 projectclinktest              | keep        | -                     | the project model: c dependency links a static closure into its shared library; c dependency names its library relative to the module that loads it
@@ -362,64 +371,70 @@ projectsyntaxtest             | keep        | -                     | the projec
 projecttasktest               | keep        | -                     | the project model: named task runs its argv without building by default; named task runs from its configured working directory
 projecttest                   | keep        | -                     | the project model: a docs task reports where the generator will write; docs task reports its privacy setting
 projecttestcommandtest        | keep        | -                     | the project model: test command builds then runs argv; test command defaults to bundled runner; keeps the process starts that test exit codes
-providerconformancetest       | port        | -                     | integration: scalar bitops match signed word vectors; json preserves markers and generic arrays
-publicclitest                 | port        | -                     | the standard library: runs the public option stream; runs a program requiring the process module from the repository root; keeps the process starts that test argument parsing
+providerconformancetest       | keep        | -                     | integration: scalar bitops match signed word vectors; json preserves markers and generic arrays
+publicclitest                 | keep        | -                     | the standard library: runs the public option stream; runs a program requiring the process module from the repository root; keeps the process starts that test argument parsing
 ]==],
     -- q to y
     [==[
 queryenginetest               | keep        | -                     | the query engine: unchanged inputs rerun nothing, equal results cut off, recursive groups reach one fixed point, records match across worker counts
-quaterniontest                | port        | -                     | the standard library: The rotation half of `math`, checked against references that are not the implementation written a second time
+quaterniontest                | keep        | -                     | the standard library: The rotation half of `math`, checked against references that are not the implementation written a second time
 raisestest                    | keep        | -                     | the checker: rejects docblocks naming missing parameters; accepts the contextual self parameter in function types
 randomtest                    | keep        | -                     | reproduces the tecs sequence and state; reproduces the tecs integer sequence
 recordcallabletest            | retire-with | optimizing-tier       | checks record callables in the old route's graph, which optimizing-tier deletes
 referencetest                 | keep        | -                     | the tools: documented module examples use their canonical paths; the reference contains examples
-reflectionnamestest           | port        | -                     | the standard library: accepts only known metadata positions without changing private inputs; comptime canonical keys preserve descriptor and user value identity
+reflectionnamestest           | keep        | -                     | the standard library: accepts only known metadata positions without changing private inputs; comptime canonical keys preserve descriptor and user value identity
 reflectiontest                | keep        | -                     | the type system: serializes recursive types as acyclic indexed graphs; reflects associated requirements and their answers
 reifiablerecordtest           | keep        | -                     | the checker: its cases
-resultliststest               | port        | -                     | integration: A call last in a list gives every result it has, whichever call it is: a table constructor, an argument list, a return, an assignment and a generic for take all of pcall's, xpcall's and select's as they take a function's
+resultliststest               | keep        | -                     | integration: A call last in a list gives every result it has, whichever call it is: a table constructor, an argument list, a return, an assignment and a generic for take all of pcall's, xpcall's and select's as they take a function's
 runnertest                    | keep        | -                     | the tools: The runner is itself a command-line program; keeps the process starts that test exit codes
 runtimereflectiontest         | keep        | -                     | lowering: construction keeps stored callbacks and omits methods; records expose type witnesses and lazy descriptors
-runtimetest                   | port        | -                     | integration: cli run loads a carried root without a compiled library; cli run checks cycle modules again in either require order; drop the process starts a direct call can replace
+runtimetest                   | keep        | -                     | integration: cli run loads a carried root without a compiled library; cli run checks cycle modules again in either require order
 s0allocationtest              | keep        | -                     | The owned backend's register allocator and the checker that proves its allocations (nupp.compiler.s0.allocate, allocationcheck)
 s0arm64test                   | keep        | -                     | The owned backend's ARM64 assembler: golden encodings, refused operands and the register sets (nupp.compiler.s0.arm64, arm64target)
 s0framepairtest               | keep        | -                     | The owned backend's sequencing of independent frame copies on block edges
 s0oracletest                  | keep        | -                     | The owned backend's reference interpreter (nupp.compiler.s0.oracle)
 s0readertest                  | keep        | -                     | The owned backend's textual IR reader (nupp.compiler.s0.reader)
 s0selectiontest               | keep        | -                     | The owned backend's instruction selection, and the forms it refuses (nupp.compiler.s0.select)
-scalaradapterstest            | port        | -                     | the standard library: readers and duplexes share pending and failure behavior; failed partial reads retain their pending bytes
-scalaraliastest               | port        | -                     | the compiler: reassigned scalar aliases use their current function; nested writes invalidate captured scalar identities
+scalaradapterstest            | keep        | -                     | the standard library: readers and duplexes share pending and failure behavior; failed partial reads retain their pending bytes
+scalaraliastest               | keep        | -                     | the compiler: reassigned scalar aliases use their current function; nested writes invalidate captured scalar identities
 scalartypeoftest              | retire-with | optimizing-tier       | checks scalar type tests in the old route's graph, which optimizing-tier deletes
-sdlbindingstest               | port        | -                     | the standard library: The SDL3 bindings: their layouts held to the pinned headers, the 3.4.0 floor, and that loading them opens no SDL3 library
-sdlgamepadtest                | port        | -                     | the standard library: io.gamepad on the SDL3 provider, against a live SDL3 library: the gamepad subsystem starts with no video subsystem, and SDL3's gamepad events, pushed into its queue, become slots and typed events
-sdlpumptest                   | port        | -                     | the standard library: The windowless pump of the SDL runtime module, against a live SDL3 library: the events subsystem with no video, a user event pushed into the queue, and the tasks that share the main thread's scheduler; drop the process starts a direct call can replace
-sdlruntimetest                | port        | -                     | the standard library: The SDL runtime module: routing, the lifecycle keeper, and, where NUPP_SDL3_LIBRARY names SDL3, a pump of the events subsystem with no video
-sdlwindowtest                 | port        | -                     | the standard library: The SDL3 window provider
-selfhosttest                  | port        | -                     | integration: private record fields belong to their canonical module; forward generic nominals preserve their applications
+sdlbindingstest               | keep        | -                     | the standard library: The SDL3 bindings: their layouts held to the pinned headers, the 3.4.0 floor, and that loading them opens no SDL3 library
+sdlgamepadtest                | keep        | -                     | the standard library: io.gamepad on the SDL3 provider, against a live SDL3 library: the gamepad subsystem starts with no video subsystem, and SDL3's gamepad events, pushed into its queue, become slots and typed events
+sdlpumptest                   | keep        | -                     | the standard library: The windowless pump of the SDL runtime module, against a live SDL3 library: the events subsystem with no video, a user event pushed into the queue, and the tasks that share the main thread's scheduler
+sdlruntimetest                | keep        | -                     | the standard library: The SDL runtime module: routing, the lifecycle keeper, and, where NUPP_SDL3_LIBRARY names SDL3, a pump of the events subsystem with no video
+sdlwindowtest                 | keep        | -                     | the standard library: The SDL3 window provider
+selfhostdeclarationstest      | keep        | -                     | integration: the compiler's own declarations hoist, nested and qualified types resolve through their owners, and per-kind nodes form a discriminated union
+selfhostnarrowingtest         | keep        | -                     | integration: the narrowing the compiler's own sources need survives joins, keeps type parameters and follows aliased discriminants
+selfhosttest                  | keep        | -                     | integration: the record features the compiler needed to describe itself: private fields, nominal applications, identity tests, optional fields and maps
 sendabletest                  | keep        | -                     | the checker: accepts a member of a module; refuses a private function
-serdecontracttest             | port        | -                     | the standard library: the serde contract package's programs run and its negative fixtures are refused; keeps the process starts a fresh runtime needs
-serdetest                     | port        | -                     | the standard library: read plans preserve recursive descriptions and reject duplicate names; public namespaces keep one json identity and respect local shadowing
+serdecontracttest             | keep        | -                     | the standard library: the serde contract package's programs run and its negative fixtures are refused; keeps the process starts a fresh runtime needs
+serdetest                     | keep        | -                     | the standard library: read plans preserve recursive descriptions and reject duplicate names; public namespaces keep one json identity and respect local shadowing
 sharedcachetest               | retire-with | stencil-tier          | keys the shared cache by the current core's bytecode target, which stencil-tier deletes
 sharedservertest              | keep        | -                     | the tools: The sharing pilot's disposable server, with CLI, LSP and MCP clients at once
 sharedstatetest               | keep        | -                     | the tools: The sharing pilot's correctness gate: every answer the shared server gives after an edit, a change on disk, a cancellation or a restart is the answer a fresh one-shot run gives for the same bytes
 shellsyntaxtest               | keep        | -                     | the compiler: shell words preserve quoting and empty arguments; depfiles preserve escaped paths and continuations
-simdapiidentitytest           | port        | -                     | integration: final module keeps vector storage and native boundaries; call aliases keep semantic identity and shadowing
-simdfixedlanestest            | port        | -                     | integration: A fixed species: `simd.species(array.float, 4)` is four lanes wherever the kernel runs
-simdreducertest               | port        | -                     | integration: Independent reducer contracts: a level-at-a-time tree, never the runtime's online partial stack, decides the expected association
+simdapiidentitytest           | keep        | -                     | integration: final module keeps vector storage and native boundaries; call aliases keep semantic identity and shadowing
+simdfixedlanestest            | keep        | -                     | integration: A fixed species: `simd.species(array.float, 4)` is four lanes wherever the kernel runs
+simdreducertest               | keep        | -                     | integration: Independent reducer contracts: a level-at-a-time tree, never the runtime's online partial stack, decides the expected association
 snapshotrecordtest            | keep        | -                     | record graphs keep methods typed references and cycles; table graphs preserve shared and protected metatables
-snapshotresourcetest          | port        | -                     | the standard library: resources restore once with aliases and cycles; restore failure discards staged resources in reverse
+snapshotresourcetest          | keep        | -                     | the standard library: resources restore once with aliases and cycles; restore failure discards staged resources in reverse
 snapshotstoragetest           | keep        | -                     | numeric storage restores values and keeps views on one owner; string backed storage stays read only after restore
-soatest                       | port        | -                     | the standard library: allocator follows the layout and buffer growth; direct fields and whole rows keep value semantics
+soatest                       | keep        | -                     | the standard library: allocator follows the layout and buffer growth; direct fields and whole rows keep value semantics
 spanloweringtest              | keep        | -                     | lowering: removed span members are unknown members; a lookalike indexed type cannot enter the trusted range
 specializationcontracttest    | retire-with | optimizing-tier       | checks the old route's specialization contract, which optimizing-tier deletes
-spiinterfacetest              | port        | -                     | the standard library: generic pack contracts compare by their parameter positions; generic provider ctypes retain their binder identity; drop the process starts a direct call can replace
+spiinterfacetest              | keep        | -                     | the standard library: generic pack contracts compare by their parameter positions; generic provider ctypes retain their binder identity
 spirepresentationtest         | keep        | -                     | integration: facades retain selected representation members; missing storage structs use the table fallback
 sqliteclosuretest             | keep        | -                     | the tools: The builtin closure harness (`builtinclosure.lua`) for SQLite: a program that does not reach `sqlite` carries none of its modules, its library, its notice or a symbol of SQLite's; one that does carries them all; and stripping it, or building for a host that cannot provide it, fails naming the chain
 sqlitefacadetest              | port        | -                     | the standard library: What the sqlite library does before it calls SQLite: the arguments it refuses, the error it raises rendered and named, and the checker refusing a statement that would outlive its connection; drop the process starts a direct call can replace
 sqliteheadertest              | keep        | -                     | the tools: The SQLite declarations the native core binds by hand (`nupp.runtime.core.sqlitecodec`) against the pinned header, as `nupp import-c` reads it
-standardostest                | port        | -                     | the standard library: file operations remain usable without a clock provider; preserves the host table and caches immutable system info
-standardtabletest             | port        | -                     | the standard library: keeps the host table and existing move; forced absence preserves overlap destination and missing values
-stdlibtest                    | port        | -                     | integration: digest finalization consumes but checksum reads do not; every standard owner closes through own drop alone; drop the process starts a direct call can replace
-storetest                     | port        | -                     | the standard library: Behavioral tests for types keys and stores, and the checker fixtures that hold a key to its value type
+standardostest                | keep        | -                     | the standard library: file operations remain usable without a clock provider; preserves the host table and caches immutable system info
+standardtabletest             | keep        | -                     | the standard library: keeps the host table and existing move; forced absence preserves overlap destination and missing values
+stdlibbrowsereffectstest      | keep        | -                     | integration: the browser host's GPU resources, effect dispatch, responses and suspension sources release or refuse cancelled and malformed work
+stdlibbrowsertest             | keep        | -                     | integration: the browser and native host providers' HTTP, files, crypto, system and time reject malformed host values before they take effect
+stdlibiotest                  | keep        | -                     | integration: URI, path, process and popen types, native features, and public resources that hide their machinery
+stdlibsurfacestest            | keep        | -                     | integration: bundled standard surfaces, pure libraries, bitsets, keysets, open files, buffers and UTF-8
+stdlibtest                    | keep        | -                     | integration: owners close through own drop alone, readers take their cursor, and the string, math, select, pairs, table and require typing hold
+storetest                     | keep        | -                     | the standard library: Behavioral tests for types keys and stores, and the checker fixtures that hold a key to its value type
 streamadapterstest            | keep        | -                     | round trips every c scalar; moves raw bytes and tracks the cursor
 stringbuffernamespacetest     | keep        | -                     | the standard library: the retired namespace is not declared; the canonical buffer works without a require
 structpooltest                | keep        | -                     | table.Pool: zero-filled struct rows leased from pages that never move
@@ -427,57 +442,59 @@ structtest                    | keep        | -                     | the checke
 substitutiontest              | keep        | -                     | the type system: nominal arguments retain their cleanup identity during inference; generic method calls keep the enclosing result binder
 suitebudgetstest              | keep        | -                     | holds each suite to the time budget `tests/budgets.lua` gives it
 suitetriagetest               | keep        | -                     | holds `tests/triage.nupp` to the suites on disk
-susinstallationtest           | port        | -                     | the standard library: an ordinary scope installs and restores; ordinary call checks the handler
-sustest                       | port        | -                     | the standard library: cancellation helpers share the task and provider identity; public surface keeps scheduling on host
+susinstallationtest           | keep        | -                     | the standard library: an ordinary scope installs and restores; ordinary call checks the handler
+sustest                       | keep        | -                     | the standard library: cancellation helpers share the task and provider identity; public surface keeps scheduling on host
 switchtest                    | keep        | -                     | the parser: an any selector needs its else; static cases are exhaustive and run
 tableintrinsictest            | keep        | -                     | lowering: table move preserves overlap and destination identity; table move keeps empty missing and nonpositive key ranges
 taggedtransporttest           | retire-with | optimizing-tier       | checks tagged transport in the old route's graph, which optimizing-tier deletes
 targetmanifesttest            | keep        | -                     | the tools: capability descriptors reject unknown and duplicate entries; named manifest targets carry the selected host and vm
 targetvectorlayouttest        | keep        | -                     | C interop: The storage contract for a `Fixed<N>` vector field, per target: payload, alignment, padding and size, as `nupp.compiler.targetlayout` states them, and the layout of a struct holding such fields, which the generated C declaration, the native emitter and the load-time check are all held to
-taskfailuretest               | port        | -                     | the standard library: close retains every sibling cleanup failure; run retains failures collected after the body learns of failure; drop the process starts a direct call can replace
-taskstest                     | port        | -                     | the standard library: inspection copies a live wait and keeps the final outcome; inspection includes nested scopes without retaining settled children; drop the process starts a direct call can replace
-templategametest              | port        | -                     | the project templates: a game shaped manifest needs no fields the build does not have
-templatelibtest               | port        | -                     | the project templates: the lib template checks builds and tests; the source defines the library interface
-templatemanifesttest          | port        | -                     | the project templates: a manifest declares variables with patterns; the sandbox refuses every way out; drop the process starts a direct call can replace
+taskfailuretest               | keep        | -                     | the standard library: close retains every sibling cleanup failure; run retains failures collected after the body learns of failure
+tasksfamilytest               | keep        | -                     | the standard library: gather and race answer, refuse and cancel their branches, and a cancelled task reaches the families it owns
+taskslifecycletest            | keep        | -                     | the standard library: a scope holds only its live children, run answers and joins, and raw coroutines inherit the managed frame
+taskstest                     | keep        | -                     | the standard library: a scope's children: inspection, spawning, cancellation, limits, deadlines and host handlers
+templategametest              | keep        | -                     | the project templates: a game shaped manifest needs no fields the build does not have
+templatelibtest               | keep        | -                     | the project templates: the lib template checks builds and tests; the source defines the library interface
+templatemanifesttest          | keep        | -                     | the project templates: a manifest declares variables with patterns; the sandbox refuses every way out
 templatepathtest              | port        | -                     | the project templates: a value holding a separator is refused by name; two files becoming one path is refused; drop the process starts a direct call can replace
-templateremotetest            | port        | -                     | the project templates: a remote scaffolds identically to the same tree on disk; a remote template can live in a subdirectory; drop the process starts a direct call can replace
-templateresolutiontest        | port        | -                     | the project templates: a bare name is a built in; no argument is the default template
-templateresourcetest          | port        | -                     | the project templates: every built in template file is staged by the manifest; the built ins are the templates that are there
-templatesandboxtest           | port        | -                     | the project templates: a template cannot rebind the planners libraries; the path check does not ask the shared string library
+templateremotetest            | keep        | -                     | the project templates: a remote scaffolds identically to the same tree on disk; a remote template can live in a subdirectory
+templateresolutiontest        | keep        | -                     | the project templates: a bare name is a built in; no argument is the default template
+templateresourcetest          | keep        | -                     | the project templates: every built in template file is staged by the manifest; the built ins are the templates that are there
+templatesandboxtest           | keep        | -                     | the project templates: a template cannot rebind the planners libraries; the path check does not ask the shared string library
 templatesubstitutiontest      | keep        | -                     | the project templates: substitution fills declared names; a doubled dollar is a literal opener
 templatetest                  | keep        | -                     | the project templates: the app template checks builds tests and runs
-templatetreetest              | port        | -                     | the project templates: git directories are pruned at every depth; a symlink is reported rather than followed; drop the process starts a direct call can replace
+templatetreetest              | keep        | -                     | the project templates: git directories are pruned at every depth; a symlink is reported rather than followed
 templatevariabletest          | keep        | -                     | the project templates: a declared pattern is enforced in the templates own words; module name is the project name in luacase
 testcachetest                 | keep        | -                     | the tools: unchanged passing packages hit and content changes miss; partial failed skipped and recent runs cannot populate the store; keeps the process starts that test exit codes
 testprocesslinttest           | keep        | -                     | reports the process starts outside the CLI allowlist in `tests/groups.lua`
 testrunnertest                | keep        | -                     | the tools: worker command quotes shell metacharacters in the compiler path
 testtimingstest               | keep        | -                     | the tools: Selection and timing persistence, exercised through a real runner in a temporary project rather than against this repository's own suite: what these cases assert is what the file on disk says after a run, and running them here would mean rewriting the timings the rest of this run is packed from; keeps the process starts that test exit codes
 tier2test                     | keep        | -                     | lowering: literal union members assign directly; literal unions remain strings
-timerstest                    | port        | -                     | integration: monotonic time only moves forward; wall time is unix milliseconds and not the monotonic reading
-tlstest                       | port        | -                     | the standard library: omitted authority uses the configured system roots; close returns when the peer has stopped reading; drop the process starts a direct call can replace
+timerstest                    | keep        | -                     | integration: monotonic time only moves forward; wall time is unix milliseconds and not the monotonic reading
+tlstest                       | keep        | -                     | the standard library: omitted authority uses the configured system roots; close returns when the peer has stopped reading
 toollayeringtest              | keep        | -                     | the tools: The compiler may not depend on the tools built on it
-tracebacktest                 | port        | -                     | the standard library: debug.traceback([thread,] [message [, level]]): the message, then a 'stack traceback:' listing of the levels from `level` outward
+tracebacktest                 | keep        | -                     | the standard library: debug.traceback([thread,] [message [, level]]): the message, then a 'stack traceback:' listing of the levels from `level` outward
 typedruntest                  | keep        | -                     | the typed interpreter: typed programs answer as untyped ones do, loops stop before their counter wraps, typed division by zero raises
 typedtest                     | keep        | -                     | the parser: local annotations; type expressions
-typefactoriestest             | port        | -                     | the standard library: layout only loading does not initialize workgroups or providers; factories remain callable through stored references
+typefactoriestest             | keep        | -                     | the standard library: layout only loading does not initialize workgroups or providers; factories remain callable through stored references
 typeleveltest                 | keep        | -                     | the type system: integer literal identities preserve the whole signed domain; arithmetic requires a concrete float operand to infer float; keeps the process starts its helpers make
 typeprovidertest              | keep        | -                     | comptime and derive: rejects malformed imported type descriptors; canonical type names keep private blueprints and retire preceding keys
 unsignedtexttest              | keep        | -                     | A checked uint64 writes its unsigned decimal wherever text is made of it: tostring and `..` on either side
 unusedtest                    | keep        | -                     | the checker: flags a local nothing reads; a require nothing uses names its module
-uritest                       | port        | -                     | the standard library: `io.URI` through the real provider; drop the process starts a direct call can replace
-vmalternativeresulttest       | port        | -                     | the compiler: finite arms keep their identity and actual return counts; methods and fallthrough use the same existing pack transport
-vmasserttest                  | port        | -                     | the compiler: statement assertions keep truthiness effects and failure message; shadowed assertions still call their function
-vmcolumnarsimdtest            | port        | -                     | the compiler: column fields use packed descriptors and evaluate arguments once; checked dynamic and packed fields read the named field
-vmdefaultmethodtest           | port        | -                     | the compiler: environment aware interface defaults reclaim closure temporaries; environment aware record methods reclaim closure temporaries
+uritest                       | keep        | -                     | the standard library: `io.URI` through the real provider
+vmalternativeresulttest       | keep        | -                     | the compiler: finite arms keep their identity and actual return counts; methods and fallthrough use the same existing pack transport
+vmasserttest                  | keep        | -                     | the compiler: statement assertions keep truthiness effects and failure message; shadowed assertions still call their function
+vmcolumnarsimdtest            | keep        | -                     | the compiler: column fields use packed descriptors and evaluate arguments once; checked dynamic and packed fields read the named field
+vmdefaultmethodtest           | keep        | -                     | the compiler: environment aware interface defaults reclaim closure temporaries; environment aware record methods reclaim closure temporaries
 vmfornumtest                  | retire-with | optimizing-tier       | checks numeric for loops in the old route's native lowering, which optimizing-tier deletes
 vmindexkeytest                | retire-with | stencil-tier          | checks index keys in the current core's graphs, which stencil-tier deletes
 vmopcodetabletest             | retire-with | stencil-tier          | checks the opcode table the untyped bytecode and its graphs share, which stencil-tier deletes
-vmqualifiedcleanuptest        | port        | -                     | the compiler: generic method rearms a qualified export terminal; loaded checked module does not need its source
+vmqualifiedcleanuptest        | keep        | -                     | the compiler: generic method rearms a qualified export terminal; loaded checked module does not need its source
 vmspanaccesstest              | retire-with | stencil-tier          | checks span access in the current core's graphs, which stencil-tier deletes
-warntest                      | port        | -                     | the standard library: starts enabled and concatenates without formatting; single control strings toggle warnings
-windowtest                    | port        | -                     | the standard library: frames run and end when the platform closes the window; size and scale changes raise the revision between frames; drop the process starts a direct call can replace
-workerreporttest              | port        | -                     | the compiler: Process report transport controls through the ordinary installed CLI; keeps the process starts that test stdout and stderr
-workersupporttest             | port        | -                     | the standard library: concatenation keeps nil positions and avoids copying uncaptured arguments; callable addresses prefer descriptors then deterministic loaded aliases; drop the process starts a direct call can replace
+warntest                      | keep        | -                     | the standard library: starts enabled and concatenates without formatting; single control strings toggle warnings
+windowtest                    | keep        | -                     | the standard library: frames run and end when the platform closes the window; size and scale changes raise the revision between frames
+workerreporttest              | keep        | -                     | the compiler: Process report transport controls through the ordinary installed CLI; keeps the process starts that test stdout and stderr
+workersupporttest             | keep        | -                     | the standard library: concatenation keeps nil positions and avoids copying uncaptured arguments; callable addresses prefer descriptors then deterministic loaded aliases
 worktreetest                  | keep        | -                     | the tools: helper seeds only reusable worktree state; keeps the process starts that test exit codes
 xmlcodecdecodetest            | keep        | -                     | The typed XML codec's decoding: member matching in and out of order, skipping, attributes, scalars from their lexical forms, the Smithy XML binding defaults, serde's options, and the binding path
 xmlcodecencodetest            | keep        | -                     | The typed XML codec's encoding: escaping, attributes, namespaces, the Smithy binding defaults, and round trips over seeded random values
@@ -492,7 +509,7 @@ xmltreetest                   | keep        | -                     | serde.xml.
 xmlwritertest                 | keep        | -                     | serde.xml.Writer: escaping, the refusals that keep output well formed, CDATA splitting, and streaming to a sink
 yamlbindingtest               | keep        | -                     | serde.yaml with bindings: defaults and strictness apply as from any codec, scalars read as YAML writes them, failures name their path, line and column, and what encode writes decodes back to the value
 yamlresolvetest               | keep        | -                     | the standard library: The YAML 1.2 core schema's resolution of plain and tagged scalars (serde.yaml.internal.resolve), which is plain Nupp and runs without libyaml
-yamlstyletest                 | port        | -                     | the standard library: How the YAML encoder writes a scalar (serde.yaml.internal.style): a string is plain only when it reads back as itself under the 1.2 core schema and YAML 1.1, and a float's text is the shortest that reads back as it
+yamlstyletest                 | keep        | -                     | the standard library: How the YAML encoder writes a scalar (serde.yaml.internal.style): a string is plain only when it reads back as itself under the 1.2 core schema and YAML 1.1, and a float's text is the shortest that reads back as it
 ]==],
 }
 
