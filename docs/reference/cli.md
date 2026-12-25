@@ -1756,13 +1756,15 @@ Arguments:
   ARG   Arguments passed to the program.
 
 Options:
-  --root DIR        Project directory, overriding manifest discovery.
-  --watch           Keep named function identities patchable at poll points.
-  --gpu-costs PATH  Write GPU operation costs and device timestamps to this
-                    JSONL file.
-  -h, --help        Show this help
-  --color[=WHEN]    When to color output: always, never, or auto
-  --no-color        Never color output
+  --root DIR          Project directory, overriding manifest discovery.
+  --watch             Keep named function identities patchable at poll points.
+  --gpu-costs PATH    Write GPU operation costs and device timestamps to this
+                      JSONL file.
+  --core INTERPRETER  The interpreter to run on: `typed` holds the numbers the
+                      checker typed unboxed, in the typed core's registers.
+  -h, --help          Show this help
+  --color[=WHEN]      When to color output: always, never, or auto
+  --no-color          Never color output
 ```
 
 The first non-option argument is the program; everything after it goes to the

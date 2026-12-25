@@ -8,6 +8,7 @@ local schema = require("nupp.compiler.vm.coregraphschema")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local imagebytes = require("nupp.compiler.vm.imagebytes")
 local coretarget = require("nupp.compiler.vm.coretarget")
+local coretyping = require("nupp.compiler.vm.coretyping")
 const {type Layout as FrameArrayLayout} = require("nupp.compiler.vm.framearrays")
 local framearrays = require("nupp.compiler.vm.framearrays")
 local cst = require("nupp.compiler.syntax.cst")
@@ -397,7 +398,7 @@ const windowOps: {
 -- closure stages, with no operation between that stages in the window too.
 -- Its staging move would copy it from its own slot to that one, and nothing
 -- else reads it.
-local function stagedSlots(g: any, catalog: any, callBase: integer): {[integer]: integer}
+local function stagedSlots(g: any, catalog: any, callBase: integer, typed: {[integer]: string}): {[integer]: integer}
     local staged: {[integer]: integer} = {}
     for _, block in ipairs(g.blocks) do
         local uses: {[integer]: integer} = {}
@@ -438,7 +439,13 @@ local function stagedSlots(g: any, catalog: any, callBase: integer): {[integer]:
 
         local function stage(value: integer?, slot: integer, at: integer): nil
             local from = value and defined[value]
-            if value == nil or from == nil or uses[value] ~= 1 or g.types[value] ~= "v" or staged[value] then
+            if value == nil
+                or from == nil
+                or uses[value] ~= 1
+                or g.types[value] ~= "v"
+                or typed[value] ~= nil
+                or staged[value]
+            then
                 return
             end
             for between = from + 1, at - 1 do
@@ -489,8 +496,41 @@ end
 -- `catalog` answers its contracts and modules by the ids its graph names,
 -- which its instructions carry: a whole program's, or a module piece's
 -- symbols (nupp.compiler.vm.corepiece).
-export function derive(g: any, catalog: any, target: coretarget.Snapshot?): any
+export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typing: any?): any
     local snapshot = target or coretarget.capture()
+    -- The values the typed interpreter holds unboxed (nupp.compiler.vm.coretyping),
+    -- each in a register of its class: one per value, then a scratch register
+    -- for each class's parallel copies.
+    local typedClass: {[integer]: string} = typing and typing.classes or {}
+    local intReg: {[integer]: integer} = {}
+    local floatReg: {[integer]: integer} = {}
+    local intCount: integer = 0
+    local floatCount: integer = 0
+    do
+        local ordered: {integer} = {}
+        for value in pairs(typedClass) do
+            ordered[#ordered + 1] = value
+        end
+        table.sort(ordered)
+        for _, value in ipairs(ordered) do
+            if typedClass[value] == "i" then
+                intReg[value], intCount = intCount, intCount + 1
+            else
+                floatReg[value], floatCount = floatCount, floatCount + 1
+            end
+        end
+        if intCount + 1 >= bytecode.REGISTER_CAPACITY or floatCount + 2 >= bytecode.REGISTER_CAPACITY then
+            typedClass, intReg, floatReg, intCount, floatCount = {}, {}, {}, 0, 0
+        end
+    end
+    local typedValues = next(typedClass) ~= nil
+    local wrapping: {[integer]: boolean} = typedValues and coretyping.wrapChecked(g) or {}
+    -- One scratch register of each class for parallel copies; the float one
+    -- and the next also hold the converted operands of a float operation.
+    local intScratch, floatScratch = intCount, floatCount
+    if typedValues then
+        intCount, floatCount = intCount + 1, floatCount + 2
+    end
     local maximumArguments: integer = 0
     local array: FrameArrayLayout? = nil
     -- A proven array longer than the frame's private slots hold, or one the
@@ -652,7 +692,13 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?): any
             g.name
         ) .. " in " .. tostring(g.path) .. " needs " .. tostring(highest)
     )
-    local staged = stagedSlots(g, catalog, callBase)
+    -- A function that lands its calls' errors finds the landing by scanning
+    -- the few copies after the failing call (guestlanding.selfLanding), which
+    -- typed copies would hide, so it stays untyped.
+    if typedValues and (lands or checks) then
+        typedClass, intReg, floatReg, intCount, floatCount, typedValues = {}, {}, {}, 0, 0, false
+    end
+    local staged = stagedSlots(g, catalog, callBase, typedClass)
     local instructions, positions, starts, patches, calls = {}, {}, {}, {}, {}
     local constants = copy(g.constants)
 
@@ -719,22 +765,182 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?): any
         return #instructions
     end
 
-    -- The moves an edge's copies take: `results` call results first, from
-    -- the slots after the callee, then its arguments into the parameters.
-    local function edgeMoves(edge: any, results: integer): {{integer}}
+    -- Typed value `value`'s register.
+    local function register(value: integer): integer
+        if typedClass[value] == "i" then
+            return need(intReg[value], "typed value has no integer register") as integer
+        end
+
+        return need(floatReg[value], "typed value has no float register") as integer
+    end
+
+    -- Boxes typed value `value` into value slot `slot`.
+    local function box(slot: integer, value: integer, position: integer): nil
+        emit({typedClass[value] == "i" and "BOX.I" or "BOX.F", slot, register(value)}, position)
+    end
+
+    -- The value slot holding `value`: a typed one is boxed into its own slot
+    -- first, which its live range keeps for it.
+    local function valueIn(value: integer, position: integer): integer
+        if typedClass[value] ~= nil then
+            box(physical(value), value, position)
+        end
+
+        return physical(value)
+    end
+
+    -- Copies `value` into value slot `slot`, boxing a typed one.
+    local function moveInto(slot: integer, value: integer, position: integer): nil
+        if typedClass[value] ~= nil then
+            box(slot, value, position)
+        else
+            emit({"Move", slot, physical(value)}, position)
+        end
+    end
+
+    -- The 64 bits of a numeric constant of `g`, as an integer.
+    local function constantBits(constant: any): integer
+        local value = constant.value as string
+        if constant.kind == "int64" and (value:match("^%-?%d+$") or value:match("^%-?0[xX]%x+$")) then
+            value = imagebytes.widetextbytes(value)
+        end
+        need(#value == 8, "numeric constant is not eight bytes")
+        local bits: integer = 0
+        for index = 8, 1, -1 do
+            bits = (bits << 8) | value:byte(index)
+        end
+
+        return bits
+    end
+
+    -- Emits operation `op` of typed form when it has one, answering whether
+    -- it did. A typed destination always has one (coretyping.rule).
+    local function typedOperation(op: string, args: {integer}, dst: integer?, position: integer): boolean
+        if not typedValues then
+            return false
+        end
+        if op == "K" then
+            local class = dst and typedClass[dst as integer]
+            if class == nil then
+                return false
+            end
+            local bits = constantBits(need(g.constants[(args[1] as integer) + 1], "constant index differs"))
+            if class == "f" then
+                emit({"KF64", register(dst as integer), bits}, position)
+            elseif bits >= -2147483648 and bits <= 2147483647 then
+                emit({"KINT", register(dst as integer), bits}, position)
+            else
+                emit({"KI64", register(dst as integer), bits}, position)
+            end
+
+            return true
+        end
+        local first = immediateOperands[op] or 0
+        local classes: {string?} = {}
+        for index = first + 1, #args do
+            classes[index] = typedClass[args[index]]
+        end
+        local name, result, converts = coretyping.rule(op, args, classes)
+        if name == nil then
+            need(dst == nil or typedClass[dst as integer] == nil, "typed value without a typed operation")
+            return false
+        end
+        if name == "ADD.I64" and dst ~= nil and wrapping[dst as integer] then
+            name = "WADD.I64"
+        end
+        local operands: {integer} = {}
+        local converted: integer = 0
+        for index = first + 1, #args do
+            local value = args[index]
+            if converts and typedClass[value] == "i" then
+                -- An integer operand of a float operation: converted into a
+                -- float scratch register, one for each operand.
+                local into = floatScratch + converted
+                converted += 1
+                emit({"I2F", into, register(value)}, position)
+                operands[#operands + 1] = into
+            else
+                operands[#operands + 1] = register(value)
+            end
+        end
+        local destination: integer
+        if result == "v" then
+            destination = physical(dst as integer)
+        else
+            need(typedClass[dst as integer] == result, "typed operation result class differs")
+            destination = register(dst as integer)
+        end
+        local instruction: {any} = {name, destination}
+        for _, operand in ipairs(operands) do
+            instruction[#instruction + 1] = operand
+        end
+        emit(instruction, position)
+
+        return true
+    end
+
+    -- The instructions an edge's copies take: `results` call results first,
+    -- from the slots after the callee, then its arguments into the
+    -- parameters. Value slots are copied in parallel first; then typed
+    -- arguments are boxed into tagged parameters, results unboxed into typed
+    -- ones, and each typed class copied in parallel.
+    local function edgeMoves(edge: any, results: integer): {{any}}
         local params = g.blocks[edge.target].params
         local destinations, sources = {}, {}
-        local offset: integer = results
+        local boxes, unboxes = {}, {}
+        local typedCopies: {[string]: any} = {i = {to = {}, from = {}}, f = {to = {}, from = {}}}
         for index = 1, results do
-            destinations[index], sources[index] = physical(params[index]), callBase + index
+            local param = params[index]
+            if typedClass[param] ~= nil then
+                unboxes[
+                    #unboxes + 1
+                ] = {typedClass[param] == "i" and "UNBOX.I" or "UNBOX.F", register(param), callBase + index}
+            else
+                destinations[#destinations + 1], sources[#sources + 1] = physical(param), callBase + index
+            end
         end
         for index, source in ipairs(edge.args) do
-            destinations[index + offset] = physical(params[index + offset])
-            sources[index + offset] = physical(source)
+            local param = params[index + results]
+            local into, from = typedClass[param], typedClass[source]
+            if into ~= nil then
+                need(
+                    from == into,
+                    "typed parameter " .. tostring(
+                        param
+                    ) .. " of class " .. tostring(
+                        into
+                    ) .. " takes value " .. tostring(
+                        source
+                    ) .. " of class " .. tostring(from) .. " in " .. tostring(g.name)
+                )
+                local copy = typedCopies[into]
+                copy.to[#copy.to + 1], copy.from[#copy.from + 1] = register(param), register(source)
+            elseif from ~= nil then
+                boxes[#boxes + 1] = {from == "i" and "BOX.I" or "BOX.F", physical(param), register(source)}
+            else
+                destinations[#destinations + 1], sources[#sources + 1] = physical(param), physical(source)
+            end
         end
-        need(#destinations == #params, "continuation parameter count differs")
+        need(#edge.args + results == #params, "continuation parameter count differs")
+        local out: {{any}} = {}
+        for _, move in ipairs(copies.schedule(destinations, sources, scratch)) do
+            out[#out + 1] = {"Move", move[1], move[2]}
+        end
+        for _, instruction in ipairs(boxes) do
+            out[#out + 1] = instruction
+        end
+        for _, instruction in ipairs(unboxes) do
+            out[#out + 1] = instruction
+        end
+        for _, class in ipairs({"i", "f"}) do
+            local copy = typedCopies[class]
+            local spare = class == "i" and intScratch or floatScratch
+            for _, move in ipairs(copies.schedule(copy.to, copy.from, spare)) do
+                out[#out + 1] = {class == "i" and "MOV.I" or "MOV.F", move[1], move[2]}
+            end
+        end
 
-        return copies.schedule(destinations, sources, scratch)
+        return out
     end
 
     -- A block with no instructions whose jump copies nothing only passes
@@ -763,11 +969,23 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?): any
     -- `following` is the block emitted next when these copies end the block:
     -- an edge into it falls through rather than jumping.
     local function edgeCopies(edge: any, position: integer, results: integer, following: integer?): nil
-        for _, move in ipairs(edgeMoves(edge, results)) do
-            emit({"Move", move[1], move[2]}, position)
+        for _, instruction in ipairs(edgeMoves(edge, results)) do
+            emit(instruction, position)
         end
         if edge.target ~= following then
             jump(edge.target, position)
+        end
+    end
+
+    -- A typed function starts with its frame's integer and float counts and
+    -- unboxes its typed parameters.
+    local frameAt: integer? = nil
+    if typedValues then
+        frameAt = emit({"ENTER", 0, 0, 0}, 0)
+        for value = 1, g.nparams as integer do
+            if typedClass[value] ~= nil then
+                emit({typedClass[value] == "i" and "UNBOX.I" or "UNBOX.F", register(value), physical(value)}, 0)
+            end
         end
     end
 
@@ -779,6 +997,17 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?): any
         starts[block.id] = #instructions + 1
         for at, op in ipairs(block.op) do
             local args, dst, position = block.args[at], block.dst[at], block.pos[at]
+            if typedOperation(op, args, dst, position) then
+                continue
+            end
+            -- An operation without a typed form reads its typed operands boxed.
+            if typedValues then
+                for index = (immediateOperands[op] or 0) + 1, #args do
+                    if typedClass[args[index]] ~= nil then
+                        local _ = valueIn(args[index], position)
+                    end
+                end
+            end
             if objects and at == objects.start then
                 continue
             end
@@ -938,16 +1167,16 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?): any
             case "return" -> do
                 if term.spread then
                     for index, value in ipairs(term.values or {}) do
-                        emit({"Move", callBase + index - 1, physical(value)}, position)
+                        moveInto(callBase + index - 1, value, position)
                     end
                     emit({"RetV", callBase, #(term.values or {}), physical(term.spread)}, position)
                 elseif term.values and #term.values ~= 1 then
                     for index, value in ipairs(term.values) do
-                        emit({"Move", callBase + index - 1, physical(value)}, position)
+                        moveInto(callBase + index - 1, value, position)
                     end
                     emit({"RetN", callBase, #term.values}, position)
                 else
-                    emit({"Ret", physical(term.value)}, position)
+                    emit({"Ret", valueIn(term.value, position)}, position)
                 end
                 yield nil
             end
@@ -957,6 +1186,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?): any
             end
             case "branch" -> do
                 local taken, other = #edgeMoves(term.edges[1], 0) == 0, #edgeMoves(term.edges[2], 0) == 0
+                local condition = valueIn(term.value, position)
                 local next = following and destination(following) or nil
                 -- JmpIfNot is a v8 handler: an earlier profile's dispatch
                 -- sends it to Invalid (guestbuild's handler table).
@@ -964,16 +1194,16 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?): any
                 if inverts and other and (not taken or destination(term.edges[1].target) == next) then
                     -- The edge taken when it is false copies nothing: branch
                     -- straight there unless true, and fall into the other.
-                    local at = emit({"JmpIfNot", physical(term.value), 0}, position)
+                    local at = emit({"JmpIfNot", condition, 0}, position)
                     patches[#patches + 1] = {at = at, operand = 3, target = destination(term.edges[2].target)}
                     edgeCopies(term.edges[1], position, 0, following)
                 elseif taken then
                     -- The taken edge copies nothing: branch straight to it.
-                    local at = emit({"JmpIf", physical(term.value), 0}, position)
+                    local at = emit({"JmpIf", condition, 0}, position)
                     patches[#patches + 1] = {at = at, operand = 3, target = destination(term.edges[1].target)}
                     edgeCopies(term.edges[2], position, 0, following)
                 else
-                    local at = emit({"JmpIf", physical(term.value), 0}, position)
+                    local at = emit({"JmpIf", condition, 0}, position)
                     edgeCopies(term.edges[2], position, 0)
                     instructions[at][3] = #instructions - at
                     edgeCopies(term.edges[1], position, 0, following)
@@ -988,7 +1218,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?): any
                 emit({"Move", callBase, physical(term.callee)}, position)
                 local nargs = contract.handled and #term.args - 1 or #term.args
                 for index = 1, nargs do
-                    emit({"Move", callBase + index, physical(term.args[index])}, position)
+                    moveInto(callBase + index, term.args[index], position)
                 end
                 local wanted: integer = term.results and #term.results or 1
                 local captured: integer = term.open and 1 or contract.handled and math.max(wanted, 2) or wanted
@@ -999,7 +1229,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?): any
                 -- the receivers a chain of callable tables inserts before them.
                 local handlerSlot = callBase + 1 + math.max(callRoom(term, nargs), captured)
                 if contract.handled then
-                    emit({"Move", handlerSlot, physical(term.args[#term.args])}, position)
+                    moveInto(handlerSlot, term.args[#term.args], position)
                 end
                 local at: integer
                 if contract.protected then
@@ -1068,6 +1298,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?): any
     for _, patch in ipairs(patches) do
         instructions[patch.at][patch.operand] = need(starts[patch.target], "missing executable block") - patch.at - 1
     end
+    if frameAt ~= nil then
+        instructions[frameAt as integer] = {"ENTER", intCount, floatCount, 0}
+    end
     -- The encoder checks the final operands after the branch fixups.
     local encoded = {}
     for index, instruction in ipairs(instructions) do
@@ -1100,6 +1333,8 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?): any
         owner = g.programOwner,
         nparams = g.nparams,
         valueCount = highest + 1,
+        integerCount = intCount,
+        floatCount = floatCount,
         copyScratch = scratch,
         callBase = callBase,
         maximumArguments = maximumArguments,
@@ -1318,11 +1553,58 @@ local function assemble(semantic: any, functions: {any}): any
     }
 end
 
-local function deriveCatalog(normalized: any, target: coretarget.Snapshot): any
+-- Whether runtime `target` runs every typed opcode: its dispatch names each
+-- by its constant at its id.
+local function runsTyped(target: coretarget.Snapshot): boolean
+    for name, id in pairs(bytecode.typedIds()) do
+        if not coretarget.supports(target, (name:gsub("%.", "_")), id) then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- Whether this process builds for the typed interpreter (useTyped).
+local typedChosen = false
+
+--- Builds every executable after this for the typed interpreter, as
+--- `nupp run --core typed` asks.
+export function useTyped(chosen: boolean): nil
+    typedChosen = chosen
+end
+
+--- Whether a build is for the typed interpreter: `--core typed`, or
+--- NUPP_CORE_TYPED=1 in the environment.
+export function typedRequested(): boolean
+    return typedChosen or os.getenv("NUPP_CORE_TYPED") == "1"
+end
+
+local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owners: {any}?): any
     semantic.semantic(normalized)
     local functions = {}
+    local typed = owners ~= nil and normalized.schema.version == 8 and runsTyped(target)
     for index, g in ipairs(normalized.graphs) do
-        functions[index] = derive(g, normalized, target)
+        local typing: any = nil
+        if typed then
+            local checked = owners as {any}
+            local owner = checked[(g.programOwner as integer) + 1]
+            typing = {
+                classes = coretyping.classes(g, owner, function(term: any): string?
+                    local contract = normalized.contracts[term.contract + 1]
+                    -- A protected or handled call answers a status before
+                    -- the callee's results.
+                    local callee = contract
+                    and not contract.protected
+                    and not contract.handled
+                    and contract.target ~= normalized.schema.absent
+                    and checked[(contract.target as integer) + 1]
+
+                    return callee and callee.resultKind or nil
+                end)
+            }
+        end
+        functions[index] = derive(g, normalized, target, typing)
     end
 
     return assemble(normalized, functions)
@@ -1389,7 +1671,7 @@ export function fromChecked(compiled: any, version: integer?, chunk: boolean?): 
         "at most three module initializers are executable before v8"
     )
     need(normalized.modules[#normalized.modules].chunk == normalized.entry, "entry module must initialize last")
-    local result = deriveCatalog(normalized, target)
+    local result = deriveCatalog(normalized, target, typedRequested() and compiled.catalog.owners or nil)
     described(result, compiled.catalog)
     -- Argument errors name the call they are positioned at, and
     -- debug.getinfo the names calls give the functions they call.

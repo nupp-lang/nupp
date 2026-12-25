@@ -126,6 +126,7 @@ return Probe
                 message:find("out of bounds", 1, true)
                 or message:find("cannot be negative", 1, true)
                 or message:find("expected an exact integer", 1, true)
+                or message:find("number has no integer representation", 1, true)
                 or message:find("integer out of range", 1, true),
                 ("%s(%s): %s"):format(name, tostring(bad), tostring(got))
             )

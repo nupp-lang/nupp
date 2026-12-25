@@ -1,0 +1,292 @@
+module nupp.build.declarations.bindingtimes
+
+--[[
+The binding-time check the generator holds every handler to, as the core
+interpreter spec's Declarations and handlers section says: a dynamic value
+never reaches a `Static<T>` position, and each handler keeps the handler
+rules (specs/design/planning/rewrite-core/handlers-and-staging.md#handler-rules)
+that a derived handler and a stencil rely on.
+
+A value is static when the instruction alone decides it: a literal, a module's
+constant, a parameter declared `Static<T>`, a read of the instruction stream
+(`program`), or a pure operation of static values. What a frame, a heap or a
+context holds is dynamic.
+]]
+
+const cst = require("nupp.compiler.syntax.cst")
+
+--- What a handler is checked against, across every family.
+export type Rules = {
+    --- Whether the handler's family may allocate.
+    allocates: boolean,
+
+    --- Each function's parameters declared `Static<T>`, by position.
+    statics: {[string]: {[integer]: boolean}},
+
+    --- The handlers, which no handler calls.
+    handlers: {[string]: boolean},
+
+    --- The helpers, whose results are static when their arguments are.
+    helpers: {[string]: boolean}
+}
+
+-- The intrinsics that compute from their operands alone.
+const PURE_INTRINSICS: {
+    [string]: boolean
+} = {
+    index = true,
+    word = true,
+    offset = true,
+    bits = true,
+    fromBits = true,
+    toFloat = true,
+    fieldOffset = true,
+    sizeOf = true,
+    alignmentOf = true
+}
+
+-- The calls that allocate, which a family declared not to allocate makes none of.
+const ALLOCATING: {[string]: boolean} = {["guestscope.integer"] = true, ["ints.make"] = true}
+
+-- The module whose every call allocates.
+const HEAP_MODULE = "heap"
+
+-- Raises refusal `why` of handler `name` at `node`.
+local function refuse(path: string, name: string, node: any, why: string): nil
+    local first = node and cst.firstToken(node)
+    error(("%s:%d: handler %s: %s"):format(path, first and first.line or 0, name, why), 0)
+end
+
+-- The name a call's callee spells: `f`, or `module.f`; nil for anything else.
+local function calleeName(call: any): string?
+    local callee = call.obj
+    if callee == nil then
+        return nil
+    end
+    if callee.kind == "name" then
+        return callee.token and callee.token.text
+    end
+    if callee.kind == "dotIndex" and callee.obj and callee.obj.kind == "name" and callee.name then
+        return (callee.obj.token.text as string) .. "." .. (callee.name.text as string)
+    end
+
+    return nil
+end
+
+-- A call's arguments.
+local function arguments(call: any): {any}
+    return call.args and call.args.exprs or {}
+end
+
+-- Every statement and expression under `node`, depth first, given to `visit`.
+local function walk(node: any, visit: function(any): nil): nil
+    if type(node) ~= "table" then
+        return
+    end
+    if node.kind ~= nil then
+        visit(node)
+    end
+    for key, child in pairs(node) do
+        if key ~= "parent" and type(child) == "table" and key ~= "token" and key ~= "name" and key ~= "op" then
+            walk(child, visit)
+        end
+    end
+end
+
+--- Checks handler `name` of family file `path`, whose function body is
+--- `body`, against `rules`; raises a `path:line:` refusal when it breaks one.
+export function check(path: string, name: string, body: any, rules: Rules): nil
+    -- The locals of the body, each static until a dynamic value is put in it.
+    local dynamic: {[string]: boolean} = {}
+    local bound: {[string]: boolean} = {}
+    for index, param in ipairs(body.params or {}) do
+        local text = param.name and param.name.text
+        if text ~= nil then
+            bound[text] = true
+            local statics = rules.statics[name]
+            if not (statics and statics[index]) then
+                dynamic[text] = true
+            end
+        end
+    end
+
+    local function isStatic(expr: any): boolean
+        if expr == nil then
+            return true
+        end
+        local _ = switch expr.kind do
+            case "number", "string", "trueExpr", "falseExpr", "nilExpr" -> do
+                return true
+            end
+            case "name" -> do
+                local text = expr.token and expr.token.text
+                return not (text ~= nil and bound[text] and dynamic[text])
+            end
+            case "dotIndex" -> do
+                return isStatic(expr.obj)
+            end
+            case "paren" -> do
+                return isStatic(expr.expr)
+            end
+            case "unop" -> do
+                return isStatic(expr.operand)
+            end
+            case "binop" -> do
+                return isStatic(expr.lhs) and isStatic(expr.rhs)
+            end
+            case "castExpr" -> do
+                return isStatic(expr.expr)
+            end
+            case "call" -> do
+                local callee = calleeName(expr) or ""
+                local moduleName, field = callee:match("^([%w_]+)%.([%w_]+)$")
+                local pure = moduleName == "program"
+                    or moduleName == "native" and PURE_INTRINSICS[field or ""] == true
+                    or rules.helpers[callee] == true
+                if not pure then
+                    return false
+                end
+                for _, argument in ipairs(arguments(expr)) do
+                    if not isStatic(argument) then
+                        return false
+                    end
+                end
+                return true
+            end
+            else -> do
+                return false
+            end
+        end
+
+        return false
+    end
+
+    -- Each local's assignments, until what is dynamic settles.
+    local function bind(names: {any}, values: {any}): boolean
+        local changed = false
+        for index, token in ipairs(names) do
+            local text = token.text or token.token and token.token.text
+            if text ~= nil then
+                local wasBound = bound[text]
+                bound[text] = true
+                local value = values[index] or values[#values]
+                if not dynamic[text] and (value == nil and #values == 0 or value ~= nil and not isStatic(value)) then
+                    dynamic[text] = true
+                    changed = true
+                elseif not wasBound then
+                    changed = true
+                end
+            end
+        end
+
+        return changed
+    end
+
+    local settled = false
+    while not settled do
+        settled = true
+        walk(body.body, function(node: any): nil
+            if node.kind == "localStmt" then
+                if bind(node.names or {}, node.exprs or {}) then
+                    settled = false
+                end
+            elseif node.kind == "assignStmt" then
+                local targets: {any} = {}
+                for _, target in ipairs(node.targets or {}) do
+                    if target.kind == "name" then
+                        targets[#targets + 1] = target.token
+                    end
+                end
+                if bind(targets, node.exprs or {}) then
+                    settled = false
+                end
+            elseif node.kind == "compoundAssign" and node.target and node.target.kind == "name" then
+                if bind({node.target.token}, {node.value}) then
+                    settled = false
+                end
+            elseif node.kind == "fornumStmt" and node.var then
+                if bind({node.var}, {node.start}) then
+                    settled = false
+                end
+            end
+        end)
+    end
+
+    walk(body.body, function(node: any): nil
+        local _ = switch node.kind do
+            case "whileStmt", "repeatStmt", "forinStmt" -> do
+                refuse(
+                    path,
+                    name,
+                    node,
+                    "a handler's fast path is straight-line code: a loop ranges only over a static set"
+                )
+                yield nil
+            end
+            case "returnStmt" -> do
+                local exprs = node.exprs or {}
+                if #exprs ~= 1 or exprs[1].kind ~= "call" then
+                    refuse(path, name, node, "a handler leaves by dispatching, and a slow path is a runtime call")
+                end
+                yield nil
+            end
+            case "fornumStmt" -> do
+                if not (isStatic(node.start) and isStatic(node.stop) and isStatic(node.step)) then
+                    refuse(path, name, node, "a static loop ranges over a finite static set")
+                end
+                yield nil
+            end
+            case "call" -> do
+                local callee = calleeName(node) or ""
+                local moduleName, field = callee:match("^([%w_]+)%.([%w_]+)$")
+                if callee == "step" or rules.handlers[field or callee] then
+                    refuse(path, name, node, "no handler calls another handler or the step function")
+                end
+                if moduleName == "native" and field == "assume" then
+                    refuse(path, name, node, "`assume` applies only to an operand with a profile site")
+                end
+                if not rules.allocates and (moduleName == HEAP_MODULE or ALLOCATING[callee]) then
+                    refuse(path, name, node, "its family does not allocate, and it calls " .. callee)
+                end
+                local args = arguments(node)
+                if moduleName == "slots" and args[3] ~= nil and not isStatic(args[3]) then
+                    refuse(path, name, node, "slot operands are static")
+                end
+                local statics = rules.statics[field or callee] or rules.statics[callee]
+                for index in pairs(statics or {}) do
+                    if args[index] ~= nil and not isStatic(args[index]) then
+                        refuse(
+                            path,
+                            name,
+                            node,
+                            ("a dynamic value reaches Static parameter %d of %s"):format(index, callee)
+                        )
+                    end
+                end
+                yield nil
+            end
+            else -> do
+                yield nil
+            end
+        end
+    end)
+end
+
+--- The positions of function body `body`'s parameters whose declared type
+--- in `source` is `Static<T>`.
+export function staticPositions(source: string, body: any): {[integer]: boolean}
+    local positions: {[integer]: boolean} = {}
+    for index, param in ipairs(body.params or {}) do
+        local declared = param.type
+        local first = declared and cst.firstToken(declared)
+        local last = declared and cst.lastToken(declared)
+        if first ~= nil and last ~= nil then
+            local text = source:sub(first.offset as integer, (last.offset as integer) + #(last.text as string) - 1)
+            if text:match("^[%w_.]*Static<") ~= nil then
+                positions[index] = true
+            end
+        end
+    end
+
+    return positions
+end

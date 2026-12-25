@@ -197,7 +197,7 @@ quaterniontest geometrycontrolstest geometryapitest soatest standardostest spiin
 stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelistingtest
 docheadingstest doclinkstest overloaddoctest duplicatestest fmtfuzztest
 fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest authorcheckstest
-toollayeringtest testrunnertest
+toollayeringtest testrunnertest declarationstest typedruntest bytecodeformattest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "component"
@@ -666,6 +666,7 @@ compiler/project/contracts/syntax
 compiler/project/contracts/tasks
 compiler/project/contracts/test
 compiler/types
+core/typed
 integration/providers
 integration/stdlib
 integration/templates/contracts/app
