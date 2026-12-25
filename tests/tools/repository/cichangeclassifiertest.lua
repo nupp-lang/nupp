@@ -1680,7 +1680,7 @@ function M.localBatchSelectionUsesTheCiSurfaceUnion()
     -- A suite-only change runs those suites and the suites that require or
     -- load them; anything else beside it keeps the broad run.
     local suites = {
-        ["tests/stdlib/serde/serdetest.lua"] = "return {}",
+        ["tests/stdlib/serde/serdetest.nupp"] = "return {}",
         ["tests/integration/reload/hotreloadtest.lua"] = "return {}",
         ["tests/compiler/interop/cheadertest.lua"] = "return {}",
         [
@@ -1690,7 +1690,7 @@ function M.localBatchSelectionUsesTheCiSurfaceUnion()
         ["tests/tools/repository/cichangeclassifiertest.lua"] = "return {}",
         ["tests/tools/test/testcachetest.lua"] = "return {}",
     }
-    local one = localPolicy.select({"tests/stdlib/serde/serdetest.lua"}, suites)
+    local one = localPolicy.select({"tests/stdlib/serde/serdetest.nupp"}, suites)
     test(not one.all and #one.groups == 0)
     test.eq(table.concat(one.suites, ","), "cichangeclassifiertest,serdetest,testcachetest")
     local required = localPolicy.select({"tests/integration/reload/hotreloadtest.lua"}, suites)
@@ -1698,7 +1698,7 @@ function M.localBatchSelectionUsesTheCiSurfaceUnion()
         table.concat(required.suites, ","),
         "cichangeclassifiertest,hotreloadguaranteetest,hotreloadtest,loadtest,testcachetest"
     )
-    test(localPolicy.select({"tests/stdlib/serde/serdetest.lua", "tests/helpers/paths.lua"}, suites).all)
+    test(localPolicy.select({"tests/stdlib/serde/serdetest.nupp", "tests/helpers/paths.lua"}, suites).all)
     test(localPolicy.select({"tests/stdlib/serde/gonetest.lua"}, suites).all)
     -- A `.nupp` suite is a suite file too, required by its module name.
     suites["tests/integration/runtime/handlerordertest.nupp"] = "return {}"

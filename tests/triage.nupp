@@ -398,15 +398,15 @@ sdlruntimetest                | keep        | -                     | the standa
 sdlwindowtest                 | keep        | -                     | the standard library: The SDL3 window provider
 selfhosttest                  | port        | -                     | integration: private record fields belong to their canonical module; forward generic nominals preserve their applications
 sendabletest                  | port        | -                     | the checker: accepts a member of a module; refuses a private function
-serdecontracttest             | port        | -                     | the standard library: the serde contract package's programs run and its negative fixtures are refused; keeps the process starts a fresh runtime needs
-serdetest                     | port        | -                     | the standard library: read plans preserve recursive descriptions and reject duplicate names; public namespaces keep one json identity and respect local shadowing
+serdecontracttest             | keep        | -                     | the standard library: the serde contract package's programs run and its negative fixtures are refused; keeps the process starts a fresh runtime needs
+serdetest                     | keep        | -                     | the standard library: read plans preserve recursive descriptions and reject duplicate names; public namespaces keep one json identity and respect local shadowing
 sharedcachetest               | retire-with | stencil-tier          | keys the shared cache by the current core's bytecode target, which stencil-tier deletes
 sharedservertest              | port        | -                     | the tools: The sharing pilot's disposable server, with CLI, LSP and MCP clients at once
 sharedstatetest               | port        | -                     | the tools: The sharing pilot's correctness gate: every answer the shared server gives after an edit, a change on disk, a cancellation or a restart is the answer a fresh one-shot run gives for the same bytes; drop the process starts a direct call can replace
 shellsyntaxtest               | keep        | -                     | the compiler: shell words preserve quoting and empty arguments; depfiles preserve escaped paths and continuations
 simdapiidentitytest           | keep        | -                     | integration: final module keeps vector storage and native boundaries; call aliases keep semantic identity and shadowing
 simdfixedlanestest            | keep        | -                     | integration: A fixed species: `simd.species(array.float, 4)` is four lanes wherever the kernel runs
-simdreducertest               | port        | -                     | integration: Independent reducer contracts: a level-at-a-time tree, never the runtime's online partial stack, decides the expected association
+simdreducertest               | keep        | -                     | integration: Independent reducer contracts: a level-at-a-time tree, never the runtime's online partial stack, decides the expected association
 snapshotrecordtest            | keep        | -                     | record graphs keep methods typed references and cycles; table graphs preserve shared and protected metatables
 snapshotresourcetest          | keep        | -                     | the standard library: resources restore once with aliases and cycles; restore failure discards staged resources in reverse
 snapshotstoragetest           | keep        | -                     | numeric storage restores values and keeps views on one owner; string backed storage stays read only after restore

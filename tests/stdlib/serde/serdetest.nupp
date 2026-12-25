@@ -1,18 +1,19 @@
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local program = require("program")
-local envMod = require("nupp.compiler.project.env")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local program: any = loader("program")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function diagnostics(source)
+local function diagnostics(source: any)
     local parsed = parser.parse(source, "serde_test.nupp")
     assert(#parsed.errors == 0, "serde fixture parses")
     return check.check(parsed, "serde_test.nupp", env)
 end
 
-local function run(moduleName, source)
+local function run(moduleName: any, source: any)
     local filename = moduleName .. ".nupp"
     local parsed = parser.parse(source, filename)
     assert(#parsed.errors == 0, "serde fixture parses")
@@ -28,11 +29,11 @@ end
 
 local M = {}
 
-function M.readPlansPreserveRecursiveDescriptionsAndRejectDuplicateNames()
-    local plans = require("nupp.serde.internal.readplan")
+function M.readPlansPreserveRecursiveDescriptionsAndRejectDuplicateNames(): nil
+    local plans = loader("nupp.serde.internal.readplan")
     local first, second = {name = "first"}, {name = "second"}
-    local recursive = {kind = "structure", canread = true, children = {}}
-    local scalar = {kind = "string", canread = true, children = {}}
+    local recursive: any = {kind = "structure", canread = true, children = {}}
+    local scalar: any = {kind = "string", canread = true, children = {}}
     recursive.children = {
         {
             member = first,
@@ -47,13 +48,13 @@ function M.readPlansPreserveRecursiveDescriptionsAndRejectDuplicateNames()
             end
         },
     }
-    local seen = {}
+    local seen: any = {}
     local selected = plans.plan(recursive, seen)
     assert(selected.description == recursive and selected.children[first] == selected)
     assert(selected.names.first == first and selected.names.second == second)
     assert(selected.children[second].description == scalar and plans.plan(recursive, seen) == selected)
 
-    local duplicate = {
+    local duplicate: any = {
         kind = "structure",
         canread = true,
         children = {
@@ -77,7 +78,7 @@ function M.readPlansPreserveRecursiveDescriptionsAndRejectDuplicateNames()
     assert(not ok and tostring(problem):find("binding has no construction operation", 1, true), tostring(problem))
 end
 
-function M.publicNamespacesKeepOneJsonIdentityAndRespectLocalShadowing()
+function M.publicNamespacesKeepOneJsonIdentityAndRespectLocalShadowing(): nil
     local result = run(
         "serdetest.publicNamespacesKeepOneJsonIdentityAndRespectLocalShadowing",
         [=[
@@ -103,7 +104,7 @@ return true
     assert(result)
 end
 
-function M.schemaDebugPreservesWideIntegerSupport()
+function M.schemaDebugPreservesWideIntegerSupport(): nil
     local result = run(
         "serdetest.schemaDebugPreservesWideIntegerSupport",
         [=[
@@ -120,7 +121,7 @@ end
 
 -- A record names itself wherever it sits. One inside a list, a tuple, or a map
 -- used to render as a bare table, because only fields carried the type's name.
-function M.debugNamesRecordsInsideContainers()
+function M.debugNamesRecordsInsideContainers(): nil
     local result = run(
         "serdetest.debugNamesRecordsInsideContainers",
         [=[
@@ -148,7 +149,7 @@ return (Parent(
     assert(result == expected, result)
 end
 
-function M.debugPoliciesDoNotRequireTraversableFieldTypes()
+function M.debugPoliciesDoNotRequireTraversableFieldTypes(): nil
     local result = run(
         "serdetest.debugPoliciesDoNotRequireTraversableFieldTypes",
         [=[
@@ -167,7 +168,7 @@ return (Policies(shown = "yes", callback = noop, secretCallback = noop)):debug()
     assert(result == 'Policies { shown = "yes", secretCallback = <redacted> }', result)
 end
 
-function M.typedExtensionKeysKeepTheirValueType()
+function M.typedExtensionKeysKeepTheirValueType(): nil
     local problems = diagnostics(
         [=[
 local text = types.reflect.extensionkey(function(_host: any): string
@@ -199,7 +200,7 @@ local serde = require("serde")
 local json = require("serde.json")
 ]]
 
-function M.declarationBindingsAreLazyAndCached()
+function M.declarationBindingsAreLazyAndCached(): nil
     local result = run(
         "serdetest.declarationBindingsAreLazyAndCached",
         imports
@@ -223,7 +224,7 @@ return {same = binding == serde.binding(User), encoded = encoded,
     assert(result.id == 41 and result.active == false and result.name == nil)
 end
 
-function M.rejectsMalformedAndOutOfRangeValues()
+function M.rejectsMalformedAndOutOfRangeValues(): nil
     local result = run(
         "serdetest.rejectsMalformedAndOutOfRangeValues",
         imports
@@ -239,7 +240,7 @@ for _, input in ipairs({
     '{"id":1.5,"active":true}', '{"id":"1","active":true}',
     '{"id":1,"active":true,"id":2}', '{"id":1,"active":true,"extra":0}',
     '{"id":1,"active":true} trailing', '{"id":1,"active":true,}',
-}) do
+} as any) do
     local ok, problem = pcall(json.decode, binding, input)
     assert(not ok and tostring(problem) ~= "")
     rejected += 1
@@ -251,7 +252,7 @@ return {rejected = rejected, max = first.id}
     assert(result.rejected == 9 and result.max == 4294967295)
 end
 
-function M.nonFiniteMembersAreRefused()
+function M.nonFiniteMembersAreRefused(): nil
     assert(
         run(
             "serdetest.nonFiniteMembersAreRefused",
@@ -268,7 +269,7 @@ return true
     )
 end
 
-function M.structsUseTheSameWitnessAndCodec()
+function M.structsUseTheSameWitnessAndCodec(): nil
     local result = run(
         "serdetest.structsUseTheSameWitnessAndCodec",
         imports
@@ -284,7 +285,7 @@ return {bytes = bytes, y = value.y}
     assert(result.bytes == '{"x":1.25,"y":2.5,"z":5}' and result.y == 2.5, result.bytes)
 end
 
-function M.recursiveContainersRestoreNominalValues()
+function M.recursiveContainersRestoreNominalValues(): nil
     local result = run(
         "serdetest.recursiveContainersRestoreNominalValues",
         imports
@@ -304,7 +305,7 @@ return {bytes = bytes, leaf = restored.children[1].name,
     assert(result.leaf == "leaf" and result.nominal)
 end
 
-function M.policiesAreLocalToTheBinding()
+function M.policiesAreLocalToTheBinding(): nil
     local result = run(
         "serdetest.policiesAreLocalToTheBinding",
         imports
@@ -330,7 +331,7 @@ return {selected = json.encode(selected, value), ordinary = json.encode(serde.bi
     assert(result.ordinary == '{"userId":7,"secret":"private","labels":[]}', result.ordinary)
 end
 
-function M.debugDoesNotAuthorizeOrRestrictSerialization()
+function M.debugDoesNotAuthorizeOrRestrictSerialization(): nil
     local result = run(
         "serdetest.debugDoesNotAuthorizeOrRestrictSerialization",
         imports
@@ -349,7 +350,7 @@ return {shown = value:debug(), bytes = json.encode(serde.binding(Credentials), v
     assert(result.bytes == '{"user":"Ada","password":"secret"}', result.bytes)
 end
 
-function M.bufferAndEmbeddedWriterKeepTheirBoundaries()
+function M.bufferAndEmbeddedWriterKeepTheirBoundaries(): nil
     local result = run(
         "serdetest.bufferAndEmbeddedWriterKeepTheirBoundaries",
         imports
@@ -375,7 +376,7 @@ end
 -- The expected bytes are what LuaJIT's string.buffer writes for the same value.
 -- A table with several other keys is compared after a round trip, because its
 -- key order is the table's own.
-function M.nativeValuesUseLuaJITsBinaryFormat()
+function M.nativeValuesUseLuaJITsBinaryFormat(): nil
     local result = run(
         "serdetest.nativeValuesUseLuaJITsBinaryFormat",
         imports
@@ -404,7 +405,7 @@ return native.encodevalue({1, 2.5, "a\0b", true, nested = {big = 900719925474099
     assert(result == expected, "the bytes are LuaJIT's own")
 end
 
-function M.nativeValuesInterleaveWithRawBytesInABuffer()
+function M.nativeValuesInterleaveWithRawBytesInABuffer(): nil
     local result = run(
         "serdetest.nativeValuesInterleaveWithRawBytesInABuffer",
         imports
@@ -428,7 +429,7 @@ return written
     assert(#result == 25 + #tail and result:sub(-#tail) == tail, "values and raw bytes share one stream")
 end
 
-function M.nativeValueFailuresLeaveTheirInputs()
+function M.nativeValueFailuresLeaveTheirInputs(): nil
     local result = run(
         "serdetest.nativeValueFailuresLeaveTheirInputs",
         imports
@@ -464,7 +465,7 @@ return {
     assert(result.slot:find("duplicate table key", 1, true), result.slot)
 end
 
-function M.bindingsKeepTheirValueType()
+function M.bindingsKeepTheirValueType(): nil
     local problems = diagnostics(
         imports
         .. [[
@@ -482,7 +483,7 @@ return wrong
     assert(found, "a binding was assigned a different nominal value type")
 end
 
-function M.canonicalSerdeKeysKeepKindsAndAccessMetadata()
+function M.canonicalSerdeKeysKeepKindsAndAccessMetadata(): nil
     local result = run(
         "serdetest.canonicalSerdeKeysKeepKindsAndAccessMetadata",
         [=[
@@ -511,9 +512,9 @@ return true
 ]=]
     )
     assert(result)
-    local document = require("serde.document")
-    local adapters = require("serde.adapters")
-    local builder = require("serde.valuebuilder")
+    local document: any = loader("serde.document")
+    local adapters: any = loader("serde.adapters")
+    local builder: any = loader("serde.valuebuilder")
     assert(type(document.bool) == "function" and document.boolean == nil)
     assert(type(adapters.bool) == "function" and adapters.boolean == nil)
     assert(type(builder.bool) == "function" and builder.boolean == nil)
@@ -523,28 +524,32 @@ return true
         and document.Document.bigInteger == nil
         and document.Document.numberToken == nil
     )
-    local codec = require("serde.json").codec()
-    for _, pair in ipairs({
-        {"cachedbindings", "cachedBindings"},
-        {"decodebuffer", "decodeBuffer"},
-        {"decodedocument", "decodeDocument"},
-        {"encodedocument", "encodeDocument"},
-        {"encodeinto", "encodeInto"},
-        {"writevalue", "writeValue"}
-    }) do
+    local codec: any = loader("serde.json").codec()
+    for _, pair in ipairs(
+        {
+            {"cachedbindings", "cachedBindings"},
+            {"decodebuffer", "decodeBuffer"},
+            {"decodedocument", "decodeDocument"},
+            {"encodedocument", "encodeDocument"},
+            {"encodeinto", "encodeInto"},
+            {"writevalue", "writeValue"}
+        } as any
+    ) do
         assert(type(codec[pair[1]]) == "function" and codec[pair[2]] == nil, pair[1])
     end
-    local provider = require("nupp.runtime.provider.lunajson")
-    for _, pair in ipairs({
-        {"arrayof", "arrayOf"},
-        {"asarray", "asArray"},
-        {"asobject", "asObject"},
-        {"isarray", "isArray"},
-        {"newwriter", "newWriter"},
-        {"numbertoken", "numberToken"},
-        {"encodedstring", "encodedString"},
-        {"verifiedstring", "verifiedString"}
-    }) do
+    local provider = loader("nupp.runtime.provider.lunajson")
+    for _, pair in ipairs(
+        {
+            {"arrayof", "arrayOf"},
+            {"asarray", "asArray"},
+            {"asobject", "asObject"},
+            {"isarray", "isArray"},
+            {"newwriter", "newWriter"},
+            {"numbertoken", "numberToken"},
+            {"encodedstring", "encodedString"},
+            {"verifiedstring", "verifiedString"}
+        } as any
+    ) do
         assert(type(provider[pair[1]]) == "function" and provider[pair[2]] == nil, pair[1])
     end
 end
