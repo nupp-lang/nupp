@@ -349,6 +349,7 @@ petieruptest                  | retire-with | stencil-tier          | tiers up a
 peunitstest                   | retire-with | stencil-tier          | builds the runtime's `gueststep` service units, which stencil-tier deletes
 pevarargstest                 | retire-with | core-interpreter      | checks the partial evaluator against `pe/interpret.nupp`, which core-interpreter deletes
 pevectorizetest               | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The graph stage's vectorizer (nupp.compiler.pe.vectorize): a loop that sums an array of integers is entered through a vector loop and answers what it answered, for every count and start, and any other loop is left as it was
+placementtest                 | keep        | -                     | the storage class each allocation site takes, one site per class against the proof that admitted it
 plaincodectest                | port        | -                     | the project model: scalar values cross both codecs without changing their subtype; ordered frames preserve mixed keys and shared binary string maps; drop the process starts a direct call can replace
 pooltest                      | keep        | -                     | table.Pool: retained record instances, cleared on release
 portablefiletest              | port        | -                     | the standard library: portable files read lua formats and retain one logical cursor; portable files reconcile lookahead before writing and flush before reading

@@ -1,0 +1,308 @@
+--[[
+Placement: the storage class each allocation site takes, and the proof that
+admitted it
+(specs/design/planning/rewrite-core/placement-and-collector.md#storage-classes).
+
+A site is a record construction. It tries the classes in order and takes the
+first its proof admits:
+
+| Class | Admitted when |
+| --- | --- |
+| Unboxed | the type is a struct, which is never allocated |
+| Frame | the value stays in the body that builds it |
+| Region | a scope the program names holds it; none can be named yet |
+| Owned | the value is affine and only leaves the body by being returned |
+| Shared | never at a site: a graph is shared by freezing it at run time |
+| Collected | always: the class an unproven site falls back to |
+
+The lowering writes the decision as the allocation opcode, `NEW.<CLASS>`
+(nupp.runtime.typed.handlers.alloc), and the verifier holds the slot it
+defines to the class (nupp.core.bytecode.verify).
+
+"Stays in the body" is the local half of escape that the effect summaries
+leave out (nupp.compiler.analysis): every mention of the binding is the
+object of a field access, or an argument to a call whose summary the
+analysis can see whole and which neither keeps nor returns that parameter
+nor allocates, so it cannot capture the value in something it builds. A
+nested function that names it, an assignment to it, and every other use as a
+value fail closed, as do a construction not bound by `local` and a
+summary that widened to `top`. Storing the value into an object is such a
+use, which is how placement keeps the pointer direction: a frame value stored
+into a collected object is collected itself.
+]]
+module nupp.compiler.placement
+
+const cst = require("nupp.compiler.syntax.cst")
+const types = require("nupp.compiler.types")
+
+--- The storage classes, in the order a site tries them.
+export const CLASSES: {string} = {"unboxed", "frame", "region", "owned", "shared", "gc"}
+
+--- The opcode that allocates in each class that allocates.
+export const OPCODES: {
+    [string]: string
+} = {frame = "NEW.FRAME", region = "NEW.REGION", owned = "NEW.OWNED", gc = "NEW.GC"}
+
+--- A construction and the body that runs it: the function's, or the
+--- module's for one at the top level. `definition` is the binding a `local`
+--- gives it, when it is the only value that statement binds to that name.
+export record Site
+    call: any
+    body: any
+    definition: any?
+end
+
+--- A class a site did not take, and why.
+export record Refusal
+    class: string
+    reason: string
+end
+
+--- The class a site takes, the opcode that allocates there (nil for an
+--- unboxed value, which is not allocated), why the class admitted it, and why
+--- each class before it did not.
+export record Proof
+    class: string
+    opcode: string?
+    reason: string
+    refused: {Refusal}
+end
+
+--- The questions placement asks of the analysis (nupp.compiler.analysis.Queries).
+export type Queries = {
+    visible: function(summary: any): (boolean, string?),
+    callee: function(call: any): any
+}
+
+-- The kinds that open a body of their own.
+const NESTED: {
+    [string]: boolean
+} = {
+    localFuncStmt = true,
+    funcStmt = true,
+    inlineMethod = true,
+    constructorDecl = true,
+    funcExpr = true,
+    shortfn = true
+}
+
+-- The kinds that read a field of their object.
+const INDEX: {[string]: boolean} = {dotIndex = true, bracketIndex = true, safeIndex = true, safeBracket = true}
+
+-- The arguments of a call, without its receiver.
+local function argumentsOf(call: any): {any}
+    local args = call.args
+    if args == nil or args.kind ~= "args" then
+        return {}
+    end
+    if args.table ~= nil then
+        return {args.table}
+    end
+
+    return args.exprs or {}
+end
+
+-- The position of `node` in `list`, or 0.
+local function positionIn(list: {any}?, node: any): integer
+    for index, item in ipairs(list or {}) do
+        if item == node then
+            return index
+        end
+    end
+
+    return 0
+end
+
+-- Whether some path in `paths` is rooted at parameter `name`.
+local function rooted(paths: {[string]: any}?, name: string, numbered: boolean): boolean
+    for path in pairs(paths or {}) do
+        local root = numbered and path:match("^%d+=([%a_][%w_]*)") or path:match("^([%a_][%w_]*)")
+        if root == name then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Nil when the call `call` lets its argument `index` stay in the caller's
+-- body, or why not. Argument 0 is a method call's receiver.
+local function borrows(queries: Queries, call: any, index: integer): string?
+    local known = queries.callee(call)
+    local summary = known and known.summary or nil
+    local visible, why = queries.visible(summary)
+    if not visible then
+        return why
+    end
+    local names = known.paramNames or {}
+    local offset = call.kind == "methodCall" and names[1] == "self" and 1 or 0
+    local name = (index + offset > 0 and names[index + offset] or nil) as string?
+    if name == nil then
+        return "it is passed where the callee names no parameter"
+    end
+    if rooted(summary.escapes, name, false) then
+        return ("the callee keeps its parameter %s"):format(name)
+    end
+    if rooted(summary.returns, name, true) then
+        return ("the callee returns its parameter %s"):format(name)
+    end
+    if summary.allocatesBeyondWideArithmetic then
+        return "the callee allocates, and may capture it in what it builds"
+    end
+
+    return nil
+end
+
+-- Nil when the mention `name`, whose enclosing nodes are `stack` (the
+-- nearest last), keeps the value in the body, or why it does not. A return
+-- of it is allowed when `returning` is set.
+local function mention(queries: Queries, stack: {any}, name: any, returning: boolean): string?
+    local parent = stack[#stack]
+    local kind = parent.kind
+    if INDEX[kind] and parent.obj == name then
+        return nil
+    elseif kind == "methodCall" and parent.obj == name then
+        return borrows(queries, parent, 0)
+    elseif kind == "args" then
+        local call = stack[#stack - 1]
+        local index = positionIn(argumentsOf(call), name)
+        if index > 0 and (call.kind == "call" or call.kind == "methodCall") then
+            return borrows(queries, call, index)
+        end
+    elseif kind == "returnStmt" then
+        if returning then
+            return nil
+        end
+        return "it is returned"
+    elseif kind == "assignStmt" and positionIn(parent.targets, name) > 0 then
+        return "it is assigned again"
+    end
+
+    return "it is used as a value"
+end
+
+--- Nil when every mention of `definition` in `body` keeps the value there,
+--- or why one does not. A `return` of it counts as staying when `returning`
+--- is set, as it does for an owned value, whose owner moves to the caller.
+export function escapes(queries: Queries, body: any, definition: any, returning: boolean): string?
+    local stack: {any} = {}
+    local nested: integer = 0
+
+    local function walk(node: any): string?
+        if node == nil or cst.isToken(node) then
+            return nil
+        end
+        if node.kind == "name" and node.token ~= nil and node.token.definition == definition then
+            if nested > 0 then
+                return "a nested function names it"
+            end
+            return mention(queries, stack, node, returning)
+        end
+        local opens = NESTED[node.kind] == true and node ~= body
+        if opens then
+            nested = nested + 1
+        end
+        stack[#stack + 1] = node
+        local found: string? = nil
+        for _, child in ipairs(node) do
+            found = walk(child)
+            if found ~= nil then
+                break
+            end
+        end
+        stack[#stack] = nil
+        if opens then
+            nested = nested - 1
+        end
+
+        return found
+    end
+
+    return walk(body)
+end
+
+-- Whether type `t` is a struct, which is never allocated.
+local function unboxed(t: any): boolean
+    return t ~= nil and t.tag == "nominal" and t.declKind == "struct"
+end
+
+-- Whether type `t` carries an obligation, so its value has one owner.
+local function affine(t: any): boolean
+    return t ~= nil and types.capabilityKind(types.capability(t)) == "affine"
+end
+
+--- The class `site` takes and the proof that admitted it.
+export function decide(queries: Queries, site: Site): Proof
+    local refused: {Refusal} = {}
+
+    local function refuse(class: string, reason: string): nil
+        refused[#refused + 1] = Refusal(class = class, reason = reason)
+    end
+
+    local t = site.call.inferredType
+    if unboxed(t) then
+        return Proof(class = "unboxed", opcode = nil, reason = "a struct is never allocated", refused = refused)
+    end
+    refuse("unboxed", "it is not a struct")
+    local definition = site.definition
+    local stays = definition == nil and "it is not bound by a local" or escapes(queries, site.body, definition, false)
+    if stays == nil then
+        return Proof(class = "frame", opcode = OPCODES.frame, reason = "it stays in its body", refused = refused)
+    end
+    refuse("frame", stays)
+    refuse("region", "no region scope is named around it")
+    if not affine(t) then
+        refuse("owned", "it is not affine")
+    else
+        local leaves = definition == nil and "it is not bound by a local"
+            or escapes(queries, site.body, definition, true)
+        if leaves == nil then
+            return Proof(
+                class = "owned",
+                opcode = OPCODES.owned,
+                reason = "it is affine and leaves its body only by being returned",
+                refused = refused
+            )
+        end
+        refuse("owned", leaves)
+    end
+    refuse("shared", "a site never allocates shared storage")
+
+    return Proof(class = "gc", opcode = OPCODES.gc, reason = "no class above admits it", refused = refused)
+end
+
+--- Every construction in `root`, a checked module's tree, with the body that
+--- runs it.
+export function sites(root: any): {Site}
+    local found: {Site} = {}
+    local bound: {[any]: boolean} = {}
+
+    local function walk(node: any, body: any): nil
+        if node == nil or cst.isToken(node) then
+            return nil
+        end
+        local inner = body
+        if NESTED[node.kind] then
+            inner = node
+        end
+        if node.kind == "localStmt" then
+            for index, expr in ipairs(node.exprs or {}) do
+                local name = node.names ~= nil and node.names[index] or nil
+                if expr.construction and name ~= nil and #node.names == #node.exprs then
+                    found[#found + 1] = Site(call = expr, body = inner, definition = name.definition)
+                    bound[expr] = true
+                end
+            end
+        end
+        if node.construction and not bound[node] then
+            found[#found + 1] = Site(call = node, body = inner, definition = nil)
+        end
+        for _, child in ipairs(node) do
+            walk(child, inner)
+        end
+    end
+
+    walk(root, root)
+
+    return found
+end
