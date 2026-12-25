@@ -244,6 +244,7 @@ incrementaltest               | port        | -                     | the projec
 indexedassignmenttest         | port        | -                     | the checker: span assignments preserve locations order and tuple adjustment; mixed assignments freeze table receivers before rebinding
 inlinemethodtest              | port        | -                     | the checker: static and instance functions generate distinct forms; parameters beside the receiver survive
 inlinepathtest                | port        | -                     | the checker: The `inline-module-path` lint and the import its fix writes; drop the process starts a direct call can replace
+instantiationstest            | keep        | -                     | generic instantiations lowered once per build, shared across same-layout arguments, cold ones through the dictionary variant
 interfaceimagetest            | port        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
 intersectiontest              | port        | -                     | the type system: parser gives intersection higher precedence than union; intersections canonicalize and render with precedence
 iofileargumenttest            | merge       | iofilepositionstest   | file handle argument errors, the same subject
