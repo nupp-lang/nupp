@@ -2601,6 +2601,18 @@ ENTRIES[
 ENTRIES[
     #ENTRIES + 1
 ] = {
+    code = "NUPP2159",
+    summary = "A local declares a name its own scope already declares",
+    rule = "One scope declares a name once, so a search for the name finds one declaration. A second `local`, `const` or `local function` of a name in the same block is refused, as is one in a function's body that repeats a parameter. Assign to the variable instead, or give the new value its own name. An inner block may still declare a name an outer one holds, and `_` may be declared any number of times.",
+    wrong = "local size = 1\nlocal size = size * 2\nreturn size\n",
+    right = "local size = 1\nlocal doubled = size * 2\nreturn doubled\n",
+    related = {"NUPP2008"},
+    docs = "docs/learn/language/syntax.md#one-declaration-per-scope",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
     code = "NUPP2521",
     summary = "An `or` that replaces an explicit false along with nil",
     rule = "The `false-default` lint reports `x or d` where `x` may be `false` or `nil` and `d` is always truthy, so the result is never `false`, and `c and x or y` where `x` may be `false` and `y` is always truthy, so a false `x` selects `y`. Write `x ?? d` to replace only nil, or `c ? x : y`. A condition, boolean logic whose right side may be falsy, a chain `a and x or b and y or z`, and `(c and x) or y` are not reported. Default level is `error`.",

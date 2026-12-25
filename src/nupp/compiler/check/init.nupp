@@ -45,6 +45,7 @@ local aotMod = require("nupp.compiler.check.aot")
 local effectregionsMod = require("nupp.compiler.check.effectregions")
 local falsedefault = require("nupp.compiler.check.falsedefault")
 local inliningMod = require("nupp.compiler.check.inlining")
+local redeclare = require("nupp.compiler.check.redeclare")
 local analysis = require("nupp.compiler.analysis")
 local narrow = require("nupp.compiler.check.narrow")
 local fixedWidthCheck = require("nupp.compiler.check.fixedwidth")
@@ -3414,6 +3415,8 @@ function checkMod.check(
         for _, block in ipairs(result.root.blocks) do
             reportTypedLayer(c, block)
         end
+    elseif not opts.declarationFile then
+        redeclare.check(c, result.root)
     end
 
     -- Bind top-level statements in the root scope for module returns.

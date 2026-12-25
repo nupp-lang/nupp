@@ -915,7 +915,7 @@ end
 files.reset()
 local respreads = respread(1) == 42 and files.closed() == 12
 files.reset()
-local looped = iterated(5, 2) == 12 and files.closed() == 123
+local loopedClosed = iterated(5, 2) == 12 and files.closed() == 123
 files.reset()
 ok, problem = pcall(iterated, 5, 9)
 local spread = not ok and problem == "too big" and files.closed() == 123
@@ -924,11 +924,11 @@ local bundles = bundled(1) == 12 and spent == 0
 ok, problem = pcall(bundling, 3)
 bundles = bundles and not ok and problem == "too big" and spent == 3
 files.reset()
-local returned = picked(2) == 20 and files.closed() == 2
+local returnedClosed = picked(2) == 20 and files.closed() == 2
 files.reset()
-returned = returned and picked(1) == 12 and files.closed() == 21
+returnedClosed = returnedClosed and picked(1) == 12 and files.closed() == 21
 files.reset()
-returned = returned and selected(1) == 10 and selected(3) == 3 and files.closed() == 13
+returnedClosed = returnedClosed and selected(1) == 10 and selected(3) == 3 and files.closed() == 13
 files.reset()
 local passed = yielded(3) == 3 and files.closed() == 33
 files.reset()
@@ -963,7 +963,7 @@ files.reset()
 passed = passed and emptied(2) == 3 and files.closed() == 2
 ok, problem = pcall(emptied, 3)
 passed = passed and not ok and problem == "too big"
-if respreads and looped and spread and bundles and returned and passed then
+if respreads and loopedClosed and spread and bundles and returnedClosed and passed then
     score = score + 549755813888
 end
 seen = 5

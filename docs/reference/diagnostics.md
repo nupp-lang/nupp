@@ -161,6 +161,7 @@ that page:
 | Do expressions | [do-expressions.md](../learn/language/do-expressions.md) | `NUPP2141`, `NUPP2142` |
 | Exit suffixes | [exit-suffixes.md](../learn/language/exit-suffixes.md) | `NUPP2002`, `NUPP2149`, `NUPP2517`, `NUPP2605` |
 | Switch expressions | [switch-expressions.md](../learn/language/switch-expressions.md) | `NUPP2137` through `NUPP2142`, `NUPP3001` |
+| Syntax | [syntax.md](../learn/language/syntax.md) | `NUPP1005`, `NUPP2008`, `NUPP2159` |
 | Target capability profiles | [build.md](../learn/projects/build.md) | `NUPP2904` |
 | Type packs | [packs.md](../learn/language/types/packs.md) | `NUPP2007`, `NUPP2010`, `NUPP2121`, `NUPP2148`, `NUPP2605` |
 | Type system | [overview.md](../learn/language/types/index.md) | `NUPP2001`, `NUPP2004`, `NUPP2011`, `NUPP2012`, `NUPP2105`, `NUPP2106` |
