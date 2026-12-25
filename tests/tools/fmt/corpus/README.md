@@ -2,7 +2,7 @@
 
 Golden pairs for `nupp fmt`. `<name>.nupp` is written the way somebody might
 write it; `<name>.expected.nupp` is what the formatter is required to make of
-it. `tests/tools/fmt/fmtcorpustest.lua` runs every pair three ways: exact output,
+it. `tests/tools/fmt/fmtcorpustest.nupp` runs every pair three ways: exact output,
 formatting the golden again unchanged, and the same token sequence in and out.
 
 The corpus sits outside the manifest's include roots, so `nupp fmt` and `nupp

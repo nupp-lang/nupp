@@ -59,7 +59,7 @@ copy both regions. Per timed batch, the dense, hash, and mixed payloads are
 294,912 bytes at 1,024 elements. The payload excludes internal rehashing and
 backing growth.
 
-The [behavior tests](../../tests/compiler/lua/tableintrinsictest.lua) cover
+The [behavior tests](../../tests/compiler/lua/tableintrinsictest.nupp) cover
 holes, overlapping ranges, metatable reads and writes, and strong and weak
 references across collection.
 
