@@ -391,6 +391,7 @@ function M.aNameBeatsItsCategory()
 end
 
 -- The style category exists so a project that disagrees with its lints can say so once.
+-- base-passes: replaces the case on the removed customary-operator lint.
 function M.aProjectTurnsOffAStyleLint()
     local src = "local a, b = true, false\nif a then\n   print(1)\nelse\n   if b then print(2) end\nend"
 

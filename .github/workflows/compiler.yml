@@ -171,7 +171,20 @@ jobs:
       mini-macos: ${{ steps.mini-route.outputs.macos }}
     steps:
 
+      # Every job waits for this one. The fetch takes about ten seconds, but
+      # one took 566 (run 51830017871), so a slow one is stopped and tried
+      # again. The classifier needs the history: it looks for the merge base
+      # with each trunk and the trunk's last green commit.
       - name: Check out the repository
+        id: checkout
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Check out the repository again after a slow or failed fetch
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -550,6 +563,8 @@ jobs:
           SELECTED_WINDOWS_ARM64_COMPILER: >-
             ${{ steps.classify.outputs.gpu-windows == 'true'
             || contains(steps.classify.outputs.queue-builds, 'windows') }}
+          SELECTED_MEASUREMENT: ${{ contains(steps.classify.outputs.selection, '"measurement"') }}
+          SELECTED_TIER_UP: ${{ contains(steps.classify.outputs.selection, '"tier-up"') }}
           MACOS_FULL: ${{ env.NUPP_CI_MACOS_MODE == 'full' }}
           # The core's regression legs: a change the classifier gives the
           # `core` surface, or one whose reach it cannot narrow.
@@ -1736,6 +1751,14 @@ jobs:
             echo "NUPP_TEST_AOT_ARTIFACTS=$(cygpath -w "$dumps")"
           } >> "$GITHUB_ENV"
 
+      # The native gates are independent. Each runs once the leg is set up,
+      # even after an earlier one failed, so one run reports every failure.
+      # The failed step still fails the job.
+      - name: Mark the leg as set up
+        id: ready
+        shell: bash
+        run: echo "The leg is set up."
+
       - name: Restore the Windows checker's work
         id: windows-check
         if: matrix.kind == 'gates' && runner.os == 'Windows'
@@ -1748,7 +1771,7 @@ jobs:
       # Linux checks the compiler in fast-checks. The other platforms run
       # the same check alongside the native contracts on one runner.
       - name: Check the compiler
-        if: matrix.kind == 'gates' && runner.os != 'Linux'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.kind == 'gates' && runner.os != 'Linux' }}
         shell: bash
         run: ./bin/nupp check
 
@@ -1774,7 +1797,7 @@ jobs:
           key: *windows-check-key
 
       - name: Run the native platform bridge contracts
-        if: matrix.kind == 'gates'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.kind == 'gates' }}
         shell: bash
         run: ./scripts/core-bridge --test
 
@@ -1812,7 +1835,7 @@ jobs:
       # could be buried among thousands of unrelated cases. The lanes exclude
       # this group rather than repeating it.
       - name: Run the tl.lua oracle and import-c fixtures
-        if: matrix.kind == 'gates'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.kind == 'gates' }}
         shell: bash
         run: |
           compiler_root=$PWD
@@ -1832,30 +1855,6 @@ jobs:
           fi
           export NUPP_XMLTS="$xmlts"
           ./bin/nupp test ${{ needs.classify.outputs.pr-profile == 'true' && '--internal-runner' || '' }} --fresh --scope=all --jobs=1 --group=external-corpus
-
-      # Three minutes of starting child processes, and the only thing that can
-      # change what they answer is bench code. `measurement` is the surface every
-      # such path reaches -- the runner, its CLI, `src/nupp/bench/`, `bench/` and
-      # this suite itself -- so the classifier turning it off means nothing that
-      # could have moved the result went unrun.
-      #
-      # The rest of the bench surface is not gated. The `keep` intrinsic's
-      # lowering, the allocation account, the statistics and the fork merge rules
-      # live in `benchtest`, which the lanes run on every change, because a
-      # compiler change can break those without touching anything named above.
-      - name: Run the benchmark runner suite
-        if: >-
-          matrix.kind == 'gates' && runner.os == 'Linux'
-          && contains(needs.classify.outputs.selection, '"measurement"')
-        shell: bash
-        run: ./bin/nupp test ${{ needs.classify.outputs.pr-profile == 'true' && '--internal-runner' || '' }} --fresh --scope=all --jobs=1 --group=measurement
-
-      - name: Run the Linux checked guest tier suite
-        if: >-
-          matrix.kind == 'gates' && runner.os == 'Linux'
-          && contains(needs.classify.outputs.selection, '"tier-up"')
-        shell: bash
-        run: ./bin/nupp test ${{ needs.classify.outputs.pr-profile == 'true' && '--internal-runner' || '' }} --fresh --scope=all --jobs=1 --group=tier-up
 
       # The Nupp-authored interpreter core: the handler sources lowered to CLIF,
       # compiled into an object by the glue, and the runtime's native contract
@@ -1971,6 +1970,12 @@ jobs:
         shell: bash
         run: bash .github/scripts/stage-leg-caches.sh --restore-project
 
+      # The benchmark runner's process suites and the checked guest tier have
+      # legs of their own, which the composer leaves out when the classifier did
+      # not select their surface. Every path that can move what those suites
+      # answer reaches it (`classify-changes.lua`). The rest of the bench
+      # surface is not gated: `benchtest` runs in the lanes on every change.
+      #
       # One shard of one lane. `core_pattern` already pipes to systemd-coredump
       # on the Linux image, but the soft limit is zero, so the kernel writes
       # nothing and the shell still says "core dumped". Raising it here is what
@@ -2155,16 +2160,12 @@ jobs:
           retention-days: 7
 
       - name: Select the Win64 SDK on the Windows ARM64 runner
-        if: >-
-          matrix.kind == 'gates' && runner.os == 'Windows'
-          && contains(needs.classify.outputs.selection, '"tier-up"')
+        if: matrix.kind == 'win64-tier'
         shell: pwsh
         run: ./.github/scripts/select-msvc-x64.ps1
 
       - name: Run the Windows x64 checked guest tier
-        if: >-
-          matrix.kind == 'gates' && runner.os == 'Windows'
-          && contains(needs.classify.outputs.selection, '"tier-up"')
+        if: matrix.kind == 'win64-tier'
         shell: bash
         run: |
           # The tier cases use the Win64 executor and its libuv-backed worker.

@@ -1,8 +1,8 @@
 -- The superset oracle: a large body of real-world untyped Lua must parse
 -- with no errors, round-trip byte for byte, and check with no diagnostics.
--- Every valid LuaJIT program is a valid Nupp program; this is the test
--- that keeps that true, and it is the reason contextual keywords need more
--- than a two-token lookahead.
+-- A `.lua` file keeps Lua's grammar whatever `.nupp` reserves; this is the
+-- test that keeps that true, and it is the reason contextual keywords need
+-- more than a two-token lookahead.
 local parser = require("nupp.compiler.syntax.parser")
 local check = require("helpers.fragment")
 local cst = require("nupp.compiler.syntax.cst")
@@ -67,27 +67,33 @@ end
 
 -- The shapes that broke the oracle before: a declaration introducer used as
 -- an ordinary variable name, with the next statement starting on its own
--- line. Kept as fast, self-contained regression cases.
+-- line. Kept as fast, self-contained regression cases. A `.nupp` file reserves
+-- `interface` and `struct`, so only a `.lua` file may use those as names.
 function M.declarationKeywordsRemainOrdinaryNames()
     local env = envMod.new(HERE .. "/..")
-    for _, kw in ipairs({"def", "record", "interface", "struct", "type"}) do
-        for _, follow in ipairs({
-            "i, j = 1, 2", -- assignment target list
-            "i = 1", -- single assignment
-            "print(i)", -- ordinary call
-        }) do
-            -- `i` and `j` are declared ahead of the pair under test, so a strict
-            -- check has nothing to say about them.
-            local src = ("local i, j = 0, 0\nlocal %s\n%s\n"):format(kw, follow)
-            local result = parser.parse(src, "kw.nupp")
-            assert(
-                #result.errors == 0,
-                (
-                    "`local %s` + `%s` must stay ordinary Lua: %s"
-                ):format(kw, follow, result.errors[1] and result.errors[1].msg or "")
-            )
-            local diags = check.check(result, "kw.nupp", env)
-            assert(#diags == 0, ("`local %s` + `%s`: %s"):format(kw, follow, diags[1] and diags[1].msg or ""))
+    local names = {
+        ["kw.nupp"] = {"def", "record", "type"},
+        ["kw.lua"] = {"def", "record", "interface", "struct", "type"}
+    }
+    for path, keywords in pairs(names) do
+        for _, kw in ipairs(keywords) do
+            for _, follow in ipairs({
+                "i, j = 1, 2", -- assignment target list
+                "i = 1", -- single assignment
+                "print(i)", -- ordinary call
+            }) do
+                -- `i` and `j` are declared ahead of the pair under test, so a strict
+                -- check has nothing to say about them.
+                local src = ("local i, j = 0, 0\nlocal %s\n%s\n"):format(kw, follow)
+                local result = parser.parse(src, path)
+                local where = ("%s: `local %s` + `%s`"):format(path, kw, follow)
+                assert(
+                    #result.errors == 0,
+                    where .. " must stay ordinary Lua: " .. (result.errors[1] and result.errors[1].msg or "")
+                )
+                local diags = check.check(result, path, env)
+                assert(#diags == 0, where .. ": " .. (diags[1] and diags[1].msg or ""))
+            end
         end
     end
 end

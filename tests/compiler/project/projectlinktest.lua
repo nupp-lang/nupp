@@ -510,6 +510,7 @@ record Item end
 end
 
 -- A struct's constructor and its type witness both work from another module.
+-- base-passes: replaces the case whose struct was a project global.
 function M.cliRunsRequiredModulesAndTheirStructs()
     withProject(
         {

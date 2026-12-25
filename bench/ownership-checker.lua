@@ -131,7 +131,7 @@ return {
 }
 ]])
 write(projectRoot .. "/src/lib.nupp", sample)
-write(projectRoot .. "/src/main.nupp", "local lib = require('lib')\nreturn lib\n")
+write(projectRoot .. "/src/main.nupp", "local lib = require(\"lib\")\nreturn lib\n")
 
 local function checkProject()
     local stats = {}
@@ -169,7 +169,7 @@ end
 local publicTimes = {}
 local publicStats
 for round = 1, ROUNDS do
-    local declaration = round % 2 == 0 and "function M.version(): string return 'v2' end"
+    local declaration = round % 2 == 0 and "function M.version(): string return \"v2\" end"
         or "function M.version(): number return 2 end"
     write(projectRoot .. "/src/lib.nupp", source("print(value.f2)", declaration))
     publicStats, publicTimes[round] = measured(checkProject)

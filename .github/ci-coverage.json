@@ -308,7 +308,7 @@
           ]
         },
         {
-          "name": "Run the benchmark runner suite",
+          "name": "Run the compiler suite",
           "platforms": ["linux"],
           "groups": ["measurement"],
           "guarantees": [
@@ -316,7 +316,7 @@
           ]
         },
         {
-          "name": "Run the Linux checked guest tier suite",
+          "name": "Run the compiler suite",
           "platforms": ["linux"],
           "groups": ["tier-up"],
           "guarantees": [
