@@ -10,7 +10,7 @@ function M.aBuildIsQuietWhenNobodyIsWatching()
     local out, err = run(dir, "build")
     testAssert.eq(out, "", "nothing on standard output: " .. out)
     testAssert.eq(err, "", "and nothing on standard error: " .. err)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.progressAlwaysReportsToStandardError()
@@ -21,7 +21,7 @@ function M.progressAlwaysReportsToStandardError()
     local out, second = run(dir, "build --progress=always")
     testAssert.eq(out, "", "standard output stays clear")
     assert(second:match("modules reused"), "a second build reports reuse: " .. second)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.theEnvironmentSaysTheSameThingAndTheFlagOverrulesIt()
@@ -30,7 +30,7 @@ function M.theEnvironmentSaysTheSameThingAndTheFlagOverrulesIt()
     assert(viaEnv:match("built app in %d"), "NUPP_PROGRESS=always: " .. viaEnv)
     local _, refused = run(dir, "build -q", "NUPP_PROGRESS=always ")
     testAssert.eq(refused, "", "the flag overrules the environment: " .. refused)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.aCheckNarratesOnTheSameTermsABuildDoes()
@@ -50,7 +50,7 @@ function M.aCheckNarratesOnTheSameTermsABuildDoes()
     assert(reused:match("modules reused"), "a second check reports reuse: " .. reused)
     local _, refused = run(dir, "check -q", "NUPP_PROGRESS=always ")
     testAssert.eq(refused, "", "the flag overrules the environment: " .. refused)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.aCheckIsNotNarratedAtInJsonUnlessAsked()
@@ -62,7 +62,7 @@ function M.aCheckIsNotNarratedAtInJsonUnlessAsked()
     assert(decoded.timing.totalMs > 0, "and carries the numbers in the document instead")
     local _, narrated = run(dir, "check --json --progress=always")
     assert(narrated:match("checked app in %d"), "--progress overrules the silence --json implies: " .. narrated)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.jsonCarriesTheTimingAndStaysADocument()
@@ -82,7 +82,7 @@ function M.jsonCarriesTheTimingAndStaysADocument()
     assert(charged <= timing.totalMs + 1, "the activities cannot add up to more than the whole")
     local _, narrated = run(dir, "build --json --progress=always")
     assert(narrated:match("built app in %d"), "--progress overrules the silence --json implies: " .. narrated)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 return M

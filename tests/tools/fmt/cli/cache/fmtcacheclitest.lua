@@ -55,7 +55,7 @@ function M.theProjectAnswerIsTheSameWarmAsCold()
         "a damaged store gives the same answer: " .. lines(corrupt)
     )
 
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- `--write` cannot act on a stored "not formatted": it needs the formatted
@@ -70,7 +70,7 @@ function M.writeStillRewritesAFileAlreadyKnownToBeUnformatted()
         readFile(dir .. "/src/messy.nupp") == FORMATTED,
         "and the file is actually rewritten, not merely known to be wrong"
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- Formatting lays a file out and checks nothing, so it leaves a module path as
@@ -90,7 +90,7 @@ function M.leavesModulePathsToTheChecker()
     local checked, valid = run(dir, "check src/app.nupp")
     assert(valid, checked)
     assert(checked:find("NUPP2520 inline-module-path", 1, true), checked)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A verdict is a function of the file's bytes, so a module appearing elsewhere in
@@ -102,13 +102,13 @@ function M.verdictsSurviveAProjectAddingAModule()
     })
     local first, initiallyFormatted = run(dir, "fmt --check src/app.nupp")
     assert(initiallyFormatted, first)
-    assert(os.execute("mkdir -p '" .. dir .. "/src/library'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/src/library"))
     local module = assert(io.open(dir .. "/src/library/tools.nupp", "wb"))
     module:write("module library.tools\n\nexport function count(): integer\n    return 1\nend\n")
     module:close()
     local after, stillFormatted = run(dir, "fmt --check src/app.nupp")
     assert(stillFormatted and after == "", after)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 return M

@@ -21,7 +21,7 @@ function M.reportsTheProjectFilesThatAreNotFormatted()
     assert(not ok, "an unformatted project is a failure, so a build can gate")
     assert(lines(out) == "src/messy.nupp", "only the file that is not formatted is named: " .. lines(out))
     assert(readFile(dir .. "/src/messy.nupp") == UNFORMATTED, "and nothing is rewritten without --write")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- The same question answered by fixing it, which still says what it touched.
@@ -42,7 +42,7 @@ function M.writesTheProjectAndSaysWhatItChanged()
 
     local again, againOk = run(dir, "fmt")
     assert(againOk and again == "", "and a formatted project reports nothing: " .. again)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.aFailedAtomicRewriteLeavesTheSourceWhole()
@@ -61,7 +61,7 @@ function M.aFailedAtomicRewriteLeavesTheSourceWhole()
     )
 
     assert(os.execute("chmod 755 '" .. dir .. "/locked'") == 0)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.refusesRetiredInputsWithoutRewritingThem()
@@ -92,7 +92,7 @@ function M.aProjectWithNoIncludeRootsIsItsOwnRoot()
         "generated output is not rewritten to tidy what nobody wrote"
     )
     assert(readFile(dir .. "/.worktrees/other/copy.nupp") == UNFORMATTED, "and neither is somebody else's bookkeeping")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- The manifest says where a project's source lives, so a file outside those
@@ -113,7 +113,7 @@ function M.leavesFilesOutsideTheIncludeRootsAlone()
     local named, namedOk = run(dir, "fmt -w examples/demo.nupp")
     assert(namedOk and named == "", "naming it formats it quietly: " .. named)
     assert(readFile(dir .. "/examples/demo.nupp") == FORMATTED, "and rewrites it")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- Named files keep the filter behaviour they had: the text comes out whether or
@@ -133,7 +133,7 @@ function M.namedFilesStillWriteToStdout()
     assert(messyOk, "and so does one that is not")
     assert(messyOut == FORMATTED, "formatted on the way out")
     assert(readFile(dir .. "/src/messy.nupp") == UNFORMATTED, "with the file itself untouched")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- `--check` asks the question of whatever it was given, so a build can gate on
@@ -159,7 +159,7 @@ function M.checkReportsNamedFilesWithoutWritingThem()
         not outsideOk and lines(outside) == "examples/demo.nupp",
         "a named file is checked wherever it is: " .. lines(outside)
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- One fixes the formatting and the other reports it, so asking for both is
@@ -170,7 +170,7 @@ function M.checkAndWriteTogetherAreRefused()
     assert(not ok, "the combination is refused")
     assert(out:find("opposite", 1, true), "and says why: " .. out)
     assert(readFile(dir .. "/src/messy.nupp") == UNFORMATTED, "with nothing written on the way out")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 return M

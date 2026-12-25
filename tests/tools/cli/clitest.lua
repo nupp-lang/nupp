@@ -74,7 +74,7 @@ end
 function M.bashCompletesAProgramPathFromTheFilesystem()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "/src'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/src"))
     assert(io.open(dir .. "/src/main.nupp", "wb")):close()
     assert(io.open(dir .. "/src/other.nupp", "wb")):close()
     local bin = NUPP:match("^(.*)/nupp$")
@@ -93,7 +93,7 @@ function M.bashCompletesAProgramPathFromTheFilesystem()
     local pipe = assert(io.popen(("cd '%s' && PATH='%s':\"$PATH\" bash -c '%s' 2>&1"):format(dir, bin, script)))
     local out = pipe:read("*a")
     pipe:close()
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     assert(out == "src/main.nupp\n", "run src/ma<TAB> completes the file: " .. out)
 end
 
@@ -548,7 +548,7 @@ end
 function M.migrateChecksThenAtomicallyRenamesAnnotatedLua()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local path = dir .. "/legacy.lua"
     local source = assert(io.open(path, "wb"))
     source:write(
@@ -582,13 +582,13 @@ function M.migrateChecksThenAtomicallyRenamesAnnotatedLua()
         result:find("local function keep(value: integer): integer", 1, true),
         "the written destination carries imported types"
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.serializationMigrationChecksBeforeReplacingTheSource()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local path = dir .. "/legacy.nupp"
 
     local function write(source)
@@ -622,13 +622,13 @@ return serde.of(Value)
     assert(migrated, output)
     local result = read()
     assert(result:find(".binding(Value)", 1, true) and not result:find("derive.Serde", 1, true), result)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.migrateDoesNotClaimFilesItNeverTouched()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local annotated = "---@param value integer\n---@return integer\n"
         .. "local function keep(value) return value end\nreturn keep\n"
     for _, name in ipairs({"blocked.lua", "waiting.lua"}) do
@@ -650,13 +650,13 @@ function M.migrateDoesNotClaimFilesItNeverTouched()
     local untouched = io.open(dir .. "/waiting.lua", "rb")
     assert(untouched, "the later source remains where it was")
     untouched:close()
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.migrateJsonListsEveryPlanAfterAFailure()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local bad = assert(io.open(dir .. "/bad.lua", "wb"))
     bad:write(
         "---@param value integer\n---@return string\n" .. "local function bad(value) return value end\nreturn bad\n"
@@ -682,13 +682,13 @@ function M.migrateJsonListsEveryPlanAfterAFailure()
         report.migrations[2].source == "waiting.lua" and report.migrations[2].written == false,
         "the untouched plan is reported as not written"
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 local function exportProject(source)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "/src'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/src"))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write([[return {
    include = {"src"},
@@ -731,7 +731,7 @@ return game
     assert(not io.open(dir .. "/game.h", "rb"), "no header is written")
     local nested, nestedCode = captureStatusAt(dir, "export-c -o game.h src/game.nupp game.Grid")
     assert(nestedCode ~= 0 and nested:find('field "cells" is a nested array', 1, true), nested)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.exportCDerivesAValidGuardFromAnyPath()
@@ -751,13 +751,13 @@ return game
         os.execute(("cd '%s' && cc -std=c11 -fsyntax-only 3d-game.h"):format(dir)) == 0,
         "the guard is a C identifier"
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.exportCEmitsTheCanonicalTypedHeader()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "/src'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/src"))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write(
         [[return {
@@ -813,13 +813,13 @@ return game
         "an independent C++ compiler accepts the exported header"
     )
 
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.theBinaryHonoursColourFlagsOnRealDiagnostics()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write('return {include = {"."}}\n')
     manifest:close()
@@ -845,7 +845,7 @@ function M.theBinaryHonoursColourFlagsOnRealDiagnostics()
         "asking for colour and refusing it is a contradiction: " .. both
     )
 
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A name checked against a set compiled into the binary, or against the argument
@@ -853,7 +853,7 @@ end
 function M.namesDecidableFromTheArgumentsAreUsageErrors()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local file = assert(io.open(dir .. "/main.nupp", "wb"))
     file:write("local first = 1\nreturn first\n")
     file:close()
@@ -867,7 +867,7 @@ function M.namesDecidableFromTheArgumentsAreUsageErrors()
     end
     local _, validCode = captureStatusAt(dir, "lsp rename main.nupp 1 7 second")
     assert(validCode == 0, "a valid identifier previews the rename")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- `--version` is a spelling of the command rather than a second answer beside
@@ -887,7 +887,7 @@ end
 function M.schemaStopsAtTheProgramBoundary()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write('return {include = {"."}}\n')
     manifest:close()
@@ -897,7 +897,7 @@ function M.schemaStopsAtTheProgramBoundary()
 
     local output, ok = captureAt(dir, "run main.nupp --schema")
     assert(ok and output == "--schema\n", "a program argument named --schema is preserved: " .. output)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A diagnostic may quote a byte that is not UTF-8, and JSON text is Unicode. The
@@ -906,12 +906,12 @@ end
 function M.jsonReportsSurviveASourceByteThatIsNotUtf8()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local file = assert(io.open(dir .. "/bad.nupp", "wb"))
     file:write("local s = 1 \255\n")
     file:close()
     local output = captureJsonAt(dir, "check --json bad.nupp")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     local decoded = json.decode(output)
     assert(decoded and decoded.ok == false, "the report is JSON: " .. output)
     assert(#decoded.diagnostics > 0, "and carries the diagnostic: " .. output)
@@ -933,7 +933,7 @@ end
 function M.runGivesTheProgramItsOwnArgTable()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local files = {
         ["nupp.lua"] = 'return {include = {"."}}\n',
         [
@@ -959,7 +959,7 @@ function M.runGivesTheProgramItsOwnArgTable()
     assert(ok and output == "s.lua\tinput.txt\t-v\t2\t2\n", "a Lua program's arg: " .. output)
     output, ok = captureAt(dir, "run v.nupp input.txt -v")
     assert(ok and output == "v.nupp\tinput.txt\t-v\t2\t42\n", "a Nupp program's arg: " .. output)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A library error already names the tool, raised bare as `nupp: ...` or with a position
@@ -967,7 +967,7 @@ end
 function M.runPrefixesAnErrorOnlyWhenItDoesNotNameNupp()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local files = {
         ["bare.lua"] = 'error("nupp: already named", 0)\n',
         ["placed.lua"] = 'error("nupp: already named")\n',
@@ -985,17 +985,17 @@ function M.runPrefixesAnErrorOnlyWhenItDoesNotNameNupp()
     assert(code == 1 and output == "placed.lua:1: nupp: already named\n", output)
     output, code = captureStatusAt(dir, "run plain.lua")
     assert(code == 1 and output == "nupp: plain failure\n", output)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.lintsUsesDefaultsOutsideAConfiguredProject()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local output, ok = captureAt(dir, "lints")
     assert(ok, "the default lint catalogue needs no nupp.lua: " .. output)
     assert(output:find("unused-binding", 1, true), "the default catalogue is printed: " .. output)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A probe run as a program in a child process, with every compiler module the
@@ -1231,7 +1231,7 @@ end
 function M.checkHoldsNuppFilesButNotLuaToTheStrictRules()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
 
     local function write(name, text)
         local file = assert(io.open(dir .. "/" .. name, "wb"))
@@ -1270,13 +1270,13 @@ function M.checkHoldsNuppFilesButNotLuaToTheStrictRules()
     local output, code = captureStatusAt(dir, "check --strict probe.nupp")
     assert(code == 2, "--strict is gone: " .. output)
     assert(output:find("unknown option --strict", 1, true), output)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.checkRefusesAManifestItCannotLoad()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write("return {\n")
     manifest:close()
@@ -1294,7 +1294,7 @@ function M.checkRefusesAManifestItCannotLoad()
     os.remove(dir .. "/nupp.lua")
     local _, standalone = captureStatusAt(dir, "check m.nupp")
     assert(standalone == 0, "and without a manifest the file is checked on its own")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- `--deny` refuses a lint for one run without moving the project's level, so one
@@ -1303,7 +1303,7 @@ end
 function M.checkDenyRaisesALintForOneRun()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "/src'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/src"))
 
     local function write(name, text)
         local file = assert(io.open(dir .. "/" .. name, "wb"))
@@ -1335,7 +1335,7 @@ function M.checkDenyRaisesALintForOneRun()
     local unknown, code = captureStatusAt(dir, "check --deny no-such-lint")
     assert(code == 2, "an unknown lint is a usage error: " .. unknown)
     assert(unknown:find("no-such-lint names no lint or category", 1, true), unknown)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.initListsItsTemplatesAsJson()
@@ -1376,7 +1376,7 @@ end
 function M.ownershipAuditEnumeratesForeignContractsAndUnsafeSites()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local source = assert(io.open(dir .. "/surface.nupp", "wb"))
     source:write(
         table.concat(
@@ -1450,13 +1450,13 @@ function M.ownershipAuditEnumeratesForeignContractsAndUnsafeSites()
         schema.properties.foreign and schema.properties.unsafe and schema.properties.regions,
         "the machine report has a discoverable schema"
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.ownershipAuditFindsInlineAssertionsAndAffineCResults()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local source = assert(io.open(dir .. "/inline.nupp", "wb"))
     source:write(
         table.concat(
@@ -1492,13 +1492,13 @@ function M.ownershipAuditFindsInlineAssertionsAndAffineCResults()
     )
     assert(report.unsafe[3].kind == "unchecked C memory indexing", "expression permission includes the read")
     assert(report.unsafe[4].kind == "unsafe assertion expression", "expression markers are enumerable")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.ownershipAuditReportsFilesItCannotAnalyze()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local broken = assert(io.open(dir .. "/broken.nupp", "wb"))
     broken:write("local =\n")
     broken:close()
@@ -1510,7 +1510,7 @@ function M.ownershipAuditReportsFilesItCannotAnalyze()
     local missing, missingCode = captureStatusAt(dir, "ownership-audit absent.nupp")
     assert(missingCode ~= 0, "unreadable input fails the audit")
     assert(missing:find("cannot read absent.nupp", 1, true), "the read failure is reported: " .. missing)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- The cli module's header example, checked from a directory outside the repository.
@@ -1523,12 +1523,12 @@ function M.theCliHeaderExampleChecksOutsideTheRepository()
     assert(example:find("@derive(cli.arguments)", 1, true), "the example derives through its direct CLI alias")
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local file = assert(io.open(dir .. "/main.nupp", "wb"))
     file:write(example)
     file:close()
     local output, code = captureStatusAt(dir, "check main.nupp")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     assert(code == 0, "the example checks outside the repository:\n" .. output)
 end
 
@@ -1540,7 +1540,7 @@ end
 function M.aChildForkingOnItsOwnScopeChecksInAProject()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "/src'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/src"))
 
     local function write(name, text)
         local file = assert(io.open(dir .. "/" .. name, "wb"))
@@ -1624,7 +1624,7 @@ function M.aChildForkingOnItsOwnScopeChecksInAProject()
         )
     )
     local output, code = captureStatusAt(dir, "check")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     assert(code == 0, "both patterns check in a project:\n" .. output)
 end
 

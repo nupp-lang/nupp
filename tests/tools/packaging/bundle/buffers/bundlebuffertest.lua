@@ -44,7 +44,7 @@ print(region:tostring() == "abc\0def")
     assert(builtOk, "the byte I/O binary builds: " .. built)
     local output, ranOk = run(dir, "./build/app")
     assert(ranOk and output == "true\n", "buffer freezing selects and uses engine storage: " .. output)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 return M

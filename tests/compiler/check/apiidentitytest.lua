@@ -264,7 +264,7 @@ end
 local function withProject(source, callback)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "/src'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/src"))
     local moduleName = assert(source:match("module ([%w_.]+)"))
     local path = dir .. "/src/" .. moduleName:gsub("%.", "/") .. ".nupp"
     assert(os.execute("mkdir -p '" .. path:match("^(.*)/[^/]+$") .. "'") == 0)
@@ -272,7 +272,7 @@ local function withProject(source, callback)
     file:write(source)
     file:close()
     local ok, failure = pcall(callback, finalEnv(dir))
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     if not ok then
         error(failure, 0)
     end
@@ -948,7 +948,7 @@ export const identity: function(integer): integer = implementation.Identity
     for name, old in pairs(saved) do
         package.loaded[name], package.preload[name] = old.loaded, old.preload
     end
-    os.execute("rm -rf '" .. root .. "'")
+    require("helpers.scratchdir").remove(root)
     assert(ok, failure)
 end
 

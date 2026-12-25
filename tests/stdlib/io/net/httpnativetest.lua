@@ -56,7 +56,7 @@ end
 function M.beforeAll()
     math.randomseed(os.time())
     root = temporaryRoot()
-    os.execute("mkdir -p '" .. root .. "'")
+    assert(require("nupp.compiler.fs").mkdir(root))
 
     process = require("io")
     http = require("io.http")
@@ -74,7 +74,7 @@ function M.afterAll()
     end
     if root then
         os.execute("chmod -R u+w '" .. root .. "' 2>/dev/null")
-        os.execute("rm -rf '" .. root .. "'")
+        require("helpers.scratchdir").remove(root)
     end
 end
 

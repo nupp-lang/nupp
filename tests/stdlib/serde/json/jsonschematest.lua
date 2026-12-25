@@ -154,7 +154,7 @@ end
 local function tempProject(files)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     for name, text in pairs(files) do
         local file = assert(io.open(dir .. "/" .. name, "wb"))
         file:write(text)
@@ -173,7 +173,7 @@ function M.checkOutputMatchesItsSchema()
     local decoded = agrees(dir, "check bad.nupp")
     assert(#decoded.diagnostics == 1, "the diagnostic is reported")
     assert(decoded.diagnostics[1].docs, "and carries the reference anchor explain uses")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.buildOutputMatchesItsSchemaWhenItFailsAndWhenItDoesNot()
@@ -196,7 +196,7 @@ function M.fmtOutputMatchesItsSchemaAndSeparatesFailureFromUnformatted()
     local decoded = agrees(dir, "fmt ugly.nupp")
     assert(#decoded.unformatted == 1, "the unformatted file is listed")
     assert(#decoded.failed == 0, "and is not confused with a failure")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.lintsOutputMatchesItsSchema()
@@ -215,14 +215,14 @@ end
 function M.astOutputMatchesItsSchema()
     local dir = tempProject({["nupp.lua"] = 'return {include = {"."}}\n', ["good.nupp"] = GOOD})
     agrees(dir, "ast good.nupp", true)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.cleanOutputMatchesItsSchema()
     local dir = tempProject({["nupp.lua"] = 'return {include = {"."}, build = {outDir = "out"}}\n'})
     local decoded = agrees(dir, "clean --dry-run")
     assert(decoded.dryRun == true, "a dry run says so")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.docOutputMatchesItsSchema()
@@ -233,7 +233,7 @@ function M.docOutputMatchesItsSchema()
     local decoded = agrees(dir, "doc --kind markdown -o out/api.md")
     assert(decoded.kind == "markdown", "what was produced is reported")
     assert(#decoded.files > 0, "and every path it wrote")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.initListsAndScaffoldsAgainstOneSchema()
@@ -247,7 +247,7 @@ function M.initListsAndScaffoldsAgainstOneSchema()
     assert(names.app == "builtin" and names.lib == "builtin", "the listing names the built-ins")
     local planned = agrees(dir, "init --dry-run app greeter")
     assert(planned.dryRun and #planned.written > 0, "a dry run is the scaffold shape")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.lspOperationsMatchTheirOwnSchemas()
@@ -269,7 +269,7 @@ function M.lspOperationsMatchTheirOwnSchemas()
     agrees(dir, "lsp actions lib.nupp 4 16")
     local renamed = agrees(dir, "lsp rename lib.nupp 4 16 twice")
     assert(renamed.written == false, "rename previews by default")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.versionOutputMatchesItsSchema()

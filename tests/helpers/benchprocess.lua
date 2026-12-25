@@ -57,7 +57,7 @@ end
 local function workspace(precompiled)
     local directory = os.tmpname()
     os.remove(directory)
-    testAssert.eq(os.execute(("mkdir -p %q"):format(directory)), 0, "create isolated benchmark workspace")
+    assert(require("nupp.compiler.fs").mkdir(directory), "create isolated benchmark workspace")
     local manifest = assert(io.open(directory .. "/nupp.lua", "wb"))
     manifest:write(("return {include = {%q}}\n"):format(precompiled and "." or NUPP_SRC))
     manifest:close()

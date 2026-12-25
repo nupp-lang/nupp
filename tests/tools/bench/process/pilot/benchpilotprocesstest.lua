@@ -31,7 +31,7 @@ function M.pilotSizesTheRunWithoutReportingAResult()
     assert(report:find("Coverage") == nil, "a pilot claims no coverage")
     assert(report:find("Winners") == nil, "and declares no winner")
 
-    os.execute(("rm -rf %q"):format(working))
+    require("helpers.scratchdir").remove(working)
 end
 
 return M

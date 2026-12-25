@@ -23,7 +23,7 @@ end
 local function temporary()
     local path = os.tmpname()
     os.remove(path)
-    assert(os.execute("mkdir -p " .. quote(path)) == 0)
+    assert(require("nupp.compiler.fs").mkdir(path))
     return path
 end
 
@@ -112,7 +112,7 @@ function M.helperSeedsOnlyReusableWorktreeState()
     assert(not io.open(dirtyTask .. "/build/warn.lua", "rb"), "a dirty origin seeded a top-level source module")
 
     assert(os.execute("git -C " .. quote(origin) .. " checkout -- src/main.nupp") == 0)
-    assert(os.execute("mkdir -p " .. quote(origin .. "/tests")) == 0)
+    assert(require("nupp.compiler.fs").mkdir(origin .. "/tests"))
     write(origin .. "/tests/deal.lua", "return nil\n")
     write(origin .. "/build/.nupp-complete", "complete after a dirty resource build\n")
     local dirtyResource = parent .. "/dirty-resource"
@@ -127,7 +127,7 @@ function M.helperSeedsOnlyReusableWorktreeState()
     os.execute(("git -C %s worktree remove --force %s >/dev/null 2>&1"):format(quote(origin), quote(dirtyResource)))
     os.execute(("git -C %s worktree remove --force %s >/dev/null 2>&1"):format(quote(origin), quote(task)))
     os.execute(("git -C %s worktree remove --force %s >/dev/null 2>&1"):format(quote(origin), quote(dirtyTask)))
-    os.execute("rm -rf " .. quote(parent))
+    require("helpers.scratchdir").remove(parent)
 end
 
 return M

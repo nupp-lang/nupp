@@ -235,7 +235,7 @@ function M.everyCommandBlockIsWhatTheCommandPrintsInTheExampleProject()
             end
         end
     end
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     assert(#stale == 0, "docs/reference/cli.md is stale:\n" .. table.concat(stale, "\n\n"))
 end
 

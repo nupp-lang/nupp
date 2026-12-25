@@ -184,7 +184,7 @@ end
         and output:find("cancelled: its deadline passed", 1, true) ~= nil,
         "running, queued, and deadline cancellation share one task identity: " .. output
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 return M

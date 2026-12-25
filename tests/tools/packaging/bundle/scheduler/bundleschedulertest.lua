@@ -494,7 +494,7 @@ end
         .. checkedId
         .. "\ttrue\t11\ttrue\tspare\ttrue\t13\ttrue\ttrue\theld\t112\tregion:17:99:true\tregion\n84\ntrue\ttrue\nfalse\ttrue\nfalse\ttrue\n64\t200\n45\nhi!\n"
     assert(output == expected, "results, records, captures, and failures cross structured cleanup: " .. output)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A game stepped as the supervised core steps one, with tasks parked at
@@ -682,7 +682,7 @@ end
     assert(savedOk and saved == "captured 72\n", "every pause captures and restores here: " .. saved)
     local restored, restoredOk = run(dir, EXECUTABLE)
     assert(restoredOk and restored == "restored 72\n", "a parked capture resumes in the next process: " .. restored)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A coroutine whose frames hold data on its data stacks (put there through
@@ -769,7 +769,7 @@ end
     assert(savedOk and saved == "captured 186\n", "the checkpoint bytes restore here: " .. saved)
     local restored, restoredOk = run(dir, EXECUTABLE)
     assert(restoredOk and restored == "restored 186\n", "the checkpoint resumes in the next process: " .. restored)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 return M

@@ -26,7 +26,7 @@ function M.buildsFilesAndLineReadersInAColdProject()
         directory = directory:gsub("^/([A-Za-z])/", "%1:/")
     end
     os.remove(directory)
-    assert(os.execute("mkdir -p " .. quote(directory .. "/src")) == 0)
+    assert(require("nupp.compiler.fs").mkdir(directory .. "/src"))
     write(directory .. "/nupp.lua", [[
 return {include = {"src"}, build = {outDir = "build", entries = {"fixture"}}}
 ]])
@@ -68,7 +68,7 @@ assert(fixture.read("lines.txt") == string.rep("x", 70000) .. "\n\nlast\n")
 ]]
     )
     local ran, runOutput = process.capture({compiler, "run", "read.nupp"}, {cwd = directory})
-    os.execute("rm -rf " .. quote(directory))
+    require("helpers.scratchdir").remove(directory)
     test.eq(status, 0, output)
     test.eq(ran, 0, runOutput)
 end

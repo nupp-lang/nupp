@@ -39,8 +39,8 @@ end
 local function fixtureProject()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p " .. string.format("%q", dir .. "/tests")) == 0)
-    assert(os.execute("mkdir -p " .. string.format("%q", dir .. "/build")) == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/build"))
     write(dir .. "/tests/run.lua", 'error("the internal CLI loaded the fixture runner")\n')
 
     return dir
@@ -166,7 +166,7 @@ local function transportRunner(fresh)
     local arguments = "noisepasstest noisefailtest --lane=shell --jobs=2 --json --timings=0"
     local env = ""
     if fresh then
-        assert(os.execute("mkdir -p " .. shellWord(dir .. "/queue")) == 0)
+        assert(require("nupp.compiler.fs").mkdir(dir .. "/queue"))
         write(dir .. "/queue/order", "noisepasstest\nnoisefailtest\n")
         write(dir .. "/queue/piece-1", "noisepasstest\n")
         write(dir .. "/queue/piece-2", "noisefailtest\n")
@@ -209,12 +209,12 @@ end
 
 function M.processReportsIgnoreRawSuiteOutputAndCountHookFailures()
     local dir = transportRunner(false)
-    os.execute("rm -rf " .. shellWord(dir))
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.freshPieceReportsIgnoreRawSuiteOutputAndCountHookFailures()
     local dir = transportRunner(true)
-    os.execute("rm -rf " .. shellWord(dir))
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.workerReportsRejectMissingMalformedAndAbnormalChildren()
@@ -276,7 +276,7 @@ function M.workerReportsRejectMissingMalformedAndAbnormalChildren()
             local args = "--group=fixture --lane=shell --jobs=2 --json"
             local env = ""
             if fresh then
-                assert(os.execute("mkdir -p " .. shellWord(dir .. "/queue")) == 0)
+                assert(require("nupp.compiler.fs").mkdir(dir .. "/queue"))
                 write(dir .. "/queue/order", "alphatest\n")
                 write(dir .. "/queue/piece-1", "alphatest\n")
                 args = "--json --group=fixture --queue=" .. shellWord(dir .. "/queue")
@@ -309,7 +309,7 @@ function M.workerReportsRejectMissingMalformedAndAbnormalChildren()
             if mode ~= "missing" then
                 test.eq(read(workerArtifactsIn(dir, "json")[1]), document, "rejected bytes were retained in full")
             end
-            os.execute("rm -rf " .. shellWord(dir))
+            require("helpers.scratchdir").remove(dir)
         end
     end
 end
@@ -357,7 +357,7 @@ function M.workerReportPathsAreNotReusedAcrossInvocations()
     for path, text in pairs(old) do
         test.eq(read(path), text, "a prior report was not overwritten")
     end
-    os.execute("rm -rf " .. shellWord(dir))
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.explicitWorkerReportRequiresAUsableUniquePath()
@@ -381,7 +381,7 @@ function M.explicitWorkerReportRequiresAUsableUniquePath()
     test(invocation.status ~= 0, "an explicit report write failure cannot pass" .. evidence(invocation))
     test.eq(io.open(path, "rb"), nil)
     test.eq(output:find('"schemaVersion"', 1, true), nil, "no silent stdout report fallback")
-    os.execute("rm -rf " .. shellWord(dir))
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.internalCliWorkersUseTheCarriedReportTransport()
@@ -396,7 +396,7 @@ function M.internalCliWorkersUseTheCarriedReportTransport()
         local arguments = "noisepasstest noisefailtest --lane=shell --jobs=2"
         local env = ""
         if fresh then
-            assert(os.execute("mkdir -p " .. shellWord(dir .. "/queue")) == 0)
+            assert(require("nupp.compiler.fs").mkdir(dir .. "/queue"))
             write(dir .. "/queue/order", "noisepasstest\nnoisefailtest\n")
             write(dir .. "/queue/piece-1", "noisepasstest\n")
             write(dir .. "/queue/piece-2", "noisefailtest\n")
@@ -430,7 +430,7 @@ function M.internalCliWorkersUseTheCarriedReportTransport()
             end
             test.matches(noise, "__piece_status__:1", "the carried CLI collected fresh-piece files")
         end
-        os.execute("rm -rf " .. shellWord(dir))
+        require("helpers.scratchdir").remove(dir)
     end
 end
 

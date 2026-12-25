@@ -114,7 +114,7 @@ local function coverageReportRunsAndWritesBrowsableArtifacts()
     assert(index:find("data-key=missedFunctions", 1, true), "missed functions are sortable")
     assert(index:find("data-key=missedArms", 1, true), "missed arms are sortable")
     test.matches(read(out .. "/lcov.info"), "SF:src/nupp/compiler/")
-    assert(os.execute("rm -rf " .. string.format("%q", out)) == 0)
+    require("helpers.scratchdir").remove(out)
 end
 
 -- Building and reporting over an instrumented compiler is coverage work, not a

@@ -9,7 +9,7 @@ local json = require("testjson")
 local function tempProject(files)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     for name, text in pairs(files) do
         local sub = name:match("^(.*)/[^/]+$")
         if sub then
@@ -98,7 +98,7 @@ function M.bundleResourcesPreserveEveryByte()
         local ran = assert(io.open(dir .. "/out.bin", "rb")):read("*a")
         testAssert.eq(ran, payload, "bundled resources preserve binary bytes and line endings")
     end
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 local LIB = table.concat(
@@ -117,7 +117,7 @@ function M.buildEmitsTheDependencyClosure()
     -- and the result runs with the module it requires, with no toolchain present
     local ran = capture(("cd '%s' && ./build/app"):format(dir))
     testAssert.eq(ran, "42\n", "built output runs standalone")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.buildCarriesThePublicTestModule()
@@ -132,7 +132,7 @@ test.eq(42, 42)
     testAssert.eq(out, "", "the public assertion module builds: " .. out)
     local ran = capture(("cd %q && ./build/app && echo passed"):format(dir))
     testAssert.eq(ran, "passed\n", "the linked assertion module runs in the program")
-    os.execute("rm -rf " .. string.format("%q", dir))
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.projectOutDirOverrideBundlesResourcesFromTheOverride()
@@ -170,7 +170,7 @@ print(embedded["/asset.txt"])
     testAssert.eq(out, "", "project output override builds a resource bundle")
     local ran = capture(("cd %q && ./nested/alternate/application"):format(dir))
     testAssert.eq(ran, "resource from overridden output\n", "the overridden bundle carries its staged resource")
-    os.execute("rm -rf " .. string.format("%q", dir))
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.runLoadsModulesFromSource()
@@ -179,7 +179,7 @@ function M.runLoadsModulesFromSource()
     local ran = nupp(dir, "run main.nupp")
     testAssert.eq(ran, "42\n", "multi-file program runs straight from source")
     assert(not exists(dir .. "/build/lib.lua"), "running leaves no artifacts")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A terminal another module exports is registered by the module declaring it,
@@ -241,7 +241,7 @@ print(handles.closed(), tables.closed)
     })
     local ran = nupp(dir, "run main.nupp")
     testAssert.eq(ran, "2\t1\n", "each imported terminal runs once per owner")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.buildReportsErrorsInDependencies()
@@ -257,7 +257,7 @@ function M.buildReportsErrorsInDependencies()
     })
     local out = nupp(dir, "build")
     assert(out:find("NUPP2002", 1, true), "a type error inside a dependency is reported: " .. out)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.sourceInterfacesPreservePropertyCapabilities()
@@ -310,7 +310,7 @@ function M.importCWritesAModule()
     assert(out:find("mini.nupp", 1, true), "names the module it wrote: " .. out)
     assert(exists(dir .. "/mini.nupp"), "output is a module, not a .d.nupp")
     assert(not exists(dir .. "/mini.d.nupp"), "no declaration file written")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A build names its target with `--target` and takes no source files, so a
@@ -330,7 +330,7 @@ function M.buildTakesNoPositionalArguments()
     local named = nupp(dir, "build docs")
     assert(named:find("docs", 1, true), "the stray argument is named: " .. named)
     assert(named:find("nupp help build", 1, true), "validation errors point to command help: " .. named)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- Every failure carries a reason. A directory opens on POSIX and reads as nothing, so
@@ -346,7 +346,7 @@ function M.readingSomethingThatIsNotAFileSaysWhy()
     local missing = nupp(dir, "check nosuch.nupp")
     assert(missing:find("nosuch.nupp", 1, true), "a missing file is named: " .. missing)
     assert(not missing:find("nupp: nil", 1, true), "no failure reports itself as nil: " .. missing)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.cliProvidesCommandHelpAndValidatesOptions()
@@ -461,7 +461,7 @@ function M.astCommandDumpsJsonSyntaxTreesCompactOrPretty()
     end
 
     assert(same(json.decode(pretty), decoded), "both forms describe one tree:\n" .. pretty)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.astCommandDumpsRecoveredTreesOnParseErrors()
@@ -472,7 +472,7 @@ function M.astCommandDumpsRecoveredTreesOnParseErrors()
     assert(decoded.diagnostics[1].message ~= nil, "a reported parse error carries its message")
     assert(decoded.diagnostics[1].code and decoded.diagnostics[1].range, "with its code and range")
     assert(decoded.ok == false, "and the document says the parse failed")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.cleanRemovesConfiguredOutputsSafely()
@@ -508,7 +508,7 @@ return {
     local all = nupp(dir, "clean")
     assert(all:find("removed out", 1, true), "clean reports all outputs: " .. all)
     assert(not exists(dir .. "/out/app/main.lua"), "clean removes module outputs")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.cleanRefusesPathsOutsideTheProject()
@@ -517,7 +517,7 @@ return {build = {entries = {"main"}, outDir = "../outside"}}
 ]],})
     local out = nupp(dir, "clean")
     assert(out:find("refusing to clean unsafe build output path", 1, true), "clean rejects parent traversal: " .. out)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.cliListsAndDescribesBuildTasks()
@@ -614,7 +614,7 @@ return {
     encoded = nupp(dir, "task --list --json release")
     decoded = require("testjson").decode(encoded)
     testAssert.eq(decoded.cwd, "tools", "JSON detail includes the configured working directory")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.cliListsTheDefaultTestAction()
@@ -633,7 +633,7 @@ return {
     testAssert.eq(decoded.argv[1], "nupp", "the default test action uses Nupp")
     testAssert.eq(decoded.argv[2], "test", "the default test action stays under the test command")
     testAssert.eq(decoded.argv[3], "--internal-runner", "the default test action uses the bundled runner")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.cliReportsManifestValidationErrorsWhenListingTasks()
@@ -654,7 +654,7 @@ return {
         out:find("build.default references unknown target missing", 1, true),
         "task discovery validates the manifest: " .. out
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A build compiles the project's source set, not the closure of its entries.
@@ -695,7 +695,7 @@ function M.aComputedRequireFindsItsModule()
     assert(built:find("found", 1, true), "the module named only by a computed require is in the build: " .. built)
     local ran = nupp(dir, "run src/app/main.nupp")
     assert(ran:find("found", 1, true), "and the program finds it at run time: " .. ran)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- Checking is the same source set, so an unrequired module cannot hide a type
@@ -711,7 +711,7 @@ function M.checksModulesNothingRequires()
     local out = nupp(dir, "check")
     assert(out:find("NUPP2002", 1, true), "the orphan's type error is reported: " .. out)
     assert(out:find("orphan.nupp", 1, true), "and named: " .. out)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.targetSourcesSelectARecursiveModuleSet()
@@ -735,7 +735,7 @@ return {
     })
     local out = nupp(dir, "build --target app")
     testAssert.eq(out, "", "a scoped target ignores source outside its set: " .. out)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.targetSourcesRejectEmptyAndEscapingSelections()
@@ -750,7 +750,7 @@ function M.targetSourcesRejectEmptyAndEscapingSelections()
         missingOut:find("build.sources matched nothing: src/missing", 1, true),
         "a misspelled source set fails: " .. missingOut
     )
-    os.execute("rm -rf '" .. missing .. "'")
+    require("helpers.scratchdir").remove(missing)
 
     local escaping = tempProject({
         ["nupp.lua"] = [[return {include = {"src"}, build = {
@@ -763,7 +763,7 @@ function M.targetSourcesRejectEmptyAndEscapingSelections()
         escapingOut:find("build.sources must stay inside the project", 1, true),
         "a source set cannot escape its project: " .. escapingOut
     )
-    os.execute("rm -rf '" .. escaping .. "'")
+    require("helpers.scratchdir").remove(escaping)
 end
 
 function M.jsonBuildReportsColdAndWarmDeriveObservations()
@@ -800,7 +800,7 @@ return Model()
         )
         testAssert.eq(second.derives[index].canonicalBytes, observation.canonicalBytes, "cached/cold derive size")
     end
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 return M

@@ -98,7 +98,7 @@ function M.runnerUsesSpecificFilesAndAppendsMachineReadableHistory()
         "a completed score streams before the final table"
     )
 
-    os.execute(("rm -rf %q"):format(working))
+    require("helpers.scratchdir").remove(working)
 end
 
 return M

@@ -987,7 +987,7 @@ function M.recoversWhenTheWorkerCrashes()
     testAssert.eq(os.execute(("chmod +x %q/bin/nupp"):format(root)), 0)
     local worker = require("nupp.compiler.comptime.worker")
     local _, failure = worker.evaluate("comptime do return 1 end", root .. "/bin/nupp")
-    os.execute(("rm -rf %q"):format(root))
+    require("helpers.scratchdir").remove(root)
     assert(failure and failure.message:find("crashed", 1, true), "the parent converts a worker crash into one failure")
 end
 
@@ -1014,7 +1014,7 @@ end
 function M.aTypeFunctionArgumentCarriesBytesNoEncodingWouldRead()
     local dir = os.tmpname()
     os.remove(dir)
-    testAssert.eq(os.execute(("mkdir -p %q"):format(dir)), 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local source = assert(io.open(dir .. "/patterns.lua", "wb"))
     -- The shape lunajson has: one local bound to a control-byte pattern on one
     -- branch and a high-byte one on the other, then matched. Both literal types
@@ -1029,7 +1029,7 @@ function M.aTypeFunctionArgumentCarriesBytesNoEncodingWouldRead()
     local pipe = assert(io.popen(("NO_COLOR= %q check %q 2>&1"):format(HERE .. "/../bin/nupp", dir .. "/patterns.lua")))
     local out = pipe:read("*a")
     pipe:close()
-    os.execute(("rm -rf %q"):format(dir))
+    require("helpers.scratchdir").remove(dir)
     testAssert.eq(out, "", "the pattern reaches the worker and back unchanged")
 end
 

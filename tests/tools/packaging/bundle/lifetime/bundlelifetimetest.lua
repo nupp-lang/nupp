@@ -90,7 +90,7 @@ print(owing)
         ranOk and output == "true\ttrue\n" .. owed .. "\n",
         "settled worker tasks left the scope and the unconsumed moved result stayed: " .. output
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 return M

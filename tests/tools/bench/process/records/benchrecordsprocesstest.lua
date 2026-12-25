@@ -80,7 +80,7 @@ function M.comparisonRecordsRetainBothSidesAndVerdicts()
     testAssert.eq(verdict.withheld, "trend-warning", "trend withholding survives serialization")
     testAssert.eq(verdict.interval, nil, "a withheld interval is absent")
     testAssert.eq(verdict.verdict, "inconclusive", "a trend cannot acquire a confident verdict")
-    os.execute(("rm -rf %q"):format(working))
+    require("helpers.scratchdir").remove(working)
 end
 
 return M

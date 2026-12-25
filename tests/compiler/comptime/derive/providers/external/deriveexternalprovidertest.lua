@@ -1,5 +1,5 @@
 local fixture = require("helpers.deriveprovider")
-local process = fixture.process
+local process = require("nupp.compiler.process")
 local NUPP = fixture.NUPP
 local STRICT = fixture.STRICT
 
@@ -12,7 +12,7 @@ function M.runsAProviderNamingItsOwnModuleFromOutsideTheProject()
     local function scratch()
         local dir = os.tmpname()
         os.remove(dir)
-        assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+        assert(require("nupp.compiler.fs").mkdir(dir))
         return dir
     end
 

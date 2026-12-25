@@ -15,7 +15,7 @@ end
 local function tempProject(files)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     for name, text in pairs(files) do
         local sub = name:match("^(.*)/[^/]+$")
         if sub then
@@ -174,7 +174,7 @@ local function hidden(): nil end
     assert(api:find("Public array factories.", 1, true), api)
     assert(not api:find('id="engine.internal', 1, true), api)
     assert(not api:find('id="table.Array.hidden', 1, true), api)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.moduleDocumentationDoesNotConsumeFollowingComments()
@@ -733,7 +733,7 @@ end
     assert(detail.members[1].path == "package.Resource.Status.Detail.code", detail.members[1].path)
     assert(items["package.Resource"].doc.text == "The public resource.")
     assert(items["package.Message"].kind == "interface" and items["package.Message"].members[1].name == "text")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.moduleGroupsAndMemberSummariesKeepDistinctAnchors()
@@ -1492,7 +1492,7 @@ export function first(value: other.Widget): Imported end
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "site", output = "site"}) == 0)
     local page = readFile(dir .. "/site/modules/use/index.html")
     local markdown = readFile(dir .. "/site/modules/use/llms.txt")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     assert(markdown:find("[`other.Widget`](../../modules/models/index.html#models.Widget)", 1, true), markdown)
     assert(markdown:find("[`Imported`](../../modules/models/index.html#models.Widget)", 1, true), markdown)
     local _, count = page:gsub('href="../../modules/models/index.html#models.Widget"', "")
@@ -1920,7 +1920,7 @@ end
         ),
         html
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A module's functions are the ones called through the module. A method belongs to
@@ -2460,7 +2460,7 @@ end
     local facade = readFile(dir .. "/site/modules/facade/index.html")
     local make = assert(facade:match('<section class="nuppdoc%-api%-item" id="facade%.make">(.-)</section>'))
     assert(make:find("Read-only binding", 1, true), "the public const alias lost its restriction")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.standardTypesPageCombinesBuildersAndRuntimeExports()
@@ -2483,7 +2483,7 @@ function M.standardTypesPageCombinesBuildersAndRuntimeExports()
         assert(api:find('<a id="' .. name .. '"></a>', 1, true), name .. " is absent from the generated reference")
     end
     assert(not api:find('id="types.__', 1, true), "private compiler members leaked into the reference")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- Every item of a public module, with each of its arguments and results, says what
@@ -3026,7 +3026,7 @@ function M.hostExtensionPagesKeepTheirContractsAndClockLinks()
     assert(guide:find("modules/os/index.html#os.monotonic", 1, true), "the clock links to its public declaration")
     local osPage = readFile(dir .. "/site/modules/os/index.html")
     assert(osPage:find('id="os.monotonic"', 1, true), "the public clock anchor is missing")
-    os.execute("rm -rf " .. string.format("%q", dir))
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.mathDocumentsRandomWithoutItsBackingTable()
@@ -3313,7 +3313,7 @@ function M.hidesPrivateModulesUnlessExplicitlyIncluded()
     for _, name in ipairs(private) do
         assert(complete:find("# `" .. name .. "`", 1, true), name .. "\n" .. complete)
     end
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.markdownMatchesTheNuppdocShape()
@@ -3525,7 +3525,7 @@ function M.documentsTheProjectSourcesRatherThanTheWholeTree()
     assert(api:find("# `math`", 1, true), api)
     assert(not api:find("copied", 1, true), "documented a hidden directory")
     assert(not api:find("extra", 1, true), "documented outside the include list")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- `scope:spawn(arguments..., f)` is what a caller writes, and the compiler rotates it
@@ -3625,7 +3625,7 @@ function M.coroutineWorkerDocsRetainScopesAndTaskResultPacks()
     assert(not scope.work.type:find("nupp.", 1, true), "public work signatures must use their exported type names")
     assert(not modules["coroutine.workers"], "the retired worker module is absent")
     assert(not modules["nupp.tasks"] and not modules["nupp.workers.contracts"], "implementation modules stay private")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.reloadDocsDescribeThePublicWatchBoundary()
@@ -3708,7 +3708,7 @@ function M.theKindIsAnOptionAndEveryArgumentIsAPath()
     assert(not io.open(dir .. "/other.json", "rb"), "and no document was written")
     local alias = status("--kind md -o api.md")
     assert(alias:find("rc=2", 1, true), "md is not a kind: " .. alias)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A manifest that is there and does not load is an error, as it is for every other
@@ -3722,7 +3722,7 @@ function M.aManifestThatDoesNotLoadStopsTheRun()
         assert(output:find("nupp.lua", 1, true), output)
         assert(not output:find("nupp: nupp:", 1, true), output)
         assert(not io.open(dir .. "/api.md", "rb"), "a broken manifest still wrote documentation")
-        os.execute("rm -rf '" .. dir .. "'")
+        require("helpers.scratchdir").remove(dir)
     end
 end
 
@@ -3747,7 +3747,7 @@ function M.includePrivateCoversUnexportedDeclarationsAndInternalModules()
     local completeText = readFile(dir .. "/complete.md")
     assert(completeText:find("unexported", 1, true), complete .. completeText)
     assert(completeText:find("internal.secret", 1, true), completeText)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.hoistsQualifiedTypesOutOfHiddenDeclarationModules()
@@ -3781,7 +3781,7 @@ function M.hoistsQualifiedTypesOutOfHiddenDeclarationModules()
         not io.open(dir .. "/site/modules/nupp/compiler/prelude/index.html", "rb"),
         "the hidden declaration module was documented"
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.aNamingConventionIsNotAConstructor()
@@ -3810,7 +3810,7 @@ function M.aNamingConventionIsNotAConstructor()
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "site", output = "site"}) == 0)
     local page = readFile(dir .. "/site/modules/engine/index.html")
     local markdown = readFile(dir .. "/site/modules/engine.md")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 
     assert(not page:find("Constructors", 1, true), page)
     assert(not markdown:find("Constructors", 1, true), markdown)
@@ -3859,7 +3859,7 @@ function M.markdownLinksNestedModulesAndReferences()
     assert(api:find("[`audio`](#engine.audio)", 1, true), api)
     assert(api:find("[`engine.audio`](#engine.audio), and a run holds one", 1, true), api)
     assert(api:find("[`engine.Engine`](#engine.Engine)", 1, true), api)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.namespaceBackedDeclarationsBelongOnlyToTheirSubmodule()
@@ -3907,7 +3907,7 @@ function M.namespaceBackedDeclarationsBelongOnlyToTheirSubmodule()
     assert(nested:find("### `Mode` _type_", 1, true), nested)
     assert(nested:find("### `Widget` _record_", 1, true), nested)
     assert(nested:find("### `create` _function_", 1, true), nested)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.aNamespaceAndTheModuleImplementingItShareOnePage()
@@ -3961,7 +3961,7 @@ function M.aNamespaceAndTheModuleImplementingItShareOnePage()
     local api = readFile(dir .. "/api.md")
     local _, sections = api:gsub('<a id="types%.derive"></a>', "")
     assert(sections == 1, api)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.docsBuildTargetWritesSiteAndMarkdown()
@@ -3991,7 +3991,7 @@ function M.docsBuildTargetWritesSiteAndMarkdown()
     assert(html:find("nuppdoc-token-keyword", 1, true), "NUPP syntax highlighting missing")
     assert(readFile(dir .. "/site/api.md"):find("# `math`", 1, true))
     assert(readFile(dir .. "/site/assets/style.css"):find("%-%-nuppdoc%-dark%-accent"), "Nuppdoc theme tokens missing")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.jsonDocumentationExposesTheParseOnlyModel()
@@ -4003,7 +4003,7 @@ function M.jsonDocumentationExposesTheParseOnlyModel()
     assert(model.modules[1].name == "math", "module name missing from JSON model")
     assert(model.modules[1].items[1].name == "add", "declaration missing from JSON model")
     assert(model.modules[1].items[1].params[1].name == "left", "parameter missing from JSON model")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A manifest's outDir says where its own format goes. Asking for another format
@@ -4017,7 +4017,7 @@ function M.anotherFormatDoesNotWriteOverTheConfiguredSite()
     assert(doc.build(dir, {include = {"src"}}, settings, {format = "json"}) == 0)
     assert(readFile(dir .. "/build/docs.json"), "json did not go to its own default")
     assert(readFile(dir .. "/site/index.html"), "json replaced the configured site")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 local ALIASED_PHASES = table.concat(
@@ -4053,7 +4053,7 @@ local function aliasModel(files)
     local dir = tempProject(files)
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "json", output = "api.json"}) == 0)
     local model = json.decode(readFile(dir .. "/api.json"))
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     local byName = {}
     for _, module in ipairs(model.modules) do
         byName[module.name] = module
@@ -4337,7 +4337,7 @@ function M.aPageDirectoryPublishesEveryDocumentAndGeneratesItsIndex()
         "a link between two documents was not rewritten to its route"
     )
     assert(not first:find("title: Proposal process", 1, true), "the frontmatter block was rendered as prose")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A tree of pages, published by being written rather than by being listed. The
@@ -4402,7 +4402,7 @@ function M.aPageTreePublishesEveryFileAtTheRouteItSitsAt()
         tour:find("Next", 1, true) and tour:find("Build system", 1, true),
         "the page order follows `order` rather than the directory listing"
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A collection is a tree the manifest already publishes another way, and a sweep
@@ -4431,7 +4431,7 @@ function M.aPageTreeLeavesACollectionToItsOwnEntry()
         not io.open(dir .. "/site/adrs/0001-process/index.html", "rb"),
         "the sweep published a collection document a second time"
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A directory names a sidebar section and a page inside it is a link in that
@@ -4482,7 +4482,7 @@ function M.aPageTreeSectionsDirectoriesRatherThanPages()
         select(2, nested:gsub(">Integrations</a>", "")) == 1,
         "the section index was repeated as an entry inside it: " .. sidebar
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.siteBuildRemovesFilesItNoLongerProduces()
@@ -4507,7 +4507,7 @@ function M.siteBuildRemovesFilesItNoLongerProduces()
         "the new site lost a current output"
     )
     currentOutput:close()
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- The record of the last build's files is read back from the output directory, which
@@ -4543,7 +4543,7 @@ function M.siteRemovalStaysInsideItsOutputDirectory()
         assert(handle, "a recorded path outside the site removed " .. name)
         handle:close()
     end
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.siteMatchesTheNuppdocPageModel()
@@ -5125,7 +5125,7 @@ function M.siteMatchesTheNuppdocPageModel()
         legacy:close()
     end
     assert(not legacy, "a module was given a redirect stub")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A generated page heads each declaration with its name and then the one word that
@@ -5927,7 +5927,7 @@ function M.tableBuiltinsUseFunctionCategoriesAndLuaBadges()
     assert(rendered:find('id="table.insert"', 1, true) and rendered:find('id="table.move"', 1, true))
     assert(rendered:find('id="table.Set"', 1, true))
     assert(not rendered:find(">Values</h3>", 1, true), "the rendered table page has a bogus Values category")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- Public descriptor types belong to their library pages.
@@ -6287,7 +6287,7 @@ function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch()
     local guide = readFile(dir .. "/site/guide/index.html")
     local guideSidebar = assert(guide:match('<aside class="nuppdoc%-sidebar".-</aside>'))
     assert(not guideSidebar:find('<details open', 1, true), "unrelated API or page branch starts open")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.builtinDeclarationsShareEveryModuleOutputWithOwnedMembers()
@@ -6481,7 +6481,7 @@ return zone
 
     assert(modules.ffi and not modules["string.buffer"] and not modules.jit and not modules["jit.vmdef"])
     assert(not modules.re and not modules.lpeg and not modules.number)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A route a page used to answer at keeps answering, by way of a stub that names
@@ -6541,7 +6541,7 @@ function M.aMovedPageLeavesAStubWhereItUsedToAnswer()
     -- and the pages themselves still answer where they say they do
     assert(readFile(dir .. "/site/guide/index.html"):find("Setup instructions", 1, true))
     assert(readFile(dir .. "/site/modules/math/index.html"):find("Prose above the generated API", 1, true))
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.publicAliasesProjectPrivateDeclarations()
@@ -6573,7 +6573,7 @@ end
     assert(not text:find("private token", 1, true), "a projected alias must preserve member privacy")
     assert(not text:find("# `package.internal.model`", 1, true), "the declaration file remains private")
     assert(not text:find("implementation.Message", 1, true), "the public declaration must not expose the import alias")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A projected declaration is published under the alias's name, so its signature has
@@ -6646,7 +6646,7 @@ return declared
         "a qualified mention of the projected declaration kept the implementation name"
     )
     assert(not text:find("record declared.Range", 1, true), "the projected declaration exposes the implementation name")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.plainContractsUsePublicNamesForImportedTypes()
@@ -6790,7 +6790,7 @@ end
     assert(submitted.signature == "@comptime function submitted<F>(value: F): typepack", submitted.signature)
     assert(submitted.comptimeKind == "function", "projection lost the compile-time phase")
     assert(submitted.annotations[1] == "@comptime", "projection lost the annotation")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.indexedProviderAliasesKeepTheirDeclaredFunctionContracts()
@@ -6874,7 +6874,7 @@ end
     local unknown = assert(items["api.unknown"])
     assert(unknown.kind == "variable", "an unresolved contract field acquired a callable signature")
     assert(unknown.signature == 'const unknown: contract.Provider.["missing"]', unknown.signature)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.gpuPublicPageExpandsItsExplicitAliases()
@@ -6947,7 +6947,7 @@ function M.gpuPublicPageExpandsItsExplicitAliases()
     for _, module in ipairs(model.modules) do
         assert(module.name ~= "nupp.gpu.contracts", "private GPU contracts must not be a public module")
     end
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.bytesAndIoPagesKeepStorageAndScalarContracts()
@@ -6995,7 +6995,7 @@ function M.bytesAndIoPagesKeepStorageAndScalarContracts()
     }) do
         assert(not text:find(hidden, 1, true), "I/O documentation exposes " .. hidden)
     end
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.coroutinePageDocumentsComputedPacksAndWorkerExamples()
@@ -7025,7 +7025,7 @@ function M.coroutinePageDocumentsComputedPacksAndWorkerExamples()
             assert(section:find("module example." .. example, 1, true), "missing " .. method .. " example: " .. example)
         end
     end
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.nestedAliasesShowTheirPublicContracts()
@@ -7135,7 +7135,7 @@ export type Process = implementation.Process
     local markdown = readFile(dir .. "/api.md")
     assert(not markdown:find("shared.Options", 1, true), markdown)
     assert(not markdown:find("shared.Exit", 1, true), markdown)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- Every module the site publishes says something. A page with neither a blurb nor a
@@ -7423,7 +7423,7 @@ end
     assert(text:find('require("package").Options(', 1, true), text)
     assert(text:find('name = name', 1, true), text)
     assert(not text:find('internal.model', 1, true), text)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.wrapsLongConstructorAndFunctionSignatures()

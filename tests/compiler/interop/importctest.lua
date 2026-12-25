@@ -96,7 +96,7 @@ end
 function M.inspectingAHeaderOutsideEveryRootNeedsNoModuleName()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "/project'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/project"))
     local header = assert(io.open(dir .. "/mini-2.h", "wb"))
     header:write(readFile(HERE .. "/fixtures/mini.h"))
     header:close()
@@ -106,7 +106,7 @@ function M.inspectingAHeaderOutsideEveryRootNeedsNoModuleName()
     local refused, written = runCli(dir .. "/project", "-o ../mini-2.nupp ../mini-2.h")
     assert(not written, "a written import still needs a module beneath a root")
     assertContains(refused, "beneath the project root")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.completeDirectDeclaratorsArePreserved()
@@ -142,7 +142,7 @@ end
 function M.staticInlineAndExplicitMacroBridgesCompileAndCall()
     local dir = os.tmpname()
     os.remove(dir)
-    os.execute("mkdir -p '" .. dir .. "'")
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local library = dir .. (darwin and "/libbridge.dylib" or "/libbridge.so")
     local text, warnings, details = importc.import(HERE .. "/fixtures/bridge.h", {
         module = "bridge",
@@ -194,7 +194,7 @@ function M.staticInlineAndExplicitMacroBridgesCompileAndCall()
     )
     testAssert.eq(scale(7), 21)
     testAssert.eq(clamp(20, 2, 9), 9)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.headerOnlyFunctionsHaveAnExplicitSkippedDisposition()
@@ -224,7 +224,7 @@ end
 local function scratchHeader(name, text)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local handle = assert(io.open(dir .. "/" .. name, "wb"))
     handle:write(text)
     handle:close()
@@ -249,7 +249,7 @@ function M.aMacroAfterAnEmptyMacroSurvives()
         ) .. "\n"
     )
     local text = assert(importc.import(path, {module = "guard"}))
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     assertContains(text, "local NUPP_GUARD_VERSION: number = 3")
     assertContains(text, "local NUPP_GUARD_LIMIT: number = 64")
     assert(not text:find("NUPP_GUARD_H", 1, true), "an empty macro is not a constant:\n" .. text)
@@ -282,7 +282,7 @@ function M.macroValuesFollowCSemantics()
         ) .. "\n"
     )
     local text = assert(importc.import(path, {module = "cvalues"}))
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     assertContains(text, "local CV_OCTAL: number = 420")
     assertContains(text, "local CV_HALF: number = 3")
     assertContains(text, "local CV_NEG_MOD: number = -1")
@@ -339,7 +339,7 @@ function M.theBridgeWrapsOnlyWhatThisPlatformCompiles()
     handle:write(details.bridgeSource)
     handle:close()
     local compiled = os.execute((CC .. " -fsyntax-only -I'%s' '%s'"):format(dir, source)) == 0
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     assert(compiled, "the generated bridge compiles:\n" .. details.bridgeSource)
 end
 
@@ -404,7 +404,7 @@ function M.anEnumMemberIsAcceptedWhereItsFunctionWantsIt()
     -- everywhere it appears, and the constant fits it without a cast.
     local dir = os.tmpname()
     os.remove(dir)
-    os.execute("mkdir -p '" .. dir .. "'")
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local f = assert(io.open(dir .. "/enums.nupp", "wb"))
     f:write(enumsImported())
     f:close()
@@ -418,7 +418,7 @@ function M.anEnumMemberIsAcceptedWhereItsFunctionWantsIt()
     local diags = check.check(result, "consumer.nupp", env)
     assert(#diags == 0, "consumer should check cleanly: " .. (diags[1] and diags[1].msg or ""))
 
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.aDeclarationTheParserRejectsCostsOnlyItself()
@@ -441,7 +441,7 @@ end
 local function scratchProject()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "/src'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/src"))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write('return {include = {"src"}}\n')
     manifest:close()
@@ -466,7 +466,7 @@ function M.theOutputPathNamesAFormattedModule()
     end
     local status = incli.run({"fmt", "--check", "src/mini.nupp"}, {cwd = dir})
     assert(status == 0, "fmt --check accepts what import-c wrote:\n" .. text)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- The output path names the module, so a path whose name is not luacase would write a
@@ -480,7 +480,7 @@ function M.anOutputPathThatIsNotLuacaseIsRefused()
     assertContains(output, "lowercase luacase, such as src/myheader.nupp")
     assertContains(output, "Try 'nupp help import-c'")
     assert(not io.open(dir .. "/src/My_Header.nupp", "rb"), "and nothing is written")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.bridgeWriteFailureDoesNotRestyleEarlierWarningsAsErrors()
@@ -489,7 +489,7 @@ function M.bridgeWriteFailureDoesNotRestyleEarlierWarningsAsErrors()
     end
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "/locked'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/locked"))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write('return {include = {"."}}\n')
     manifest:close()
@@ -508,7 +508,7 @@ static inline int nupp_inline_identity(int value) { return value; }
     assert(count == 1, "the import warning is printed once rather than replayed as an error: " .. output)
     assert(output:find("nupp: warning:", 1, true), "the original warning keeps warning severity: " .. output)
     assert(os.execute("chmod 755 '" .. dir .. "/locked'") == 0)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.typedefsAreDeclaredInTheOrderCCanReadThem()
@@ -681,7 +681,7 @@ function M.importedLayoutsMatchWhatTheCCompilerLaysOut()
 
     local dir = os.tmpname()
     os.remove(dir)
-    os.execute("mkdir -p '" .. dir .. "'")
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local handle = assert(io.open(dir .. "/layout.c", "wb"))
     handle:write(table.concat(probe, "\n"), "\n")
     handle:close()
@@ -692,7 +692,7 @@ function M.importedLayoutsMatchWhatTheCCompilerLaysOut()
     local pipe = assert(io.popen("'" .. dir .. "/layout'"))
     local compiled = pipe:read("*a")
     pipe:close()
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     testAssert.eq(declared, compiled, "the layout of the imported declarations")
 end
 
@@ -708,7 +708,7 @@ function M.consumerTypechecksAgainstImport()
     -- write the generated file where the module resolver will find it
     local dir = os.tmpname()
     os.remove(dir)
-    os.execute("mkdir -p '" .. dir .. "'")
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local f = assert(io.open(dir .. "/mini.nupp", "wb"))
     f:write(imported())
     f:close()
@@ -745,7 +745,7 @@ function M.consumerTypechecksAgainstImport()
     local typo = diagsOf(table.concat({"local mini = require('mini')", "mini.mini_addd(1, 2)",}, "\n"))
     assert(typo == "NUPP2004:2", "typo caught: " .. typo)
 
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 return M

@@ -68,7 +68,9 @@ print("workers ok", #ids)
 
 function M.aStampedBinaryRunsInstancesOfItselfOnWorkerThreads()
     local dir = tempProject({
-        ["nupp.lua"] = [[
+        [
+            "nupp.lua"
+        ] = [[
 return {include = {"src"}, build = {default = "app", targets = {app = {
     kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build",
 }}}}
@@ -81,7 +83,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         local output, ranOk = run(dir, EXECUTABLE)
         assert(ranOk and output == "workers ok\t6\n", "every worker replies: " .. output)
     end
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- The worker entry: each worker calls the module member its request names
@@ -203,23 +205,28 @@ local copied, why = pcall(lanes.request, JOBS, "square", {values = {function(): 
 print("request", copied, tostring(why):find("cannot copy task arguments", 1, true) ~= nil)
 ]==]
 
-local EXPECTED = table.concat({
-    "square\ttrue\t1\t49",
-    "describe\ttrue\tLANE\t10\tlane\t4\ttrue\ttrue",
-    "offset\ttrue\t42",
-    "fresh\ttrue\t1",
-    "nothing\ttrue\t1\tnil",
-    "fail\tfalse\ttrue\ttrue\ttrue",
-    "missing\tfalse\ttrue",
-    "refused\tfalse\ttrue",
-    "echo\ttrue\ttrue\t263",
-    "request\tfalse\ttrue",
-    "",
-}, "\n")
+local EXPECTED = table.concat(
+    {
+        "square\ttrue\t1\t49",
+        "describe\ttrue\tLANE\t10\tlane\t4\ttrue\ttrue",
+        "offset\ttrue\t42",
+        "fresh\ttrue\t1",
+        "nothing\ttrue\t1\tnil",
+        "fail\tfalse\ttrue\ttrue\ttrue",
+        "missing\tfalse\ttrue",
+        "refused\tfalse\ttrue",
+        "echo\ttrue\ttrue\t263",
+        "request\tfalse\ttrue",
+        "",
+    },
+    "\n"
+)
 
 function M.aStampedBinaryRunsModuleMembersOnWorkersInPlaceOfItsEntry()
     local dir = tempProject({
-        ["nupp.lua"] = [[
+        [
+            "nupp.lua"
+        ] = [[
 return {include = {"src"}, build = {default = "app", targets = {app = {
     kind = "binary", stub = "nupp", entries = {"nupp.internal.workerapp"}, outDir = "build",
 }}}}
@@ -233,7 +240,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         local output, ranOk = run(dir, EXECUTABLE)
         assert(ranOk and output == EXPECTED, "every worker runs its member: " .. output)
     end
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A closure literal written where a sendable function is taken is outlined
@@ -285,7 +292,9 @@ print(ok, problem:find("cannot copy task captures", 1, true) ~= nil)
 
 function M.aStampedBinaryRunsCapturingClosuresOnWorkers()
     local dir = tempProject({
-        ["nupp.lua"] = [[
+        [
+            "nupp.lua"
+        ] = [[
 return {include = {"src"}, build = {default = "app", targets = {app = {
     kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build",
 }}}}
@@ -300,7 +309,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         ranOk and output == "42\tlane!\t6\tx:true?\nfalse\ttrue\n",
         "captured closures run on workers and an uncopyable capture is refused: " .. output
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 return M

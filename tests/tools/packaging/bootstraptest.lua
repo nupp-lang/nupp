@@ -102,7 +102,7 @@ function M.aDamagedCachedStageZeroImageIsFetchedAgain()
     assert(out:find("fetching it again", 1, true), "the damage was not reported: " .. out)
     assert(readFile(cached) == planted, "the cached stage-zero image is still damaged")
 
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- Every resource the compiler carries is embedded verbatim, so a checkout that
@@ -373,7 +373,7 @@ function M.aPackagedCoreSeedInstallsColdAndRuns()
     assert(readFile(installed .. "/compiler.bundle") == readFile(dir .. "/pair/compiler.bundle"))
     assert(readFile(installed .. "/manifest.json"):find('"format": "nupp-core-seed-1"', 1, true))
     assert(install("/nonexistent", seed.sha256) == out, "the installed seed is not reused from the cache")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A compiler that loads libffi relative to itself takes it into its seed.
@@ -385,7 +385,7 @@ function M.aCoreSeedCarriesTheLibrariesBesideItsCompiler()
     local installed = out:match("([^\n]+)\n?$")
     assert(installed == dir .. "/toolchain/core-seed/" .. seed.sha256, "the seed did not install: " .. out)
     assert(readFile(installed .. "/lib/libnuppffi") == "a library\n", "the library did not install beside it")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- scripts/core-cli keeps its generations in a store worktrees share, by the
@@ -617,7 +617,7 @@ function M.coreCompilerGenerationsAreSharedBySources()
         assert(broken:find("running the last one that did", 1, true), broken)
         assert(builds() == 13, "only the builder tried")
     end)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     assert(ok, problem)
 end
 
@@ -842,7 +842,7 @@ local function buildASecondStage(pinned, handoff, repair)
             assert(readFile(cli .. "/builder") == nil, "an unpinned install has no pinned builder")
         end
     end)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     assert(ok, problem)
 end
 
@@ -851,7 +851,7 @@ function M.aCoreSeedArchiveWithAnotherDigestIsRefused()
     local out = install(seed.archive, string.rep("0", 64))
     assert(out:find("refusing to unpack it", 1, true), out)
     assert(readFile(dir .. "/toolchain/core-seed/" .. string.rep("0", 64) .. "/runtime") == nil)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.aCoreSeedArchiveWithAnUnnamedEntryIsRefused()
@@ -863,7 +863,7 @@ function M.aCoreSeedArchiveWithAnUnnamedEntryIsRefused()
     end)
     local out = install(archive, digest)
     assert(out:find("holds unexpected entries", 1, true), out)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.aCoreSeedItsManifestDoesNotDescribeIsRefused()
@@ -875,7 +875,7 @@ function M.aCoreSeedItsManifestDoesNotDescribeIsRefused()
     end)
     local out = install(archive, digest)
     assert(out:find("not the ones its manifest names", 1, true), out)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- Once the pins list a host in STAGE0_CORE_HOSTS, its stage zero is the core
@@ -894,7 +894,7 @@ function M.aFlippedHostsStageZeroIsNeverTheVmSeed()
     local out, ok = capture(("%s '%s/scripts/toolchain' stage0-seed 2>&1"):format(env, dir))
     assert(not ok, "a flipped host with no core seed pinned found a stage zero: " .. out)
     assert(out:find("no core seed is pinned", 1, true), out)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.anExternalBuilderOnlySelectsACompatibleResult()

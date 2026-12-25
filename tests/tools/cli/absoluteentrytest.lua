@@ -5,11 +5,11 @@ local incli = require("helpers.incli")
 local function tempProject(files)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p " .. string.format("%q", dir)) == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     for name, source in pairs(files) do
         local sub = name:match("^(.*)/[^/]+$")
         if sub then
-            assert(os.execute("mkdir -p " .. string.format("%q", dir .. "/" .. sub)) == 0)
+            assert(require("nupp.compiler.fs").mkdir(dir .. "/" .. sub))
         end
         local file = assert(io.open(dir .. "/" .. name, "wb"))
         file:write(source)
@@ -42,7 +42,7 @@ print(value)
     assert(relative == "inside\n", "the package may import its internal module: " .. relative)
     local absolute = capture(dir, {"run", dir .. "/src/example/main.nupp"})
     assert(absolute == "inside\n", "an absolute entry path keeps the same package identity: " .. absolute)
-    os.execute("rm -rf " .. string.format("%q", dir))
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.runPassesEveryArgumentToTheEntry()
@@ -54,7 +54,7 @@ print(io.cli.args[0], io.cli.args[1])
 ]],
     })
     local actual = capture(dir, {"run", "src/main.nupp", "one", "two words", ""})
-    os.execute("rm -rf " .. string.format("%q", dir))
+    require("helpers.scratchdir").remove(dir)
     assert(actual == "3\tone\ttwo words\t\nsrc/main.nupp\tone\n", actual)
 end
 

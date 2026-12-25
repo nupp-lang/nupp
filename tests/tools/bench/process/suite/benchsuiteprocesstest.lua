@@ -70,7 +70,7 @@ function M.suitesExpandParametersAndRequireOneSelectedPair()
     assert(#measurement.samplesMs >= 3, "raw normalized samples are retained")
     assert(measurement.meanMs ~= nil and measurement.stdevMs ~= nil, "summary statistics are retained")
 
-    os.execute(("rm -rf %q"):format(working))
+    require("helpers.scratchdir").remove(working)
 end
 
 return M

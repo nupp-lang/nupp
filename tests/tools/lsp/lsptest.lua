@@ -55,7 +55,7 @@ local function scratchRoot()
     end
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write('return {include = {"."}}\n')
     manifest:close()
@@ -220,13 +220,13 @@ end
 local function makeDir()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     return dir
 end
 
 local function writeInto(dir, name, text)
     local parent = dir .. "/" .. (name:match("^(.*)/[^/]+$") or ".")
-    assert(os.execute("mkdir -p '" .. parent .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(parent))
     local file = assert(io.open(dir .. "/" .. name, "wb"))
     file:write(text)
     file:close()
@@ -493,7 +493,7 @@ function M.aLoneCarriageReturnEndsALine()
 
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local uri = fileUri(dir .. "/cronly.nupp")
     local out = runSession(
         {
@@ -515,7 +515,7 @@ function M.aLoneCarriageReturnEndsALine()
         },
         dir
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     local published = diagnosticsFor(out, uri)
     local last = published[#published] or {}
     local found = nil
@@ -584,7 +584,7 @@ function M.anAbsolutePathUnderARelativeRootReusesItsGraph()
     local pwd = assert(io.popen("pwd")):read("*l")
     local relative = "build/lsp-root-probe"
     local dir = pwd .. "/" .. relative
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     writeInto(dir, "nupp.lua", 'return {include = {"src"}}\n')
     writeInto(dir, "src/inside.nupp", "local inside = {}\n\nreturn inside\n")
     writeInto(dir, "probe.nupp", "local value = 1\nreturn value\n")
@@ -606,7 +606,7 @@ function M.anAbsolutePathUnderARelativeRootReusesItsGraph()
         params = {textDocument = {uri = uri}, position = {line = 1, character = 8}}
     })
     local answer = client.answer(2)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     assert(
         answer.result and answer.result.root == relative,
         "the relative root answers for its absolute paths: " .. json.encode(answer)
@@ -616,7 +616,7 @@ end
 function M.projectExportDefinitionAndCompletion()
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(os.execute("mkdir -p '" .. projectDir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(projectDir))
     local modelPath = projectDir .. "/model.nupp"
     local modelFile = assert(io.open(modelPath, "wb"))
     modelFile:write("local record ProjectRecord\n   id: uint32\nend\n")
@@ -661,7 +661,7 @@ function M.projectExportDefinitionAndCompletion()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local location = responseWithId(out, 10).result
     assert(location.uri == fileUri(modelPath), "project definition URI")
@@ -724,7 +724,7 @@ function M.comptimeHoverAndCompletionExposeOnlyEvaluatorState()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local hover = responseWithId(out, 10).result
     assertContains(hover.contents.value, "comptime: \"4\"", "comptime result type")
@@ -787,7 +787,7 @@ function M.comptimeTypeIntrinsicsCompleteOnTheirCanonicalNamespaces()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local members = {}
     for _, item in ipairs(responseWithId(out, 10).result) do
@@ -845,7 +845,7 @@ function M.queuedRequestsCanBeCancelledWhileComptimeIsInFlight()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
     assert(responseWithId(out, 10).error.code == -32800, "queued request is answered as cancelled")
 end
 
@@ -882,7 +882,7 @@ function M.compilerWorkStopsAtACheckpointWhenTheRequestIsCancelled()
     local cancelled = references(10)
     host.onPump = nil
     local completed = references(11)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 
     assert(
         cancelled.error and cancelled.error.code == -32800,
@@ -928,7 +928,7 @@ function M.anAnswerOvertakenByAnEditIsDiscarded()
     local overtaken = references(10)
     host.onPump = nil
     local current = references(11)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 
     assert(
         overtaken.error and overtaken.error.code == -32801,
@@ -979,7 +979,7 @@ function M.hoverOnALocalFunctionNameShowsItsSignature()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local signature = "function(name: string): string"
     assertContains(responseWithId(out, 10).result.contents.value, signature, "hover on the declaration")
@@ -1034,7 +1034,7 @@ function M.hoverAndInspectExposeAutomaticCleanup()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local hover = responseWithId(out, 10).result
     assertContains(hover.contents.value, "handle: Handle", "hover leads with the ordinary representation")
@@ -1062,7 +1062,7 @@ end
 function M.republishesDependentDiagnostics()
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(os.execute("mkdir -p '" .. projectDir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(projectDir))
     local modelUri = fileUri(projectDir .. "/model.nupp")
     local consumerUri = fileUri(projectDir .. "/consumer.nupp")
     local consumer = table.concat(
@@ -1116,7 +1116,7 @@ function M.republishesDependentDiagnostics()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local diagnostics = diagnosticsFor(out, consumerUri)
     assert(#diagnostics == 3, "consumer diagnostics published on open and two interface changes")
@@ -1211,7 +1211,7 @@ function M.theLaunchRootAndTheClientFolderAreOneFolder()
         input[#input + 1] = frame(message)
     end
     local out = inlsp.serve(".", {table.concat(input)}, {cwd = dir})
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     local published = diagnosticsFor(out, uri)
     assert(#published > 0, "diagnostics published for the opened file:\n" .. out)
     assert(#published[#published] == 0, "one folder, no duplicate providers:\n" .. json.encode(published[#published]))
@@ -1270,7 +1270,7 @@ function M.aDocumentOutsideTheWorkspaceIsStillChecked()
         {jsonrpc = "2.0", id = 2, method = "shutdown"},
         {jsonrpc = "2.0", method = "exit"},
     })
-    os.execute("rm -rf '" .. outside .. "'")
+    require("helpers.scratchdir").remove(outside)
 
     local published = diagnosticsFor(out, uri)
     assert(#published >= 2, "a document outside the workspace is published at all: " .. tostring(#published))
@@ -1313,7 +1313,7 @@ function M.crossFileDiagnosticsPublishRelatedInformation()
     assert(diagnostic and diagnostic.code == "NUPP2102", "ambiguous type is published")
     assert(#(diagnostic.relatedInformation or {}) == 2, "both declarations reach LSP related information")
     assert(diagnostic.message:find("help:", 1, true), "LSP message preserves repair help")
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 end
 
 function M.definitionLocations()
@@ -2133,7 +2133,7 @@ end
 function M.qualifiedMembersNavigateAcrossFiles()
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(os.execute("mkdir -p '" .. projectDir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(projectDir))
     local shapesPath = projectDir .. "/shapes.nupp"
     local shapes = table.concat(
         {
@@ -2181,7 +2181,7 @@ function M.qualifiedMembersNavigateAcrossFiles()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local location = responseWithId(out, 10).result
     assert(location, "qualified member definition missing")
@@ -2203,7 +2203,7 @@ end
 function M.reportsAMissingRequireGentlyWhileEditing()
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(os.execute("mkdir -p '" .. projectDir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(projectDir))
     local modPath = projectDir .. "/mathutil.nupp"
     local modFile = assert(io.open(modPath, "wb"))
     modFile:write(
@@ -2234,7 +2234,7 @@ function M.reportsAMissingRequireGentlyWhileEditing()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local published = diagnosticsFor(out, uri)
     local last = published[#published]
@@ -2249,7 +2249,7 @@ end
 function M.renamesTheMemberAndNotItsTable()
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(os.execute("mkdir -p '" .. projectDir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(projectDir))
     local uri = fileUri(projectDir .. "/shapes.nupp")
     local source = "local shapes = {}\n\nrecord shapes.Point\n   x: number\nend\n"
         .. "\nlocal p: shapes.Point = shapes.Point(x = 1)\n\nreturn shapes\n"
@@ -2273,7 +2273,7 @@ function M.renamesTheMemberAndNotItsTable()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local edits = responseWithId(out, 10).result.changes[uri]
     assert(edits and #edits > 0, "rename produced no edits")
@@ -2294,7 +2294,7 @@ end
 function M.refusesARenameThatWouldRebindAName()
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(os.execute("mkdir -p '" .. projectDir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(projectDir))
     local cases = {
         -- the later declaration captures the renamed one's use
         {
@@ -2373,7 +2373,7 @@ function M.refusesARenameThatWouldRebindAName()
     messages[#messages + 1] = {jsonrpc = "2.0", id = 2, method = "shutdown"}
     messages[#messages + 1] = {jsonrpc = "2.0", method = "exit"}
     local out = runSession(messages, projectDir)
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     for index, case in ipairs(cases) do
         local response = responseWithId(out, 10 + index)
@@ -2394,7 +2394,7 @@ end
 function M.renamesAcrossFilesTheEditorHasNotOpened()
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(os.execute("mkdir -p '" .. projectDir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(projectDir))
     local declaration = "global record Point\n   x: number\nend\n"
 
     local function writeFile(name, text)
@@ -2453,7 +2453,7 @@ function M.renamesAcrossFilesTheEditorHasNotOpened()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local edited = {}
     for uri, edits in pairs(responseWithId(out, 10).result.changes) do
@@ -2482,7 +2482,7 @@ end
 function M.refusesToRenameASymbolTheProjectDoesNotDeclare()
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(os.execute("mkdir -p '" .. projectDir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(projectDir))
     local uri = fileUri(projectDir .. "/use.nupp")
     local source = "local text: string = tostring(1)\n"
     local out = runSession(
@@ -2510,7 +2510,7 @@ function M.refusesToRenameASymbolTheProjectDoesNotDeclare()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     assert(responseWithId(out, 10).error, "the rename is refused")
     assert(
@@ -2590,7 +2590,7 @@ function M.completionAfterAModuleDotOffersOnlyItsMembers()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local labels, byName = {}, {}
     for _, item in ipairs(responseWithId(out, 10).result) do
@@ -2687,7 +2687,7 @@ function M.completionAfterAValueDotOffersItsFields()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local fields = {}
     for _, item in ipairs(responseWithId(out, 10).result) do
@@ -2738,7 +2738,7 @@ function M.completionFiltersLexicalScopesAndBuildsCallableSnippets()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local byName = {}
     for _, item in ipairs(responseWithId(out, 10).result) do
@@ -2799,7 +2799,7 @@ function M.completionOffersCdefMembersAndRequirePaths()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local cMembers = {}
     for _, item in ipairs(responseWithId(out, 10).result) do
@@ -2877,7 +2877,7 @@ function M.completionInATypePositionOffersOnlyTypes()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local labels, seen = {}, {}
     for _, item in ipairs(responseWithId(out, 10).result) do
@@ -2912,14 +2912,14 @@ end
 local function withFiles(files, callback)
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(os.execute("mkdir -p '" .. projectDir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(projectDir))
     for name, text in pairs(files) do
         local file = assert(io.open(projectDir .. "/" .. name, "wb"))
         file:write(text)
         file:close()
     end
     local ok, result = pcall(callback, projectDir)
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
     if not ok then
         error(result, 0)
     end
@@ -3406,7 +3406,7 @@ function M.watchedFileCreationJoinsTheProject()
         },
         rootDir
     )
-    os.execute("rm -rf '" .. rootDir .. "'")
+    require("helpers.scratchdir").remove(rootDir)
 
     assert(#responseWithId(out, 10).result == 0, "a file that does not exist yet is nobody's reference")
     assert(#responseWithId(out, 11).result == 1, "and once created it is a file the rename would have to edit")
@@ -3452,7 +3452,7 @@ function M.watchedFileChangeRechecksOpenDependents()
         },
         rootDir
     )
-    os.execute("rm -rf '" .. rootDir .. "'")
+    require("helpers.scratchdir").remove(rootDir)
 
     local published = diagnosticsFor(out, uri)
     assert(#published >= 2, "the open dependent is republished")
@@ -3494,7 +3494,7 @@ function M.watchedFileDeletionLeavesTheProject()
         },
         rootDir
     )
-    os.execute("rm -rf '" .. rootDir .. "'")
+    require("helpers.scratchdir").remove(rootDir)
 
     local published = diagnosticsFor(out, uri)
     assert(#published >= 2, "the open dependent is republished")
@@ -3539,7 +3539,7 @@ function M.watchedFileEventsOutsideTheProjectAreIgnored()
         },
         rootDir
     )
-    os.execute("rm -rf '" .. rootDir .. "'")
+    require("helpers.scratchdir").remove(rootDir)
 
     assert(not responseWithId(out, 10).error, "the session survives events it has nothing to do with")
     local published = diagnosticsFor(out, uri)
@@ -3614,7 +3614,7 @@ function M.semanticTokenDeltasDescribeOnlyWhatChanged()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local first = responseWithId(out, 10).result
     assert(first.resultId == "1", "the first answer is a revision to ask about")
@@ -3681,7 +3681,7 @@ function M.semanticTokensForARangeAreEncodedFromTheRange()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local tokens = decodeSemantic(responseWithId(out, 10).result.data)
     assert(#tokens > 0, "the range has tokens in it")
@@ -3736,7 +3736,7 @@ function M.formattingAnswersWithTheLinesThatChanged()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local edits = responseWithId(out, 10).result
     assert(#edits == 2, "two lines changed far apart, so two edits: " .. tostring(#edits))
@@ -3780,7 +3780,7 @@ function M.formattingHonorsAManifestThatTurnsMethodParensOff()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local edits = responseWithId(out, 10).result
     assert(#edits == 0, "the manifest's default leaves the sugar formatted, so nothing to edit")
@@ -3828,7 +3828,7 @@ function M.rangeFormattingRefusesEditsThatReachPastTheSelection()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     assert(#responseWithId(out, 10).result == 0, "a run reaching past the selection is not offered")
     assert(#responseWithId(out, 11).result == 1, "and is offered once the selection covers it")
@@ -3886,7 +3886,7 @@ local function outlineSession(requests, drive)
     messages[#messages + 1] = {jsonrpc = "2.0", id = 2, method = "shutdown"}
     messages[#messages + 1] = {jsonrpc = "2.0", method = "exit"}
     local out = (drive or runSession)(messages, projectDir)
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     return out
 end
@@ -3955,7 +3955,7 @@ function M.workspaceSymbolsFindDeclarationsAcrossTheProject()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local found = {}
     for _, symbol in ipairs(responseWithId(out, 10).result) do
@@ -4077,7 +4077,7 @@ end
 local function tempProject()
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(os.execute("mkdir -p '" .. projectDir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(projectDir))
     return projectDir
 end
 
@@ -4222,7 +4222,7 @@ return inspected, kind, fields, shown
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local hoverResponse = responseWithId(out, 10)
     assert(hoverResponse.result, "generated hover failed: " .. json.encode(hoverResponse))
@@ -4414,7 +4414,7 @@ function M.codeActionRewritesElseIf()
         positionOf(source, "else -- try"),
         "write `elseif`"
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     assert(#actions == 1, "the nested branch has one direct rewrite")
     assert(actions[1].kind == "quickfix", "the rewrite is a diagnostic quick fix")
@@ -4432,7 +4432,7 @@ end
 function M.codeActionImportsInlineModulePaths()
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
-    assert(os.execute("mkdir -p '" .. projectDir .. "/app'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(projectDir .. "/app"))
     writeFile(
         projectDir .. "/app/files.nupp",
         "module app.files\n\nexport function read(path: string): string\n    return path\nend\n"
@@ -4445,7 +4445,7 @@ function M.codeActionImportsInlineModulePaths()
         positionOf(source, 'app.files.read("b")'),
         "import module paths"
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     assert(#actions == 1 and actions[1].kind == "quickfix", "one quick fix for the path under the cursor")
     assert(actions[1].diagnostics[1].code == "NUPP2520", "the action carries the lint's diagnostic")
@@ -4472,7 +4472,7 @@ function M.codeActionOffersEveryVisibilityADeclarationCouldHave()
         {line = 3, character = 8},
         "attach it to shapes"
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     local titles = {}
     for _, action in ipairs(actions) do
@@ -4505,7 +4505,7 @@ function M.codeActionDropsTheModifierThatSaysItTwice()
         positionOf(source, "Point"),
         "drop `local`"
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     assert(#actions == 1, "one fix, and it is not a choice between two programs")
     assert(actions[1].diagnostics[1].code == "NUPP2119", "the fix carries the diagnostic it discharges")
@@ -4533,7 +4533,7 @@ function M.codeActionAddsTheMissingRequire()
         {line = 3, character = 20},
         "require(\"mathutil\")"
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     assert(#actions == 1, "one module of that name, one fix")
     assert(actions[1].diagnostics[1].code == "NUPP2120", "the fix carries the diagnostic it discharges")
@@ -4562,7 +4562,7 @@ function M.codeActionQualifiesATypeThroughItsModule()
         {line = 2, character = 10},
         "use geometry.Point"
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     assert(#actions == 1, "the module is already required, so there is one fix")
     assert(actions[1].diagnostics[1].code == "NUPP2101", "the fix carries the diagnostic it discharges")
@@ -4586,7 +4586,7 @@ function M.codeActionRequiresAndQualifiesTogether()
         {line = 0, character = 10},
         "require(\"shapes\") and use shapes.Point"
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     assert(
         #actions == 1 and #actions[1].edit.changes[uri] == 2,
@@ -4689,7 +4689,7 @@ function M.codeLensesAreEmptyForAClientThatNamedNoCommand()
         "textDocument/codeLens",
         {}
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
     test.eq(capabilities.codeLensProvider, nil)
     test.eq(#lenses, 0)
 end
@@ -4700,7 +4700,7 @@ function M.artifactDiscoveryNamesTheFunctionTheCursorIsIn()
     local result = artifactSession(projectDir, "inspect.nupp", ARTIFACT_SOURCE, "nupp/artifacts", {
         position = positionOf(ARTIFACT_SOURCE, "total = total")
     })
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
     local kinds = {}
     for _, entry in ipairs(result.artifacts) do
         kinds[entry.kind] = entry
@@ -4719,7 +4719,7 @@ function M.artifactDiscoveryOutsideAFunctionStillOffersTheFile()
     local result = artifactSession(projectDir, "outside.nupp", ARTIFACT_SOURCE, "nupp/artifacts", {
         position = positionOf(ARTIFACT_SOURCE, "return scale")
     })
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
     assert(#result.artifacts > 0, "the file's artifacts are still offered")
     test.eq(result["function"], nil)
 end
@@ -4731,7 +4731,7 @@ function M.theImageArtifactMapsItsRowsToSourceLines()
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
     local result = artifactSession(projectDir, "lowered.nupp", ARTIFACT_SOURCE, "nupp/artifact", {kind = "image"})
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
     assert(result.available, "the file lowers: " .. json.encode(result.unavailable or {}))
     test.eq(result.kind, "image")
     test.eq(result.languageId, "nupp-image")
@@ -4752,7 +4752,7 @@ function M.artifactsLowerTheBufferRatherThanTheFileOnDisk()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
     writeFile(projectDir .. "/unsaved.nupp", "return 'onDisk'\n")
     local result = artifactSession(projectDir, "unsaved.nupp", "return 'inBuffer'\n", "nupp/artifact", {kind = "image"})
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
     assert(result.available, "the buffer lowers")
     assertContains(result.text, "inBuffer", "the buffer's text is what was lowered")
     assert(not result.text:find("onDisk", 1, true), "the file on disk is not what was lowered")
@@ -4786,7 +4786,7 @@ function M.anUnresolvableArtifactSaysWhyRatherThanComingBackEmpty()
     local result = artifactSession(projectDir, "broken.nupp", "local value: integer = \n", "nupp/artifact", {
         kind = "image"
     })
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
     test.eq(result.available, false)
     test.eq(result.unavailable.reason, "not-lowered")
     assert(result.unavailable.detail, "an unavailable artifact says what stopped it")
@@ -4797,7 +4797,7 @@ function M.anUnknownArtifactKindIsRefusedByName()
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
     local result = artifactSession(projectDir, "kind.nupp", ARTIFACT_SOURCE, "nupp/artifact", {kind = "wgsl"})
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
     test.eq(result.available, false)
     test.eq(result.unavailable.reason, "unknown-kind")
 end
@@ -4815,7 +4815,7 @@ function M.codeLensesOfferOneInspectPerFunction()
     local lenses, _, capabilities = artifactSession(projectDir, "lenses.nupp", source, "textDocument/codeLens", {}, {
         artifacts = {inspectCommand = "demo.inspect"}
     })
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
     assert(capabilities.codeLensProvider, "a client that named a command is offered lenses")
     local names = {}
     for _, lens in ipairs(lenses) do
@@ -5000,7 +5000,7 @@ local function playRecording(recording, mode)
             "the server raised while replaying: " .. canonical(message.error)
         )
     end
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
 
     return table.concat(settled, "\n\n"), table.concat(answers, "\n")
 end
@@ -5048,7 +5048,7 @@ end
 function M.plansAnnotatedLuaWithoutClaimingTheLuaDocument()
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(os.execute("mkdir -p '" .. projectDir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(projectDir))
     local uri = fileUri(projectDir .. "/legacy.lua")
     local source = "---@param value integer\n---@return integer\n"
         .. "local function keep(value) return value end\nreturn keep\n"
@@ -5066,7 +5066,7 @@ function M.plansAnnotatedLuaWithoutClaimingTheLuaDocument()
         },
         projectDir
     )
-    os.execute("rm -rf '" .. projectDir .. "'")
+    require("helpers.scratchdir").remove(projectDir)
     local result = responseWithId(out, 10).result
     assert(result and result.ok, "migration request failed")
     assert(result.destinationUri:match("legacy%.nupp$"))

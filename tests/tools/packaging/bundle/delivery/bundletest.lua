@@ -101,7 +101,7 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
     -- Taken now, run in the last phase with this project deleted out from under it.
     local elsewhere = os.tmpname()
     os.remove(elsewhere)
-    assert(os.execute("mkdir -p '" .. elsewhere .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(elsewhere))
     local relocated = copyProgram(dir, elsewhere)
 
     -- Byte-identical across builds. The packaging fixpoint rests on this, and a
@@ -109,7 +109,7 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
     -- reproduces once a week. The output directory goes first, so nothing is
     -- reused: the ordering has to be decided by the bundler rather than by
     -- whatever order the last build left behind.
-    os.execute("rm -rf '" .. dir .. "/build'")
+    require("helpers.scratchdir").remove(dir .. "/build")
     local rebuilt, rebuiltOk = run(dir, "'" .. NUPP .. "' build")
     assert(rebuiltOk, "the discarded output directory builds again" .. where .. ": " .. rebuilt)
     assert(first == programBytes(dir), "two cold builds produce the same program" .. where)
@@ -118,7 +118,7 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
     -- trees are full of .lua that is examples, tests and scripts, some of which is
     -- not a valid module -- so a program carries what the build compiled, not
     -- what it finds. This one arrives after the fact, the way a native build's does.
-    assert(os.execute("mkdir -p '" .. dir .. "/build/native/examples'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/build/native/examples"))
     local intruder = assert(io.open(dir .. "/build/native/examples/tool.lua", "wb"))
     intruder:write("#!/usr/bin/env lua\nprint('not a module')\n")
     intruder:close()
@@ -138,11 +138,11 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
     local rewritten = assert(io.open(dir .. "/nupp.lua", "wb"))
     rewritten:write(reaching)
     rewritten:close()
-    assert(os.execute("mkdir -p '" .. dir .. "/extra'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/extra"))
     local loose = assert(io.open(dir .. "/extra/loose.txt", "wb"))
     loose:write("not reachable\n")
     loose:close()
-    os.execute("rm -rf '" .. dir .. "/build'")
+    require("helpers.scratchdir").remove(dir .. "/build")
     local reported, reportedOk = run(dir, "'" .. NUPP .. "' build")
     assert(reportedOk, "the build still succeeds with an unreachable resource" .. where .. ": " .. reported)
     assert(
@@ -158,14 +158,14 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone()
 
     -- Nothing beside it. A program that still needed its build tree would be one
     -- file in name only, and the failure would be somebody else's, later.
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     local alone, aloneOk = run(elsewhere, relocated)
     assert(aloneOk, "the copy runs with its whole project deleted (copied to " .. elsewhere .. "): " .. alone)
     assert(
         alone:find("hello, world", 1, true) and alone:find("carried along", 1, true),
         "modules and resources both survived the move (copied to " .. elsewhere .. "): " .. alone
     )
-    os.execute("rm -rf '" .. elsewhere .. "'")
+    require("helpers.scratchdir").remove(elsewhere)
 end
 
 function M.aCoroutineOnlyTaskBundleDoesNotAcquireWorkersOrTime()
@@ -192,7 +192,7 @@ print(answer)
     assert(ok, "the coroutine-only task program builds: " .. out)
     local ran, ranOk = run(dir, EXECUTABLE)
     assert(ranOk and ran == "42\n", "the standalone task program runs: " .. ran)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 local SNAPSHOT_PATH = "src/nupp/internal/snapshotapp.nupp"
@@ -269,7 +269,7 @@ function M.packagedSnapshotsRestoreClosureIdentityInAnotherProcess()
     assert(savedOk and saved == "saved closure\n", "the first process saved a closure: " .. saved)
     local restored, restoredOk = run(dir, EXECUTABLE)
     assert(restoredOk and restored == "restored closure\n", "the next process restored it: " .. restored)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 local DURABLE_SNAPSHOT_PROGRAM = [[
@@ -348,7 +348,7 @@ function M.packagedDurableSnapshotHooksRunOnAnIsolatedCopy()
     assert(builtOk, "the durable snapshot binary builds: " .. built)
     local saved, savedOk = run(dir, EXECUTABLE)
     assert(savedOk and saved == "isolated durable save\n", saved)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.packagedCheckpointResumesACoroutineInAnotherProcess()
@@ -464,14 +464,14 @@ end
     assert(savedOk and saved == "saved continuation\n", saved)
     local restored, restoredOk = run(dir, EXECUTABLE)
     assert(restoredOk and restored == "restored continuation\n", restored)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.runDurableSnapshotHooksReplayLoadedCodeInTheScratchInstance()
     local dir = snapshotProject(DURABLE_SNAPSHOT_PROGRAM)
     local saved, ok = run(dir, "'" .. NUPP .. "' run " .. SNAPSHOT_PATH)
     assert(ok and saved == "isolated durable save\n", saved)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.aFileCheckpointReopensWithoutTruncatingAndRefusesChangedContents()
@@ -545,7 +545,7 @@ end
     changed:close()
     local refused, refusedOk = run(dir, EXECUTABLE)
     assert(refusedOk and refused == "refused changed file\n", refused)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.supervisedCoreReplacesAndForksAProgressingGame()
@@ -627,7 +627,7 @@ print("supervised core checkpoint")
     assert(builtOk, "the supervised core binary builds: " .. built)
     local output, ran = run(dir, EXECUTABLE)
     assert(ran and output == "supervised core checkpoint\n", output)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.supervisedCoreReopensAFileWhenReplacingItsGame()
@@ -718,7 +718,7 @@ print("supervised file checkpoint")
     assert(builtOk, "the supervised file binary builds: " .. built)
     local output, ran = run(dir, EXECUTABLE)
     assert(ran and output == "supervised file checkpoint\n", output)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.packagedCheckpointDistinguishesSameNamedRecords()
@@ -787,7 +787,7 @@ end
     assert(savedOk and saved == "saved two record declarations\n", saved)
     local restored, restoredOk = run(dir, EXECUTABLE)
     assert(restoredOk and restored == "restored two record declarations\n", restored)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.supervisedCoreRestoresABufferedLuaFile()
@@ -870,7 +870,7 @@ print("supervised buffered file checkpoint")
     assert(builtOk, "the supervised buffered file binary builds: " .. built)
     local output, ran = run(dir, EXECUTABLE)
     assert(ran and output == "supervised buffered file checkpoint\n", output)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.supervisedCoreRestoresTheClockAndPendingTimer()
@@ -949,7 +949,7 @@ print("supervised clock checkpoint")
     assert(builtOk, "the supervised clock binary builds: " .. built)
     local output, ran = run(dir, EXECUTABLE)
     assert(ran and output == "supervised clock checkpoint\n", output)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.supervisedCoreRefusesAnOpenSocket()
@@ -1015,7 +1015,7 @@ print("live socket refused")
     assert(builtOk, "the supervised socket binary builds: " .. built)
     local output, ran = run(dir, EXECUTABLE)
     assert(ran and output == "live socket refused\n", output)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.runSnapshotsRestoreLoadedClosuresOnlyWithTheSameCode()
@@ -1031,7 +1031,7 @@ function M.runSnapshotsRestoreLoadedClosuresOnlyWithTheSameCode()
     source:close()
     local changed, changedOk = run(dir, command)
     assert(not changedOk and changed:find("snapshot: function/compiler digest changed", 1, true), changed)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.aBundleCarriesTheRockModulesItWasToldTo()
@@ -1054,7 +1054,7 @@ function M.aBundleCarriesTheRockModulesItWasToldTo()
     local ran, ranOk = run(dir, "LUA_PATH= LUA_CPATH= " .. EXECUTABLE)
     assert(ranOk, "the program runs with nothing on its path: " .. ran)
     assert(ran:find("answer 42", 1, true), "the rock's module came with it: " .. ran)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.theStandardLibrarySurfaceIsTypedAndOwnedOutsideThisTree()
@@ -1149,7 +1149,7 @@ return true
         acquiredOk and acquired == "hello\n\n",
         "the standard-library private cleanup links and runs" .. where .. ": " .. acquired
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.aBinaryNamesTheNuppRuntimeAsItsStub()
@@ -1167,7 +1167,7 @@ return {
         ["src/main.nupp"] = "return 42\n",
     })
     local out, ok = run(dir, "'" .. NUPP .. "' build")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     assert(not ok and out:find('stub must be "nupp"', 1, true), "a foreign stub is refused: " .. out)
 end
 

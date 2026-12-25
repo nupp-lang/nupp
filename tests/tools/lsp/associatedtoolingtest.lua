@@ -33,7 +33,7 @@ end
 local function project(source)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     write(dir .. "/nupp.lua", 'return {include = {"."}}\n')
     write(dir .. "/sample.nupp", source)
 
@@ -41,7 +41,7 @@ local function project(source)
 end
 
 local function remove(dir)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 local function definition(dir, line, column)

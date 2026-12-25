@@ -34,7 +34,7 @@ function M.gpuCostFilesAreUniqueAcrossForksAndCandidates()
         end
     end
     testAssert.eq(count, 4, "both forks of both candidates have separate outputs")
-    os.execute(("rm -rf %q"):format(working))
+    require("helpers.scratchdir").remove(working)
 end
 
 return M

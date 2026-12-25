@@ -42,7 +42,7 @@ end
         output == "mixed native provider\n",
         "one exact-feature provider serves the complete native closure: " .. output
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 return M

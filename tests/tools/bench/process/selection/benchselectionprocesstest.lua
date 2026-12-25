@@ -90,7 +90,7 @@ function M.eachSelectorNarrowsOnItsOwn()
         assert(name:find("size=1$") ~= nil, "--parameter selected " .. name .. ", which is not that parameter")
     end
 
-    os.execute(("rm -rf %q"):format(working))
+    require("helpers.scratchdir").remove(working)
 end
 
 return M

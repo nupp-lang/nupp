@@ -72,7 +72,7 @@ end
 
 local function writeFile(path, text)
     local parent = assert(path:match("^(.*)[/\\]"))
-    assert(os.execute("mkdir -p '" .. parent .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(parent))
     local file = assert(io.open(path, "wb"))
     file:write(text)
     file:close()
@@ -81,7 +81,7 @@ end
 local function temporary()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
 
     return dir
 end
@@ -116,7 +116,7 @@ function M.theProjectWalkNeverListsTheOutputDirectory()
     end)
     files.list = list
     assert(ok, result)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 
     local outDir = dir .. "/build"
     for _, path in ipairs(listed) do
@@ -262,7 +262,7 @@ local function checkerAllocation(count)
         return (collectgarbage("count") - before) * 1024
     end)
     collectgarbage("restart")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     assert(ok, result)
 
     return result
@@ -324,7 +324,7 @@ function M.anEditRechecksOnlyWhatItCanReach()
     local body = compiledModules(dir)
     writeFile(main, original .. "\nexport function added(): number\n    return 2\nend\n")
     local interface = compiledModules(dir)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 
     assert(cold == 12, "the first check checks every module: " .. tostring(cold))
     assert(unchanged == 0, "an unchanged project checks nothing: " .. tostring(unchanged))
@@ -351,7 +351,7 @@ function M.aStampedHelloWorldStaysSmall()
     local out = buildOutput(dir, "build")
     local windows = package.config:sub(1, 1) == "\\"
     local binary = readFile(dir .. (windows and "/build/app.exe" or "/build/app"))
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     assert(binary, "the hello-world binary was not built: " .. out)
     assert(
         #binary <= STAMPED_BINARY_BYTES,
@@ -412,7 +412,7 @@ print(count(bytes:read(), 7))
         printed = pipe:read("*a")
         pipe:close()
     end
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     assert(built, "the vector program was not built: " .. out)
     assert(printed:match("^35%s*$"), "the vector program counted its needles: " .. printed)
 end

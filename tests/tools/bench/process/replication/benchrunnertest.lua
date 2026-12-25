@@ -60,7 +60,7 @@ function M.replicatedRunKeepsEveryForkAndFixesTheWorkAcrossThem()
         "the interval brackets the score"
     )
 
-    os.execute(("rm -rf %q"):format(working))
+    require("helpers.scratchdir").remove(working)
 end
 
 function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch()

@@ -62,7 +62,7 @@ print(total == expected, total)
     assert(builtOk, "the forking binary builds: " .. built)
     local output, ranOk = run(dir, EXECUTABLE)
     assert(ranOk and output:match("^true\t%d+\n$"), "children forking on a full scope all answered: " .. output)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 return M

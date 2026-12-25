@@ -82,7 +82,7 @@ end
 local function scratchHeader(name, text)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'"))
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local path = dir .. "/" .. name
     local handle = assert(io.open(path, "wb"))
     handle:write(text)
@@ -106,7 +106,7 @@ function M.onlyAConstCharPointerIsText()
         )
     )
     local res = assert(cheaderMod.load(path))
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     local width = windows and "uint32" or "uint64"
     testAssert.eq(T.tostring(res.exports.nupp_charp_fill), "function(int8*?, " .. width .. ")")
     testAssert.eq(T.tostring(res.exports.nupp_charp_dup), "function(cstring?): int8*?")
@@ -119,7 +119,7 @@ function M.aBoolBitfieldIsTypedAsTheBooleanItReadsAs()
         "struct NuppFlagsBits { _Bool on : 1; int level : 4; };\n" .. "struct NuppFlagsBits *nupp_flags_new(void);\n"
     )
     local res = assert(cheaderMod.load(path))
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     local result = res.exports.nupp_flags_new.rets[1]
     local pointer = result.members[1] == T.nil_ and result.members[2] or result.members[1]
     testAssert.eq(T.tostring(pointer.elem.byname.on), "boolean")
@@ -150,14 +150,14 @@ function M.aConditionalNeedsThePreprocessor()
         local want = windows and "function(uint16): uint16" or "function(uint32): uint32"
         testAssert.eq(T.tostring(preprocessed.exports.nupp_cond_width), want, "the preprocessor picks the branch")
     end
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 
     local disabled, disabledDir = scratchHeader(
         "off.h",
         "#if 0\nint nupp_off_hidden(void);\n#endif\nint nupp_off_shown(void);\n"
     )
     local _, offErr = cheaderMod.load(disabled)
-    os.execute("rm -rf '" .. disabledDir .. "'")
+    require("helpers.scratchdir").remove(disabledDir)
     assert(offErr and offErr:find("off.h:1: #if 0 needs", 1, true), tostring(offErr))
 end
 
@@ -184,7 +184,7 @@ function M.aCplusplusGuardIsSettledWithoutAPreprocessor()
         ) .. "\n"
     )
     local res, err = cheaderMod.load(path)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     assert(res, err)
     testAssert.eq(T.tostring(res.exports.nupp_cpp_add), "function(int32, int32): int32")
     testAssert.eq(T.tostring(res.exports.nupp_cpp_c_only), "function(): int32")
@@ -210,7 +210,7 @@ function M.aPreprocessedHeaderIsExpandedForTheParsedDialect()
         ) .. "\n"
     )
     local res, err = cheaderMod.load(path, {preprocess = true})
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     assert(res, err)
     assert(res.exports.nupp_dialect_length, "the declaration after the guard is read")
 end
@@ -241,7 +241,7 @@ function M.aParseErrorNamesTheHeadersOwnLine()
             "linemarkers name the header's line: " .. tostring(preprocessedErr)
         )
     end
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.aNulByteIsRefused()
@@ -251,7 +251,7 @@ function M.aNulByteIsRefused()
     local path, dir = scratchHeader("zerobyte.h", "int nupp_nul_a(void);\n\0int nupp_nul_b(void);\n")
     local read = require("nupp.compiler.fs").readFile(path)
     local res, err = cheaderMod.load(path)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     testAssert.eq(
         res,
         nil,
@@ -372,7 +372,7 @@ function M.theFirstHeaderThatExistsIsTheOneReported()
     local absolute = diagnosticsAt(HERE .. "/probe.nupp", ("local x = cheader(%q)"):format(path))
     testAssert.eq(#absolute, 1, "an absolute path names the one file")
     assert(absolute[1].msg:find("broken.h:1: ", 1, true), absolute[1].msg)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.aStructHasOneIdentityWhicheverWayItIsReached()
@@ -402,7 +402,7 @@ function M.aStructHasOneIdentityWhicheverWayItIsReached()
             "\n"
         )
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
 end
 
@@ -422,7 +422,7 @@ function M.enumMembersAreExported()
     local result = parser.parse("local h = cheader('modes.h')\nreturn h.NUPP_MODE_ON", dir .. "/probe.nupp")
     check.check(result, dir .. "/probe.nupp", env)
     testAssert.eq(program.run(result, "modes", dir .. "/probe.nupp"), 2, "the namespace answers the constant")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.headerProvenanceNamesTheDirectInput()
@@ -443,7 +443,7 @@ function M.preprocessorProvenanceIncludesNestedHeaders()
     end
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'"))
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local nested = assert(io.open(dir .. "/nested.h", "wb"))
     nested:write("typedef int nested_value;\n")
     nested:close()

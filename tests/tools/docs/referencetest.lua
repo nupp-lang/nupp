@@ -55,7 +55,7 @@ end
 local function tempProject(section)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write('return {include = {"."}}\n')
     manifest:close()
@@ -96,7 +96,7 @@ local function diagnosticsFor(section)
     local dir, relative = tempProject(section)
     local diagnostics = {}
     project.check(dir, {strict = true, paths = {dir .. "/" .. relative}, diagnostics = diagnostics,})
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 
     return diagnostics
 end
@@ -213,7 +213,7 @@ function M.everyReferenceOutputBranchReportsWriteFailure()
     end
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "/locked'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/locked"))
     assert(os.execute("chmod 555 '" .. dir .. "/locked'") == 0)
     local commands = {
         "--section types -o locked/section.md",
@@ -232,7 +232,7 @@ function M.everyReferenceOutputBranchReportsWriteFailure()
         end
     end
     assert(os.execute("chmod 755 '" .. dir .. "/locked'") == 0)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 --- A reader who knows which construct they are asking about should not have to

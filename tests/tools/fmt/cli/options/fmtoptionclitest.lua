@@ -18,7 +18,7 @@ function M.methodCallParensAreOnByDefaultAndTheFlagTurnsThemOff()
     out, ok = run(dir, "fmt -w")
     assert(ok, "formatting succeeds: " .. out)
     assert(readFile(dir .. "/src/sugar.nupp") == "obj:m({a = 1})\n", "the sugar-form call gains its parens")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A manifest can turn it off for the whole project, without a flag on every
@@ -32,7 +32,7 @@ function M.manifestCanTurnMethodParensOffProjectWide()
     assert(ok and out == "", "the manifest default leaves the sugar formatted: " .. out)
     out, ok = run(dir, "fmt --check --no-method-parens")
     assert(ok and out == "", "and the flag agrees with it: " .. out)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- --width changes the column a line breaks past, and what counts as formatted moves
@@ -58,7 +58,7 @@ function M.widthBreaksALineOverTheGivenWidth()
         not nowDefaultOk and nowDefault:find("wide.nupp", 1, true),
         "but the width-60 form is not the width-120 form: " .. nowDefault
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.widthRejectsATooSmallOrNonNumericValue()
@@ -69,7 +69,7 @@ function M.widthRejectsATooSmallOrNonNumericValue()
     out, ok = run(dir, "fmt --width columns --check")
     assert(not ok, "a non-numeric width is refused")
     assert(out:find("whole number", 1, true), "and says why: " .. out)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A file that does not parse is reported and nothing is written, whether it was
@@ -86,7 +86,7 @@ function M.refusesToFormatWhatItCannotParse()
     assert(out:find("broken.nupp", 1, true), "and says which file: " .. out)
     assert(readFile(dir .. "/src/broken.nupp") == broken, "the broken file is left exactly as it is")
     assert(readFile(dir .. "/src/messy.nupp") == FORMATTED, "and the rest of the project is still formatted")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 return M

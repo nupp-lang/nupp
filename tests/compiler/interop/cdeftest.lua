@@ -100,7 +100,7 @@ function M.countedPointersExecuteBoundsOffsetsCountsAndSharedDowngrades()
     end
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local suffix = darwin and ".dylib" or ".so"
     local library = dir .. "/libcountedpointer" .. suffix
     local shared = darwin and "-dynamiclib" or "-shared"
@@ -215,7 +215,7 @@ function M.countedPointersExecuteBoundsOffsetsCountsAndSharedDowngrades()
         run,
         source
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     if not ok then
         error(a, 0)
     end
@@ -248,7 +248,7 @@ function M.countedByteSpansCarryNulBothWays()
     end
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local suffix = darwin and ".dylib" or ".so"
     local library = dir .. "/libcountedbytes" .. suffix
     local shared = darwin and "-dynamiclib" or "-shared"
@@ -286,7 +286,7 @@ function M.countedByteSpansCarryNulBothWays()
     )
 
     local ok, digest, sentBytes, received = pcall(run, source)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     if not ok then
         error(digest, 0)
     end

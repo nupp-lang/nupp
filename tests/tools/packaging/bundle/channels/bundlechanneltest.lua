@@ -399,8 +399,9 @@ local function stressRuns(dir)
         -- Collection at every allocation takes a table nothing holds at
         -- once, in the workers as here. Interleaved collection may or may
         -- not reach it, by thread timing, so mode 2 checks only the count.
-        local seen, mainCollects, workerCollects =
-            printed:match("^channels%-ok\nchannel%-stress%-ok\t(%d+)\t(%a+)\t(%a+)\n$")
+        local seen, mainCollects, workerCollects = printed:match(
+            "^channels%-ok\nchannel%-stress%-ok\t(%d+)\t(%a+)\t(%a+)\n$"
+        )
         local collectsOk = stress.mode ~= 1 or (mainCollects == "true" and workerCollects == "true")
         assert(
             stressedOk and seen == tostring(stress.seeds) and collectsOk,
@@ -634,7 +635,7 @@ end
         "the stress cases hold unstressed: " .. output
     )
     stressRuns(dir)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 return M

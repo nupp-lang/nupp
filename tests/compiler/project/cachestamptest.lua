@@ -19,7 +19,7 @@ local fingerprint = require("nupp.compiler.project.fingerprint")
 local function tempProject(files)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     for name, text in pairs(files) do
         local sub = name:match("^(.*)/[^/]+$")
         if sub then
@@ -60,7 +60,7 @@ function M.damagedBuildStateIsAnEmptyCacheRatherThanAnException()
         assert(ok, tostring(state))
         assert(next(state.modules) == nil and next(state.targets) == nil, "damaged state must be discarded")
     end
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.stableTextDoesNotDependOnCollidingKeyInsertionOrder()
@@ -124,7 +124,7 @@ function M.aStoreWhoseBodyWasDamagedAnswersNothing()
     assert(store.open(keyedPath, "stamp").get("key").msg == message, "an intact entry is read back")
     damage(keyedPath)
     assert(store.open(keyedPath, "stamp").get("key") == nil, "a damaged entry was believed")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- Two compilers used on one project -- `bin/nupp` and the binary it builds -- stamp
@@ -159,7 +159,7 @@ function M.twoCompilersKeepEachOthersEntries()
     third.save()
     assert(store.openValue(path, "tree").value == nil, "the file keeps two stamps, not every one")
     assert(store.openValue(path, "bundle").value.by == "bundle", "the newer of the others is kept")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- The codec refuses a value that reaches a function, and one such entry used to fail
@@ -182,7 +182,7 @@ function M.anEntryThatCannotBeStoredDoesNotCostTheOthers()
     assert(reopened.get("kept").value == 1, "an entry beside a refused one was lost")
     assert(reopened.get("also kept") == "text", "an entry after a refused one was lost")
     assert(reopened.get("refused") == nil, "a refused entry was stored")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A module is checked against the carried declarations as much as against the
@@ -346,7 +346,7 @@ function M.twoEnvironmentsAgreeOnAHeaderKeyWhenTheModuleNameAgrees()
         envMod.headerKey(plain, path, text) == envMod.headerKey(building, path, text),
         "a root that changes no module name must not change the key"
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- The prelude is the compiler's own source and is checked before the project has been
@@ -362,7 +362,7 @@ function M.makingAnEnvironmentDoesNotReadTheProject()
     assert(env.bootstrapping == nil, "the bootstrap flag outlived the bootstrap")
     local index = envMod.ensureProjectIndex(env)
     assert(env.projectIndex ~= nil and index == env.projectIndex, "and asking for it still builds it")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- Every environment in a process shares the headers it worked out, keyed by content:
@@ -394,7 +394,7 @@ function M.environmentsInOneProcessShareHeadersByContent()
     assert(ok, tostring(second))
     assert(second.byName.after and not second.byName.before, "the edit reached the next environment")
     assert(#parsed == 1 and parsed[1]:match("/src/m%.nupp$"), "only the edited file was parsed again")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- Environments that keep no stores check the prelude once per process and share it,
@@ -413,7 +413,7 @@ function M.environmentsThatKeepNoStoresShareOnePrelude()
     assert(second.globalTypes ~= first.globalTypes, "two environments declare types into one map")
     assert(second.globals ~= first.globals, "two environments declare values into one map")
     assert(second.globals.types ~= first.globals.types, "two environments write one entry of the prelude's")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- Environments that keep no stores share the modules they check when everything a
@@ -459,7 +459,7 @@ function M.environmentsThatKeepNoStoresShareCheckedModules()
         tostring(third.values.value) ~= tostring(first.values.value),
         "and answers with the edit: " .. tostring(third.values.value)
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- Counts the checks of each module in `names` while `run` uses an environment.
@@ -549,7 +549,7 @@ export = handles
         reaches(secondExports.types.Handle, second.globalTypes["io.File"]),
         "the shared module's io.File is not the receiving environment's own"
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A shared check lends its interface, never its tree. Lowering rewrites the tree it
@@ -584,7 +584,7 @@ function M.aSharedCheckLendsItsInterfaceButNotItsTree()
     assert(counts.dep == 1, "asked for the module's check, the member did not check it")
     assert(rechecked.root ~= tree, "the member was handed another environment's tree")
     assert(first.loadedPaths[key] == owned and owned.result.root == tree, "the first record changed")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A check that read a cyclic dependency's interface before that dependency was
@@ -616,7 +616,7 @@ export function again(): number return a.value() end
     end)
     assert(counts.cycleb == 1, "a check that read an incomplete cycle was shared")
     assert(counts.cyclea == 0, "the cycle's complete module was not shared")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- What a family shares is the check alone. Nothing reachable from a shared module's
@@ -665,7 +665,7 @@ export function value(): integer return FOUR end
             assert(not reaches(interface, kept), name .. "'s shared interface reaches the first environment's " .. what)
         end
     end
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- Content-keyed stores move; the build state does not.
@@ -766,7 +766,7 @@ function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn()
         "the whole-project check replayed the other compiler's record: " .. output
     )
     assert(passed, "and so a project that checks clean was reported failing: " .. output)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 return M

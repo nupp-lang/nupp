@@ -15,7 +15,7 @@ local HERE = require("helpers.paths").tests
 -- under build/: its exit status and what it wrote.
 local function runOnVm(root, name, source)
     local directory = root .. "/build/doc-examples"
-    os.execute("mkdir -p '" .. directory .. "'")
+    assert(require("nupp.compiler.fs").mkdir(directory))
     local path = directory .. "/" .. name:gsub("[^%w]", "_") .. ".nupp"
     local file = assert(io.open(path, "wb"))
     file:write(source, "\n")

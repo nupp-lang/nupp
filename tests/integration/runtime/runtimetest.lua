@@ -15,7 +15,7 @@ end
 
 local function writeFile(path, text)
     local parent = assert(path:match("^(.*)[/\\]"))
-    assert(os.execute("mkdir -p '" .. parent .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(parent))
     local file = assert(io.open(path, "wb"))
     file:write(text)
     file:close()
@@ -24,12 +24,12 @@ end
 local function withProject(files, callback)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     for path, text in pairs(files) do
         writeFile(dir .. "/" .. path, text)
     end
     local ok, result = pcall(callback, dir)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     if not ok then
         error(result, 0)
     end

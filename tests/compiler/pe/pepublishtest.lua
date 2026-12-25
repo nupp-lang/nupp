@@ -89,7 +89,7 @@ function M.aRunningProgramInstallsRunsAndFreesCompiledCode()
     local s = harness.built()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p " .. quote(dir)))
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local programs = harness.generate(11, 24)
     local interpreted = harness.runInterpreted(s, programs, dir)
     local bundle, tool = unit(dir), harness.bridge()
@@ -106,7 +106,7 @@ function M.aRunningProgramInstallsRunsAndFreesCompiledCode()
         end
     end
     test(compiled > #programs // 2, "most programs start in compiled code, not " .. compiled)
-    os.execute("rm -rf " .. quote(dir))
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- base-passes: this case runs in the dedicated Linux x64 CI job.

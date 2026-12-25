@@ -34,15 +34,15 @@ function M.aDestinationIsFreeWhenItHoldsNothingButGit()
     local source = {kind = "directory", path = dir}
 
     local empty = tempDirectory()
-    os.execute("mkdir -p '" .. empty .. "'")
+    assert(require("nupp.compiler.fs").mkdir(empty))
     assert(template.plan(source, empty), "init accepts a directory somebody has already made")
 
     local withGit = tempDirectory()
-    os.execute("mkdir -p '" .. withGit .. "/.git'")
+    assert(require("nupp.compiler.fs").mkdir(withGit .. "/.git"))
     assert(template.plan(source, withGit), "a directory holding only .git is the ordinary case")
 
     local occupied = tempDirectory()
-    os.execute("mkdir -p '" .. occupied .. "'")
+    assert(require("nupp.compiler.fs").mkdir(occupied))
     write(occupied .. "/something.txt", "x")
     local no, occupiedErr = template.plan(source, occupied)
     testAssert.eq(no, nil, "a directory with a file in it is refused")

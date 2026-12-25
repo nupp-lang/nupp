@@ -283,7 +283,7 @@ print("services-ok")
     assert(builtOk, "the service binary builds: " .. built)
     local output, ranOk = run(dir, EXECUTABLE)
     assert(ranOk and output == "services-ok\n", "dedicated channels move, communicate and settle: " .. output)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A coordinated checkpoint of a coroutine whose scope runs four dedicated
@@ -594,7 +594,7 @@ assert(not lanes.inworker())
     local same = "value 10 value 20 empty value 21 7 cancelled true false " .. cancelled .. " true 59998 1 235 "
     local expected = "unrelated\ttrue\ttrue\t4\nnested\t2\t5\n" .. same .. "false\n" .. same .. "true\n"
     assert(ranOk and output == expected, "a restored copy's dedicated workers go on as the original's do: " .. output)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 return M

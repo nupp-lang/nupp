@@ -130,7 +130,7 @@ function M.aBaselineSchemaIsCheckedWhereItIsRead()
     assert(run(compared) ~= 0, "a document without a schema is refused")
     problem = read(stderr)
     assert(problem:find("has schema none", 1, true) ~= nil, problem)
-    os.execute(("rm -rf %q"):format(working))
+    require("helpers.scratchdir").remove(working)
 end
 
 return M

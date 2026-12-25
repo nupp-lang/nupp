@@ -8,7 +8,7 @@ local incli = require("helpers.incli")
 local function tempProject(files)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir))
     for name, source in pairs(files) do
         local file = assert(io.open(dir .. "/" .. name, "wb"))
         file:write(source)
@@ -116,7 +116,7 @@ function M.inspectDefinitionReferencesAndSymbols()
         "document symbols expose the source outline"
     )
 
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.inspectCarriesTheAutomaticCleanupBoundary()
@@ -150,7 +150,7 @@ function M.inspectCarriesTheAutomaticCleanupBoundary()
         "inspect preserves the checker's cleanup boundary"
     )
     assert(cleanup.cleanups[1] == "close_handle", "inspect names the cleanup that runs there")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.renamePreviewsThenWritesEverySemanticReference()
@@ -167,7 +167,7 @@ function M.renamePreviewsThenWritesEverySemanticReference()
     contains(readFile(dir .. "/main.nupp"), "lib.twice(21)", "use was renamed")
     assert(capture(dir, "check main.nupp lib.nupp") == "", "renamed project checks clean")
 
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- A rename that would rebind a name is refused and writes nothing: a member the
@@ -189,7 +189,7 @@ function M.renameRefusesToRebindANameAndWritesNothing()
     contains(output, "rc=1", "the colliding member rename fails")
     contains(output, "already declares a member named triple", "the refusal names the member")
     assert(readFile(dir .. "/lib.nupp") == lib, "a refused member rename writes nothing")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.actionsAndJsonDiagnosticsAreMachineReadable()
@@ -242,7 +242,7 @@ function M.actionsAndJsonDiagnosticsAreMachineReadable()
         "project checking uses the same JSON diagnostic contract"
     )
 
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.refinementAndSpellingFixesReachLanguageActions()
@@ -267,7 +267,7 @@ function M.refinementAndSpellingFixesReachLanguageActions()
         "JSON carries the complete token range"
     )
     assert(diagnostic.help and diagnostic.help:find("suggested", 1, true), "JSON preserves structured help")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.jsonDiagnosticsCarryCrossFileRelatedRanges()
@@ -292,7 +292,7 @@ function M.jsonDiagnosticsCarryCrossFileRelatedRanges()
             "related range covers the declaration name"
         )
     end
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- The artifact operations, which are what a client other than VS Code has.
@@ -325,7 +325,7 @@ local ARTIFACT_PROJECT = {
 function M.artifactsListsWhatIsAvailableAndNamesTheEnclosingFunction()
     local dir = tempProject(ARTIFACT_PROJECT)
     local decoded = json.decode(captureJson(dir, "lsp artifacts --json sample.nupp 4 9"))
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     local kinds = {}
     for _, entry in ipairs(decoded.artifacts) do
         kinds[entry.kind] = entry
@@ -341,7 +341,7 @@ function M.artifactTakesNoOptimizationLevel()
     local dir = tempProject(ARTIFACT_PROJECT)
     local attached = capture(dir, "lsp artifact --kind bytecode -O2 sample.nupp; echo \"__exit__:$?\"")
     local lua = capture(dir, "lsp artifact --kind lua sample.nupp; echo \"__exit__:$?\"")
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     contains(attached, "__exit__:2", "the VM has one lowering, so -O is not an option")
     contains(lua, "__exit__:2", "and generated Lua is not a kind")
 end
@@ -350,7 +350,7 @@ function M.artifactLaysTheBytecodeOutAgainstTheSource()
     local dir = tempProject(ARTIFACT_PROJECT)
     local text = captureJson(dir, "lsp artifact --kind bytecode sample.nupp")
     local decoded = json.decode(captureJson(dir, "lsp artifact --kind bytecode --json sample.nupp"))
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     assert(decoded.available, "the file lowers: " .. tostring(decoded.unavailable and decoded.unavailable.detail))
     assert(decoded.text == text, "the terminal gets the artifact's text")
     assert(decoded.metadata.backend == "core", "the core lowered it")
@@ -378,7 +378,7 @@ end
 function M.artifactPrintsTheModulesImageWithItsLineTable()
     local dir = tempProject(ARTIFACT_PROJECT)
     local decoded = json.decode(captureJson(dir, "lsp artifact --kind image --json sample.nupp"))
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     assert(decoded.available, "the file lowers: " .. tostring(decoded.unavailable and decoded.unavailable.detail))
     contains(decoded.text, "function scale ", "the image holds the function")
     contains(decoded.text, "\n  lines ", "with its line table")
@@ -408,7 +408,7 @@ function M.artifactSaysWhyItCouldNotResolveOne()
     })
     local text = capture(dir, "lsp artifact --kind bytecode broken.nupp; echo \"__exit__:$?\"")
     local decoded = json.decode(captureJson(dir, "lsp artifact --kind bytecode --json broken.nupp"))
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     contains(text, "__exit__:1", "an unresolvable artifact is a failure at the terminal")
     assert(decoded.available == false, "and says so in JSON")
     assert(decoded.unavailable.reason == "not-lowered", "with the reason it refused")
@@ -430,7 +430,7 @@ function M.positionArgumentsThatAreNotPositionsAreUsageErrors()
         "__exit__:1",
         "a line past the end is a failed attempt"
     )
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- The group's help text is held to docs/reference/cli.md by clidoctest; what is

@@ -381,7 +381,7 @@ export = {commandType = entry.commandType, ready = true}
     assert(checked ~= nil, "the recursive entry checks")
     assert(env.loaded["example.entry"] == env.loadedPaths[path], "the entry keeps one module record")
     assert(not env.loaded["example.entry"].inProgress, "the entry check completes")
-    os.execute("rm -rf " .. string.format("%q", dir))
+    require("helpers.scratchdir").remove(dir)
 end
 
 function M.manifestValidatesPrebuiltArtifacts()

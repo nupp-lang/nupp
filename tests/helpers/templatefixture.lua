@@ -23,7 +23,7 @@ local function exists(path)
 end
 
 local function write(path, text)
-    os.execute("mkdir -p '" .. path:match("^(.*)/[^/]+$") .. "'")
+    assert(require("nupp.compiler.fs").mkdir(path:match("^(.*)/[^/]+$")))
     local file = assert(io.open(path, "wb"))
     file:write(text)
     file:close()
@@ -36,7 +36,7 @@ local function tempDirectory()
 end
 
 local function remove(dir)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 local function shell(command)

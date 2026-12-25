@@ -93,7 +93,7 @@ function M.caseListingIsSeparateFromApplicationOutputAndRunnerNIsFixed()
         testAssert.eq(read(baseline), baselineText, "reading a baseline does not rewrite it")
     end
 
-    os.execute(("rm -rf %q"):format(working))
+    require("helpers.scratchdir").remove(working)
 end
 
 return M

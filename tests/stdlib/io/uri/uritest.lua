@@ -42,7 +42,7 @@ function M.beforeAll()
     installedBootstrap = false
     math.randomseed(os.time())
     root = temporaryRoot()
-    os.execute("mkdir -p '" .. root .. "'")
+    assert(require("nupp.compiler.fs").mkdir(root))
     -- The VM carries its own provider: the facade reaches it the way a VM
     -- program does.
     uri = require("nupp.runtime.standardio").value
@@ -55,7 +55,7 @@ function M.afterAll()
         installedBootstrap = false
     end
     if root then
-        os.execute("rm -rf '" .. root .. "'")
+        require("helpers.scratchdir").remove(root)
     end
 end
 

@@ -10,7 +10,7 @@ local function project(source, body)
     assert(fs.writeFile(root .. "/main.nupp", source))
     local instance = require("helpers.contractproject").open(root)
     local ok, problem = pcall(body, instance, root)
-    assert(os.execute(("rm -rf %q"):format(root)) == 0)
+    require("helpers.scratchdir").remove(root)
     assert(ok, problem)
 end
 
