@@ -383,6 +383,7 @@ publicclitest                 | port        | -                     | the standa
 ]==],
     -- q to y
     [==[
+queryenginetest               | keep        | -                     | the query engine: unchanged inputs rerun nothing, equal results cut off, recursive groups reach one fixed point, records match across worker counts
 quaterniontest                | port        | -                     | the standard library: The rotation half of `math`, checked against references that are not the implementation written a second time
 raisestest                    | port        | -                     | the checker: rejects docblocks naming missing parameters; accepts the contextual self parameter in function types
 randomtest                    | keep        | -                     | reproduces the tecs sequence and state; reproduces the tecs integer sequence

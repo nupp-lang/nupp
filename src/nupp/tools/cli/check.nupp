@@ -39,13 +39,15 @@ local REPORT_SCHEMA = {
             description = "Where the check's wall-clock time went, and how many "
             .. "of the project's modules were reused from the cache versus "
             .. "rechecked this run, including explicitly named files. `compiledModules = 0` is the authoritative answer that "
-            .. "nothing was redone; `slowest` ranks modules by time actually "
+            .. "nothing was redone, and `queries` says which query kinds ran; `slowest` ranks modules, each named as "
+            .. "its query by kind and key, by time actually "
             .. "spent regardless of that answer, since confirming a module's "
             .. "cache entry is still valid costs time too, only less of it.",
             properties = {
                 totalMs = {type = "number", description = "Wall-clock milliseconds for the whole check."},
                 compiledModules = {type = "integer"},
                 reusedModules = {type = "integer"},
+                queries = require("nupp.tools.cli.report").QUERIES,
                 parallel = require("nupp.tools.cli.report").PARALLEL,
                 phases = {
                     type = "array",
@@ -63,14 +65,10 @@ local REPORT_SCHEMA = {
                     .. "for its own checking and not for its dependencies'. A module "
                     .. "reused from the cache still spends time being confirmed valid, "
                     .. "so it can appear here even when `compiledModules` is 0.",
-                    items = {
-                        type = "object",
-                        properties = {module = {type = "string"}, durationMs = {type = "number"}},
-                        required = {"module", "durationMs"},
-                    },
+                    items = require("nupp.tools.cli.report").SLOWEST_ITEM,
                 },
             },
-            required = {"totalMs", "compiledModules", "reusedModules", "phases", "slowest",},
+            required = {"totalMs", "compiledModules", "reusedModules", "queries", "phases", "slowest",},
         },
     },
     required = {"ok", "diagnostics"},
@@ -105,7 +103,7 @@ local function run(options: any): integer
 
     local progress = require("nupp.tools.build.progress")
     local started = progress.now()
-    local timing = {compiledModules = 0, reusedModules = 0, phases = {}, slowest = {}}
+    local timing = {compiledModules = 0, reusedModules = 0, queries = {}, phases = {}, slowest = {}}
 
     local function writeJson(ok: boolean): nil
         local total = progress.now() - started
@@ -285,8 +283,23 @@ local function run(options: any): integer
                 failed = true
             end
         end
-        timing.slowest[#timing.slowest + 1] = {module = path, durationMs = progress.now() - fileStarted}
+        timing.slowest[
+            #timing.slowest + 1
+        ] = {module = path, kind = "module", key = path, durationMs = progress.now() - fileStarted}
     end
+    -- A file checked on its own has no record to validate, so its `module` query
+    -- always runs.
+    local moduleCount = nil
+    for _, count in ipairs(timing.queries) do
+        if count.kind == "module" then
+            moduleCount = count
+        end
+    end
+    if moduleCount == nil then
+        moduleCount = {kind = "module", reran = 0, reused = 0}
+        timing.queries[#timing.queries + 1] = moduleCount
+    end
+    moduleCount.reran = moduleCount.reran + #remaining
     table.sort(timing.slowest, function(a, b)
         return a.durationMs > b.durationMs
     end)

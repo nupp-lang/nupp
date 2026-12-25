@@ -298,10 +298,10 @@ graph TD
     - Depends on spec: `editions-and-migration`
     - Each kind is one file under `src/nupp/compiler/queries/`, and the generator writes the kind numbering, the engine's dispatch `switch` and the record codec table from them, with no lookup by name at run time.
     - A test fixture kind is added by a diff that touches only its file, `kinds.list` and its test, and the completeness test fails when a kind lacks a codec, a content key or an engine case.
-  - [ ] `incr-engine-core` Validate, recompute and cut off per entry (R1, R3)
+  - [x] `incr-engine-core` Validate, recompute and cut off per entry (R1, R3)
     - In-process tests show that an unchanged input reruns nothing, that a result equal to its last value stops invalidation at that entry, and that a recursive group reaches one fixed point.
     - The engine's written records are byte-identical from a one-worker and a sixteen-worker run of the same session.
-  - [ ] `incr-timing` Report queries in `nupp check --json` (R7)
+  - [x] `incr-timing` Report queries in `nupp check --json` (R7)
     - `timing.queries` gives reran and reused counts by kind and `timing.slowest` the slowest queries by kind and key, `--schema` describes both, and `timing.compiledModules` counts modules with any query that reran.
 - [ ] `incr-flat` Flatten the front half's data (**PHASE**)
   - [ ] `incr-intern` Intern through sharded pools (R4)

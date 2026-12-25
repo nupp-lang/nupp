@@ -655,6 +655,7 @@ that feels slow can be read rather than waited out. It is the shape
     "totalMs": 8.4,
     "compiledModules": 0,
     "reusedModules": 2,
+    "queries": [{"kind": "module", "reran": 0, "reused": 2}],
     "phases": [{"name": "check", "durationMs": 3.1}],
     "slowest": []
   }
@@ -666,7 +667,15 @@ and `reusedModules` is how many it answered from the last run's cache without
 looking at again. `compiledModules = 0` is the answer to trust that nothing was
 redone.
 
-`slowest` ranks modules by wall-clock time spent either way, longest first.
+`queries` says the same in the query engine's terms: for each kind of query,
+how many entries ran and how many were validated without running. Today the
+one kind is `module`, a query a module over its source, whether the cache held
+its record, and its dependencies' interfaces, and `compiledModules` is the
+number of modules whose `module` query ran. An edit that leaves a module's
+interface where it was stops there, so its readers count as reused.
+
+`slowest` ranks modules by wall-clock time spent either way, longest first,
+each named both as `module` and as its query's `kind` and `key`.
 Confirming a reused module's cache entry is still valid costs time too, so a
 check that stayed slow on an unchanged project still names a module to look at
 rather than asking to be trusted. `timing` is absent when a diagnostic stopped
@@ -944,6 +953,7 @@ data rather than as a report:
     "totalMs": 2584.6,
     "compiledModules": 2,
     "reusedModules": 0,
+    "queries": [{"kind": "module", "reran": 2, "reused": 0}],
     "phases": [{"name": "bundle", "durationMs": 1995.0}],
     "slowest": []
   }
