@@ -1,0 +1,285 @@
+module nupp.runtime.typed.handlers.compare
+
+-- Comparisons of two typed slots: as a branch, or as a Boolean value.
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const values = require("nupp.runtime.vm.values")
+local {fieldA, fieldB, fieldC, fieldD, nextInstruction, jumpTarget} = require("nupp.runtime.typed.handlers.fields")
+
+--- A jump by `d` instructions when `a < b`, `a <= b`, `a == b` or `a ~= b`.
+--- A float comparison with NaN is false, so `JNE` jumps.
+export const JLT = declare.family({
+    name = "JLT",
+    types = {"I64", "F64"},
+    operands = {a = "t", b = "t", d = "j"},
+    flow = "branch",
+    allocates = false,
+    suspends = false
+})
+
+export const JLE = declare.family({
+    name = "JLE",
+    types = {"I64", "F64"},
+    operands = {a = "t", b = "t", d = "j"},
+    flow = "branch",
+    allocates = false,
+    suspends = false
+})
+
+export const JEQ = declare.family({
+    name = "JEQ",
+    types = {"I64", "F64"},
+    operands = {a = "t", b = "t", d = "j"},
+    flow = "branch",
+    allocates = false,
+    suspends = false
+})
+
+export const JNE = declare.family({
+    name = "JNE",
+    types = {"I64", "F64"},
+    operands = {a = "t", b = "t", d = "j"},
+    flow = "branch",
+    allocates = false,
+    suspends = false
+})
+
+--- Value slot `a` holding whether `b < c`, `b <= c` or `b == c`.
+export const LT = declare.family({
+    name = "LT",
+    types = {"I64", "F64"},
+    operands = {a = "out v", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+export const LE = declare.family({
+    name = "LE",
+    types = {"I64", "F64"},
+    operands = {a = "out v", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+export const EQ = declare.family({
+    name = "EQ",
+    types = {"I64", "F64"},
+    operands = {a = "out v", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+-- A Boolean value.
+local function truth(holds: boolean): uint64
+    if holds then
+        return values.TRUE
+    end
+
+    return values.FALSE
+end
+
+export function jltI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if slots.readInteger(frame, ints, fieldA(pc)) < slots.readInteger(frame, ints, fieldB(pc)) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function jleI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if slots.readInteger(frame, ints, fieldA(pc)) <= slots.readInteger(frame, ints, fieldB(pc)) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function jeqI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if slots.readInteger(frame, ints, fieldA(pc)) == slots.readInteger(frame, ints, fieldB(pc)) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function jneI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if slots.readInteger(frame, ints, fieldA(pc)) ~= slots.readInteger(frame, ints, fieldB(pc)) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function jltF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if slots.readFloat(frame, floats, fieldA(pc)) < slots.readFloat(frame, floats, fieldB(pc)) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function jleF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if slots.readFloat(frame, floats, fieldA(pc)) <= slots.readFloat(frame, floats, fieldB(pc)) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function jeqF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if slots.readFloat(frame, floats, fieldA(pc)) == slots.readFloat(frame, floats, fieldB(pc)) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function jneF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if slots.readFloat(frame, floats, fieldA(pc)) ~= slots.readFloat(frame, floats, fieldB(pc)) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function ltI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local holds = slots.readInteger(frame, ints, fieldB(pc)) < slots.readInteger(frame, ints, fieldC(pc))
+    slots.writeValue(frame, regs, fieldA(pc), truth(holds))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function leI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local holds = slots.readInteger(frame, ints, fieldB(pc)) <= slots.readInteger(frame, ints, fieldC(pc))
+    slots.writeValue(frame, regs, fieldA(pc), truth(holds))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function eqI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local holds = slots.readInteger(frame, ints, fieldB(pc)) == slots.readInteger(frame, ints, fieldC(pc))
+    slots.writeValue(frame, regs, fieldA(pc), truth(holds))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function ltF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local holds = slots.readFloat(frame, floats, fieldB(pc)) < slots.readFloat(frame, floats, fieldC(pc))
+    slots.writeValue(frame, regs, fieldA(pc), truth(holds))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function leF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local holds = slots.readFloat(frame, floats, fieldB(pc)) <= slots.readFloat(frame, floats, fieldC(pc))
+    slots.writeValue(frame, regs, fieldA(pc), truth(holds))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function eqF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local holds = slots.readFloat(frame, floats, fieldB(pc)) == slots.readFloat(frame, floats, fieldC(pc))
+    slots.writeValue(frame, regs, fieldA(pc), truth(holds))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end

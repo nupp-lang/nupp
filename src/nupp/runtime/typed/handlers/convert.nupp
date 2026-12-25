@@ -1,0 +1,147 @@
+module nupp.runtime.typed.handlers.convert
+
+-- Moves between a value slot and a typed one, and between integers and
+-- floats. A value boxed from an integer outside the immediates' range is
+-- the interned integer object, so boxing may allocate.
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const values = require("nupp.runtime.vm.values")
+const ops = require("nupp.runtime.core.guestops")
+const context = require("nupp.runtime.core.context")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const guestscope = require("nupp.runtime.core.guestscope")
+const integers = require("nupp.runtime.core.coreintegers")
+local {fieldA, fieldB, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+
+--- Value slot `a` holding the number in typed slot `b`.
+export const BOX = declare.family({
+    name = "BOX",
+    types = {"I", "F"},
+    operands = {a = "out v", b = "t"},
+    allocates = true,
+    suspends = false
+})
+
+--- Typed slot `a` holding the number value slot `b` holds. A value of
+--- another type is a guest error; an integer value unboxed as a float is
+--- the float it converts to.
+export const UNBOX = declare.family({
+    name = "UNBOX",
+    types = {"I", "F"},
+    operands = {a = "out t", b = "v"},
+    allocates = false,
+    suspends = false
+})
+
+--- Float slot `a` holding the integer in slot `b`.
+export const I2F = declare.family({
+    name = "I2F",
+    operands = {a = "out f", b = "i"},
+    allocates = false,
+    suspends = false
+})
+
+-- Whether value bits `value` are a float's: no NaN tag, or the one NaN.
+local function floatBits(value: uint64): boolean
+    return value & values.QNAN ~= values.QNAN or value == values.QNAN
+end
+
+export function boxI(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeValue(frame, regs, fieldA(pc), guestscope.integer(ctx, slots.readIntegerBits(frame, ints, fieldB(pc))))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function boxF(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local bits = native.bits(slots.readFloat(frame, floats, fieldB(pc)))
+    -- Every NaN is the one NaN value.
+    if bits & values.QNAN == values.QNAN then
+        bits = values.QNAN
+    end
+    slots.writeValue(frame, regs, fieldA(pc), bits)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+--- An integral float is its integer, as where Lua needs an integer.
+export function unboxI(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local value = slots.readValue(frame, regs, fieldB(pc))
+    local bits: uint64 = 0ULL
+    if integers.isInteger(value) then
+        bits = integers.bitsOf(value)
+    elseif value & values.QNAN ~= values.QNAN and integers.integralFloat(value) then
+        bits = integers.floatToBits(value)
+    elseif floatBits(value) then
+        guesterrors.fault(ctx, guestscope.FAULT_NOINT, value, value)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    else
+        guesterrors.fault(ctx, guestscope.FAULT_ARITH, value, value)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    slots.writeIntegerBits(frame, ints, fieldA(pc), bits)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function unboxF(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local value = slots.readValue(frame, regs, fieldB(pc))
+    if floatBits(value) then
+        slots.writeFloat(frame, floats, fieldA(pc), native.fromBits(value))
+    elseif integers.isInteger(value) then
+        slots.writeFloat(frame, floats, fieldA(pc), native.toFloat(native.index(integers.bitsOf(value))))
+    else
+        guesterrors.fault(ctx, guestscope.FAULT_ARITH, value, value)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function i2f(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeFloat(frame, floats, fieldA(pc), native.toFloat(slots.readInteger(frame, ints, fieldB(pc))))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end

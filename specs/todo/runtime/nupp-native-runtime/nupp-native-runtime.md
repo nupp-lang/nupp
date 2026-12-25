@@ -9,7 +9,8 @@ projected: true
 
 The [core rewrite](../../planning/rewrite-core.md#phases) owns the runtime's
 value model, records, numbers, images, collector, tiers, hot reload and
-target parity. This plan holds the runtime work the rewrite keeps as it is:
+target parity, and [moved runtime tasks](../../planning/rewrite-core.md#moved-runtime-tasks)
+says where each task this plan held for them went. This plan holds the runtime work the rewrite keeps as it is:
 TLS, tasks, the reactor, processes and files, shared resources, snapshots,
 LSP latency and HTTP.
 

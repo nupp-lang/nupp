@@ -1,0 +1,61 @@
+module nupp.runtime.typed.handlers.fields
+
+--[[
+The fields of a typed instruction, which every family reads. This file
+declares no instructions: the generator copies its functions into the typed
+step function beside the handlers, where a derived handler evaluates them in
+place.
+
+A typed instruction takes the 16 bytes today's instructions do, so the two
+interleave in one function while the typed families grow: its opcode is
+byte 0, the byte `native.dispatch` indexes by; registers and small numbers
+are bytes 1 to 3 (`a`, `b`, `c`); `d` is the signed 32 bits at 4, a jump's
+displacement in instructions or a 32-bit number; and `w` is the 64 bits at 8.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const program = require("nupp.runtime.vm.program")
+
+--- The bytes of one instruction.
+export const INSTRUCTION_BYTES: uint64 = 16ULL
+
+--- Byte operand `a`.
+export function fieldA(pc: voidptr): int64
+    return program.readByte(pc, 1)
+end
+
+--- Byte operand `b`.
+export function fieldB(pc: voidptr): int64
+    return program.readByte(pc, 2)
+end
+
+--- Byte operand `c`.
+export function fieldC(pc: voidptr): int64
+    return program.readByte(pc, 3)
+end
+
+--- Operand `d`: 32 bits, signed.
+export function fieldD(pc: voidptr): int64
+    return program.readSigned32(pc, 4)
+end
+
+--- Operand `w` as an integer.
+export function fieldWInteger(pc: voidptr): int64
+    return program.readInteger(pc, 8)
+end
+
+--- Operand `w` as a float.
+export function fieldWFloat(pc: voidptr): float64
+    return program.readFloat(pc, 8)
+end
+
+--- The instruction after the one at `pc`.
+export function nextInstruction(pc: voidptr): voidptr
+    return native.offset(pc, native.index(INSTRUCTION_BYTES))
+end
+
+--- The instruction `count` instructions after the one after `pc`: a jump's
+--- target.
+export function jumpTarget(pc: voidptr, count: int64): voidptr
+    return native.offset(pc, (count + 1) * native.index(INSTRUCTION_BYTES))
+end

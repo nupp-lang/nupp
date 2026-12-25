@@ -91,6 +91,11 @@ binding the checker resolves by the caller's edition: `ipairs`,
 complete list is held to the
 [library inventory](../../design/standard-library/nupp-library-inventory.md),
 so a function added later declares its edition 2 behavior with it.
+`string.index`, `string.rindex`, `string.codes`, `utf8.offset` and
+`regex` do not exist yet: the
+[text matching spec](../standard-library/nupp-text-patterns.md#requirements)
+adds them with their edition 2 bindings, and until then edition 2 refuses
+them.
 Storing arrays from 0 belongs to the new core, under the
 [typed bytecode](../../design/planning/rewrite-core/typed-bytecode.md)
 contract, not to this spec.
@@ -273,11 +278,13 @@ graph TD
       gets different results.
     - The repository's own manifests do not use the key until
       `edition-pin-move` lands.
-  - [ ] `edition-indexing` Index from zero in edition 2 (R2, R3)
+  - [x] `edition-indexing` Index from zero in edition 2 (R2, R3)
     - Bracket indexing, sealed view access and frame and data array access
       add the offset for edition 2 modules, and table storage is unchanged.
-    - Every function in the design's position list has an edition 2 binding
-      the checker resolves by the caller's edition, and the library
+    - Every function in the design's position list that exists on `main`
+      has an edition 2 binding the checker resolves by the caller's
+      edition, the ones text matching adds are refused until it adds them,
+      and the library
       inventory records each.
     - In-process tests cover `a[0]`, `#a`, `ipairs`, `table.insert`,
       `table.remove` and `string.sub` under both editions, and an array
@@ -296,11 +303,12 @@ graph TD
       `f32` and `f64`, and the long names report a diagnostic whose fix
       writes the short one.
     - Edition 1 checking is unchanged, which the existing suites show.
-  - [ ] `edition-utf8` Validate strings in edition 2 (R2)
+  - [x] `edition-utf8` Validate strings in edition 2 (R2)
     - A string made from bytes, a file read or a C value is validated where
       it is made, and invalid input raises an error naming `bytes`.
-    - The string helpers' offsets are 0-based under edition 2, and the
-      reference sections for strings state both editions.
+    - The offsets of the string and `utf8` helpers on `main` are 0-based
+      under edition 2, and the reference sections for strings state both
+      editions. Text matching's helpers take theirs as they land.
 - [ ] `edition-migration` Build the migration tool and size the flip (**PHASE**)
   - [x] `edition-migrate-tool` Rewrite a package to edition 2 (R4)
     - Door: one-way: `nupp migrate --edition 2` is a CLI command outside packages call.

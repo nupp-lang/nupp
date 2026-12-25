@@ -1,6 +1,7 @@
 module nupp.compiler.vm.corebytecode
 
 local opcodes = require("nupp.compiler.vm.opcodes")
+local typedtable = require("nupp.core.bytecode.opcodes")
 local schema = require("nupp.compiler.vm.coregraphschema")
 local owners = schema.limits().owners
 
@@ -176,6 +177,24 @@ local ids: {
     PCall = 255
 }
 
+-- The typed opcodes (nupp.core.bytecode.opcodes, generated from the family
+-- files under src/nupp/runtime/typed/handlers) take the ids the opcodes
+-- above leave free, each under its name (`ADD.I64`) with its generated
+-- fields as its recipe. Their fields name integer (`i`) and float (`f`)
+-- registers as well as value ones.
+local typedIdsByName: {[string]: integer} = {}
+for _, typed in ipairs(typedtable.LIST) do
+    assert(not typed.extended, "an extended typed opcode has no 16-byte encoding")
+    local fields: {any} = {}
+    for index, field in ipairs(typed.fields) do
+        fields[index] = {field.class, field.mode, field.offset, field.bytes}
+    end
+    recipes[typed.name] = fields
+    policies[typed.name] = {typed.flow, ""}
+    typedIdsByName[typed.name] = typed.number
+    ids[typed.name] = typed.number
+end
+
 local coreIds: any = {}
 local named: {[integer]: string} = {}
 for name, id in pairs(ids) do
@@ -186,14 +205,19 @@ for name, id in pairs(ids) do
         coreIds[name] = id
     end
 end
+-- Only the typed opcodes' own lists name them: the opcodes above keep the
+-- ids every runtime dispatches.
+for name in pairs(typedIdsByName) do
+    ids[name] = nil
+end
 for name in pairs(recipes) do
-    assert(ids[name] and policies[name], "recipe without an opcode id")
+    assert((ids[name] or typedIdsByName[name]) and policies[name], "recipe without an opcode id")
 end
 
 -- Both instruction tables are fixed when their modules load. Check the
 -- layouts once and leave each instruction's operand checks in encode.
 for name, fields in pairs(recipes) do
-    if not coreIds[name] then
+    if not coreIds[name] and not typedIdsByName[name] then
         local canonical = assert(opcodes.describe(name))
         assert(#canonical.operands == #fields, "canonical operand recipe differs")
         local policy = policies[name]
@@ -228,6 +252,16 @@ end
 export function opcodeIds(): {[string]: integer}
     local result = {}
     for name, id in pairs(ids) do
+        result[name] = id
+    end
+
+    return result
+end
+
+-- Every typed opcode's id, by name (`ADD.I64`).
+export function typedIds(): {[string]: integer}
+    local result = {}
+    for name, id in pairs(typedIdsByName) do
         result[name] = id
     end
 
@@ -273,12 +307,50 @@ export function describe(name: string): any
         fields[index] = {class = field[1], mode = field[2], offset = field[3], bytes = field[4]}
     end
 
-    return {name = name, id = ids[name], flow = policies[name][1], bytes = 16, fields = fields}
+    return {
+        name = name,
+        id = ids[name] or typedIdsByName[name],
+        typed = typedIdsByName[name] ~= nil,
+        flow = policies[name][1],
+        bytes = 16,
+        fields = fields
+    }
+end
+
+-- A typed instruction's bytes: registers of each class in the window's
+-- capacity, `d` as signed 32 bits and `w` as the 64 bits of an integer (a
+-- float's bits are passed as one).
+local function encodeTyped(instruction: any, fields: {any}, id: integer): string
+    local bytes = {}
+    for index = 1, 16 do
+        bytes[index] = 0
+    end
+    bytes[1] = id
+    assert(#instruction == #fields + 1, "typed instruction operand count differs: " .. tostring(instruction[1]))
+    for index, field in ipairs(fields) do
+        local value = instruction[index + 1]
+        assert(math.type(value) == "integer", "encoded operand must be an integer")
+        if field[4] == 1 then
+            assert(value >= 0 and value < REGISTER_CAPACITY, "encoded typed operand capacity")
+        elseif field[4] == 4 then
+            assert(value >= -2147483648 and value <= 2147483647, "encoded operand exceeds signed32")
+        end
+        local bits = value as integer
+        for at = 1, field[4] do
+            bytes[field[3] + at] = bits & 0xff
+            bits = bits >> 8
+        end
+    end
+
+    return string.char(table.unpack(bytes))
 end
 
 export function encode(instruction: any): string
     local name = instruction[1]
     local fields = recipe(name)
+    if typedIdsByName[name] then
+        return encodeTyped(instruction, fields, typedIdsByName[name] as integer)
+    end
     if not coreIds[name] then
         opcodes.check(instruction)
     end
