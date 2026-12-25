@@ -630,24 +630,6 @@ function complete.install(s: complete.Session, nav: complete.Navigation): comple
         for name, t in pairs(s.inc.env.globalTypes or {}) do
             add(name, "type", t, s.inc.env.globalTypeDefs and s.inc.env.globalTypeDefs[name], 2)
         end
-        if not inComptime and s.inc.env.ensureProjectIndex then
-            -- Only a global can be written as it stands. A module member is reached
-            -- through the table it was declared on, so offering its bare name would
-            -- complete to something that does not resolve.
-            local index = s.inc.env.ensureProjectIndex(s.inc.env)
-            for name, entries in pairs(index.byName or {}) do
-                local entry = entries[1]
-                if #entries == 1 and entry.visibility == "global" then
-                    add(
-                        name,
-                        entry.kind == "struct" and "struct" or entry.kind == "interface" and "interface" or "type",
-                        entry.type,
-                        entry.definition,
-                        2
-                    )
-                end
-            end
-        end
         local roots: {boolean} = {}
         for moduleName in pairs(s.inc.projectIndex().declaredModules or {}) do
             if not s.inc.env.moduleAccess(s.inc.env, doc.result.moduleName, moduleName) then

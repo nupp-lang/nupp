@@ -25,6 +25,10 @@ if os.getenv("SELECTED_FAST_CHECKS") == "true" then
     GROUPED = GROUPED .. ",tree-format"
 end
 
+-- The surfaces whose suites have legs of their own. A run composes those legs
+-- only when the classifier selected the surface.
+local SURFACES = {["measurement"] = "SELECTED_MEASUREMENT", ["tier-up"] = "SELECTED_TIER_UP"}
+
 -- These suites own each fixture within its case. Dealing their cases
 -- together prevents the largest suites from setting the runtime of a shard.
 -- pesafepointtest, the heaviest shell suite, is dealt by case for the same
@@ -62,6 +66,14 @@ end
 --- bundle cases, so it ends no later than the queue's slowest of those legs.
 local function pr(leg)
     leg.pr = true
+
+    return leg
+end
+
+--- A leg that runs only when the change reaches `surface`, a key of `SURFACES`.
+local function when(surface, leg)
+    assert(SURFACES[surface], surface)
+    leg.surface = surface
 
     return leg
 end
@@ -113,12 +125,32 @@ composer.platforms = {
         -- The native core ran one worker each when it ran only on macOS; two fit
         -- in this runner's memory, as four shared-lane workers do.
         legs = {
-            -- The queue's measurement suites can spend over 50 minutes after
-            -- native setup and corpus checks have already taken nine minutes.
-            deadline(75, {
-                kind = "gates",
-                title = "native gates"
-            }),
+            deadline(40, {kind = "gates", title = "native gates"}),
+            -- These two groups ran inside the native gates, one worker and one
+            -- suite after another: 51 minutes, when the next leg took 22 (run
+            -- 51836883374). The tier suite's longest case is 22 minutes of its
+            -- 38, so a third shard would end no sooner. A shard lists the cases
+            -- when it runs, so a new case is dealt with the rest.
+            when(
+                "tier-up",
+                deadline(60, {
+                    kind = "lane",
+                    title = "checked guest tier",
+                    select = "--case-shards=petieruptest",
+                    shards = 2,
+                    jobs = 1
+                })
+            ),
+            when(
+                "measurement",
+                deadline(60, {
+                    kind = "lane",
+                    title = "benchmark runner",
+                    select = "--group=measurement",
+                    shards = 2,
+                    jobs = 1
+                })
+            ),
             deadline(15, {
                 kind = "native-core",
                 title = "native core",
@@ -251,14 +283,18 @@ composer.platforms = {
             -- Deal its independent cases into the existing case jobs.
             deadline(30, lane("shell", GROUPED .. ",windows-preflight", 8, 0, 2, false, WINDOWS_SHELL_CASES)),
             deadline(65, caseLeg("shell cases", WINDOWS_SHELL_CASES, 7)),
+            deadline(60, pr({kind = "gates", title = "native gates"})),
             -- The two Win64 tier cases under emulation can take about an hour
             -- on top of native preparation and the cold x64 bridge build.
-            deadline(
-                100,
-                pr({
-                    kind = "gates",
-                    title = "native gates"
-                })
+            when(
+                "tier-up",
+                deadline(
+                    100,
+                    pr({
+                        kind = "win64-tier",
+                        title = "checked guest tier"
+                    })
+                )
             ),
             pr({
                 kind = "lane",
@@ -330,9 +366,10 @@ composer.platforms = {
 
 --- Every leg of one platform, one entry per job. A leg marked `fullOnly` is
 --- left out unless `full` is true, and one marked `coreOnly` unless `full` or
---- `core` is. `subset` keeps only the legs marked `pr` (a pull request's
+--- `core` is. `surfaces` is the set of selected `SURFACES`; a leg of any other
+--- surface is left out. `subset` keeps only the legs marked `pr` (a pull request's
 --- Windows subset); otherwise a leg marked `prOnly` is left out.
-function composer.compose(platform, full, core, subset)
+function composer.compose(platform, full, core, subset, surfaces)
     local entries = {}
     for _, leg in ipairs(platform.legs) do
         if (subset and not leg.pr) or (leg.prOnly and not subset) then
@@ -342,6 +379,9 @@ function composer.compose(platform, full, core, subset)
             goto continue
         end
         if leg.coreOnly and not (full or core) then
+            goto continue
+        end
+        if leg.surface and not (surfaces and surfaces[leg.surface]) then
             goto continue
         end
         local shards = leg.shards or 1
@@ -362,6 +402,7 @@ function composer.compose(platform, full, core, subset)
                 batch = leg.batch or 0,
                 jobs = leg.jobs or 0,
                 target = platform.target,
+                surface = leg.surface,
             }
         end
         ::continue::
@@ -387,17 +428,16 @@ end
 -- many.
 composer.SLICE_LEGS = 16
 
---- A platform's legs when a change touches only suite files, or nil when it
---- must run every lane. A reached suite in a group the lanes leave to their
---- own legs (the external corpus, measurements, tier-up, the native runtime,
---- worker channels, Windows' preflight) runs every lane. Otherwise the
---- platform runs its native gates; every shard of each lane that deals a
---- reached suite by case, since those suites are too long for one leg
---- (Windows `bundletest` is two hours of cases); and the other reached suites
---- in up to `SLICE_LEGS` legs that `run-suite-shard.sh` deals by recorded
---- time, two workers each as the heavy lanes run, so no leg holds more than
---- the longest suite does in a full run.
-function composer.changedSuites(platform, suites, groups)
+--- A platform's legs when a change touches only suite files, or nil when it must run
+--- every lane. A reached suite in a group the lanes leave to their own legs (the
+--- external corpus, measurements, tier-up, the native runtime, worker channels,
+--- Windows' preflight) runs every lane. Otherwise the platform runs its native gates;
+--- the legs of the selected `surfaces`; every shard of each lane that deals a reached
+--- suite by case, since those suites are too long for one leg (Windows `bundletest` is
+--- two hours of cases); and the other reached suites in up to `SLICE_LEGS` legs that
+--- `run-suite-shard.sh` deals by recorded time, two workers each as the heavy lanes
+--- run, so no leg holds more than the longest suite does in a full run.
+function composer.changedSuites(platform, suites, groups, surfaces)
     for _, name in ipairs(suites) do
         for group in (GROUPED .. ",windows-preflight"):gmatch("[^,]+") do
             if inGroup(groups[group], name) then
@@ -410,13 +450,13 @@ function composer.changedSuites(platform, suites, groups)
         reached[name] = true
     end
     local legs, dealt = {}, {}
-    for _, entry in ipairs(composer.compose(platform, false, false)) do
+    for _, entry in ipairs(composer.compose(platform, false, false, false, surfaces)) do
         local cases = entry.select:match("^%-%-case%-shards=(.+)$")
         local deals = false
         for name in (cases or ""):gmatch("[^,]+") do
             deals = deals or reached[name] == true
         end
-        if entry.kind == "gates" or deals then
+        if entry.kind == "gates" or entry.surface or deals then
             legs[#legs + 1] = entry
             for name in (cases or ""):gmatch("[^,]+") do
                 dealt[name] = true
@@ -492,6 +532,10 @@ if invokedDirectly then
         suites[#suites + 1] = name
     end
     local groups = #suites > 0 and dofile("tests/groups.lua") or {}
+    local surfaces = {}
+    for surface, variable in pairs(SURFACES) do
+        surfaces[surface] = os.getenv(variable) == "true"
+    end
 
     local output = os.getenv("GITHUB_OUTPUT")
     local handle = output and assert(io.open(output, "a"))
@@ -499,12 +543,13 @@ if invokedDirectly then
         local legs = {}
         if selected[platform.key] then
             local subset = platform.key == "windows-arm64" and os.getenv("NUPP_CI_WINDOWS_PR") == "true"
-            legs = #suites > 0 and composer.changedSuites(platform, suites, groups)
+            legs = #suites > 0 and composer.changedSuites(platform, suites, groups, surfaces)
                 or composer.compose(
                     platform,
                     os.getenv("MACOS_FULL") == "true",
                     os.getenv("SELECTED_CORE") == "true",
-                    subset
+                    subset,
+                    surfaces
                 )
         end
         local lines = (

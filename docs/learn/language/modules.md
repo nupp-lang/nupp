@@ -4,14 +4,13 @@ order: 90
 
 # Modules
 
-A declared module occupies one `.nupp` file. The `module` declaration gives
-it a name, and `export` makes a declaration available to callers.
+Every `.nupp` file is a module named by its path. `export` makes a
+declaration available to callers.
 
 ```nupp
 --[[
 Shapes provide points in two dimensions.
 ]]
-module geom.shapes
 
 local type Coordinate = number
 
@@ -27,20 +26,23 @@ export function origin(): Point
 end
 ```
 
-Module documentation goes above the `module` declaration. See
+Module documentation is the comment that opens the file. See
 [documentation.md](../tooling/documentation.md#doc-comments) for comment forms.
 
 The file has its own private lexical scope. It does not create a global `geom`,
-share locals with another file, or need a companion declaration file. There is
-no final module-value `return`; the compiler creates and returns a stable export
-table.
+share locals with another file, or need a companion declaration file. The
+compiler creates and returns a stable export table, so a file that exports its
+declarations ends without a `return`.
 
 ## Canonical names
 
-The declared name must equal the module name derived from the file's configured
-include root. For example, `src/geom/shapes.nupp` declares `module geom.shapes`.
-A final `/init` is erased. See [build.md](../projects/build.md) for where a
-project's include roots are configured.
+A module's name is its path below the file's configured include root:
+`geom/shapes.nupp` there is `geom.shapes`. A final `/init` is erased. A file may
+open with a `module` line that repeats the name, as `module geom.shapes` does,
+and the line must match the path. A file outside every include root, such as a
+script, can export too, but has no name to import it by. See
+[build.md](../projects/build.md) for where a project's include roots are
+configured.
 
 Only that canonical name may be used by static imports. This prevents one file
 from being initialized twice under different `package.loaded` keys. Keep the interface
@@ -305,12 +307,11 @@ end
 return shapes
 ```
 
-Such a file does not gain declared-module cycle behavior or qualified namespace
-access. Qualified paths resolve only declared modules, so migration stays
-explicit and cannot accidentally reinterpret an arbitrary table as a package
-tree.
+A file that neither exports nor opens with a `module` line does not gain cycle
+behavior or qualified namespace access. Qualified paths resolve only files that
+do, so an arbitrary table is never read as a package tree.
 
-`export = value` adopts a declared identity without an internal rewrite:
+`export = value` says the same thing as a final `return value`:
 
 ```nupp
 module geom.shapes
@@ -337,7 +338,7 @@ from a module that is still initializing.
 The two forms do not mix for anything that carries a runtime value. A module
 either exports its declarations, and the compiler builds the table, or it names
 its value, and that value is the module; an `export record`, `export function`
-or `export const` beside `export =` has no table of the compiler's to land on,
+or `export const` beside a returned value has no table of the compiler's to land on,
 and reports `NUPP2143`. Write it as a member of the value instead, the way
 `record shapes.Point` does above. An `export interface` or `export type` is
 erased and stays legal beside one, because it contributes a type and no value.
