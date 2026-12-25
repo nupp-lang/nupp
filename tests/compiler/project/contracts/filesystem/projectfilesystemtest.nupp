@@ -1,0 +1,159 @@
+local loader: any = require
+local fixture: any = loader("helpers.projectfixture")
+local providerState: any = loader("helpers.providerstate")
+local testAssert: any = fixture.testAssert
+local filesystem: any = loader("nupp.runtime.filesystem")
+local fs: any = fixture.fs
+local write: any = fixture.write
+local read: any = fixture.read
+local tempProject: any = fixture.tempProject
+local remove: any = fixture.remove
+
+local hostSystem: any = loader("helpers.projectfixture").hostSystem
+
+local M = {}
+
+function M.projectFixturesWriteNestedPathsLiterally(): nil
+    local name = "reader's files/nested/input.bin"
+    local dir = tempProject({[name] = "a\0b", ["reader's files/empty"] = ""})
+    testAssert.eq(read(dir .. "/" .. name), "a\0b")
+    testAssert.eq(read(dir .. "/reader's files/empty"), "")
+    write(dir .. "/" .. name, "new")
+    testAssert.eq(read(dir .. "/" .. name), "new")
+    remove(dir)
+    testAssert.eq(fs.exists(dir), false)
+end
+
+function M.canonicalPathsFollowLinksAndKeepMissingOnesObservable(): nil
+    local dir = tempProject({["real/file.txt"] = "x\n"})
+    local real = fs.canonical(dir .. "/real/file.txt")
+    assert(real:sub(1, 1) == "/" or real:match("^%a:/"), "a canonical path is absolute: " .. real)
+    assert(read(real) == "x\n", "the canonical path names the same file")
+    testAssert.eq(fs.canonical(dir .. "/real/../real/./file.txt"), real, "dot segments are resolved")
+    local missing = fs.canonical(dir .. "/real/absent.txt")
+    testAssert.eq(missing, fs.absolute(dir .. "/real/absent.txt"), "a missing path keeps its absolute spelling")
+    if hostSystem ~= "windows" then
+        testAssert.eq(filesystem.symlink("real", dir .. "/link"), true)
+        testAssert.eq(fs.canonical(dir .. "/link/file.txt"), real, "a symbolic link is followed")
+        testAssert.eq(
+            fs.canonical(dir .. "/link/absent.txt"),
+            fs.absolute(dir .. "/link/absent.txt"),
+            "a missing path behind a link keeps its spelling"
+        )
+    end
+    remove(dir)
+end
+
+function M.lexicalRootsRemainAbsolute(): nil
+    testAssert.eq(fs.normalize("/"), "/", "the POSIX root survives normalization")
+    testAssert.eq(fs.join("ignored", "/"), "/", "a joined POSIX root replaces its left side")
+    testAssert.eq(fs.absolute("/"), "/", "the POSIX root does not become the working directory")
+    testAssert.eq(fs.dirname("/file"), "/", "a file directly under the POSIX root has the root as its parent")
+    testAssert.eq(fs.normalize("C:\\"), "C:/", "a drive root survives normalization")
+    testAssert.eq(fs.join("ignored", "C:/"), "C:/", "a joined drive root replaces its left side")
+    testAssert.eq(fs.absolute("C:/"), "C:/", "a drive root remains absolute")
+    testAssert.eq(fs.dirname("C:/file"), "C:/", "a file directly under a drive root has that root as its parent")
+end
+
+-- base-passes: the allocation shortcut must keep the lexical path rules.
+function M.cleanPathsAndDotComponentsKeepTheirMeaning(): nil
+    for _, path in ipairs({"/a/file.nupp", "D:/foo/a.b", "/a/.hidden/...", "c:/a/b.c/..extension"}) do
+        testAssert.eq(fs.normalize(path), path)
+        testAssert.eq(fs.absolute(path), path)
+    end
+    testAssert.eq(fs.normalize("a\\b//./c/"), "a/b/c")
+    testAssert.eq(fs.normalize("./a/../b"), "a/../b")
+    testAssert.eq(fs.absolute("/a/b/.."), "/a")
+    testAssert.eq(fs.absolute("D:/a/../b/."), "D:/b")
+    testAssert.eq(fs.absolute("/../a"), "/a")
+    testAssert.eq(fs.absolute("./a//b/../c"), fs.absolute("a/c"))
+end
+
+function M.fileWalksStopAtSymbolicLinkCycles(): nil
+    if hostSystem == "windows" then
+        return
+    end
+    local dir = tempProject({["root/value.txt"] = "value\n"})
+    testAssert.eq(filesystem.symlink(".", dir .. "/root/again"), true, "the cycle is created")
+    local listed = fs.listFiles(dir .. "/root")
+    testAssert.eq(#listed, 1, "a link to an ancestor is not walked again")
+    testAssert.eq(listed[1], dir .. "/root/value.txt", "the ordinary file remains visible")
+    remove(dir)
+end
+
+function M.fileWalksTreatMissingDirectoriesAsEmpty(): nil
+    local dir = tempProject({["present/value.txt"] = "value\n"})
+    local name = "nupp.compiler.fs"
+    local load = providerState.instance({[name] = true}, {
+        ["io.internal.files"] = {
+            list = function()
+                error("the caller must open directories through os.list")
+            end,
+        },
+    })
+    local ok, problem = pcall(function()
+        local publicFs = load(name)
+        local missing = dir .. "/absent"
+        testAssert.eq(publicFs.children(missing)(), nil)
+        testAssert.eq(#publicFs.listFiles(missing), 0)
+        testAssert.eq(#publicFs.listFiles(dir .. "/present"), 1)
+    end)
+    remove(dir)
+    assert(ok, problem)
+end
+
+function M.stagedWritesKeepTheDestinationAfterStreamFailures(): nil
+    local loaded = package.loaded["nupp.compiler.fs"]
+    -- Through an untyped io, so a failing stream can stand in for a file.
+    local stdio: any = io
+    local open: any = stdio.open
+    local dir = tempProject({output = "old\n"})
+    local failureAt = "write"
+    local ok, failure = pcall(function()
+        stdio.open = function(path: string, mode: string?): any
+            if mode ~= "wb" then
+                return open(path, mode)
+            end
+            local closes = 0
+            local stream = {}
+            function stream:write()
+                if failureAt == "write" then
+                    return nil, "simulated write failure"
+                end
+
+                return self
+            end
+
+            function stream:close()
+                closes = closes + 1
+                if failureAt == "close" and closes == 1 then
+                    return nil, "simulated close failure"
+                end
+
+                return true
+            end
+
+            return stream
+        end
+        package.loaded["nupp.compiler.fs"] = nil
+        local isolated = loader("nupp.compiler.fs")
+        local wrote, reason = isolated.writeFile(dir .. "/output", "new\n")
+        testAssert.eq(wrote, nil, "a failed stream write is reported")
+        testAssert.eq(reason, "simulated write failure", "the write failure is retained")
+        testAssert.eq(read(dir .. "/output"), "old\n", "a failed stream write publishes nothing")
+
+        failureAt = "close"
+        wrote, reason = isolated.writeFile(dir .. "/output", "new\n")
+        testAssert.eq(wrote, nil, "a failed stream close is reported")
+        testAssert.eq(reason, "simulated close failure", "the close failure is retained")
+        testAssert.eq(read(dir .. "/output"), "old\n", "a failed stream close publishes nothing")
+    end)
+    stdio.open = open
+    package.loaded["nupp.compiler.fs"] = loaded
+    remove(dir)
+    if not ok then
+        error(failure, 0)
+    end
+end
+
+return M
