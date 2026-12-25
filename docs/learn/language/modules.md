@@ -37,11 +37,12 @@ declarations ends without a `return`.
 ## Canonical names
 
 A module's name is its path below the file's configured include root:
-`src/geom/shapes.nupp` is `geom.shapes`. A final `/init` is erased. A file may
+`geom/shapes.nupp` there is `geom.shapes`. A final `/init` is erased. A file may
 open with a `module` line that repeats the name, as `module geom.shapes` does,
 and the line must match the path. A file outside every include root, such as a
-script, can export too, but has no name to import it by. See [build.md](../projects/build.md) for where a
-project's include roots are configured.
+script, can export too, but has no name to import it by. See
+[build.md](../projects/build.md) for where a project's include roots are
+configured.
 
 Only that canonical name may be used by static imports. This prevents one file
 from being initialized twice under different `package.loaded` keys. Keep the interface
