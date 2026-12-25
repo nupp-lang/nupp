@@ -228,7 +228,7 @@ inlinepathtest                | port        | -                     | the checke
 interfaceimagetest            | port        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
 intersectiontest              | port        | -                     | the type system: parser gives intersection higher precedence than union; intersections canonicalize and render with precedence
 iofilepositionstest           | port        | -                     | the compiler: Receiver and argument positions of real file handles' errors, called as a method and with the receiver written out
-jsonfacadedefaulttest         | port        | -                     | the standard library: Using JSON must not depend on AOT; drop the process starts a direct call can replace
+jsonfacadedefaulttest         | keep        | -                     | the standard library: Using JSON must not depend on AOT
 jsonfastpathtest              | keep        | -                     | the standard library: the typed JSON one-pass encoder and schema decoder answer as the checked writer and reader do
 jsonfuseddifferentialtest     | port        | -                     | the standard library: The AOT fused JSON decoder and the Lunajson provider are two independent readings of the same grammar: one scans with vectors and walks a structural tape, the other is a third-party byte-at-a-time parser Nupp did not write
 jsonpolicytest                | port        | -                     | the standard library: The public JSON policy is fixed by Nupp rather than inherited from a provider's build options
@@ -387,7 +387,7 @@ s0oracletest                  | keep        | -                     | The owned 
 s0readertest                  | keep        | -                     | The owned backend's textual IR reader (nupp.compiler.s0.reader)
 s0selectiontest               | keep        | -                     | The owned backend's instruction selection, and the forms it refuses (nupp.compiler.s0.select)
 scalaradapterstest            | keep        | -                     | the standard library: readers and duplexes share pending and failure behavior; failed partial reads retain their pending bytes
-scalaraliastest               | port        | -                     | the compiler: reassigned scalar aliases use their current function; nested writes invalidate captured scalar identities
+scalaraliastest               | keep        | -                     | the compiler: reassigned scalar aliases use their current function; nested writes invalidate captured scalar identities
 scalartypeoftest              | retire-with | optimizing-tier       | checks scalar type tests in the old route's graph, which optimizing-tier deletes
 sdlbindingstest               | port        | -                     | the standard library: The SDL3 bindings: their layouts held to the pinned headers, the 3.4.0 floor, and that loading them opens no SDL3 library
 sdlgamepadtest                | port        | -                     | the standard library: io.gamepad on the SDL3 provider, against a live SDL3 library: the gamepad subsystem starts with no video subsystem, and SDL3's gamepad events, pushed into its queue, become slots and typed events
