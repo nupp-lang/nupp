@@ -13,12 +13,13 @@ arrays. A record the checker made while checking, such as a loop's hidden header
 local, has none and is read from its own fields, and so is a source record a
 rewrite changed, once the rewrite has `detach`ed it.
 
-A field of an indexed record answers what the record holds, its own list for a
-list field, once the arrays show the node is of the kind the field belongs to.
-The arrays answer every field the same way (`syntaxtreetest`), and the record is
-what the lowering reads, so a rewrite that writes the record without detaching
-it is still seen by the reads after it. Reading the record rather than rebuilding
-a list from the arrays also keeps a read from allocating.
+A field answers what the record holds, its own list for a list field, once the
+record's kind shows the field belongs to it. The arrays answer every field and
+kind the same way (`syntaxtreetest`), and the record is what the lowering reads,
+so a rewrite that writes the record without detaching it is still seen by the
+reads after it. Reading the record keeps a read from allocating, and a run that
+asks for no node index never builds the arrays: `at` and `arrays` build them,
+once a parse, the first time one is asked for.
 ]]
 module nupp.compiler.syntax.syntaxview
 
@@ -28,7 +29,7 @@ local postorder = require("nupp.compiler.syntax.postorder")
 local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
 
 --- One parse's arrays and how they map onto its records, shared by every run over it.
-local type Arrays = {
+export type Arrays = {
     tree: postorder.Tree,
     tokens: {[integer]: any},
     records: {any},
@@ -37,17 +38,18 @@ local type Arrays = {
 
 --- One run's view of a parse.
 export type View = {
-    tree: postorder.Tree,
-    tokens: {[integer]: any},
-    records: {any},
-    indexOf: {[any]: integer},
+    --- The parse the view reads.
+    parse: any,
+
+    --- The parse's arrays, once a read has asked for them.
+    built: Arrays?,
 
     --- The source records this run rewrote, which are read from their fields from
     --- then on.
     detached: {[any]: boolean}
 }
 
--- Each parse's arrays, made by the first run over it.
+-- Each parse's arrays, made by the first run that asks for them.
 local built: {[any]: Arrays} = setmetatable({}, {__mode = "k"})
 
 local function build(parse: any): Arrays
@@ -60,34 +62,35 @@ local function build(parse: any): Arrays
     return {tree = tree, tokens = tokens, records = records, indexOf = indexOf}
 end
 
---- A view of `parse` for one run over it, over the arrays the first run made.
----
---- A field is read from its record, so what an earlier run wrote on a record is
---- what this one reads. A record an earlier run gave another kind, as the edition
---- rewrites make a method call a call, is read from its fields too, since the
---- arrays still hold the kind the parser gave it.
+--- A view of `parse` for one run over it.
 export function begin(parse: any): View
-    local arrays = built[parse]
-    if arrays == nil then
-        arrays = build(parse)
-        built[parse] = arrays
+    return {parse = parse, detached = {}}
+end
+
+--- The arrays of the view's parse, made the first time any run asks for them.
+---
+--- A record an earlier run gave another kind, as the edition rewrites make a
+--- method call a call, is detached in this view, since the arrays still hold the
+--- kind the parser gave it.
+export function arrays(view: View): Arrays
+    local held = view.built
+    if held ~= nil then
+        return held
     end
-    local detached: {[any]: boolean} = {}
-    const tree = arrays.tree
-    const kinds, names = tree.kinds, tree.kindNames
-    for node, record in ipairs(arrays.records) do
+    local made = built[view.parse]
+    if made == nil then
+        made = build(view.parse)
+        built[view.parse] = made
+    end
+    const kinds, names = made.tree.kinds, made.tree.kindNames
+    for node, record in ipairs(made.records) do
         if (record as any).kind ~= names[kinds[node]] then
-            detached[record] = true
+            view.detached[record] = true
         end
     end
+    view.built = made
 
-    return {
-        tree = tree,
-        tokens = arrays.tokens,
-        records = arrays.records,
-        indexOf = arrays.indexOf,
-        detached = detached,
-    }
+    return made
 end
 
 --- Marks `record` as rewritten by this run, so it is read from its fields from now on.
@@ -97,9 +100,9 @@ export function detach(view: View?, record: any): nil
     end
 end
 
---- The node index `record` is read through, or nil for one read from its fields.
+--- The node index `record` has in the arrays, or nil for one read from its fields.
 export function at(view: View, record: any): integer?
-    local index = view.indexOf[record]
+    local index = arrays(view).indexOf[record]
     if index and not view.detached[record] then
         return index
     end
@@ -114,21 +117,11 @@ end
 
 --- The `kind` of node `record`.
 export function kind(view: View, record: any): string
-    local index = at(view, record)
-    if index then
-        return view.tree.kindNames[view.tree.kinds[index]]
-    end
-
     return record.kind
 end
 
 --- Whether node `record` is of kind code `code`, spelled `name`.
 export function is(view: View, record: any, code: integer, name: string): boolean
-    local index = at(view, record)
-    if index then
-        return view.tree.kinds[index] == code
-    end
-
     return record ~= nil and record.kind == name
 end
 
@@ -195,6 +188,8 @@ export function textOf(view: View, item: any): string
     return table.concat(parts)
 end
 
+const KIND_NAMES = syntaxtree.KIND_NAMES
+
 -- The field readers the generated accessors call. Each holds the record to the
 -- kind the field belongs to, through the arrays for an indexed record, so a field
 -- of another kind is not readable, and then answers what the record holds.
@@ -205,13 +200,7 @@ end
 
 -- `record`'s field `name`, once it is shown to be of kind code `kindCode`.
 local function fieldOf(view: View, record: any, kindCode: integer, name: string, accessor: string): any
-    local index = at(view, record)
-    if index then
-        local actual = view.tree.kinds[index]
-        if actual ~= kindCode then
-            refuse(accessor, view.tree.kindNames[actual] or actual)
-        end
-    elseif record.kind ~= view.tree.kindNames[kindCode] then
+    if record.kind ~= KIND_NAMES[kindCode] then
         refuse(accessor, record.kind)
     end
 
@@ -245,26 +234,10 @@ export function tokens(
     return fieldOf(view, record, kindCode, name, accessor)
 end
 
--- Each kind code's field codes, by field name.
-local FIELD_CODES: {{[string]: integer}} = {}
-for kindCode, fields in ipairs(syntaxtree.FIELDS) do
-    local codes: {[string]: integer} = {}
-    for code, item in ipairs(fields) do
-        codes[item.name] = code
-    end
-    FIELD_CODES[kindCode] = codes
-end
-
---- Field `name` of node `record`, whatever its kind: what `record[name]` holds, or
---- nil for an indexed record of a kind without that field. For a read that
---- reaches across kinds, as `node.name` on any node does; a read of one kind's
---- field goes through that kind's accessor.
+--- Field `name` of node `record`, whatever its kind: what `record[name]` holds.
+--- For a read that reaches across kinds, as `node.name` on any node does; a read
+--- of one kind's field goes through that kind's accessor.
 export function field(view: View, record: any, name: string): any
-    local index = at(view, record)
-    if index and not FIELD_CODES[view.tree.kinds[index]][name] then
-        return nil
-    end
-
     return record[name]
 end
 

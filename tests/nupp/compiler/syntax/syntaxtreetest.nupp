@@ -360,7 +360,7 @@ local function viewBack(name: string, source: string)
     local parsed = parser.parse(source, name)
     local view = syntaxview.begin(parsed)
     local readers = syntaxfields as any
-    for _, record in ipairs(view.records) do
+    for _, record in ipairs(syntaxview.arrays(view).records) do
         local production = PRODUCTIONS[assert(syntaxtree.KIND_CODES[record.kind])]
         for _, field in ipairs(production.fields) do
             local value = (record as any)[field.name]
