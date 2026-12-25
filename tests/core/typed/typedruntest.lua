@@ -206,6 +206,37 @@ return sum * 1000 + math.floor(total)
     )
 end
 
+function M.elementsReadDirectlyIntoArithmeticAgree()
+    -- An element added straight to a running total and a string compared
+    -- beside an integer count: their checked kinds follow them through the
+    -- build, so the element and the total compute unboxed and the string is
+    -- never taken for a number.
+    same(
+        [[
+local function sum(t: {integer}): integer
+    local total: integer = 0
+    for i = 1, #t do
+        total = total + t[i] * i
+    end
+    return total
+end
+
+local function count(xs: {string}, wanted: string): integer
+    local n: integer = 0
+    for _, x in ipairs(xs) do
+        if x == wanted then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+return sum({3, 4, 5}) * 100 + count({"a", "b", "a"}, "a")
+]],
+        2602
+    )
+end
+
 function M.registersSharedByLivenessKeepEachValue()
     -- Values swapped and rotated around a loop: an edge's typed copies read
     -- every register before they write one.
