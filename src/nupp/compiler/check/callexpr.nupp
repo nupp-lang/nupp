@@ -26,6 +26,8 @@ local relations = require("nupp.compiler.types.relations")
 local generics = require("nupp.compiler.types.generics")
 local lexer = require("nupp.compiler.syntax.lexer")
 local cst = require("nupp.compiler.syntax.cst")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local F = require("nupp.compiler.syntax.syntaxfields")
 local ffiMod = require("nupp.compiler.check.ffi")
 local methodslots = require("nupp.compiler.check.methodslots")
 local native = require("nupp.compiler.native")
@@ -160,7 +162,7 @@ local LOG_SEVERITY: {[string]: integer} = {error = 1, warn = 2, info = 3, debug 
 -- reported the ordinary way and the member access records the feature effect. All this
 -- decides is whether generation may lower the site rather than call it.
 local function logIntrinsic(c, callee): integer?
-    if not callee or callee.kind ~= "dotIndex" then
+    if not callee or not F.DotIndex.is(c.view, callee) then
         return nil
     end
     local identity = apiidentity.expression(c, callee)
@@ -172,11 +174,15 @@ end
 -- Whether this is the prelude's `string.format`, rather than a field on a local table
 -- which happens to use the same spelling.
 local function stringFormatIntrinsic(c, callee): boolean
-    if not callee or callee.kind ~= "dotIndex" or not callee.name or callee.name.text ~= "format" then
+    if not callee
+        or not F.DotIndex.is(c.view, callee)
+        or not syntaxview.read(c.view, callee, "name")
+        or syntaxview.read(c.view, callee, "name").text ~= "format"
+    then
         return false
     end
-    local base = callee.obj
-    local token = base and base.kind == "name" and base.token or nil
+    local base = syntaxview.read(c.view, callee, "obj")
+    local token = base and F.NameExpr.is(c.view, base) and F.NameExpr.token(c.view, base) or nil
     local global = c.env and c.env.globals and c.env.globals.string
     local resolved = token and c.lookupEntry(token.text) or nil
 
@@ -203,15 +209,15 @@ end
 -- the same reason: the sink exists to make a measured value escape, and a call in the
 -- measured loop is the cost it must not add.
 local function keepIntrinsic(c, callee): boolean
-    if not callee or callee.kind ~= "dotIndex" or not callee.name then
+    if not callee or not F.DotIndex.is(c.view, callee) or not syntaxview.read(c.view, callee, "name") then
         return false
     end
-    local benchModule = RECEIVER_INTRINSICS[callee.name.text]
+    local benchModule = RECEIVER_INTRINSICS[syntaxview.read(c.view, callee, "name").text]
     if benchModule ~= "debug.bench" then
         return false
     end
-    local base = callee.obj
-    if not base or base.kind ~= "name" or not base.token then
+    local base = syntaxview.read(c.view, callee, "obj")
+    if not base or not F.NameExpr.is(c.view, base) or not base.token then
         return false
     end
     local baseType = c.lookupVar(base.token.text)
@@ -242,9 +248,9 @@ local type Token = lexer.Token
 --- Whether every argument is positional. A named or plucked argument is positional only
 --- after the adjustment the ordinary call path performs, so an intrinsic that goes
 --- around that path keeps its call when one is present.
-local function positionalOnly(exprs: {Node}): boolean
+local function positionalOnly(view: syntaxview.View, exprs: {Node}): boolean
     for _, argument in ipairs(exprs) do
-        if argument.kind == "namedArg" or argument.kind == "pluckArg" then
+        if F.NamedArg.is(view, argument) or F.PluckArg.is(view, argument) then
             return false
         end
     end
@@ -357,9 +363,12 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
     end
 
     local function literalString(expr: Node?): string?
-        local token = expr and (expr.kind == "string" or expr.kind == "dedentString") and expr.token or nil
+        local token = expr
+            and (F.StringLit.is(c.view, expr) or F.DedentString.is(c.view, expr))
+            and syntaxview.field(c.view, expr, "token")
+            or nil
 
-        return literalToken(token, expr ~= nil and expr.kind == "dedentString")
+        return literalToken(token, expr ~= nil and F.DedentString.is(c.view, expr))
     end
 
     ---------------------------------------------------------------------
@@ -409,7 +418,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
     -- behavior.
     local function concreteTypePath(argument: Node?, typePosition: boolean?): string?, Type?
         if argument and typePosition then
-            local key = cst.textOf(argument):gsub("%s+", "")
+            local key = syntaxview.textOf(c.view, argument):gsub("%s+", "")
             return key, c.resolveType(argument)
         end
         local key = argument and c.pathKey(argument) or nil
@@ -448,10 +457,10 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
     --- to what it promised. The predicate travels to the generator on the node, the
     --- same way `is` carries one.
     local function admitted(node: cst.Call | cst.SafeCall, result: Type): Type
-        if apiidentity.expression(c, node.obj) ~= "types.admit" then
+        if apiidentity.expression(c, syntaxview.field(c.view, node, "obj")) ~= "types.admit" then
             return result
         end
-        local args = (node.args as cst.Args?)
+        local args = (syntaxview.field(c.view, node, "args") as cst.Args?)
         local exprs = args and args.exprs or nil
         if not exprs or #exprs ~= 1 then
             c.diag("NUPP2013", node, "types.admit takes one value")
@@ -524,44 +533,52 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         -- what is being called, what it is dotted off, and what was passed, so they
         -- are answered once here. An empty name matches nothing, which is what a callee
         -- of another shape is.
-        local callee = node.obj
+        local callee = syntaxview.field(c.view, node, "obj")
         local calleeName, baseName, memberName = "", "", ""
         local typeArg: Node? = nil
         if callee then
-            if callee.kind == "name" then
-                local calleeTok = callee.token
+            if F.NameExpr.is(c.view, callee) then
+                local calleeTok = F.NameExpr.token(c.view, callee)
                 calleeName = calleeTok and calleeTok.text or ""
-            elseif callee.kind == "dotIndex" then
-                local memberTok = callee.name
+            elseif F.DotIndex.is(c.view, callee) then
+                local memberTok = F.DotIndex.name(c.view, callee)
                 memberName = memberTok and memberTok.text or ""
-                typeArg = callee.ffiTypeArg
-                local base = callee.obj
-                if base and base.kind == "name" then
-                    local baseTok = base.token
+                typeArg = F.DotIndex.ffiTypeArg(c.view, callee)
+                local base = F.DotIndex.obj(c.view, callee)
+                if base and F.NameExpr.is(c.view, base) then
+                    local baseTok = F.NameExpr.token(c.view, base)
                     baseName = baseTok and baseTok.text or ""
                 end
             end
         end
-        local argsNode = node.args
+        local argsNode = syntaxview.field(c.view, node, "args")
         local argExprs: {Node} = {}
         local argStr: lexer.Token? = nil
         local argTable: Node? = nil
-        local callArgs = argsNode and argsNode.kind == "args" and argsNode as cst.Args or nil
+        local callArgs = argsNode and F.Args.is(c.view, argsNode) and argsNode as cst.Args or nil
         if callArgs then
-            argExprs = callArgs.exprs or {}
-            argStr = callArgs.str
-            argTable = callArgs.table
+            argExprs = syntaxview.read(c.view, callArgs, "exprs") or {}
+            argStr = syntaxview.read(c.view, callArgs, "str")
+            argTable = syntaxview.read(c.view, callArgs, "table")
         end
         local calleeIdentity = apiidentity.expression(c, callee)
         local layoutIntrinsic = calleeIdentity and LAYOUT_INTRINSICS[calleeIdentity] or nil
         local comptimeIntrinsic = layoutIntrinsic or (calleeIdentity == "types.reflect" and "reflect" or nil)
         local intrinsicQualified = comptimeIntrinsic ~= nil
-        if not comptimeIntrinsic and callArgs and callArgs.typeArg and callArgs.ordinaryTypeArg then
-            local original = callArgs.typeArg
-            local ordinary = callArgs.ordinaryTypeArg
+        if not comptimeIntrinsic
+            and callArgs
+            and syntaxview.read(c.view, callArgs, "typeArg")
+            and syntaxview.read(c.view, callArgs, "ordinaryTypeArg")
+        then
+            local original = syntaxview.read(c.view, callArgs, "typeArg")
+            local ordinary = syntaxview.read(c.view, callArgs, "ordinaryTypeArg")
+            syntaxview.detach(c.view, callArgs)
             callArgs.typeArg = nil
+            -- The view reads a list as a fresh copy, so the rewrite goes to the
+            -- record's own list, the one the lowering reads.
+            argExprs = callArgs.exprs or {}
             argExprs[1] = ordinary
-            for position, child in ipairs(callArgs) do
+            for position, child in ipairs(syntaxview.items(c.view, callArgs)) do
                 if child == original then
                     callArgs[position] = ordinary
                 end
@@ -581,8 +598,11 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 )
                 return T.any
             end
-            local typeArgument = callArgs and callArgs.typeArg or argExprs[1]
-            local key, subject = concreteTypePath(typeArgument, callArgs and callArgs.typeArg ~= nil)
+            local typeArgument = callArgs and syntaxview.read(c.view, callArgs, "typeArg") or argExprs[1]
+            local key, subject = concreteTypePath(
+                typeArgument,
+                callArgs and syntaxview.read(c.view, callArgs, "typeArg") ~= nil
+            )
             if not key or not subject then
                 c.diag(
                     "NUPP2419",
@@ -642,8 +662,11 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 return T.any
             end
             local stable = calleeIdentity == "types.reflect"
-            local typeArgument = callArgs and callArgs.typeArg or argExprs[1]
-            local key, reflected = concreteTypePath(typeArgument, callArgs and callArgs.typeArg ~= nil)
+            local typeArgument = callArgs and syntaxview.read(c.view, callArgs, "typeArg") or argExprs[1]
+            local key, reflected = concreteTypePath(
+                typeArgument,
+                callArgs and syntaxview.read(c.view, callArgs, "typeArg") ~= nil
+            )
             if not stable or not reflected then
                 c.diag("NUPP2418", argExprs[1] or node, "types.reflect expects one concrete type name", nil, {
                     help = "pass a declared or qualified type, not a runtime value"
@@ -667,7 +690,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             -- A named or plucked argument is positional only after the adjustment the
             -- ordinary call path performs, and lowering goes around that path. Rather
             -- than repeat it here, those spellings keep their call.
-            if positionalOnly(argExprs) and format and format.kind == "string" then
+            if positionalOnly(c.view, argExprs) and format and F.StringLit.is(c.view, format) then
                 node.logIntrinsic = severity
                 local sourceIdentity = apiidentity.sourceExpression(c, callee)
                 node.logModule = sourceIdentity and sourceIdentity:match("^(.*)%.[^.]+$") or "debug.log"
@@ -677,7 +700,12 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         -- One positional argument and nothing else: the sink stores exactly the value
         -- it was handed, so a table call, a string call, or a pack would be storing
         -- something other than what the source wrote.
-        if not argTable and not argStr and #argExprs == 1 and positionalOnly(argExprs) and keepIntrinsic(c, callee) then
+        if not argTable
+            and not argStr
+            and #argExprs == 1
+            and positionalOnly(c.view, argExprs)
+            and keepIntrinsic(c, callee)
+        then
             node.keepIntrinsic = true
         end
         local intrinsic = ownershipIntrinsic(c, callee)
@@ -685,7 +713,10 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             local args = argExprs
             if intrinsic == "adopt" then
                 local valueT = args[1] and c.infer(args[1]) or T.any
-                local targetNode = callee and callee.kind == "dotIndex" and callee.ownershipTypeArg or nil
+                local targetNode = callee
+                    and F.DotIndex.is(c.view, callee)
+                    and F.DotIndex.ownershipTypeArg(c.view, callee)
+                    or nil
                 local target = targetNode and c.resolveType(targetNode) or T.any
                 if not targetNode then
                     c.diag("NUPP2602", node, "own.adopt needs an owner type: own.adopt<Owner>(value)")
@@ -912,7 +943,9 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 for j = 2, #args do
                     local operationT = c.infer(args[j])
                     local operationNode = args[j]
-                    local operationTok = operationNode.kind == "name" and operationNode.token or nil
+                    local operationTok = F.NameExpr.is(c.view, operationNode)
+                        and F.NameExpr.token(c.view, operationNode)
+                        or nil
                     if not operationTok then
                         c.diag("NUPP2602", args[j], "attemptAll operations must be function names")
                     else
@@ -1021,14 +1054,17 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         local stableRequire = requireGlobal and requireEntry and requireGlobal.definition == requireEntry.definition
         local requireToken = nil
         if calleeName == "require" and stableRequire then
-            if callee and callee.kind == "name" and callee.token then
-                callee.token.definition = requireGlobal.definition
+            if callee and F.NameExpr.is(c.view, callee) and F.NameExpr.token(c.view, callee) then
+                F.NameExpr.token(c.view, callee).definition = requireGlobal.definition
             end
             (node as any).runtimeLoader = "require"
             local first = argExprs[1]
-            requireToken = first and (first.kind == "string" or first.kind == "dedentString") and first.token or argStr
+            requireToken = first
+                and (F.StringLit.is(c.view, first) or F.DedentString.is(c.view, first))
+                and syntaxview.field(c.view, first, "token")
+                or argStr
             if requireToken then
-                node.requiredModule = literalToken(requireToken, first ~= nil and first.kind == "dedentString")
+                node.requiredModule = literalToken(requireToken, first ~= nil and F.DedentString.is(c.view, first))
             end
         end
         if calleeName == "require" and stableRequire and c.env and c.env.resolveModule then
@@ -1130,11 +1166,15 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         if intrinsic then
             return intrinsic
         end
-        if callee and callee.kind == "dotIndex" then
+        if callee and F.DotIndex.is(c.view, callee) then
             callee.callCallee = true
         end
         local calleeT = callee and c.infer(callee) or T.any
-        local calleeDefinition = callee and callee.kind == "name" and callee.token and callee.token.definition or nil
+        local calleeDefinition = callee
+            and F.NameExpr.is(c.view, callee)
+            and F.NameExpr.token(c.view, callee)
+            and F.NameExpr.token(c.view, callee).definition
+            or nil
         local selectedExport = callee
             and (callee.exactCallExport or calleeDefinition and calleeDefinition.exactCallExport)
             or nil
@@ -1215,7 +1255,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             end
         end
         if callee and c.ownershipKind(calleeT) == "affine" and rawType(calleeT).tag == "func" then
-            if node.kind == "safeCall" then
+            if F.SafeCall.is(c.view, node) then
                 c.diag("NUPP2602", callee, "an affine closure call cannot be conditional; narrow it first")
             else
                 c.moveExpression(callee, calleeT, "affine closure call", "affine")
@@ -1247,16 +1287,16 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         if calleeT.tag == "func" and calleeT.foreign then
             node.cdefCall = true
         end
-        if node.kind == "safeCall" then
+        if F.SafeCall.is(c.view, node) then
             calleeT = withoutNil(calleeT)
         end
         node.calleeType = rawType(calleeT)
         node.scalarIntrinsic = callee and callee.scalarIntrinsic
             or callee
-            and callee.kind == "name"
-            and callee.token
-            and callee.token.definition
-            and callee.token.definition.scalarIntrinsic
+            and F.NameExpr.is(c.view, callee)
+            and F.NameExpr.token(c.view, callee)
+            and F.NameExpr.token(c.view, callee).definition
+            and F.NameExpr.token(c.view, callee).definition.scalarIntrinsic
         c.nosuspend.call(node)
         -- A raw yield has nobody responsible for it: the coroutine may never be resumed
         -- and the cleanup would never run. A *handled* suspension is different -- a
@@ -1276,12 +1316,12 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         -- the sweep from its summary, where the same obligation is registered by
         -- `nosuspend.call` for every call made while one is live.
         local isCoroutine = false
-        if callee and callee.kind == "name" and callee.token then
-            local resolved = c.lookupEntry(callee.token.text)
+        if callee and F.NameExpr.is(c.view, callee) and F.NameExpr.token(c.view, callee) then
+            local resolved = c.lookupEntry(F.NameExpr.token(c.view, callee).text)
             isCoroutine = resolved ~= nil and resolved.coroutineYield == true
-        elseif memberName == "yield" and callee and callee.kind == "dotIndex" then
-            local base = callee.obj
-            local baseTok = base and base.kind == "name" and base.token or nil
+        elseif memberName == "yield" and callee and F.DotIndex.is(c.view, callee) then
+            local base = F.DotIndex.obj(c.view, callee)
+            local baseTok = base and F.NameExpr.is(c.view, base) and F.NameExpr.token(c.view, base) or nil
             local coroutineGlobal = c.env and c.env.globals and c.env.globals.coroutine or nil
             local resolved = baseTok and c.lookupEntry(baseTok.text) or nil
             -- The same table, however it was reached: the global itself, or a local
@@ -1331,11 +1371,11 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         -- string library somebody replaced is not mistaken for the prelude's.
         local function bodyOfArgument(index)
             local argument = argExprs[index]
-            if not argument or cst.isToken(argument) then
+            if not argument or syntaxview.isToken(argument) then
                 return nil
             end
-            if argument.kind == "funcExpr" or argument.kind == "shortfn" then
-                return argument.body or argument
+            if F.FuncExpr.is(c.view, argument) or F.Shortfn.is(c.view, argument) then
+                return syntaxview.field(c.view, argument, "body") or argument
             end
 
             return nil
@@ -1345,9 +1385,9 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         -- different definition and is left alone. An immutable-path requirement would
         -- be stricter than the question -- the prelude's fields are writable, and
         -- replacing `table.sort` does not make the replacement able to yield through C.
-        if node.kind == "call" and callee and callee.kind == "dotIndex" then
-            local base = callee.obj
-            local baseTok = base and base.kind == "name" and base.token or nil
+        if F.Call.is(c.view, node) and callee and F.DotIndex.is(c.view, callee) then
+            local base = F.DotIndex.obj(c.view, callee)
+            local baseTok = base and F.NameExpr.is(c.view, base) and F.NameExpr.token(c.view, base) or nil
             local globals = c.env and c.env.globals or {}
             local isPrelude = function(name)
                 local entry = globals[name]
@@ -1389,11 +1429,11 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         -- binding gen emits. Recognize the stable prelude path by definition, never by
         -- spelling: a local named `table` remains an ordinary call.
         local tableGlobal = c.env and c.env.globals and c.env.globals.table or nil
-        local tableBase = callee and callee.kind == "dotIndex" and callee.obj or nil
-        local tableToken = tableBase and tableBase.kind == "name" and tableBase.token or nil
-        if node.kind == "call"
+        local tableBase = callee and F.DotIndex.is(c.view, callee) and F.DotIndex.obj(c.view, callee) or nil
+        local tableToken = tableBase and F.NameExpr.is(c.view, tableBase) and F.NameExpr.token(c.view, tableBase) or nil
+        if F.Call.is(c.view, node)
             and callee
-            and callee.kind == "dotIndex"
+            and F.DotIndex.is(c.view, callee)
             and callee.immutablePath
             and tableToken
             and tableGlobal
@@ -1454,7 +1494,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             local at = knownAts and knownAts[1] or c.infer(argExprs[1])
             local raw = rawType(at)
             if raw.tag == "const" then
-                knownAts = {raw.inner}
+                knownAts = {syntaxview.read(c.view, raw, "inner")}
             end
         end
         -- Every metatable literal is checked where it meets a `metatable<T>`, which is
@@ -1465,7 +1505,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         if calleeName == "setmetatable" and calleeT.tag ~= "func" then
             c.checkMetatableLiteral(argExprs[2], nil, T.metatable(T.any))
         end
-        local first, rets, pack = c.inferCall(node, calleeT, node.args, knownAts)
+        local first, rets, pack = c.inferCall(node, calleeT, syntaxview.field(c.view, node, "args"), knownAts)
         forwardProtocol(node)
         if selectedExport
             and apiidentity.canonical(selectedExport.module) == "simd"
@@ -1568,10 +1608,10 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         then
             first, rets, pack = T.any, {T.any}, T.pack({T.any})
         end
-        if node.kind == "call" and stringFormatIntrinsic(c, callee) then
+        if F.Call.is(c.view, node) and stringFormatIntrinsic(c, callee) then
             local format = literalString(argExprs[1])
             local plan = format and debugFormatPlan(format) or nil
-            if positionalOnly(argExprs) and plan then
+            if positionalOnly(c.view, argExprs) and plan then
                 node.formatIntrinsic = {format = plan.format, debugArguments = plan.debugArguments, argumentOffset = 1,}
             end
         end
@@ -1610,23 +1650,31 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         if stableGlobal and calleeName == "select" and node.argumentPack then
             local selector = argExprs[1]
             local selectorToken = selector
-                and (selector.kind == "string" or selector.kind == "number")
-                and selector.token
+                and (F.StringLit.is(c.view, selector) or F.NumberLit.is(c.view, selector))
+                and syntaxview.field(c.view, selector, "token")
                 or nil
             local selectorText = selectorToken and selectorToken.text or ""
-            local counts = selector and selector.kind == "string" and (selectorText == '"#"' or selectorText == "'#'")
+            local counts = selector
+                and F.StringLit.is(c.view, selector)
+                and (selectorText == '"#"' or selectorText == "'#'")
             local selected: integer? = nil
-            if selector and selector.kind == "number" then
+            if selector and F.NumberLit.is(c.view, selector) then
                 selected = tonumber((selectorText:gsub("_", ""))) as integer
             elseif selector
-                and selector.kind == "unop"
-                and selector.op
-                and selector.op.kind == "-"
-                and selector.operand
-                and selector.operand.kind == "number"
-                and selector.operand.token
+                and F.Unop.is(c.view, selector)
+                and F.Unop.op(c.view, selector)
+                and F.Unop.op(c.view, selector).kind == "-"
+                and F.Unop.operand(c.view, selector)
+                and F.NumberLit.is(c.view, F.Unop.operand(c.view, selector))
+                and syntaxview.read(c.view, F.Unop.operand(c.view, selector), "token")
             then
-                selected = -(assert(tonumber((selector.operand.token.text:gsub("_", "")))) as integer)
+                selected = -(
+                    assert(
+                        tonumber(
+                            (syntaxview.read(c.view, F.Unop.operand(c.view, selector), "token").text:gsub("_", ""))
+                        )
+                    ) as integer
+                )
             end
 
             -- What select answers for one argument pack, and whether its known
@@ -1709,7 +1757,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             end
             if #elements > 0 or elementType then
                 local function integerLiteral(expr): integer?
-                    local tok = expr and expr.kind == "number" and expr.token or nil
+                    local tok = expr and F.NumberLit.is(c.view, expr) and F.NumberLit.token(c.view, expr) or nil
                     if not tok then
                         return nil
                     end
@@ -1821,9 +1869,9 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 if threadType and threadType.tag == "protocolThread" then
                     local threadArg = argExprs[1]
                     local threadEntry = threadArg
-                        and threadArg.kind == "name"
-                        and threadArg.token
-                        and c.lookupEntry(threadArg.token.text)
+                        and F.NameExpr.is(c.view, threadArg)
+                        and F.NameExpr.token(c.view, threadArg)
+                        and c.lookupEntry(F.NameExpr.token(c.view, threadArg).text)
                         or nil
                     -- A local handle starts with the callback's Start pack. After the
                     -- first transfer it can no longer be new, even when control later
@@ -1911,12 +1959,12 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             elseif intrinsic == "status" then
                 local threadArg = argExprs[1]
                 local threadEntry = threadArg
-                    and threadArg.kind == "name"
-                    and threadArg.token
-                    and c.lookupEntry(threadArg.token.text)
+                    and F.NameExpr.is(c.view, threadArg)
+                    and F.NameExpr.token(c.view, threadArg)
+                    and c.lookupEntry(F.NameExpr.token(c.view, threadArg).text)
                     or nil
-                if threadArg and threadArg.kind == "name" and threadArg.token then
-                    node.coroutineStatusName = threadArg.token.text
+                if threadArg and F.NameExpr.is(c.view, threadArg) and F.NameExpr.token(c.view, threadArg) then
+                    node.coroutineStatusName = F.NameExpr.token(c.view, threadArg).text
                 end
                 local phase = threadEntry and threadEntry.threadPhase or "unknown"
                 local statuses = {}
@@ -1997,14 +2045,14 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             end
         end
         -- A supplied task deadline needs the target's clock provider.
-        if node.kind == "call" and callee and opensTaskScope(c, callee) and c.recordEffect then
+        if F.Call.is(c.view, node) and callee and opensTaskScope(c, callee) and c.recordEffect then
             local deadline = node.argumentPack and T.packAt(node.argumentPack, 2) or nil
             if deadline ~= nil and deadline ~= T.nil_ then
                 c.recordEffect("runtime.time");
                 (node as any).compilerFeatureEffect = "runtime.time"
             end
         end
-        local soaExport = node.kind == "call" and callee and callee.exactCallExport or nil
+        local soaExport = F.Call.is(c.view, node) and callee and callee.exactCallExport or nil
         local soaMode = soaExport and node.argumentPack and T.packAt(node.argumentPack, 3) or nil
         if soaExport
             and (
@@ -2037,7 +2085,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 end
             end
         end
-        local indexedExport = node.kind == "call" and callee and callee.exactCallExport or nil
+        local indexedExport = F.Call.is(c.view, node) and callee and callee.exactCallExport or nil
         if indexedExport
             and (indexedExport.module == "nupp.mem.indexed" or indexedExport.module == "bytes.span")
             and indexedExport.member == "range"
@@ -2046,7 +2094,10 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             for position = 3, #argExprs do
                 local argument = argExprs[position]
                 local descriptor = argument and indexedViews.describe(c.infer(argument)) or nil
-                local definition = argument and argument.kind == "name" and argument.token and argument.token.definition
+                local definition = argument
+                    and F.NameExpr.is(c.view, argument)
+                    and F.NameExpr.token(c.view, argument)
+                    and F.NameExpr.token(c.view, argument).definition
                     or nil
                 if not descriptor then
                     valid = false
@@ -2067,7 +2118,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 node.indexedRangeCall = {views = views,}
             end
         end
-        local indexedProducer = node.kind == "call"
+        local indexedProducer = F.Call.is(c.view, node)
             and callee
             and callee.exactCallExport
             and indexedViews.exportProducer(callee.exactCallExport.module, callee.exactCallExport.member, first)
@@ -2094,7 +2145,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 node.recoverManagedAlias = true
             end
         end
-        if node.kind == "safeCall" then
+        if F.SafeCall.is(c.view, node) then
             local calledPack = pack or (rets and T.pack(rets) or T.pack({}, {kind = "unknown", type = T.any}))
             pack = T.packUnion({calledPack, T.pack({T.nil_})})
             first = T.optional(first)
@@ -2112,7 +2163,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
     ---------------------------------------------------------------------
 
     handlers.methodCall = function(node: cst.MethodCall): Type
-        local receiver, member = node.obj, node.name
+        local receiver, member = F.MethodCall.obj(c.view, node), F.MethodCall.name(c.view, node)
         if not receiver or not member then
             return T.any
         end
@@ -2127,8 +2178,8 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         -- `o?.:m()` tolerates a nil receiver and `o:m?.()` a nil method; either check
         -- makes the whole call optional, and both drop the nil they check for before
         -- the lookup that follows.
-        local optional = node.safeObj ~= nil or node.safeMethod ~= nil
-        if node.safeObj then
+        local optional = F.MethodCall.safeObj(c.view, node) ~= nil or F.MethodCall.safeMethod(c.view, node) ~= nil
+        if F.MethodCall.safeObj(c.view, node) then
             ot = withoutNil(ot)
         end
         local rawReceiver = rawType(ot)
@@ -2166,7 +2217,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 nil,
                 {help = ("call it with `%s.%s(...)`"):format(owner.name, member.text)}
             )
-            local first, rets, pack = c.inferCall(node, static, node.args)
+            local first, rets, pack = c.inferCall(node, static, F.MethodCall.args(c.view, node))
             forwardProtocol(node)
             c.nosuspend.call(node)
             c.lastCallRets = rets
@@ -2175,7 +2226,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         end
         local mt, fieldDef, fieldDefs, instanceModule = c.fieldType(ot, member.text);
         (node as any).instanceExtensionModule = instanceModule
-        if mt and node.safeMethod then
+        if mt and F.MethodCall.safeMethod(c.view, node) then
             mt = withoutNil(mt)
         end
         if mt then
@@ -2236,7 +2287,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 -- second explicit argument: index is first, value is second.
                 node.fixedWidthPhysicalParameters = {[2] = true}
             end
-            local callArgs = node.args
+            local callArgs = F.MethodCall.args(c.view, node)
             -- A surface the compiler owns on the standard library's behalf. The
             -- library signature of a child-starting call keeps the generic callable
             -- first, because a variadic type pack cannot precede a named parameter,
@@ -2255,12 +2306,12 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 c.recordEffect(surface.effect);
                 (node as any).compilerFeatureEffect = surface.effect
             end
-            local originalExprs = callArgs and callArgs.kind == "args" and (callArgs as cst.Args).exprs or nil
+            local originalExprs = callArgs and F.Args.is(c.view, callArgs) and F.Args.exprs(c.view, callArgs) or nil
             local rotated = surface ~= nil and surface.rotate == true and originalExprs ~= nil and #originalExprs > 0
             if rotated and surface and originalExprs then
                 local callableArgument = originalExprs[#originalExprs]
                 if surface.sendableLast
-                    and (callableArgument.kind == "funcExpr" or callableArgument.kind == "shortfn")
+                    and (F.FuncExpr.is(c.view, callableArgument) or F.Shortfn.is(c.view, callableArgument))
                 then
                     local sendableArgument: any = callableArgument
                     sendableArgument.sendableContext = true
@@ -2269,7 +2320,10 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 for index = 1, #originalExprs - 1 do
                     reordered[#reordered + 1] = originalExprs[index]
                 end
-                (callArgs as cst.Args).exprs = reordered
+                -- The arguments are read from their record while they stand rotated.
+                syntaxview.detach(c.view, callArgs)
+                local rotatedArgs = callArgs as cst.Args
+                rotatedArgs.exprs = reordered
                 local rotatedNode: any = node
                 rotatedNode.trailingCallableCall = true
                 rotatedNode.trailingCallableMember = member.text
@@ -2338,9 +2392,9 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             local indexedProducer = callable and indexedViews.methodProducer(rawReceiver, member.text, first) or nil
             if indexedProducer
                 and indexedProducer.kind == "buffer"
-                and node.args
-                and node.args.kind == "args"
-                and #((node.args as cst.Args).exprs or {}) > 0
+                and F.MethodCall.args(c.view, node)
+                and F.Args.is(c.view, F.MethodCall.args(c.view, node))
+                and #(F.Args.exprs(c.view, F.MethodCall.args(c.view, node)) or {}) > 0
             then
                 indexedProducer = nil
             end
@@ -2348,12 +2402,20 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 node.indexedViewProducer = {producer = indexedProducer, source = receiver,}
             end
             local literal = receiver
-            while literal and literal.kind == "paren" do
+            while literal and F.Paren.is(c.view, literal) do
                 literal = literal.expr
             end
-            local methodArgs = node.args and node.args.kind == "args" and (node.args as cst.Args).exprs or {}
-            local positional = positionalOnly(methodArgs)
-            if positional and not optional and member.text == "format" and literal and literal.kind == "string" then
+            local methodArgs = F.MethodCall.args(c.view, node)
+                and F.Args.is(c.view, F.MethodCall.args(c.view, node))
+                and F.Args.exprs(c.view, F.MethodCall.args(c.view, node))
+                or {}
+            local positional = positionalOnly(c.view, methodArgs)
+            if positional
+                and not optional
+                and member.text == "format"
+                and literal
+                and F.StringLit.is(c.view, literal)
+            then
                 local format = literalString(literal)
                 local plan = format and debugFormatPlan(format) or nil
                 if plan then
@@ -2384,7 +2446,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                     node.resourceCapability = capability
                 end
             elseif origin and aliasOrigin and origin == aliasOrigin and member.text == "downcast" then
-                local typeArgs = node.typeArgs or {}
+                local typeArgs = F.MethodCall.typeArgs(c.view, node) or {}
                 if #typeArgs ~= 1 then
                     c.diag("NUPP2613", node, "alias.downcast expects one explicit target type")
                 else
@@ -2443,7 +2505,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 end
             end
             if receiverMode == "takes" then
-                if node.safeObj or node.safeMethod then
+                if F.MethodCall.safeObj(c.view, node) or F.MethodCall.safeMethod(c.view, node) then
                     c.diag("NUPP2602", receiver, "a conditional method call cannot take its receiver; narrow it first")
                 else
                     local entry = c.ownershipEntry(receiver)
@@ -2558,7 +2620,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             end
 
             local receiverDetails: any = receiver
-            while receiverDetails.kind == "paren" and receiverDetails.expr do
+            while F.Paren.is(c.view, receiverDetails) and F.Paren.expr(c.view, receiverDetails) do
                 receiverDetails = receiverDetails.expr
             end
             -- The string metatable is shared and may be extended at run time, so a
@@ -2621,8 +2683,8 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 })
             end
         end
-        if node.args then
-            c.inferCall(node, T.any, node.args)
+        if F.MethodCall.args(c.view, node) then
+            c.inferCall(node, T.any, F.MethodCall.args(c.view, node))
         end
         c.nosuspend.call(node)
         -- Nothing is known about what an unresolvable method returns, which includes

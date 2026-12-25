@@ -1,0 +1,204 @@
+--[[
+Comment blocks as the formatter writes them.
+
+A docblock's line breaks are the author's until a line does not fit; then its
+paragraph is refilled to the doc width, and fenced or indented code, tags and
+markdown structure are kept as written. Plain `--` comment blocks are written the
+same way under their own marker.
+]]
+module nupp.tools.fmt.comments
+
+local displayWidth = require("nupp.tools.fmt.displaywidth").displayWidth
+local docSyntax = require("nupp.compiler.syntax.docsyntax")
+
+-- The width a comment block's prose is filled to, marker and indent included.
+local DOC_WIDTH = 88
+
+--- Whether a comment line is a `---` doc comment, not a `----` rule.
+export function isDocComment(text: string): boolean
+    return text:sub(1, 3) == "---" and text:sub(1, 4) ~= "----"
+end
+
+-- Breaks a single prose line only when it exceeds its width and contains ordinary,
+-- single-space-separated words. Other spacing can be intentional, so leave it alone.
+-- The first line may use a different width than the rest (annotation continuations
+-- hang under their tag).
+local function isSafeProse(text)
+    if text:sub(1, 1) == " " or text:sub(-1) == " " then
+        return false
+    end
+    if text:find("  ") or text:find("[^%S ]") then
+        return false
+    end
+
+    return text:find(" ") ~= nil
+end
+
+local function breakWordsToFit(text, firstWidth, restWidth)
+    if displayWidth(text) <= firstWidth or not isSafeProse(text) then
+        return {text}
+    end
+
+    local lines, line = {}, ""
+    local width = firstWidth
+    for word in text:gmatch("%S+") do
+        if line == "" then
+            line = word
+        elseif displayWidth(line) + 1 + displayWidth(word) <= width then
+            line = line .. " " .. word
+        else
+            lines[#lines + 1] = line
+            line = word
+            width = restWidth
+        end
+    end
+    if line ~= "" then
+        lines[#lines + 1] = line
+    end
+    if #lines == 0 then
+        lines[1] = ""
+    end
+
+    return lines
+end
+
+-- A line that opens a markdown structure of its own. Refilling reads a paragraph as
+-- one run of words, and a list item, heading, quote, or table row joined to the line
+-- above stops being one, so a paragraph holding any of these keeps every break it was
+-- written with.
+local MARKDOWN_BLOCK_STARTS = {"^[-*+] ", "^%d+[.)] ", "^[>#|]", "^=+%s*$", "^%-%-+%s*$",}
+
+local function opensMarkdownBlock(text)
+    for _, pattern in ipairs(MARKDOWN_BLOCK_STARTS) do
+        if text:match(pattern) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- A paragraph's line breaks are authorial and kept, until one of its lines does not
+-- fit. Breaking only the offending line pushed what overflowed onto a line of its own
+-- and left the short line beneath it alone, which is how `...when it merges` came to
+-- be followed by `the` and nothing else. Filling the paragraph puts the overflow in
+-- front of the words the next line already held. Returns nil for a paragraph that
+-- fits, or one whose spacing may be deliberate, which is left exactly as written.
+local function refillParagraph(texts, width)
+    local fits = true
+    for _, text in ipairs(texts) do
+        if displayWidth(text) > width then
+            fits = false
+        end
+        if text:sub(1, 1) == " " or text:sub(-1) == " " or text:find("  ") then
+            return nil
+        end
+        if text:find("[^%S ]") or opensMarkdownBlock(text) then
+            return nil
+        end
+    end
+    if fits then
+        return nil
+    end
+
+    return breakWordsToFit(table.concat(texts, " "), width, width)
+end
+
+-- Parses raw comment lines without joining them: existing line breaks are authorial.
+-- Blocks are { kind = "text"|"annot"|"blank"|"verbatim", text = ? }.
+local function parseDoc(rawLines)
+    local blocks = {}
+    local fenced: string? = nil
+    for _, raw in ipairs(rawLines) do
+        local body = docSyntax.comment:match(raw) or raw
+        local wasFenced = fenced ~= nil
+        local marker
+        fenced, marker = docSyntax.fenceState(body, fenced)
+        local annotation = not wasFenced and not marker and docSyntax.tag:match(body) ~= nil
+        if wasFenced or marker or (not fenced and docSyntax.codeIndented:match(body)) then
+            blocks[#blocks + 1] = {kind = "verbatim", text = body}
+        elseif docSyntax.blank:match(body) then
+            blocks[#blocks + 1] = {kind = "blank"}
+        elseif annotation then
+            blocks[#blocks + 1] = {kind = "annot", text = body}
+        else
+            blocks[#blocks + 1] = {kind = "text", text = body}
+        end
+    end
+    -- drop leading and trailing blanks
+    while blocks[1] and blocks[1].kind == "blank" do
+        table.remove(blocks, 1)
+    end
+    while blocks[#blocks] and blocks[#blocks].kind == "blank" do
+        table.remove(blocks)
+    end
+
+    return blocks
+end
+
+--- The lines of a comment block written at `indentStr` with `marker`, its prose
+--- refilled to the doc width and its verbatim lines kept as written.
+export function renderComment(rawLines: {string}, indentStr: string, marker: string): {string}
+    local prefix = indentStr .. marker
+    local width = DOC_WIDTH - displayWidth(prefix) - 1
+    if width < 24 then
+        width = 24
+    end
+    local out = {}
+    local blocks = parseDoc(rawLines)
+    local index = 1
+    while index <= #blocks do
+        local block = blocks[index]
+        if block.kind == "blank" then
+            out[#out + 1] = prefix
+            index = index + 1
+        elseif block.kind == "verbatim" then
+            out[#out + 1] = (prefix .. " " .. block.text):gsub("%s+$", "")
+            index = index + 1
+        elseif block.kind == "annot" then
+            local lines = breakWordsToFit(block.text, width, width - 4)
+            for j, line in ipairs(lines) do
+                local pad = j == 1 and " " or "     "
+                out[#out + 1] = (prefix .. pad .. line):gsub("%s+$", "")
+            end
+            index = index + 1
+        else
+            -- Prose wraps a paragraph at a time rather than a line at a time, so a
+            -- word pushed off the end of one line lands among the words it reads
+            -- with instead of alone.
+            local texts: {string} = {}
+            while blocks[index] and blocks[index].kind == "text" do
+                texts[#texts + 1] = blocks[index].text
+                index = index + 1
+            end
+            local lines = refillParagraph(texts, width)
+            if not lines then
+                lines = {}
+                for _, text in ipairs(texts) do
+                    for _, line in ipairs(breakWordsToFit(text, width, width)) do
+                        lines[#lines + 1] = line
+                    end
+                end
+            end
+            for _, line in ipairs(lines) do
+                out[#out + 1] = (prefix .. " " .. line):gsub("%s+$", "")
+            end
+        end
+    end
+    if #out == 0 then
+        out[1] = prefix
+    end
+
+    return out
+end
+
+--- The lines of a `---` docblock written at `indentStr`.
+export function renderDoc(rawLines: {string}, indentStr: string): {string}
+    return renderComment(rawLines, indentStr, "---")
+end
+
+--- Whether a comment line is an ordinary `--` comment: not a doc comment and not a
+--- long comment.
+export function isPlainComment(text: string): boolean
+    return text:sub(1, 2) == "--" and text:sub(3, 3) ~= "-" and not text:match("^%-%-%[=*%[")
+end

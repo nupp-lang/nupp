@@ -5,11 +5,30 @@ Where a name was declared, what encloses a position, which occurrences of a
 member belong to a module: questions about a file's syntax that the language
 server asks and the checker has no reason to. They read a parse and nothing
 else, so they return results without a session.
+
+Syntax is read through the postorder arrays of the parse and their generated
+accessors (`nupp.compiler.syntax.syntaxtree`). Answers still hand back token
+records, because the checker leaves what it found on them, and a node the
+checker or its analyses handed over is still a record, which `nodeBounds`
+measures.
 ]]
 module nupp.tools.lsp.tree
 
 local cst = require("nupp.compiler.syntax.cst")
+local cstflat = require("nupp.compiler.syntax.cstflat")
 local lexer = require("nupp.compiler.syntax.lexer")
+local postorder = require("nupp.compiler.syntax.postorder")
+local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
+
+local Chunk = syntaxtree.Chunk
+local ComptimeExpr = syntaxtree.ComptimeExpr
+local DotIndex = syntaxtree.DotIndex
+local FuncStmt = syntaxtree.FuncStmt
+local Funcbody = syntaxtree.Funcbody
+local Funcname = syntaxtree.Funcname
+local MethodCall = syntaxtree.MethodCall
+local NameExpr = syntaxtree.NameExpr
+local SafeIndex = syntaxtree.SafeIndex
 
 --- What these questions read off a parse: the tree, the token stream, and the two
 --- module facts the checker writes back onto the parse it was given. A parse reaches
@@ -18,6 +37,7 @@ local lexer = require("nupp.compiler.syntax.lexer")
 export type Parse = {
     root: cst.Chunk,
     tokens: {lexer.Token},
+    source: string,
 
     --- The module this file is, once the checker has said so.
     moduleName: string?,
@@ -55,18 +75,18 @@ export type Definition = {
     generatedHelper: string?
 }
 
---- A use of a module member, with the statement that declares it when this use is the
---- declaration.
+--- A use of a module member, with the declaration line of the statement that declares
+--- it when this use is the declaration.
 export type Occurrence = {
     token: lexer.Token,
-    stat: cst.FuncStmt?
+    signature: string?
 }
 
---- A plain member a module declares, and where.
+--- A plain member a module declares, where, and its declaration line.
 export type MemberDeclaration = {
     name: string,
     token: lexer.Token,
-    stat: cst.FuncStmt
+    signature: string
 }
 
 --- The (module, member) pair a position names.
@@ -81,6 +101,120 @@ export type Span = {
     from: integer,
     to: integer
 }
+
+--- A parse's syntax as postorder arrays, beside the record tree it was read from.
+export type Flat = {
+    tree: postorder.Tree,
+
+    --- The token record at each flat index that holds one, which is where the
+    --- checker leaves a name's definition.
+    tokens: {[integer]: lexer.Token},
+
+    --- The record each node was read from, for what the checker writes on nodes.
+    records: {cst.Node}
+}
+
+-- One set of arrays a parse, made the first time a question needs them. A parse is
+-- not edited once it is made, so neither are they.
+local flats: {[Parse]: Flat} = setmetatable({}, {__mode = "k"})
+
+--- The postorder arrays of `result`.
+export function flatOf(result: Parse): Flat
+    local cached = flats[result]
+    if cached then
+        return cached
+    end
+    local syntax, tokens, records = cstflat.fromParse(result as any)
+    local made = {tree = syntax, tokens = tokens, records = records}
+    flats[result] = made
+
+    return made
+end
+
+--- The token record at flat index `at`, or nil for none.
+export function tokenOf(flat: Flat, at: integer?): lexer.Token?
+    return at and flat.tokens[at] or nil
+end
+
+--- The bytes `node` covers, from its first written token to the end of its last,
+--- as a half-open span; nil for a node with no written tokens.
+---
+--- A file's leading inner annotations are held by the chunk but are not part of the
+--- code it spans, so a file's span starts after them.
+export function spanOf(flat: Flat, node: integer): integer?, integer?
+    local syntax, tokens = flat.tree, flat.tokens
+    local from, stop = syntax.firsts[node], syntax.ends[node] - 1
+    local annotations: {[integer]: boolean} = {}
+    if syntax.kinds[node] == Chunk.KIND then
+        for _, at in ipairs(Chunk.innerAnnotations(syntax, node)) do
+            annotations[at] = true
+        end
+    end
+    local first, last = nil, nil
+    for index = from, stop do
+        local tok = tokens[index]
+        if tok and tok.text ~= "" and not annotations[index] then
+            first = tok.offset
+            break
+        end
+    end
+    if not first then
+        return nil, nil
+    end
+    for index = stop, from, -1 do
+        local tok = tokens[index]
+        if tok and tok.text ~= "" then
+            last = tok.offset + #tok.text
+            break
+        end
+    end
+
+    return first, last
+end
+
+--- The token records `node` holds itself, rather than through a child, in order.
+export function ownTokens(flat: Flat, node: integer): {lexer.Token}
+    local out = {}
+    for _, at in ipairs(postorder.ownTokens(flat.tree, node)) do
+        local tok = flat.tokens[at]
+        if tok then
+            out[#out + 1] = tok
+        end
+    end
+
+    return out
+end
+
+--- The token `node` opens with when it holds it itself, rather than a child opening
+--- it: what a record's first array entry is when that entry is a token.
+export function leadingToken(flat: Flat, node: integer): lexer.Token?
+    local syntax = flat.tree
+    local kids = postorder.children(syntax, node)
+    local before = kids[1] and syntax.firsts[kids[1]] or syntax.ends[node]
+    for at = syntax.firsts[node], before - 1 do
+        local tok = flat.tokens[at]
+        if tok then
+            return tok
+        end
+    end
+
+    return nil
+end
+
+--- Calls `visit` with every node of `flat` in preorder, a node before the nodes it
+--- holds, which is the order a walk of the record tree met them in.
+export function eachNode(flat: Flat, visit: function(integer): nil): nil
+    local syntax = flat.tree
+
+    local function walk(node: integer)
+        visit(node)
+        for _, kid in ipairs(postorder.children(syntax, node)) do
+            walk(kid)
+        end
+    end
+
+    walk(postorder.root(syntax))
+end
 
 export function tokenAt(result: Parse?, offset: number): lexer.Token?
     if not result then
@@ -235,18 +369,8 @@ export function findDeclaration(tokens: {lexer.Token}, name: string, near: numbe
     return best
 end
 
-export function walkNodes(node: cst.Child?, visit: function(cst.Node): nil): nil
-    if not node or cst.isToken(node) then
-        return
-    end
-    visit(node)
-    for _, child in ipairs(node) do
-        if not cst.isToken(child) then
-            walkNodes(child, visit)
-        end
-    end
-end
-
+--- The bytes a record node covers, as `spanOf` measures a node of the arrays: what
+--- is left to measure this way is a node the checker or an analysis handed over.
 export function nodeBounds(node: cst.Child): integer?, integer?
     local first, last
 
@@ -303,27 +427,32 @@ end
 --- The checked comptime expression enclosing a position, plus its body span. The
 --- expression span serves hover; the body span tells completion where evaluator-only
 --- bindings apply.
+---
+--- The expression is the record, since the checker leaves what it evaluated to there.
+--- A node's subtree comes before it, so the first one holding the position is the
+--- innermost.
 export function comptimeAt(result: Parse?, offset: integer): (cst.ComptimeExpr?, integer?, integer?)
-    local found: cst.ComptimeExpr? = nil
-    local bodyFrom: integer? = nil
-    local bodyTo: integer? = nil
     if not result then
         return nil
     end
-    walkNodes(result.root, function(node)
-        if node.kind == "comptimeExpr" then
-            local from, to = nodeBounds(node)
+    local flat = flatOf(result)
+    local syntax = flat.tree
+    for node = 1, syntax.count do
+        if syntax.kinds[node] == ComptimeExpr.KIND then
+            local from, to = spanOf(flat, node)
             if from and to and offset >= from and offset < to then
-                found = node as cst.ComptimeExpr
-                local body = (node as cst.ComptimeExpr).body
+                local body = ComptimeExpr.body(syntax, node)
+                local bodyFrom, bodyTo = nil, nil
                 if body then
-                    bodyFrom, bodyTo = nodeBounds(body)
+                    bodyFrom, bodyTo = spanOf(flat, body)
                 end
+
+                return flat.records[node] as cst.ComptimeExpr, bodyFrom, bodyTo
             end
         end
-    end)
+    end
 
-    return found, bodyFrom, bodyTo
+    return nil
 end
 
 -- Plain module members ------------------------------------------------------
@@ -346,23 +475,25 @@ end
 ---
 --- A `funcname` is read through the statement that owns it, so a declaration arrives
 --- once and arrives with its signature still in reach.
-export function memberHolder(node: cst.Node): lexer.Token?, lexer.Token?
-    if node.kind == "dotIndex" or node.kind == "methodCall" or node.kind == "safeIndex" then
-        local obj = node.obj
-        if obj and obj.kind == "name" then
-            return obj.token, node.name
-        end
-        return nil
-    end
-    if node.kind == "funcStmt" then
-        local fname = node.name
-        if not fname or fname.kind ~= "funcname" then
+export function memberHolder(flat: Flat, node: integer): lexer.Token?, lexer.Token?
+    local syntax = flat.tree
+    local kind = syntax.kinds[node]
+    local obj, name = nil, nil
+    if kind == DotIndex.KIND then
+        obj, name = DotIndex.obj(syntax, node), DotIndex.name(syntax, node)
+    elseif kind == MethodCall.KIND then
+        obj, name = MethodCall.obj(syntax, node), MethodCall.name(syntax, node)
+    elseif kind == SafeIndex.KIND then
+        obj, name = SafeIndex.obj(syntax, node), SafeIndex.name(syntax, node)
+    elseif kind == FuncStmt.KIND then
+        local fname = FuncStmt.name(syntax, node)
+        if not fname or syntax.kinds[fname] ~= Funcname.KIND then
             return nil
         end
         local names = {}
-        for _, child in ipairs(fname) do
-            if cst.isToken(child) and child.kind == "name" then
-                names[#names + 1] = child
+        for _, tok in ipairs(ownTokens(flat, fname)) do
+            if tok.kind == "name" then
+                names[#names + 1] = tok
             end
         end
         -- One table deep, the depth a qualified declaration is held to. `function
@@ -371,6 +502,11 @@ export function memberHolder(node: cst.Node): lexer.Token?, lexer.Token?
             return nil
         end
         return names[1], names[2]
+    else
+        return nil
+    end
+    if obj and syntax.kinds[obj] == NameExpr.KIND then
+        return tokenOf(flat, NameExpr.token(syntax, obj)), tokenOf(flat, name)
     end
 
     return nil
@@ -380,38 +516,28 @@ end
 --- is shown the parameters and returns as they were written. A plain member has nothing
 --- else to show, because no type was ever computed for the table it sits on, and
 --- inventing one from the body would say more than is known.
-export function functionSignature(stat: cst.FuncStmt): string
-    -- A statement holds its funcbody as a plain node, so reaching the block inside it
-    -- says which production that node is.
-    local block = stat.body and (stat.body as cst.Funcbody).body
-    local parts, first, done = {}, true, false
-
-    local function walk(node)
-        if done then
-            return
-        end
-        if node == block then
-            done = true
-            return
-        end
-        if cst.isToken(node) then
-            if not first then
-                for index = 1, node.triviaCount do
-                    parts[#parts + 1] = lexer.triviaText(node, index)
-                end
-            end
-            first = false
-            parts[#parts + 1] = node.text
-            return
-        end
-        for _, child in ipairs(node) do
-            walk(child)
+---
+--- The text runs from the statement's first token, without the trivia leading it, up
+--- to the trivia leading the block's first token, which the block holds.
+export function functionSignature(flat: Flat, stat: integer): string
+    local syntax = flat.tree
+    local body = FuncStmt.body(syntax, stat)
+    local block = body and syntax.kinds[body] == Funcbody.KIND and Funcbody.body(syntax, body) or nil
+    local stop = block and syntax.firsts[block] or syntax.ends[stat]
+    local from = nil
+    for at = syntax.firsts[stat], stop - 1 do
+        if flat.tokens[at] then
+            from = at
+            break
         end
     end
+    if not from then
+        return ""
+    end
+    local source = syntax.flat.source
+    local last = stop <= syntax.flat.count and syntax.flat.starts[stop] - 1 or #source
 
-    walk(stat)
-
-    return (table.concat(parts):gsub("%s+$", ""))
+    return (source:sub(syntax.flat.starts[from], last):gsub("%s+$", ""))
 end
 
 --- The module a name in `result` holds, or nil. A name bound to `require("m")` holds m;
@@ -436,16 +562,14 @@ end
 --- definition points at and the one a rename has to reach even when nothing uses it.
 export function memberOccurrences(result: Parse, moduleName: string, memberName: string): {Occurrence}
     local found = {}
-    walkNodes(result.root, function(node)
-        local holder, member = memberHolder(node)
-        if not member or member.text ~= memberName then
-            return
+    local flat = flatOf(result)
+    for node = 1, flat.tree.count do
+        local holder, member = memberHolder(flat, node)
+        if member and member.text == memberName and moduleHeld(result, holder) == moduleName then
+            local declares = flat.tree.kinds[node] == FuncStmt.KIND
+            found[#found + 1] = {token = member, signature = declares and functionSignature(flat, node) or nil,}
         end
-        if moduleHeld(result, holder) ~= moduleName then
-            return
-        end
-        found[#found + 1] = {token = member, stat = node.kind == "funcStmt" and node or nil,}
-    end)
+    end
     table.sort(found, function(a, b)
         return a.token.offset < b.token.offset
     end)
@@ -456,16 +580,15 @@ end
 --- Every plain member `moduleName` declares, as {name, stat}, in source order.
 export function moduleMemberDeclarations(result: Parse, moduleName: string): {MemberDeclaration}
     local found = {}
-    walkNodes(result.root, function(node)
-        if node.kind ~= "funcStmt" then
-            return
+    local flat = flatOf(result)
+    for node = 1, flat.tree.count do
+        if flat.tree.kinds[node] == FuncStmt.KIND then
+            local holder, member = memberHolder(flat, node)
+            if member and moduleHeld(result, holder) == moduleName then
+                found[#found + 1] = {name = member.text, token = member, signature = functionSignature(flat, node),}
+            end
         end
-        local holder, member = memberHolder(node)
-        if not member or moduleHeld(result, holder) ~= moduleName then
-            return
-        end
-        found[#found + 1] = {name = member.text, token = member, stat = node}
-    end)
+    end
     table.sort(found, function(a, b)
         return a.token.offset < b.token.offset
     end)
@@ -475,22 +598,18 @@ end
 
 --- The (module, member) a position names, when it is on the member of an `m.f`.
 export function moduleMemberAt(result: Parse, offset: number): MemberRef?
-    local best = nil
-    walkNodes(result.root, function(node)
-        local holder, member = memberHolder(node)
-        if not member or not holder then
-            return
+    local flat = flatOf(result)
+    for node = 1, flat.tree.count do
+        local holder, member = memberHolder(flat, node)
+        if member and holder and offset >= member.offset and offset < member.offset + #member.text then
+            local moduleName = moduleHeld(result, holder)
+            if moduleName then
+                return {moduleName = moduleName, name = member.text, token = member}
+            end
         end
-        if offset < member.offset or offset >= member.offset + #member.text then
-            return
-        end
-        local moduleName = moduleHeld(result, holder)
-        if moduleName then
-            best = {moduleName = moduleName, name = member.text, token = member}
-        end
-    end)
+    end
 
-    return best
+    return nil
 end
 
 -- Outline ---------------------------------------------------------------------
@@ -503,22 +622,20 @@ end
 --- expands through.
 export function enclosingChain(result: Parse, offset: number): {Span}
     local chain = {}
+    local flat = flatOf(result)
 
-    local function walk(node)
-        if cst.isToken(node) then
+    local function walk(node: integer)
+        local from, to = spanOf(flat, node)
+        if not from or offset < from or offset >= (to as integer) then
             return
         end
-        local from, to = nodeBounds(node)
-        if not from or offset < from or offset >= to then
-            return
-        end
-        chain[#chain + 1] = {from = from, to = to}
-        for _, child in ipairs(node) do
-            walk(child)
+        chain[#chain + 1] = {from = from, to = to as integer}
+        for _, kid in ipairs(postorder.children(flat.tree, node)) do
+            walk(kid)
         end
     end
 
-    walk(result.root)
+    walk(postorder.root(flat.tree))
 
     return chain
 end

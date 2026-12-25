@@ -14,8 +14,9 @@ local apiidentity = require("nupp.compiler.apiidentity")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
-local cst = require("nupp.compiler.syntax.cst")
 local state = require("nupp.compiler.check.state")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local F = require("nupp.compiler.syntax.syntaxfields")
 
 local isA = relations.isA
 local rawType = T.unwrapOwnership
@@ -747,14 +748,15 @@ export function install(c: state.Checker): Ops
     function own.ownershipEntry(expr)
         while expr
             and (
-                expr.kind == "paren"
-                or expr.kind == "castExpr"
-                or (expr.kind == "orExitExpr" and not expr.orExitProtected)
+                F.Paren.is(c.view, expr)
+                or F.CastExpr.is(c.view, expr)
+                or (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
             ) do
-            expr = expr.kind == "orExitExpr" and expr.operand or expr.expr
+            expr = F.OrExitExpr.is(c.view, expr) and F.OrExitExpr.operand(c.view, expr)
+                or syntaxview.read(c.view, expr, "expr")
         end
-        if expr and expr.kind == "name" then
-            return own.ownershipState(c.lookupEntry(expr.token.text)), expr
+        if expr and F.NameExpr.is(c.view, expr) then
+            return own.ownershipState(c.lookupEntry(F.NameExpr.token(c.view, expr).text)), expr
         end
 
         return nil, expr
@@ -762,22 +764,22 @@ export function install(c: state.Checker): Ops
 
     function own.pathBase(expr)
         while expr do
-            if expr.kind == "paren" or expr.kind == "castExpr" then
-                expr = expr.expr
-            elseif expr.kind == "orExitExpr" and not expr.orExitProtected then
-                expr = expr.operand
-            elseif expr.kind == "dotIndex"
-                or expr.kind == "safeIndex"
-                or expr.kind == "bracketIndex"
-                or expr.kind == "safeBracket"
+            if F.Paren.is(c.view, expr) or F.CastExpr.is(c.view, expr) then
+                expr = syntaxview.read(c.view, expr, "expr")
+            elseif F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected then
+                expr = syntaxview.read(c.view, expr, "operand")
+            elseif F.DotIndex.is(c.view, expr)
+                or F.SafeIndex.is(c.view, expr)
+                or F.BracketIndex.is(c.view, expr)
+                or F.SafeBracket.is(c.view, expr)
             then
-                expr = expr.obj
+                expr = syntaxview.read(c.view, expr, "obj")
             else
                 break
             end
         end
-        if expr and expr.kind == "name" then
-            return own.ownershipState(c.lookupEntry(expr.token.text))
+        if expr and F.NameExpr.is(c.view, expr) then
+            return own.ownershipState(c.lookupEntry(F.NameExpr.token(c.view, expr).text))
         end
 
         return nil
@@ -912,11 +914,12 @@ export function install(c: state.Checker): Ops
     function own.regionOf(expr)
         while expr
             and (
-                expr.kind == "paren"
-                or expr.kind == "castExpr"
-                or (expr.kind == "orExitExpr" and not expr.orExitProtected)
+                F.Paren.is(c.view, expr)
+                or F.CastExpr.is(c.view, expr)
+                or (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
             ) do
-            expr = expr.kind == "orExitExpr" and expr.operand or expr.expr
+            expr = F.OrExitExpr.is(c.view, expr) and F.OrExitExpr.operand(c.view, expr)
+                or syntaxview.read(c.view, expr, "expr")
         end
         if not expr then
             return nil, nil
@@ -925,8 +928,8 @@ export function install(c: state.Checker): Ops
         if exprFacts.regionRoot then
             return exprFacts.regionRoot, exprFacts.regionPath or ""
         end
-        if expr.kind == "name" then
-            local entry = own.ownershipState(c.lookupEntry(expr.token.text))
+        if F.NameExpr.is(c.view, expr) then
+            local entry = own.ownershipState(c.lookupEntry(F.NameExpr.token(c.view, expr).text))
             if entry then
                 local facts = own.capabilityFacts(entry, nil, false)
                 if facts.exclusive then
@@ -936,12 +939,18 @@ export function install(c: state.Checker): Ops
                     or own.borrowRoot(facts.roots and facts.roots[1] or entry), facts.regionPath
                     or ""
             end
-        elseif expr.kind == "dotIndex" or expr.kind == "safeIndex" then
-            if expr.indexedField and expr.obj and expr.obj.indexedAccess and expr.obj.obj then
-                local root, path = own.regionOf(expr.obj.obj)
+        elseif F.DotIndex.is(c.view, expr) or F.SafeIndex.is(c.view, expr) then
+            if expr.indexedField
+                and syntaxview.field(c.view, expr, "obj")
+                and syntaxview.field(c.view, expr, "obj").indexedAccess
+                and syntaxview.read(c.view, syntaxview.field(c.view, expr, "obj"), "obj")
+            then
+                local root, path = own.regionOf(syntaxview.read(c.view, syntaxview.field(c.view, expr, "obj"), "obj"))
                 if root then
                     path = T.regionField(path, expr.indexedField.name)
-                    local key = expr.obj.expr and c.infer(expr.obj.expr) or nil
+                    local key = syntaxview.read(c.view, syntaxview.field(c.view, expr, "obj"), "expr")
+                        and c.infer(syntaxview.read(c.view, syntaxview.field(c.view, expr, "obj"), "expr"))
+                        or nil
                     local exact = key
                         and key.tag == "literal"
                         and type(key.constant) == "number"
@@ -951,37 +960,40 @@ export function install(c: state.Checker): Ops
                     return root, T.regionIndex(path, exact)
                 end
             end
-            local root, path = own.regionOf(expr.obj)
-            local objectRef = c.refType(expr.obj)
+            local root, path = own.regionOf(syntaxview.field(c.view, expr, "obj"))
+            local objectRef = c.refType(syntaxview.field(c.view, expr, "obj"))
             local objectType = objectRef and rawType(objectRef) or nil
             if root and objectType and objectType.tag == "ptr" then
                 path = T.regionDeref(path)
             end
-            local fields = expr.obj.partitionFields
-            if not fields and expr.obj.kind == "name" then
-                local entry = own.ownershipState(c.lookupEntry(expr.obj.token.text))
+            local fields = syntaxview.field(c.view, expr, "obj").partitionFields
+            if not fields and F.NameExpr.is(c.view, syntaxview.field(c.view, expr, "obj")) then
+                local entry = own.ownershipState(
+                    c.lookupEntry(syntaxview.read(c.view, syntaxview.field(c.view, expr, "obj"), "token").text)
+                )
                 fields = entry and entry.partitionFields or nil
             end
-            local suffix = fields and fields[expr.name.text] or nil
+            local suffix = fields and fields[syntaxview.field(c.view, expr, "name").text] or nil
             if root and suffix then
                 own.capabilityFacts(expr).exclusive = true
                 local side = suffix == "L" and "left" or suffix == "R" and "right" or suffix
                 return root, T.regionPartition(path, side)
             elseif root then
-                return root, T.regionField(path, expr.name.text)
+                return root, T.regionField(path, syntaxview.field(c.view, expr, "name").text)
             end
             return root, path
-        elseif expr.kind == "bracketIndex" or expr.kind == "safeBracket" then
-            local root, path = own.regionOf(expr.obj)
+        elseif F.BracketIndex.is(c.view, expr) or F.SafeBracket.is(c.view, expr) then
+            local root, path = own.regionOf(syntaxview.field(c.view, expr, "obj"))
             if root then
-                local key = expr.expr and c.infer(expr.expr) or nil
+                local key = syntaxview.field(c.view, expr, "expr") and c.infer(syntaxview.field(c.view, expr, "expr"))
+                    or nil
                 local exact = key
                     and key.tag == "literal"
                     and type(key.constant) == "number"
                     and key.constant % 1 == 0
                     and key.constant
                     or nil
-                local referenced = c.refType(expr.obj)
+                local referenced = c.refType(syntaxview.field(c.view, expr, "obj"))
                 local objectType = referenced and rawType(referenced) or nil
                 if objectType and objectType.tag == "tuple" and exact and exact >= 1 and exact <= #objectType.elems then
                     return root, T.regionTupleSlot(path, exact)
@@ -1014,11 +1026,12 @@ export function install(c: state.Checker): Ops
         end
         while expr
             and (
-                expr.kind == "paren"
-                or expr.kind == "castExpr"
-                or (expr.kind == "orExitExpr" and not expr.orExitProtected)
+                F.Paren.is(c.view, expr)
+                or F.CastExpr.is(c.view, expr)
+                or (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
             ) do
-            expr = expr.kind == "orExitExpr" and expr.operand or expr.expr
+            expr = F.OrExitExpr.is(c.view, expr) and F.OrExitExpr.operand(c.view, expr)
+                or syntaxview.read(c.view, expr, "expr")
         end
         local roots = expr and own.capabilityFacts(expr, nil, false).roots or nil
 
@@ -1028,14 +1041,15 @@ export function install(c: state.Checker): Ops
     function own.rootsOf(expr)
         while expr
             and (
-                expr.kind == "paren"
-                or expr.kind == "castExpr"
-                or (expr.kind == "orExitExpr" and not expr.orExitProtected)
+                F.Paren.is(c.view, expr)
+                or F.CastExpr.is(c.view, expr)
+                or (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
             ) do
-            expr = (expr.kind == "orExitExpr" and not expr.orExitProtected) and expr.operand or expr.expr
+            expr = (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected) and F.OrExitExpr.operand(c.view, expr)
+                or syntaxview.read(c.view, expr, "expr")
         end
         local out, seen = {}, {}
-        if not expr or cst.isToken(expr) then
+        if not expr or syntaxview.isToken(expr) then
             return out
         end
 
@@ -1054,15 +1068,15 @@ export function install(c: state.Checker): Ops
         local exprRoots = own.capabilityFacts(expr, nil, false).roots
         if exprRoots then
             add(exprRoots)
-        elseif expr.kind == "name" then
-            local entry = own.ownershipState(c.lookupEntry(expr.token.text))
+        elseif F.NameExpr.is(c.view, expr) then
+            local entry = own.ownershipState(c.lookupEntry(F.NameExpr.token(c.view, expr).text))
             add(entry and own.capabilityFacts(entry, nil, false).roots or nil)
-        elseif expr.kind == "dotIndex"
-            or expr.kind == "safeIndex"
-            or expr.kind == "bracketIndex"
-            or expr.kind == "safeBracket"
+        elseif F.DotIndex.is(c.view, expr)
+            or F.SafeIndex.is(c.view, expr)
+            or F.BracketIndex.is(c.view, expr)
+            or F.SafeBracket.is(c.view, expr)
         then
-            return own.rootsOf(expr.obj)
+            return own.rootsOf(syntaxview.field(c.view, expr, "obj"))
         end
 
         return out
@@ -1074,11 +1088,12 @@ export function install(c: state.Checker): Ops
     function own.inputDependenciesOf(expr, result)
         while expr
             and (
-                expr.kind == "paren"
-                or expr.kind == "castExpr"
-                or expr.kind == "orExitExpr" and not expr.orExitProtected
+                F.Paren.is(c.view, expr)
+                or F.CastExpr.is(c.view, expr)
+                or F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected
             ) do
-            expr = expr.kind == "orExitExpr" and expr.operand or expr.expr
+            expr = F.OrExitExpr.is(c.view, expr) and F.OrExitExpr.operand(c.view, expr)
+                or syntaxview.read(c.view, expr, "expr")
         end
         if not expr then
             return {}
@@ -1095,18 +1110,18 @@ export function install(c: state.Checker): Ops
         local facts = own.capabilityFacts(expr, result, false)
         if facts.inputDependencies ~= nil then
             return facts.inputDependencies
-        elseif expr.kind == "name" and expr.token then
-            local entry = own.ownershipState(c.lookupEntry(expr.token.text))
+        elseif F.NameExpr.is(c.view, expr) and F.NameExpr.token(c.view, expr) then
+            local entry = own.ownershipState(c.lookupEntry(F.NameExpr.token(c.view, expr).text))
             return entry and own.capabilityFacts(entry, nil, false).inputDependencies or {}
-        elseif expr.kind == "dotIndex"
-            or expr.kind == "bracketIndex"
-            or expr.kind == "safeIndex"
-            or expr.kind == "safeBracket"
+        elseif F.DotIndex.is(c.view, expr)
+            or F.BracketIndex.is(c.view, expr)
+            or F.SafeIndex.is(c.view, expr)
+            or F.SafeBracket.is(c.view, expr)
         then
-            return own.inputDependenciesOf(expr.obj)
-        elseif expr.kind == "funcExpr" or expr.kind == "shortfn" then
+            return own.inputDependenciesOf(syntaxview.field(c.view, expr, "obj"))
+        elseif F.FuncExpr.is(c.view, expr) or F.Shortfn.is(c.view, expr) then
             local inputs = {}
-            for _, capture in ipairs((expr.body or expr).takenCaptures or {}) do
+            for _, capture in ipairs((syntaxview.field(c.view, expr, "body") or expr).takenCaptures or {}) do
                 for _, input in ipairs(capture.facts and capture.facts.inputDependencies or {}) do
                     inputs[#inputs + 1] = input
                 end
@@ -1162,11 +1177,12 @@ export function install(c: state.Checker): Ops
     function own.provenanceOwner(expr)
         while expr
             and (
-                expr.kind == "paren"
-                or expr.kind == "castExpr"
-                or (expr.kind == "orExitExpr" and not expr.orExitProtected)
+                F.Paren.is(c.view, expr)
+                or F.CastExpr.is(c.view, expr)
+                or (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
             ) do
-            expr = (expr.kind == "orExitExpr" and not expr.orExitProtected) and expr.operand or expr.expr
+            expr = (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected) and F.OrExitExpr.operand(c.view, expr)
+                or syntaxview.read(c.view, expr, "expr")
         end
         if not expr then
             return nil
@@ -1182,30 +1198,30 @@ export function install(c: state.Checker): Ops
         if origin then
             return own.borrowRoot(origin)
         end
-        if expr.kind == "name" then
-            local entry = own.ownershipState(c.lookupEntry(expr.token.text))
+        if F.NameExpr.is(c.view, expr) then
+            local entry = own.ownershipState(c.lookupEntry(F.NameExpr.token(c.view, expr).text))
             local roots = entry and own.capabilityFacts(entry, nil, false).roots or nil
             return own.borrowRoot(entry and (roots and roots[1] or entry))
-        elseif expr.kind == "dotIndex"
-            or expr.kind == "safeIndex"
-            or expr.kind == "bracketIndex"
-            or expr.kind == "safeBracket"
+        elseif F.DotIndex.is(c.view, expr)
+            or F.SafeIndex.is(c.view, expr)
+            or F.BracketIndex.is(c.view, expr)
+            or F.SafeBracket.is(c.view, expr)
         then
-            return own.provenanceOwner(expr.obj)
-        elseif expr.kind == "tableExpr" then
-            for _, field in ipairs(expr.fields or {}) do
+            return own.provenanceOwner(syntaxview.field(c.view, expr, "obj"))
+        elseif F.TableExpr.is(c.view, expr) then
+            for _, field in ipairs(F.TableExpr.fields(c.view, expr) or {}) do
                 local owner = own.provenanceOwner(field.value)
                 if owner then
                     return owner
                 end
             end
-        elseif expr.kind == "binop" then
-            local owner = own.provenanceOwner(expr.lhs)
+        elseif F.Binop.is(c.view, expr) then
+            local owner = own.provenanceOwner(F.Binop.lhs(c.view, expr))
             if owner then
                 return owner
             end
-            return own.provenanceOwner(expr.rhs)
-        elseif expr.kind == "call" and expr.recordConstruct then
+            return own.provenanceOwner(F.Binop.rhs(c.view, expr))
+        elseif F.Call.is(c.view, expr) and expr.recordConstruct then
             for _, binding in ipairs(expr.recordFields or {}) do
                 local owner = own.provenanceOwner(binding.node)
                 if owner then
@@ -1219,7 +1235,7 @@ export function install(c: state.Checker): Ops
 
     function own.provenanceOwners(expr, out, seen)
         out, seen = out or {}, seen or {}
-        if not expr or cst.isToken(expr) then
+        if not expr or syntaxview.isToken(expr) then
             return out
         end
         local exprRoots = own.capabilityFacts(expr, nil, false).roots
@@ -1236,20 +1252,20 @@ export function install(c: state.Checker): Ops
         if one and not seen[one] then
             seen[one], out[#out + 1] = true, one
         end
-        if expr.kind == "tableExpr" then
-            for _, field in ipairs(expr.fields or {}) do
+        if F.TableExpr.is(c.view, expr) then
+            for _, field in ipairs(F.TableExpr.fields(c.view, expr) or {}) do
                 own.provenanceOwners(field.value, out, seen)
             end
-        elseif expr.kind == "call" and expr.recordConstruct then
+        elseif F.Call.is(c.view, expr) and expr.recordConstruct then
             -- The fields the checker resolved, rather than the arguments as written:
             -- a value named by its field and one placed by its order fill the same
             -- slot, and what a construction carries in is what landed in a field.
             for _, binding in ipairs(expr.recordFields or {}) do
                 own.provenanceOwners(binding.node, out, seen)
             end
-        elseif expr.kind == "binop" then
-            own.provenanceOwners(expr.lhs, out, seen)
-            own.provenanceOwners(expr.rhs, out, seen)
+        elseif F.Binop.is(c.view, expr) then
+            own.provenanceOwners(F.Binop.lhs(c.view, expr), out, seen)
+            own.provenanceOwners(F.Binop.rhs(c.view, expr), out, seen)
         end
 
         return out
@@ -1341,11 +1357,12 @@ export function install(c: state.Checker): Ops
     local function temporaryNode(node)
         while node
             and (
-                node.kind == "paren"
-                or node.kind == "castExpr"
-                or (node.kind == "orExitExpr" and not node.orExitProtected)
+                F.Paren.is(c.view, node)
+                or F.CastExpr.is(c.view, node)
+                or (F.OrExitExpr.is(c.view, node) and not node.orExitProtected)
             ) do
-            node = (node.kind == "orExitExpr" and not node.orExitProtected) and node.operand or node.expr
+            node = (F.OrExitExpr.is(c.view, node) and not node.orExitProtected) and F.OrExitExpr.operand(c.view, node)
+                or syntaxview.read(c.view, node, "expr")
         end
 
         return node
@@ -1409,21 +1426,21 @@ export function install(c: state.Checker): Ops
         if dropOperation
             and expectedKind == "affine"
             and expr
-            and expr.kind == "name"
-            and expr.token
-            and expr.token.text == dropOperation.root
+            and F.NameExpr.is(c.view, expr)
+            and F.NameExpr.token(c.view, expr)
+            and F.NameExpr.token(c.view, expr).text == dropOperation.root
         then
             dropOperation.wholeMoved = true
         end
         if dropOperation
             and expectedKind == "affine"
             and expr
-            and expr.kind == "dotIndex"
-            and expr.obj
-            and expr.obj.kind == "name"
-            and expr.obj.token.text == dropOperation.root
+            and F.DotIndex.is(c.view, expr)
+            and F.DotIndex.obj(c.view, expr)
+            and F.NameExpr.is(c.view, F.DotIndex.obj(c.view, expr))
+            and syntaxview.read(c.view, F.DotIndex.obj(c.view, expr), "token").text == dropOperation.root
         then
-            local field = expr.name.text
+            local field = F.DotIndex.name(c.view, expr).text
             if dropOperation.allowed[field] then
                 -- Recorded on the parameter's state rather than on the operation, so a
                 -- loop's back edge and a branch's join compare the field like any
@@ -1469,9 +1486,11 @@ export function install(c: state.Checker): Ops
             c.diag("NUPP2602", expr, (reason or "ownership transfer") .. " requires a " .. expectedKind .. " value")
             return false
         end
-        if expr and expr.kind == "dotIndex" and expectedKind == "affine" and not expr.soaFieldProjection then
-            local container = expr.obj and own.ownershipState((own.ownershipEntry(expr.obj))) or nil
-            local field = expr.name and expr.name.text
+        if expr and F.DotIndex.is(c.view, expr) and expectedKind == "affine" and not expr.soaFieldProjection then
+            local container = F.DotIndex.obj(c.view, expr)
+                and own.ownershipState((own.ownershipEntry(F.DotIndex.obj(c.view, expr))))
+                or nil
+            local field = F.DotIndex.name(c.view, expr) and F.DotIndex.name(c.view, expr).text
             -- An optional owner's field is reached only once the owner is known to be
             -- present -- the index would have been refused otherwise -- so the field
             -- is declared on the record behind the nil.
@@ -1540,7 +1559,11 @@ export function install(c: state.Checker): Ops
                 container.automaticOwner.movedFields[field] = true
             end
             return true
-        elseif expr and expr.kind == "bracketIndex" and expectedKind == "affine" and not expr.soaFieldProjection then
+        elseif expr
+            and F.BracketIndex.is(c.view, expr)
+            and expectedKind == "affine"
+            and not expr.soaFieldProjection
+        then
             c.diag("NUPP2602", expr, "computed partial moves cannot prove which affine field moved")
             return false
         end
@@ -1556,22 +1579,36 @@ export function install(c: state.Checker): Ops
             if entry.moved then
                 if not nameNode.ownershipUseReported then
                     local related = entry.movedAt and c.related(entry.movedAt, "owner was moved here") or nil
-                    c.diag("NUPP2601", nameNode, ("owner %q was already moved"):format(nameNode.token.text), nil, {
-                        related = related and {related} or nil,
-                        help = "use the owner before this transfer, or borrow it " .. "instead of moving it"
-                    })
+                    c.diag(
+                        "NUPP2601",
+                        nameNode,
+                        ("owner %q was already moved"):format(syntaxview.read(c.view, nameNode, "token").text),
+                        nil,
+                        {
+                            related = related and {related} or nil,
+                            help = "use the owner before this transfer, or borrow it " .. "instead of moving it"
+                        }
+                    )
                 end
                 return false
             end
             if (entry.activeBorrows or 0) > 0 then
-                c.diag("NUPP2602", nameNode, ("owner %q cannot move while it is borrowed"):format(nameNode.token.text))
+                c.diag(
+                    "NUPP2602",
+                    nameNode,
+                    (
+                        "owner %q cannot move while it is borrowed"
+                    ):format(syntaxview.read(c.view, nameNode, "token").text)
+                )
                 return false
             end
             if expectedKind == "pinned" and own.capabilityFacts(entry, nil, false).retention then
                 c.diag(
                     "NUPP2602",
                     nameNode,
-                    ("pinned handle %q cannot move while C retains it"):format(nameNode.token.text)
+                    (
+                        "pinned handle %q cannot move while C retains it"
+                    ):format(syntaxview.read(c.view, nameNode, "token").text)
                 )
                 return false
             end

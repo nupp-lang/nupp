@@ -1,0 +1,41 @@
+-- The geometry controls: the Tecs camera matrices, scalar dot and cross
+-- chains, and batch point and bounds transforms, written as game code writes
+-- them today and run against their current outputs. The geometry library is
+-- measured against these, so they stay as they are while the library changes.
+local test = require("assert")
+local loader: any = require
+local M = {}
+
+local function project(): any
+    return loader(
+        "helpers.contractproject"
+    ).open(loader("helpers.paths").absoluteTests .. "/fixtures/geometry-controls")
+end
+
+-- Checks `files` in one project and raises with the first diagnostic.
+local function checks(controls: any, files: {string}): nil
+    local ok, diagnostics = controls.check(files)
+    test(ok, tostring(diagnostics[1] and diagnostics[1].message))
+end
+
+function M.controlsCheck(): nil
+    checks(project(), {"src/main.nupp", "src/camera.nupp", "src/chains.nupp", "src/batch.nupp"})
+end
+
+function M.controlsReproduceTheirOutputs(): nil
+    project().run("src/main.nupp")
+end
+
+function M.cameraAdapterPreservesTheControlConvention(): nil
+    local camera = project()
+    checks(camera, {"src/cameraadapter.nupp"})
+    camera.run("src/cameraadapter.nupp")
+end
+
+function M.cameraFixtureKeepsItsMatricesWhenUsingGeometry(): nil
+    local camera = project()
+    checks(camera, {"src/camerareplacement.nupp"})
+    camera.run("src/camerareplacement.nupp")
+end
+
+return M

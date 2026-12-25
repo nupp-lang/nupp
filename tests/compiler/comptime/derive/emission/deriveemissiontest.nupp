@@ -1,0 +1,31 @@
+-- What a derive emits: the exact runtime feature manifest it records, and a
+-- runtime kept apart from the program's own first line.
+local test = require("assert")
+local loader: any = require
+local fixture: any = loader("helpers.derive")
+local M = {}
+
+function M.recordsTheExactRuntimeFeatureManifest(): nil
+    local _, debugDiagnostics, debug = fixture.compile([[
+@derive(types.debug)
+local record Pure value: integer end
+]])
+    test.eq(#debugDiagnostics, 0, "pure derive feature diagnostics")
+    local pureEffects = fixture.firstDeclaration(debug).compilerFeatureEffects
+    test.eq(table.concat(pureEffects, ","), "stdlib.derives", "pure derive feature manifest")
+end
+
+function M.delimitsTheRuntimeFromAnEmittedFirstLine(): nil
+    local result = fixture.run(
+        "derivetest.delimitsTheRuntimeFromAnEmittedFirstLine",
+        [[
+local marker = "first"
+@derive(types.debug)
+local record First value: integer end
+return marker .. ":" .. (First(value = 1)):debug()
+]]
+    )
+    test.eq(result, "first:First { value = 1LL }")
+end
+
+return M

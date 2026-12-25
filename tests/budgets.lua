@@ -100,6 +100,10 @@ M.DECLARED = {
         seconds = 37,
         reason = "22.8 s at most over four hosted Linux arm64 runs on 24 December 2026, loading included"
     },
+    flattokenstest = {
+        seconds = 36,
+        reason = "new on 24 December 2026, before a hosted-runner time: 22.2 s of cases in a dev container reprinting 19.8 MB"
+    },
     gputest = {
         seconds = 16,
         reason = "9.5 s at most over four hosted Linux arm64 runs on 24 December 2026, loading included"
@@ -107,6 +111,10 @@ M.DECLARED = {
     handlerordertest = {
         seconds = 27,
         reason = "16.5 s on the hosted Linux arm64 runner on 23 December 2026, 0% of it in its cases"
+    },
+    interntest = {
+        seconds = 28,
+        reason = "new on 24 December 2026, before a hosted-runner time: 48.7 s, 46.9 s of it loading, in a dev container where s0readertest takes 31.5 s"
     },
     jsonfastpathtest = {
         seconds = 60,
@@ -183,6 +191,10 @@ M.DECLARED = {
     suitetriagetest = {
         seconds = 55,
         reason = "34.1 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
+    },
+    syntaxtreetest = {
+        seconds = 30,
+        reason = "new on 25 December 2026, before a hosted-runner time: 16.9 s in a dev container, 9.3 s of it loading"
     },
     testprocesslinttest = {
         seconds = 57,

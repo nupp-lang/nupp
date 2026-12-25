@@ -1,0 +1,18 @@
+-- A public provider declares its own member, and a package reads its derive
+-- data back through reflection.
+local test = require("assert")
+local loader: any = require
+local fixture: any = loader("helpers.deriveprovider")
+local M = {}
+
+function M.runsAProviderThatDeclaresItsOwnMember(): nil
+    fixture.checksStrictly(fixture.STRICT.custom, "the custom-derive example checks strictly")
+    test.eq(fixture.ran(fixture.STRICT.custom, "the custom-derive example runs"), "<User>\n")
+end
+
+function M.aPackageReadsItsDeriveDataThroughReflection(): nil
+    fixture.checksStrictly(fixture.STRICT.reflected, "the reflected derive data consumer checks strictly")
+    test.eq(fixture.ran(fixture.STRICT.reflected, "the reflected derive data consumer runs"), "reflected derive data\n")
+end
+
+return M

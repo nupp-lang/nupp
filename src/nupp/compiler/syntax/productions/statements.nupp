@@ -1,0 +1,135 @@
+module nupp.compiler.syntax.productions.statements
+
+local declare = require("nupp.compiler.syntax.productions.declare")
+
+local production, node, nodes, token, tokens = declare.production, declare.node, declare.nodes, declare.token, declare.tokens
+
+--- Statements, the blocks that hold them, and the file they make up.
+export const productions: {
+    declare.Production
+} = {
+    production("Chunk", "chunk", "A parsed file: its top-level blocks and the eof token that ends it.", {
+        nodes("blocks", "The top-level blocks, one per recovery region."),
+        tokens(
+            "innerAnnotations",
+            "The tokens of the file's leading inner annotations, `@`, `!` and the name for each, in order. They are outside the array part, so compilation never sees them."
+        ),
+        token("eof", "The end-of-file token, which carries the trailing trivia."),
+    }),
+    production("Block", "block", "A sequence of statements.", {
+        nodes("stats", "The statements, in source order."),
+    }),
+    production("EmptyStmt", "emptyStmt", "A lone `;`.", {}),
+    production(
+        "ModuleStmt",
+        "moduleStmt",
+        "`module a.b.c`, naming the canonical module implemented by this source file.",
+        {token("keyword"), tokens("names"),}
+    ),
+    production(
+        "ExportStmt",
+        "exportStmt",
+        "`export` applied to a declaration, or `export = value` for an existing module value. The assignment form lets an established Lua-shaped module adopt a declared identity without changing its runtime identity or allocating wrappers per member.",
+        {token("keyword"), token("equal"), node("value"), node("stat"),}
+    ),
+    production("IfStmt", "ifStmt", "An `if` and everything that belongs to it.", {
+        nodes("clauses", "The `if` clause and any `elseif` clauses, in order."),
+        node("elseClause", "The `else`, when there is one."),
+    }),
+    production("IfClause", "ifClause", "The leading `if cond then ...` arm.", {
+        token("binding", "The name an `if NAME = EXPR then` clause binds; nil for a plain condition."),
+        token("eq", "The `=` of a binding clause."),
+        node("cond", "The condition, or the bound expression of a binding clause."),
+        node("body", "The block it guards."),
+    }),
+    production("ElseifClause", "elseifClause", "An `elseif cond then ...` arm.", {
+        token("binding", "The name an `elseif NAME = EXPR then` clause binds; nil for a plain condition."),
+        token("eq", "The `=` of a binding clause."),
+        node("cond", "The condition, or the bound expression of a binding clause."),
+        node("body", "The block it guards."),
+    }),
+    production("ElseClause", "elseClause", "The `else` arm.", {node("body", "The block it guards."),}),
+    production("WhileStmt", "whileStmt", "`while cond do ... end`.", {
+        node("cond", "The condition, tested before each iteration."),
+        node("body", "The loop body."),
+    }),
+    production("DoStmt", "doStmt", "A bare `do ... end` block.", {node("body", "The block."),}),
+    production("FornumStmt", "fornumStmt", "A numeric `for`.", {
+        token("var", "The control variable."),
+        node("start", "The first value."),
+        node("stop", "The bound."),
+        node("step", "The step, when one was written."),
+        node("body", "The loop body."),
+    }),
+    production("ForinStmt", "forinStmt", "A generic `for ... in ...`.", {
+        tokens("names", "The names the iterator binds."),
+        nodes("exprs", "The iterator expression list."),
+        node("body", "The loop body."),
+    }),
+    production("RepeatStmt", "repeatStmt", "`repeat ... until cond`.", {
+        node("body", "The block, whose scope reaches the condition."),
+        node("cond", "The condition, tested after each iteration."),
+    }),
+    production("FuncStmt", "funcStmt", "`function a.b:c(...) ... end`.", {
+        token(
+            "comptimeTok",
+            "The `@comptime` annotation name, when this function exists only for compile-time evaluation."
+        ),
+        node("name", "The `funcname` naming what it attaches to."),
+        node("body", "The parameters, returns and block."),
+    }),
+    production("Funcname", "funcname", "The dotted, optionally method-qualified name of a function statement.", {
+        token("base", "The leading name."),
+        token("method", "The member after `:`, when the form is a method."),
+    }),
+    production(
+        "LocalFuncStmt",
+        "localFuncStmt",
+        "`local function f(...) ... end`, its `const` spelling, and their compile-time-only `@comptime` forms.",
+        {
+            token("comptimeTok", "The `@comptime` annotation name, when present."),
+            token("name", "The name it binds."),
+            node("body", "The parameters, returns and block."),
+            node("affineInitializer", "Expression-shaped initializer used when the function itself is affine."),
+        }
+    ),
+    production("LocalStmt", "localStmt", "`local a, b: T = ...`, and its `const` spelling.", {
+        tokens("names", "The names it binds."),
+        nodes(
+            "types",
+            "Their annotations, indexed to match `names`; a slot is absent when that name was not annotated."
+        ),
+        nodes("exprs", "The initializers, when there are any."),
+        nodes("pattern", "The shallow named entries when this declaration uses `{field as local}`."),
+        node("patternSource", "The one value selected by a binding pattern."),
+    }),
+    production("BindingEntry", "bindingEntry", "A field selected by a shallow local or const binding pattern.", {
+        token("sourceName", "The field read from the source value."),
+        token("typeOnly", "The contextual `type` on an erased declared-module selection."),
+        token("alias", "The local name after `as`, or nil when `sourceName` is also the local."),
+        node("type", "The optional annotation on the resulting local."),
+    }),
+    production("LabelStmt", "labelStmt", "`::name::`.", {token("name", "The label."),}),
+    production("GotoStmt", "gotoStmt", "`goto name`.", {token("name", "The label it jumps to."),}),
+    production("BreakStmt", "breakStmt", "`break`.", {}),
+    production("ContinueStmt", "continueStmt", "`continue`.", {}),
+    production("ReturnStmt", "returnStmt", "`return` and its expression list.", {
+        nodes("exprs", "The returned expressions, empty for a bare return."),
+    }),
+    production("YieldStmt", "yieldStmt", "`yield value` completes the nearest do expression, without suspending.", {
+        node("value"),
+    }),
+    production("CompoundAssign", "compoundAssign", "`x += e` and the rest of the compound assignments.", {
+        node("target", "What is assigned to."),
+        token("op", "The compound operator."),
+        node("value", "The right-hand side."),
+    }),
+    production("AssignStmt", "assignStmt", "`a, b = e1, e2`.", {
+        nodes("targets", "What is assigned to."),
+        nodes("exprs", "The values."),
+    }),
+    production("CallStmt", "callStmt", "A call in statement position.", {node("expr", "The call."),}),
+    production("ErrorStmt", "errorStmt", "A statement the parser could not make sense of. It still owns its tokens.", {
+        nodes("annotations", "Annotations attached to it inside a declaration body."),
+    }),
+}

@@ -1,0 +1,446 @@
+-- The compiler matches a changed module's functions to their running
+-- definitions. These run the watch command in a child compiler, and the
+-- session cases that need a C preprocessor.
+local loader: any = require
+
+local testAssert = require("assert")
+local {
+    temporaryProject,
+    write,
+    readFile,
+    makeDirectory,
+    loadedCompilerSession,
+    guard
+} = require("tests.helpers.hotreload")
+
+local M = {}
+
+-- Exercise `nupp run --watch` through the launcher used by this test run.
+local ROOT: any = loader("helpers.paths").root
+
+local function runCli(nupp: any, directory: any, option: any)
+    local process = loader("nupp.compiler.process")
+    local output = directory .. "/output.txt"
+    local errors = directory .. "/errors.txt"
+    local argv: any = {nupp, "run"}
+    if option then
+        argv[#argv + 1] = option
+    end
+    argv[#argv + 1] = "main.nupp"
+    local command = process.command(argv, {cwd = directory})
+    local status = os.execute(command .. " >" .. process.quote(output) .. " 2>" .. process.quote(errors))
+
+    return status, readFile(output):gsub("\r\n", "\n"), readFile(errors)
+end
+
+local function runWatch(nupp: any, directory: any)
+    return runCli(nupp, directory, "--watch")
+end
+
+local function watchCommand()
+    if os.getenv("NUPP_RUNTIME") == "core" then
+        return ROOT .. "/bin/nupp"
+    end
+    local installed = io.open(ROOT .. "/.nupp/vm-cli/current", "rb")
+    if installed then
+        installed:close()
+    end
+    if not installed and not os.getenv("NUPP_VM_CLI_IMAGE") then
+        return nil
+    end
+
+    return ROOT .. "/bin/nupp"
+end
+
+local function withProject(files: any, callback: any)
+    return callback(temporaryProject(files))
+end
+
+local WRITER = [[
+return function(path, text)
+   local file = assert(io.open(path, "wb"))
+   file:write(text)
+   file:close()
+end
+]]
+
+function M.cliWatchCommitsAndKeepsTheLastGoodGeneration(): nil
+    local nupp = watchCommand()
+    if not nupp then
+        return loader("assert").suite.skip("--watch needs an installed compiler")
+    end
+
+    local function watched(body: any)
+        return table.concat(
+            {"local M = {}", "function M.value(): integer", "   " .. body, "end", "return M", "",},
+            "\n"
+        )
+    end
+
+    local versionTwo = string.format("%q", watched("return 2"))
+    local rejected = string.format("%q", watched("return 'bad'"))
+    local structural = string.format("%q", "local marker: integer = 1\n" .. watched("return 3"))
+    withProject(
+        {
+            ["nupp.lua"] = "return { include = { 'src' } }\n",
+            ["writer.lua"] = WRITER,
+            ["src/watched.nupp"] = watched("return 1"),
+            [
+                "main.nupp"
+            ] = table.concat(
+                {
+                    "local watched = require('watched')",
+                    "local write = require('writer')",
+                    "debug.reload.poll()",
+                    "print(watched.value())",
+                    "write('src/watched.nupp', " .. versionTwo .. ")",
+                    "debug.reload.poll()",
+                    "print(watched.value())",
+                    "write('src/watched.nupp', " .. rejected .. ")",
+                    "debug.reload.poll()",
+                    "print(watched.value())",
+                    "write('src/watched.nupp', " .. structural .. ")",
+                    "debug.reload.poll()",
+                    "print(watched.value())",
+                    "",
+                },
+                "\n"
+            ),
+        },
+        function(dir: any)
+            local status, output, stderr = runWatch(nupp, dir)
+            testAssert.eq(status, 0, "nupp run --watch exit status: " .. stderr)
+            testAssert.eq(output, "1\n2\n2\n2\n", "watch generation output")
+            assert(stderr:find("committed hot generation 2", 1, true), stderr)
+            assert(stderr:find("NUPP2002", 1, true), stderr)
+            assert(stderr:find("generation 2 remains running", 1, true), stderr)
+            assert(stderr:find("NUPP5001", 1, true), stderr)
+            assert(stderr:find("top-level structure changed in watched", 1, true), stderr)
+        end
+    )
+end
+
+-- The loop that polls is itself edited: its running call stays on the body it
+-- entered, while the function it calls changes underneath it.
+function M.cliWatchPatchesUnderARunningLoop(): nil
+    local nupp = watchCommand()
+    if not nupp then
+        return loader("assert").suite.skip("--watch needs an installed compiler")
+    end
+
+    local function program(message: any, nextVersion: any)
+        return table.concat(
+            {
+                "local write = require('writer')",
+                "local function message(): string",
+                "   return '" .. message .. "'",
+                "end",
+                "local function main(): nil",
+                "   for round = 1, 2 do",
+                "      debug.reload.poll()",
+                "      print(message())",
+                "      if round == 1 then",
+                "         write('main.nupp', " .. nextVersion .. ")",
+                "      end",
+                "   end",
+                "end",
+                "main()",
+                "",
+            },
+            "\n"
+        )
+    end
+
+    -- The program writes its own next version, in which only the bodies differ.
+    local second = program("version two", "''")
+    local first = program("version one", string.format("%q", second))
+    withProject({["writer.lua"] = WRITER, ["main.nupp"] = first}, function(dir: any)
+        local status, output, stderr = runWatch(nupp, dir)
+        testAssert.eq(status, 0, "nupp run --watch exit status: " .. stderr)
+        testAssert.eq(output, "version one\nversion two\n", "the edited body runs without a restart")
+        assert(stderr:find("committed hot generation 2", 1, true), stderr)
+    end)
+end
+
+function M.cliWatchReplaysPublishedBodiesForSnapshots(): nil
+    local nupp = watchCommand()
+    if not nupp then
+        return loader("assert").suite.skip("--watch needs an installed compiler")
+    end
+
+    local function generation(value: any)
+        return ("module watched\nexport function value(): integer return %d end\n"):format(value)
+    end
+
+    local program = [[
+const watched = require("watched")
+const snapshot = require("nupp.snapshot")
+const write = require("writer")
+local graph = {value = watched.value}
+write("src/watched.nupp", %s)
+assert(debug.reload.poll().kind == "prepared")
+local earlier = snapshot.save(graph)
+write("src/watched.nupp", %s)
+assert(debug.reload.poll().kind == "prepared")
+assert(not pcall(snapshot.load, earlier))
+local live = snapshot.load(snapshot.save(graph))
+print(live.value())
+local saved = snapshot.durable(graph, {
+    application = "watch-snapshot",
+    version = 1,
+    select = function(value: any): any
+        local moduleName = "watched"
+        return {answer = value.value(), lookup = _G.require(moduleName).value()}
+    end
+})
+local restored = snapshot.loadDurable(saved, {application = "watch-snapshot"})
+print(restored.answer)
+print(restored.lookup)
+]]
+    withProject(
+        {
+            ["nupp.lua"] = "return {include = {'src'}}\n",
+            ["writer.lua"] = WRITER,
+            ["src/watched.nupp"] = generation(1),
+            ["main.nupp"] = program:format(string.format("%q", generation(2)), string.format("%q", generation(3))),
+        },
+        function(dir: any)
+            local status, output, stderr = runWatch(nupp, dir)
+            testAssert.eq(status, 0, "snapshot after native reload: " .. stderr)
+            testAssert.eq(output, "3\n3\n3\n")
+        end
+    )
+end
+
+function M.cliWorkersUseTheLoadedSourceGeneration(): nil
+    local nupp = watchCommand()
+    if not nupp then
+        return loader("assert").suite.skip("source workers need an installed compiler")
+    end
+
+    local function generation(offset: any)
+        return (
+            [[
+module watched
+const dependency = require("dependency")
+export function value(base: integer): integer
+    return base + dependency.value() + %s
+end
+export function withLiteral(offset: integer): integer
+    do local scope = coroutine.scope(1) ;
+        return scope:work(10, function(base: integer): integer
+            return base + offset + dependency.value()
+        end):await()
+    end
+end
+]]
+        ):format(offset)
+    end
+
+    local work = [[
+const watched = require("watched")
+do local scope = coroutine.scope(1) ;
+    print(scope:work(10, watched.value):await())
+end
+print(watched.withLiteral(2))
+]]
+    local files: any = {
+        ["nupp.lua"] = "return {include = {'src'}}\n",
+        ["writer.lua"] = WRITER,
+        ["src/dependency.nupp"] = "module dependency\nexport function value(): integer return 5 end\n",
+        ["src/watched.nupp"] = generation(1),
+        ["main.nupp"] = work,
+    }
+    withProject(files, function(dir: any)
+        local status, output, stderr = runCli(nupp, dir)
+        testAssert.eq(status, 0, "worker launched from source: " .. stderr)
+        testAssert.eq(output, "16\n17\n")
+    end)
+
+    files[
+        "main.nupp"
+    ] = work .. (
+        [[
+const write = require("writer")
+write("src/watched.nupp", %s)
+assert(debug.reload.poll().kind == "prepared")
+write("src/watched.nupp", %s)
+assert(debug.reload.poll().kind ~= "prepared")
+do local scope = coroutine.scope(1) ;
+    print(scope:work(10, watched.value):await())
+end
+]]
+    ):format(string.format("%q", generation(2)), string.format("%q", generation('"bad"')))
+    withProject(files, function(dir: any)
+        local status, output, stderr = runWatch(nupp, dir)
+        testAssert.eq(status, 0, "worker launched after native reload: " .. stderr)
+        testAssert.eq(output, "16\n17\n17\n")
+    end)
+end
+
+function M.cliSourceEntryCopiesAWorkerOutline(): nil
+    local nupp = watchCommand()
+    if not nupp then
+        return loader("assert").suite.skip("source workers need an installed compiler")
+    end
+    withProject(
+        {
+            ["nupp.lua"] = "return {}\n",
+            [
+                "main.nupp"
+            ] = [[
+module main
+local offset: integer = 6
+print("entry")
+local function work(inset: integer): integer
+    do local scope = coroutine.scope(1) ;
+        return scope:work(2, function(value: integer): integer
+            return offset + inset + value
+        end):await()
+    end
+end
+print(work(3))
+]],
+        },
+        function(dir: any)
+            local status, output, stderr = runCli(nupp, dir)
+            testAssert.eq(status, 0, "worker in a source entry: " .. stderr)
+            testAssert.eq(output, "entry\n11\n")
+            status, output, stderr = runWatch(nupp, dir)
+            testAssert.eq(status, 0, "worker in a watched source entry: " .. stderr)
+            testAssert.eq(output, "entry\n11\n")
+        end
+    )
+end
+
+function M.cliWatchRequiresRestartForMappedNativeReplacement(): nil
+    local nupp = watchCommand()
+    if not nupp then
+        return loader("assert").suite.skip("--watch needs an installed compiler")
+    end
+    local windows = package.config:sub(1, 1) == "\\"
+    if windows or os.execute("cc --version >/dev/null 2>&1") ~= 0 then
+        return loader("assert").suite.skip("a POSIX C compiler is unavailable")
+    end
+    local uname = assert(io.popen("uname -s"))
+    local darwin = uname:read("l") == "Darwin"
+    uname:close()
+    withProject(
+        {
+            ["first.c"] = "int hot_native_value(void) { return 1; }\n",
+            ["second.c"] = "int hot_native_value(void) { return 2; }\n",
+            ["replace.lua"] = "return function(from, to) assert(os.rename(from, to)) end\n",
+        },
+        function(dir: any)
+            local extension = darwin and ".dylib" or ".so"
+            local current = "mapped/original" .. extension
+            local replacement = "mapped/replacement" .. extension
+            makeDirectory(dir .. "/mapped")
+            local flags = darwin and "-dynamiclib" or "-shared -fPIC"
+            assert(
+                os.execute(("cc %s -o '%s/%s' '%s/first.c'"):format(flags, dir, current, dir)),
+                "compile first library"
+            )
+            assert(
+                os.execute(("cc %s -o '%s/%s' '%s/second.c'"):format(flags, dir, replacement, dir)),
+                "compile replacement library"
+            )
+            write(dir .. "/nupp.lua", ("return { hotreload = { libraries = { mini = %q } } }\n"):format(current))
+            write(
+                dir .. "/main.nupp",
+                table.concat(
+                    {
+                        "cdef function hot_native_value(): int32 from 'mini'",
+                        "local replace = require('replace')",
+                        "debug.reload.poll()",
+                        "print(hot_native_value())",
+                        ("replace(%q, %q)"):format(replacement, current),
+                        "print(debug.reload.poll().kind)",
+                        "",
+                    },
+                    "\n"
+                )
+            )
+            local status, output, stderr = runWatch(nupp, dir)
+            testAssert.eq(status, 0, "native watch exit status: " .. stderr)
+            testAssert.eq(output, "1\nrestart-required\n")
+            assert(stderr:find("native artifact for mini at", 1, true), stderr)
+        end
+    )
+end
+
+function M.sessionTracksPreprocessedHeaderClosure(): nil
+    if os.execute("cc --version >/dev/null 2>&1") ~= 0 then
+        return loader("assert").suite.skip("cc is unavailable")
+    end
+    local dir = temporaryProject({
+        ["nested.h"] = "typedef int hot_nested_value;\n",
+        ["api.h"] = '#include "nested.h"\nhot_nested_value hot_nested(void);\n',
+        [
+            "main.nupp"
+        ] = table.concat(
+            {
+                "local api = cheader('api.h', nil, 'preprocess')",
+                "local function value(): integer return api.hot_nested() end",
+                "return value",
+            },
+            "\n"
+        ),
+    })
+    local sourcePath = dir .. "/main.nupp"
+    local nestedPath = loader("nupp.compiler.fs").canonical(dir .. "/nested.h")
+    local session = loadedCompilerSession(dir, sourcePath)
+    local found = false
+    for _, input in ipairs(session:watchedInputs()) do
+        if input.path == nestedPath then
+            found = true
+        end
+    end
+    assert(found, "nested preprocessor input joins the watch set")
+    write(nestedPath, "typedef long hot_nested_value;\n")
+    session:diskChanged(nestedPath, 2)
+    local result = session:prepare({nestedPath})
+    testAssert.eq(result.kind, "restart-required")
+    testAssert.eq(result.reason.kind, "header-abi")
+end
+
+function M.headerDependencyClosureGrowsAndShrinksAfterNoChange(): nil
+    if os.execute("cc --version >/dev/null 2>&1") ~= 0 then
+        return loader("assert").suite.skip("cc is unavailable")
+    end
+    local withInclude = '#include "nested.h"\nint hot_closure(void);\n'
+    local dir = temporaryProject({
+        ["nested.h"] = "/* contributes no declarations */\n",
+        ["api.h"] = withInclude,
+        ["main.nupp"] = "local api = cheader('api.h', nil, 'preprocess')\nreturn api.hot_closure\n",
+    })
+    local sourcePath = dir .. "/main.nupp"
+    local fs = loader("nupp.compiler.fs")
+    local apiPath = fs.canonical(dir .. "/api.h")
+    local nestedPath = fs.canonical(dir .. "/nested.h")
+    local session = loadedCompilerSession(dir, sourcePath)
+
+    local function isWatched(path: any)
+        for _, input in ipairs(session:watchedInputs()) do
+            if input.path == path then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    assert(isWatched(nestedPath), "initial include is watched")
+    write(apiPath, "int hot_closure(void);\n")
+    session:diskChanged(apiPath, 2)
+    testAssert.eq(session:prepare({apiPath}).kind, "no-change")
+    assert(not isWatched(nestedPath), "removed include leaves the dynamic watch set")
+    write(apiPath, withInclude)
+    session:diskChanged(apiPath, 2)
+    testAssert.eq(session:prepare({apiPath}).kind, "no-change")
+    assert(isWatched(nestedPath), "new include joins the dynamic watch set")
+end
+
+guard(M)
+
+return M

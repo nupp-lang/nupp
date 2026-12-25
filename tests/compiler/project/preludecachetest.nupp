@@ -1,0 +1,262 @@
+-- The cached prelude has to be the checked prelude.
+--
+-- Every command builds an environment, and building one used to mean checking the
+-- three prelude sources. That is most of what a small
+-- command costs, so the answer is kept -- and a kept answer that is not quite the
+-- computed one is the worst kind of bug, because nothing reports it and every
+-- later answer is built on it.
+--
+-- So the two are compared directly: an environment that was forbidden the cache
+-- against one that used it, root by root.
+local loader: any = require
+local test = require("assert")
+local envMod: any = loader("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+
+local HERE: any = loader("helpers.paths").absoluteTests
+local ROOT = HERE .. "/.."
+
+local M = {}
+
+local function project(): any
+    local dir = os.tmpname()
+    os.remove(dir)
+    assert(loader("nupp.compiler.fs").mkdir(dir))
+    local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
+    manifest:write('return {include = {"."}}\n')
+    manifest:close()
+
+    return dir
+end
+
+local function names(table_: any): ...any
+    local out = {}
+    for name in pairs(table_ or {}) do
+        out[#out + 1] = tostring(name)
+    end
+    table.sort(out)
+
+    return table.concat(out, " ")
+end
+
+--- Every code the checker reports for one source in one environment.
+local function codes(env: any, source: any): ...any
+    local parsed = parser.parse(source, "prelude-cache.nupp")
+    test.eq(#parsed.errors, 0, "the sample parses")
+    local out = {}
+    for _, diagnostic in ipairs(check.check(parsed, "prelude-cache.nupp", env)) do
+        out[#out + 1] = diagnostic.code
+    end
+
+    return table.concat(out, " ")
+end
+
+local SAMPLES = {
+    -- Reaches the string library, which is a prelude root of its own.
+    "local n = ('abc'):len()\nreturn n\n",
+    -- Reaches a prelude interface by name.
+    "local c: own.Closeable? = nil\nreturn c\n",
+    -- And one the checker has to reject, so agreement is not agreement on silence.
+    "local n: integer = 'not a number'\nreturn n\n",
+}
+
+-- Trivia is the one part of the graph that is not plain data: it is an arena of
+-- comments and whitespace, and it is where a prelude doc comment lives. Rebuilt
+-- from its source and its records rather than dropped.
+local function anyArena(env: any): any
+    local seen, pending = {}, {env.globalTypeDefs, env.globalTypes, env.globals}
+    local at: integer = 1
+    while at <= #pending do
+        local owner = pending[at]
+        if type(owner) == "table" and not seen[owner] then
+            seen[owner] = true
+            if owner.trivia ~= nil then
+                return owner.trivia
+            end
+            for key, value in pairs(owner) do
+                if key ~= "trivia" then
+                    pending[#pending + 1] = key
+                    pending[#pending + 1] = value
+                end
+            end
+        end
+        at = at + 1
+    end
+
+    return nil
+end
+
+-- The order here is the whole test.
+--
+-- Interning is process-wide: `intern` finds what an earlier environment put in
+-- the arena and hands it back. So an environment built after a bootstrapped one
+-- reuses that one's types whatever it was told to do, and comparing the two that
+-- way round compares a thing with itself. The cached environment is built first,
+-- and the bootstrapped one after it, so what the cache restored is what the
+-- comparison is about.
+--
+-- This is also why a process that mixes the two is the case to distrust: see
+-- `theSuiteThisCannotSpeakFor` below.
+--
+-- Every environment also declares its own nominals, stored prelude or not.
+--
+-- This is the invariant a stored prelude is easiest to break. Interning is
+-- process-wide and a nominal's identity is not, so an environment handed the
+-- first one's keys gets the first one's types -- which point at the first one's
+-- nominals, while the rest of it points at its own copies. One environment with
+-- two objects for one nominal type-checks differently: `ownershiptest` stopped
+-- being able to see an owned value being dropped, sixty cases after the one that
+-- caused it. So only the first environment in a process may read a stored
+-- prelude; a second one checks the prelude and declares nominals of its own.
+function M.aCachedPreludeAnswersLikeAFreshlyCheckedOne(): nil
+    local types = loader("nupp.compiler.types")
+    local dir = project()
+    -- Allowed the cache: the first fills it, the second reads it back.
+    local before = types.identity().nominal
+    envMod.new(dir)
+    local afterOne = types.identity().nominal
+    local cached = envMod.new(dir)
+    local afterTwo = types.identity().nominal
+    -- Forbidden it, so it checks the prelude from source.
+    local fresh = envMod.new(dir, {cache = false})
+
+    assert(afterOne > before, "an environment declares the prelude's nominals")
+    assert(afterTwo > afterOne, "and a second environment declares its own rather than sharing them")
+
+    test.eq(names(cached.globals), names(fresh.globals), "the same globals")
+    test.eq(names(cached.globalTypes), names(fresh.globalTypes), "the same global types")
+    test.eq(names(cached.globalTypeDefs), names(fresh.globalTypeDefs), "the same declaration sites")
+    test.eq(names(cached.preludeComptimeFunctions), names(fresh.preludeComptimeFunctions), "the same comptime helpers")
+    test.eq(names(cached.annotations.byname), names(fresh.annotations.byname), "the same built-in annotations")
+    assert(cached.stringLib ~= nil, "the string library survives")
+    test.eq(names(cached.stringLib.fields), names(fresh.stringLib.fields), "with the same members")
+
+    for _, source in ipairs(SAMPLES) do
+        test.eq(codes(cached, source), codes(fresh, source), "the same diagnostics for:\n" .. source)
+    end
+
+    local one, other = anyArena(fresh), anyArena(cached)
+    assert(one ~= nil, "the checked prelude carries trivia to compare against")
+    assert(other ~= nil, "the cached prelude carries trivia")
+    test.eq(other.source, one.source, "the arena keeps the source it indexes")
+    test.eq(other.count, one.count, "and every record in it")
+    local kind, offset, length, line, col = other:record(1)
+    local wantKind, wantOffset, wantLength, wantLine, wantCol = one:record(1)
+    test.eq(kind, wantKind)
+    test.eq(offset, wantOffset)
+    test.eq(length, wantLength)
+    test.eq(line, wantLine)
+    test.eq(col, wantCol)
+
+    -- Two environments must not share the tables they are about to add
+    -- declarations to, or one project's globals would appear in another's.
+    assert(cached.globals ~= fresh.globals, "environments own their own globals")
+    local second = envMod.new(dir)
+    assert(second.globals ~= cached.globals, "two cached environments own their own globals")
+    loader("helpers.scratchdir").remove(dir)
+end
+
+-- Written from the arena as it stands, so the origin is not what refuses it.
+local function emptyNativeImage(): any
+    local cache = loader("nupp.compiler.project.preludecache")
+    local origin = cache.origin()
+    assert(cache.seal(origin), "the arena has not moved since its origin was taken")
+    return {
+        format = 3,
+        origin = origin,
+        counts = {},
+        cells = {},
+        tags = {},
+        externs = {},
+        metas = {},
+        metaExterns = {},
+        arenas = {},
+        triviaOf = {},
+        internedAs = {},
+        identity = {serial = 0, capability = 0, nominal = 0},
+        roots = {0, 0, 0, 0, 0, 0, 0},
+        runtime = "",
+    }
+end
+
+function M.nativeCacheRejectsMalformedPlainData(): nil
+    local cache = loader("nupp.compiler.project.preludecache")
+    local valid = emptyNativeImage()
+    assert(cache.decode(valid) ~= nil, "the empty fixture is a valid cache image")
+
+    local cases = {
+        function(image)
+            image.externs = "not an array"
+        end,
+        function(image)
+            image.counts = {0.5}
+            image.cells = {true}
+            image.tags = {0}
+        end,
+        function(image)
+            image.counts = {1}
+            image.cells = {"key", {}}
+            image.tags = {0, 0}
+            image.roots[1] = 1
+        end,
+        function(image)
+            image.counts = {0}
+            image.arenas = {{source = " ", records = {1, 1, 1, 1}}}
+            image.triviaOf = {[1] = 1}
+            image.roots[1] = 1
+        end,
+        function(image)
+            image.counts = {0}
+            image.metas = {[2] = 1}
+        end,
+        function(image)
+            image.identity.serial = math.huge
+        end,
+        -- Written from an arena that had issued something this one has not.
+        function(image)
+            image.origin.serial = image.origin.serial + 1
+        end,
+        function(image)
+            image.origin.digest = string.rep("0", #image.origin.digest)
+        end,
+        function(image)
+            image.origin = nil
+        end,
+    }
+    for index, damage in ipairs(cases) do
+        local image = emptyNativeImage()
+        damage(image)
+        local ok, decoded = pcall(cache.decode, image)
+        assert(ok, "malformed native image " .. index .. " raised: " .. tostring(decoded))
+        test.eq(decoded, nil, "malformed native image " .. index .. " is a cache miss")
+    end
+end
+
+function M.nativeCacheValidatesEveryRootBeforeAdoptingTypes(): nil
+    local cache = loader("nupp.compiler.project.preludecache")
+    local types = loader("nupp.compiler.types")
+    local image = emptyNativeImage()
+    image.counts = {0}
+    image.internedAs = {[1] = {"types", "late-invalid-root-fixture"}}
+    image.roots = {1, 0, 0, 0, 0, 0}
+
+    local oldInterned, oldAdopt, oldResume = types.interned, types.adopt, types.resumeIdentity
+    local adopted, resumed = false, false
+    types.interned = function()
+        return nil
+    end
+    types.adopt = function()
+        adopted = true
+    end
+    types.resumeIdentity = function()
+        resumed = true
+    end
+    local ok, decoded = pcall(cache.decode, image)
+    types.interned, types.adopt, types.resumeIdentity = oldInterned, oldAdopt, oldResume
+    assert(ok, decoded)
+    test.eq(decoded, nil, "an incomplete root list is refused")
+    assert(not adopted and not resumed, "a refused native image changed type identity")
+end
+
+return M

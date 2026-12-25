@@ -1,0 +1,64 @@
+--[[
+The vocabulary the production files declare syntax in
+(specs/todo/compiler/incremental-core.md, "Flat data").
+
+A production is one kind of syntax node: its name, the `kind` it is told apart
+by, and its named children in the order they are declared. A child is a node or
+a token, one or a list. The family files beside this one each declare a list of
+productions, `init.nupp` names the families in order, and
+`nupp.compiler.syntax.productions.generate` writes `nupp.compiler.syntax.syntaxtree`
+from them: a kind code per production, a field code per child, and an accessor
+per child, so a pass reads `syntaxtree.IfStmt.cond(tree, node)` by name.
+]]
+module nupp.compiler.syntax.productions.declare
+
+--- What a named child holds.
+export type ChildKind = 'node' | 'token'
+
+--- One named child of a production.
+export type Field = {
+    name: string,
+    child: ChildKind,
+
+    --- Whether it holds a list rather than at most one.
+    list: boolean,
+
+    doc: string?
+}
+
+--- One kind of syntax node.
+export type Production = {
+    --- The accessor table's name, `IfStmt`.
+    name: string,
+
+    --- The `kind` its nodes carry, `ifStmt`.
+    kind: string,
+
+    doc: string,
+    fields: {Field}
+}
+
+--- A production named `name`, whose nodes have kind `kind`.
+export function production(name: string, kind: string, doc: string, fields: {Field}): Production
+    return {name = name, kind = kind, doc = doc, fields = fields}
+end
+
+--- A child that is at most one node.
+export function node(name: string, doc: string?): Field
+    return {name = name, child = "node", list = false, doc = doc}
+end
+
+--- A child that is a list of nodes.
+export function nodes(name: string, doc: string?): Field
+    return {name = name, child = "node", list = true, doc = doc}
+end
+
+--- A child that is at most one token.
+export function token(name: string, doc: string?): Field
+    return {name = name, child = "token", list = false, doc = doc}
+end
+
+--- A child that is a list of tokens.
+export function tokens(name: string, doc: string?): Field
+    return {name = name, child = "token", list = true, doc = doc}
+end

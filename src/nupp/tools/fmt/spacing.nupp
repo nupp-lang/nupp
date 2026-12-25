@@ -1,0 +1,105 @@
+--[[
+The space between two tokens on one line.
+
+The formatter's walk marks tokens with what their syntax says about spacing
+(a unary operator, a type colon, a generic bracket, a short function's pipes);
+this answers from those marks and the two tokens' kinds, and from nothing else.
+]]
+module nupp.tools.fmt.spacing
+
+-- Before these, never a space.
+local NO_SPACE_BEFORE = {
+    [","] = true,
+    [";"] = true,
+    [")"] = true,
+    ["]"] = true,
+    ["}"] = true,
+    ["."] = true,
+    [":"] = true,
+    ["?."] = true,
+    ["istringMid"] = true,
+    ["istringClose"] = true,
+}
+-- After these, never a space.
+local NO_SPACE_AFTER = {
+    ["("] = true,
+    ["["] = true,
+    ["{"] = true,
+    ["."] = true,
+    [":"] = true,
+    ["::"] = true,
+    ["?."] = true,
+    ["#"] = true,
+    ["@"] = true,
+    ["istringOpen"] = true,
+    ["istringMid"] = true,
+}
+-- Prev kinds that hug a following "(" or "[". Most make a call/index; `function`
+-- introduces a parameter list or function type.
+local CALLEE_KINDS = {["name"] = true, [")"] = true, ["]"] = true, ["string"] = true, ["function"] = true,}
+
+--- The space, or nothing, between two adjacent tokens on the same line, from the
+--- spacing marks the formatter's walk left on them.
+export function between(prev: any, tok: any): string
+    if prev.spacedTok or tok.spacedTok or tok.spaceBeforeTok then
+        return " "
+    end
+    if prev.unaryTok then
+        return ""
+    end
+    -- short-function pipes hug their parameters: |a, b| -> expr
+    if prev._shortfnOpen or tok._shortfnClose then
+        return ""
+    end
+    if prev.kind == "..." and tok.namedVararg then
+        return ""
+    end
+    -- Typed-layer refinements: annotation colons read "x: T"; postfix type markers and
+    -- generic brackets are tight (T?, S*, List<T>).
+    if prev.typeColon then
+        return " "
+    end
+    if tok.typePostfix then
+        return ""
+    end
+    if tok.generic then
+        return ""
+    end
+    if prev.generic then
+        if prev.kind == "<" then
+            return ""
+        end
+        if tok.kind == "(" then
+            return ""
+        end -- f<T>(x)
+        if prev.homogeneousPack then
+            return ""
+        end -- homogeneous pack tail: ...T
+    end
+    if NO_SPACE_AFTER[prev.kind] then
+        return ""
+    end
+    local k = tok.kind
+    if NO_SPACE_BEFORE[k] then
+        return ""
+    end
+    if k == "::" then
+        return prev.kind == "name" and "" or " "
+    end
+    if k == "(" or k == "[" then
+        if k == "[" and prev.propertyCapability then
+            return " "
+        end
+        return CALLEE_KINDS[prev.kind] and "" or " "
+    end
+    if k == "{" or k == "string" then
+        -- call sugar: f{...} / f"lit". A contextual operator is spelled as a name but
+        -- takes a type, so `x as {T}` is not a call.
+        if prev.contextualOp then
+            return " "
+        end
+        return prev.kind == "name" and "" or " "
+    end
+
+    return " "
+end

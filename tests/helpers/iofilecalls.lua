@@ -1,4 +1,4 @@
--- File method calls in both call forms, for tests/iofilepositionstest.lua.
+-- File method calls in both call forms, for tests/iofilepositionstest.nupp.
 -- This chunk makes no tail call and never calls debug.getinfo, so the call
 -- names its errors report come from the chunk's own call rows and not from
 -- anything the chunk asks for itself. Keep it that way.

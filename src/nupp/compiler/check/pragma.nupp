@@ -13,6 +13,8 @@ through the chain to reach the declaration underneath.
 module nupp.compiler.check.pragma
 
 local cst = require("nupp.compiler.syntax.cst")
+local F = require("nupp.compiler.syntax.syntaxfields")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local generics = require("nupp.compiler.types.generics")
 local indexedViews = require("nupp.compiler.types.indexedviews")
 local lints = require("nupp.compiler.lints")
@@ -28,6 +30,8 @@ local type Node = cst.Node
 --- @return the statement kinds this family answers
 export function install(c: state.Checker): state.StatHandlers
     local marks = c.marks
+    local view = c.view
+    local field = syntaxview.field
     local defineAnnotation = marks.defineAnnotation
     local validateAnnotation = marks.validateAnnotation
     local stringValue, nameText = marks.stringValue, marks.nameText
@@ -56,7 +60,7 @@ export function install(c: state.Checker): state.StatHandlers
     -- which is what AOT lowering consumes; only the value bound to its name becomes
     -- the kernel specification callers use.
     local function bindGpuSpec(target: any, body: any): nil
-        local nameToken = target and target.name
+        local nameToken = target and field(view, target, "name")
         local functionType = body and body.signatureType
         if nameToken == nil or functionType == nil or functionType.tag ~= "func" then
             return
@@ -229,22 +233,23 @@ export function install(c: state.Checker): state.StatHandlers
             external = false,
         }
         local seen = {}
-        for _, arg in ipairs(application.annotationArgs or {}) do
-            local name = arg.name and arg.name.text or nil
+        for _, arg in ipairs(F.PragmaStmt.annotationArgs(view, application) or {}) do
+            local nameToken = field(view, arg, "name")
+            local name = nameToken and nameToken.text or nil
             -- The analysis records suspension under its older internal name.
             local semanticName = name == "suspends" and "yields" or name
             if not name or seen[semanticName] or not (listMembers[name] or boolMembers[name]) then
                 c.diag("NUPP2112", arg, "@effects arguments must be unique named effect members")
             elseif listMembers[name] then
                 seen[semanticName] = true
-                local expr = arg.expr
-                if not expr or expr.kind ~= "tableExpr" then
+                local expr = field(view, arg, "expr")
+                if not expr or not F.TableExpr.is(view, expr) then
                     c.diag("NUPP2112", arg, ("@effects.%s must be an array of strings"):format(name))
                 else
-                    for _, field in ipairs(expr.fields or {}) do
-                        local value = field.kind == "fieldItem" and stringValue(field.value) or nil
+                    for _, entry in ipairs(F.TableExpr.fields(view, expr) or {}) do
+                        local value = F.FieldItem.is(view, entry) and stringValue(F.FieldItem.value(view, entry)) or nil
                         if not value then
-                            c.diag("NUPP2112", field, ("@effects.%s entries must be strings"):format(name))
+                            c.diag("NUPP2112", entry, ("@effects.%s entries must be strings"):format(name))
                         else
                             contract[name][#contract[name] + 1] = value
                         end
@@ -252,11 +257,11 @@ export function install(c: state.Checker): state.StatHandlers
                 end
             else
                 seen[semanticName] = true
-                local expr = arg.expr
-                if not expr or (expr.kind ~= "trueExpr" and expr.kind ~= "falseExpr") then
+                local expr = field(view, arg, "expr")
+                if not expr or (not F.TrueExpr.is(view, expr) and not F.FalseExpr.is(view, expr)) then
                     c.diag("NUPP2112", arg, ("@effects.%s must be true or false"):format(name))
                 else
-                    contract[semanticName] = expr.kind == "trueExpr"
+                    contract[semanticName] = F.TrueExpr.is(view, expr)
                 end
             end
         end
@@ -265,30 +270,31 @@ export function install(c: state.Checker): state.StatHandlers
     end
 
     handlers.pragmaStmt = function(stat: cst.PragmaStmt)
-        local annotationName = stat.name
+        local annotationName = F.PragmaStmt.name(view, stat)
         if not annotationName then
             return
         end
         local written = annotationName.text
-        local target = stat.stat
+        local decorated = F.PragmaStmt.stat(view, stat)
+        local target = decorated
         -- A stacked annotation and an `export` are both wrappers around the
         -- declaration the annotation decorates: `@derive(...) export record R`
         -- attaches to R, as it would without the visibility.
-        while target and (target.kind == "pragmaStmt" or target.kind == "exportStmt") do
-            target = target.stat
+        while target and (F.PragmaStmt.is(view, target) or F.ExportStmt.is(view, target)) do
+            target = field(view, target, "stat")
         end
         -- What the annotation decorates, and the body it carries when the decorated
         -- statement is a function: the contracts below attach to one or the other, and
         -- a stray annotation decorates nothing.
-        local targetKind = target and target.kind or ""
+        local targetKind = target and syntaxview.kind(view, target) or ""
         local targetBody: Node? = nil
         if target then
-            if target.kind == "funcStmt"
-                or target.kind == "localFuncStmt"
-                or target.kind == "inlineMethod"
-                or target.kind == "constructorDecl"
+            if targetKind == "funcStmt"
+                or targetKind == "localFuncStmt"
+                or targetKind == "inlineMethod"
+                or targetKind == "constructorDecl"
             then
-                targetBody = target.body
+                targetBody = field(view, target, "body")
             end
         end
         if written == "annotation" and target and targetKind == "recordDecl" then
@@ -304,27 +310,28 @@ export function install(c: state.Checker): state.StatHandlers
             local function deprecate(tok)
                 if tok then
                     tok.deprecation = targetAny.deprecation
-                    local annotationToken = cst.firstToken(stat)
+                    local annotationToken = syntaxview.firstToken(view, stat)
                     tok.deprecationToken = annotationToken or nil
                 end
             end
 
-            if target.kind == "localStmt" then
-                for _, name in ipairs(target.names or {}) do
+            if targetKind == "localStmt" then
+                for _, name in ipairs(F.LocalStmt.names(view, target) or {}) do
                     deprecate(name)
                 end
-            elseif target.kind == "funcStmt" and target.name then
-                local _, member = c.funcOwner(target.name)
-                deprecate(member or targetAny.name.base)
+            elseif targetKind == "funcStmt" and F.FuncStmt.name(view, target) then
+                local funcname = F.FuncStmt.name(view, target)
+                local _, member = c.funcOwner(funcname)
+                deprecate(member or F.Funcname.base(view, funcname))
             else
-                deprecate(targetAny.name)
+                deprecate(field(view, target, "name"))
             end
         end
 
-        if written == "syntax" and valid and target and target.kind == "localStmt" then
+        if written == "syntax" and valid and target and targetKind == "localStmt" then
             local values = (stat as any).annotationValues
             local value = values and values.value
-            local format = value and stringValue(value.expr) or nil
+            local format = value and stringValue(field(view, value, "expr")) or nil
             if format then
                 -- This is source metadata only: any local value may carry it. The
                 -- editor recognizes long-string initializers for the bundled formats.
@@ -333,25 +340,25 @@ export function install(c: state.Checker): state.StatHandlers
         end
 
         if not annotation then
-            if stat.stat then
-                c.checkStat(stat.stat)
+            if decorated then
+                c.checkStat(decorated)
             end
             return
         end
         if written == "unsafe" then
-            if stat.stat then
+            if decorated then
                 if valid then
                     c.withUnsafe(true, function()
-                        c.checkStat(stat.stat)
+                        c.checkStat(decorated)
                     end)
                 else
-                    c.checkStat(stat.stat)
+                    c.checkStat(decorated)
                 end
             end
             return
         elseif written == "annotation" then
-            if stat.stat then
-                c.checkStat(stat.stat)
+            if decorated then
+                c.checkStat(decorated)
             end
             if valid and target and targetKind == "recordDecl" then
                 defineAnnotation(stat, target)
@@ -359,7 +366,7 @@ export function install(c: state.Checker): state.StatHandlers
             return
 
         elseif written == "nosuspend" or written == "noalloc" or written == "noraise" then
-            if valid and target and targetAny.body then
+            if valid and target and field(view, target, "body") then
                 if written == "nosuspend" then
                     -- A loop annotation covers its header, implicit iterator and
                     -- loop-owned cleanup as well as statements in its body.
@@ -367,19 +374,19 @@ export function install(c: state.Checker): state.StatHandlers
                         or targetKind == "forinStmt"
                         or targetKind == "whileStmt"
                         or targetKind == "repeatStmt"
-                    local regionBody = loopTarget and target or targetAny.body
+                    local regionBody = loopTarget and target or field(view, target, "body")
                     c.nosuspend.region({body = regionBody})
                     c.noSuspendDepth = c.noSuspendDepth + 1
                 else
                     local effect = written == "noalloc" and "allocates" or "raises"
-                    c.effectRegions.region({body = targetAny.body, effect = effect} as any)
+                    c.effectRegions.region({body = field(view, target, "body"), effect = effect} as any)
                     c.effectRegionDepths[effect] = (c.effectRegionDepths[effect] or 0) + 1
                 end
             end
-            if stat.stat then
-                c.checkStat(stat.stat)
+            if decorated then
+                c.checkStat(decorated)
             end
-            if valid and target and targetAny.body then
+            if valid and target and field(view, target, "body") then
                 if written == "nosuspend" then
                     c.noSuspendDepth = c.noSuspendDepth - 1
                 else
@@ -391,11 +398,12 @@ export function install(c: state.Checker): state.StatHandlers
 
         elseif written == "comptime" then
             if valid and target then
+                syntaxview.detach(view, target)
                 targetAny.comptimeTok = annotationName
                 targetAny.comptimeOnly = true
             end
-            if stat.stat then
-                c.checkStat(stat.stat)
+            if decorated then
+                c.checkStat(decorated)
             end
             return
 
@@ -413,12 +421,12 @@ export function install(c: state.Checker): state.StatHandlers
             elseif valid and targetBody then
                 targetBody.gpuKernel = true
             end
-            if stat.stat then
-                c.checkStat(stat.stat)
+            if decorated then
+                c.checkStat(decorated)
             end
             if valid and targetBody and targetBody.gpuKernel then
                 c.aot.body(targetBody)
-                c.nativeOnly.mark(stat.stat, targetBody)
+                c.nativeOnly.mark(decorated, targetBody)
                 local selected = c.env.config and c.env.config._target or nil
                 if selected ~= nil and (selected.aot == "require" or selected.gpuBindings == true) then
                     bindGpuSpec(target, targetBody)
@@ -427,8 +435,10 @@ export function install(c: state.Checker): state.StatHandlers
             return
 
         elseif written == "derive" then
-            if valid and target and target.kind == "recordDecl" then
-                target.deriveApplications = target.deriveApplications or {}
+            if valid and target and targetKind == "recordDecl" then
+                local applications = F.RecordDecl.deriveApplications(view, target)
+                syntaxview.detach(view, target)
+                target.deriveApplications = applications or {}
                 local seen = false
                 for _, prior in ipairs(target.deriveApplications) do
                     if prior == stat then
@@ -440,8 +450,8 @@ export function install(c: state.Checker): state.StatHandlers
                     target.deriveApplications[#target.deriveApplications + 1] = stat
                 end
             end
-            if stat.stat then
-                c.checkStat(stat.stat)
+            if decorated then
+                c.checkStat(decorated)
             end
             return
 
@@ -453,11 +463,11 @@ export function install(c: state.Checker): state.StatHandlers
                     targetBody.effectContract = contract
                 end
             end
-            if stat.stat then
-                c.checkStat(stat.stat)
+            if decorated then
+                c.checkStat(decorated)
             end
-            if valid and target and target.kind == "localStmt" and target.effectContract then
-                for _, name in ipairs(target.names or {}) do
+            if valid and target and targetKind == "localStmt" and target.effectContract then
+                for _, name in ipairs(F.LocalStmt.names(view, target) or {}) do
                     if name.definition then
                         name.definition.effectContract = target.effectContract
                     end
@@ -467,8 +477,8 @@ export function install(c: state.Checker): state.StatHandlers
 
         elseif written == "relax" then
             local relaxed = {}
-            for _, arg in ipairs(stat.annotationArgs or {}) do
-                local expr = arg.expr
+            for _, arg in ipairs(F.PragmaStmt.annotationArgs(view, stat) or {}) do
+                local expr = field(view, arg, "expr")
                 local value = nameText(expr) or stringValue(expr)
                 if not value or not RELAXATIONS[value] then
                     c.diag(
@@ -487,24 +497,24 @@ export function install(c: state.Checker): state.StatHandlers
                     targetBody.relaxedGuarantees = relaxed
                 end
             end
-            if stat.stat then
-                c.checkStat(stat.stat)
+            if decorated then
+                c.checkStat(decorated)
             end
             return
 
         end
 
         if written ~= "allow" then
-            if stat.stat then
-                c.checkStat(stat.stat)
+            if decorated then
+                c.checkStat(decorated)
             end
             -- Function consumers read the same checked metadata as field
             -- consumers, through the durable definition exported by a module.
             if valid and targetBody and targetAny.semanticAnnotations then
-                local token = targetAny.name
+                local token = field(view, target, "name")
                 if targetKind == "funcStmt" then
-                    local _, member = c.funcOwner(targetAny.name)
-                    token = member or targetAny.name.base
+                    local _, member = c.funcOwner(token)
+                    token = member or F.Funcname.base(view, token)
                 end
                 if token and token.definition then
                     token.definition.annotations = targetAny.semanticAnnotations
@@ -518,15 +528,17 @@ export function install(c: state.Checker): state.StatHandlers
         --     everything there, which is blunt on purpose: it should look like what
         --     it is.
         local set = {}
-        if not stat.annotationArgs or #stat.annotationArgs == 0 then
+        local allowArgs = F.PragmaStmt.annotationArgs(view, stat)
+        if not allowArgs or #allowArgs == 0 then
             set["*"] = true
         else
-            for _, arg in ipairs(stat.annotationArgs) do
-                local expr = arg.kind == "annotationArg" and arg.expr or nil
-                local named = arg.kind == "annotationArg" and arg.name or nil
+            for _, arg in ipairs(allowArgs) do
+                local isArg = F.AnnotationArg.is(view, arg)
+                local expr = isArg and F.AnnotationArg.expr(view, arg) or nil
+                local named = isArg and F.AnnotationArg.name(view, arg) or nil
                 local spelled = nil
-                if expr and expr.kind == "name" then
-                    local tok = expr.token
+                if expr and F.NameExpr.is(view, expr) then
+                    local tok = F.NameExpr.token(view, expr)
                     spelled = tok and tok.text or nil
                 end
                 local name = spelled or stringValue(expr)
@@ -546,8 +558,8 @@ export function install(c: state.Checker): state.StatHandlers
         -- Kept on the statement for a lint that judges the checked tree after the
         -- walk, when `c.allowed` has long been unwound.
         stat.allowedLints = set
-        if stat.stat then
-            c.checkStat(stat.stat)
+        if decorated then
+            c.checkStat(decorated)
         end
         c.allowed[#c.allowed] = nil
     end

@@ -1,0 +1,37 @@
+-- `--platform all` still builds each configured platform on its own and
+-- reports every one, so the refusal of each is reported per platform and the
+-- aggregate fails without writing an output for any of them.
+local test = require("assert")
+local loader: any = require
+local fixture: any = loader("helpers.projectfixture")
+local cross: any = loader("helpers.crossproject")
+local M = {}
+
+function M.anAggregateBuildReportsEveryPlatformRefused(): nil
+    cross.withProject(function(context: any): nil
+        local dir = tostring(context.dir)
+        local produced: any = {}
+        local diagnostics: any = {}
+        test.eq(
+            fixture.project.build(dir, {
+                platform = "all",
+                produced = produced,
+                diagnostics = diagnostics
+            }),
+            1,
+            "the aggregate fails"
+        )
+        test.eq(#produced.platforms, #context.platforms, "every configured platform is reported")
+        for index, platform in ipairs(context.platforms) do
+            local entry = produced.platforms[index]
+            test.eq(entry.platform, platform, "platforms are reported in configured order")
+            test.eq(entry.status, "failed", platform .. " is refused")
+            test.eq(#entry.outputs, 0, platform .. " produced nothing")
+        end
+        test.eq(#produced.outputs, 0, "the aggregate produced nothing")
+        test(cross.refused(diagnostics), "the refusal names the VM program contract")
+        test(not fixture.exists(dir .. "/build/default"), "no platform output directory was written")
+    end)
+end
+
+return M

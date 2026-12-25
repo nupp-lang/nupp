@@ -6,8 +6,11 @@
 --
 -- A start is a call to the `io` library's `popen` or the `os` library's
 -- `execute`, a use of the process library (`io.internal.process`,
--- `nupp.compiler.process`), or a require of a helper under tests/helpers that
--- makes one, found from the helpers themselves.
+-- `nupp.compiler.process`) or of the comptime worker, which starts a child to
+-- evaluate a block (`nupp.compiler.comptime.worker`), or a require of a module
+-- under tests/ that makes one, found from those modules themselves: the helpers
+-- under tests/helpers and any other module a suite loads, such as a harness
+-- beside its suites.
 local test = require("assert")
 local triage = require("tests.triage")
 local suite = {}
@@ -16,7 +19,13 @@ local suite = {}
 -- would put it in the runner's shell lane.
 local DIRECT: {
     string
-} = {"io." .. "popen", "os." .. "execute", "io.internal." .. "process", "nupp.compiler." .. "process"}
+} = {
+    "io." .. "popen",
+    "os." .. "execute",
+    "io.internal." .. "process",
+    "nupp.compiler." .. "process",
+    "nupp.compiler.comptime." .. "worker",
+}
 
 local BOUNDARIES: {
     [string]: boolean
@@ -30,12 +39,55 @@ local function read(path: string): string
     return text
 end
 
---- The lines of TEXT that are not comments.
-local function code(text: string): {string}
-    local lines: {string} = {}
+--- A line of source, as written and with what its short strings say blanked.
+local record Line
+    raw: string
+    bare: string
+end
+
+--- LINE with the contents of its quoted strings removed, so a call a string
+--- only spells is not one.
+local function blankStrings(line: string): string
+    local kept: {string} = {}
+    local quote: string? = nil
+    local index = 1
+    while index <= #line do
+        local char = line:sub(index, index)
+        if quote ~= nil then
+            if char == "\\" then
+                index = index + 1
+            elseif char == quote then
+                quote = nil
+                kept[#kept + 1] = char
+            end
+        elseif char == "\"" or char == "'" then
+            quote = char
+            kept[#kept + 1] = char
+        else
+            kept[#kept + 1] = char
+        end
+        index = index + 1
+    end
+
+    return table.concat(kept)
+end
+
+--- The lines of TEXT that are code: not comments, and not inside a long string,
+--- which is source a suite checks or writes out rather than runs.
+local function code(text: string): {Line}
+    local lines: {Line} = {}
+    local closing: string? = nil
     for line in text:gmatch("[^\n]+") do
-        if not line:match("^%s*%-%-") then
-            lines[#lines + 1] = line
+        if closing ~= nil then
+            if line:find(closing as string, 1, true) ~= nil then
+                closing = nil
+            end
+        elseif not line:match("^%s*%-%-") then
+            lines[#lines + 1] = Line(raw = line, bare = blankStrings(line))
+            local level = line:match("%[(=*)%[") as string?
+            if level ~= nil and line:find("]" .. level .. "]", 1, true) == nil then
+                closing = "]" .. level .. "]"
+            end
         end
     end
 
@@ -59,10 +111,11 @@ end
 local function starts(text: string, helpers: {[string]: boolean}): integer
     local count: integer = 0
     for _, line in ipairs(code(text)) do
-        for _, call in ipairs(DIRECT) do
-            count = count + occurrences(line, call)
+        -- The two calls are code; the two modules are named in strings.
+        for index, call in ipairs(DIRECT) do
+            count = count + occurrences(index <= 2 and line.bare or line.raw, call)
         end
-        for name in line:gmatch("helpers%.([%w_]+)[\"']") do
+        for name in line.raw:gmatch("[\"']([%w_]+%.[%w_.]+)[\"']") do
             if helpers[name] then
                 count = count + 1
             end
@@ -72,8 +125,8 @@ local function starts(text: string, helpers: {[string]: boolean}): integer
     return count
 end
 
---- The helpers, by module name, that start a process themselves or through
---- another helper. HELPERS maps each helper's name to its source.
+--- The modules, by name, that start a process themselves or through another
+--- module. HELPERS maps each module's name to its source.
 local function startingHelpers(helpers: {[string]: string}): {[string]: boolean}
     local starting: {[string]: boolean} = {}
     local grew = true
@@ -90,11 +143,26 @@ local function startingHelpers(helpers: {[string]: string}): {[string]: boolean}
     return starting
 end
 
+--- Every module under tests/ that is not a suite, by each name a suite may
+--- require it by: `helpers.paths` for tests/helpers/paths.lua, and both
+--- `tools.packaging.builtinclosure` and `tests.tools.packaging.builtinclosure`
+--- for a harness beside its suites. A name without a dot is not one: a word such
+--- as "run" names a command far more often than tests/run.lua.
 local function repositoryHelpers(): {[string]: string}
     local found: {[string]: string} = {}
-    for _, path in ipairs(os.glob("tests/helpers/*.lua") or {}) do
-        local text = tostring(path)
-        found[text:match("([^/]+)%.lua$") as string] = read(text)
+    for _, extension in ipairs({"lua", "nupp"}) do
+        for _, path in ipairs(os.glob("tests/**/*." .. extension) or {}) do
+            local text = tostring(path)
+            local relative = text:match("^tests/(.+)%.[^.]+$") as string?
+            if relative ~= nil and not relative:match("test$") then
+                local name = (relative:gsub("/init$", ""):gsub("/", "."))
+                local source = read(text)
+                found["tests." .. name] = source
+                if name:find(".", 1, true) then
+                    found[name] = source
+                end
+            end
+        end
     end
 
     return found
@@ -122,16 +190,24 @@ end
 
 function suite.aHelperThatStartsAProcessCountsForWhatRequiresIt(): nil
     local helpers = startingHelpers({
-        shell = "local pipe = " .. DIRECT[1] .. "(command)\n",
-        wrapper = "local shell = require(\"helpers.shell\")\n",
-        paths = "-- " .. DIRECT[1] .. " is only named here\nreturn {}\n",
+        ["helpers.shell"] = "local pipe = " .. DIRECT[1] .. "(command)\n",
+        ["helpers.wrapper"] = "local shell = require(\"helpers.shell\")\n",
+        ["tools.harness"] = "local w = require(\"helpers.wrapper\")\n",
+        ["helpers.paths"] = "-- " .. DIRECT[1] .. " is only named here\nreturn {}\n",
     })
-    test(helpers.shell and helpers.wrapper, "a helper and its wrapper start processes")
-    test(not helpers.paths, "a comment is not a process start")
+    test(helpers["helpers.shell"] and helpers["helpers.wrapper"], "a helper and its wrapper start processes")
+    test(helpers["tools.harness"], "a module outside tests/helpers counts as a helper does")
+    test(not helpers["helpers.paths"], "a comment is not a process start")
     test(
         starts("local w = require(\"helpers.wrapper\")\n" .. DIRECT[2] .. "(\"true\")\n", helpers) == 2,
         "both starts count"
     )
+    test(starts("check(\"" .. DIRECT[1] .. "('true')\")\n", helpers) == 0, "a call a string spells is not one")
+    test(
+        starts("check([[\n" .. DIRECT[1] .. "('true')\nrequire('" .. DIRECT[4] .. "')\n]])\n", helpers) == 0,
+        "source in a long string is not a start"
+    )
+    test(starts("local p = require('" .. DIRECT[4] .. "')\n", helpers) == 1, "the process module is named in a string")
 end
 
 function suite.everyAllowedSuiteNamesItsBoundaryAndStartsAProcess(): nil
