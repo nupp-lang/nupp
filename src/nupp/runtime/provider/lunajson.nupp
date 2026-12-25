@@ -156,16 +156,16 @@ end
 -- most strings are, is wrapped in quotes as it stands.
 local function quote(text: string): string
     if recipes.plain(text, 1, #text) then
-        return '"' .. text .. '"'
+        return "\"" .. text .. "\""
     end
     if not utf8.isvalid(text) then
         error("cannot encode invalid UTF-8 as JSON", 0)
     end
-    if string.find(text, '[%z\1-\31"\\]') then
+    if string.find(text, "[%z\1-\31\"\\]") then
         return core.encode(text)
     end
 
-    return '"' .. text .. '"'
+    return "\"" .. text .. "\""
 end
 
 -- A scalar's JSON token, or nil for a value that takes the general encoder.

@@ -18,7 +18,7 @@ local cst = require("nupp.compiler.syntax.cst")
 --- shows for it and the line its declaration ends on.
 export record Site
     id: integer
-    kind: 'statement' | 'function' | 'branch'
+    kind: "statement" | "function" | "branch"
     line: integer
     name: string?
     endLine: integer?
@@ -149,7 +149,7 @@ export function enumerate(root: any, path: string?): Index
     -- body, since a body is what a function site is taken at and a body has neither.
     local declared: {[any]: any} = {}
 
-    local function add(kind: 'statement' | 'function' | 'branch', node: any): integer
+    local function add(kind: "statement" | "function" | "branch", node: any): integer
         local byNode = kind == "statement" and index.statements
             or kind == "function" and index.functions
             or index.branches

@@ -163,7 +163,7 @@ end
 local file = assert(io.open(out as string, "wb"))
 file:write(
     (
-        '{"configuration": "%s", "frames": %d, "p50": %d, "p99": %d, "p999": %d, "max": %d, "checksum": %s, "rows": %s}\n'
+        "{\"configuration\": \"%s\", \"frames\": %d, \"p50\": %d, \"p99\": %d, \"p999\": %d, \"max\": %d, \"checksum\": %s, \"rows\": %s}\n"
     ):format(
         configuration as string,
         times.total,

@@ -39,20 +39,29 @@ total *= 2
 total //= 3
 ```
 
-### Customary operators
+### One spelling per operator
 
-`!`, `&&`, `||`, and `!=` mean `not`, `and`, `or`, and `~=`. The ternary
-`c ? a : b` chooses between two expressions.
+Logic is written `not`, `and` and `or`, and inequality `~=`. The C spellings
+`!`, `&&`, `||` and `!=` are syntax errors in a `.nupp` file, each with the word
+as its fix; `||` still opens a short function with no parameters, `|| -> e`. The
+ternary `c ? a : b` chooses between two expressions.
 
 ```nupp
 local loaded, failed = true, false
-local ready = loaded && !failed
+local ready = loaded and not failed
 local mode = ready ? "run" : "wait"
 ```
 
-Both forms of each operator compile, so the `customary-operator` lint reports
-the customary one to keep a codebase on one of them. Suppress it per statement
-with `@allow("customary-operator")`.
+### Strings and calls
+
+A string is written in double quotes, or as a long bracket `[[...]]`, or as a
+backtick interpolated string. A single-quoted string is a syntax error whose fix
+writes the same bytes in double quotes.
+
+Call arguments are always parenthesized: `f({x = 1})` and `f("text")`, never
+`f{x = 1}` or `f"text"`. The `(` starts on the callee's line. A `(` that begins
+a line starts a new statement rather than calling whatever the line before
+ended with.
 
 ### Optional values
 
@@ -378,27 +387,27 @@ Types are built from a fixed set of forms.
   form on this page
 :::
 
-## Keywords are contextual
+## Reserved words
 
-None of the level-1 introducers is reserved. `type`, `record`, `interface`,
-`struct`, `const`, `cdef`, `from`, `continue`, `module`, `export`,
-`global`, `as`, `is`, `comptime`, `metamethod`, `takes`,
-`borrows`, `exclusive`, `retains`, `releases`, `out`, `switch`, `case`,
-`where`, and `yield` remain ordinary names wherever a declaration cannot
-start.
+Besides Lua's keywords, a `.nupp` file reserves `continue`, `export`, `global`,
+`interface`, `sealed`, `struct` and `switch`. A reserved word is never a name:
+not a variable, a parameter, a field after `.` or `:`, or a table key written
+`word = value`. Write such a key as `["struct"] = value` and read it as
+`t["struct"]`. `global` declarations were removed; a module shares a declaration
+with `export`, and another file reads it through `require`.
+
+The remaining introducers stay contextual: `type`, `record`, `const`, `cdef`,
+`from`, `module`, `as`, `is`, `comptime`, `metamethod`, `takes`, `borrows`,
+`exclusive`, `retains`, `releases`, `out`, `case`, `where` and `yield` are
+ordinary names wherever a declaration cannot start.
 
 ```nupp
-local switch = |n: number| -> n + 1
-
 local record = 5
 print(type(record))
 local with = "ok"
-local called = switch(record)
 ```
 
-The expression form is recognized only as `switch selector do ... end`. The
-required `do` is the unambiguous boundary after an arbitrary selector, and it
-keeps `switch(x)`, `switch {x}`, and `switch "x"` as ordinary calls.
+A `.lua` file keeps Lua's grammar: none of these rules apply to it.
 
 ## Compatibility with Lua
 
@@ -421,9 +430,9 @@ local type
 Alias = 5
 ```
 
-One more thing changes without breaking: `a || b` now parses, as `a or b`,
-where Lua 5.1 rejected it. It raises the `customary-operator` lint, which is a
-house-style judgement a project can turn off.
+Moving a file from `.lua` to `.nupp` also brings in the rules above: double
+quotes, parenthesized call arguments, one spelling per operator and the reserved
+words. Each refusal carries a fix that `nupp check --json` reports.
 
 ### Builtin functions
 

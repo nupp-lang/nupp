@@ -766,7 +766,7 @@ local function expressionForm(state, node)
     return switch kind do
         case "number" -> numberForm(node)
         case "string" -> operation(function()
-            local chunk = loadstring("return " .. (node.token and node.token.text or '""'))
+            local chunk = loadstring("return " .. (node.token and node.token.text or "\"\""))
             return chunk and chunk() or ""
         end)
         case "nilExpr" -> constant(nil)

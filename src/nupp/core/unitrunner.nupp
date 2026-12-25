@@ -39,7 +39,7 @@ local function moduleDigests(sources: {[string]: string}): {[string]: string}
     local requires = {}
     for name, source in pairs(sources) do
         local list = {}
-        for required in source:gmatch('require%("([%w%.]+)"%)') do
+        for required in source:gmatch("require%(\"([%w%.]+)\"%)") do
             if sources[required] then
                 list[#list + 1] = required
             end

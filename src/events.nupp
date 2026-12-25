@@ -107,10 +107,10 @@ function events.event(info: types.derive.Info): types.derive.Result<events.Emitt
         return derive2.error("@event(name = ...) takes a string", info.reference)
     end
 
-    return derive2.implement{
+    return derive2.implement({
         data = {events = {name = name or info.name, representation = info.kind}},
         initializer = true,
-    }
+    })
 end
 
 --- The parameters an event is constructed with, named, so `emit` binds them.

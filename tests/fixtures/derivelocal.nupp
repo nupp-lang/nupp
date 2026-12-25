@@ -27,18 +27,26 @@ function M.deriveNamed(info: types.derive.Info): types.derive.Result<M.Named>
         return derive2.error("Named requires a first field named name", info.reference)
     end
 
-    return derive2.implement{
+    return derive2.implement({
         methods = {
-            named = derive2.forward{helper = derive2.helper(M, "nameValue"), arguments = {derive2.field(field)},},
+            named = derive2.forward({
+                helper = derive2.helper(M, "nameValue"),
+                arguments = {derive2.field(field)},
+            }),
         },
-    }
+    })
 end
 
 @comptime
 function M.deriveLabelled(info: types.derive.Info): types.derive.Result<M.Labelled>
-    return derive2.implement{
-        methods = {label = derive2.forward{helper = derive2.helper(M, "genericLabel"), arguments = {},},},
-    }
+    return derive2.implement({
+        methods = {
+            label = derive2.forward({
+                helper = derive2.helper(M, "genericLabel"),
+                arguments = {},
+            }),
+        },
+    })
 end
 
 @derive(M.deriveNamed)

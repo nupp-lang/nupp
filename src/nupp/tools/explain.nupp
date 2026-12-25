@@ -481,17 +481,6 @@ local ENTRIES: {any} = {
         docs = "docs/reference/lints.md#local-suppressions",
     },
     {
-        code = "NUPP2504",
-        summary = "An operator uses its customary C-style spelling",
-        rule = "The C-style spellings `!`, `&&`, `||`, and `!=` are accepted, "
-        .. "but the style lint prefers Lua's `not`, `and`, `or`, and `~=`. "
-        .. "The spelling changes; the expression's meaning does not.",
-        wrong = "local ready = true\nlocal pending = !ready\nreturn pending\n",
-        right = "local ready = true\nlocal pending = not ready\nreturn pending\n",
-        related = {"NUPP2108"},
-        docs = "docs/reference/lints.md#customary-operator",
-    },
-    {
         code = "NUPP2506",
         summary = "A documented function can raise without saying when",
         rule = "A function with a docblock that calls `error` must document the "
@@ -562,8 +551,8 @@ local ENTRIES: {any} = {
     {
         code = "NUPP2119",
         summary = "A declaration does not say where it lives",
-        rule = "A declaration is file-local (`local`), a member of a table "
-        .. "(`record m.R`), or a project global (`global`). Plain Lua would "
+        rule = "A declaration is file-local (`local`), exported from its module "
+        .. "(`export`), or a member of a table (`record m.R`). Plain Lua would "
         .. "have made it a global silently; Nupp asks instead, because a "
         .. "name that means one thing here and another elsewhere is worth "
         .. "one word to prevent.",

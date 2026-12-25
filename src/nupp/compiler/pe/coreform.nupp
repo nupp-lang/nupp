@@ -881,7 +881,7 @@ local function write(out: {any}, target: any, value: any): nil
     elseif target.kind == "discard" then
         push(out, {kind = "eval", value = value})
     elseif target.kind == "global" then
-        push(out, {kind = "store", global = true, name = target.name, value = value, node = target.node})
+        push(out, {kind = "store", ["global"] = true, name = target.name, value = value, node = target.node})
     else
         push(out, {
             kind = "store",

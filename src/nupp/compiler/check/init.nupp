@@ -2552,10 +2552,6 @@ function checkMod.check(
     end
 
     local function checkTypeDeclaration(stat)
-        if declaredModuleName and stat.visibility == "global" then
-            c.diag("NUPP1002", stat.modifier or stat, "'global' is not allowed in a declared module; use 'export'")
-            stat.visibility = "local"
-        end
         if stat.kind == "recordDecl" and stat.declKind == "struct" then
             require("nupp.compiler.capabilities").demand(c, "structvalue", stat)
         end
@@ -2681,9 +2677,6 @@ function checkMod.check(
         end
         stat.exported = true
         if stat.kind == "recordDecl" or stat.kind == "typeAlias" then
-            if stat.visibility == "global" then
-                c.diag("NUPP1002", stat.modifier or stat, "'global' is not allowed in a declared module")
-            end
             stat.visibility = "module"
             statHandlers[stat.kind](stat)
             local t = stat.resolvedType
@@ -2849,7 +2842,7 @@ function checkMod.check(
             return nil
         end
 
-        return tok.text:match('^"(.*)"$') or tok.text:match("^'(.*)'$")
+        return tok.text:match("^\"(.*)\"$") or tok.text:match("^'(.*)'$")
     end
 
     -- A nominal can outlive the check that declared it: a project-index skeleton keeps

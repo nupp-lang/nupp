@@ -58,7 +58,7 @@ local function lineWriter(source)
             local piece = finish and text:sub(start, finish - 1) or text:sub(start)
             local rendered = htmlEscape(piece)
             if class and piece ~= "" then
-                rendered = '<span class="' .. class .. '">' .. rendered .. "</span>"
+                rendered = "<span class=\"" .. class .. "\">" .. rendered .. "</span>"
             end
             pieces[#pieces + 1] = rendered
             if not finish then

@@ -138,6 +138,10 @@ local TOO_DEEP = {}
 --- @raises string when the parser itself fails, which is a bug in the compiler
 export function parse(source: string, filename: string?): ParseResult
     local tokens, errors = lexer.lex(source, filename)
+    -- A `.nupp` file reserves more words, refuses the customary operators and call
+    -- sugar, and needs a call's `(` on its callee's line. A `.lua` file keeps Lua's
+    -- grammar.
+    local nuppRules = lexer.nuppRules(filename)
     local i: integer = 1
     local hasDeclaredModule = false
     -- Depth counter for the ternary second arm: while > 0, a ":" method-call suffix is
@@ -282,6 +286,39 @@ export function parse(source: string, filename: string?): ParseResult
         }
     end
 
+    --- Whether `tok` spells `word`: a name in plain Lua, or the reserved word itself in
+    --- a `.nupp` file, where the lexer gives it its own kind.
+    local function isWord(tok: Token?, word: string): boolean
+        return tok ~= nil and tok.text == word and (tok.kind == "name" or tok.kind == word)
+    end
+
+    --- The help a reserved word gets where a name or an expression was expected.
+    local function reservedHelp(tok: Token): string?
+        if tok.kind == "global" then
+            return "'global' was removed: export the declaration from a module and require it"
+        elseif lexer.RESERVED[tok.kind] or lexer.KEYWORDS[tok.kind] then
+            return ("'%s' is a reserved word and cannot be used as a name"):format(tok.text)
+        end
+
+        return nil
+    end
+
+    --- Refuses a customary operator (`!`, `&&`, `||`, `!=`) in a `.nupp` file, with the
+    --- classic spelling as its fix. The token still means what its kind says, so the
+    --- tree is the one the classic spelling would have built.
+    local function refuseCustomary(tok: Token)
+        local classic = nuppRules and lexer.CUSTOMARY[tok.text]
+        if not classic then
+            return
+        end
+        errAt(tok, ("'%s' is written '%s'"):format(tok.text, classic), "NUPP1005", ("write '%s'"):format(classic), {
+            {
+                title = ("use '%s'"):format(classic),
+                edits = {{offset = tok.offset, length = #tok.text, newText = classic}}
+            }
+        })
+    end
+
     --- A zero-width stand-in for a token that should have been there. It prints as
     --- nothing, so recovery does not disturb the round trip.
     local function missing(kind: string): Token
@@ -314,7 +351,12 @@ export function parse(source: string, filename: string?): ParseResult
         if cur().kind == "name" then
             return advance()
         end
-        errAt(cur(), ("name expected%s; found %s"):format(what and (" " .. what) or "", found(cur())), "NUPP1003")
+        errAt(
+            cur(),
+            ("name expected%s; found %s"):format(what and (" " .. what) or "", found(cur())),
+            "NUPP1003",
+            reservedHelp(cur())
+        )
 
         return missing("name")
     end
@@ -454,17 +496,11 @@ export function parse(source: string, filename: string?): ParseResult
         -- `sealed` is contextual too: a modifier only where a declaration follows it,
         -- so `local sealed = 1` and `t.sealed` stay ordinary Lua.
         local following = tokens[at + 1]
-        if kw
-            and kw.kind == "name"
-            and kw.text == "sealed"
-            and following
-            and following.kind == "name"
-            and TYPEDECL_KW[following.text]
-        then
+        if isWord(kw, "sealed") and following and TYPEDECL_KW[following.text] and isWord(following, following.text) then
             at = at + 1
             kw = following
         end
-        if not kw or kw.kind ~= "name" or not TYPEDECL_KW[kw.text] then
+        if not kw or not TYPEDECL_KW[kw.text] or not isWord(kw, kw.text) then
             return false
         end
         local name = tokens[at + 1]
@@ -1490,8 +1526,40 @@ export function parse(source: string, filename: string?): ParseResult
     --- A call's arguments: parenthesized, a string, or a table.
     local probingIntrinsicExpression = false
 
+    --- Refuses call sugar, `f{...}` or `f"..."`, in a `.nupp` file, with the
+    --- parenthesized call as its fix. The node is still the call it spells.
+    local function refuseCallSugar(argument: cst.Child?)
+        if not nuppRules then
+            return
+        end
+        local first, last = cst.firstToken(argument), cst.lastToken(argument)
+        if not first or not last then
+            return
+        end
+        errAt(
+            first,
+            "call arguments are written in parentheses",
+            "NUPP1005",
+            "write f(...) rather than f{...} or f\"...\"",
+            {
+                {
+                    title = "parenthesize the arguments",
+                    edits = {
+                        {offset = first.offset, length = 0, newText = "("},
+                        {offset = last.offset + #last.text, length = 0, newText = ")"},
+                    },
+                }
+            }
+        )
+    end
+
     local function parseCallargs(typeFirst: boolean?): Node?
         local kind = cur().kind
+        -- A `(` that starts a line begins something new rather than calling what the
+        -- line before it ended with, which is the reading Lua leaves ambiguous.
+        if kind == "(" and nuppRules and tokens[i - 1] and tokens[i - 1].line ~= cur().line then
+            return nil
+        end
         if kind == "(" then
             local n = cst.Args(kind = "args")
             add(n, advance())
@@ -1633,10 +1701,12 @@ export function parse(source: string, filename: string?): ParseResult
         elseif kind == "{" then
             local n = cst.Args(kind = "args")
             n.table = add(n, resetNoMethod(parseTableconstructor))
+            refuseCallSugar(n.table)
             return n
         elseif kind == "string" then
             local n = cst.Args(kind = "args")
             n.str = add(n, advance())
+            refuseCallSugar(n.str)
             return n
         end
 
@@ -1747,6 +1817,11 @@ export function parse(source: string, filename: string?): ParseResult
             return n
         elseif kind == "error" then
             local n = cst.ErrorExpr(kind = "errorExpr")
+            add(n, advance())
+            return n
+        elseif lexer.RESERVED[kind] then
+            local n = cst.ErrorExpr(kind = "errorExpr")
+            errAt(cur(), ("expression expected; found %s"):format(found(cur())), "NUPP1004", reservedHelp(cur()))
             add(n, advance())
             return n
         end
@@ -2057,7 +2132,7 @@ export function parse(source: string, filename: string?): ParseResult
     --- discarded and any recovery diagnostics are rolled back.
     local function atSwitchexp(): boolean
         local tok = cur()
-        if tok.kind ~= "name" or tok.text ~= "switch" or not tokens[i + 1] then
+        if not isWord(tok, "switch") or not tokens[i + 1] then
             return false
         end
         local savedI, savedErrors = i, #errors
@@ -2182,7 +2257,7 @@ export function parse(source: string, filename: string?): ParseResult
     end
 
     parseOwnership = function(prefix): Node
-        local operation = cur().text as 'adopt' | 'release'
+        local operation = cur().text as "adopt" | "release"
         local n = cst.ErrorExpr(kind = "errorExpr")
         if prefix then
             add(n, prefix).contextualOp = true
@@ -2330,7 +2405,7 @@ export function parse(source: string, filename: string?): ParseResult
         if word.kind == "return" or word.kind == "break" then
             return word.kind
         end
-        if word.kind == "name" and word.text == "continue" then
+        if isWord(word, "continue") then
             return "continue"
         end
 
@@ -2353,6 +2428,7 @@ export function parse(source: string, filename: string?): ParseResult
         if UNOPS[cur().kind] then
             local n = cst.Unop(kind = "unop")
             n.op = add(n, advance())
+            refuseCustomary(n.op)
             n.operand = add(n, parseBinexp(UNARY_PRI))
             operand = n
         else
@@ -2409,6 +2485,7 @@ export function parse(source: string, filename: string?): ParseResult
         local n = cst.OrExitExpr(kind = "orExitExpr", exitKind = exitKind as any)
         n.operand = add(n, operand)
         n.orToken = add(n, advance())
+        refuseCustomary(n.orToken)
         n.exitToken = add(n, advance())
         if exitKind ~= "return" and loopDepth == 0 then
             errAt(
@@ -2453,6 +2530,7 @@ export function parse(source: string, filename: string?): ParseResult
         if UNOPS[cur().kind] then
             local n = cst.Unop(kind = "unop")
             n.op = add(n, advance())
+            refuseCustomary(n.op)
             n.operand = add(n, parseBinexp(UNARY_PRI))
             left = n
         else
@@ -2485,6 +2563,7 @@ export function parse(source: string, filename: string?): ParseResult
                     local n = cst.Binop(kind = "binop")
                     n.lhs = add(n, left)
                     n.op = add(n, advance())
+                    refuseCustomary(n.op)
                     n.rhs = add(n, parseBinexp(pri[2]))
                     left = n
                 end
@@ -2955,7 +3034,7 @@ export function parse(source: string, filename: string?): ParseResult
     --- A `type`, `record`, `interface` or `struct` declaration.
     parseTypedecl = function(modifierTok: Token?, visibility: string?): Node
         local sealedTok = nil
-        if cur().kind == "name" and cur().text == "sealed" and tokens[i + 1] and TYPEDECL_KW[tokens[i + 1].text] then
+        if isWord(cur(), "sealed") and tokens[i + 1] and TYPEDECL_KW[tokens[i + 1].text] then
             sealedTok = advance()
         end
         local kw = advance() -- the contextual keyword (a name token)
@@ -3111,12 +3190,7 @@ export function parse(source: string, filename: string?): ParseResult
             return n
         end
 
-        if kind == "name"
-            and cur().text == "export"
-            and hasDeclaredModule
-            and tokens[i + 1]
-            and tokens[i + 1].kind == "="
-        then
+        if isWord(cur(), "export") and hasDeclaredModule and tokens[i + 1] and tokens[i + 1].kind == "=" then
             local n = cst.ExportStmt(kind = "exportStmt")
             n.keyword = add(n, advance())
             n.keyword.contextualOp = true
@@ -3125,7 +3199,7 @@ export function parse(source: string, filename: string?): ParseResult
             return n
         end
 
-        if kind == "name" and cur().text == "export" and startsExport(i) then
+        if isWord(cur(), "export") and startsExport(i) then
             local n = cst.ExportStmt(kind = "exportStmt")
             n.keyword = add(n, advance())
             n.keyword.contextualOp = true
@@ -3133,14 +3207,12 @@ export function parse(source: string, filename: string?): ParseResult
             return n
         end
 
-        if kind == "name"
-            and cur().text == "cdef"
+        if isWord(cur(), "cdef")
             and tokens[i + 1]
             and (
                 tokens[i + 1].kind == "function"
                 or (
-                    tokens[i + 1].kind == "name"
-                    and (tokens[i + 1].text == "struct" or tokens[i + 1].text == "union")
+                    (isWord(tokens[i + 1], "struct") or isWord(tokens[i + 1], "union"))
                     and tokens[i + 2]
                     and tokens[i + 2].kind == "name"
                 )
@@ -3294,9 +3366,12 @@ export function parse(source: string, filename: string?): ParseResult
         elseif startsTypedecl(i) then
             return parseTypedecl(nil, "module")
 
-        elseif kind == "name" and cur().text == "global" and startsTypedecl(i + 1) then
+        elseif kind == "global" and startsTypedecl(i + 1) then
+            -- `global` is gone from the language. Reading the declaration as a local
+            -- one keeps every token and reports the word once.
             local globalTok = advance()
-            return parseTypedecl(globalTok, "global")
+            errAt(globalTok, "'global' declarations were removed", "NUPP1005", reservedHelp(globalTok))
+            return parseTypedecl(globalTok, "local")
 
         elseif kind == "function" then
             local n = cst.FuncStmt(kind = "funcStmt")
@@ -3493,11 +3568,16 @@ export function parse(source: string, filename: string?): ParseResult
             add(n, advance())
             return n
 
-        elseif kind == "name" and cur().text == "continue" and tokens[i + 1] and BLOCK_FOLLOW[tokens[i + 1].kind] then
+        elseif isWord(cur(), "continue")
+            and tokens[i + 1]
+            and (BLOCK_FOLLOW[tokens[i + 1].kind] or kind == "continue")
+        then
             local n = cst.ContinueStmt(kind = "continueStmt")
             local tok = add(n, advance())
             if loopDepth == 0 then
                 errAt(tok, "no loop to continue")
+            elseif not BLOCK_FOLLOW[cur().kind] then
+                errAt(tok, "'continue' must be the last statement of its block", "NUPP1005")
             end
             return n
 
@@ -3517,11 +3597,9 @@ export function parse(source: string, filename: string?): ParseResult
 
         if kind == "name" and cur().text == "yield" and valueBlockDepth > 0 then
             local value = tokens[i + 1]
-            local contextual = value
-                and value.line == cur().line
-                and value.kind ~= "("
-                and value.kind ~= "{"
-                and value.kind ~= "string"
+            local contextual = value and value.line == cur().line and value.kind ~= "("
+                -- Only plain Lua still reads `yield {...}` and `yield "..."` as calls.
+                and (nuppRules or value.kind ~= "{" and value.kind ~= "string")
                 and (
                     EXPR_START[value.kind]
                     or UNOPS[value.kind]

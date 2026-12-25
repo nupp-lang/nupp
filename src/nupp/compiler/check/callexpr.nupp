@@ -177,14 +177,14 @@ local function stringFormatIntrinsic(c, callee): boolean
     end
     local base = callee.obj
     local token = base and base.kind == "name" and base.token or nil
-    local global = c.env and c.env.globals and c.env.globals.string
+    local globalValue = c.env and c.env.globals and c.env.globals.string
     local resolved = token and c.lookupEntry(token.text) or nil
 
     return token ~= nil
         and token.text == "string"
-        and global ~= nil
+        and globalValue ~= nil
         and resolved ~= nil
-        and resolved.definition == global.definition
+        and resolved.definition == globalValue.definition
 end
 
 local function debugFormatPlan(format: string): any
@@ -1614,7 +1614,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 and selector.token
                 or nil
             local selectorText = selectorToken and selectorToken.text or ""
-            local counts = selector and selector.kind == "string" and (selectorText == '"#"' or selectorText == "'#'")
+            local counts = selector and selector.kind == "string" and (selectorText == "\"#\"" or selectorText == "'#'")
             local selected: integer? = nil
             if selector and selector.kind == "number" then
                 selected = tonumber((selectorText:gsub("_", ""))) as integer

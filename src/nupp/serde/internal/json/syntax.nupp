@@ -195,7 +195,7 @@ export record Cursor
         -- with one search and take the bytes between, rather than stepping
         -- through them and decoding the token.
         local input = self.input
-        local stop = sfind(input, '"', start + 1, true)
+        local stop = sfind(input, "\"", start + 1, true)
         if stop ~= nil and recipes.plain(input, start + 1, stop - 1) then
             if stop - start + 1 > self.limits.tokenBytes then
                 self:fail("string token limit exceeded", "limit")

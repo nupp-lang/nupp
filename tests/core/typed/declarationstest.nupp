@@ -84,9 +84,9 @@ end
 
 function M.aSealedLineThatChangesIsRefused(): nil
     local digest = numbering.seal({"A", "B"}, 2)
-    local sealed = ("format 1 sealed 2 digest %s\n"):format(digest)
-    test.eq(numbering.read("opcodes.list", sealed .. "A\nB\nC\n").byName.C.number, 2)
-    local ok, problem = pcall(numbering.read, "opcodes.list", sealed .. "B\nA\nC\n")
+    local sealedValue = ("format 1 sealed 2 digest %s\n"):format(digest)
+    test.eq(numbering.read("opcodes.list", sealedValue .. "A\nB\nC\n").byName.C.number, 2)
+    local ok, problem = pcall(numbering.read, "opcodes.list", sealedValue .. "B\nA\nC\n")
     test.eq(ok, false)
     test(tostring(problem):find("sealed its first 2 opcodes", 1, true) ~= nil)
 end

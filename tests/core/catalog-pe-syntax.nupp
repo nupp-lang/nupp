@@ -203,10 +203,10 @@ local function odds(limit: integer): integer
     local total: integer = 0
     for i = 1, limit do
         if i % 2 == 0 then
-            goto continue
+            goto continued
         end
         total = total + i
-        ::continue::
+        ::continued::
     end
 
     return total

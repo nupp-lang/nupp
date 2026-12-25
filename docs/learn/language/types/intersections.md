@@ -113,9 +113,9 @@ incompatible required fields are all proofs:
 ```nupp:refused
 local type Impossible = string & number
 local type ConflictingTags = {
-    kind: 'file'
+    kind: "file"
 } & {
-    kind: 'socket'
+    kind: "socket"
 }
 ```
 

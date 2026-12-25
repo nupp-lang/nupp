@@ -76,7 +76,7 @@ quoted strings and `<object>` for object keys.
 
 ```nupp
 local members = table.createset("red", "blue")
-assert(tostring(members) == 'Set{"red", "blue"}')
+assert(tostring(members) == "Set{\"red\", \"blue\"}")
 ```
 
 ## In-place updates

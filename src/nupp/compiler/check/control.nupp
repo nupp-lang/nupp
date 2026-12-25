@@ -2039,7 +2039,7 @@ export function install(c: state.Checker): state.StatHandlers
         local iterator = stat.exprs and stat.exprs[1]
         local callee = iterator and iterator.kind == "call" and iterator.obj or nil
         local calleeTok = callee and callee.kind == "name" and callee.token or nil
-        local global = c.env and c.env.globals and c.env.globals.ipairs or nil
+        local globalValue = c.env and c.env.globals and c.env.globals.ipairs or nil
         local args = nil
         if iterator and iterator.kind == "call" then
             args = iterator.args
@@ -2049,11 +2049,11 @@ export function install(c: state.Checker): state.StatHandlers
         local operandType = operand and c.refType(operand) or nil
         if calleeTok
             and calleeTok.text == "ipairs"
-            and global
-            and calleeTok.definition == global.definition
+            and globalValue
+            and calleeTok.definition == globalValue.definition
             and operand
-            and global.definition
-            and global.definition.constant
+            and globalValue.definition
+            and globalValue.definition.constant
             and operand.kind == "name"
             and operandType
             and operandType.tag == "array"

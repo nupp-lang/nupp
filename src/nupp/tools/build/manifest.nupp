@@ -877,14 +877,14 @@ local function validateTarget(target, label, dependencies)
         return nil, label .. ".exports is only valid for a component target"
     end
     local seenExports = {}
-    for index, export in ipairs(target.exports or {}) do
-        if not export:match("^[%a_][%w_%.]*%.[%a_][%w_]*$") then
+    for index, exported in ipairs(target.exports or {}) do
+        if not exported:match("^[%a_][%w_%.]*%.[%a_][%w_]*$") then
             return nil, label .. ".exports[" .. index .. "] must name a dotted module function"
         end
-        if seenExports[export] then
-            return nil, label .. ".exports[" .. index .. "] duplicates " .. export
+        if seenExports[exported] then
+            return nil, label .. ".exports[" .. index .. "] duplicates " .. exported
         end
-        seenExports[export] = true
+        seenExports[exported] = true
     end
     valid, err = validateArray(target.sources, label .. ".sources", "string", kind == "docs")
     if not valid then

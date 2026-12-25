@@ -223,26 +223,6 @@ local function simdIntegerElement(t: Type): boolean
         or element.tag == "uint64"
 end
 
---- Reports `customary-operator` when an operator was written in its C spelling. The two
---- forms mean exactly the same thing, so this is a house style question and nothing
---- more: a project that prefers `&&` turns the lint off, and a file that wants it once
---- writes `@allow("customary-operator")`.
-local function customaryOperator(c: state.Checker, opTok: Token)
-    -- The lexer folds both spellings into one token kind, so the text is all that is
-    -- left to say which one the author chose.
-    local classic = lexer.CUSTOMARY[opTok.text]
-    if not classic then
-        return
-    end
-    c.diag(
-        "NUPP2504",
-        opTok,
-        ("%s is the customary spelling of %s"):format(opTok.text, classic),
-        {c.edits.fix(("change to `%s`"):format(classic), c.edits.replaceWithWord(opTok, classic))},
-        {help = ("write %s"):format(classic)}
-    )
-end
-
 --- Installs the operator expressions on a run.
 ---
 --- @param c the run's state
@@ -496,7 +476,6 @@ export function install(c: state.Checker): state.ExprHandlers
         if not operand or not opTok then
             return T.any
         end
-        customaryOperator(c, opTok)
         local t = c.infer(operand)
         if t.tag == "const" then
             t = t.inner
@@ -625,7 +604,6 @@ export function install(c: state.Checker): state.ExprHandlers
         if not opTok or not lhs or not rhs then
             return T.any
         end
-        customaryOperator(c, opTok)
         local op = opTok.kind
         local lt, rt
         if logical[op] then
@@ -841,11 +819,11 @@ export function install(c: state.Checker): state.ExprHandlers
             local target = not wide and fixedArithmeticTarget(lt, rt, lhs, rhs) or nil
             if target ~= nil then
                 local intrinsic = ({
-                    ['&'] = "andBits",
-                    ['|'] = "orBits",
-                    ['~'] = "xorBits",
-                    ['<<'] = "shiftLeft",
-                    ['>>'] = "shiftRightLogical",
+                    ["&"] = "andBits",
+                    ["|"] = "orBits",
+                    ["~"] = "xorBits",
+                    ["<<"] = "shiftLeft",
+                    [">>"] = "shiftRightLogical",
                 })[op]
                 if target == T.uint32 and intrinsic ~= nil then
                     node.fixedArithmetic = "u32." .. intrinsic

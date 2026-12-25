@@ -28,7 +28,7 @@ local targetLayout = require("nupp.compiler.targetlayout")
 
 export type Ops = {
     mark: function(stat: any, body: any),
-    alias: function(target: any, source: any, export: any),
+    alias: function(target: any, source: any, exportRef: any),
     resolve: function(node: any): any,
     sweep: function(root: any)
 }
@@ -135,9 +135,9 @@ export function install(c: state.Checker): Ops
         if def ~= nil and (def.aotOrigin ~= nil or def.exactCallExport == nil) then
             return def
         end
-        local export = node.exactCallExport or def ~= nil and def.exactCallExport or nil
-        if export ~= nil then
-            return exported(export.module, export.member) or def
+        local exportRef = node.exactCallExport or def ~= nil and def.exactCallExport or nil
+        if exportRef ~= nil then
+            return exported(exportRef.module, exportRef.member) or def
         end
 
         return def
@@ -147,13 +147,13 @@ export function install(c: state.Checker): Ops
     --- local initialized from the name, or a member imported from the module
     --- that exports it, named by `export` when the member's own definition is
     --- not at hand.
-    function ops.alias(target: any, source: any, export: any)
+    function ops.alias(target: any, source: any, exportRef: any)
         if target == nil then
             return
         end
         local origin = source ~= nil and source.aotOrigin ~= nil and source or nil
-        if origin == nil and export ~= nil then
-            origin = exported(export.module, export.member)
+        if origin == nil and exportRef ~= nil then
+            origin = exported(exportRef.module, exportRef.member)
         end
         if origin == nil or origin.aotOrigin == nil then
             return

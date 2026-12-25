@@ -407,7 +407,7 @@ export function quote(borrows text: string): string
         return native.encode(fresh)
     end
 
-    return '"' .. fresh .. '"'
+    return "\"" .. fresh .. "\""
 end
 
 --- A finite number as the JSON token `encode` writes for it.
