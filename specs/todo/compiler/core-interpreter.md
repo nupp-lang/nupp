@@ -228,6 +228,60 @@ after `ENTER`, and a typed value is boxed where an instruction without a typed
 form reads it. The conformance runner and comptime enter through it while the compiler
 still runs on today's core.
 
+### Typed sections in today's catalog
+
+Until the 32-bit word form replaces today's instructions, a catalog carries
+the typed image's tables beside its own, and a typed function carries its
+typed pool and frame layout table beside today's constants. Catalog
+descriptor version 5 (`DescriptorV5`) keeps every DescriptorV4 field and adds
+one `typed` offset to a block of:
+
+- **the C signature table:** a row per C signature id, holding the descriptor
+  today's foreign calls read (argument and result kinds, then library and
+  symbol) as a string of today's string pool, by its `STRING_CONSTANT`
+  offset, and the parameter and result classes the verifier checks. The
+  runtime resolves a row's symbol the first time a call uses it and keeps it,
+  per scope. The block adds no string table of its own: it lasts only until
+  the word form does.
+- **the type-id table:** a row per type id, every type id of the image in one
+  table, holding its kind: one of today's heap kinds for `string`, `table`,
+  `function`, `thread` and storage, `record` or `struct`. A record or a struct
+  row also holds its identity: its module's interface digest and its symbol,
+  as the identity rows of DescriptorV4 name functions. A record class records
+  its type id when its module makes it, from the row with its identity, and a
+  struct's bytes carry theirs beside them. An instance's type id is its
+  class's, and any other reference's is its heap kind's row.
+- **by function id**, the function's typed pool, as `kind` and `value` words
+  for each entry (`nupp.core.bytecode.pool`'s kinds), and its frame layout
+  table in `nupp.core.bytecode.layout`'s words, or zero for a function with no
+  typed instructions.
+
+A typed instruction's pool operand indexes its function's typed pool, never
+today's constant table, and admission checks the index against the pool and
+the entry's kind against the opcode's `pool`. Today's instructions keep their
+constant table. A layout's slots are numbered window by window: value-window
+slots first (`ref.*` and `box`), then integer, float and vector, each in its
+window's order, so a cleanup record's `slot` is a value-window slot.
+
+`ANYCAST.REF` is one family: it reads the row its type id names, and its
+check follows the row's kind, so `ANYCAST` stays the only handler that reads
+a type id.
+
+A cleanup record is live while its slot holds a value. The lowering clears an
+`affine` slot when it moves or releases the value, and a `defer` slot is empty
+until its `defer` runs. Releasing an `affine` slot calls its type's cleanup
+(`__close`) with the value. A `defer` slot holds the deferred closure, which
+is called with no arguments. A typed `PANIC` runs the live records of each
+typed frame it leaves, in release order, as `nupp.core.bytecode.unwind` pins.
+On meeting today's frames it raises as today's errors do, so their landings
+run, and the scheduler's protected call at the task's base is the boundary
+that reports it. A cleanup that fails keeps its failure under the panic's
+(`"\ncleanup: "`), and the rest run.
+
+Version 4 and earlier keep decoding as they do today, by the stage-zero rule.
+In such a catalog a typed instruction with a pool operand is refused at
+admission.
+
 ### Lowering
 
 While today's route runs, the first lowering is a pass of today's executable
