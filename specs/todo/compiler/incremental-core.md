@@ -301,7 +301,7 @@ graph TD
   - [x] `incr-engine-core` Validate, recompute and cut off per entry (R1, R3)
     - In-process tests show that an unchanged input reruns nothing, that a result equal to its last value stops invalidation at that entry, and that a recursive group reaches one fixed point.
     - The engine's written records are byte-identical from a one-worker and a sixteen-worker run of the same session.
-  - [ ] `incr-timing` Report queries in `nupp check --json` (R7)
+  - [x] `incr-timing` Report queries in `nupp check --json` (R7)
     - `timing.queries` gives reran and reused counts by kind and `timing.slowest` the slowest queries by kind and key, `--schema` describes both, and `timing.compiledModules` counts modules with any query that reran.
 - [ ] `incr-flat` Flatten the front half's data (**PHASE**)
   - [ ] `incr-intern` Intern through sharded pools (R4)
