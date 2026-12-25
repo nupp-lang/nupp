@@ -464,7 +464,12 @@ local function store(fn: Function, item: Decoded): nil
     local slot = operand(item, object)
     local kind = fn.layout.kinds[slot + 1] as string
     if kind ~= "ref." .. class then
-        refuse(fn, item.at, ("stores into value slot %d, a %s slot, as a %s object"):format(slot, kind, class))
+        local article = class == "owned" and "an" or "a"
+        refuse(
+            fn,
+            item.at,
+            ("stores into value slot %d, a %s slot, as %s %s object"):format(slot, kind, article, class)
+        )
     end
     local stored: integer = 0
     for index, field in ipairs(item.opcode.fields) do
