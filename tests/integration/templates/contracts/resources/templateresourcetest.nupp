@@ -1,0 +1,77 @@
+-- The built-in templates: every file is staged by the manifest, the list of
+-- built-ins is what is there, and a carried built-in scaffolds the same bytes
+-- as its directory.
+local test = require("assert")
+local loader: any = require
+local fixture: any = loader("helpers.templatefixture")
+local template: any = fixture.template
+local ROOT: string = fixture.ROOT
+local M = {}
+
+-- The template sources the repository manifest stages as resources.
+local function staged(): {[string]: boolean}
+    local read: any = loadfile
+    local manifest: any = assert(read(ROOT .. "/nupp.lua"))()
+    local sources: {[string]: boolean} = {}
+    for _, target in pairs(manifest.build.targets) do
+        for _, resource in ipairs(target.resources or {}) do
+            if type(resource) == "table" and resource.source:match("^templates/") then
+                sources[resource.source] = true
+            end
+        end
+    end
+
+    return sources
+end
+
+function M.everyBuiltInTemplateFileIsStagedByTheManifest(): nil
+    -- The resource list in nupp.lua is written by hand, and a template file added
+    -- without a line there is one every released binary quietly lacks. This is
+    -- the check that turns that into a failure here instead.
+    local sources = staged()
+    -- A template is a project, and running one leaves the things running a project
+    -- leaves: a dependency tree, a build directory. Opening the tree in a file
+    -- browser leaves a `.DS_Store`. All of it is ignored by the repository and is
+    -- nobody's template source, so the listing is what the repository would take:
+    -- tracked files, and untracked ones the ignore rules do not exclude.
+    -- A captured listing must reach EOF even when the host enables Git's
+    -- background file monitor.
+    local _, listing = fixture.shell(
+        "cd '" .. ROOT .. "' && git -c core.fsmonitor=false ls-files --cached --others --exclude-standard templates"
+    )
+    local missing: {string} = {}
+    for relative in (listing as string):gmatch("[^\n]+") do
+        if not sources[relative] then
+            missing[#missing + 1] = relative
+        end
+    end
+    test.eq(
+        #missing,
+        0,
+        "template files missing from the resource list in nupp.lua:\n  " .. table.concat(missing, "\n  ")
+    )
+end
+
+function M.theBuiltInsAreTheTemplatesThatAreThere(): nil
+    local names: any = template.builtins()
+    test.eq(#names, 2, "two built-ins ship")
+    test.eq(names[1], "app", "app is one")
+    test.eq(names[2], "lib", "and lib is the other")
+    test.gt(#template.builtinDescription("app"), 0, "each says what it is for")
+end
+
+function M.aBuiltInReadsTheSameFromTheCarriedTreeAsFromTheDirectory(): nil
+    -- The equivalence the whole design rests on: what a built-in scaffolds and
+    -- what the same directory scaffolds through --from are the same bytes.
+    local carried: string = fixture.tempDirectory()
+    local fromDisk: string = fixture.tempDirectory()
+    assert(template.write(assert(template.plan(assert(template.resolve("lib")), carried, {name = "sample"}))))
+    local directory = {kind = "directory", path = ROOT .. "/templates/lib"}
+    assert(template.write(assert(template.plan(directory, fromDisk, {name = "sample"}))))
+    local _, diff = fixture.shell("diff -r '" .. carried .. "' '" .. fromDisk .. "'")
+    test.eq(diff, "", "the carried tree and the directory scaffold identically")
+    fixture.remove(carried)
+    fixture.remove(fromDisk)
+end
+
+return M

@@ -1,0 +1,84 @@
+-- How a template argument resolves (nupp.tools.template): a bare name is a
+-- built-in, a leading dot or slash is a directory, `owner/repo` is GitHub, a
+-- full URL is used as given, and conflicting spellings are refused.
+local test = require("assert")
+local template = require("nupp.tools.template")
+local M = {}
+
+local function resolved(spelling: string?, from: string?, rev: string?): template.Source
+    local source, problem = template.resolve(spelling, from, rev)
+    if source == nil then
+        error("does not resolve: " .. tostring(problem))
+    end
+
+    return source
+end
+
+-- What refusing this spelling says.
+local function refusal(spelling: string?, from: string?, rev: string?): string
+    local source, problem = template.resolve(spelling, from, rev)
+    test.eq(source, nil, "the spelling resolves to nothing")
+
+    return tostring(problem)
+end
+
+function M.aBareNameIsABuiltIn(): nil
+    local source = resolved("app")
+    test.eq(source.kind, "builtin", "app is a built-in")
+    test.eq(source.name, "app", "and keeps its name")
+end
+
+function M.noArgumentIsTheDefaultTemplate(): nil
+    local source = resolved(nil)
+    test.eq(source.kind, "builtin", "the default is a built-in")
+    test.eq(source.name, "app", "and it is app")
+end
+
+function M.anUnknownBareNameNamesTheBuiltInsRatherThanGuessing(): nil
+    local problem = refusal("nosuchtemplate")
+    test.contains(problem, "no built-in template is called")
+    test.contains(problem, "app", "the complaint lists what there is")
+end
+
+function M.aLeadingDotOrSlashIsADirectory(): nil
+    for _, spelling in ipairs({"./here", "../there", "/abs/path"}) do
+        test.eq(resolved(spelling).kind, "directory", spelling .. " is a directory")
+    end
+end
+
+function M.ownerRepoIsGitHub(): nil
+    local source = resolved("nupp-lang/templates")
+    test.eq(source.kind, "remote", "owner/repo is remote")
+    test.eq(source.url, "https://github.com/nupp-lang/templates", "expanded to GitHub")
+    test.eq(source.subdir, nil, "with no subdirectory")
+end
+
+function M.ownerRepoCarriesASubdirectoryAndARevision(): nil
+    local source = resolved("tecs-engine/tecs/templates/game@v2.0")
+    test.eq(source.url, "https://github.com/tecs-engine/tecs", "the repository")
+    test.eq(source.subdir, "templates/game", "the path within it")
+    test.eq(source.rev, "v2.0", "the revision")
+end
+
+function M.aFullUrlIsUsedAsGiven(): nil
+    local source = resolved("git@github.com:owner/repo.git")
+    test.eq(source.kind, "remote", "an ssh spelling is remote")
+    test.eq(source.url, "git@github.com:owner/repo.git", "and is not rewritten")
+    -- An `@` is ordinary punctuation in a URL, so it is not read as a revision.
+    test.eq(source.rev, nil, "the @ in the URL is not a revision")
+end
+
+function M.aRevisionGivenTwiceIsRefused(): nil
+    test.contains(refusal("owner/repo@v1", nil, "v2"), "given twice")
+end
+
+function M.fromRefusesATemplateArgumentAndARevision(): nil
+    test.contains(refusal("app", "/some/dir"), "one too many")
+    test.contains(refusal(nil, "/some/dir", "v1"), "no meaning")
+end
+
+function M.aBuiltInHasNoRevisions(): nil
+    test.contains(refusal("app", nil, "v1"), "no revisions")
+end
+
+return M

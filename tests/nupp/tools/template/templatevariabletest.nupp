@@ -1,0 +1,54 @@
+-- Template variables (nupp.tools.template): a declared pattern is enforced in
+-- the template's own words, the module name is the project name in luacase,
+-- a derived name cannot be set, and a required variable says what it is for.
+local test = require("assert")
+local template = require("nupp.tools.template")
+local M = {}
+
+local function manifest(text: string): template.Manifest
+    local read, problem = template.manifest(text, "template.lua")
+    if read == nil then
+        error("the manifest does not read: " .. tostring(problem))
+    end
+
+    return read
+end
+
+-- What refusing these values says.
+local function refusal(read: template.Manifest, supplied: {[string]: string}?): string
+    local values, err = template.values(read, "x", "d", supplied)
+    test.eq(values, nil, "the values are refused")
+
+    return tostring(err)
+end
+
+function M.aDeclaredPatternIsEnforcedInTheTemplatesOwnWords(): nil
+    local read = manifest('return {variables = {name = {pattern = "^[a-z]+$", invalid = "lowercase only, please"}}}')
+    local values, err = template.values(read, "Not Lower", "d")
+    test.eq(values, nil, "a value outside the pattern is refused")
+    test.eq(err, "lowercase only, please", "in the template's own sentence")
+    test(template.values(read, "fine", "d") ~= nil, "and a matching one is not")
+end
+
+function M.moduleNameIsTheProjectNameInLuacase(): nil
+    local values = template.values(manifest("return {}"), "my-lib", "somewhere/my-lib")
+    if values == nil then
+        error("the values are refused")
+    end
+    test.eq(values.name, "my-lib", "the name is as given")
+    test.eq(values.moduleName, "mylib", "the module name is canonical luacase")
+    test.eq(values.directory, "somewhere/my-lib", "the directory is the destination")
+end
+
+function M.settingADerivedNameIsRefusedRatherThanIgnored(): nil
+    local err = refusal(manifest("return {}"), {name = "other"})
+    test(err:find("derived from the project name", 1, true) ~= nil, err)
+end
+
+function M.aRequiredVariableWithNoValueSaysWhatItIsFor(): nil
+    local err = refusal(manifest('return {variables = {author = {required = true, description = "who wrote it"}}}'))
+    test(err:find("who wrote it", 1, true) ~= nil, err)
+    test(err:find("--set author=", 1, true) ~= nil, err)
+end
+
+return M

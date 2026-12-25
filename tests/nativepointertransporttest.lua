@@ -79,7 +79,7 @@ local function project(callback)
     trivia.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "/src'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/src"))
     local path = dir .. "/src/model.nupp"
     local file = assert(io.open(path, "wb"))
     file:write(SOURCE)
@@ -88,7 +88,7 @@ local function project(callback)
         local session = unit.session(dir, {{path = path, moduleName = "model"}}, TARGET, {"src"})
         callback(session, session.module("model").functions)
     end)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     if not ok then
         error(problem, 0)
     end

@@ -70,7 +70,7 @@ ordinary defect: it taught the broken form.
 
 Codegen now drops a leading parameter named `self`, since the colon already
 binds one, and both spellings generate the same function.
-`tests/compiler/check/inlinemethodtest.lua` covers them by running the result.
+`tests/compiler/check/inlinemethodtest.nupp` covers them by running the result.
 
 ### 2. `unused-binding` said to delete a load-bearing `require("ffi")` — FIXED
 
@@ -92,7 +92,7 @@ auto-applied it; the wrong instruction was advice only.
 The cause: the intrinsic path recognizes `ffi.new` by the name it was written
 with rather than by resolving it, which skips `lookupEntry` — the one place a
 read is recorded. It now resolves the name for its own sake.
-`tests/compiler/check/unusedtest.lua` covers it.
+`tests/compiler/check/unusedtest.nupp` covers it.
 
 ### 3. A table literal never infers into a tuple type
 

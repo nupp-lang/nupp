@@ -1,0 +1,60 @@
+-- Link rewriting in generated documentation (nupp.tools.doc.urls) leaves
+-- code alone: fenced blocks until their real closer, and inline code of an
+-- exact backtick run.
+local test = require("assert")
+local urls = require("nupp.tools.doc.urls")
+local M = {}
+
+local function routed(markdown: string): string
+    local page: urls.Page = {source = "docs/start.md", path = "start"}
+    local pages: {urls.Page} = {page, {source = "docs/guide.md", path = "guide", title = "Guide"}}
+
+    return urls.rewriteConfiguredPageLinks(markdown, page, pages, "start/index.html")
+end
+
+function M.longerAndTildeFencesPreserveLinksUntilTheirRealCloser(): nil
+    for _, code in ipairs({
+        "````markdown\n```md\n[Guide](guide.md)\n```\n````",
+        "~~~~markdown\n~~~\n[Guide](guide.md)\n```\n~~~~~",
+        "```markdown\n[Guide](guide.md)\n````",
+        "   ~~~markdown\r\n[Guide](guide.md)\r\n   ~~~~",
+    }) do
+        test.eq(routed(code .. "\n[Guide](guide.md)\n"), code .. "\n[Guide](../guide/index.html)\n")
+    end
+    local unclosed = "~~~markdown\n[Guide](guide.md)\n"
+    test.eq(routed(unclosed), unclosed)
+end
+
+function M.inlineCodeRequiresAnExactRunAndLabelsRemainLinks(): nil
+    for _, code in ipairs({
+        "`[Guide](guide.md)`",
+        "``a ` tick [Guide](guide.md)``",
+        "`a `` longer run [Guide](guide.md)`",
+        "``a\n[Guide](guide.md)``",
+        "\\``[Guide](guide.md)`",
+    }) do
+        test.eq(routed(code .. " [Guide](guide.md)"), code .. " [Guide](../guide/index.html)")
+    end
+    test.eq(routed("[`Guide`](guide.md)"), "[`Guide`](../guide/index.html)")
+    test.eq(routed("unmatched ` [Guide](guide.md)"), "unmatched ` [Guide](../guide/index.html)")
+    test.eq(routed("\\`[Guide](guide.md)\\`"), "\\`[Guide](../guide/index.html)\\`")
+end
+
+function M.symbolLinksUseTheSameCodeBoundaries(): nil
+    local code = "````markdown\n```md\n[](Thing)\n```\n````"
+
+    local function resolve(name: string): string?
+        if name == "Thing" then
+            return "api/thing/index.html"
+        end
+
+        return nil
+    end
+
+    test.eq(
+        urls.rewriteSymbolLinks(code .. "\n[](Thing) [`Thing`](Thing) `[](Thing)`", resolve),
+        code .. "\n[`Thing`](api/thing/index.html) [`Thing`](api/thing/index.html) `[](Thing)`"
+    )
+end
+
+return M

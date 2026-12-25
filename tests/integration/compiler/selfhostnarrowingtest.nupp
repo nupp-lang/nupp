@@ -1,0 +1,367 @@
+-- The type-system features the compiler needed in order to describe itself. Each of
+-- these came out of typing nupp.compiler.syntax.cst and nupp.compiler.syntax.lexer:
+-- what the CST and the token stream actually are could not be said without them.
+-- These are its narrowing: assignments, joins, booleans, type parameters and
+-- discriminants.
+local testAssert = require("assert")
+local {diagsOf} = require("tests.helpers.selfhostcheck")
+
+local M = {}
+
+-- Narrowing an assignment target has to happen after the assignment is
+-- checked. Applied first, it compared the target against the very value
+-- being written to it, and every field assignment passed.
+function M.assignmentIsCheckedBeforeItNarrows(): nil
+    testAssert.eq(
+        diagsOf(table.concat({"local record R", "    x: integer", "end", "local r = R(x = 1)", 'r.x = "no"',}, "\n")),
+        "NUPP2001"
+    )
+end
+
+-- Narrowing survives the join. A variable assigned in one branch and ruled
+-- out in the other is known afterwards to be neither nil nor unset.
+function M.narrowingSurvivesABranchJoin(): nil
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {
+                    "local function f(m: {[string]: integer}, k: string): integer",
+                    "    local hit = m[k]",
+                    "    if not hit then",
+                    "        hit = 0",
+                    "    end",
+                    "    return hit",
+                    "end",
+                },
+                "\n"
+            )
+        ),
+        "",
+        "the implicit else is a path like any other"
+    )
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {
+                    "local function g(m: {[string]: integer}, k: string): integer",
+                    "    local hit = m[k]",
+                    "    if hit then",
+                    "        print(hit)",
+                    "    else",
+                    "        hit = 0",
+                    "    end",
+                    "    return hit",
+                    "end",
+                },
+                "\n"
+            )
+        ),
+        "",
+        "both arms agree, so the join does too"
+    )
+end
+
+-- A branch that leaves does not reach the join, which is what makes a
+-- guard clause narrow everything after it.
+function M.aBranchThatLeavesDoesNotJoin(): nil
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {
+                    "local function f(m: {[string]: integer}, k: string): integer",
+                    "    local hit = m[k]",
+                    "    if not hit then return 0 end",
+                    "    return hit",
+                    "end",
+                },
+                "\n"
+            )
+        ),
+        ""
+    )
+end
+
+-- The join only knows what every path knows. A key one arm is silent
+-- about could be anything there, so it stays at its declared type.
+function M.theJoinIsConservative(): nil
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {
+                    "local function f(a: integer?, b: boolean): integer",
+                    "    if b then",
+                    "        a = 1",
+                    "    end",
+                    "    return a",
+                    "end",
+                },
+                "\n"
+            )
+        ),
+        "NUPP2002"
+    )
+end
+
+-- true and false are types. A function that returns a result or false is
+-- a Lua idiom, and truth-testing one has to leave the result behind.
+function M.falseIsAType(): nil
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {
+                    "local function find(s: string): integer | false",
+                    "    local at = s:find('b', 1, true)",
+                    "    if at then return at end",
+                    "    return false",
+                    "end",
+                    "local function use(s: string): integer",
+                    "    local at = find(s)",
+                    "    if at then",
+                    "        return at",
+                    "    end",
+                    "    return 0",
+                    "end",
+                },
+                "\n"
+            )
+        ),
+        ""
+    )
+end
+
+-- Falsy in Lua is nil or false and nothing else, so testing a boolean for
+-- truth leaves the one value it can still be.
+function M.truthNarrowsABoolean(): nil
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {
+                    "local function f(x: boolean): true",
+                    "    if x then",
+                    "        return x",
+                    "    end",
+                    "    return true",
+                    "end",
+                },
+                "\n"
+            )
+        ),
+        ""
+    )
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {
+                    "local function f(x: boolean): false",
+                    "    if x then",
+                    "        return false",
+                    "    end",
+                    "    return x",
+                    "end",
+                },
+                "\n"
+            )
+        ),
+        "",
+        "and the falsy side leaves the other"
+    )
+end
+
+-- add() gives back what it was given, so a named CST field keeps its own
+-- type rather than widening to "node or token".
+function M.aGenericFunctionPreservesItsArgumentType(): nil
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {
+                    "local record N",
+                    "    kind: string",
+                    "end",
+                    "local function keep<T>(x: T?): T?",
+                    "    return x",
+                    "end",
+                    "local n: N? = keep(N(kind = 'a'))",
+                    "print(n and n.kind)",
+                },
+                "\n"
+            )
+        ),
+        ""
+    )
+end
+
+-- A type parameter fits everything while it is unsubstituted, so nothing
+-- may quietly subtract it away: narrowing inside generic code has to leave
+-- it standing.
+function M.narrowingKeepsATypeParameter(): nil
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {
+                    "local record N",
+                    "    kind: string",
+                    "end",
+                    "local function first<T>(xs: {N}, x: T?): T?",
+                    "    if x ~= nil then",
+                    "        xs[#xs + 1] = N(kind = 'a')",
+                    "    end",
+                    "    return x",
+                    "end",
+                    "print(first({}, 1))",
+                },
+                "\n"
+            )
+        ),
+        ""
+    )
+end
+
+-- Dispatch loops are written by copying the discriminant out first. A test
+-- on the copy has to narrow the value it came from, or per-kind types are
+-- unusable in exactly the code that needs them.
+function M.anAliasedDiscriminantNarrowsTheOriginal(): nil
+    local decl = table.concat(
+        {
+            "local type IfStat = {kind: 'ifStat', cond: string}",
+            "local type CallExpr = {kind: 'call', callee: string}",
+            "local type Stat = IfStat | CallExpr",
+        },
+        "\n"
+    )
+    testAssert.eq(
+        diagsOf(
+            decl .. "\n" .. table.concat(
+                {
+                    "local function describe(n: Stat): string",
+                    "    local kind = n.kind",
+                    "    if kind == 'ifStat' then",
+                    "        return n.cond",
+                    "    end",
+                    "    return n.callee",
+                    "end",
+                },
+                "\n"
+            )
+        ),
+        "",
+        "narrowed through the copy, both ways"
+    )
+    -- and the copy stops speaking for the value once either one moves
+    testAssert.eq(
+        diagsOf(
+            decl .. "\n" .. table.concat(
+                {
+                    "local function describe(n: Stat, other: Stat): string",
+                    "    local kind = n.kind",
+                    "    n = other",
+                    "    if kind == 'ifStat' then",
+                    "        return n.cond",
+                    "    end",
+                    "    return 'x'",
+                    "end",
+                },
+                "\n"
+            )
+        ),
+        "NUPP2107 NUPP2004",
+        "a reassigned value is no longer described by it"
+    )
+end
+
+-- A named field keeps a string literal, which is the only way to build a
+-- value of a discriminated union. Numbers widen: a counter initialized to
+-- 1 is not a value of the type 1.
+function M.aNamedFieldKeepsAStringDiscriminant(): nil
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {
+                    "local type Circle = {tag: 'circle', r: number}",
+                    "local type Square = {tag: 'square', side: number}",
+                    "local type Shape = Circle | Square",
+                    "local c: Shape = {tag = 'circle', r = 1}",
+                    "local q: Shape = {tag = 'square', side = 2}",
+                },
+                "\n"
+            )
+        ),
+        ""
+    )
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {
+                    "local rec: {n: integer} = {n = 1}",
+                    "local function bump(r: {n: integer}, by: integer)",
+                    "    r.n = r.n + by",
+                    "end",
+                    "bump(rec, 2)",
+                },
+                "\n"
+            )
+        ),
+        "",
+        "a number stays a number, not the one it started at"
+    )
+end
+
+-- An elseif chain over a copied discriminant has to keep narrowing past
+-- the first arm: the narrowed copy still came from where it came from.
+function M.anAliasedDiscriminantNarrowsThroughAChain(): nil
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {
+                    "local type A = {tag: 'a', x: string}",
+                    "local type B = {tag: 'b', y: string}",
+                    "local type C = {tag: 'c', z: string}",
+                    "local type U = A | B | C",
+                    "local function f(u: U): string",
+                    "    local tag = u.tag",
+                    "    if tag == 'a' then",
+                    "        return u.x",
+                    "    elseif tag == 'b' then",
+                    "        return u.y",
+                    "    end",
+                    "    return u.z",
+                    "end",
+                },
+                "\n"
+            )
+        ),
+        ""
+    )
+end
+
+-- Either side of an `or` may be the one that held, so the truthy side
+-- knows the union of what each proves — and nothing about a reference
+-- only one side mentions.
+function M.orUnionsWhatBothSidesProve(): nil
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {
+                    "local type A = {tag: 'a', both: string}",
+                    "local type B = {tag: 'b', both: string}",
+                    "local type C = {tag: 'c', only: string}",
+                    "local type U = A | B | C",
+                    "local function f(u: U): string",
+                    "    if u.tag == 'a' or u.tag == 'b' then",
+                    "        return u.both",
+                    "    end",
+                    "    return u.only",
+                    "end",
+                },
+                "\n"
+            )
+        ),
+        ""
+    )
+end
+
+-- A sum type is mutually recursive by construction: each variant names the
+-- union in its fields and the union names the variants, so neither can be
+-- written first. Declarations are hoisted to the top of their block, which
+-- is what makes one writable at all.
+
+return M

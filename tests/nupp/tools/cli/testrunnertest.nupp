@@ -1,0 +1,26 @@
+-- The worker command the carried test runner hands its parallel children
+-- (nupp.tools.cli.testrunner), built from a compiler root that needs quoting,
+-- and the argument table it forwards.
+local test = require("assert")
+local runner = require("nupp.tools.cli.testrunner")
+local M = {}
+
+function M.workerCommandQuotesShellMetacharactersInTheCompilerPath(): nil
+    local program = runner.executable("/tmp/compiler's $HOME `false`", "nupp")
+    test.eq(program, "/tmp/compiler's $HOME `false`/bin/nupp")
+    test.eq(runner.workerCommand(program), "'/tmp/compiler'\\''s $HOME `false`/bin/nupp' test --internal-runner")
+end
+
+function M.withoutACompilerRootTheWorkerRunsWhatThisProcessWasStartedAs(): nil
+    test.eq(runner.executable(nil, "/usr/local/bin/nupp"), "/usr/local/bin/nupp")
+end
+
+function M.theRunnerReadsItsArgumentsBehindTheProgram(): nil
+    local arguments = runner.forwarded("nupp", {"--json", "--worker-report=/tmp/report path.json"})
+    test.eq(arguments[0], "nupp")
+    test.eq(arguments[1], "--json")
+    test.eq(arguments[2], "--worker-report=/tmp/report path.json")
+    test.eq(#arguments, 2)
+end
+
+return M

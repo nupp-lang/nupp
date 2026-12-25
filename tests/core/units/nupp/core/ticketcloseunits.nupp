@@ -7,8 +7,7 @@ const strings = require("nupp.runtime.core.corestrings")
 const shared = require("nupp.runtime.core.sharedbacking")
 const pages = require("nupp.runtime.core.pagemappings")
 const guestscope = require("nupp.runtime.core.guestscope")
-const guestentry = require("nupp.runtime.core.guestentry")
-const instances = require("nupp.runtime.core.instances")
+const scope = require("nupp.core.guestscopeunits")
 
 const ARENA_BYTES: uint64 = 67108864ULL
 -- Past corestrings.INLINE_LIMIT: a string with a shared allocation, whose
@@ -47,44 +46,7 @@ export function scopeclose(stress: uint64, ticketFirst: uint64): uint64
         local wrong: uint64 = 0ULL
         do
             local a = arena.open(ARENA_BYTES)
-            local scratch = arena.alloc(a, 1048576ULL, 16ULL)
-            local slot = arena.alloc(a, native.sizeOf<guestentry.Storage>(), 16ULL)
-            local world = arena.alloc(a, native.sizeOf<instances.World>(), 16ULL)
-            if scratch == nil then
-                error("ticket close units: no scope scratch")
-            end
-            local scratchBase = native.address(scratch)
-            if slot == nil then
-                error("ticket close units: no slot")
-            end
-            local slotBase = native.address(slot)
-            if world == nil then
-                error("ticket close units: no world")
-            end
-            local worldBase = native.address(world)
-            local i: uint64 = 0ULL
-            while i < native.sizeOf<guestentry.Storage>() do
-                native.store64(native.pointer(slotBase), native.index(i), 0ULL)
-                i = i + 8ULL
-            end
-            i = 0ULL
-            while i < native.sizeOf<instances.World>() do
-                native.store64(native.pointer(worldBase), native.index(i), 0ULL)
-                i = i + 8ULL
-            end
-            local services = native.pointer(guestscope.prepare(native.pointer(scratchBase), 1048576ULL))
-            wrong = wrong + miss(native.address(services) ~= 0ULL)
-            wrong = wrong + miss(
-                guestscope.open(
-                    services,
-                    slotBase,
-                    native.sizeOf<guestentry.Storage>(),
-                    1ULL,
-                    0ULL,
-                    worldBase,
-                    stress
-                ) == 1ULL
-            )
+            local services = scope.open(a, stress)
             @unsafe do
                 local h = native.pointer(
                     native.load64(services, native.fieldOffset<guestscope.Services>("heap"))

@@ -7,7 +7,7 @@ category: Testing
 ## Design
 
 A Lua example in the docs often says what it prints, and nothing runs it.
-`tests/tools/docs/examplestest.lua` checks each `nupp` example and parses
+`tests/tools/docs/examplestest.nupp` checks each `nupp` example and parses
 each `lua` one, but runs neither, so a claim about output is only as true
 as the last person who ran it by hand. On
 [#860](https://github.com/nupp-lang/nupp/pull/860) a reviewer ran the

@@ -1,0 +1,60 @@
+-- `nupp run` derives an entry file's module identity from the project,
+-- however the command line spells its path, and passes every argument on.
+-- The command is the subject, so it runs through the CLI in process.
+local test = require("assert")
+local loader: any = require
+local incli: any = loader("helpers.incli")
+local scratchdir: any = loader("helpers.scratchdir")
+local fs: any = loader("nupp.compiler.fs")
+local M = {}
+
+local function tempProject(files: {[string]: string}): string
+    local dir = tostring(scratchdir.make())
+    for name, source in pairs(files) do
+        local sub = name:match("^(.*)/[^/]+$")
+        if sub ~= nil then
+            test(fs.mkdir(dir .. "/" .. sub), "no directory " .. sub)
+        end
+        test(fs.writeFile(dir .. "/" .. name, source), "cannot write " .. name)
+    end
+
+    return dir
+end
+
+-- `nupp ARGV...` from `dir`, in this process: what the program wrote on both
+-- streams, which goes through the runtime rather than Lua's output functions.
+local function capture(dir: string, argv: {string}): string
+    local _, _, _, output = incli.run(argv, {cwd = dir, descriptors = true, merge = true})
+
+    return tostring(output)
+end
+
+function M.runKeepsEntryModuleIdentityForAnAbsolutePath(): nil
+    local dir = tempProject({
+        ["nupp.lua"] = 'return {include = {"src"}}\n',
+        ["src/example/main.nupp"] = 'local value = require("example.internal.value")\nprint(value)\n',
+        ["src/example/internal/value.nupp"] = 'return "inside"\n',
+    })
+    test.eq(capture(dir, {"run", "src/example/main.nupp"}), "inside\n", "the package may import its internal module")
+    test.eq(
+        capture(dir, {
+            "run",
+            dir .. "/src/example/main.nupp"
+        }),
+        "inside\n",
+        "an absolute entry path keeps the same package identity"
+    )
+    scratchdir.remove(dir)
+end
+
+function M.runPassesEveryArgumentToTheEntry(): nil
+    local dir = tempProject({
+        ["nupp.lua"] = 'return {include = {"src"}}\n',
+        ["src/main.nupp"] = 'print(select("#", ...), ...)\nprint(io.cli.args[0], io.cli.args[1])\n',
+    })
+    local actual = capture(dir, {"run", "src/main.nupp", "one", "two words", ""})
+    scratchdir.remove(dir)
+    test.eq(actual, "3\tone\ttwo words\t\nsrc/main.nupp\tone\n")
+end
+
+return M

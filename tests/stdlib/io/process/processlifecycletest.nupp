@@ -1,0 +1,370 @@
+-- The platform-neutral process state machine's lifecycle, over a scripted
+-- backend: draining, standard input, deadlines, closing, polls and waits.
+local loader: any = require
+loader("nupp.runtime.standardcoroutine")
+local testAssert = require("assert")
+local suspensionHost: any = loader("coroutine.host")
+local {spawnOn, fakeBackend} = require("tests.helpers.fakeprocess")
+
+local M = {}
+
+function M.drainsBothPipesAndWaits(): nil
+    local backend = fakeBackend({out = {"hello ", "world"}, err = {"warning"}, exitAfter = 1, code = 0,})
+    local child = spawnOn(backend, {args = {"echo"}})
+    local result = assert(child:communicate())
+    child:_drop()
+    testAssert.eq(result.output, "hello world", "stdout was drained to the end")
+    testAssert.eq(result.erroroutput, "warning", "and stderr alongside it, not after it")
+    testAssert.eq(result.exit.exitcode, 0, "the exit came back")
+    assert(result:succeeded(), "and it succeeded")
+end
+
+function M.writesAndClosesStandardInput(): nil
+    local backend = fakeBackend({out = {"ok"}, exitAfter = 1})
+    local child = spawnOn(backend, {args = {"cat"}})
+    local result = assert(child:communicate({input = "payload"}))
+    child:_drop()
+    testAssert.eq(backend.state.written[1], "payload", "the input went")
+    assert(backend.state.closed["in"], "and stdin was closed, which is how EOF is sent")
+    testAssert.eq(result.output, "ok", "the output came back")
+end
+
+function M.aKilledChildDidNotSucceed(): nil
+    local backend = fakeBackend({out = {}, exitAfter = nil})
+    local child = spawnOn(backend, {args = {"sleep"}})
+    assert(child:isrunning(), "it is running")
+    assert(child:kill(true), "the kill was requested")
+    local exit = child:wait()
+    child:_drop()
+    assert(exit.killed, "it was killed")
+    testAssert.eq(
+        (not exit.killed and not exit.timedout and exit.exitcode == 0),
+        false,
+        "a killed child never succeeded, whatever status was reported"
+    )
+end
+
+function M.aDeadlineIsMeasuredFromTheStart(): nil
+    local backend = fakeBackend({out = {}, exitAfter = nil})
+    local child = spawnOn(backend, {args = {"sleep"}, timeoutms = 100})
+    -- Time passes before anything waits, which is the case a deadline measured from
+    -- the first wait would get wrong.
+    backend:advance(150)
+    local exit = child:wait()
+    child:_drop()
+    assert(exit.killed, "the deadline killed it")
+    assert(exit.timedout, "and said that is why")
+    testAssert.eq((not exit.killed and not exit.timedout and exit.exitcode == 0), false, "a timeout is not a success")
+end
+
+function M.aDeadlineThatHasNotPassedDoesNotFire(): nil
+    local backend = fakeBackend({out = {"done"}, exitAfter = 1})
+    local child = spawnOn(backend, {args = {"quick"}, timeoutms = 1000})
+    backend:advance(10)
+    local result = assert(child:communicate())
+    child:_drop()
+    testAssert.eq(result.output, "done", "it finished on its own")
+    testAssert.eq(result.exit.timedout, false, "well inside its deadline")
+    assert(result:succeeded(), "and succeeded")
+end
+
+function M.isRunningEnforcesAnElapsedDeadline(): nil
+    local backend = fakeBackend({out = {}, exitAfter = nil})
+    local child = spawnOn(backend, {args = {"sleep"}, timeoutms = 100})
+    backend:advance(150)
+
+    assert(not child:isrunning(), "the elapsed deadline is observed")
+    testAssert.eq(backend.state.kills, 1, "the elapsed deadline requested termination")
+    local exit = child:wait()
+    child:_drop()
+    assert(exit.timedout, "the resulting exit records the deadline")
+end
+
+function M.closingEndsAChildStillRunning(): nil
+    local backend = fakeBackend({out = {}, exitAfter = nil})
+    local child = spawnOn(backend, {args = {"sleep"}})
+    child:_drop()
+    assert(backend.state.killed, "a child outliving the scope that started it is a leak nobody sees")
+    assert(backend.state.reaped, "and it was released")
+end
+
+function M.closingIsIdempotent(): nil
+    local backend = fakeBackend({out = {}, exitAfter = 1})
+    local child = spawnOn(backend, {args = {"true"}})
+    child:wait()
+    child:_drop()
+    child:_drop()
+    assert(backend.state.reaped, "closed once, and again without complaint")
+end
+
+function M.readsAnswerNilAtEndOfStream(): nil
+    local backend = fakeBackend({out = {"only"}, exitAfter = 1})
+    local child = spawnOn(backend, {args = {"echo"}})
+    testAssert.eq(child.stdout:read(65536), "only", "the one chunk")
+    testAssert.eq(child.stdout:read(65536), "", "then end of stream")
+    assert(child.stdout:isended(), "and it says so")
+    child:_drop()
+end
+
+function M.pollTellsNothingYetFromTheEnd(): nil
+    -- R-1: `""` used to mean "nothing ready" from `poll` and "the end" from `read`, two
+    -- opposite answers in one value on one object. Now a quiet stream answers nil and
+    -- false, and a finished one nil and true.
+    local backend = fakeBackend({out = {"late"}, err = {}, outDelay = 1, exitAfter = 1})
+    local child = spawnOn(backend, {args = {"slow"}})
+    local chunk, ended = child.stdout:poll()
+    testAssert.eq(chunk, nil, "nothing was ready yet")
+    testAssert.eq(ended, false, "and that is not the end")
+    chunk, ended = child.stdout:poll()
+    testAssert.eq(chunk, "late", "the bytes when they came")
+    testAssert.eq(ended, false, "with the stream still open")
+    repeat
+        chunk, ended = child.stdout:poll()
+    until chunk ~= nil or ended
+    testAssert.eq(chunk, nil, "then no bytes")
+    testAssert.eq(ended, true, "because the stream ended")
+    assert(child.stdout:isended(), "which the stream reports as well")
+    child:_drop()
+end
+
+function M.pollWaitsOnlyAsLongAsItWasToldTo(): nil
+    local backend = fakeBackend({out = {}, err = {}, eofWhenExited = true})
+    local child = spawnOn(backend, {args = {"quiet"}})
+    local chunk, ended = child.stdout:poll(nil, 30)
+    testAssert.eq(chunk, nil, "a quiet stream gave nothing")
+    testAssert.eq(ended, false, "and has not ended")
+    assert(backend.state.waits > 0, "so the wait slept in the platform rather than spinning")
+    child:_drop()
+end
+
+function M.sendStopsAtAStallOrAtItsDeadline(): nil
+    -- D-15: `send` names its bounds. A stall bound gives up on a pipe that takes
+    -- nothing for that long; a deadline stops however well the child keeps up.
+    local stalled = fakeBackend({out = {}, err = {}, blockWritesWhileUnread = true})
+    stalled.state.pendingOut = 1000
+    local child = spawnOn(stalled, {args = {"full"}})
+    local started = stalled:now()
+    testAssert.eq(child.stdin:send("abcdef", nil, 50), 0, "a pipe that takes nothing sends nothing")
+    assert(stalled:now() - started >= 50, "after waiting out the stall bound")
+    assert(child:isrunning(), "and the child is left alone")
+    child:_drop()
+
+    local steady = fakeBackend({out = {}, err = {}, inputChunk = 1})
+    local second = spawnOn(steady, {args = {"cat"}})
+    testAssert.eq(second.stdin:send("abcdef", steady:now() - 1), 0, "a deadline already past sends nothing")
+    testAssert.eq(second.stdin:send("abcdef", nil, 10), 6, "a pipe that keeps taking bytes outlasts a stall bound")
+    testAssert.eq(second.stdin.setTimeout, nil, "the stream timeout setter is gone")
+    second:_drop()
+end
+
+function M.streamsReportEndedAndReleasedLikeEveryOtherStream(): nil
+    local backend = fakeBackend({out = {}, err = {}, exitAfter = 1})
+    local child = spawnOn(backend, {args = {"quiet"}})
+    local stdin, stdout = child.stdin, child.stdout
+    assert(not stdin:isreleased() and not stdin:isended(), "an open writer is neither")
+    assert(not stdout:isreleased(), "an open reader is not released")
+    stdin:close()
+    assert(stdin:isreleased(), "a closed writer is released")
+    assert(stdin:isended(), "and can take nothing more")
+    stdout:close()
+    assert(stdout:isreleased() and stdout:isended(), "a closed reader is both")
+    testAssert.eq(stdin.isClosed, nil, "the old closed-ness spelling is gone")
+    testAssert.eq(stdout.isEOF, nil, "and so is the old end-of-stream one")
+    child:_drop()
+end
+
+function M.aChildThatCannotStartIsAnAnswerNotARaise(): nil
+    local backend = fakeBackend({out = {}, err = {}})
+    function backend:spawn(_options: any)
+        return nil, nil, nil, nil, 0, "no such program"
+    end
+
+    local instance = loader("helpers.providerstate").load("process", backend)
+    local ok, child, reason = pcall(instance.spawn, {"missing"})
+    assert(ok, "spawn did not raise: " .. tostring(child))
+    testAssert.eq(child, nil, "there is no child")
+    assert(tostring(reason):find("no such program", 1, true) ~= nil, "and the reason says why: " .. tostring(reason))
+    testAssert.eq(instance.Process.__nuppCtor1, nil, "and no public constructor stands beside spawn")
+end
+
+function M.waitingWithoutAHandlerAsksThePlatformToSleep(): nil
+    -- The point of `waitReady`. With nobody to yield to, a wait has to become a sleep
+    -- in the kernel; a state machine that instead polled a non-blocking backend would
+    -- get the same answer as fast as the CPU could ask for it.
+    local backend = fakeBackend({out = {"done"}, err = {}, exitAfter = 3, code = 0})
+    local child = spawnOn(backend, {args = {"quiet"}})
+    local exit = child:wait()
+    child:_drop()
+    assert(exit.exitcode == 0, "it finished")
+    assert(backend.state.waits > 0, "and got there by waiting, not by spinning")
+    testAssert.eq(backend.state.lastWait.child, "child", "the child is what it waited on")
+    testAssert.eq(
+        backend.state.lastWait.reads,
+        0,
+        "and not its output, which nobody is reading and which is therefore always ready"
+    )
+end
+
+function M.waitingUnderAHandlerNeverBlocksThePlatform(): nil
+    -- The other half, and the one that matters under a scheduler: the frame has to keep
+    -- running, so the state machine parks and the handler decides when to come back.
+    -- The fake raises if this is got wrong, so reaching the end is the assertion.
+    local backend = fakeBackend({out = {"done"}, err = {}, exitAfter = 3, code = 0})
+    local child = spawnOn(backend, {args = {"quiet"}})
+    local handler: any = {
+        park = function(_self: any, waiting: any)
+            local spins = 0
+            while not waiting:ready() do
+                spins += 1
+                suspensionHost.poll()
+                if spins > 100 then
+                    error("the wait never resolved", 0)
+                end
+            end
+        end,
+    }
+    local installation = suspensionHost.install(handler)
+    local exit = child:wait()
+    child:_drop()
+    installation:close()
+    assert(exit.exitcode == 0, "it finished")
+    testAssert.eq(backend.state.waits, 0, "and never asked the platform to block")
+end
+
+function M.aBlockingWaitNeverSleepsPastTheDeadline(): nil
+    -- A wait longer than what is left would report the timeout late by however much it
+    -- overslept. The fake advances its clock by exactly the budget it is handed, so the
+    -- deadline can only be honoured on time if every budget respected it.
+    local backend = fakeBackend({out = {}, err = {}, exitAfter = nil})
+    local child = spawnOn(backend, {args = {"stubborn"}, timeoutms = 30})
+    local exit = child:wait()
+    -- Read before closing, which waits again on its own account.
+    local whenItNoticed = backend:now()
+    child:_drop()
+    assert(exit.timedout, "the deadline fired")
+    assert(backend.state.waits > 1, "after several bounded sleeps rather than one long one")
+    -- The clock only moves when this sleeps, so where it stopped is the sum of the
+    -- budgets. A final sleep that ignored the time remaining would land past the
+    -- deadline by up to a whole `BLOCKING_WAIT_MS`, and this is what notices.
+    testAssert.eq(whenItNoticed, 30, "and stopped exactly on it rather than overshooting")
+end
+
+function M.theBackpressureScriptReallyModelsTheDeadlock(): nil
+    -- Guards the guard. A script where every write lands and every read is ready cannot
+    -- tell a combined step from a sequential one, and an earlier version of these tests
+    -- passed against an implementation that deadlocks. So this drives the same backend
+    -- the wrong way -- all the input first -- and asserts that it cannot get through.
+    --
+    -- If this ever stops stalling, `makesProgressOnAllThreeStreamsTogether` has stopped
+    -- proving anything and both need looking at.
+    local backend = fakeBackend({
+        inputChunk = 4,
+        outDelay = 1,
+        blockWritesWhileUnread = true,
+        exitNeedsStdin = true,
+        out = {"one", "two", "three"},
+        err = {"a", "b"},
+        eofWhenExited = true,
+        exitAfter = 6,
+    })
+    local child = spawnOn(backend, {args = {"filter"}})
+    local payload = "a longer payload than one chunk"
+    local sent, spins = 0, 0
+    while sent < #payload and spins < 500 do
+        spins += 1
+        sent = sent + child.stdin:offer(payload:sub(sent + 1))
+    end
+    child:_drop()
+    assert(sent < #payload, "writing stdin without draining the outputs must stall, not finish")
+end
+
+function M.aQuietChildStillHitsItsDeadline(): nil
+    -- The deadline case that a check made only before parking misses: a child producing
+    -- nothing at all, so nothing else ever wakes the wait.
+    local backend = fakeBackend({out = {}, err = {}, exitAfter = nil})
+    local child = spawnOn(backend, {args = {"sleep"}, timeoutms = 50})
+    -- The clock moves while the wait is parked, not before it starts.
+    local handler: any = {
+        park = function(_self: any, waiting: any)
+            local spins = 0
+            while not waiting:ready() do
+                spins += 1
+                backend:advance(20)
+                suspensionHost.poll()
+                if spins > 50 then
+                    error("the deadline never fired", 0)
+                end
+            end
+        end,
+    }
+    local installation = suspensionHost.install(handler)
+    local exit = child:wait()
+    child:_drop()
+    installation:close()
+    assert(exit.timedout, "the deadline fired while suspended")
+    assert(exit.killed, "and killed it")
+end
+
+function M.aDeadlineSignalsOnlyOnceWhileTerminationTakesTime(): nil
+    -- Terminating takes several polls here. A deadline re-enforced every pump would
+    -- keep signalling a process already dying, and a backend that treats each signal as
+    -- a fresh request would never finish.
+    local backend = fakeBackend({out = {}, err = {}, exitAfter = nil})
+    backend.state.killLag = 4
+    backend.state.kills = 0
+    local child = spawnOn(backend, {args = {"stubborn"}, timeoutms = 10})
+    local handler: any = {
+        park = function(_self: any, waiting: any)
+            local spins = 0
+            while not waiting:ready() do
+                spins += 1
+                backend:advance(5)
+                suspensionHost.poll()
+                if spins > 50 then
+                    error("the deadline never resolved", 0)
+                end
+            end
+        end,
+    }
+    local installation = suspensionHost.install(handler)
+    local exit = child:wait()
+    child:_drop()
+    installation:close()
+    assert(exit.timedout, "the deadline fired")
+    testAssert.eq(backend.state.kills, 1, "and asked exactly once, however many polls dying took")
+end
+
+function M.waitsKeepBlockingWhileAKilledChildTakesItsTimeToDie(): nil
+    -- Once the deadline has fired there is nothing left for it to bound: what
+    -- remains of it is negative forever, and a budget still clamped to it would
+    -- turn every wait into a non-blocking poll -- a busy loop until the killed
+    -- child's exit is finally observed.
+    local backend = fakeBackend({out = {}, err = {}, exitAfter = nil})
+    backend.state.killLag = 3
+    local zeroBudgets = 0
+    local baseWait = backend.waitready
+    backend.waitready = function(self: any, interest: any, timeoutms: any)
+        if timeoutms == 0 then
+            zeroBudgets += 1
+        end
+        return baseWait(self, interest, timeoutms)
+    end
+    local child = spawnOn(backend, {args = {"stubborn"}, timeoutms = 30})
+    local exit = child:wait()
+    child:_drop()
+    assert(exit.timedout, "the deadline fired")
+    testAssert.eq(zeroBudgets, 0, "and the waits for the dying child kept their full budget")
+end
+
+function M.dropWaitsForAKilledChildToFinish(): nil
+    -- Terminating takes as long as it takes. Reaping something still dying is asking
+    -- the platform about a state that is still changing.
+    local backend = fakeBackend({out = {}, err = {}, exitAfter = nil})
+    backend.state.killLag = 3
+    local child = spawnOn(backend, {args = {"stubborn"}})
+    child:_drop()
+    assert(backend.state.reaped, "it was reaped")
+    assert(backend.state.exited ~= nil, "and only after it had actually exited, not merely been asked to")
+end
+
+return M

@@ -285,7 +285,7 @@ on `PATH` or uses the executable named by `CBMC`. See
   The trunk push of a commit whose queue run passed keeps only the compiler
   builds, fast checks and fixpoint receipt that save the trunk's caches.
   The C proofs run only when a covered C source or header changes.
-  `tests/tools/repository/cichangeclassifiertest.lua` and
+  `tests/tools/repository/cichangeclassifiertest.nupp` and
   `.github/ci-coverage.json` hold the classifier, the workflow and the test
   groups to one account of what is covered.
 - Land finished work through a pull request into `main`. A ruleset holds

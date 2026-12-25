@@ -1,0 +1,582 @@
+-- The standard library's owners and core typing: cleanup policies, readers,
+-- refusals, wide integers, the string, math, select, pairs and table
+-- libraries, and typed requires.
+local loader: any = require
+local byteapi: any = loader("bytes")
+local testAssert = require("assert")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local native: any = loader("nupp.compiler.native")
+local buildNative: any = loader("nupp.tools.build.native")
+local program: any = loader("program")
+local HERE: any = loader("helpers.paths").tests
+local stdlibcheck = require("tests.helpers.stdlibcheck")
+local sharedEnv = stdlibcheck.env
+local diagsOf = stdlibcheck.diagsOf
+local assertClean = stdlibcheck.assertClean
+
+local M = {}
+
+function M.digestFinalizationConsumesButChecksumReadsDoNot(): nil
+    for _, finalizer in ipairs({"digest()", "hexdigest()"}) do
+        local _, diagnostics = diagsOf(
+            table.concat(
+                {
+                    "local rolling = bytes.digest('sha256'):create()",
+                    "local result = rolling:" .. finalizer,
+                    "rolling:write('too late')",
+                },
+                "\n"
+            )
+        )
+        local ownership = false
+        for _, diagnostic in ipairs(diagnostics) do
+            if diagnostic.line == 3 and diagnostic.code:match("^NUPP26") then
+                ownership = true
+            end
+        end
+        assert(ownership, "finalization must prevent subsequent updates: " .. finalizer)
+    end
+    assertClean(
+        table.concat(
+            {
+                "local sum = bytes.checksum('crc32c'):create()",
+                "local before = sum:value()",
+                "sum:write('still open')",
+                "local after = sum:value()",
+            },
+            "\n"
+        )
+    )
+end
+
+-- Every owner the standard library hands out has a cleanup policy, and
+-- `own.drop` runs it early without adding a public `drop` on each resource.
+local FORMER_DROP_OWNERS: any = {
+    "local owner = bytes.Buffer.create('bytes')",
+    "local source = bytes.Buffer.create('bytes')\nlocal owner = source:reader()",
+    "local owner = io.Reader.of('abcd'):scalar()",
+    "local destination = bytes.Buffer.create(); local owner = destination:writer():scalar()",
+    "local owner = io.Reader.of('one'):lines()",
+    "local owner = assert(io.open('input.bin'))",
+    "local owner = assert(os.mktemp())",
+    "local owner = table.Array.alloc(ffi.typeof<int32>(), 4)",
+    "local struct Row\n    x: int32\nend\nlocal owner = table.Array.alloc(ffi.typeof<Row>(), 4)",
+}
+
+function M.everyStandardOwnerClosesThroughOwnDropAlone(): nil
+    for _, acquire in ipairs(FORMER_DROP_OWNERS) do
+        assertClean(acquire .. "\nown.drop(owner)")
+        -- Read as a field rather than called: a method call on an owner is not
+        -- checked for the member's existence, and a field read is.
+        local got = diagsOf(acquire .. "\nprint(owner.drop)")
+        assert(got:find("NUPP2004", 1, true), "a public drop must not resolve beside close:\n" .. acquire)
+    end
+end
+
+-- A read moves a cursor as a write does, so a reader's reads take it exclusively:
+-- a borrowed reader over a stream and the stream itself cannot both read at once.
+function M.twoLiveReadersOverOneCursorAreRefused(): nil
+    local source = table.concat(
+        {
+            "local stream = assert(io.net.connect({host = '127.0.0.1', port = 9}))",
+            "local view = stream:asreader()",
+            "local first = stream:read(1)",
+            "print(view:read(1), first)",
+        },
+        "\n"
+    )
+    local got = diagsOf(source)
+    assert(got:find("NUPP26%d%d:3"), "a second reader over one cursor must be refused: " .. got)
+    assertClean(
+        table.concat(
+            {
+                "local stream = assert(io.net.connect({host = '127.0.0.1', port = 9}))",
+                "do",
+                "    local view = stream:asreader()",
+                "    print(view:read(1))",
+                "end",
+                "print(stream:read(1))",
+            },
+            "\n"
+        )
+    )
+end
+
+function M.aLineReaderReadTakesNoArguments(): nil
+    local source = "local lines = io.Reader.of('a'):lines()\nprint(lines:read(1))"
+    local got = diagsOf(source)
+    assert(got:find("NUPP", 1, true), "Lines:read takes nothing but the reader: " .. got)
+    assertClean("local lines = io.Reader.of('a'):lines()\nprint(lines:read())")
+end
+
+-- An invalid argument raises with the prefix every other standard module uses.
+function M.memAndUtilRefusalsCarryTheLibraryPrefix(): nil
+    local array = loader("nupp.runtime.standardtable").Array
+    local spans = loader("bytes.span")
+    for label, refused in pairs({
+        heap = function()
+            -- The count is refused before the element type is read.
+            loader("nupp.runtime.standardtable").Array.alloc(nil, -1)
+        end,
+        bytes = function()
+            loader("nupp.runtime.standardtable").Array.bytes(-1)
+        end,
+        span = function()
+            spans.fromcarray(array.scalar(array.int32, 1).pointer, -1)
+        end,
+        indexed = function()
+            loader("bytes.span").range(0, 1)
+        end,
+    }) do
+        local ok, reason = pcall(refused)
+        assert(not ok, label .. " must refuse")
+        assert(tostring(reason):find("nupp: ", 1, true), label .. ": " .. tostring(reason))
+    end
+end
+
+function M.formerResultClosesAnswerNothing(): nil
+    local io = loader("io")
+    local buffer = byteapi.Buffer.create("abc")
+    testAssert.eq(select("#", io.Reader.of("abcd"):scalar():close()), 0, "ScalarReader:close answers nothing")
+    testAssert.eq(select("#", buffer:writer():scalar():close()), 0, "a borrowing ScalarWriter answers nothing")
+    testAssert.eq(buffer:isreleased(), false, "a borrowing scalar writer leaves its buffer open")
+    testAssert.eq(select("#", buffer:close()), 0, "Buffer:close answers nothing")
+    testAssert.eq(select("#", buffer:close()), 0, "a second close is safe")
+end
+
+function M.portableWideIntegersUseFixedOperations(): nil
+    local source = [[
+local a: int64 = 9223372036854775807LL
+local b: int64 = 2LL
+local c = (a + b) * b
+local wide: uint64 = 68719476735
+local bit: uint64 = 4294967296
+local decimal: uint64 = 1.0 as uint64
+local exponent: uint64 = 1e3 as uint64
+local hex: uint64 = 0x1p4 as uint64
+local grouped: uint64 = (4294967296)
+local negative: int64 = -4294967296
+return c < a, c >> 1LL, ~c, wide & bit, decimal + exponent + hex, grouped, negative
+]]
+    local nativeTree = parser.parse(source, "native-int64.nupp")
+    testAssert.eq(#check.check(nativeTree, "native-int64.nupp", sharedEnv), 0, "native int64 checks")
+    local _, _, _, masked, forms, grouped, negative = program.run(nativeTree, "native-int64.nupp")
+    testAssert.eq(masked, 4294967296, "annotated uint64 bitwise result")
+    testAssert.eq(forms, 1017, "integral literal notation materializes at its width")
+    testAssert.eq(grouped, 4294967296, "parentheses preserve width")
+    testAssert.eq(negative, -4294967296, "negative literals preserve width")
+end
+
+function M.wasmViewsLowerThroughTheOpaqueCheckedSurface(): nil
+    local source = [[
+local span = require("bytes.span")
+local array = table.Array
+local struct Sample
+   value: float
+end
+local values = array.newarray(Sample(), 2)
+local writable = values:write()
+writable[1] = Sample(3)
+own.drop(writable)
+local readable = values:read()
+return #readable, readable[1].value
+]]
+    local tree = parser.parse(source, "wasm-view.nupp")
+    testAssert.eq(
+        #check.check(tree, "wasm-view.nupp", sharedEnv, {
+            host = "browser"
+        }),
+        0,
+        "Wasm views check through both required contracts"
+    )
+end
+
+function M.arenaLowersThroughTheStorageContract(): nil
+    local source = table.concat(
+        {
+            "local arena = table",
+            "local struct Sample",
+            "   value: float",
+            "end",
+            "local samples = arena.Pool(Sample, 8)",
+            "local sample = samples:acquire()",
+            "sample.value = 3",
+            "samples:release(sample)",
+            "return samples:used()",
+        },
+        "\n"
+    )
+    sharedEnv.loaded = {}
+    local tree = parser.parse(source, "wasm-arena.nupp")
+    local diags = check.check(tree, "wasm-arena.nupp", sharedEnv, {host = "browser"})
+    testAssert.eq(
+        #diags,
+        0,
+        "an arena checks through the storage contract" .. (diags[1] and (": " .. diags[1].msg) or "")
+    )
+end
+
+function M.aComputedRequireArgumentIsChecked(): nil
+    testAssert.eq(
+        (
+            diagsOf(
+                table.concat(
+                    {"local registry = require('serde.json')", "return require(registry.encodevalue('module.name'))",},
+                    "\n"
+                )
+            )
+        ),
+        "",
+        "a computed name of the right type checks"
+    )
+    testAssert.eq(
+        (
+            diagsOf(
+                table.concat(
+                    {"local registry = require('serde.json')", "return require(registry.absent('data.json'))",},
+                    "\n"
+                )
+            )
+        ),
+        "NUPP2004:2",
+        "a field no value has is reported inside the call"
+    )
+    testAssert.eq((diagsOf("local n: integer = 5\nreturn require(n)")), "NUPP2006:2", "require takes a string")
+    testAssert.eq((diagsOf("return require('serde', 'extra')")), "NUPP2007:1", "and takes one of them")
+end
+
+function M.stringLibrary(): nil
+    assertClean("local s: string = string.format('%d', 3)")
+    testAssert.eq((diagsOf("local n: number = string.format('%d', 3)")), "NUPP2001:1")
+    testAssert.eq((diagsOf("string.formt('%d', 3)")), "NUPP2004:1")
+    assertClean("local a, b = string.find('abc', 'b')\nlocal x: integer? = a")
+end
+
+function M.stringMethods(): nil
+    assertClean("local s: string = ('abc'):sub(1, 2)")
+    assertClean("local s: string = 'abc'\nlocal u: string = s:upper()")
+    testAssert.eq((diagsOf("local s: string = 'abc'\ns:sub('bad')")), "NUPP2006:2")
+end
+
+function M.mathAndBit(): nil
+    assertClean("local n: number = math.floor(1.7)")
+    testAssert.eq((diagsOf("local i: integer = math.floor(1.7)")), "NUPP2001:1")
+    assertClean("local n: number = math.max(1, 2, 3)")
+    testAssert.eq((diagsOf("math.floor('x')")), "NUPP2006:1")
+
+    assertClean("local i: integer = 0xFF & 0x0F")
+    assertClean("local a: int32 = math.i32.andbits(-1, 0x0F)")
+    testAssert.eq((diagsOf("math.i32.andbits(1)")), "NUPP2006:1")
+end
+
+function M.mathRandomOverloadsRequireIntegerBounds(): nil
+    assertClean(
+        table.concat(
+            {
+                "local unit: float = math.random()",
+                "local upper: integer = math.random(10)",
+                "local range: integer = math.random(2, 4)",
+            },
+            "\n"
+        )
+    )
+    testAssert.eq((diagsOf("math.random(4.5)")), "NUPP2125:1")
+    testAssert.eq((diagsOf("math.random(1.5, 4.5)")), "NUPP2125:1")
+    testAssert.eq((diagsOf("math.random(nil, 2)")), "NUPP2125:1")
+
+    local unit = math.random()
+    local upper = math.random(10)
+    local range = math.random(2, 4)
+    assert(type(unit) == "number" and unit >= 0 and unit < 1, "zero bounds return a unit float")
+    assert(upper >= 1 and upper <= 10 and upper == math.floor(upper), "one bound returns an integer")
+    assert(range >= 2 and range <= 4 and range == math.floor(range), "two bounds return an integer")
+    testAssert.eq((pcall as any)(math.random, nil, 2), false, "the rejected nil hole also fails in LuaJIT")
+end
+
+function M.mathMinMaxKeepIntegers(): nil
+    assertClean(
+        table.concat(
+            {
+                "local xs: {string} = {'a', 'b'}",
+                "local n: integer = math.min(#xs, 2)",
+                "local m: integer = math.max(1, n)",
+                "local s: string = xs[math.min(#xs, 2)]",
+            },
+            "\n"
+        )
+    )
+    assertClean("local w: number = math.min(1.5, 2)")
+    testAssert.eq((diagsOf("local bad: integer = math.min(1.5, 2.5)")), "NUPP2001:1")
+    testAssert.eq((diagsOf("math.min('nope', 1)")), "NUPP2116:1")
+end
+
+function M.typedVarargElements(): nil
+    assertClean(
+        table.concat({"local function sum(...: integer): integer", "    return 0", "end", "sum(1, 2, 3)",}, "\n")
+    )
+    testAssert.eq(
+        (
+            diagsOf(
+                table.concat(
+                    {"local function sum(...: integer): integer", "    return 0", "end", "sum(1, 'two')",},
+                    "\n"
+                )
+            )
+        ),
+        "NUPP2006:4"
+    )
+    testAssert.eq((diagsOf("string.char(65, 'B')")), "NUPP2006:1")
+    assertClean(table.concat({"local function anything(...) end", "anything(1, 'two', {})",}, "\n"))
+end
+
+function M.coreFunctions(): nil
+    assertClean("print('hello', 42)")
+    assertClean("local t: string = type({})")
+    assertClean("local n: number? = tonumber('42')")
+    assertClean("local v: number = assert(tonumber('42'))")
+    assertClean("local ok, err = pcall(function() end)\nlocal b: boolean = ok")
+    assertClean("local t = setmetatable({}, {__index = {}})")
+end
+
+function M.everyFeatureRuntimeIsReachableOrRefused(): nil
+    local surface = loader("nupp.compiler.standardsurface")
+    local browser: any = {opts = {}, env = {artifactHost = "browser"}}
+    for _, effect in ipairs(native.effectNames()) do
+        local feature = native.feature(effect)
+        local moduleName = feature.runtimeModule
+        if moduleName ~= nil and not feature.portableRuntime then
+            assert(
+                not surface.reachable(browser, moduleName),
+                (
+                    "%s stages %s for a browser target: "
+                ):format(
+                    effect,
+                    moduleName
+                ) .. "either say portableRuntime, or classify the module so that target cannot reach it"
+            )
+        end
+    end
+end
+
+function M.fileViewFeaturesDecorateTypeOnlyInterfaceIdentities(): nil
+    local file: any = {tag = "nominal", byname = {}}
+    local globals: any = {io = {t = {tag = "shape", byname = {}}}}
+    local effects = native.decorateGlobals(globals, {["io.File"] = file})
+    assert(effects[file] and effects[file].reader == "runtime.file_views")
+    assert(effects[file].writer == "runtime.file_views")
+    assert(file.byname.reader == nil and file.byname.writer == nil, "feature decoration does not mutate the interface")
+    assert(native.decorateGlobals(globals)[file] == nil, "the type is not a runtime namespace value")
+end
+
+function M.parameterOnlyFileViewsCarryTheirRuntimeFeature(): nil
+    local env = envMod.new(HERE .. "/..", {cache = false})
+    for _, method in ipairs({"reader", "writer"}) do
+        local source = (
+            [=[
+local function useFile(exclusive file: io.File): nil
+    local view = file:%s()
+    view:close()
+end
+return useFile
+]=]
+        ):format(method)
+        local parsed = parser.parse(source, "file-view-effects.nupp")
+        testAssert.eq(#parsed.errors, 0)
+        for _, diagnostic in ipairs(check.check(parsed, "file-view-effects.nupp", env) or {}) do
+            testAssert.ne(diagnostic.severity, "error", diagnostic.msg)
+        end
+        assert(parsed.effects["runtime.file_views"], "checking a parameter-only " .. method .. " records its feature")
+        assert(native.expand(parsed.effects)["stdlib.io"], "the view carries its byte-stream runtime")
+    end
+end
+
+function M.reachableStandardFacilitiesHaveRuntimeMetadata(): nil
+    local surface = loader("nupp.compiler.standardsurface")
+    local browser: any = {opts = {}, env = {artifactHost = "browser"}}
+    for moduleName, facility in pairs(surface.all()) do
+        if facility.effect and surface.reachable(browser, moduleName) then
+            local feature = native.feature(facility.effect)
+            assert(feature, moduleName .. " has no runtime metadata for " .. facility.effect)
+            assert(
+                feature.runtimeModule == nil or feature.portableRuntime,
+                moduleName .. " cannot be packaged for the browser"
+            )
+        end
+    end
+end
+
+function M.portableFeatureRuntimesAreReachable(): nil
+    local surface = loader("nupp.compiler.standardsurface")
+    local browser: any = {opts = {}, env = {artifactHost = "browser"}}
+    local seen = 0
+    for _, effect in ipairs(native.effectNames()) do
+        local feature = native.feature(effect)
+        if feature.portableRuntime then
+            seen += 1
+            if feature.runtimeModule ~= nil then
+                assert(
+                    surface.reachable(browser, feature.runtimeModule),
+                    feature.runtimeModule .. " is unreachable in the browser"
+                )
+            else
+                assert(#feature.requires > 0, effect .. " has neither a runtime module nor dependencies")
+                for _, dependency in ipairs(feature.requires) do
+                    assert(native.feature(dependency), effect .. " has an unknown dependency")
+                end
+            end
+        end
+    end
+    assert(seen > 0, "some feature runtime is available in the browser")
+end
+
+function M.removedPegNamespaceDoesNotResolve(): nil
+    local got = diagsOf("return nupp.peg")
+    assert(got:find("NUPP2004", 1, true), got)
+    testAssert.eq(
+        #native.features({
+            ["stdlib.peg"] = true,
+            ["stdlib.peg.compile"] = true
+        }),
+        0,
+        "the removed PEG runtime and compiler are not selectable"
+    )
+end
+
+function M.nativeFeatureOverridesAreTriState(): nil
+    local automatic: any = {["native.tls"] = true, ["native.json"] = true}
+    local resolved = native.resolve(automatic, {tls = false, path = true})
+    assert(not resolved["native.tls"], "false removes a detected feature")
+    assert(resolved["native.json"], "an absent override remains automatic")
+    assert(resolved["runtime.path"], "true adds an undetected feature")
+
+    local external = buildNative.sourceEffects("local json = require('serde.json')", "rock.lua", sharedEnv)
+    assert(external["native.json"], "bundled Lua contributes its native effects")
+end
+
+function M.selectOverloadsSeparateCountFromPackSelection(): nil
+    assertClean(
+        table.concat(
+            {
+                "local count: integer = select('#', 1, 'two', true)",
+                "local text, flag = select(2, 1, 'two', true)",
+                "local s: string = text",
+                "local b: boolean = flag",
+            },
+            "\n"
+        )
+    )
+    testAssert.eq((diagsOf("select('bad', 1, 2)")), "NUPP2125:1")
+
+    testAssert.eq(select("#", 1, "two", true), 3, "the count overload matches LuaJIT")
+    local text, flag = select(2, 1, "two", true)
+    testAssert.eq(text, "two", "the numeric overload starts at its index")
+    testAssert.eq(flag, true, "and preserves the rest of the pack")
+    testAssert.eq((pcall as any)(select, "bad", 1, 2), false, "the rejected selector also fails in LuaJIT")
+end
+
+function M.collectgarbageOverloadsTrackResultKinds(): nil
+    assertClean(
+        table.concat(
+            {
+                "local collected: number = collectgarbage()",
+                "local size: number = collectgarbage('count')",
+                "local oldPause: integer = collectgarbage('param', 'pause', 200)",
+                "local stepped: boolean = collectgarbage('step', 0)",
+                "local running: boolean = collectgarbage('isrunning')",
+            },
+            "\n"
+        )
+    )
+    testAssert.eq((diagsOf("collectgarbage('unknown')")), "NUPP2125:1")
+
+    testAssert.eq(type(collectgarbage()), "number", "the default collection reports a number")
+    testAssert.eq(type(collectgarbage("count")), "number", "count reports a number")
+    testAssert.eq(type(collectgarbage("step", 0)), "boolean", "step reports a boolean")
+    testAssert.eq(type(collectgarbage("isrunning")), "boolean", "isrunning reports a boolean")
+    testAssert.eq((pcall as any)(collectgarbage, "unknown"), false, "the rejected operation also fails in LuaJIT")
+end
+
+function M.pairsTyping(): nil
+    assertClean(
+        table.concat(
+            {
+                "local m: {[string]: number} = {}",
+                "for k, v in pairs(m) do",
+                "   local s: string = k",
+                "   local n: number = v",
+                "end",
+            },
+            "\n"
+        )
+    )
+    assertClean(
+        table.concat(
+            {
+                "local list: {string} = {}",
+                "for i, s in ipairs(list) do",
+                "   local n: integer = i",
+                "   local t: string = s",
+                "end",
+            },
+            "\n"
+        )
+    )
+    testAssert.eq(
+        (
+            diagsOf(
+                table.concat(
+                    {"local m: {[string]: number} = {}", "for k, v in pairs(m) do", "   local n: number = k", "end",},
+                    "\n"
+                )
+            )
+        ),
+        "NUPP2001:3"
+    )
+end
+
+function M.tableLibrary(): nil
+    assertClean("local t: {number} = {}\ntable.insert(t, 5)")
+    assertClean("local s: string = table.concat({'a', 'b'}, ',')")
+    assertClean("local t = table.new(16, 0)")
+    assertClean("local t = table.new(16, 0)\ntable.clear(t)")
+    testAssert.eq((diagsOf("table.clear = function() end")), "NUPP2009:1")
+end
+
+function M.moduleRequireTyped(): nil
+    assertClean(
+        table.concat(
+            {"local geom = require('fixtures.geom')", "local p = geom.make(1, 2)", "local d: number = geom.dist2(p)",},
+            "\n"
+        )
+    )
+    testAssert.eq(
+        (diagsOf(table.concat({"local geom = require('fixtures.geom')", "geom.make('a', 2)",}, "\n"))),
+        "NUPP2006:2"
+    )
+    testAssert.eq(
+        (diagsOf(table.concat({"local geom = require('fixtures.geom')", "geom.nope()",}, "\n"))),
+        "NUPP2004:2"
+    )
+end
+
+function M.moduleRequiresCheckedCBinding(): nil
+    assertClean(
+        [[
+local clib = require("fixtures.clib")
+local length = clib.length
+local direct: uint64 = clib.length("Nupp")
+local aliased: uint64 = length("Nupp")
+]]
+    )
+    testAssert.eq((diagsOf("local clib = require('fixtures.clib')\nclib.length(42)")), "NUPP2006:2")
+    testAssert.eq((diagsOf("local clib = require('fixtures.clib')\nclib.strlen('hi')")), "NUPP2004:2")
+end
+
+function M.anUnresolvedModuleIsUnknown(): nil
+    testAssert.eq((diagsOf("local value: number = require('no.such.module')")), "NUPP2001:1")
+    assertClean("local value = require('no.such.module') as number")
+end
+
+return M

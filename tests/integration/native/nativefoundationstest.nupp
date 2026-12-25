@@ -1,0 +1,38 @@
+-- Whole-plan acceptance with native compilation absent: one ordinary
+-- system-shaped source exercises every independent foundation and answers
+-- what it computed.
+local test = require("assert")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local fragment: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local program: any = loader("program")
+local HERE = tostring(loader("helpers.paths").tests)
+local M = {}
+
+function M.ordinaryTecsShapedSourceRuns(): nil
+    local path = HERE .. "/fixtures/native_foundations.nupp"
+    local input = io.open(path, "rb")
+    if input == nil then
+        error("no fixture at " .. path)
+    end
+    local parsed = parser.parse(input:read("*a"), path)
+    input:close()
+    test.eq(#parsed.errors, 0, tostring(parsed.errors[1] and parsed.errors[1].msg))
+    local env = envMod.new(HERE .. "/..", {cache = false})
+    for _, diagnostic in ipairs(
+        fragment.check(parsed, path, env, {
+            moduleName = "tests.fixtures.native_foundations"
+        })
+    ) do
+        test(diagnostic.severity ~= "error", tostring(diagnostic.code) .. ": " .. tostring(diagnostic.msg))
+    end
+    local module = program.run(parsed, "tests.fixtures.native_foundations", path)
+
+    local x, flags = module.run()
+    -- fma(0, 2, binary32(0.1)) is binary32(0.1) exactly.
+    test.eq(x, 0.10000000149011612, "the binary32 result")
+    test.eq(tonumber(flags), 8, "the checked slice updates its last element")
+end
+
+return M

@@ -1,0 +1,26 @@
+-- The allocator contract package (tests/fixtures/allocator-contract): growable
+-- storage over both providers, matching cleanup for a system arena and a
+-- limit, and a block that cannot close while a view of it is live.
+local test = require("assert")
+local loader: any = require
+local project: any = loader(
+    "helpers.contractproject"
+).open(loader("helpers.paths").absoluteTests .. "/fixtures/allocator-contract")
+local M = {}
+
+function M.growableStorageUsesBothProviders(): nil
+    project.run("src/main.nupp")
+end
+
+function M.systemArenaAndLimitUseMatchingCleanup(): nil
+    project.run("src/providers.nupp")
+end
+
+function M.blockCannotCloseWhileItsViewIsLive(): nil
+    local ok, diagnostics = project.check({"invalid/borrowafterclose.nupp"})
+    test(not ok, "expected the live view to prevent closing the block")
+    test.eq(#diagnostics, 1, "expected one diagnostic")
+    test.eq(diagnostics[1].code, "NUPP2602", tostring(diagnostics[1].message))
+end
+
+return M
