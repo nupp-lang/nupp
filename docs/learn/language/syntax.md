@@ -114,6 +114,51 @@ local text = reader:read(4096) or return
 See [exit-suffixes.md](exit-suffixes.md) for what the operand must look like and
 what `or return` forwards.
 
+### Counting loops
+
+`for i in range(n)` counts from 0 to `n - 1`, and runs no iteration when `n` is
+zero or less. It compiles to the numeric loop `for i = 0, n - 1`, so it costs
+nothing more:
+
+```nupp
+for i in range(3) do
+    print(i)   --> 0, 1, 2
+end
+```
+
+The count is an integer, read once before the loop starts. `range` is not a
+function: it means this only as the whole header of a `for`, and a variable
+named `range` that is in scope is used instead. `for i = first, last` still
+includes both of its bounds.
+
+### One declaration per scope
+
+A scope declares a name once, so a search for the name finds one declaration.
+A second `local` of it in the same block is an error, as is one in a function's
+body that repeats a parameter:
+
+```nupp:fragment
+local size = 1
+local size = size * 2   -- NUPP2159
+```
+
+Assign to the variable, or give the new value its own name. An inner block may
+still declare a name that an outer block holds, and `_` may be declared any
+number of times.
+
+### Comparing a negated value
+
+`not` applies before a comparison, so Lua reads `not a == b` as `(not a) == b`.
+A `.nupp` file refuses it and asks for the parentheses that say which is meant:
+
+```nupp:fragment
+if not (a == b) then   -- a and b differ
+    retry()
+end
+```
+
+The same goes for `~=`, `<`, `<=`, `>`, `>=` and `is`.
+
 ### Numerals and named varargs
 
 Underscores separate digits, the `LL` and `ULL` suffixes make a 64-bit

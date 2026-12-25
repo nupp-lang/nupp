@@ -504,7 +504,7 @@ its default unless a measurement in that spec gives a reason to change it:
 | GPU subset | Plain data only: no collected heap, closures or strings | WebGPU kernels |
 | Hot reload | Bodies change freely; a type change needs a migration | Hot reload |
 | Integer `/` | Defined only on floats; `//` and `%` are floor division and modulo on both | Editions phase 1 |
-| Half-open ranges | The numeric `for` keeps inclusive bounds; a half-open range form is a separate proposal | Editions phase 1 |
+| Half-open ranges | The numeric `for` keeps inclusive bounds; `for i in range(n)` counts 0 to `n - 1`, and compiles to that loop | Editions phase 1 |
 
 ### Rejected alternatives
 
