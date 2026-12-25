@@ -24,7 +24,7 @@ local groups = {
 
     -- Fixtures whose inputs come from outside the repository. Kept nameable
     -- because a configured corpus used to be absent and silently skipped.
-    ["external-corpus"] = {"corpustest", "importctest", "xmlconformancetest"},
+    ["external-corpus"] = {"importctest", "xmlconformancetest"},
 
     -- The Rust-native platform boundary: resource owners, the aggregate C ABI,
     -- and C consumers of the executable and embedding SDKs.
@@ -210,9 +210,9 @@ aotsimdconditiontest aotsymboltest aotvectorfieldtest apiidentitytest
 effectregiontest effecttransporttest eventschecktest ownershiptest comptimetest
 deriveprovidertest materializeirtest cdeftest cheadertest importctest
 perfbudgettest cachestamptest declaredmoduletest incrementaltest edgestest parallelchecktest
-preludecachetest projectlinktest projecttest targetprofiletest annotatedluatest
+preludecachetest projectlinktest projecttest targetprofiletest
 fixedwidthtest browserhosttest browserprovidertest browserworkerstest lua51compattest
-corpustest evalstest selfhosttest timerstest fleettest
+evalstest selfhosttest timerstest fleettest
 lpegtest ffitest nativefoundationstest profiletest
 providerconformancetest spirepresentationtest hotreloadguaranteetest hotreloadtest generatedloadtest
 runtimetest simdapiidentitytest simdequivalencedrivertest simdequivalencetest simdfixedlanestest
@@ -267,7 +267,6 @@ scopes.suitebudgetstest = "component"
 scopes.testprocesslinttest = "component"
 scopes.resultliststest = "integration"
 scopes.handlerordertest = "integration"
-scopes.luaparitytest = "integration"
 scopes.snapshotresourcetest = "integration"
 scopes.snapshotrecordtest = "integration"
 scopes.snapshotstoragetest = "integration"
@@ -909,13 +908,9 @@ sdlwindowtest
 )
 requires(
     "core",
-    "table.pack, warn, load's environment, the failing frame under a handler and unsigned text, which only the core has",
+    "warn, the failing frame under a handler and unsigned text, which only the core has",
     [[
 handlerordertest/theHandlerSeesTheFailingFrame
-luaparitytest/aChunkGivenAnEnvironmentReadsAndWritesOnlyIt
-luaparitytest/aLibraryFunctionAnsweringNothingGivesNoValues
-luaparitytest/tablePackCountsItsValuesNilsIncluded
-luaparitytest/tableUnpackGivesItsRange
 unsignedtexttest
 ]]
 )

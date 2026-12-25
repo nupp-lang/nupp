@@ -261,7 +261,7 @@ graph TD
     - Every section of the five rewrite contracts has at least one case under `tests/conformance/`, and the whole suite runs within 60 s on the hosted Linux arm64 runner.
     - Every case the current core fails is `pending`, and the report lists the pending count by member spec.
 - [ ] `suite-reset-port` Retire, port and merge the suites (**PHASE**) (**PARALLEL**)
-  - [ ] `suite-reset-retire` Delete the retired suites
+  - [x] `suite-reset-retire` Delete the retired suites
     - No suite marked `retire` remains under `tests/`, and the triage record lists none.
   - [ ] `suite-reset-port-kept` Port the kept Lua suites to Nupp
     - Every suite marked `port` is a Nupp suite of direct calls within its budget, and the Lua original is deleted.

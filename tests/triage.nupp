@@ -43,7 +43,6 @@ absoluteentrytest             | port        | -                     | the tools:
 allocatorcontracttest         | port        | -                     | the standard library: growable storage uses both providers; system arena and limit use matching cleanup
 allowtest                     | port        | -                     | the checker: prelude warnings do not become type errors; every diagnostic carries a severity
 analysisquerytest             | port        | -                     | the project model: its cases
-annotatedluatest              | retire      | -                     | annotated `.lua` input read as typed facts; `.lua` is plain Lua and the typed layer is refused in it
 annotationtest                | port        | -                     | the parser: policy annotations compose across types declarations members and regions; type qualifiers preserve borrowed function results
 apiidentitytest               | port        | -                     | the checker: canonicalizes only registered public identities; preserves one nominal and one evaluator library; drop the process starts a direct call can replace
 apishortnamestest             | port        | -                     | the checker: short math names keep the existing functions and contracts; soa alloc keeps the existing allocation operation
@@ -143,7 +142,6 @@ coreopcodeidstest             | retire-with | stencil-tier          | holds the 
 corepiecetest                 | retire-with | stencil-tier          | builds the current core's module pieces of untyped bytecode, which stencil-tier deletes
 coretaskownershiptest         | retire-with | optimizing-tier       | checks task-owned cleanups through the old route's graph and tagged profile, which optimizing-tier deletes
 corewarnlogtest               | retire-with | collector-and-barrier | routes the current core's `__gc` finalizer warnings, which collector-and-barrier deletes
-corpustest                    | retire      | -                     | the superset oracle: real-world untyped Lua parses and round-trips, which no longer holds without Lua compatibility
 coveragereporttest            | port        | -                     | the tools: What the coverage report says about a run, from the two files a run leaves; drop the process starts a direct call can replace
 coveragetest                  | port        | -                     | the tools: The report is deliberately static: exercise it as a user does, through the public command, and inspect the artifacts rather than reaching into its implementation; drop the process starts a direct call can replace
 declarationstest              | keep        | -                     | the typed core's generator: numbering, refusals, binding times and the checked-in opcode table
@@ -255,7 +253,6 @@ librarytextstest              | retire-with | stencil-tier          | holds the 
 logtest                       | port        | -                     | the standard library: severity contains only emitted levels; writer sink carries the writer ownership
 lspclitest                    | port        | -                     | the tools: Command-line semantic operations, driven through the real launcher; keeps the process starts that test stdout and stderr
 lsptest                       | port        | -                     | the tools: Exercises framed JSON-RPC against LSP sessions and the stdio server; keeps the process starts that test stdout and stderr
-luaparitytest                 | retire      | -                     | Lua 5.5 behaviours a plain chunk keeps on every runtime: Lua parity the language core gives up
 materializeirtest             | port        | -                     | comptime and derive: renders a direct value without source fragments; renders a hygienic factory on one line; drop the process starts a direct call can replace
 materializeobservetest        | port        | -                     | comptime and derive: collections keep their own source context; public records omit cache payloads
 mathnamespacetest             | port        | -                     | the standard library: unsupported math members are rejected as calls and values; final math calls keep the existing numeric contracts

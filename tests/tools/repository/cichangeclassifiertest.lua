@@ -1535,7 +1535,7 @@ function M.aSuiteOnlyChangeRunsItsSuitesBesideTheGates()
             many[index] = "suite" .. index .. "test"
         end
         test.eq(#composer.changedSuites(platform, many, groups) - gates, composer.SLICE_LEGS)
-        test.eq(composer.changedSuites(platform, {"corpustest"}, groups), nil, "the external corpus runs every lane")
+        test.eq(composer.changedSuites(platform, {"importctest"}, groups), nil, "the external corpus runs every lane")
         test.eq(composer.changedSuites(platform, {"benchrunnertest"}, groups), nil, "measurements run every lane")
         test.eq(composer.changedSuites(platform, {"petieruptest"}, groups), nil, "tier-up uses its grouped gate")
     end
