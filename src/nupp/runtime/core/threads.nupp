@@ -794,8 +794,19 @@ local function resumableResult(kind: uint64): boolean
         or kind == frames.PROTECTED_PACK_DESTINATION
 end
 
+-- Whether the instruction before `resume` yields into `slot`: the library
+-- call `coroutine.yield`, or a typed function's `YIELD.V`, whose operand
+-- `a` is the slot its resume pack lands in.
 local function yieldAt(code: uint64, resume: uint64, slot: uint64, count: uint64): boolean
-    return libraryAt(code, resume, slot, count, librarycalls.COROUTINE_YIELD)
+    if libraryAt(code, resume, slot, count, librarycalls.COROUTINE_YIELD) then
+        return true
+    end
+    if resume == 0ULL or resume >= count then
+        return false
+    end
+    local prev = native.pointer(code + (resume - 1ULL) * INSTRUCTION)
+
+    return native.word(native.load8(prev, 0)) == opcodes.TYPED_YIELD_V and native.word(native.load8(prev, 1)) == slot
 end
 
 local function valueAt(pack: uint64, key: uint64): uint64
