@@ -3,14 +3,15 @@
 -- what tests/fixtures/sdl3/abi.c printed from the pinned headers; without it
 -- the layout case is skipped, and NUPP_REQUIRE_SDL3 makes that a failure.
 local assertions = require("assert")
-local json = require("nupp.codec.json.provider")
-local sdl = require("nupp.runtime.provider.sdl")
-local sdlruntime = require("nupp.runtime.provider.sdlruntime")
-local sdlvideo = require("nupp.runtime.provider.sdlvideo")
+local loader: any = require
+local json: any = loader("nupp.codec.json.provider")
+local sdl: any = loader("nupp.runtime.provider.sdl")
+local sdlruntime: any = loader("nupp.runtime.provider.sdlruntime")
+local sdlvideo: any = loader("nupp.runtime.provider.sdlvideo")
 
 local M = {}
 
-function M.layoutsMatchThePinnedHeaders()
+function M.layoutsMatchThePinnedHeaders(): nil
     local path = os.getenv("NUPP_SDL3_ABI")
     if path == nil or path == "" then
         local required = os.getenv("NUPP_REQUIRE_SDL3")
@@ -37,7 +38,7 @@ function M.layoutsMatchThePinnedHeaders()
     end
 end
 
-function M.constantsMatchThePinnedHeaders()
+function M.constantsMatchThePinnedHeaders(): nil
     local path = os.getenv("NUPP_SDL3_ABI")
     if path == nil or path == "" then
         local required = os.getenv("NUPP_REQUIRE_SDL3")
@@ -57,13 +58,13 @@ function M.constantsMatchThePinnedHeaders()
     end
 end
 
-function M.theEventUnionHasSdl3sSize()
+function M.theEventUnionHasSdl3sSize(): nil
     local layout = sdl.layoutinfo().SDL_Event
     assert(layout.size == 128 and layout.alignment == 8)
     assert(layout.fields.type == 0 and layout.fields.user == 0)
 end
 
-function M.theVersionFloorIsThreeFourZero()
+function M.theVersionFloorIsThreeFourZero(): nil
     assert(sdl.supported(3004000))
     assert(sdl.supported(3004022))
     assert(not sdl.supported(3002012))
@@ -72,7 +73,7 @@ end
 
 -- Loading the bindings and the runtime module, and pumping with nothing
 -- held, opens no SDL3 library. On Linux the process's own mappings show it.
-function M.aHeadlessProgramLoadsNoSdl3Library()
+function M.aHeadlessProgramLoadsNoSdl3Library(): nil
     assert(sdlruntime.holds(sdl.INIT_EVENTS) == 0)
     assert(sdlruntime.pump() == 0)
     assert(not sdl.isopen())

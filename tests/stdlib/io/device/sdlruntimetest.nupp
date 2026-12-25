@@ -3,18 +3,19 @@
 -- Without the library the live case is skipped, and NUPP_REQUIRE_SDL3 makes
 -- that a failure.
 local assertions = require("assert")
-local sdl = require("nupp.runtime.provider.sdl")
-local sdlruntime = require("nupp.runtime.provider.sdlruntime")
+local loader: any = require
+local sdl: any = loader("nupp.runtime.provider.sdl")
+local sdlruntime: any = loader("nupp.runtime.provider.sdlruntime")
 
 local M = {}
 
-local function rejects(body, message)
+local function rejects(body: any, message: any)
     local ok, problem = pcall(body)
     assert(not ok, "expected rejection containing " .. message)
     assert(tostring(problem):find(message, 1, true), tostring(problem))
 end
 
-local function set(name)
+local function set(name: any)
     local value = os.getenv(name)
     return value ~= nil and value ~= ""
 end
@@ -26,16 +27,16 @@ local function live()
     end
 end
 
-local function event(kind)
+local function event(kind: any)
     return sdl.newevent(kind)
 end
 
 local function nothing()
 end
 
-function M.anEventGoesToTheSourceWhoseRangeHoldsItsType()
+function M.anEventGoesToTheSourceWhoseRangeHoldsItsType(): nil
     local seen = {}
-    local unroute = sdlruntime.route(0x9000, 0x9001, function(value)
+    local unroute = sdlruntime.route(0x9000, 0x9001, function(value: any)
         seen[#seen + 1] = sdl.eventtype(value)
     end)
     assert(sdlruntime.dispatch(event(0x9001)))
@@ -45,7 +46,7 @@ function M.anEventGoesToTheSourceWhoseRangeHoldsItsType()
     assert(#seen == 1 and seen[1] == 0x9001)
 end
 
-function M.overlappingAndEmptyRoutesAreRefused()
+function M.overlappingAndEmptyRoutesAreRefused(): nil
     local unroute = sdlruntime.route(0x9100, 0x9110, nothing)
     rejects(
         function()
@@ -63,7 +64,7 @@ function M.overlappingAndEmptyRoutesAreRefused()
     sdlruntime.route(0x9110, 0x9120, nothing)()
 end
 
-function M.aSubsystemThatIsNotHeldCannotBeReleased()
+function M.aSubsystemThatIsNotHeldCannotBeReleased(): nil
     rejects(
         function()
             sdlruntime.release(sdl.INIT_GAMEPAD)
@@ -74,7 +75,7 @@ end
 
 -- The keeper only sets a flag; the state changes at the next drain, and an
 -- event that is not a lifecycle one sets nothing.
-function M.theDriverReadsASetLifecycleFlagAtItsNextDrain()
+function M.theDriverReadsASetLifecycleFlagAtItsNextDrain(): nil
     sdlruntime.keep(event(sdl.EVENT_QUIT))
     sdlruntime.pump()
     local before = sdlruntime.lifecycle()
@@ -93,7 +94,7 @@ end
 -- The events subsystem starts with no video, a pushed event is pumped and
 -- routed to its source, and a pushed lifecycle event reaches the keeper SDL3
 -- runs as its event watch.
-function M.theEventsSubsystemPumpsAndRoutesAPushedEvent()
+function M.theEventsSubsystemPumpsAndRoutesAPushedEvent(): nil
     live()
     sdlruntime.acquire(sdl.INIT_EVENTS)
     assert(sdl.isopen())
@@ -101,7 +102,7 @@ function M.theEventsSubsystemPumpsAndRoutesAPushedEvent()
     assert(sdl.wasinit(sdl.INIT_VIDEO) == 0)
     local kind = sdl.registerevents(1)
     local codes = {}
-    local unroute = sdlruntime.route(kind, kind, function(value)
+    local unroute = sdlruntime.route(kind, kind, function(value: any)
         codes[#codes + 1] = sdl.usercode(value)
     end)
     sdl.pushevent(sdl.userevent(kind, 7))

@@ -3,13 +3,14 @@
 -- the tasks that share the main thread's scheduler. Without the library the
 -- cases are skipped, and NUPP_REQUIRE_SDL3 makes that a failure.
 local assertions = require("assert")
-local sdl = require("nupp.runtime.provider.sdl")
-local sdlruntime = require("nupp.runtime.provider.sdlruntime")
-local tasks = require("coroutine")
+local loader: any = require
+local sdl: any = loader("nupp.runtime.provider.sdl")
+local sdlruntime: any = loader("nupp.runtime.provider.sdlruntime")
+local tasks: any = loader("coroutine")
 
 local M = {}
 
-local function set(name)
+local function set(name: any)
     local value = os.getenv(name)
     return value ~= nil and value ~= ""
 end
@@ -23,7 +24,7 @@ end
 
 -- Lets the other tasks on this thread run until `done` holds, and fails when
 -- it does not within ten seconds.
-local function until_(done, what)
+local function until_(done: any, what: any)
     local deadline = os.monotonic() + 10000
     while not done() do
         assert(os.monotonic() < deadline, "timed out waiting for " .. what)
@@ -32,7 +33,7 @@ local function until_(done, what)
 end
 
 -- Holds the events subsystem for the extent of `body`.
-local function withEvents(body)
+local function withEvents(body: any)
     sdlruntime.acquire(sdl.INIT_EVENTS)
     local ok, problem = pcall(body)
     sdlruntime.release(sdl.INIT_EVENTS)
@@ -41,13 +42,14 @@ local function withEvents(body)
     end
 end
 
--- base-passes: the Test strength job has no SDL3 library, so it skips; the SDL3 jobs run it live
-function M.theWindowlessPumpDrainsAPushedEventWhileAnotherTaskRuns()
+-- base-passes: the Test strength job has no SDL3 library, so it skips; the SDL3 jobs
+-- run it live
+function M.theWindowlessPumpDrainsAPushedEventWhileAnotherTaskRuns(): nil
     live()
     withEvents(function()
         local kind = sdl.registerevents(1)
         local seen = {}
-        local unroute = sdlruntime.route(kind, kind, function(event)
+        local unroute = sdlruntime.route(kind, kind, function(event: any)
             seen[#seen + 1] = sdl.usercode(event)
         end)
         local attachment = sdlruntime.attach()
@@ -56,20 +58,26 @@ function M.theWindowlessPumpDrainsAPushedEventWhileAnotherTaskRuns()
         local finished = false
         scope:spawn(function()
             while not finished do
-                counted = counted + 1
+                counted += 1
                 tasks.sleep(1)
             end
         end)
         sdl.pushevent(sdl.userevent(kind, 42))
-        until_(function()
-            return #seen == 1
-        end, "the pump to drain the event")
+        until_(
+            function()
+                return #seen == 1
+            end,
+            "the pump to drain the event"
+        )
         assert(seen[1] == 42)
         -- The pump keeps draining, and the other task keeps running between drains.
         local drained, countedBefore = sdlruntime.windowlessdrained(), counted
-        until_(function()
-            return sdlruntime.windowlessdrained() >= drained + 3
-        end, "three more drains")
+        until_(
+            function()
+                return sdlruntime.windowlessdrained() >= drained + 3
+            end,
+            "three more drains"
+        )
         assert(counted > countedBefore, "another task ran while the pump waited")
         finished = true
         scope:close()
@@ -79,13 +87,14 @@ function M.theWindowlessPumpDrainsAPushedEventWhileAnotherTaskRuns()
     end)
 end
 
--- base-passes: the Test strength job has no SDL3 library, so it skips; the SDL3 jobs run it live
-function M.aSourceThatRaisesInTheWindowlessPumpLeavesItRunning()
+-- base-passes: the Test strength job has no SDL3 library, so it skips; the SDL3 jobs
+-- run it live
+function M.aSourceThatRaisesInTheWindowlessPumpLeavesItRunning(): nil
     live()
     withEvents(function()
         local kind = sdl.registerevents(1)
         local seen = {}
-        local unroute = sdlruntime.route(kind, kind, function(event)
+        local unroute = sdlruntime.route(kind, kind, function(event: any)
             local code = sdl.usercode(event)
             if code == 1 then
                 error("the source failed", 0)
@@ -95,21 +104,28 @@ function M.aSourceThatRaisesInTheWindowlessPumpLeavesItRunning()
         local attachment = sdlruntime.attach()
         sdl.pushevent(sdl.userevent(kind, 1))
         sdl.pushevent(sdl.userevent(kind, 2))
-        until_(function()
-            return #seen == 1
-        end, "the pump to drain the event after the one that raised")
+        until_(
+            function()
+                return #seen == 1
+            end,
+            "the pump to drain the event after the one that raised"
+        )
         assert(seen[1] == 2)
         sdl.pushevent(sdl.userevent(kind, 3))
-        until_(function()
-            return #seen == 2
-        end, "the pump to drain a later event")
+        until_(
+            function()
+                return #seen == 2
+            end,
+            "the pump to drain a later event"
+        )
         attachment:detach()
         unroute()
     end)
 end
 
--- base-passes: the Test strength job has no SDL3 library, so it skips; the SDL3 jobs run it live
-function M.thePumpStopsWhenTheLastSubsystemIsReleased()
+-- base-passes: the Test strength job has no SDL3 library, so it skips; the SDL3 jobs
+-- run it live
+function M.thePumpStopsWhenTheLastSubsystemIsReleased(): nil
     live()
     sdlruntime.acquire(sdl.INIT_EVENTS)
     local attachment = sdlruntime.attach()
@@ -123,8 +139,9 @@ function M.thePumpStopsWhenTheLastSubsystemIsReleased()
     sdlruntime.release(sdl.INIT_EVENTS)
 end
 
--- base-passes: the Test strength job has no SDL3 library, so it skips; the SDL3 jobs run it live
-function M.thePumpMovesToTheNextOldestHandleWhenItsOwnerCloses()
+-- base-passes: the Test strength job has no SDL3 library, so it skips; the SDL3 jobs
+-- run it live
+function M.thePumpMovesToTheNextOldestHandleWhenItsOwnerCloses(): nil
     live()
     withEvents(function()
         local first = sdlruntime.attach()
@@ -140,14 +157,18 @@ function M.thePumpMovesToTheNextOldestHandleWhenItsOwnerCloses()
     end)
 end
 
--- base-passes: the Test strength job has no SDL3 library, so it skips; the SDL3 jobs run it live
-function M.aFrameLoopThatPumpsStopsTheWindowlessPumpAndItStartsAgainWhenNoneDoes()
+-- base-passes: the Test strength job has no SDL3 library, so it skips; the SDL3 jobs
+-- run it live
+function M.aFrameLoopThatPumpsStopsTheWindowlessPumpAndItStartsAgainWhenNoneDoes(): nil
     live()
     withEvents(function()
         local attachment = sdlruntime.attach()
-        until_(function()
-            return sdlruntime.windowlessdrained() > 0
-        end, "the pump to drain with no frame loop")
+        until_(
+            function()
+                return sdlruntime.windowlessdrained() > 0
+            end,
+            "the pump to drain with no frame loop"
+        )
         -- A frame loop: it pumps more often than the interval.
         local settled = sdlruntime.windowlessdrained()
         local loopEnds = os.monotonic() + 20 * sdlruntime.PUMP_INTERVAL_MS
@@ -158,9 +179,12 @@ function M.aFrameLoopThatPumpsStopsTheWindowlessPumpAndItStartsAgainWhenNoneDoes
         assert(sdlruntime.windowlessdrained() <= settled + 1, "the windowless pump drained while a frame loop pumped")
         -- The loop stops pumping.
         local stopped = sdlruntime.windowlessdrained()
-        until_(function()
-            return sdlruntime.windowlessdrained() > stopped
-        end, "the windowless pump to start again")
+        until_(
+            function()
+                return sdlruntime.windowlessdrained() > stopped
+            end,
+            "the windowless pump to start again"
+        )
         attachment:detach()
     end)
 end
