@@ -48,6 +48,10 @@ It checks:
 - placement provenance on every store: a store names its destination's
   storage class, its object operand is a slot of that class, and a store into
   a collected object holds no `ref.frame`, `ref.region` or `ref.owned` slot;
+  each `NEW.<CLASS>` defines a `ref.<class>` slot; `MOV.V` copies a frame,
+  region or owned reference only into a slot of its own kind; and
+  `SPANSET.V` stores one only into a span held in a frame, region or owned
+  slot, since a span in any other may be collected;
 - each bounds-fact citation, re-derived from the bytecode alone;
 - that each struct range lies in the frame and overlaps no other, and each
   cleanup releases a slot that can be released: an affine value's `ref.owned`
@@ -487,6 +491,62 @@ local function store(fn: Function, item: Decoded): nil
     end
 end
 
+-- The storage class each allocation opcode places its object in, which the
+-- value slot it defines must be a reference of
+-- (specs/design/planning/rewrite-core/placement-and-collector.md#storage-classes).
+const PLACES: {
+    [string]: string
+} = {["NEW.FRAME"] = "frame", ["NEW.REGION"] = "region", ["NEW.OWNED"] = "owned", ["NEW.GC"] = "gc"}
+
+-- The kind of value slot `slot`.
+local function kindOf(fn: Function, slot: integer): string
+    return fn.layout.kinds[slot + 1] as string
+end
+
+-- Checks that the allocation `item` defines a slot of the class it places
+-- its object in.
+local function allocation(fn: Function, item: Decoded): nil
+    local class = PLACES[item.opcode.name]
+    if class == nil then
+        return nil
+    end
+    local slot = operand(item, find(item, "v", "def", 0))
+    local kind = kindOf(fn, slot)
+    if kind ~= "ref." .. class then
+        local article = class == "owned" and "an" or "a"
+        refuse(fn, item.at, ("places %s %s object in value slot %d, a %s slot"):format(article, class, slot, kind))
+    end
+end
+
+-- Checks that the copy `item` keeps a frame, region or owned reference in a
+-- slot of its own class, so no later store finds it in a slot of another.
+local function copy(fn: Function, item: Decoded): nil
+    local from = operand(item, find(item, "v", "use", 0))
+    local to = operand(item, find(item, "v", "def", 0))
+    local held = kindOf(fn, from)
+    local kind = kindOf(fn, to)
+    if UNCOLLECTED[held] and kind ~= held then
+        refuse(
+            fn,
+            item.at,
+            ("copies value slot %d, a %s slot, into value slot %d, a %s slot"):format(from, held, to, kind)
+        )
+    end
+end
+
+-- Checks that the element store `item` puts no frame, region or owned
+-- reference into a span that may be collected: one in a slot that is not a
+-- frame, region or owned reference itself.
+local function elementStore(fn: Function, item: Decoded): nil
+    local span = operand(item, find(item, "v", "use", 0))
+    local value = operand(item, #item.opcode.fields)
+    local held = kindOf(fn, value)
+    local kind = kindOf(fn, span)
+    if UNCOLLECTED[held] and not UNCOLLECTED[kind] then
+        refuse(fn, item.at, ("stores value slot %d, a %s slot, into a span in a %s slot"):format(value, held, kind))
+    end
+end
+
 -- The value of the constant integer slot `slot` the loop at `loop` reads, or
 -- nil when it is not one.
 local function constant(pass: Pass, slot: integer, loop: integer): integer?
@@ -783,6 +843,12 @@ local function instruction(pass: Pass, item: Decoded, windows: Windows, image: I
     end
     if opcode.role:sub(1, 6) == "store." then
         store(fn, item)
+    elseif PLACES[opcode.name] ~= nil then
+        allocation(fn, item)
+    elseif opcode.name == "MOV.V" then
+        copy(fn, item)
+    elseif opcode.name:sub(1, 8) == "SPANSET." and opcode.name:sub(9, 10) == "V." then
+        elementStore(fn, item)
     end
 end
 

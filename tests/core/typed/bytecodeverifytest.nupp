@@ -585,6 +585,71 @@ function M.storesKeepThePointerDirection(): nil
     refusedIn(storing({"STOREF.V.GC", 0, 3, 0}), 1, "stores value slot 3, a ref.region slot, into a collected object")
     refusedIn(storing({"STOREF.V.GC", 1, 2, 0}), 1, "stores into value slot 1, a ref.frame slot, as a gc object")
     refusedIn(storing({"STOREF.V.FRAME", 0, 2, 0}), 1, "stores into value slot 0, a ref.gc slot, as a frame object")
+    local owning = function(instruction: {any}): any
+        return {functions = {framed({{"ENTER", 0, 0, 0}, instruction, {"JMP", "@3"}}, {"ref.gc", "ref.owned"})}}
+    end
+    refusedIn(owning({"STOREF.V.GC", 0, 1, 0}), 1, "stores value slot 1, a ref.owned slot, into a collected object")
+end
+
+function M.copiesKeepAReferenceInItsClass(): nil
+    local kinds = {"ref.gc", "ref.frame", "ref.frame", "box", "ref.owned"}
+    local copying = function(instruction: {any}): any
+        return {functions = {framed({{"ENTER", 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds)}}
+    end
+    test.eq(refusalIn(copying({"MOV.V", 2, 1})), "")
+    test.eq(refusalIn(copying({"MOV.V", 3, 0})), "")
+    refusedIn(copying({"MOV.V", 0, 1}), 1, "copies value slot 1, a ref.frame slot, into value slot 0, a ref.gc slot")
+    refusedIn(copying({"MOV.V", 3, 4}), 1, "copies value slot 4, a ref.owned slot, into value slot 3, a box slot")
+end
+
+function M.spansHoldNoUncollectedReferenceUnlessUncollected(): nil
+    local kinds = {"ref.gc", "ref.frame", "box", "ref.region", "raw"}
+    local storing = function(instruction: {any}): any
+        return {functions = {framed({{"ENTER", 1, 0, 0}, {"KINT", 0, 0}, instruction, {"JMP", "@4"}}, kinds)}}
+    end
+    test.eq(refusalIn(storing({"SPANSET.V.BOUNDS", 1, 0, 3})), "")
+    test.eq(refusalIn(storing({"SPANSET.V.BOUNDS", 0, 0, 2})), "")
+    refusedIn(
+        storing({
+            "SPANSET.V.BOUNDS",
+            0,
+            0,
+            1
+        }),
+        2,
+        "stores value slot 1, a ref.frame slot, into a span in a ref.gc slot"
+    )
+    refusedIn(
+        storing({
+            "SPANSET.V.BOUNDS",
+            2,
+            0,
+            3
+        }),
+        2,
+        "stores value slot 3, a ref.region slot, into a span in a box slot"
+    )
+end
+
+function M.allocationsDefineASlotOfTheirClass(): nil
+    local kinds = {"ref.frame", "ref.region", "ref.owned", "ref.gc"}
+    local allocating = function(instruction: {any}): any
+        return {
+            functions = {
+                framed({{"ENTER", 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds, function(made: any): nil
+                    made.pool = {{kind = "type", name = "sample"}}
+                    made.layout.safepoints = {{position = 1, live = {}}}
+                end)
+            }
+        }
+    end
+    test.eq(refusalIn(allocating({"NEW.FRAME", 0, 0, 1, 0})), "")
+    test.eq(refusalIn(allocating({"NEW.REGION", 1, 0, 1, 0})), "")
+    test.eq(refusalIn(allocating({"NEW.OWNED", 2, 1, 0})), "")
+    test.eq(refusalIn(allocating({"NEW.GC", 3, 0, 1, 0})), "")
+    refusedIn(allocating({"NEW.FRAME", 3, 0, 1, 0}), 1, "places a frame object in value slot 3, a ref.gc slot")
+    refusedIn(allocating({"NEW.GC", 0, 0, 1, 0}), 1, "places a gc object in value slot 0, a ref.frame slot")
+    refusedIn(allocating({"NEW.OWNED", 1, 1, 0}), 1, "places an owned object in value slot 1, a ref.region slot")
 end
 
 function M.rawStoresNameTheirClassToo(): nil
