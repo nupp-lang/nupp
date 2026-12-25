@@ -293,7 +293,7 @@ graph TD
 - [ ] `suite-reset-port` Retire, port and merge the suites (**PHASE**) (**PARALLEL**)
   - [x] `suite-reset-retire` Delete the retired suites
     - No suite marked `retire` remains under `tests/`, and the triage record lists none.
-  - [ ] `suite-reset-port-kept` Port the kept Lua suites to Nupp
+  - [x] `suite-reset-port-kept` Port the kept Lua suites to Nupp
     - Every suite marked `port` is a Nupp suite of direct calls within its budget, and the Lua original is deleted.
   - [x] `suite-reset-merge` Merge duplicate and enumerating suites
     - Every suite marked `merge` is folded into its named suite as a table or property test, and `./bin/nupp duplicates tests` reports no repeated block of 20 lines or more that a helper or table would remove.
