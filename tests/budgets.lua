@@ -76,6 +76,10 @@ M.DECLARED = {
         seconds = 60,
         reason = "38.2 s alone on a local Linux arm64 host on 24 December 2026, loading included"
     },
+    conformancesuspendtest = {
+        seconds = 20,
+        reason = "new on 25 December 2026, before a hosted-runner time: a carrier compile and a chunk load for each of its cases"
+    },
     conformancevectortest = {
         seconds = 30,
         reason = "new on 25 December 2026, before a hosted-runner time: one carrier compile and a chunk load for each of its cases"

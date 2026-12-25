@@ -1,0 +1,112 @@
+-- The typed bytecode contract's suspension opcodes
+-- (specs/design/planning/rewrite-core/typed-bytecode.md#suspension): a case
+-- for each declaration of the suspension family
+-- (src/nupp/runtime/typed/handlers/suspend.nupp), a typed frame its
+-- coroutine's resumer and a task's scheduler resume, and one a snapshot
+-- writes out and restores
+-- (specs/design/planning/rewrite-core/typed-bytecode.md#canonical-suspended-frame).
+-- No source lowers to them yet, so each case runs its instructions as a typed
+-- function's body (conformance.runCode).
+local test = require("assert")
+local conformance = require("tests.helpers.conformance")
+
+-- Yields its argument, then answers the pack it is resumed with.
+const YIELDS_ITS_ARGUMENT: {{any}} = {{"ENTER", 0, 0, 0}, {"YIELD.V", 1, 0}, {"Ret", 1}}
+
+-- Calls `body` only on the main thread, where nothing can be suspended: a
+-- runner that ran the case on another thread would be suspended with it.
+const ON_THE_MAIN_THREAD = [[
+local _, main = coroutine.running()
+if not main then
+    return "not on the main thread"
+end
+return body(1)
+]]
+
+conformance.case(
+    "typed-bytecode#suspension",
+    "YIELD.V yields a value to its resumer and takes what it is resumed with",
+    function(): nil
+        local answer: any = conformance.runCode(
+            YIELDS_ITS_ARGUMENT,
+            [[
+local co = coroutine.create(body)
+local _, first = coroutine.resume(co, 7)
+local resumed, second = coroutine.resume(co, 5, 6)
+return {first = first, resumed = resumed, second = second, status = coroutine.status(co)}
+]]
+        )
+        test.eq(answer.first, 7)
+        test(answer.resumed, "the second resume runs it")
+        test.eq(answer.second[1], 5)
+        test.eq(answer.second[2], 6)
+        test.eq(answer.status, "dead")
+    end
+)
+
+conformance.case("typed-bytecode#suspension", "YIELD.V outside a coroutine is a guest error", function(): nil
+    local ok, failure = pcall(conformance.runCode, YIELDS_ITS_ARGUMENT, ON_THE_MAIN_THREAD)
+    test(not ok, "the yield returns")
+    test(tostring(failure):find("attempt to yield from outside a coroutine", 1, true) ~= nil, tostring(failure))
+end)
+
+conformance.case("typed-bytecode#suspension", "YIELD.V in a task gives up its turn to the next task", function(): nil
+    -- The yielding task answers its argument once its scheduler runs it again,
+    -- after the task queued behind it.
+    local code: {{any}} = {{"ENTER", 0, 0, 0}, {"YIELD.V", 1, 0}, {"Ret", 0}}
+    test.eq(
+        conformance.runCode(
+            code,
+            [[
+local order: {string} = {}
+local scope = coroutine.scope()
+local yielding = scope:spawn(|| -> do
+    local answer = body(7)
+    order[#order + 1] = "yielding"
+    return answer
+end)
+local other = scope:spawn(|| -> do
+    order[#order + 1] = "other"
+    return 0
+end)
+local answer = yielding:await()
+other:await()
+return tostring(answer) .. " " .. table.concat(order, " ")
+]]
+        ),
+        "7 other yielding"
+    )
+end)
+
+conformance.case(
+    "typed-bytecode#canonical-suspended-frame",
+    "a suspended typed frame keeps its integer slots through a snapshot",
+    function(): nil
+        -- 40 sits in an integer slot across the yield, and is answered once
+        -- the restored copy runs.
+        local code: {{any}} = {{"ENTER", 1, 0, 0}, {"KINT", 0, 40}, {"YIELD.V", 1, 0}, {"BOX.I", 1, 0}, {"Ret", 1}}
+        test.eq(
+            conformance.runCode(
+                code,
+                [[
+const hostcalls = require("nupp.runtime.hostcalls")
+local co = coroutine.create(body)
+local ok, sent = coroutine.resume(co, 7)
+assert(ok and sent == 7 and coroutine.status(co) == "suspended")
+local restored = hostcalls.snapshotrestorethread(hostcalls.snapshotthreadstate(co))
+assert(restored ~= co and coroutine.status(restored) == "suspended")
+local resumed, answer = coroutine.resume(restored)
+assert(resumed, answer)
+return answer
+]]
+            ),
+            40
+        )
+    end
+)
+
+conformance.case("typed-bytecode#suspension", "AWAIT.V parks nothing where no task runs and answers false", function(): nil
+    test.eq(conformance.runCode({{"ENTER", 0, 0, 0}, {"AWAIT.V", 1}, {"Ret", 1}}, ON_THE_MAIN_THREAD), false)
+end)
+
+return conformance.suite()

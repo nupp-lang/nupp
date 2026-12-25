@@ -1790,6 +1790,13 @@ export function yield(ctx: voidptr, frame: voidptr, pc: voidptr, slot: uint64, a
     return 1ULL
 end
 
+--- `coroutine.yield` of the one value `value`, rooted in `frame`: what the
+--- typed YIELD runs. The pack the thread is resumed with lands in `slot`.
+--- Answers as `yield` does.
+export function yieldValue(ctx: voidptr, frame: voidptr, pc: voidptr, slot: uint64, value: uint64): uint64
+    return yield(ctx, frame, pc, slot, packed(ctx, 1ULL, value, 0ULL, 0ULL))
+end
+
 -- Retires a finished thread's frames and gives its pages back.
 local function retire(ctx: voidptr, thread: uint64, t: voidptr): uint64
     if frames.endthread(

@@ -179,6 +179,8 @@ export const TYPED_REDUCE_I32X4_ADD: uint64 = 144ULL
 export const TYPED_REDUCE_I64X2_ADD: uint64 = 145ULL
 export const TYPED_REDUCE_F32X4_ADD: uint64 = 146ULL
 export const TYPED_REDUCE_F64X2_ADD: uint64 = 147ULL
+export const TYPED_YIELD_V: uint64 = 148ULL
+export const TYPED_AWAIT_V: uint64 = 149ULL
 export const DATA_GET: uint64 = 244ULL
 export const DATA_PUT: uint64 = 245ULL
 export const DATA_NEW: uint64 = 246ULL
@@ -490,6 +492,10 @@ export function shape(op: uint64): uint64
         return 0x402003000ULL
     elseif op == TYPED_REDUCE_F64X2_ADD then
         return 0x402003000ULL
+    elseif op == TYPED_YIELD_V then
+        return 0x3006ULL
+    elseif op == TYPED_AWAIT_V then
+        return 0x3002ULL
     elseif op == DATA_GET then
         return 0x300EULL
     elseif op == DATA_PUT then

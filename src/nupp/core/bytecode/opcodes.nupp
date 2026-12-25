@@ -1951,6 +1951,33 @@ export const LIST: {
         suspends = false,
         role = "plain",
         pool = ""
+    },
+    {
+        name = "YIELD.V",
+        constant = "YIELD_V",
+        number = 148,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = true,
+        suspends = true,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "AWAIT.V",
+        constant = "AWAIT_V",
+        number = 149,
+        extended = false,
+        flow = "next",
+        fields = {{class = "v", mode = "def", offset = 1, bytes = 1}},
+        allocates = true,
+        suspends = true,
+        role = "plain",
+        pool = ""
     }
 }
 

@@ -151,9 +151,8 @@ export function run(source: string): any
     return chunk
 end
 
--- A typed function long enough to hold any case's code, and the program
--- that answers what it returns. Its body is never run: `runCode` writes
--- over it.
+-- A typed function, `body`, long enough to hold any case's code. Its body is
+-- never run: `runCode` writes over it.
 const CARRIER = (function(): string
     local lines: {string} = {"local function body(a: int64): int64", "    local t: int64 = a"}
     for _ = 1, 160 do
@@ -161,7 +160,6 @@ const CARRIER = (function(): string
     end
     lines[#lines + 1] = "    return t"
     lines[#lines + 1] = "end"
-    lines[#lines + 1] = "return body(1)"
 
     return table.concat(lines, "\n") .. "\n"
 end)()
@@ -192,45 +190,51 @@ local function wordAt(bytes: string, at: integer): integer
     return value
 end
 
--- The carrier compiled with the typed lowering on, once.
-local carrierChunk: string? = nil
+-- The carrier and each program after it, compiled with the typed lowering
+-- on, once.
+local carriers: {[string]: string} = {}
 
-local function carrier(): string
-    if carrierChunk == nil then
-        local executable = carried("nupp.compiler.vm.coregraphexecutable")
-        executable.useTyped(true)
-        local ok, bytes, problem = pcall(compile, CARRIER, display())
-        executable.useTyped(false)
-        if not ok then
-            error(bytes, 0)
-        end
-        if bytes == nil then
-            error("the carrier does not compile: " .. tostring(problem), 0)
-        end
-        carrierChunk = bytes as string
+local function carrier(main: string): string
+    local cached = carriers[main]
+    if cached ~= nil then
+        return cached
     end
+    local executable = carried("nupp.compiler.vm.coregraphexecutable")
+    executable.useTyped(true)
+    local ok, bytes, problem = pcall(compile, CARRIER .. main, display())
+    executable.useTyped(false)
+    if not ok then
+        error(bytes, 0)
+    end
+    if bytes == nil then
+        error("the carrier does not compile: " .. tostring(problem), 0)
+    end
+    carriers[main] = bytes as string
 
-    return carrierChunk as string
+    return bytes as string
 end
 
---- Runs `code` as the body of a typed function and answers what it returns:
---- how a case reaches an opcode no source lowers to yet. Each instruction is
---- one nupp.compiler.vm.corebytecode encodes, such as `{"ADD.I32X4", 2, 0,
---- 1}`; the first is `ENTER` and the last returns. Value slot 0 holds the
+--- Runs `code` as the body of a typed function, `body`, and answers what the
+--- program `main` after it returns, by default what `body(1)` does: how a
+--- case reaches an opcode no source lowers to yet. Each instruction is one
+--- nupp.compiler.vm.corebytecode encodes, such as `{"ADD.I32X4", 2, 0, 1}`;
+--- the first is `ENTER` and the last returns. Value slot 0 holds the
 --- function's one argument, and `BOX.I 0` and `Ret 0` may answer through it.
 ---
 --- @raises string when the code does not fit the carrier or what it raises
-export function runCode(code: {{any}}): any
+export function runCode(code: {{any}}, main: string?): any
     local bytecode = carried("nupp.compiler.vm.corebytecode")
-    local chunk = carrier()
+    local chunk = carrier(main or "return body(1)\n")
     local enter = bytecode.typedIds()["ENTER"] as integer
     local records = CHUNK_HEADER + wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.records * WORD)
     local start, count = -1, 0
     for id = 0, wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.owners * WORD) - 1 do
         local record = records + id * RECORD.words * WORD
         local at = CHUNK_HEADER + wordAt(chunk, record + RECORD.code * WORD)
-        if chunk:byte(at + 1) == enter then
-            start, count = at, wordAt(chunk, record + RECORD.instructions * WORD)
+        local instructions = wordAt(chunk, record + RECORD.instructions * WORD)
+        -- The carrier is the longest typed function: `main`'s may be typed too.
+        if chunk:byte(at + 1) == enter and instructions > count then
+            start, count = at, instructions
         end
     end
     if start < 0 then
