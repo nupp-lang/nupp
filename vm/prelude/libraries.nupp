@@ -509,8 +509,7 @@ local record Libraries
         --- @return the command's exit status, or whether a shell exists
         execute: function(cmd: string?): any,
 
-        --- Ends the process. With `close`, every finalizer runs first, as Lua's
-        --- `lua_close` runs them.
+        --- Ends the process. With `close`, every finalizer runs first.
         ---
         --- @param code the exit status: true or 0 for success, false or another
         ---     number for failure

@@ -9,14 +9,11 @@ print(facts.platform, facts.arch, facts.pointerbits)
 print(facts.endianness, facts.parallelism)
 ```
 
-Platform names include `macos`, `linux`, `windows`, and `browser`.
-Architecture uses names such as `x86_64`, `aarch64`, `x86`, and `wasm32`.
-Endianness is `little` or `big`; pointer width is 32 or 64 bits.
-Under emulation these describe the executing ABI, not the underlying hardware.
-The browser ABI is 32-bit and little-endian.
+`platform` names the operating system, such as `macos`, `linux` or
+`windows`. `arch` names the instruction set, such as `aarch64` or `x86_64`.
+`endianness` is `"little"` or `"big"`, and `pointerbits` is the pointer width
+in bits. Under emulation these describe the ABI of the running program.
 
-`platform` and `arch` name the operating system and instruction set.
-`endianness` is `"little"` or `"big"`, and `pointerbits` is 32 or 64.
 `parallelism` estimates how many execution units the process may use, including
 host restrictions, and is at least one. The first read of `parallelism` queries
 that estimate; subsequent reads reuse it.
@@ -32,9 +29,8 @@ print(facts.fs.available, facts.fs.atomicwrite)
 ```
 
 Reading other system fields does not initialize the filesystem. Concurrent
-first readers share the same query. A first read can suspend in a browser;
-read needed values into locals before entering a nonsuspending region. Both
-the system report and `fs` reject writes, including writes from Lua.
+first readers share the same query. Both the system report and `fs`
+reject writes.
 
 ## Clocks
 

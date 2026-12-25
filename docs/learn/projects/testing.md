@@ -148,7 +148,7 @@ packages = {
       closed = true,
       inputs = {"src", "tests/helpers", "tests/fixtures/serializer"},
       compiled = "src",
-      commands = {"sh", "luajit"},
+      commands = {"sh", "cc"},
    },
 }
 ```
@@ -240,7 +240,7 @@ return M
 ```
 
 `assert` is a callable table and a shipped module. Calling it returns every
-argument when the first is truthy and keeps Lua's error behavior otherwise.
+argument when the first is truthy and raises an error otherwise.
 
 `test.eq`, `test.ne`, `test.matches`, and `test.raises` include the
 relevant values in failures. Long and multiline values use a block layout,

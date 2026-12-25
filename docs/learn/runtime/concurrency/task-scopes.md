@@ -20,7 +20,7 @@ export function load(): string
 end
 ```
 
-The standard library is reached by nesting; nothing here is required.
+Use `coroutine.scope()` directly. The `coroutine` namespace needs no import.
 
 ## Children
 
@@ -94,7 +94,7 @@ added meanwhile.
 
 `Task:cancel(reason)` makes the first cancellation request and reports whether
 this call was first. A queued coroutine child never enters its body. A parked
-child is resumed far enough to unwind its cleanup. Running Lua is cooperative:
+child is resumed far enough to unwind its cleanup. Scheduling is cooperative.
 it notices cancellation when it suspends, returns, or calls
 `coroutine.checkpoint()`.
 
@@ -274,7 +274,7 @@ index(scope:spawn(url, fetch):await())
 ```
 
 Expiry requests ordinary structured cancellation, and it reaches the block's own
-wait as it reaches a child's. It does not preempt running Lua, C, or
+wait as it reaches a child's. It does not preempt running Nupp, C, or
 operating-system code, and the scope still waits for cleanup: settling drives
 every parked child far enough to unwind through its cleanup, exactly as
 `cancel` does, before anything is raised. A deadline's cancellation is the

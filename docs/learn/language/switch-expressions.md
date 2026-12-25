@@ -19,11 +19,11 @@ end
 
 ## Static cases
 
-Static cases use primitive Lua equality. An allowed value is:
+Static cases use primitive equality. An allowed value is:
 
 - `nil`, `true`, or `false`;
 - a string literal;
-- a finite Lua number literal, optionally preceded by `-`;
+- a finite numeric literal, optionally preceded by `-`;
 - parentheses around an allowed value; or
 - a name whose checked type is one exact scalar value.
 
@@ -162,7 +162,7 @@ statement after a yield on the same path, is reported.
 
 ### Contextual `yield`
 
-`yield` is line-sensitive. These remain ordinary Lua calls:
+`yield` is line-sensitive. These remain ordinary calls:
 
 ```nupp:fragment
 yield(value)

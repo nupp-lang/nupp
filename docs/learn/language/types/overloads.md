@@ -125,7 +125,7 @@ return textAst, tokenAst
 The visible type of `decode` is an intersection of its callable signatures. The
 compiler also retains two method entries: each entry has its own body, effects,
 source definition, and stable hidden runtime slot. Once the checker selects an
-entry, code generation calls that slot directly with ordinary Lua colon
+entry, code generation calls that slot directly with ordinary colon
 semantics. The receiver is evaluated once and no dispatcher runs.
 
 ### Method groups are not field values
@@ -170,7 +170,7 @@ return fromText("ready")
 ```
 
 The adapter is explicit about which parameter pack it exposes and remains an
-ordinary first-class Lua function.
+ordinary first-class function.
 
 ### Ambiguity from `any`
 
@@ -450,8 +450,8 @@ entry first, and that entry's result becomes the type of `File(...)`.
 
 ## Facades for untyped callers
 
-The hidden method slots are compiler ABI, not source-level Lua member names.
-Untyped Lua therefore cannot call `decoder:decode(value)` on an overloaded
+The hidden method slots are compiler ABI, not source-level member names.
+A caller without type information therefore cannot call `decoder:decode(value)` on an overloaded
 record. Export an ordinary function that makes an explicit runtime decision
 where a dynamic boundary needs one:
 

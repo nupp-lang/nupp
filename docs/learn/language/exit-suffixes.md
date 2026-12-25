@@ -24,8 +24,7 @@ end
 ```
 
 There are three exits and no more. `or else` is not one of them, because `??`
-already supplies a fallback for nil and ordinary `or` already handles Lua
-truthiness.
+already supplies a fallback for nil and `or` supplies one for nil or false.
 
 ## Operands
 

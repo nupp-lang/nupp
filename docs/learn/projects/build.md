@@ -69,10 +69,9 @@ The normalized set participates in the target cache key.
 
 ## Editions
 
-A package names the edition of the language its modules are written in with
-the manifest's `edition` key. A manifest without the key is edition 1, the
-language as it stands, and `edition = 2` opts the package into the next one.
-The manifest refuses any other value.
+The `edition` key in `nupp.lua` selects a package's language rules.
+The default is edition 1. Set `edition = 2` to opt into the numeric and
+indexing changes below.
 
 ```lua
 return {
@@ -83,8 +82,8 @@ return {
 
 The edition belongs to the package, not to a file: every module under the
 package's include roots is checked and lowered by it, and a module never
-chooses its own. A dependency, a declaration package and the standard library
-are each checked by their own edition, so a package moves to edition 2 without
+chooses its own. Dependencies and the standard library
+use their own editions, so a package moves to edition 2 without
 waiting for the code it calls.
 
 Edition 2 has no `number`. A binding is an integer or a float of a named width,
@@ -189,7 +188,7 @@ build = {
 }
 ```
 
-There are three kinds of target:
+Choose the output your project needs.
 
 | Kind | Builds |
 | --- | --- |
@@ -202,12 +201,9 @@ is the module it starts in. They may be module names or `.nupp` paths. A
 binary's `stub` must be `"nupp"`, and `output` names the executable, by default
 `<outDir>/<target>` with the platform's executable suffix.
 
-`modules`, `bundle` and `component` targets produced Lua, which Nupp no longer
-generates, and are refused when built:
-
-```text
-nupp: a bundle target produced Lua, which Nupp no longer generates; a library needs no build target, and a program is kind = "binary" with stub = "nupp"
-```
+For an existing `modules`, `bundle` or `component` target, remove the target
+if the project is a library. For an application, use `kind = "binary"` and
+`stub = "nupp"`.
 
 ### Browser host
 
@@ -868,14 +864,9 @@ boundary, not an unpinned-install mode.
 | `luarocks` | The LuaRocks executable, `NUPP_LUAROCKS` or `luarocks` by default |
 | `rockDependencies` | `false` installs the rock without its declared dependencies |
 
-Rocks install into `.rocks` in the project root, a tree the project owns rather
-than the one the user's account owns, so two checkouts can hold different
-versions of a library without either able to break the other's build by
-upgrading something. LuaRocks runs on a Lua 5.1 interpreter, which is what
-`luaVersion` pins; `luaDir`, or the `NUPP_LUA_DIR` environment variable, names
-where that interpreter's headers and libraries live. Run from a source
-checkout, `bin/nupp` points `NUPP_LUAROCKS` at the LuaRocks `scripts/toolchain`
-builds on the pinned LuaJIT, provisioned the first time a build installs a rock.
+Rocks install into the project's `.rocks` directory. `luaVersion` configures
+LuaRocks. Use `luaDir` or `NUPP_LUA_DIR` to locate the interpreter's headers
+and libraries.
 
 What a Nupp program uses from a rock is its Lua modules, which are compiled
 with the program. The VM has no Lua C API, so a rock's C modules do not load in

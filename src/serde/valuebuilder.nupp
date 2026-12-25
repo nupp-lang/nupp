@@ -1,5 +1,5 @@
 --[[
-Builds ordinary Lua values straight out of parsed bytes.
+Builds values directly from parsed bytes.
 
 A parser written against this module never builds a table itself. It says what
 it found -- an array opens here, this byte range is a key, that one is a number
@@ -26,26 +26,12 @@ end
 
 Values are reported as the parser reaches them, so there is no intermediate
 representation. Every offset, length, and index here counts from zero, because
-they address the parser's bytes rather than a Lua string. Each is a `uint32`,
+they address the parser's bytes rather than a string. Each is a `uint32`,
 which an `@aot` body establishes with `math.u32.wrap` rather than by
 passing a number literal.
 
-The lowering is why the module exists. Inside an `@aot` function these calls
-become one native construction pass: tables are presized from the capacities the
-parser authored, every unfinished container stays rooted in a Lua stack slot
-across allocations, writes go through the raw-set API so the barriers stay
-correct, and each string is copied once into Lua-owned storage. Outside `@aot`
-the same calls run as plain Lua, which is the `aot = "off"` oracle the lowering
-is checked against -- so one parser is portable across both.
-
-It is the one construction boundary an AOT builder may cross, and a narrow one:
-no `lua_State`, no stack index, and no collector object appears in a signature
-here. A stream handle and a scratch buffer are local construction state under
-AOT, so neither can be returned, reassigned, stored in a table, or handed to an
-ordinary call.
-
-See [ahead-of-time.md](docs/learn/performance/ahead-of-time/index.md) for what
-generated code is allowed to do.
+Build one root per stream. Finish each child container before closing its
+parent, then call `finish` to retrieve the root value.
 ]]
 module serde.valuebuilder
 
@@ -60,11 +46,8 @@ local implementation = require("nupp.serde.internal.valuebuilder")
 --- adding a second value at the top level raises, and so does finishing with
 --- none.
 ---
---- The ordinary implementation keeps growable Lua state and is the `aot = "off"`
---- oracle. VM-aware AOT keeps the same state in a bounded C stack object and
---- roots every unfinished container on the Lua stack; it admits at most 1,024
---- open containers. Use [](serde.valuebuilder.newsized) to choose that bound, and
---- to reserve scratch for transformed strings, when the parser knows better.
+--- Use [](serde.valuebuilder.newsized) to supply bounds for nesting and
+--- transformed strings.
 ---
 --- ```nupp
 --- local u32 = math.u32
@@ -90,20 +73,9 @@ local implementation = require("nupp.serde.internal.valuebuilder")
 ---     cannot be returned, reassigned, stored, or passed to an ordinary call
 export const new = implementation.new
 
---- Starts a stream with authored bounds for native frame and transformed-byte
---- scratch storage.
+--- Starts a stream with bounds for nesting and transformed strings.
 ---
---- Same contract as [](serde.valuebuilder.new); only the storage differs. The
---- ordinary implementation keeps normal growable Lua state and ignores both
---- bounds, because plain Lua has nothing to preallocate. AOT uses them to
---- allocate two rooted regions once: the first 16 frames stay inline and deeper
---- streams lazily spill to Lua-rooted storage, and the byte region is allocated
---- on the first escaped string and then reused. Publication still copies exactly
---- once into a normal Lua string.
----
---- Reach for this over [](serde.valuebuilder.new) when the document may nest
---- deeper than 1,024 containers, or when the parser already knows the longest
---- string it can produce and would rather not grow into it.
+--- The default implementation grows as needed and ignores the bounds.
 --- @param nullvalue what [](serde.valuebuilder.null) adds
 --- @param maxdepth the most containers that may be open at once
 --- @param stringcapacity the most bytes one transformed string may need
@@ -123,34 +95,16 @@ export const decimal64 = implementation.decimal64
 
 --- Returns the rooted string's byte length without making a substring.
 ---
---- This, [](serde.valuebuilder.byte), and [](serde.valuebuilder.word)
---- are the three readers that let an AOT parser read its input where it already
---- lies. `#bytes` returns the same in ordinary Lua; going through here is what
---- keeps the read admissible inside `@aot`.
+--- Use with [](serde.valuebuilder.byte) and [](serde.valuebuilder.word)
+--- to read the input without copying it.
 --- @param bytes the rooted string to measure
 --- @return its length in bytes
 export const len = implementation.length
 
 --- Views the rooted bytes as a byte span, which is what the vector loads read.
 ---
---- The general `simd` algebra loads from a `Span<uint8>`, and a
---- value-building AOT entry has no way to be handed one: its parameters cross
---- the Lua stack, where a pointer and a count are not values. This returns the
---- span over the bytes the entry already roots, so `species:load` reads the
---- input where it lies rather than through a byte-specialized counterpart.
----
---- Inside `@aot` the span is the parameter's own pointer and length, so the
---- call costs nothing and a `cursor + species.lanes <= length(bytes)` guard
---- proves a load through it exactly as the same guard proves one through a
---- span parameter. It must name a parameter directly; a local holding a copy
---- of one is refused, because the C name the load addresses is the
---- parameter's.
----
---- In ordinary Lua the span is the same checked view `bytes.span.fromstring`
---- returns, and the bytes have to be a string: a view roots nothing itself, so
---- there is no rooted string for a buffer's unread bytes to be viewed through.
---- Every vector path is inside a `simd.species` guard, which is nil there, so
---- an interpreted body never reaches this.
+--- Keep the input alive while the view is in use. The default implementation
+--- takes a string and returns the same view as `bytes.span.fromstring`.
 --- @param bytes the rooted string or buffer to view
 --- @return the byte view over it
 --- @raises string when the bytes are not a string outside an AOT entry
@@ -169,11 +123,11 @@ export const byte = implementation.byte
 
 --- Reads a byte under a dominating `offset < length(bytes)` proof.
 ---
---- Ordinary Lua performs the same checked read as [](serde.valuebuilder.byte).
---- In an AOT entry the verifier requires this call to be inside the true arm or
---- body of that exact bounds check, then emits a direct rooted-string load.
---- Reach for it in a parser's established cursor loop; use `byte` everywhere
---- else.
+--- The default implementation performs the same checked read as
+--- [](serde.valuebuilder.byte). In an AOT entry the verifier requires this call to be
+--- inside the true arm or body of that exact bounds check, then emits a direct
+--- rooted-string load. Reach for it in a parser's established cursor loop; use `byte`
+--- everywhere else.
 --- @param bytes the rooted string to read
 --- @param offset the proved in-bounds zero-based byte offset
 --- @return the byte, 0 through 255
@@ -183,7 +137,7 @@ export const byteat = implementation.byteAt
 --- Reads a native-endian uint32 at a zero-based word index.
 ---
 --- This is how a parser reads a packed side table, a structural index or a tape,
---- back out of a rooted string instead of a Lua array of numbers. The word at
+--- back out of a rooted string instead of an array of numbers. The word at
 --- `index` begins at byte offset `index * 4`.
 --- @param bytes the rooted string to read
 --- @param index the zero-based word index
@@ -216,8 +170,7 @@ export const newfixedwordscratch = implementation.newFixedWordScratch
 
 --- Allocates a bounded uint32 work buffer local to one decode.
 ---
---- AOT lowers this to Lua-owned userdata, so its address remains stable across
---- value allocations without crossing the public API as a pointer. Words are
+--- Words are
 --- initialized by contiguous writes before they can be read: append or overwrite
 --- with [](serde.valuebuilder.setscratchword), and read it back with
 --- [](serde.valuebuilder.scratchword). For transformed bytes rather than indexes,
@@ -321,10 +274,7 @@ export const setscratchbyte = implementation.setScratchByte
 --- check and one store per group rather than four of each. `bench/base64`
 --- measured the byte-at-a-time path at over half of its encode.
 ---
---- The order is little-endian and stated rather than native, unlike the
---- read: a defined order is one a plain-Lua implementation can honour without
---- knowing the machine, and on every target Nupp has it is what a native store
---- already does. `index` is a byte index, so the four bytes land at `index`
+--- The byte order is little-endian on every host. The four bytes land at `index`
 --- through `index + 3`.
 ---
 --- Appends and grows by four when `index` is the current length, overwrites
@@ -346,9 +296,9 @@ export const setscratchbytes4 = implementation.setScratchBytes4
 --- @raises string when the buffer is a fixed one, which has no fill state to discard
 export const resetbytescratch = implementation.resetByteScratch
 
---- Publishes initialized scratch bytes as a normal Lua string value.
+--- Publishes initialized scratch bytes as a string.
 ---
---- The copy into Lua-owned storage happens here, exactly once. Use
+--- The copy into string storage happens here, exactly once. Use
 --- [](serde.valuebuilder.keyscratch) for the object-key position instead, and
 --- [](serde.valuebuilder.string) when the bytes are already a range of the
 --- source and need no assembling.

@@ -77,25 +77,20 @@ end
 local SECTIONS: {reference.Section} = {
 
     reference.Section(
-        title = "Nupp and Lua",
+        title = "Source files",
         codes = {"NUPP1006", "NUPP2105", "NUPP2106"},
         body = [=[
-Nupp is a statically typed Lua dialect with its own virtual machine.
-A project can mix checked `.nupp` modules and plain `.lua` files. Type
-annotations and declarations in a `.lua` file produce `NUPP1006`.
+Nupp is a statically typed language with its own virtual machine.
+Write new modules in `.nupp` files. Declare the types of exported functions
+and values in the module that defines them. An unknown variable is an error
+(`NUPP2105`), as is a missing public type (`NUPP2106`).
 
-| Extension | Meaning |
-| --- | --- |
-| `.nupp` | Nupp source, checked |
-| `.lua` | plain Lua; the typed layer is refused |
+Examples use the default language edition. The project manifest, `nupp.lua`,
+selects the edition.
 
-Every `.nupp` file holds two rules beyond ordinary checking: an unknown variable
-is an error (`NUPP2105`), and an exported declaration must write its types
-(`NUPP2106`), so nothing untyped crosses a module boundary. A `.lua` file
-reports neither, since an unknown name there may be a Lua global. LuaCATS and EmmyLua
-comments in a `.lua` file are imported as checker facts.
-
-A `struct` has a fixed C layout, and C headers import as checked declarations.
+The compiler accepts legacy `.lua` files with no guarantee of Lua compatibility.
+It reads LuaCATS and EmmyLua type comments there and allows unknown globals.
+Nupp declarations and annotations in these files produce `NUPP1006`.
 ]=]
     ),
 
@@ -106,9 +101,7 @@ A `struct` has a fixed C layout, and C headers import as checked declarations.
 A typed declaration says where it lives. `local` keeps it to the file, a
 qualified name puts it on that table in a return-table module,
 `global` publishes it project-wide, and `export` publishes it from a declared
-module. Saying none of these is refused rather than defaulted, because plain Lua
-would have made the name a global and Nupp does not reuse that silence for a
-different meaning.
+module. Omitting the scope is an error (`NUPP2119`).
 
 Inside its own body a declaration answers to its simple name, so a recursive
 field reads `User?` rather than `models.User?`. A generic one answers to it
@@ -136,7 +129,7 @@ return models
         codes = {"NUPP2101", "NUPP2001"},
         body = [=[
 Primitives: `any`, `unknown`, `never`, `nil`, `boolean`, `string`, `number`,
-`integer`, `table`, `thread`, `userdata`. The C numeric tower: `float`,
+`integer`, `table`, `thread`, `userdata`. Numeric types include `float`, `float32`, `float64`,
 `int8`…`int64`, `uint8`…`uint64`, plus `cdata`, `cstring` (`const char *`) and
 `voidptr`.
 
@@ -464,7 +457,7 @@ tuple a fixed tail, or a computed array a homogeneous tail, after generic
 inference and type reduction. `{T,}` is a one-slot tuple; `{T}` remains an
 array.
 
-Lua's value adjustment is unchanged: only a final unparenthesized call or a bare
+Only a final unparenthesized call or a bare
 `...` expands in an argument, assignment, or return list, and parentheses
 project one value. An undecidable computed type stays `any`, and any other
 unresolved result is rejected.
@@ -596,7 +589,7 @@ while another returns `affine(T, T.destroy)`.
 Repeated method names likewise form an overload set without an annotation, and
 each body remains a separate method entry. A colon call selects exactly one and
 emits a direct call to its hidden runtime member; reading the overloaded method
-as a field is `NUPP2126`, because there is no single Lua value to return.
+as a field is `NUPP2126`, because there is no single value to return.
 Parameter packs must differ, because return types cannot select an entry.
 `@override` replaces the exact matching interface-default entry and leaves other
 overloads inherited.
@@ -678,7 +671,7 @@ record. Invalid constructor declarations are `NUPP2208`.
 Method and constructor bodies are checked once every declaration written beside
 their record is filled, so a body may read a field written below it, or build a
 nested record or a table-qualified one declared after it. A later `local`
-declaration stays out of an earlier body's scope, as it does in Lua.
+declaration stays out of an earlier body's scope, just like a local function.
 
 A stored field may be written `name: T = value`, where the value is a closed
 scalar or table constant fitting `T`. Omitted construction fields and
@@ -691,7 +684,7 @@ defaulted (`NUPP2208`); prototype methods do not need per-instance values.
 The declaration name is its visible `Type<Point>` witness rather than a `Point`
 instance, so a function that wants the declaration takes `Type<P>`. It may
 receive a metamethod; an instance may not. The explicit `metatable<P>` type
-remains for tables passed to Lua's metatable functions.
+remains for tables passed to the metatable functions.
 
 One explicit type per field: grouped names are rejected.
 ]=],
@@ -1386,8 +1379,7 @@ enclosing function; `break` and `continue` retain their enclosing loop targets.
 Cleanup runs when an exit leaves its region. A function boundary stops yield.
 
 Lazy operands and branches evaluate a block only when selected. Eager operands
-keep their order. Each do expression produces exactly one value. Lua lowering
-uses locals, branches and loop exits without introducing a closure. Comptime
+keep their order. Each do expression produces exactly one value. Comptime
 supports do expressions, as does native AOT for its admitted types and operations.
 
 `yield` is contextual. Its operand must begin on the same line, and
@@ -1535,10 +1527,10 @@ end
 
 ### Static cases
 
-A static case is `nil`, a boolean, a string, a finite Lua number literal with an
+A static case is `nil`, a boolean, a string, a finite numeric literal with an
 optional minus, parentheses around one of those, or a name whose checked type is
 one exact scalar. It is equality dispatch, with no user-overloadable case
-protocol. A numeric literal denotes its Lua value, so `1`, `1.0`, and `1e0` are
+protocol. A numeric literal denotes its numeric value, so `1`, `1.0`, and `1e0` are
 duplicate cases, as are `0` and `-0`. Operators, calls, indexing, table
 constructors, cdata literals, and non-finite numbers are `NUPP2137`. A repeated
 value is `NUPP2138`. A case outside the selector's type, or one reached after
@@ -1657,7 +1649,7 @@ end
 ```
 
 `yield` remains a contextual name. The block-result reading requires an operand
-on the same line and is available only in a do expression, and Lua's call sugar is
+on the same line and is available only in a do expression, and call shorthand is
 preserved: `yield(...)`, `yield {...}`, and `yield "text"` are calls. Bind a
 value to a local first to yield an expression that would otherwise start with
 one of those forms.
@@ -1990,7 +1982,7 @@ return m
         title = "Fixed-width scalar arithmetic",
         codes = {"NUPP2001", "NUPP2003", "NUPP2004", "NUPP2011", "NUPP2012"},
         body = [=[
-`float`, `int32`, and `uint32` are unboxed refinements of Lua numbers. They
+`float32`, `int32`, and `uint32` are unboxed refinements of `number`. They
 widen to `number` without code, while entering one requires evidence: an exact
 literal, a reified load, an explicit conversion, or another established
 fixed-width value. The erased assertion `as` changes a static claim but does
@@ -2010,7 +2002,7 @@ produce the operand width: a `uint32` beside a `uint32` or a literal is a
 operand must already have that width. Two bare literals use ordinary
 `integer` arithmetic: `1 << 64` is zero, `1 << 32` is 4294967296, and a
 negative shift count shifts the other way. `int64` is an alias of `integer`
-and keeps these Lua 5.5 semantics.
+and follows the same rules.
 
 A constant shift count at or beyond an explicit fixed width is a compile
 error: `value << 32` fails when `value` is an established `int32` or
@@ -2020,20 +2012,20 @@ or either with a `number`, is ordinary arithmetic, and `/`, `//`, `%`, and `^`
 leave the width.
 
 What has no operator keeps a name. `math.i32` and `math.u32` carry
-the establishing `wrap`, `rotateLeft` and `rotateRight`; `u32` adds `popcount`,
-`trailingZeros`, `leadingZeros`, and `div` and `mod`, which answer zero for a
+the establishing `wrap`, `rotateleft` and `rotateright`; `u32` adds `popcount`,
+`trailingzeros`, `leadingzeros`, and `div` and `mod`, which answer zero for a
 zero divisor; `math.u64` carries the 64-bit rotations, bit counts, and
-`prefixXor`. Their fixed-width inputs must already be established.
+`prefixxor`. Their fixed-width inputs must already be established.
 
 The binary32 namespace rounds every input and result to nearest, ties to even,
-because `float` arithmetic through the operators answers `number`. It
+because `float32` arithmetic through the operators answers `number`. It
 preserves signed zero, subnormals, and infinities, canonicalizes every NaN,
 and makes `fma` one fused operation. `exp` clamps to `[-104, 88]`, evaluates
 one specified degree-12 binary32 polynomial, and squares seven times; it never
-delegates to host or device transcendental libraries. `fromBits` and `toBits`
+delegates to host or device transcendental libraries. `frombits` and `tobits`
 expose the canonical bit contract.
 
-Calls use Lua numbers in canonical ranges rather than allocating boxed values.
+Calls use numbers in canonical ranges rather than allocating boxed values.
 Aliasing a standard member preserves its intrinsic identity; shadowing the name
 makes it an ordinary call.
 
@@ -2041,8 +2033,8 @@ The native profile keeps the same semantics in a machine word: an `int32` or
 `uint32` is the low thirty-two bits sign- or zero-extended, every operator ends
 by wrapping to the width. Dynamic shift counts are masked by 31, comparisons
 are signed or unsigned by the width, and widening to `number` is one conversion.
-The `wrap`, `rotateLeft`, `rotateRight`, `popcount`, `trailingZeros`,
-`leadingZeros`, `div` and `mod` identities lower to the corresponding
+The `wrap`, `rotateleft`, `rotateright`, `popcount`, `trailingzeros`,
+`leadingzeros`, `div` and `mod` identities lower to the corresponding
 instructions, `div` and `mod` answering zero for a zero divisor. A narrow struct
 field loads as the width its signedness says, `int8` and `int16` as `int32`,
 `uint8` and `uint16` as `uint32`, and a store to one narrows a wider source.
@@ -2160,7 +2152,7 @@ return m
         title = "Checked span views",
         codes = {"NUPP2001", "NUPP2004", "NUPP2602", "NUPP2604"},
         body = [=[
-`nupp.mem.span` wraps rooted C arrays in sealed, bounds-checked shared and
+`bytes.span` wraps rooted C arrays in sealed, bounds-checked shared and
 writable views. `WriteSpan.slice(first, last)` returns one affine child writer,
 and its parent stays blocked until that child is committed or dropped. Empty
 slices use the inclusive `first, first - 1` convention.
@@ -2240,7 +2232,7 @@ qualified declaration or inline requirement is not a replaceable local function
 declaration, so annotating one reports `NUPP2902`.
 
 `NUPP2905` through `NUPP2908` were that lowering's refusals and are retired:
-nothing reports them. A native-only entry reached from Lua still reports
+nothing reports them. A native-only entry called outside native code still reports
 `NUPP2910`, and a write to a native-only aggregate's field `NUPP2911`.
 
 A block kernel may use independently sized spans, structured scalar control
@@ -2255,7 +2247,7 @@ guard is a compile-time refusal rather than an unchecked native access.
 An algorithm that runs in vector lanes imports `simd` inside a block
 kernel and writes the species loop, masks, and tail explicitly; a loop without
 those operations is scalar. Its vector and mask values cannot escape the kernel
-and have no boxed Lua representation.
+and have no boxed representation.
 
 `@aot(target = "gpu")` marks a complete-span map. A native binary target with
 `aot = "require"` emits WGSL and exports a typed kernel specification.
@@ -2353,16 +2345,15 @@ does not accept.
 `@raises Type the condition` says what a function raises and what brings it
 about, one line per raise, so several lines are how a function that raises more
 than one thing says so. The type is the value `error` is called with, which for
-an ordinary Lua message is `string`; a raise that carries a declaration names it,
+an ordinary error message is `string`; a raise that carries a declaration names it,
 and the page links to it. It is a name rather than a type expression -- `string`,
-`any`, `never`, or a qualified `tasks.Cancellation` -- because the word after the
+`any`, `never`, or a qualified `coroutine.Cancellation` -- because the word after the
 tag ends where the condition begins. One that names nothing this file can resolve
 is `NUPP1010`, the same promise `NUPP1007` holds an `@param` to.
 
 `@raises` is the other docblock tag the checker reads as well as renders: a
 documented function that calls `error` without one is `undocumented-raise`.
-Raising is part of how a function is called, and Lua has no signature to find it
-out from.
+A function signature alone does not list the errors a call can raise.
 ]=],
         example = [=[
 local m = {}
@@ -2399,7 +2390,7 @@ One module name belongs to one file: two files that derive the same name, under
 two include roots or as `util.nupp` beside `util/init.nupp`, each report
 NUPP1002.
 
-`require("models")` remains the explicit Lua-shaped import. A brace pattern may
+`require("models")` remains the explicit import. A brace pattern may
 select several values, with `as` for a local alias, and `type Name` selects an
 erased exported type.
 
@@ -2564,18 +2555,13 @@ sources through `coroutine.source`. `coroutine.create` and `coroutine.wrap`
 inherit the handler active at creation. An embedding host drives readiness
 sources through `coroutine.host.poll`.
 
-`nupp.tasks` runs several bodies concurrently, each in its own coroutine, and
-one body parking is what lets the next one run. A scope opened with
-`nupp.tasks.open` owns children started over time, bounds them with `limit`,
-and settles them when its local owner leaves scope. Two whole-family calls
-take a complete family instead:
+Open a scope with `coroutine.scope()`. Each `scope:spawn` starts a child
+coroutine in the same VM. The children take turns when they suspend. The
+scope waits for them when it closes. Use `limit` to bound concurrency.
 
-- `gather` returns values and errors side by side, for a caller handling each.
-- `race` returns the first settled value and its index, then cancels the rest.
-
-These share one VM and run one at a time between suspensions, so they
-are concurrency and not CPU parallelism. Cores are `work`, which runs a child on
-a `nupp.workers` lane.
+- `coroutine.gather` returns values and errors side by side.
+- `coroutine.race` returns the first settled value and its index, then cancels the rest.
+- `scope:work` runs a job in a separate VM on a worker thread for CPU parallelism.
 
 A closure that captures an owner directly cannot be stored, so a body that
 shares one client calls a function holding it rather than closing over it. The
@@ -2682,7 +2668,7 @@ return m
         title = "Sendable callables",
         codes = {"NUPP2116"},
         body = [=[
-`@sendable function(...)` is a callable another isolated Lua state can
+`@sendable function(...)` is a callable another worker VM can
 reproduce. A member of a loaded module is sendable with no captures. A function
 literal expected to be sendable is outlined into its declared module and carries
 a snapshot of its activation-local captures.
@@ -2698,7 +2684,7 @@ slot, but not conversely, and a choice between a sendable and a local-only readi
 promises only what both did.
 
 An activation-local capture must be initialized before the literal is created,
-must never be reassigned, and must be copyable into another Lua state. The lane
+must never be reassigned, and must be copyable into another worker VM. The lane
 receives an independent copy, not the parent's binding or table identity. Module
 locals are reconstructed when the declared module loads in that lane.
 
@@ -2707,7 +2693,7 @@ table, a record, or an `any` actually holds is not a fact of the type, so it is
 verified when the message is built: a closure, a foreign metatable, or a cycle
 found inside one is refused at the spawn, naming the position it was found at.
 
-`work` on a `nupp.tasks` scope is what asks for this today. Its source form puts
+`work` on a `coroutine.Scope` requires a sendable function. Pass
 the callable last: `scope:work(arguments..., callable)`. See
 [workers.md](docs/learn/runtime/concurrency/workers.md).
 ]=],
@@ -2751,8 +2737,8 @@ end
         codes = {"NUPP2710", "NUPP2711", "NUPP2112"},
         body = [=[
 `@noalloc do ... end` requires every reachable modeled operation to avoid
-Nupp/Lua-managed allocation. `@noraise do ... end` independently requires that
-no modeled path raises a catchable Nupp/Lua error. Both are lexical static
+VM-managed allocation. `@noraise do ... end` independently requires that
+no modeled path raises a catchable error. Both are lexical static
 checks and erase to ordinary `do` blocks without guards or protected calls.
 
 Visible functions are inferred to a pessimistic fixed point, including

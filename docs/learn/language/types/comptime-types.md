@@ -231,7 +231,7 @@ a `Matrix<float, 4, 3>` where a `Matrix<float, 3, 4>` is wanted is reported as
 
 ## `string.format`
 
-The declarations for the Lua standard library type `string.format` with a
+The standard library declares `string.format` with a
 comptime function that reads the format string. A literal format gets exact
 argument arity and conversion checks, and a broad runtime `string` retains an
 unchecked `...any` tail.
@@ -246,7 +246,7 @@ not a format-specific checker branch.
 
 ### `%?` formats a `Debug` value
 
-`%?` requires `types.Debug`, calls `debug()`, and passes the result to Lua's
+`%?` requires `types.Debug`, calls `debug()`, and formats the result with
 `%s`:
 
 ```nupp

@@ -45,8 +45,7 @@ for how a declared module is named and resolved.
 
 ## Library modules
 
-The standard surface is deliberately small. These pages cover both the
-intrinsic namespaces and the declared modules:
+These libraries are available by name.
 
 - [](bytes.digest) provides incremental MD5, SHA-1, SHA-256 and SHA-512
   with algorithm lookup, output-size metadata and consuming finalization.
@@ -62,8 +61,7 @@ intrinsic namespaces and the declared modules:
   [sets.md](../../language/types/sets.md) for membership, operators, and
   in-place updates.
 - [](bytes.Bitset) is a growable set of bit positions. [](table.Pool) leases
-  cleared records or zero-filled struct rows of one declaration;
-  [](table.Pool) creates one. Released instances become reusable immediately,
+  cleared records or zero-filled struct rows of one declaration. Released instances become reusable immediately,
   and an idle pool resets without discarding its allocations.
 - [](types.Store) is a bag of values indexed by the typed keys [](types.Key)
   creates.
@@ -137,8 +135,7 @@ use the same units as `table.reserve`. Frozen general tables allow inspection.
 These operations support general tables with open integer keys on the native
 core. Packed arrays, sets, and closed records use their own operations.
 `table.fill`, `table.reserve`, and `table.capacity` are available on macOS
-ARM64, Linux ARM64 and x86-64, and Windows ARM64 and x86-64. Portable Lua and
-the browser target lack these operations.
+ARM64, Linux ARM64 and x86-64, and Windows ARM64 and x86-64. The browser host profile excludes these operations.
 
 ## Availability and initialization
 
@@ -162,39 +159,29 @@ the HTTP client, only when the program's image reaches a module that needs it;
 see [Native runtime](../../../reference/native-runtime.md#facility-selection).
 SHA-256 needs none: it is Nupp rather than a native provider.
 
-### Target bindings
-
-The build binds each builtin service to the implementation for the target's
-host, native or browser.
-
-Runtime implementation contracts are private. Explicit C interop APIs,
-including borrowed span pointer operations, retain their own target and lifetime
-requirements.
-
-
 ## Byte positions
 
-Storage offsets count from zero; element indexes count from one. Storage is a
-[](bytes.Buffer), an
-[](bytes.SharedBytes) or an open file: a range in one is
-a zero-based offset and a count, because an offset names a distance from the
-beginning and maps directly onto a native byte range. An element view, a
-[span](bytes.span) or a [SoA](structure-of-arrays.md) view, and text, a Lua
-string or [](utf8), use 1-based positions, as a Lua array and
-`string.sub` do. Do not pass a `string.find` position to a buffer method.
+Offsets in `bytes.Buffer`, `bytes.SharedBytes` and open files count bytes
+from zero. Specify a range with an offset and a byte count.
 
-That is edition 1. An edition 2 package counts every position from 0, text
-included: `string.sub` and `string.byte` take 0-based positions, and a function
-that reports a 1-based one, such as `string.find`, is refused. Its strings are
-valid UTF-8, checked where a file, C or a byte value makes one, so binary data
-lives in a `bytes.Buffer` or `bytes.SharedBytes` rather than a string. See
-[Editions](../../projects/build.md#editions).
+In the default edition, the first element of an array, [span](bytes.md#index-bases)
+or [SoA view](structure-of-arrays.md) is at position 1. String positions
+also start at 1. Subtract one from a `string.find` result before using it
+as a byte offset into a buffer containing the same text.
+
+In [edition 2](../../projects/build.md#editions), the first position in
+an array or a call to `string.sub` or `string.byte` is 0. The compiler
+rejects `string.find`. The offsets returned by `utf8.decodeat` and
+`utf8.decodebefore` still start at 1.
+
+Edition 2 checks UTF-8 when creating strings from bytes, files or C.
+Use `bytes.Buffer` or `bytes.SharedBytes` for binary data.
 
 ## Errors and ownership
 
 Check each operation's return signature before handling a failure. The typed
 file, process, network, TLS and HTTP services use [](io.Error), whose `kind`
-identifies failures such as `"notfound"`. The Lua stream function `io.open`
+identifies failures such as `"notfound"`. The stream function `io.open`
 and `bytes.SharedBytes.readfile` return string reasons. Invalid arguments may
 raise instead of returning a failure value.
 

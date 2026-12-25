@@ -4,9 +4,8 @@ order: 590
 
 # Integrations
 
-These guides cover what Nupp reads from outside its own source: what stays
-ordinary Lua, what Nupp checks, and which declarations are available without
-writing an adapter.
+Nupp reads type information from legacy modules and external definitions.
+Use `nupp migrate --dry-run` to preview a conversion to `.nupp` source.
 
 | Integration | What it covers |
 | --- | --- |
