@@ -260,7 +260,7 @@ Inside its own body a declaration answers to its simple name:
 ```nupp:fragment
 local record Path
     points: {Point}
-    cutFrom: Path?
+    cutfrom: Path?
 end
 ```
 

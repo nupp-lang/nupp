@@ -1380,7 +1380,7 @@ Cleanup runs when an exit leaves its region. A function boundary stops yield.
 
 Lazy operands and branches evaluate a block only when selected. Eager operands
 keep their order. Each do expression produces exactly one value. Comptime
-supports do expressions, as does native AOT for its admitted types and operations.
+supports do expressions.
 
 `yield` is contextual. Its operand must begin on the same line, and
 `yield(...)`, `yield {...}`, and `yield "text"` remain calls. Bind such an
@@ -1593,8 +1593,7 @@ its own have covered `Measurement` had that arm been absent.
 Guards cost the map plans. A dense integer, sparse integer, or string switch
 answers from the key alone, and a guard needs somewhere to put a predicate and a
 way to reach the next arm after declining, so a guarded switch is always lowered
-to ordered branches. Native `@aot` switches refuse a guard outright rather than
-lower one whose predicate they cannot evaluate.
+to ordered branches.
 
 The word is `where` rather than `and` because case values are read as ordinary
 expressions, and `and` is an expression operator: `case "foo" and ready -> ...`
@@ -1784,12 +1783,12 @@ the name meant outside.
         example = [=[
 local m = {}
 
-local function isString(v: any): v is string
+local function isstring(v: any): v is string
     return type(v) == "string"
 end
 
 function m.describe(value: string | integer): string
-    if isString(value) then
+    if isstring(value) then
         return "text of " .. #value .. " bytes"
     end
     return "number " .. value
@@ -1906,11 +1905,11 @@ local record File
     end
 end
 
-local function closeFile(takes file: File): nil
+local function close(takes file: File): nil
     file.closed = true
 end
 
-function m.open(): affine(File, closeFile)
+function m.open(): affine(File, close)
     return File(closed = false)
 end
 
@@ -2219,37 +2218,9 @@ tooling: uses report the suppressible `deprecated` lint, editors strike it
 through and show the migration detail, and generated documentation retains the
 annotation. It changes no runtime behavior.
 
-### Ahead-of-time compilation
+### GPU kernels
 
-`@aot` reserves a required whole-function ahead-of-time compilation contract on
-a top-level local function declaration. The VM lowers an `@aot` body itself,
-and a GPU kernel through the typed graph; the structured lowering a target's
-`aot = "require"` policy once ran, and the refusals it published, are retired.
-
-A closure, interpolated string, vararg, `goto`, dynamic call, or unsafe
-operation inside one reports `NUPP2903` at the construct. A constructor,
-qualified declaration or inline requirement is not a replaceable local function
-declaration, so annotating one reports `NUPP2902`.
-
-`NUPP2905` through `NUPP2908` were that lowering's refusals and are retired:
-nothing reports them. A native-only entry called outside native code still reports
-`NUPP2910`, and a write to a native-only aggregate's field `NUPP2911`.
-
-A block kernel may use independently sized spans, structured scalar control
-flow, and multiple numeric or boolean results. A loop from one through
-`#input` authorizes access to that input, and a zero-based `uint32` append
-cursor authorizes `output[cursor + 1] = value` only inside a dominating
-`cursor < #output` branch, or a bound on a span the leading guards hold no
-longer than `output`, such as `#input` after `assert(#output == #input)`.
-These proofs remain in checked AOT IR, so omitting a
-guard is a compile-time refusal rather than an unchecked native access.
-
-An algorithm that runs in vector lanes imports `simd` inside a block
-kernel and writes the species loop, masks, and tail explicitly; a loop without
-those operations is scalar. Its vector and mask values cannot escape the kernel
-and have no boxed representation.
-
-`@aot(target = "gpu")` marks a complete-span map. A native binary target with
+`@gpu` on a top-level local function marks a complete-span map. A native binary target with
 `aot = "require"` emits WGSL and exports a typed kernel specification.
 `compile(context)` creates a kernel, `bind(...)` takes the resident buffers in
 span-parameter order, and `dispatch(...)` takes the scalar parameters. A

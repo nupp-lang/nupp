@@ -213,9 +213,9 @@ function M.contextualOpsNeedSameLine()
 end
 
 function M.pragmas()
-    local s = firstStat("@aot local function hot() end")
+    local s = firstStat("@gpu local function hot() end")
     testAssert.eq(s.kind, "pragmaStmt")
-    testAssert.eq(s.name.text, "aot")
+    testAssert.eq(s.name.text, "gpu")
     testAssert.eq(s.stat.kind, "localFuncStmt")
     clean("@nojit function m.f(cb: function(): nil) end")
 end
@@ -241,7 +241,7 @@ function M.formattingTypedCode()
     )
     testAssert.eq(fmt1("local f:function():... string"), "local f: function(): ...string\n")
     testAssert.eq(fmt1("local x : S * ? = nil"), "local x: S*? = nil\n")
-    testAssert.eq(fmt1("@aot local function h() end"), "@aot\nlocal function h()\nend\n")
+    testAssert.eq(fmt1("@gpu local function h() end"), "@gpu\nlocal function h()\nend\n")
     testAssert.eq(fmt1("local record P\nx: number\nend"), "local record P\n    x: number\nend\n")
     testAssert.eq(
         fmt1(

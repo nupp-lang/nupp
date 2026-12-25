@@ -150,7 +150,7 @@ local function step(exclusive world: World, delta: integer): nil
     world.frame = world.frame + delta
 end
 
-local function protectedStep(exclusive world: World): nil
+local function step(exclusive world: World): nil
     local ok, failure = pcall(step, world, 1) -- `world` reaches `step` exclusively
     if not ok then
         error(failure, 0)

@@ -24,7 +24,7 @@ name, and a function type:
 
 ```nupp
 local interface Component
-    componentName: string
+    componentname: string
     metamethod __call: function(self, ...: any): self
 end
 
@@ -82,7 +82,7 @@ A registrar that used to replace a declaration's `__call` can return a factory:
 
 ```nupp
 local interface Event
-    eventId: integer
+    eventid: integer
     init: function(instance: self, ...: any)
 end
 
@@ -96,9 +96,9 @@ end
 
 local function register<E is Event>(event: Type<E>): function(...: any): E
     local id = 1
-    local instanceMt = {__index = event}
+    local instancemt = {__index = event}
     return function(...: any): E
-        local instance = setmetatable({eventId = id}, instanceMt) as E
+        local instance = setmetatable({eventid = id}, instancemt) as E
         event.init(instance, ...)
         return instance
     end
@@ -155,7 +155,7 @@ All of this is reported against the declaration, and the misspelling is reported
 against the name.
 
 Only literals are checked. Nothing here can see what a function returns, so
-`setmetatable(t, buildIt())` stays unchecked.
+`setmetatable(t, buildit())` stays unchecked.
 
 ## Supported contracts
 
@@ -224,10 +224,10 @@ local record Store
 end
 
 local store: Store
-local nameKey: Key<string>
+local namekey: Key<string>
 
-local name: string = store[nameKey]
-store[nameKey] = "saved"
+local name: string = store[namekey]
+store[namekey] = "saved"
 ```
 
 The checker infers `T` from `Key<T>` for both reads and writes. A bounded

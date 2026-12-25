@@ -165,9 +165,7 @@ local loadBuildTool: function(string): any = require
 
 local function mentionsGpuTarget(path: string): boolean
     local source = fs.readFile(path)
-    return source ~= nil
-        and (source as string):find("@aot", 1, true) ~= nil
-        and (source as string):match("target%s*=%s*[\"']gpu[\"']") ~= nil
+    return source ~= nil and (source as string):find("@gpu%f[^%w_]") ~= nil
 end
 
 --- A check does not enter the AOT phase that normally stages this runtime before

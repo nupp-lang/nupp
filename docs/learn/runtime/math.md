@@ -139,7 +139,7 @@ local x, y = vec2.normalize(3, 4)
 assert(x == 0.6 and y == 0.8)
 
 x, y = vec2.rotate(x, y, math.pi / 2)
-local projectedX, projectedY = vec2.project(x, y, 1, 0)
+local projectedx, projectedy = vec2.project(x, y, 1, 0)
 ```
 
 | Operation | Signature shape |

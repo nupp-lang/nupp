@@ -401,8 +401,18 @@ function M.reservedAnnotationsAreNotSilentlyErased()
     testAssert.eq(diagsOf("@comptime const function f() end"), "")
 end
 
+function M.gpuIsTheOnlyKernelAnnotation()
+    testAssert.eq(diagsOf("@aot local function f() end"), "NUPP2111")
+    testAssert.eq(diagsOf('@aot(target = "gpu") local function f() end'), "NUPP2111")
+    testAssert.eq(diagsOf('@gpu(target = "gpu") local function f() end'), "NUPP2112")
+    testAssert.eq(checked("local function outer() @gpu local function f() end end"), "NUPP2902")
+    testAssert.eq(checked("do @gpu local function f() end end"), "NUPP2902")
+    testAssert.eq(checked("local function f() local function g() end end"), "")
+    testAssert.eq(checked("@gpu local function f() local function g() end end"), "NUPP2903")
+end
+
 function M.attachmentTargetsAreChecked()
-    testAssert.eq(diagsOf("@aot local x = 1"), "NUPP2112")
+    testAssert.eq(diagsOf("@gpu local x = 1"), "NUPP2112")
     -- Named functions are a valid attachment target because exported helpers use
     -- `function M.f()`. A bare global is rejected by the comptime declaration rule.
     testAssert.eq(diagsOf("@comptime function f() end"), "NUPP2411")
@@ -503,7 +513,7 @@ function M.deprecatedAnnotationsEmitNoRuntimeBehavior()
 end
 
 function M.stackedAnnotationsUseTheUnderlyingStatementAsTheirTarget()
-    testAssert.eq(diagsOf("@allow @aot local function f() end"), "")
+    testAssert.eq(diagsOf("@allow @gpu local function f() end"), "")
 end
 
 function M.annotationRecordsDefineTypedMetadata()
@@ -1014,9 +1024,9 @@ function M.unsafePreservesOtherRegionRestrictionsAndExits()
     end
 end
 
-function M.unsafeCannotBypassAotOrComptimeAdmission()
+function M.unsafeCannotBypassGpuOrComptimeAdmission()
     for _, body in ipairs({"@unsafe do end", "return @unsafe 1", "@unsafe local value = 1"}) do
-        local codes_ = checked("@aot local function f(): number " .. body .. " end")
+        local codes_ = checked("@gpu local function f(): number " .. body .. " end")
         assert(codes_:find("NUPP2903", 1, true), codes_)
     end
     local codes_ = checked("local x = comptime do return @unsafe ffi.new('int[1]') end")

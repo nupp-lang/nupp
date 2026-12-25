@@ -12,7 +12,6 @@ local valuebuilder = serde.valuebuilder
 
 --- Decodes the fixed document `{"id": 41}`.
 --- @raises string when the stream is left incomplete
-@aot
 local function decode(source: string, nullValue: any): any
     local builder = valuebuilder.new(nullValue)
 
@@ -28,16 +27,8 @@ end
 Values are reported as the parser reaches them, so there is no intermediate
 representation. Every offset, length, and index here counts from zero, because
 they address the parser's bytes rather than a Lua string. Each is a `uint32`,
-which an `@aot` body establishes with `math.u32.wrap` rather than by
+which you can construct with `math.u32.wrap` instead of
 passing a number literal.
-
-The lowering is why the module exists. Inside an `@aot` function these calls
-become one native construction pass: tables are presized from the capacities the
-parser authored, every unfinished container stays rooted in a Lua stack slot
-across allocations, writes go through the raw-set API so the barriers stay
-correct, and each string is copied once into Lua-owned storage. Outside `@aot`
-the same calls run as plain Lua, which is the `aot = "off"` oracle the lowering
-is checked against -- so one parser is portable across both.
 
 It is the one construction boundary an AOT builder may cross, and a narrow one:
 no `lua_State`, no stack index, and no collector object appears in a signature
@@ -192,7 +183,6 @@ end
 ---
 --- --- Builds `[true, null]` without a source document.
 --- --- @raises string when the stream is left incomplete
---- @aot
 --- local function pair(nullValue: any): any
 ---     local builder = valuebuilder.new(nullValue)
 ---
@@ -257,7 +247,7 @@ end
 --- Internal to AOT codecs that must avoid a decimal rescan.
 --- @raises string outside an AOT-compiled function
 function valuebuilder.integer64(builder: any, magnitude: uint64, negative: boolean): nil
-    error("integer64 exists only inside an @aot function", 2)
+    error("integer64 requires native lowering", 2)
 end
 
 --- Publishes a decimal from the uint64 mantissa and base-ten exponent already
@@ -274,7 +264,7 @@ function valuebuilder.decimal64(
     negative: boolean,
     exact: boolean
 ): nil
-    error("decimal64 exists only inside an @aot function", 2)
+    error("decimal64 requires native lowering", 2)
 end
 
 --- Places one finished value wherever the stream currently is: into the open
@@ -327,7 +317,7 @@ end
 --- This, [](serde.valuebuilder.byte), and [](serde.valuebuilder.word)
 --- are the three readers that let an AOT parser read its input where it already
 --- lies. `#bytes` returns the same in ordinary Lua; going through here is what
---- keeps the read admissible inside `@aot`.
+--- keeps the read admissible inside native code.
 --- @param bytes the rooted string to measure
 --- @return its length in bytes
 function valuebuilder.length(borrows bytes: any): uint32
@@ -342,7 +332,7 @@ end
 --- span over the bytes the entry already roots, so `species:load` reads the
 --- input where it lies rather than through a byte-specialized counterpart.
 ---
---- Inside `@aot` the span is the parameter's own pointer and length, so the
+--- Inside native code the span is the parameter's own pointer and length, so the
 --- call costs nothing and a `cursor + species.lanes <= len(bytes)` guard
 --- proves a load through it exactly as the same guard proves one through a
 --- span parameter. It must name a parameter directly; a local holding a copy
@@ -450,8 +440,6 @@ end
 --- discharge the comparison itself in a counted loop. `bench/sha256` measures
 --- `nupp.digest.internal.sha256` at 0.849x the hand-written C before and 0.963x after.
 ---
---- An `@aot` entry requires the capacity to be a literal, since a bound that is
---- not known is not one anything can reason about. Ordinary Nupp takes any.
 --- @param capacity how many words this buffer holds
 --- @return the scratch handle, local to the call that allocated it
 function valuebuilder.newFixedWordScratch(capacity: uint32): any
@@ -541,16 +529,11 @@ end
 --- Reach for it where the buffer is a block of a size the source knows -- a
 --- digest's final block, a fixed-width field, a lookup -- and for the appending
 --- one where the size is the input's. The checks are the same and refuse the
---- same indexes; what changes is that the bound is a number rather than a field
---- to load, and that an `@aot` entry can stand the storage on the C stack
---- instead of allocating it. `bench/sha256` measured those two together at
---- about a hundred nanoseconds of a two-hundred-and-ninety nanosecond digest.
+--- same indexes.
 ---
 --- There is no emptying it: [](serde.valuebuilder.resetbytescratch) refuses
 --- a fixed buffer, because a buffer with no fill state has none to discard.
 ---
---- An `@aot` entry requires the capacity to be a literal, since a bound that is
---- not known is not one anything can reason about. Ordinary Nupp takes any.
 --- @param capacity how many bytes this buffer holds
 --- @return the scratch handle, local to the call that allocated it
 function valuebuilder.newFixedByteScratch(capacity: uint32): any

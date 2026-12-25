@@ -158,7 +158,7 @@ relates to `string`.
 `string`.
 
 ```nupp
-local function widthOf(s: string?): integer
+local function width(s: string?): integer
     if s then
         return #s
     end
@@ -223,7 +223,7 @@ the whole matched value with `as` and direct fields with a brace list, so the
 `Figure` above dispatches without reading a tag:
 
 ```nupp:fragment
-local function areaOf(shape: Figure): number
+local function measure(shape: Figure): number
     return switch shape do
         case is Circle as circle -> math.pi * circle.radius * circle.radius
         case is Square {side} -> side * side
@@ -242,14 +242,14 @@ Type arguments are inferred from the call, and constraints are written with
 `is`, as `<T is Callable>`.
 
 ```nupp
-local function firstOr<T>(items: {T}, fallback: T): T
+local function first<T>(items: {T}, fallback: T): T
     if #items > 0 then
         return items[1]
     end
     return fallback
 end
 
-print(firstOr({1, 2, 3}, 0))
+print(first({1, 2, 3}, 0))
 ```
 
 Write an explicit type argument when the values and destination do not supply
@@ -280,22 +280,22 @@ local record Session
     closed: boolean
 end
 
-local function closeSession(takes session: Session): nil
+local function close(takes session: Session): nil
     session.closed = true
 end
 
-local function openSession(): affine(Session, closeSession)
+local function open(): affine(Session, close)
     return Session(closed = false)
 end
 ```
 
-The exact `closeSession` identity is carried statically, so a value produced by
+The exact `close` identity is carried statically, so a value produced by
 one policy cannot be discharged by another. An ordinary local is destroyed
 automatically at its lexical boundary:
 
 ```nupp:fragment
 do
-    local session = openSession()
+    local session = open()
     print(session.closed)
 end
 ```
@@ -339,12 +339,12 @@ contract, coroutine inheritance, and concurrent combinators.
 A `cdef` block declares a C type and a C function against a named library.
 
 ```nupp
-cdef struct nativePoint
+cdef struct NativePoint
     x: float64
     y: float64
 end
 
-cdef function point_length(borrows point: nativePoint*): float64 from"mini"
+cdef function point_length(borrows point: NativePoint*): float64 from"mini"
 ```
 
 The VM calls it through libffi, loading the `mini` library by name. The

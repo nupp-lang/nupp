@@ -1175,36 +1175,36 @@ cdef struct block
    size: integer
 end
 
-cdef function blockCreate(size: integer): block*
+cdef function blockcreate(size: integer): block*
 
-cdef function blockFree(takes b: block*)
+cdef function blockfree(takes b: block*)
 
-local function blockNew(size: integer): affine(block*, blockFree)
-    return blockCreate(size)
+local function blocknew(size: integer): affine(block*, blockfree)
+    return blockcreate(size)
 end
 
-local function sizeOf(borrows b: block*): integer
+local function sizeof(borrows b: block*): integer
     @unsafe do
         return b.size
     end
 end
 
-return {new = blockNew, free = blockFree, sizeOf = sizeOf}
+return {new = blocknew, free = blockfree, sizeof = sizeof}
 ```
 
 ```text [nupp ownership-audit src/block.nupp]
 Foreign ownership contracts
-  src/block.nupp:5  blockCreate
+  src/block.nupp:5  blockcreate
     result 1: block*
-  src/block.nupp:7  blockFree
+  src/block.nupp:7  blockfree
     parameter 1 b: block*  takes
 Unsafe assertion sites
   src/block.nupp:14:5  unsafe assertion region
 ```
 
-The audit reports what the *foreign* boundary states. `blockCreate` returns a
+The audit reports what the *foreign* boundary states. `blockcreate` returns a
 plain `block*` because a `cdef` declaration cannot say it produces an owner; the
-obligation begins at `blockNew`, which is ordinary Nupp and so is not a foreign
+obligation begins at `blocknew`, which is ordinary Nupp and so is not a foreign
 contract to enumerate.
 
 ::: seealso

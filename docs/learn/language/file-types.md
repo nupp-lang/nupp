@@ -123,7 +123,7 @@ label when reading a dynamically supplied table.
 ```nupp [labels.nupp]
 module labels
 
-local function checkedLabel(value: any): string
+local function checkedlabel(value: any): string
     if type(value) ~= "string" then
         error("expected a string label")
     end
@@ -131,7 +131,7 @@ local function checkedLabel(value: any): string
 end
 
 export function read(values: {[string]: string}, id: string): string
-    return checkedLabel(values[id])
+    return checkedlabel(values[id])
 end
 ```
 

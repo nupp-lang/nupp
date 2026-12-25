@@ -187,7 +187,7 @@ local record Settings
 end
 
 local type Events<T> = {
-    @readonly [K in keyof T as `${K}Changed`]: function(value: T.[K]): nil
+    @readonly [K in keyof T as `${K}changed`]: function(value: T.[K]): nil
 }
 ```
 
@@ -196,11 +196,11 @@ field it came from and each taking that field's type:
 
 ```nupp:fragment
 local handlers: Events<Settings> = {
-    themeChanged = function(value: string): nil end,
-    volumeChanged = function(value: integer): nil end,
+    themechanged = function(value: string): nil end,
+    volumechanged = function(value: integer): nil end,
 }
 
-handlers.themeChanged("dark")
+handlers.themechanged("dark")
 ```
 
 Reach for these operators when they state the transformation more clearly than
@@ -339,7 +339,7 @@ local first: integer?, last: integer?, name: string =
 the pattern has none:
 
 ```nupp
-local nextWord: function(): string? = string.gmatch("one two", "[a-z]+")
+local nextword: function(): string? = string.gmatch("one two", "[a-z]+")
 ```
 
 `gsub` validates a literal pattern even though its result stays
