@@ -111,7 +111,7 @@ local SPREADING_GROUPS = {
 -- hug the call that takes them.
 local BLOCK_CLOSERS = {["end"] = true, ["}"] = true}
 -- Operators a line may break before when it has no breakable group.
-local VALUE_CHAIN_RANK = {['or'] = 1, ['and'] = 2, ['|'] = 3, ['&'] = 4}
+local VALUE_CHAIN_RANK = {["or"] = 1, ["and"] = 2, ["|"] = 3, ["&"] = 4}
 local BREAK_OPS = {
     ["and"] = true,
     ["or"] = true,
@@ -1865,7 +1865,7 @@ function Formatter:format(source: string, filename: string?): string, {any}
     -- Safety: formatting may only move whitespace, reflow comments, add or remove a
     -- schema-proven single-value member label, and parenthesize a method call's
     -- sugar-form arguments.
-    local outputTokens = lexer.lex(text)
+    local outputTokens = lexer.lex(text, filename)
     if fingerprintTokens(outputTokens) ~= fingerprintTokens(result.tokens, true) then
         return source, {
             {

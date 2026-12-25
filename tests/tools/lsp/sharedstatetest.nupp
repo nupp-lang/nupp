@@ -49,7 +49,7 @@ local MAIN = table.concat(
 
 local function project(extra: any): any
     local files = {
-        ["nupp.lua"] = 'return {include = {"."}}\n',
+        ["nupp.lua"] = "return {include = {\".\"}}\n",
         ["shapes.nupp"] = SHAPES,
         ["lib.nupp"] = LIB,
         ["main.nupp"] = MAIN
@@ -148,7 +148,7 @@ function M.bodyAndInterfaceEditsAndARevertMatchAFreshRun(): nil
 end
 
 function M.addedDeletedAndRenamedFilesMatchAFreshRun(): nil
-    local dir = project({["user.nupp"] = 'local extra = require("extra")\nprint(extra.value)\n'})
+    local dir = project({["user.nupp"] = "local extra = require(\"extra\")\nprint(extra.value)\n"})
     local server, connect = shared.inProcess(dir)
     local cli = connect("headers")
     assert(codes(agrees(dir, cli, "user.nupp", nil, nil, "missing")) ~= "", "a missing module is reported")
@@ -161,7 +161,7 @@ function M.addedDeletedAndRenamedFilesMatchAFreshRun(): nil
     os.remove(dir .. "/extra.nupp")
     assert(codes(agrees(dir, cli, "user.nupp", nil, nil, "renamed")) ~= "", "a renamed-away module is missing")
 
-    write(dir, "user.nupp", 'local extra = require("other")\nprint(extra.value)\n')
+    write(dir, "user.nupp", "local extra = require(\"other\")\nprint(extra.value)\n")
     test.eq(codes(agrees(dir, cli, "user.nupp", nil, nil, "followed")), "", "and found by its new name")
 
     os.remove(dir .. "/other.nupp")
@@ -173,7 +173,7 @@ function M.addedDeletedAndRenamedFilesMatchAFreshRun(): nil
 end
 
 function M.retiredEditorBuffersNeverSupplyModules(): nil
-    local dir = project({["user.nupp"] = 'local outside = require("outside")\nprint(outside.value + 1)\n'})
+    local dir = project({["user.nupp"] = "local outside = require(\"outside\")\nprint(outside.value + 1)\n"})
     local server, connect = shared.inProcess(dir)
     local cli = connect("headers")
     local path = dir .. "/outside.d.nupp"
@@ -189,7 +189,7 @@ function M.retiredEditorBuffersNeverSupplyModules(): nil
     local declared = "return {value = 1}\n"
     write(dir, "outside.nupp", declared)
     test.eq(codes(agrees(dir, cli, "user.nupp", nil, nil, "added")), "", "an added module is found")
-    write(dir, "outside.nupp", (declared:gsub("1", '"bad"')))
+    write(dir, "outside.nupp", (declared:gsub("1", "\"bad\"")))
     assert(codes(agrees(dir, cli, "user.nupp", nil, nil, "edited")) ~= "", "an edited one is read again")
     os.remove(dir .. "/outside.nupp")
     assert(codes(agrees(dir, cli, "user.nupp", nil, nil, "deleted")) ~= "", "a deleted one is missing")
@@ -201,13 +201,13 @@ end
 
 local COLORS = table.concat(
     {
-        'local type Color = "red" | "green" | "blue"',
+        "local type Color = \"red\" | \"green\" | \"blue\"",
         "",
         "local function name(color: Color): string",
-        '   if color == "red" then',
-        '      return "red"',
+        "   if color == \"red\" then",
+        "      return \"red\"",
         "   end",
-        '   return "other"',
+        "   return \"other\"",
         "end",
         "",
         "return name",
@@ -224,7 +224,7 @@ function M.manifestAndExternalInputChangesMatchAFreshRun(): nil
             "header.nupp"
         ] = table.concat(
             {
-                "local api = cheader('api.h')",
+                "local api = cheader(\"api.h\")",
                 "local function value(): integer return api.shared_header_value() end",
                 "return value",
                 "",
@@ -236,7 +236,7 @@ function M.manifestAndExternalInputChangesMatchAFreshRun(): nil
     local agent = connect("lines")
     local before = codes(agrees(dir, agent, "colors.nupp", nil, nil, "default lints"))
 
-    write(dir, "nupp.lua", 'return {include = {"."}, lints = {exhaustiveness = "off"}}\n')
+    write(dir, "nupp.lua", "return {include = {\".\"}, lints = {exhaustiveness = \"off\"}}\n")
     local after = codes(agrees(dir, agent, "colors.nupp", nil, nil, "lint turned off"))
     assert(before ~= after, "the manifest's lint level reaches the answer: " .. before .. " / " .. after)
 

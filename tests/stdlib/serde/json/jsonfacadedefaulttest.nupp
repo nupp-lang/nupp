@@ -51,7 +51,7 @@ function M.scalarFusedDecodingAndSpeciesWitnessesDoNotLoadStorage(): nil
             assert(simd.vectors(array[name]) == nil)
         end
         local fused = require("nupp.codec.json.internal.decoder.fused")
-        local value, status = fused.decodeEager('[1,"hello",true]', nil, {}, {})
+        local value, status = fused.decodeEager("[1,\"hello\",true]", nil, {}, {})
         assert(status == 0 and value[1] == 1 and value[2] == "hello" and value[3] == true)
         print("done")
     ]]
@@ -102,7 +102,7 @@ function M.theVendoredDecoderPreservesBothZeroSigns(): nil
             local reciprocal = sign == "-" and -math.huge or math.huge
             local value: number = decode(text)
             test.truthy(value == 0 and 1 / value == reciprocal, "JSON zero sign changed: " .. text)
-            local values: any = decode("[" .. text .. ",{" .. '"zero":' .. text .. "}]")
+            local values: any = decode("[" .. text .. ",{" .. "\"zero\":" .. text .. "}]")
             test.eq(1 / values[1], reciprocal, "array JSON zero sign changed: " .. text)
             test.eq(1 / values[2].zero, reciprocal, "object JSON zero sign changed: " .. text)
         end

@@ -16,7 +16,7 @@ local M = {}
 function M.aRemoteScaffoldsIdenticallyToTheSameTreeOnDisk(): nil
     local dir, url = repository({
         ["template.lua"] = [[return {variables = {who = {default = "world"}}}]],
-        ["src/main.nupp"] = 'print("hello ${who} from ${name}")',
+        ["src/main.nupp"] = "print(\"hello ${who} from ${name}\")",
         [".gitignore"] = "/build/",
     })
     local fromDisk = tempDirectory()
@@ -41,7 +41,7 @@ end
 function M.aRemoteTemplateCanLiveInASubdirectory(): nil
     local dir, url = repository({
         ["templates/game/template.lua"] = "return {}",
-        ["templates/game/main.nupp"] = 'print("${name}")',
+        ["templates/game/main.nupp"] = "print(\"${name}\")",
         ["README.md"] = "the repository, not the template",
     })
     local scratch = tempDirectory()

@@ -295,8 +295,8 @@ end
 function M.composingRefusesComponentsThatShiftBoundaries(): nil
     local module = ready()
     local refused: any = {
-        {{scheme = "https", host = "example.com", path = "status"}, 'path must be empty or begin with "/"'},
-        {{scheme = "https", path = "//attacker.com/x"}, 'path cannot begin with "//"'},
+        {{scheme = "https", host = "example.com", path = "status"}, "path must be empty or begin with \"/\""},
+        {{scheme = "https", path = "//attacker.com/x"}, "path cannot begin with \"//\""},
         {
             {scheme = "https", host = "example.com", path = "/", query = "a=1#f"},
             "query cannot contain a component delimiter"
@@ -724,7 +724,7 @@ local CORPUS_PIECES: any = {
     "[",
     "]",
     "'",
-    '"',
+    "\"",
     "<",
     ">",
     "`",
@@ -812,7 +812,7 @@ end
 
 function M.portableFilePathsPreserveRepeatedLeadingSlashes(): nil
     local portable = loader("nupp.io.uri.whatwg")
-    local firstText = 'file:////@//">]'
+    local firstText = "file:////@//\">]"
     local first = assert(portable.parse(firstText))
     test.eq(first.text, "file:////@//%22%3E]")
     test.eq(first.path, "//@//%22%3E]")

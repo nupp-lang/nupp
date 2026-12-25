@@ -41,13 +41,13 @@ local CONTEXTUAL_KEYWORDS = {
     cdef = true,
     comptime = true,
     constructor = true,
-    continue = true,
+    ["continue"] = true,
     exclusive = true,
     from = true,
     takes = true,
     const = true,
-    global = true,
-    interface = true,
+    ["global"] = true,
+    ["interface"] = true,
     handle = true,
     ["is"] = true,
     keyof = true,
@@ -66,7 +66,7 @@ local CONTEXTUAL_KEYWORDS = {
     releases = true,
     retains = true,
     resumes = true,
-    struct = true,
+    ["struct"] = true,
     type = true,
     yields = true,
 }
@@ -91,7 +91,7 @@ local PUNCTUATION = {
     ["@"] = true,
 }
 
-local TYPE_DECLARATIONS: {[string]: boolean} = {interface = true, record = true, struct = true, type = true,}
+local TYPE_DECLARATIONS: {[string]: boolean} = {["interface"] = true, record = true, ["struct"] = true, type = true,}
 
 --- The declarations whose next name is the thing being declared, which is what
 --- makes that name a type rather than whatever a bare name would otherwise be.
@@ -101,8 +101,8 @@ local SYNTAX_STYLES = {
     decorator = "meta",
     keyword = "keyword",
     type = "type",
-    struct = "type",
-    interface = "type",
+    ["struct"] = "type",
+    ["interface"] = "type",
     typeParameter = "type",
     ["function"] = "function",
     method = "function",
@@ -156,7 +156,7 @@ local function tokenStyle(tokens, index, syntaxKinds)
             return "property"
         end
         return "variable"
-    elseif lexer.KEYWORDS[token.kind] then
+    elseif lexer.KEYWORDS[token.kind] or lexer.RESERVED[token.kind] then
         return LITERAL_KEYWORDS[token.text] and "boolean" or "keyword"
     elseif token.kind == "string"
         or token.kind == "istringOpen"

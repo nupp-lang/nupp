@@ -291,23 +291,23 @@ function M.theModuleStampMovesWhenACarriedLibrarySourceChanges(): nil
         return cache.moduleCompilerFingerprint(nil, nil, list, reader(json, codec, runner, template))
     end
 
-    local stamped = stamp("module serde.json", "return {}", "return 0", "print('hello')")
+    local stamped = stamp("module serde.json", "return {}", "return 0", "print(\"hello\")")
     assert(
-        stamped ~= stamp("module serde.json -- edited", "return {}", "return 0", "print('hello')"),
+        stamped ~= stamp("module serde.json -- edited", "return {}", "return 0", "print(\"hello\")"),
         "an edited carried library module left the module stamp where it was"
     )
     -- A carried Lua module is checked when a carried module requires it.
     assert(
-        stamped ~= stamp("module serde.json", "return {1}", "return 0", "print('hello')"),
+        stamped ~= stamp("module serde.json", "return {1}", "return 0", "print(\"hello\")"),
         "an edited carried Lua module left the module stamp where it was"
     )
     -- Nothing is checked against a carried template or the rest of the carried Lua.
     assert(
-        stamped == stamp("module serde.json", "return {}", "return 0", "print('edited')"),
+        stamped == stamp("module serde.json", "return {}", "return 0", "print(\"edited\")"),
         "a carried template moved the stamp"
     )
     assert(
-        stamped == stamp("module serde.json", "return {}", "return 1", "print('hello')"),
+        stamped == stamp("module serde.json", "return {}", "return 1", "print(\"hello\")"),
         "carried Lua that nothing is checked against moved the stamp"
     )
 end
@@ -336,7 +336,7 @@ end
 -- Keyed on the roots, that made every header a build stored a header a check missed.
 function M.twoEnvironmentsAgreeOnAHeaderKeyWhenTheModuleNameAgrees(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return { include = { "src" } }\n',
+        ["nupp.lua"] = "return { include = { \"src\" } }\n",
         ["src/m.nupp"] = "local m = {}\nreturn m\n",
     })
     local plain = envMod.new(dir)
@@ -355,7 +355,7 @@ end
 -- case in the suites that check fragments -- read and index every file in the project.
 function M.makingAnEnvironmentDoesNotReadTheProject(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return { include = { "src" } }\n',
+        ["nupp.lua"] = "return { include = { \"src\" } }\n",
         ["src/m.nupp"] = "local m = {}\nreturn m\n",
     })
     local env = envMod.new(dir)
@@ -372,7 +372,7 @@ end
 -- second one reads the edit, and an unchanged one is not parsed a second time.
 function M.environmentsInOneProcessShareHeadersByContent(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return { include = { "src" } }\n',
+        ["nupp.lua"] = "return { include = { \"src\" } }\n",
         ["src/m.nupp"] = "export function before(): integer return 1 end\n",
         ["src/other.nupp"] = "export function unchanged(): integer return 2 end\n",
     })
@@ -403,7 +403,7 @@ end
 -- type one of them handed another was not the receiver's `io.File`. Each still
 -- declares into maps of its own.
 function M.environmentsThatKeepNoStoresShareOnePrelude(): nil
-    local dir = tempProject({["nupp.lua"] = 'return { include = { "src" } }\n'})
+    local dir = tempProject({["nupp.lua"] = "return { include = { \"src\" } }\n"})
     local first = envMod.new(dir, {cache = false})
     local second = envMod.new(dir, {cache = false})
     assert(first.globalTypes["io.File"] ~= nil, "the prelude declares no io.File")
@@ -423,7 +423,7 @@ end
 -- family, so the module is checked again and answers with the edit.
 function M.environmentsThatKeepNoStoresShareCheckedModules(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return { include = { "src" } }\n',
+        ["nupp.lua"] = "return { include = { \"src\" } }\n",
         ["src/dep.nupp"] = "module dep\n\nexport function value(): integer return 1 end\n",
     })
     local checkMod = loader("nupp.compiler.check")
@@ -452,7 +452,7 @@ function M.environmentsThatKeepNoStoresShareCheckedModules(): nil
     assert(second == first, "and shares the first one's answer")
 
     local file = assert(io.open(dir .. "/src/dep.nupp", "wb"))
-    file:write("module dep\n\nexport function value(): string return 'one' end\n")
+    file:write("module dep\n\nexport function value(): string return \"one\" end\n")
     file:close()
     local thirdChecks, third = resolve()
     assert(thirdChecks == 1 and third ~= first, "an edited module is checked again")
@@ -525,7 +525,7 @@ end
 -- another's, and a warm emit wrote different bytes for it.
 function M.aSharedModuleHoldsTheReceivingEnvironmentsPreludeTypes(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return { include = { "src" } }\n',
+        ["nupp.lua"] = "return { include = { \"src\" } }\n",
         [
             "src/handles.nupp"
         ] = [[
@@ -558,7 +558,7 @@ end
 -- checks the module itself; the record each member holds is its own to write.
 function M.aSharedCheckLendsItsInterfaceButNotItsTree(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return { include = { "src" } }\n',
+        ["nupp.lua"] = "return { include = { \"src\" } }\n",
         ["src/dep.nupp"] = "module dep\n\nexport function value(): integer return 1 end\n",
     })
     local first = envMod.new(dir, {cache = false})
@@ -592,7 +592,7 @@ end
 -- complete is one its own environment would make again, so no other shares it.
 function M.aCheckThatReadAnIncompleteCycleIsNotShared(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return { include = { "src" } }\n',
+        ["nupp.lua"] = "return { include = { \"src\" } }\n",
         [
             "src/cyclea.nupp"
         ] = [[
@@ -625,7 +625,7 @@ end
 -- environment that checked it, or anything that environment keeps.
 function M.aSharedInterfaceReachesNothingOfTheEnvironmentThatMadeIt(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return { include = { "src" } }\n',
+        ["nupp.lua"] = "return { include = { \"src\" } }\n",
         [
             "src/twice.nupp"
         ] = [[
@@ -655,7 +655,7 @@ export function value(): integer return FOUR end
     assert(counts.twice == 0 and counts.user == 0, "the second environment checked the modules again")
     for _, name in ipairs({"twice", "user"}) do
         local record = assert(second.loaded[name])
-        local interface = {record.exports, record.type, record.compatDiagnostics, record.annotationDefinitions}
+        local iface = {record.exports, record.type, record.compatDiagnostics, record.annotationDefinitions}
         for what, kept in pairs({
             environment = first,
             loaded = first.loaded,
@@ -663,7 +663,7 @@ export function value(): integer return FOUR end
             globals = first.globals,
             annotations = first.annotations,
         }) do
-            assert(not reaches(interface, kept), name .. "'s shared interface reaches the first environment's " .. what)
+            assert(not reaches(iface, kept), name .. "'s shared interface reaches the first environment's " .. what)
         end
     end
     loader("helpers.scratchdir").remove(dir)
@@ -672,7 +672,7 @@ end
 -- Content-keyed stores move; the build state does not.
 function M.namedCacheDirectoryHoldsTheStoresThatAnswerAboutContent(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return { include = { "src" }, build = { entries = { "m" } } }\n',
+        ["nupp.lua"] = "return { include = { \"src\" }, build = { entries = { \"m\" } } }\n",
         ["src/m.nupp"] = "local m = {}\nreturn m\n",
     })
     local shared = tempProject({})
@@ -704,7 +704,7 @@ end
 -- is opened.
 function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return { include = { "src" } }\n',
+        ["nupp.lua"] = "return { include = { \"src\" } }\n",
         ["src/one.nupp"] = "local one = {}\nreturn one\n",
         ["src/two.nupp"] = "local two = {}\nreturn two\n",
     })

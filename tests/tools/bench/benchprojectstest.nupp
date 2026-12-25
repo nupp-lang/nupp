@@ -46,11 +46,11 @@ end
 local function nativePackagesResolve(manifest: any): any
     local packages = {}
     for value in manifest:gmatch("pkgConfig%s*=%s*(%b{})") do
-        for name in value:gmatch('"([^"]+)"') do
+        for name in value:gmatch("\"([^\"]+)\"") do
             packages[#packages + 1] = name
         end
     end
-    for value in manifest:gmatch('pkgConfig%s*=%s*"([^"]*)"') do
+    for value in manifest:gmatch("pkgConfig%s*=%s*\"([^\"]*)\"") do
         for name in value:gmatch("%S+") do
             packages[#packages + 1] = name
         end

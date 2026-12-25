@@ -177,7 +177,7 @@ function M.sessionRestartsBeforeAChangedSoALayoutCanReachLiveStorage(): nil
     local before = table.concat(
         {
             "local soa = table.Array",
-            "local ffi = require('ffi')",
+            "local ffi = require(\"ffi\")",
             "local struct Particle",
             "   x: float",
             "   y: float",
@@ -202,49 +202,61 @@ end
 
 function M.sessionRechecksLoadedModulesAfterDeclarationChanges(): nil
     local dir = temporaryProject({
-        ["globals.nupp"] = "global type Watched = number\n",
+        ["model.nupp"] = "local model = {}\ntype model.Watched = number\nreturn model\n",
         [
             "main.nupp"
         ] = table.concat(
-            {"local function add(value: Watched): number", "   return value + 1", "end", "return add",},
+            {
+                "local model = require(\"model\")",
+                "local function add(value: model.Watched): number",
+                "   return value + 1",
+                "end",
+                "return add",
+            },
             "\n"
         ),
     })
     local mainPath = dir .. "/main.nupp"
-    local globalsPath = dir .. "/globals.nupp"
+    local modelPath = dir .. "/model.nupp"
     local session = loadedCompilerSession(dir, mainPath)
 
-    write(globalsPath, "global type Watched = string\n")
-    session:diskChanged(globalsPath, 2)
-    local result = session:prepare({globalsPath})
+    write(modelPath, "local model = {}\ntype model.Watched = string\nreturn model\n")
+    session:diskChanged(modelPath, 2)
+    local result = session:prepare({modelPath})
     testAssert.eq(result.kind, "diagnostics", "dependent is type-checked before patching")
     assert(result.diagnostics[1].code:match("^NUPP[123]"), "expected a fatal type diagnostic")
 end
 
 function M.sessionRejectsSemanticSignatureChangesWithTheSameSpelling(): nil
     local dir = temporaryProject({
-        ["globals.nupp"] = "global type Watched = int32\n",
+        ["model.nupp"] = "local model = {}\ntype model.Watched = int32\nreturn model\n",
         [
             "main.nupp"
         ] = table.concat(
-            {"local function identity(value: Watched): Watched", "   return value", "end", "return identity",},
+            {
+                "local model = require(\"model\")",
+                "local function identity(value: model.Watched): model.Watched",
+                "   return value",
+                "end",
+                "return identity",
+            },
             "\n"
         ),
     })
     local mainPath = dir .. "/main.nupp"
-    local globalsPath = dir .. "/globals.nupp"
+    local modelPath = dir .. "/model.nupp"
     local session = loadedCompilerSession(dir, mainPath)
 
-    write(globalsPath, "global type Watched = int64\n")
-    session:diskChanged(globalsPath, 2)
-    local result = session:prepare({globalsPath})
+    write(modelPath, "local model = {}\ntype model.Watched = int64\nreturn model\n")
+    session:diskChanged(modelPath, 2)
+    local result = session:prepare({modelPath})
     testAssert.eq(result.kind, "restart-required")
     testAssert.eq(result.diagnostics[1].code, "NUPP5001")
     testAssert.eq(result.reason.kind, "project-declaration")
     testAssert.eq(result.reason.dependency, "Watched")
-    testAssert.eq(result.reason.path, globalsPath)
+    testAssert.eq(result.reason.path, modelPath)
     testAssert.eq(result.reason.consumer, "main")
-    assert(result.diagnostics[1].msg:find(globalsPath, 1, true), result.diagnostics[1].msg)
+    assert(result.diagnostics[1].msg:find(modelPath, 1, true), result.diagnostics[1].msg)
     assert(result.diagnostics[1].msg:find("required by main", 1, true), result.diagnostics[1].msg)
 end
 
@@ -260,7 +272,7 @@ function M.sessionRechecksCallableFactsWithoutTreatingThemAsAbi(): nil
             ] = "local M = {}\nfunction M.identity(value: integer): integer return value end\nreturn M",
             [
                 "main.nupp"
-            ] = "local dependency = require('dependency')\nlocal function work(value: integer): integer "
+            ] = "local dependency = require(\"dependency\")\nlocal function work(value: integer): integer "
             .. body
             .. " end\nreturn work",
         })
@@ -291,7 +303,7 @@ function M.sessionNamesTheImportedModuleWhoseInterfaceChanged(): nil
             {"local M = {}", "function M.identity(value: int32): int32 return value end", "return M",},
             "\n"
         ),
-        ["main.nupp"] = "local dependency = require('dependency')\nreturn dependency.identity\n",
+        ["main.nupp"] = "local dependency = require(\"dependency\")\nreturn dependency.identity\n",
     })
     local mainPath = dir .. "/main.nupp"
     local dependencyPath = dir .. "/dependency.nupp"
@@ -317,7 +329,7 @@ function M.sessionRejectsChangedCLayoutsBeforePatching(): nil
         [
             "native.nupp"
         ] = table.concat({"cdef struct hot_point", "   value: int32", "end", "return {hot_point = hot_point}",}, "\n"),
-        ["main.nupp"] = table.concat({"local native = require('native')", "return native.hot_point",}, "\n"),
+        ["main.nupp"] = table.concat({"local native = require(\"native\")", "return native.hot_point",}, "\n"),
     })
     local mainPath = dir .. "/main.nupp"
     local nativePath = dir .. "/native.nupp"
@@ -373,14 +385,14 @@ end
 function M.sessionKeysCFunctionsByDecodedLibraryAndSymbol(): nil
     local before = table.concat(
         {
-            "cdef function hot_library_value(): int32 from 'hot-one'",
+            "cdef function hot_library_value(): int32 from \"hot\\045one\"",
             "local function value(): int32 return 1 end",
             "return value",
         },
         "\n"
     )
-    local equivalent = before:gsub("'hot%-one'", '"hot-one"')
-    local changed = equivalent:gsub('"hot%-one"', '"hot-two"')
+    local equivalent = before:gsub("\\045", "-")
+    local changed = equivalent:gsub("\"hot%-one\"", "\"hot-two\"")
     local dir = temporaryProject({["main.nupp"] = before})
     local path = dir .. "/main.nupp"
     local session = loadedCompilerSession(dir, path)
@@ -424,9 +436,9 @@ end
 function M.sessionKeepsRawFfiDeclarationsOnTheConservativeFallback(): nil
     local before = table.concat(
         {
-            "local ffi = require('ffi')",
+            "local ffi = require(\"ffi\")",
             "local function declare(): nil",
-            "   ffi.cdef('int hot_raw(int value);')",
+            "   ffi.cdef(\"int hot_raw(int value);\")",
             "end",
             "return declare",
         },

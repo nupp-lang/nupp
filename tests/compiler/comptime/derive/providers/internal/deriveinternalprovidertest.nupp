@@ -5,6 +5,7 @@ local loader: any = require
 local fixture: any = loader("helpers.deriveprovider")
 local M = {}
 
+-- base-passes: moved from `deriveinternalprovidertest.lua`, with this suite's helpers.
 function M.declaredProvidersPreserveNamesColumnsAndWitnessCapabilities(): nil
     fixture.checksStrictly(fixture.STRICT.ecs, "the declared-provider consumer checks strictly")
     test.eq(fixture.ran(fixture.STRICT.ecs, "the declared-provider consumer runs"), "derived declarations\n")

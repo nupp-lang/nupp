@@ -234,7 +234,7 @@ function M.pathStagesOnlyTheGenericFilesystemSlice(): nil
     local providerText = provider:read("*a")
     provider:close()
     assert(
-        providerText:find('require("nupp.vm.files")', 1, true),
+        providerText:find("require(\"nupp.vm.files\")", 1, true),
         "the native path provider calls the VM's filesystem host"
     )
 end

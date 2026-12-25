@@ -6,8 +6,8 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local HERE = require("helpers.paths").tests
 local ROOT = HERE .. "/.."
 
-local function fmt1(src)
-    return (formatter:format(src))
+local function fmt1(src, filename)
+    return (formatter:format(src, filename))
 end
 
 -- Token-kind fingerprint, ignoring trivia — formatting must never change it.

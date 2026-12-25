@@ -58,7 +58,7 @@ local function tempProject(section: any): (any, any)
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
-    manifest:write('return {include = {"."}}\n')
+    manifest:write("return {include = {\".\"}}\n")
     manifest:close()
     local context = section.context or {}
     if section.title == "Arenas over pages" then
@@ -228,7 +228,7 @@ function M.everyReferenceOutputBranchReportsWriteFailure(): nil
         assert(not ok, command .. " must fail when its output cannot be staged")
         if command:find("--json", 1, true) then
             -- Under `--json` the reason is the document stdout still gets.
-            assert(output:find('"code":"NUPP0001"', 1, true), command .. " reports the failed write: " .. output)
+            assert(output:find("\"code\":\"NUPP0001\"", 1, true), command .. " reports the failed write: " .. output)
         else
             assert(output:find("nupp:", 1, true), command .. " reports the failed write: " .. output)
         end

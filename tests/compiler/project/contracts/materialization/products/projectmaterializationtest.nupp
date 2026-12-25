@@ -97,12 +97,12 @@ end
 
 function M.cachedProducersRetainNestedRuntimeTypeWitnesses(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return {include={"src"},build={outDir="out",entries={"main"}}}',
+        ["nupp.lua"] = "return {include={\"src\"},build={outDir=\"out\",entries={\"main\"}}}",
         -- Reaches the reflection modules from the start, so the edit below changes
         -- only the consumer and not what the build has to link.
         [
             "src/main.nupp"
-        ] = 'local models=require("witnessmodels") local _=types.reflect.runtime(models.Parent) '
+        ] = "local models=require(\"witnessmodels\") local _=types.reflect.runtime(models.Parent) "
         .. "return models.make().child.value",
         [
             "src/witnessmodels.nupp"
@@ -144,7 +144,7 @@ end
 
 function M.foreignWitnessesSurviveCollectionBetweenModuleLoads(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return {include={"src"},build={outDir="out",entries={"main"}}}',
+        ["nupp.lua"] = "return {include={\"src\"},build={outDir=\"out\",entries={\"main\"}}}",
         ["src/childmodels.nupp"] = [[
 local models = {}
 record models.Child

@@ -63,6 +63,7 @@ function M.runRetainsFailuresCollectedAfterTheBodyLearnsOfFailure(): nil
     assertCleanupErrors(problem, primary, first, second)
 end
 
+-- base-passes: moved from `taskfailuretest.lua`, with this suite's helpers.
 function M.runRetainsCleanupFailureAfterADeadline(): nil
     local cleanup = {}
     local problem = raises(function(): nil
@@ -87,6 +88,7 @@ function M.equalFailuresFromDifferentChildrenAreRetained(): nil
     test.eq(problem.suppressed[2], "same failure")
 end
 
+-- base-passes: moved from `taskfailuretest.lua`, with this suite's helpers.
 function M.nilCleanupFailuresKeepTheirPosition(): nil
     local scope: any = tasks.scope()
     failWithCleanupErrors(scope, "primary", nil, "last")

@@ -76,7 +76,7 @@ local function localType(result: any, name: any): any
     return found
 end
 
-local FIXTURE = 'local B = require("fixtures.effects")\n'
+local FIXTURE = "local B = require(\"fixtures.effects\")\n"
 
 local M = {}
 
@@ -152,7 +152,7 @@ function M.anUncontractedVisibleBodyThatCannotBeReadMayYield(): nil
 end
 
 function M.nonCallUnknownOperationsDoNotPublishNoSuspend(): nil
-    for _, expression in ipairs({"`${value}`", "value .. '!'"}) do
+    for _, expression in ipairs({"`${value}`", "value .. \"!\""}) do
         local exported = moduleTypeOf(
             table.concat(
                 {
@@ -428,7 +428,7 @@ end
 
 function M.aReExportChainKeepsTheFactAcrossTwoBoundaries(): nil
     local _, result = moduleTypeOf(
-        'local F = require("fixtures.effectsfacade")\nlocal f = F.safe\nreturn f',
+        "local F = require(\"fixtures.effectsfacade\")\nlocal f = F.safe\nreturn f",
         "consumer"
     )
     local t = localType(result, "f")
@@ -521,7 +521,7 @@ local function withProject(depSource: any, run: any): any
 
     local depPath, mainPath = dir .. "/dep.nupp", dir .. "/main.nupp"
     write(depPath, depSource)
-    write(mainPath, table.concat({"local dep = require('dep')", "local f = dep.waiter", "return f",}, "\n"))
+    write(mainPath, table.concat({"local dep = require(\"dep\")", "local f = dep.waiter", "return f",}, "\n"))
     local inc = incremental.new(dir)
     local ok, err = pcall(run, inc, depPath, mainPath, write)
     loader("helpers.scratchdir").remove(dir)
@@ -589,7 +589,7 @@ function M.aNominalMethodThatStartsYieldingInvalidatesDependents(): nil
     write(
         mainPath,
         table.concat(
-            {"local dep = require('dep')", "local value = dep.Thing(n = 1)", "@nosuspend do value:waiter() end",},
+            {"local dep = require(\"dep\")", "local value = dep.Thing(n = 1)", "@nosuspend do value:waiter() end",},
             "\n"
         )
     )

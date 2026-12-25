@@ -22,8 +22,8 @@ end
 function M.shellWordsRejectIncompleteQuotingAndEscapes(): nil
     testAssert.eq(buildSyntax.shellWords("plain\\"), nil, "a trailing escape needs a byte")
     testAssert.eq(buildSyntax.shellWords("'unclosed"), nil, "a single quote needs its closing quote")
-    testAssert.eq(buildSyntax.shellWords('"unclosed'), nil, "a double quote needs its closing quote")
-    testAssert.eq(buildSyntax.shellWords('"unclosed\\'), nil, "an escape cannot close a double quote")
+    testAssert.eq(buildSyntax.shellWords("\"unclosed"), nil, "a double quote needs its closing quote")
+    testAssert.eq(buildSyntax.shellWords("\"unclosed\\"), nil, "an escape cannot close a double quote")
     local words = assert(buildSyntax.shellWords([["" '' a""b c''d]]))
     testAssert.eq(#words, 4, "empty quoted words are retained")
     testAssert.eq(table.concat(words, "\0"), table.concat({"", "", "ab", "cd"}, "\0"))

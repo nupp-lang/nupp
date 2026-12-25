@@ -149,10 +149,10 @@ function M.aGotoToTheEndOfALoopContinuesIt()
         n += 1
         local first = open(n)
         if a and n == 2 then
-            goto continue
+            goto next
         end
         local second = open(10 * n)
-        ::continue::
+        ::next::
     until tell(first.id) == 3
 ]],
             expected = "o1 o10 1 c10 c1 o2 2 c2 o3 o30 3 c30 c3 | o1 o10 1 c10 c1 o2 o20 2 c20 c2 o3 o30 3 c30 c3"
@@ -165,12 +165,12 @@ function M.aGotoToTheEndOfALoopContinuesIt()
         n += 1
         local value: integer = switch n do
             case 2 -> do
-                goto continue
+                goto next
             end
             else -> n * 10
         end
         tell(value)
-        ::continue::
+        ::next::
     until n == 3
 ]],
             expected = "10 30 | 10 30"
@@ -186,14 +186,14 @@ function M.aGotoToTheEndOfALoopContinuesIt()
             local inner = open(10 * n + i)
             local value = 1 + (do
                 if a and i == 1 then
-                    goto continue
+                    goto next
                 end
                 yield i
             end)
             tell(value)
         end
         local last = open(100 + n)
-        ::continue::
+        ::next::
     until tell(outer.id) == 2
 ]],
             expected = "o1 o11 c11 1 c1 o2 o21 c21 2 c2"
@@ -261,17 +261,17 @@ function M.aGotoToTheEndOfALoopContinuesIt()
     for i = 1, 2 do
         do
             if i == 1 then
-                goto continue
+                goto next
             end
             tell("a")
-            ::continue::
+            ::next::
             tell("b")
         end
         if a then
-            goto continue
+            goto next
         end
         tell("c")
-        ::continue::
+        ::next::
     end
 ]],
             expected = "b a b | b c a b c"
@@ -534,7 +534,7 @@ end
 ]]
             .. text
             .. "\n",
-            text = "return table.concat(out, ' ')"
+            text = "return table.concat(out, \" \")"
         })
         if answer ~= "string:" .. expected then
             differing[#differing + 1] = name .. ": " .. answer .. " for " .. expected
@@ -626,8 +626,8 @@ function M.aTopLevelDeclarationChangesTheWatchedChunk()
 end
 
 -- A reload publishes a body only when its implementation changed, so that holds all the
--- body does, and not where it is written.
--- base-passes: the manifest already held this; the case records it for the evidence page
+-- body does, and not where it is written. base-passes: the manifest already held this;
+-- the case records it for the evidence page
 function M.aWatchedBodysImplementationHoldsWhatItDoes()
     local function body(text)
         local whole = "local function one(x: any): any return x end\nlocal function two(x: any): any return x end\n"
@@ -646,7 +646,7 @@ function M.aWatchedBodysImplementationHoldsWhatItDoes()
 
     for _, pair in ipairs({
         {"return one(x)", "return two(x)"},
-        {"return require('a.b')", "return require('a.c')"},
+        {"return require(\"a.b\")", "return require(\"a.c\")"},
         {"return 1", "return 1.0"},
         {"return 0.0", "return -0.0"},
         {"return one(x)", "one(x) return nil"},

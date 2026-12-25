@@ -169,14 +169,14 @@ function api.debug(info: types.derive.Info): types.derive.Result<types.Debug>
         end
     end
 
-    return types.derive.implement{
+    return types.derive.implement({
         methods = {
-            debug = types.derive.forward{
+            debug = types.derive.forward({
                 helper = types.derive.helper(runtime, "debug"),
                 arguments = {types.derive.witness(info.ownertype), types.derive.receiver()},
-            }
+            })
         },
-    }
+    })
 end
 
 export = api

@@ -42,7 +42,7 @@ function M.rejectsAnUndeclaredLocal(): nil
 end
 
 function M.rejectsRawSourceAndUnknownOperations(): nil
-    local _, failure = ir.render({tag = "source", text = "os.execute('no')"})
+    local _, failure = ir.render({tag = "source", text = "os.execute(\"no\")"})
     assert(failure and failure.message:find("unknown", 1, true), failure and failure.message)
 end
 

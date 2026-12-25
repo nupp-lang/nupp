@@ -159,7 +159,7 @@ local changed = wire:gsub("xmlns:r=", "xmlns:changed="):gsub("r:", "changed:")
 assert2(xml:decode(recordBinding, changed).elementId == "element")
 assert2(not pcall(xml.decode, xml, recordBinding, (wire:gsub("<empty></empty>", "<r:id>duplicate</r:id>"))))
 assert2(not pcall(xml.decode, xml, documentBinding, (wire:gsub("<empty></empty>", "<r:id>duplicate</r:id>"))))
-assert2(not pcall(xml.decode, xml, recordBinding, '<!DOCTYPE Request><Request/>'))
+assert2(not pcall(xml.decode, xml, recordBinding, "<!DOCTYPE Request><Request/>"))
 assert2(not pcall(xml.decode, xml, recordBinding, wire:sub(1, #wire - 2)))
 local foreign = codec.codec(protocol.policy())
 assert2(not pcall(foreign.encode, foreign, recordBinding, record))
@@ -169,8 +169,11 @@ local last = parsed.content[#parsed.content] as assembly.Node
 assert2(last.field.namespaceUri == "urn:unknown" and last.field.localName == "extra")
 assert2(last.attributes[1].field.namespaceUri == "urn:unknown")
 assert2(assembly.text(last.content[1] as assembly.Node) == "owned")
-local noItems = xml:decode(documentBinding, '<n:Request xmlns:n="urn:test" id="a"><n:id>b</n:id><empty/></n:Request>')
+local noItems = xml:decode(
+    documentBinding,
+    "<n:Request xmlns:n=\"urn:test\" id=\"a\"><n:id>b</n:id><empty/></n:Request>"
+)
 assert2(noItems:get("items") == nil and assert2(noItems:get("empty")):string() == "")
 
-assert2(not pcall(xml.decode, xml, recordBinding, '<Request xmlns:unused=""/>'))
+assert2(not pcall(xml.decode, xml, recordBinding, "<Request xmlns:unused=\"\"/>"))
 assert2(not pcall(xml.decode, xml, recordBinding, (wire:gsub("element", "\239\191\190"))))

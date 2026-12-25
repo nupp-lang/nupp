@@ -83,11 +83,11 @@ function M.bashCompletesAProgramPathFromTheFilesystem(): nil
     local bin = NUPP:match("^(.*)/nupp$")
     local script = table.concat(
         {
-            'eval "$(nupp completions bash)"',
+            "eval \"$(nupp completions bash)\"",
             "COMP_WORDS=(nupp run src/ma)",
             "COMP_CWORD=2",
             "_nupp",
-            'printf "%s\\n" "${COMPREPLY[@]}"',
+            "printf \"%s\\n\" \"${COMPREPLY[@]}\"",
         },
         "; "
     )
@@ -573,7 +573,7 @@ function M.migrateChecksThenAtomicallyRenamesAnnotatedLua(): nil
     assert(previewed, "migration preview succeeds: " .. preview)
     assert(exists(path) and not exists(dir .. "/legacy.nupp"), "--dry-run changes neither source nor destination")
     local planned = captureJsonAt(dir, "migrate --dry-run --json legacy.lua")
-    assert(planned:find('"dryRun":true', 1, true), "the JSON report says the run was a preview: " .. planned)
+    assert(planned:find("\"dryRun\":true", 1, true), "the JSON report says the run was a preview: " .. planned)
     local _, refused = captureStatusAt(dir, "migrate --check legacy.lua")
     assert(refused == 2, "--check is not a migrate option")
 
@@ -615,7 +615,7 @@ local record Value
 end
 return serde.of(Value)
 ]]
-    write('local invalid: integer = "wrong"\n' .. source)
+    write("local invalid: integer = \"wrong\"\n" .. source)
     local original = read()
     local report = json.decode(captureJsonAt(dir, "migrate --json legacy.nupp"))
     assert(not report.ok and not report.migrations[1].written)
@@ -728,12 +728,12 @@ return game
     assert(
         output:find("game.nupp:3:", 1, true)
         and output:find("NUPP2203", 1, true)
-        and output:find('field "ready" is a bitfield', 1, true),
+        and output:find("field \"ready\" is a bitfield", 1, true),
         output
     )
     assert(not io.open(dir .. "/game.h", "rb"), "no header is written")
     local nested, nestedCode = captureStatusAt(dir, "export-c -o game.h src/game.nupp game.Grid")
-    assert(nestedCode ~= 0 and nested:find('field "cells" is a nested array', 1, true), nested)
+    assert(nestedCode ~= 0 and nested:find("field \"cells\" is a nested array", 1, true), nested)
     loader("helpers.scratchdir").remove(dir)
 end
 
@@ -824,7 +824,7 @@ function M.theBinaryHonoursColourFlagsOnRealDiagnostics(): nil
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
-    manifest:write('return {include = {"."}}\n')
+    manifest:write("return {include = {\".\"}}\n")
     manifest:close()
     local source = assert(io.open(dir .. "/bad.nupp", "wb"))
     source:write("local x: number = \"text\"\nreturn x\n")
@@ -892,7 +892,7 @@ function M.schemaStopsAtTheProgramBoundary(): nil
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
-    manifest:write('return {include = {"."}}\n')
+    manifest:write("return {include = {\".\"}}\n")
     manifest:close()
     local source = assert(io.open(dir .. "/main.nupp", "wb"))
     source:write("print((...))\n")
@@ -923,7 +923,7 @@ function M.jsonReportsSurviveASourceByteThatIsNotUtf8(): nil
     local report = loader("nupp.tools.cli.report")
     local encoded = report.encode("a\255b\237\160\128c\240\159\152\128")
     assert(
-        encoded == '"a\239\191\189b\239\191\189\239\191\189\239\191\189c\240\159\152\128"',
+        encoded == "\"a\239\191\189b\239\191\189\239\191\189\239\191\189c\240\159\152\128\"",
         "a stray byte and an encoded surrogate are each replaced, and a valid character kept: " .. encoded
     )
 end
@@ -938,18 +938,18 @@ function M.runGivesTheProgramItsOwnArgTable(): nil
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
     local files = {
-        ["nupp.lua"] = 'return {include = {"."}}\n',
+        ["nupp.lua"] = "return {include = {\".\"}}\n",
         [
             "s.lua"
-        ] = 'assert(require("io.cli").args == arg)\n' .. 'print(arg[0], arg[1], arg[2], #arg, select("#", ...))\n',
+        ] = "assert(require(\"io.cli\").args == arg)\n" .. "print(arg[0], arg[1], arg[2], #arg, select(\"#\", ...))\n",
         [
             "v.nupp"
-        ] = 'local args = io.cli.args\n'
-        .. 'local library = require("io.cli")\n'
-        .. 'assert(library.args == args and library ~= args)\n'
-        .. 'local later = require("later")\n'
-        .. 'assert(require("io.cli").args == args)\n'
-        .. 'print(args[0], args[1], args[2], #args, later)\n',
+        ] = "local args = io.cli.args\n"
+        .. "local library = require(\"io.cli\")\n"
+        .. "assert(library.args == args and library ~= args)\n"
+        .. "local later = require(\"later\")\n"
+        .. "assert(require(\"io.cli\").args == args)\n"
+        .. "print(args[0], args[1], args[2], #args, later)\n",
         ["later.nupp"] = "local answer = comptime do\n    return 6 * 7\nend\n\nreturn answer\n",
     }
     for name, text in pairs(files) do
@@ -972,9 +972,9 @@ function M.runPrefixesAnErrorOnlyWhenItDoesNotNameNupp(): nil
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
     local files = {
-        ["bare.lua"] = 'error("nupp: already named", 0)\n',
-        ["placed.lua"] = 'error("nupp: already named")\n',
-        ["plain.lua"] = 'error("plain failure", 0)\n',
+        ["bare.lua"] = "error(\"nupp: already named\", 0)\n",
+        ["placed.lua"] = "error(\"nupp: already named\")\n",
+        ["plain.lua"] = "error(\"plain failure\", 0)\n",
     }
     for name, text in pairs(files) do
         local file = assert(io.open(dir .. "/" .. name, "wb"))
@@ -1011,7 +1011,7 @@ local function probeOutput(probe: any): any
     -- Only Lua children inherit the generated module path of the test harness.
     file:write(
         "for name in pairs(package.loaded) do\n"
-        .. "   if name:match('^nupp%.') and not name:match('^nupp%.runtime%.provider%.native') then\n"
+        .. "   if name:match(\"^nupp%.\") and not name:match(\"^nupp%.runtime%.provider%.native\") then\n"
         .. "      package.loaded[name] = nil\n"
         .. "   end\n"
         .. "end\n"
@@ -1064,7 +1064,7 @@ local BC_SOURCE = table.concat(
 ) .. "\n"
 
 local function bcProject(files: any): ...any
-    files["nupp.lua"] = 'return {include = {"."}}\n'
+    files["nupp.lua"] = "return {include = {\".\"}}\n"
     return scratchdir.holding(files)
 end
 
@@ -1257,7 +1257,7 @@ function M.checkHoldsNuppFilesButNotLuaToTheStrictRules(): nil
 
     for _, manifest in ipairs({false, true}) do
         if manifest then
-            write("nupp.lua", 'return {include = {"."}}')
+            write("nupp.lua", "return {include = {\".\"}}")
         end
         for _, extension in ipairs({".nupp", ".lua"}) do
             local name = "probe" .. extension
@@ -1314,7 +1314,7 @@ function M.checkDenyRaisesALintForOneRun(): nil
         file:close()
     end
 
-    write("nupp.lua", 'return {include = {"src"}}\n')
+    write("nupp.lua", "return {include = {\"src\"}}\n")
     write(
         "src/main.nupp",
         "local function pick(first: boolean, second: boolean): string\n"
@@ -1388,9 +1388,9 @@ function M.ownershipAuditEnumeratesForeignContractsAndUnsafeSites(): nil
                 "   out value: voidptr* borrows (key)): int32",
                 "cdef function visit(borrows values: const int32* countedBy(count), count: uint64)",
                 "@unsafe do",
-                "   local _, raw = lookup('key')",
+                "   local _, raw = lookup(\"key\")",
                 "   print(raw)",
-                "   local text = 'key'",
+                "   local text = \"key\"",
                 "   local bytes = ffi.cast<const uint8[?]>(text)",
                 "   print(bytes[0])",
                 "end",
@@ -1402,7 +1402,7 @@ function M.ownershipAuditEnumeratesForeignContractsAndUnsafeSites(): nil
                 "local record Resource name: string end",
                 "local function close_resource(value: Resource) end",
                 "local function open_resource(): affine(Resource, close_resource)",
-                "   return Resource(name = 'audit')",
+                "   return Resource(name = \"audit\")",
                 "end",
                 "local function use_resource()",
                 "   local value = open_resource()",
@@ -1551,7 +1551,7 @@ function M.aChildForkingOnItsOwnScopeChecksInAProject(): nil
         file:close()
     end
 
-    write("nupp.lua", 'return {include = {"src"}}\n')
+    write("nupp.lua", "return {include = {\"src\"}}\n")
     write(
         "src/jobs.nupp",
         table.concat(
@@ -1563,7 +1563,7 @@ function M.aChildForkingOnItsOwnScopeChecksInAProject(): nil
                 "end",
                 "",
                 "export function probe(mirror: string): string?",
-                "    return mirror ~= '' and mirror or nil",
+                "    return mirror ~= \"\" and mirror or nil",
                 "end",
                 "",
             },

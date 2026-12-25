@@ -162,18 +162,11 @@ statement after a yield on the same path, is reported.
 
 ### Contextual `yield`
 
-`yield` is line-sensitive. These remain ordinary calls:
+`yield` is line-sensitive, and `yield(value)` remains an ordinary call. To
+supply a parenthesized expression as an arm result, bind it and yield the name:
 
 ```nupp:fragment
-yield(value)
-yield {value}
-yield "value"
-```
-
-To supply one of those forms as an arm result, bind it and yield the name:
-
-```nupp:fragment
-local answer = {value}
+local answer = (value)
 yield answer
 ```
 

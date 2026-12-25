@@ -40,7 +40,7 @@ local function dispatch(parsed: any, name: any, path: any, ...)
     local image = program.listing(parsed, name, path).image
     for index = 1, select("#", ...) do
         local operation = select(index, ...)
-        assert(image:find('str "' .. operation .. '"\n', 1, true), "the listing does not call " .. operation)
+        assert(image:find("str \"" .. operation .. "\"\n", 1, true), "the listing does not call " .. operation)
     end
 end
 

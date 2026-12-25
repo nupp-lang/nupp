@@ -165,12 +165,12 @@ local function tempProject(files: any)
     return dir
 end
 
-local BAD = 'local x: number = "text"\nreturn x\n'
+local BAD = "local x: number = \"text\"\nreturn x\n"
 local UGLY = "local  y   =  1\nreturn y\n"
 local GOOD = "local z: integer = 1\nreturn z\n"
 
 function M.checkOutputMatchesItsSchema(): nil
-    local dir = tempProject({["nupp.lua"] = 'return {include = {"."}}\n', ["bad.nupp"] = BAD})
+    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n", ["bad.nupp"] = BAD})
     local decoded = agrees(dir, "check bad.nupp")
     assert(#decoded.diagnostics == 1, "the diagnostic is reported")
     assert(decoded.diagnostics[1].docs, "and carries the reference anchor explain uses")
@@ -178,13 +178,16 @@ function M.checkOutputMatchesItsSchema(): nil
 end
 
 function M.buildOutputMatchesItsSchemaWhenItFailsAndWhenItDoesNot(): nil
-    local bad = tempProject({["nupp.lua"] = 'return {include = {"."}, build = {outDir = "out"}}\n', ["bad.nupp"] = BAD})
+    local bad = tempProject({
+        ["nupp.lua"] = "return {include = {\".\"}, build = {outDir = \"out\"}}\n",
+        ["bad.nupp"] = BAD
+    })
     local failed = agrees(bad, "build")
     assert(failed.ok == false, "a build that reported an error is not ok")
     assert(#failed.written == 0, "and wrote nothing")
 
     local good = tempProject({
-        ["nupp.lua"] = 'return {include = {"."}, build = {outDir = "out"}}\n',
+        ["nupp.lua"] = "return {include = {\".\"}, build = {outDir = \"out\"}}\n",
         ["good.nupp"] = GOOD
     })
     local built = agrees(good, "build")
@@ -193,7 +196,7 @@ function M.buildOutputMatchesItsSchemaWhenItFailsAndWhenItDoesNot(): nil
 end
 
 function M.fmtOutputMatchesItsSchemaAndSeparatesFailureFromUnformatted(): nil
-    local dir = tempProject({["nupp.lua"] = 'return {include = {"."}}\n', ["ugly.nupp"] = UGLY})
+    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n", ["ugly.nupp"] = UGLY})
     local decoded = agrees(dir, "fmt ugly.nupp")
     assert(#decoded.unformatted == 1, "the unformatted file is listed")
     assert(#decoded.failed == 0, "and is not confused with a failure")
@@ -214,13 +217,13 @@ function M.taskListOutputMatchesItsSchema(): nil
 end
 
 function M.astOutputMatchesItsSchema(): nil
-    local dir = tempProject({["nupp.lua"] = 'return {include = {"."}}\n', ["good.nupp"] = GOOD})
+    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n", ["good.nupp"] = GOOD})
     agrees(dir, "ast good.nupp", true)
     loader("helpers.scratchdir").remove(dir)
 end
 
 function M.cleanOutputMatchesItsSchema(): nil
-    local dir = tempProject({["nupp.lua"] = 'return {include = {"."}, build = {outDir = "out"}}\n'})
+    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}, build = {outDir = \"out\"}}\n"})
     local decoded = agrees(dir, "clean --dry-run")
     assert(decoded.dryRun == true, "a dry run says so")
     loader("helpers.scratchdir").remove(dir)
@@ -228,8 +231,10 @@ end
 
 function M.docOutputMatchesItsSchema(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return {include = {"."}}\n',
-        ["good.nupp"] = "--- A point in the plane.\nglobal record Point\n" .. "    x: number\nend\n"
+        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        [
+            "good.nupp"
+        ] = "local good = {}\n\n--- A point in the plane.\nrecord good.Point\n    x: number\nend\n\nreturn good\n"
     })
     local decoded = agrees(dir, "doc --kind markdown -o out/api.md")
     assert(decoded.kind == "markdown", "what was produced is reported")
@@ -253,13 +258,13 @@ end
 
 function M.lspOperationsMatchTheirOwnSchemas(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return {include = {"."}}\n',
+        ["nupp.lua"] = "return {include = {\".\"}}\n",
         [
             "lib.nupp"
         ] = "local lib = {}\n\n--- Double a value.\n"
         .. "function lib.double(n: integer): integer\n    return n * 2\nend\n\n"
         .. "return lib\n",
-        ["main.nupp"] = 'local lib = require("lib")\nreturn lib.double(21)\n'
+        ["main.nupp"] = "local lib = require(\"lib\")\nreturn lib.double(21)\n"
     })
     -- Each operation carries its own grammar and so its own schema; the group
     -- has none of its own to give.
@@ -355,7 +360,9 @@ end
 
 local function failureProjects()
     local good = tempProject({
-        ["nupp.lua"] = 'return {include = {"."}, build = {default = "app", targets = {app = {kind = "modules"}}}}\n',
+        [
+            "nupp.lua"
+        ] = "return {include = {\".\"}, build = {default = \"app\", targets = {app = {kind = \"modules\"}}}}\n",
         ["good.nupp"] = GOOD,
     })
     local broken = tempProject({["nupp.lua"] = "return { build = { targets = 5 }, nope = \n", ["good.nupp"] = GOOD})

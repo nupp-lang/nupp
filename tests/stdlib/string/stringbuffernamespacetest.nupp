@@ -19,11 +19,13 @@ local function refused(tree: any): boolean
     return false
 end
 
+-- base-passes: moved from `stringbuffernamespacetest.lua`, with this suite's helpers.
 function M.theRetiredNamespaceIsNotDeclared(): nil
     test(refused(parser.parse("return string.buffer.new()", "test.nupp")), "string.buffer is not declared")
     test(loader("nupp.compiler.bundled").source("/decls/stringbuffer.d.nupp") == nil, "and carries no declaration")
 end
 
+-- base-passes: moved from `stringbuffernamespacetest.lua`, with this suite's helpers.
 function M.theCanonicalBufferWorksWithoutARequire(): nil
     local tree = parser.parse([[local b = bytes.Buffer.create()
 b:put("a", 12)
@@ -34,6 +36,7 @@ return b:tostring()]], "test.nupp")
     test.eq(program.run(tree, "buffer_namespace_test", "test.nupp"), "a12")
 end
 
+-- base-passes: moved from `stringbuffernamespacetest.lua`, with this suite's helpers.
 function M.theRetiredTextFacadeIsUnavailable(): nil
     local tree = parser.parse("return nupp.text.newbuffer()\n", "test.nupp")
     test.eq(#tree.errors, 0)

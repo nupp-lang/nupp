@@ -203,10 +203,10 @@ local function odds(limit: integer): integer
     local total: integer = 0
     for i = 1, limit do
         if i % 2 == 0 then
-            goto continue
+            goto continued
         end
         total = total + i
-        ::continue::
+        ::continued::
     end
 
     return total
@@ -456,10 +456,6 @@ local function safeSummed(spot: Spot?): integer?
     return spot?.:sum()
 end
 
-local function safeClosed(file: any): any
-    return file:close?.()
-end
-
 -- Optional calls made for their effect alone.
 local function safeEffects(f: (function(integer): integer)?, spot: Spot?): integer
     f?.(1)
@@ -621,7 +617,6 @@ assert(safeKey({a = 5}, "a") == 5 and safeKey(nil, "a") == nil)
 assert(safeComputed(nil) == nil and keyed == 0 and safeComputed({a = 6}) == 6 and keyed == 1)
 assert(safeCalled(|n: integer| -> n + 1, 4) == 5 and safeCalled(nil, 4) == nil)
 assert(safeSummed(Spot(x = 3, y = 4)) == 7 and safeSummed(nil) == nil)
-assert(safeClosed({close = |_: any| -> 9}) == 9 and safeClosed({}) == nil)
 assert(safeEffects(nil, nil) == 1 and safeEffects(|n: integer| -> n, Spot(x = 1, y = 2)) == 1)
 local first, second = safeResults(function(): (integer, integer)
     return 1, 2

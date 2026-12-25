@@ -140,11 +140,11 @@ function M.theForeignContractCannotSupplyAMissingHostLibrary(): nil
 end
 
 function M.ffiImportsExposeOnlyTheRemainingHostOperations(): nil
-    local imports = 'local ffi = require("ffi")\nlocal alias = ffi\n'
+    local imports = "local ffi = require(\"ffi\")\nlocal alias = ffi\n"
     for _, name in ipairs({"typeinfo", "offsetof", "metatype", "errno"}) do
         local reads = "print(ffi." .. name .. ")\nprint(alias." .. name .. ")"
         testAssert.eq(diagsUnderPrelude(imports .. reads), "NUPP2004:3 NUPP2004:4", name)
-        testAssert.eq(diagsUnderPrelude('local {' .. name .. '} = require("ffi")'), "NUPP2004:1", name)
+        testAssert.eq(diagsUnderPrelude("local {" .. name .. "} = require(\"ffi\")"), "NUPP2004:1", name)
     end
     testAssert.eq(
         diagsUnderPrelude(
@@ -234,7 +234,7 @@ assert(#hmac:compute("key", "hello") == 32)
         ),
         ""
     )
-    assert(diagsUnderPrelude('bytes.formats("unknown")'):find("NUPP2006", 1, true))
+    assert(diagsUnderPrelude("bytes.formats(\"unknown\")"):find("NUPP2006", 1, true))
     for _, expression in ipairs({
         "bytes.compression",
         "bytes.compressionformats",
@@ -719,7 +719,7 @@ function M.uuidUsesItsContractWithoutNativeCompilerServices(): nil
     for _, source in ipairs({
         "return os.uuid(5)",
         "return os.uuid(4.5)",
-        'return os.uuid("4")',
+        "return os.uuid(\"4\")",
         "local function make(version: integer): string return os.uuid(version) end\nreturn make(4)",
     }) do
         local refused = parser.parse(source, "uuid-invalid-version.nupp")
@@ -1158,12 +1158,12 @@ view:%s
 view:close()
 ]]
     for _, source in ipairs({
-        'local file = assert(io.open("input.bin", "r+"))\nfile:reader()\n',
-        'local file = assert(io.open("input.bin", "r+"))\nfile:writer()\n',
+        "local file = assert(io.open(\"input.bin\", \"r+\"))\nfile:reader()\n",
+        "local file = assert(io.open(\"input.bin\", \"r+\"))\nfile:writer()\n",
         escape:format("Reader", "reader"),
         escape:format("Writer", "writer"),
         closedUnder:format("reader", "read(1)"),
-        closedUnder:format("writer", "write('x')"),
+        closedUnder:format("writer", "write(\"x\")"),
         [[
 local function escape(): affine(io.Lines)
     local file = assert(io.open("input.bin", "rb"))
@@ -1346,7 +1346,7 @@ function M.bootstrapFilesystemAdaptersKeepCurrentPrivateTypes(): nil
     testAssert.eq(T.unwrapOwnership(prior.types.File), T.unwrapOwnership(current.types.File))
     testAssert.eq(prior.types.Provider, current.types.Provider)
     testAssert.eq(T.unwrapOwnership(prior.types.TemporaryPath), T.unwrapOwnership(current.types.TemporaryPath))
-    local tree = parser.parse('return require("io.files")', "bootstrap-adapter-consumer.nupp")
+    local tree = parser.parse("return require(\"io.files\")", "bootstrap-adapter-consumer.nupp")
     local refused = false
     for _, diagnostic in ipairs(check.check(tree, "bootstrap-adapter-consumer.nupp", environment)) do
         refused = refused or diagnostic.code == "NUPP2144"

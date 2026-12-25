@@ -23,9 +23,9 @@ function M.digestFinalizationConsumesButChecksumReadsDoNot(): nil
         local _, diagnostics = diagsOf(
             table.concat(
                 {
-                    "local rolling = bytes.digest('sha256'):create()",
+                    "local rolling = bytes.digest(\"sha256\"):create()",
                     "local result = rolling:" .. finalizer,
-                    "rolling:write('too late')",
+                    "rolling:write(\"too late\")",
                 },
                 "\n"
             )
@@ -41,9 +41,9 @@ function M.digestFinalizationConsumesButChecksumReadsDoNot(): nil
     assertClean(
         table.concat(
             {
-                "local sum = bytes.checksum('crc32c'):create()",
+                "local sum = bytes.checksum(\"crc32c\"):create()",
                 "local before = sum:value()",
-                "sum:write('still open')",
+                "sum:write(\"still open\")",
                 "local after = sum:value()",
             },
             "\n"
@@ -54,12 +54,12 @@ end
 -- Every owner the standard library hands out has a cleanup policy, and
 -- `own.drop` runs it early without adding a public `drop` on each resource.
 local FORMER_DROP_OWNERS: any = {
-    "local owner = bytes.Buffer.create('bytes')",
-    "local source = bytes.Buffer.create('bytes')\nlocal owner = source:reader()",
-    "local owner = io.Reader.of('abcd'):scalar()",
+    "local owner = bytes.Buffer.create(\"bytes\")",
+    "local source = bytes.Buffer.create(\"bytes\")\nlocal owner = source:reader()",
+    "local owner = io.Reader.of(\"abcd\"):scalar()",
     "local destination = bytes.Buffer.create(); local owner = destination:writer():scalar()",
-    "local owner = io.Reader.of('one'):lines()",
-    "local owner = assert(io.open('input.bin'))",
+    "local owner = io.Reader.of(\"one\"):lines()",
+    "local owner = assert(io.open(\"input.bin\"))",
     "local owner = assert(os.mktemp())",
     "local owner = table.Array.alloc(ffi.typeof<int32>(), 4)",
     "local struct Row\n    x: int32\nend\nlocal owner = table.Array.alloc(ffi.typeof<Row>(), 4)",
@@ -80,7 +80,7 @@ end
 function M.twoLiveReadersOverOneCursorAreRefused(): nil
     local source = table.concat(
         {
-            "local stream = assert(io.net.connect({host = '127.0.0.1', port = 9}))",
+            "local stream = assert(io.net.connect({host = \"127.0.0.1\", port = 9}))",
             "local view = stream:asreader()",
             "local first = stream:read(1)",
             "print(view:read(1), first)",
@@ -92,7 +92,7 @@ function M.twoLiveReadersOverOneCursorAreRefused(): nil
     assertClean(
         table.concat(
             {
-                "local stream = assert(io.net.connect({host = '127.0.0.1', port = 9}))",
+                "local stream = assert(io.net.connect({host = \"127.0.0.1\", port = 9}))",
                 "do",
                 "    local view = stream:asreader()",
                 "    print(view:read(1))",
@@ -105,10 +105,10 @@ function M.twoLiveReadersOverOneCursorAreRefused(): nil
 end
 
 function M.aLineReaderReadTakesNoArguments(): nil
-    local source = "local lines = io.Reader.of('a'):lines()\nprint(lines:read(1))"
+    local source = "local lines = io.Reader.of(\"a\"):lines()\nprint(lines:read(1))"
     local got = diagsOf(source)
     assert(got:find("NUPP", 1, true), "Lines:read takes nothing but the reader: " .. got)
-    assertClean("local lines = io.Reader.of('a'):lines()\nprint(lines:read())")
+    assertClean("local lines = io.Reader.of(\"a\"):lines()\nprint(lines:read())")
 end
 
 -- An invalid argument raises with the prefix every other standard module uses.
@@ -223,7 +223,10 @@ function M.aComputedRequireArgumentIsChecked(): nil
         (
             diagsOf(
                 table.concat(
-                    {"local registry = require('serde.json')", "return require(registry.encodevalue('module.name'))",},
+                    {
+                        "local registry = require(\"serde.json\")",
+                        "return require(registry.encodevalue(\"module.name\"))",
+                    },
                     "\n"
                 )
             )
@@ -235,7 +238,7 @@ function M.aComputedRequireArgumentIsChecked(): nil
         (
             diagsOf(
                 table.concat(
-                    {"local registry = require('serde.json')", "return require(registry.absent('data.json'))",},
+                    {"local registry = require(\"serde.json\")", "return require(registry.absent(\"data.json\"))",},
                     "\n"
                 )
             )
@@ -244,27 +247,27 @@ function M.aComputedRequireArgumentIsChecked(): nil
         "a field no value has is reported inside the call"
     )
     testAssert.eq((diagsOf("local n: integer = 5\nreturn require(n)")), "NUPP2006:2", "require takes a string")
-    testAssert.eq((diagsOf("return require('serde', 'extra')")), "NUPP2007:1", "and takes one of them")
+    testAssert.eq((diagsOf("return require(\"serde\", \"extra\")")), "NUPP2007:1", "and takes one of them")
 end
 
 function M.stringLibrary(): nil
-    assertClean("local s: string = string.format('%d', 3)")
-    testAssert.eq((diagsOf("local n: number = string.format('%d', 3)")), "NUPP2001:1")
-    testAssert.eq((diagsOf("string.formt('%d', 3)")), "NUPP2004:1")
-    assertClean("local a, b = string.find('abc', 'b')\nlocal x: integer? = a")
+    assertClean("local s: string = string.format(\"%d\", 3)")
+    testAssert.eq((diagsOf("local n: number = string.format(\"%d\", 3)")), "NUPP2001:1")
+    testAssert.eq((diagsOf("string.formt(\"%d\", 3)")), "NUPP2004:1")
+    assertClean("local a, b = string.find(\"abc\", \"b\")\nlocal x: integer? = a")
 end
 
 function M.stringMethods(): nil
-    assertClean("local s: string = ('abc'):sub(1, 2)")
-    assertClean("local s: string = 'abc'\nlocal u: string = s:upper()")
-    testAssert.eq((diagsOf("local s: string = 'abc'\ns:sub('bad')")), "NUPP2006:2")
+    assertClean("local s: string = (\"abc\"):sub(1, 2)")
+    assertClean("local s: string = \"abc\"\nlocal u: string = s:upper()")
+    testAssert.eq((diagsOf("local s: string = \"abc\"\ns:sub(\"bad\")")), "NUPP2006:2")
 end
 
 function M.mathAndBit(): nil
     assertClean("local n: number = math.floor(1.7)")
     testAssert.eq((diagsOf("local i: integer = math.floor(1.7)")), "NUPP2001:1")
     assertClean("local n: number = math.max(1, 2, 3)")
-    testAssert.eq((diagsOf("math.floor('x')")), "NUPP2006:1")
+    testAssert.eq((diagsOf("math.floor(\"x\")")), "NUPP2006:1")
 
     assertClean("local i: integer = 0xFF & 0x0F")
     assertClean("local a: int32 = math.i32.andbits(-1, 0x0F)")
@@ -299,7 +302,7 @@ function M.mathMinMaxKeepIntegers(): nil
     assertClean(
         table.concat(
             {
-                "local xs: {string} = {'a', 'b'}",
+                "local xs: {string} = {\"a\", \"b\"}",
                 "local n: integer = math.min(#xs, 2)",
                 "local m: integer = math.max(1, n)",
                 "local s: string = xs[math.min(#xs, 2)]",
@@ -309,7 +312,7 @@ function M.mathMinMaxKeepIntegers(): nil
     )
     assertClean("local w: number = math.min(1.5, 2)")
     testAssert.eq((diagsOf("local bad: integer = math.min(1.5, 2.5)")), "NUPP2001:1")
-    testAssert.eq((diagsOf("math.min('nope', 1)")), "NUPP2116:1")
+    testAssert.eq((diagsOf("math.min(\"nope\", 1)")), "NUPP2116:1")
 end
 
 function M.typedVarargElements(): nil
@@ -320,22 +323,22 @@ function M.typedVarargElements(): nil
         (
             diagsOf(
                 table.concat(
-                    {"local function sum(...: integer): integer", "    return 0", "end", "sum(1, 'two')",},
+                    {"local function sum(...: integer): integer", "    return 0", "end", "sum(1, \"two\")",},
                     "\n"
                 )
             )
         ),
         "NUPP2006:4"
     )
-    testAssert.eq((diagsOf("string.char(65, 'B')")), "NUPP2006:1")
-    assertClean(table.concat({"local function anything(...) end", "anything(1, 'two', {})",}, "\n"))
+    testAssert.eq((diagsOf("string.char(65, \"B\")")), "NUPP2006:1")
+    assertClean(table.concat({"local function anything(...) end", "anything(1, \"two\", {})",}, "\n"))
 end
 
 function M.coreFunctions(): nil
-    assertClean("print('hello', 42)")
+    assertClean("print(\"hello\", 42)")
     assertClean("local t: string = type({})")
-    assertClean("local n: number? = tonumber('42')")
-    assertClean("local v: number = assert(tonumber('42'))")
+    assertClean("local n: number? = tonumber(\"42\")")
+    assertClean("local v: number = assert(tonumber(\"42\"))")
     assertClean("local ok, err = pcall(function() end)\nlocal b: boolean = ok")
     assertClean("local t = setmetatable({}, {__index = {}})")
 end
@@ -451,7 +454,7 @@ function M.nativeFeatureOverridesAreTriState(): nil
     assert(resolved["native.json"], "an absent override remains automatic")
     assert(resolved["runtime.path"], "true adds an undetected feature")
 
-    local external = buildNative.sourceEffects("local json = require('serde.json')", "rock.lua", sharedEnv)
+    local external = buildNative.sourceEffects("local json = require(\"serde.json\")", "rock.lua", sharedEnv)
     assert(external["native.json"], "bundled Lua contributes its native effects")
 end
 
@@ -459,15 +462,15 @@ function M.selectOverloadsSeparateCountFromPackSelection(): nil
     assertClean(
         table.concat(
             {
-                "local count: integer = select('#', 1, 'two', true)",
-                "local text, flag = select(2, 1, 'two', true)",
+                "local count: integer = select(\"#\", 1, \"two\", true)",
+                "local text, flag = select(2, 1, \"two\", true)",
                 "local s: string = text",
                 "local b: boolean = flag",
             },
             "\n"
         )
     )
-    testAssert.eq((diagsOf("select('bad', 1, 2)")), "NUPP2125:1")
+    testAssert.eq((diagsOf("select(\"bad\", 1, 2)")), "NUPP2125:1")
 
     testAssert.eq(select("#", 1, "two", true), 3, "the count overload matches LuaJIT")
     local text, flag = select(2, 1, "two", true)
@@ -481,15 +484,15 @@ function M.collectgarbageOverloadsTrackResultKinds(): nil
         table.concat(
             {
                 "local collected: number = collectgarbage()",
-                "local size: number = collectgarbage('count')",
-                "local oldPause: integer = collectgarbage('param', 'pause', 200)",
-                "local stepped: boolean = collectgarbage('step', 0)",
-                "local running: boolean = collectgarbage('isrunning')",
+                "local size: number = collectgarbage(\"count\")",
+                "local oldPause: integer = collectgarbage(\"param\", \"pause\", 200)",
+                "local stepped: boolean = collectgarbage(\"step\", 0)",
+                "local running: boolean = collectgarbage(\"isrunning\")",
             },
             "\n"
         )
     )
-    testAssert.eq((diagsOf("collectgarbage('unknown')")), "NUPP2125:1")
+    testAssert.eq((diagsOf("collectgarbage(\"unknown\")")), "NUPP2125:1")
 
     testAssert.eq(type(collectgarbage()), "number", "the default collection reports a number")
     testAssert.eq(type(collectgarbage("count")), "number", "count reports a number")
@@ -538,7 +541,7 @@ end
 
 function M.tableLibrary(): nil
     assertClean("local t: {number} = {}\ntable.insert(t, 5)")
-    assertClean("local s: string = table.concat({'a', 'b'}, ',')")
+    assertClean("local s: string = table.concat({\"a\", \"b\"}, \",\")")
     assertClean("local t = table.new(16, 0)")
     assertClean("local t = table.new(16, 0)\ntable.clear(t)")
     testAssert.eq((diagsOf("table.clear = function() end")), "NUPP2009:1")
@@ -547,16 +550,20 @@ end
 function M.moduleRequireTyped(): nil
     assertClean(
         table.concat(
-            {"local geom = require('fixtures.geom')", "local p = geom.make(1, 2)", "local d: number = geom.dist2(p)",},
+            {
+                "local geom = require(\"fixtures.geom\")",
+                "local p = geom.make(1, 2)",
+                "local d: number = geom.dist2(p)",
+            },
             "\n"
         )
     )
     testAssert.eq(
-        (diagsOf(table.concat({"local geom = require('fixtures.geom')", "geom.make('a', 2)",}, "\n"))),
+        (diagsOf(table.concat({"local geom = require(\"fixtures.geom\")", "geom.make(\"a\", 2)",}, "\n"))),
         "NUPP2006:2"
     )
     testAssert.eq(
-        (diagsOf(table.concat({"local geom = require('fixtures.geom')", "geom.nope()",}, "\n"))),
+        (diagsOf(table.concat({"local geom = require(\"fixtures.geom\")", "geom.nope()",}, "\n"))),
         "NUPP2004:2"
     )
 end
@@ -570,13 +577,13 @@ local direct: uint64 = clib.length("Nupp")
 local aliased: uint64 = length("Nupp")
 ]]
     )
-    testAssert.eq((diagsOf("local clib = require('fixtures.clib')\nclib.length(42)")), "NUPP2006:2")
-    testAssert.eq((diagsOf("local clib = require('fixtures.clib')\nclib.strlen('hi')")), "NUPP2004:2")
+    testAssert.eq((diagsOf("local clib = require(\"fixtures.clib\")\nclib.length(42)")), "NUPP2006:2")
+    testAssert.eq((diagsOf("local clib = require(\"fixtures.clib\")\nclib.strlen(\"hi\")")), "NUPP2004:2")
 end
 
 function M.anUnresolvedModuleIsUnknown(): nil
-    testAssert.eq((diagsOf("local value: number = require('no.such.module')")), "NUPP2001:1")
-    assertClean("local value = require('no.such.module') as number")
+    testAssert.eq((diagsOf("local value: number = require(\"no.such.module\")")), "NUPP2001:1")
+    assertClean("local value = require(\"no.such.module\") as number")
 end
 
 return M

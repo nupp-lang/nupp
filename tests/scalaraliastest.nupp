@@ -45,6 +45,7 @@ local function namedcalls(parsed: any, name: string): {any}
     return found
 end
 
+-- base-passes: moved from `scalaraliastest.lua`, with this suite's helpers.
 function M.reassignedScalarAliasesUseTheirCurrentFunction(): nil
     local parsed = checked(
         [[
@@ -58,6 +59,7 @@ return invoke(1, 1)
     test.eq(program.run(parsed, "scalar-alias-reassigned"), -2147483648)
 end
 
+-- base-passes: moved from `scalaraliastest.lua`, with this suite's helpers.
 function M.nestedWritesInvalidateCapturedScalarIdentities(): nil
     local parsed = checked(
         [[
@@ -72,6 +74,7 @@ return invoke(1, 1)
     test.eq(program.run(parsed, "scalar-alias-captured"), -2147483648)
 end
 
+-- base-passes: moved from `scalaraliastest.lua`, with this suite's helpers.
 function M.namespaceMemberWritesUseTheActualMember(): nil
     local parsed = checked(
         [[
@@ -92,6 +95,7 @@ return result
     test.eq(program.run(parsed, "scalar-namespace-member"), -2147483648)
 end
 
+-- base-passes: moved from `scalaraliastest.lua`, with this suite's helpers.
 function M.namespaceRebindingDoesNotPublishAStaticPath(): nil
     local parsed = checked(
         [[
@@ -110,6 +114,7 @@ return invoke(1, 1)
     test.eq(program.run(parsed, "scalar-namespace-rebound"), 2)
 end
 
+-- base-passes: moved from `scalaraliastest.lua`, with this suite's helpers.
 function M.unrelatedShadowWritesPreserveTheOuterIdentity(): nil
     local parsed = checked([[
 local rotate = math.i32.rotateleft

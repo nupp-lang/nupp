@@ -846,7 +846,7 @@ function M.theProviderIsSelectedOnlyByReachingIt(): nil
     local handle = assert(open("src/nupp/runtime/provider/nativefiles.nupp", "rb"))
     local source = handle:read("*a")
     handle:close()
-    assert(source:find('require("nupp.vm.files")', 1, true), "the module calls the VM's files host")
+    assert(source:find("require(\"nupp.vm.files\")", 1, true), "the module calls the VM's files host")
 end
 
 function M.appPathsAreScopedPortableAndStable(): nil

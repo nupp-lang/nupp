@@ -86,7 +86,7 @@ function M.anUnknownBuiltinIsRefusedWithTheNearestName(): nil
     local diagnostic = only(report)
     assert(diagnostic.code == "NUPP0003", json.encode(diagnostic))
     assert(
-        diagnostic.message:find('unknown builtin "crcfixtur"; did you mean "crcfixture"?', 1, true),
+        diagnostic.message:find("unknown builtin \"crcfixtur\"; did you mean \"crcfixture\"?", 1, true),
         diagnostic.message
     )
     -- A target's list is the manifest's, and is refused as the manifest.
@@ -103,7 +103,7 @@ return {
     assert(not built)
     diagnostic = only(report)
     assert(diagnostic.code == "NUPP0002", json.encode(diagnostic))
-    assert(diagnostic.message:find('without: unknown builtin "crcfixtur"; did you mean "crcfixture"?', 1, true))
+    assert(diagnostic.message:find("without: unknown builtin \"crcfixtur\"; did you mean \"crcfixture\"?", 1, true))
     scratchdir.remove(directory)
 end
 
@@ -115,8 +115,8 @@ local function assertChain(directory: any, report: any, headline: any): any
     assert(diagnostic.docs == "docs/learn/projects/builtins.md#stripping-a-builtin", tostring(diagnostic.docs))
     local message = diagnostic.message
     assert(message:find(headline, 1, true), message)
-    assert(message:find('src/main.nupp:1          local checksum = require("app.checksum")', 1, true), message)
-    assert(message:find('src/app/checksum.nupp:3  local crcfixture = require("crcfixture")', 1, true), message)
+    assert(message:find("src/main.nupp:1          local checksum = require(\"app.checksum\")", 1, true), message)
+    assert(message:find("src/app/checksum.nupp:3  local crcfixture = require(\"crcfixture\")", 1, true), message)
     assert(diagnostic.file:match("src/app/checksum%.nupp$"), diagnostic.file)
     assert(diagnostic.range.start.line == 3, json.encode(diagnostic.range))
     local related = diagnostic.related
@@ -136,7 +136,7 @@ function M.aStrippedBuiltinTheProgramReachesFailsWithItsChain(): nil
     local directory = project("uses")
     local report, built = closure.build(directory, "--without crcfixture", fixture())
     assert(not built)
-    assertChain(directory, report, 'build target "default" is built without crcfixture, but it reaches crcfixture')
+    assertChain(directory, report, "build target \"default\" is built without crcfixture, but it reaches crcfixture")
     assert(#report.without == 1 and report.without[1] == "crcfixture", json.encode(report.without))
     scratchdir.remove(directory)
 end
@@ -161,7 +161,7 @@ return {
     )
     local report, built = closure.build(directory, "", fixture())
     assert(not built)
-    assertChain(directory, report, 'build target "server" is built without crcfixture, but it reaches crcfixture')
+    assertChain(directory, report, "build target \"server\" is built without crcfixture, but it reaches crcfixture")
     scratchdir.remove(directory)
 end
 
@@ -172,7 +172,7 @@ function M.aHostThatCannotProvideItFailsTheSameWay(): nil
     local directory = project("uses")
     local report, built = closure.build(directory, "--host browser", fixture())
     assert(not built)
-    assertChain(directory, report, 'build target "default" reaches crcfixture, which host browser cannot provide')
+    assertChain(directory, report, "build target \"default\" reaches crcfixture, which host browser cannot provide")
     scratchdir.remove(directory)
 end
 

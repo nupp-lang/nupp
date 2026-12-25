@@ -364,18 +364,18 @@ function M.filesystemNamesAreOsPathsEverywhere(): nil
             {
                 "const http = require(\"io.http\")",
                 "const net = require(\"io.net\")",
-                "const paths = require('io')",
-                "const process = require('io')",
+                "const paths = require(\"io\")",
+                "const process = require(\"io\")",
                 "local function send(where: os.Path): nil",
                 "    local body = http.file(where)",
                 "    local listener = net.listen({path = where})",
                 "    local stream = net.connect({path = where})",
-                "    local child = process.popen({'true'}, {cwd = where})",
+                "    local child = process.popen({\"true\"}, {cwd = where})",
                 "    print(body, listener, stream, child)",
                 "end",
-                "send('/tmp/x')",
-                "send(paths.Path.of('/tmp/x'))",
-                "send((assert(os.appdir('data'))))",
+                "send(\"/tmp/x\")",
+                "send(paths.Path.of(\"/tmp/x\"))",
+                "send((assert(os.appdir(\"data\"))))",
             },
             "\n"
         )
@@ -392,7 +392,7 @@ function M.optionBagsArePlainTables(): nil
                 "const http = require(\"io.http\")",
                 "local options: http.Options = {timeoutms = 5000, maxconnections = 2}",
                 "do local client = http.Client.create(options) end",
-                "do local client = http.Client.create({useragent = 'nupp/1'}) end",
+                "do local client = http.Client.create({useragent = \"nupp/1\"}) end",
             },
             "\n"
         )
@@ -407,7 +407,7 @@ function M.optionBagsArePlainTables(): nil
             {
                 "const net = require(\"io.net\")",
                 "const tls = require(\"io.net\")",
-                "local stream = assert(net.connect({host = 'example.com', port = 443}))",
+                "local stream = assert(net.connect({host = \"example.com\", port = 443}))",
                 "local session = tls.tlsclient(stream)",
                 "print(session)",
             },

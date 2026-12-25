@@ -97,7 +97,7 @@ local function stringLiteralsMentioningContext(): any
             local line = 0
             for text in io.lines(path) do
                 line = line + 1
-                for literal in text:gmatch('"([^"]*)"') do
+                for literal in text:gmatch("\"([^\"]*)\"") do
                     if literal:find("%f[%w]c%.%a") then
                         found[#found + 1] = ("%s:%d: %s"):format(path:gsub("^.*/src/nupp/compiler/", ""), line, literal)
                     end

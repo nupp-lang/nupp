@@ -146,7 +146,7 @@ local function check(c: state.Checker, helper: any, checkOrdinary: function(any)
                         and F.StringLit.token(view, arguments[2])
                         or nil
                     local memberText = memberToken and memberToken.text or nil
-                    local memberName = memberText and (memberText:match('^"(.*)"$') or memberText:match("^'(.*)'$"))
+                    local memberName = memberText and (memberText:match("^\"(.*)\"$") or memberText:match("^'(.*)'$"))
                         or nil
                     local first = modulePath and modulePath:match("^[^.]+") or nil
                     local holder = first and c.lookupEntry(first) or nil

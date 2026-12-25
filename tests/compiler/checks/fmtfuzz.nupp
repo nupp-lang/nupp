@@ -21,10 +21,7 @@
 -- to the fewest statements that still fail and printed as a whole file, ready to be
 -- checked into `tests/tools/fmt/corpus/regressions/` as an ordinary case.
 local loader: any = require
-<<<<<<<< HEAD:tests/tools/fmt/fmtfuzztest.nupp
-========
 local budget = require("tests.compiler.checks.budget")
->>>>>>>> origin/suite-port-b:tests/compiler/checks/fmtfuzz.nupp
 local fmt: any = loader("nupp.tools.fmt")
 local formatter = fmt.new()
 local cst: any = loader("nupp.compiler.syntax.cst")
@@ -65,8 +62,8 @@ local ATOMS = {
     "1",
     "42",
     "0.5",
-    '"text"',
-    '"a rather longer string literal to push a line over the width"',
+    "\"text\"",
+    "\"a rather longer string literal to push a line over the width\"",
     "true",
     "false",
     "nil",
@@ -77,7 +74,7 @@ local ATOMS = {
 -- `a ? b : c` where `b` ends in a name is `b:c(...)` to the grammar, which is the
 -- program's problem rather than the formatter's. The middle branch stays a literal so
 -- every generated ternary is one.
-local LITERALS = {"1", "42", '"text"', "true", "false", "nil"}
+local LITERALS = {"1", "42", "\"text\"", "true", "false", "nil"}
 local TYPES = {
     "integer",
     "string",
@@ -289,19 +286,12 @@ local function minimize(chunks: any, wanted: any): any
     return best
 end
 
-<<<<<<<< HEAD:tests/tools/fmt/fmtfuzztest.nupp
-local M = {}
-
-function M.formattingIsAFixedPointOnRandomPrograms(): nil
-    for program = 1, PROGRAMS do
-========
 local check = budget.open()
 for program = 1, PROGRAMS do
     budget.plan(check, "program " .. program)
 end
 for program = 1, PROGRAMS do
     budget.run(check, "program " .. program, function(): nil
->>>>>>>> origin/suite-port-b:tests/compiler/checks/fmtfuzz.nupp
         -- Every program draws from its own stream, so program 137 is the same program
         -- whether the run started at 1 or at 137.
         local next_ = generator(SEED + program)

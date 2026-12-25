@@ -57,8 +57,8 @@ end
 -- `build/`, with `fields` spliced into the target.
 local function binaryManifest(fields: any): any
     return (
-        'return {include = {"."}, build = {default = "app", targets = {app = {\n'
-        .. '   kind = "binary", stub = "nupp", entries = {"main"}, %s\n}}}}\n'
+        "return {include = {\".\"}, build = {default = \"app\", targets = {app = {\n"
+        .. "   kind = \"binary\", stub = \"nupp\", entries = {\"main\"}, %s\n}}}}\n"
     ):format(fields or "")
 end
 
@@ -77,14 +77,14 @@ function M.bundleResourcesPreserveEveryByte(): nil
         [
             "nupp.lua"
         ] = binaryManifest(
-            'resources = {{source = "1.bin", output = "1.bin"}, {source = "2.bin", output = "2.bin"},'
-            .. ' {source = "3.bin", output = "3.bin"}},'
+            "resources = {{source = \"1.bin\", output = \"1.bin\"}, {source = \"2.bin\", output = \"2.bin\"},"
+            .. " {source = \"3.bin\", output = \"3.bin\"}},"
         ),
         [
             "main.nupp"
-        ] = 'local embedded = require("nupp.embedded") as {[string]: string}\n'
-        .. 'local args = rawget(_G, "arg") as {[integer]: string}\n'
-        .. 'io.write(embedded["/" .. assert(args[1]) .. ".bin"])\n',
+        ] = "local embedded = require(\"nupp.embedded\") as {[string]: string}\n"
+        .. "local args = rawget(_G, \"arg\") as {[integer]: string}\n"
+        .. "io.write(embedded[\"/\" .. assert(args[1]) .. \".bin\"])\n",
     }
     for index, payload in ipairs(payloads) do
         files[index .. ".bin"] = payload
@@ -107,7 +107,7 @@ local LIB = table.concat(
     "\n"
 )
 
-local APP = table.concat({"local lib = require('lib')", "print(lib.double(21))",}, "\n")
+local APP = table.concat({"local lib = require(\"lib\")", "print(lib.double(21))",}, "\n")
 
 function M.buildEmitsTheDependencyClosure(): nil
     local dir = tempProject({["nupp.lua"] = binaryManifest(), ["lib.nupp"] = LIB, ["main.nupp"] = APP,})
@@ -175,7 +175,7 @@ print(embedded["/asset.txt"])
 end
 
 function M.runLoadsModulesFromSource(): nil
-    local dir = tempProject({["nupp.lua"] = 'return {include = {"."}}\n', ["lib.nupp"] = LIB, ["main.nupp"] = APP,})
+    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n", ["lib.nupp"] = LIB, ["main.nupp"] = APP,})
     -- no build step: the runtime loader compiles requires on demand
     local ran = nupp(dir, "run main.nupp")
     testAssert.eq(ran, "42\n", "multi-file program runs straight from source")
@@ -188,7 +188,7 @@ end
 -- importer names it by, as a function export and as a member of a module table.
 function M.runDropsThroughATerminalAnotherModuleExports(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return {include = {"."}}\n',
+        ["nupp.lua"] = "return {include = {\".\"}}\n",
         [
             "handles.nupp"
         ] = [[
@@ -247,7 +247,7 @@ end
 
 function M.buildReportsErrorsInDependencies(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return {include = {"."}}\n',
+        ["nupp.lua"] = "return {include = {\".\"}}\n",
         [
             "lib.nupp"
         ] = "local function double(n: number): string\n"
@@ -263,7 +263,7 @@ end
 
 function M.sourceInterfacesPreservePropertyCapabilities(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return {include = {"."}}\n',
+        ["nupp.lua"] = "return {include = {\".\"}}\n",
         [
             "cell.nupp"
         ] = table.concat(
@@ -273,7 +273,7 @@ function M.sourceInterfacesPreservePropertyCapabilities(): nil
                 "    @writeonly value: string | integer,",
                 "    @readonly [string]: string,",
                 "    @writeonly [string]: string | integer",
-                ' } = {value = "ready"}',
+                " } = {value = \"ready\"}",
                 "return cell",
             },
             "\n"
@@ -282,11 +282,11 @@ function M.sourceInterfacesPreservePropertyCapabilities(): nil
             "main.nupp"
         ] = table.concat(
             {
-                "local cell = require('cell')",
+                "local cell = require(\"cell\")",
                 "cell.value = 42",
                 "local value: string = cell.value",
-                "cell['answer'] = 42",
-                "local indexed: string? = cell['answer']",
+                "cell[\"answer\"] = 42",
+                "local indexed: string? = cell[\"answer\"]",
                 "local input: {@readonly value: string | integer} = cell",
                 "local output: {@writeonly value: string} = cell",
                 "return {value, indexed, input, output}",
@@ -297,7 +297,7 @@ function M.sourceInterfacesPreservePropertyCapabilities(): nil
     local out = nupp(dir, "check main.nupp")
     testAssert.eq(out, "", "property capabilities survive an import: " .. out)
     local fs = loader("nupp.compiler.fs")
-    assert(fs.writeFile(dir .. "/cell.d.nupp", 'return {value = "stale"}'))
+    assert(fs.writeFile(dir .. "/cell.d.nupp", "return {value = \"stale\"}"))
     local migration = nupp(dir, "check")
     assert(migration:find("NUPP1002", 1, true) and migration:find("cell.nupp", 1, true), migration)
     loader("helpers.scratchdir").remove(dir)
@@ -306,7 +306,7 @@ end
 function M.importCWritesAModule(): nil
     -- import-c output carries cdef statements, which generate bindings at
     -- runtime, so it is a module and must be built like one
-    local dir = tempProject({["nupp.lua"] = 'return {include = {"."}}\n'})
+    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n"})
     local out = nupp(dir, ("import-c '%s/fixtures/mini.h' --lib mini"):format(HERE))
     assert(out:find("mini.nupp", 1, true), "names the module it wrote: " .. out)
     assert(exists(dir .. "/mini.nupp"), "output is a module, not a .d.nupp")
@@ -367,7 +367,7 @@ end
 -- key and the report field are all gone rather than kept with one legal value.
 function M.theLoweringDialectIsNotAnOptionAKeyOrAField(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return {include = {"."}, build = {entries = {"main"}}}\n',
+        ["nupp.lua"] = "return {include = {\".\"}, build = {entries = {\"main\"}}}\n",
         ["main.nupp"] = "return 42\n",
     })
     local built = loader("testjson").decode(nuppJson(dir, "build --json"))
@@ -381,11 +381,11 @@ function M.theLoweringDialectIsNotAnOptionAKeyOrAField(): nil
         assert(refused:find("unknown option --dialect", 1, true), command .. ": " .. refused)
     end
     local keyed = tempProject({
-        ["nupp.lua"] = 'return {include = {"."}, build = {entries = {"main"}, dialect = "luajit"}}\n',
+        ["nupp.lua"] = "return {include = {\".\"}, build = {entries = {\"main\"}, dialect = \"luajit\"}}\n",
         ["main.nupp"] = "return 42\n",
     })
     local refused = nupp(keyed, "check")
-    assert(refused:find('has no key "dialect"', 1, true), refused)
+    assert(refused:find("has no key \"dialect\"", 1, true), refused)
     loader("helpers.scratchdir").remove(dir)
     loader("helpers.scratchdir").remove(keyed)
 end
@@ -406,10 +406,10 @@ end
 -- by decoding both and comparing what they describe rather than by matching text.
 function M.astCommandDumpsJsonSyntaxTreesCompactOrPretty(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return {include = {"."}}\n',
+        ["nupp.lua"] = "return {include = {\".\"}}\n",
         -- The string literal carries a quote, a brace and a comma, which is what
         -- says the indenter steps over strings instead of punctuating inside them.
-        ["sample.nupp"] = 'local answer: string = "a {brace}, a quote \\" and more" .. 20 + 22\nreturn answer\n',
+        ["sample.nupp"] = "local answer: string = \"a {brace}, a quote \\\" and more\" .. 20 + 22\nreturn answer\n",
     })
     local json = loader("testjson")
     local compact = nuppJson(dir, "ast sample.nupp")
@@ -438,8 +438,8 @@ function M.astCommandDumpsJsonSyntaxTreesCompactOrPretty(): nil
 
     local pretty = nuppJson(dir, "ast --json-pretty sample.nupp")
     assert(select(2, pretty:gsub("\n", "")) > 10, "the pretty report spans lines: " .. pretty)
-    assert(pretty:find('{\n  "', 1, true), "the pretty report indents members: " .. pretty)
-    assert(pretty:find('"diagnostics": []', 1, true), "an empty list stays on one line: " .. pretty)
+    assert(pretty:find("{\n  \"", 1, true), "the pretty report indents members: " .. pretty)
+    assert(pretty:find("\"diagnostics\": []", 1, true), "an empty list stays on one line: " .. pretty)
 
     local function same(a: any, b: any): any
         if type(a) ~= type(b) then
@@ -467,7 +467,7 @@ function M.astCommandDumpsJsonSyntaxTreesCompactOrPretty(): nil
 end
 
 function M.astCommandDumpsRecoveredTreesOnParseErrors(): nil
-    local dir = tempProject({["nupp.lua"] = 'return {include = {"."}}\n', ["broken.nupp"] = "local = 1\nreturn 2\n",})
+    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n", ["broken.nupp"] = "local = 1\nreturn 2\n",})
     local decoded = loader("testjson").decode(nuppJson(dir, "ast broken.nupp"))
     testAssert.eq(decoded.root.kind, "chunk", "recovered tree is printed")
     assert(#decoded.diagnostics > 0, "parse diagnostics are reported")
@@ -684,12 +684,12 @@ function M.aComputedRequireFindsItsModule(): nil
         -- result is `unknown` until the program says what it expects.
         [
             "src/app/main.nupp"
-        ] = 'local which = "app.plugin"\n'
-        .. 'local plugin = require(which) as {hi: function(): string}\n'
+        ] = "local which = \"app.plugin\"\n"
+        .. "local plugin = require(which) as {hi: function(): string}\n"
         .. "print(plugin.hi())\n",
         [
             "src/app/plugin.nupp"
-        ] = "local plugin = {}\n\nfunction plugin.hi(): string\n" .. '    return "found"\nend\n\nreturn plugin\n',
+        ] = "local plugin = {}\n\nfunction plugin.hi(): string\n" .. "    return \"found\"\nend\n\nreturn plugin\n",
     })
     local out = nupp(dir, "build")
     testAssert.eq(out, "", "the program builds: " .. out)
@@ -705,7 +705,7 @@ end
 function M.checksModulesNothingRequires(): nil
     local dir = tempProject({
         ["nupp.lua"] = SOURCE_SET_MANIFEST,
-        ["src/app/main.nupp"] = "print('main')\n",
+        ["src/app/main.nupp"] = "print(\"main\")\n",
         [
             "src/app/orphan.nupp"
         ] = "local orphan = {}\n\nfunction orphan.wrong(): string\n" .. "    return 42\nend\n\nreturn orphan\n",
@@ -728,8 +728,8 @@ return {
    }}},
 }
 ]],
-        ["src/app/main.nupp"] = "return require('shared.answer')\n",
-        ["src/app/plugin.nupp"] = "return {name = 'selected'}\n",
+        ["src/app/main.nupp"] = "return require(\"shared.answer\")\n",
+        ["src/app/plugin.nupp"] = "return {name = \"selected\"}\n",
         -- A static dependency is part of the target even when its file sits outside the
         -- selected directory.
         ["src/shared/answer.nupp"] = "return 42\n",
@@ -770,7 +770,7 @@ end
 
 function M.jsonBuildReportsColdAndWarmDeriveObservations(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return {include = {"."}}\n',
+        ["nupp.lua"] = "return {include = {\".\"}}\n",
         ["model.nupp"] = [[
 @derive(types.debug)
 local record Model

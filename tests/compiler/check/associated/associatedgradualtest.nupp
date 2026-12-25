@@ -148,7 +148,7 @@ function M.theWarningCanBeSuppressed(): nil
             "local function both<T is Holds>(a: T.Item, b: T.Item): T.Item",
             "   return a",
             "end",
-            "@allow('erased-projection')",
+            "@allow(\"erased-projection\")",
             "local quiet = both(nil as any, nil as any)"
         )
     )

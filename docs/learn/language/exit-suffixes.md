@@ -141,12 +141,7 @@ Without those last parentheses the ternary's own associativity is in charge and
 the suffix belongs to `second()` alone.
 
 The exit word begins on the same line as its `or`, takes no operand, and does
-not chain. `||` is accepted wherever `or` is, subject to the usual
-`customary-operator` lint.
-
-`continue` remains an ordinary name everywhere else. Only the exact `or
-continue` pair reads it as the exit word, so a program that holds a variable
-named `continue` and writes `a or continue` now means the suffix.
+not chain.
 
 ## Lowering
 

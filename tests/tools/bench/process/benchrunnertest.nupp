@@ -18,6 +18,7 @@ local M = {}
 -- be checked from a unit test is that the forks are separate processes, that every fork
 -- of a case counted the same work, and that the permutation actually changes between
 -- rounds rather than being shuffled once and reused.
+-- base-passes: moved from `benchrunnertest.lua`, with this suite's helpers.
 function M.replicatedRunKeepsEveryForkAndFixesTheWorkAcrossThem(): nil
     local working = workspace(true)
     local stdout = working .. "/stdout.json"
@@ -81,16 +82,16 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch(): 
     source:write(
         table.concat(
             {
-                'local bench = require("debug.bench")',
+                "local bench = require(\"debug.bench\")",
                 "",
-                'bench.case("stamped", function(b: bench.Case): nil',
+                "bench.case(\"stamped\", function(b: bench.Case): nil",
                 "    local total = 0",
                 "    for index = 1, b.n do",
                 "        total = total + index",
                 "    end",
                 "    bench.keep(total)",
-                '    local executable = os.getenv("NUPP_BENCH_EXECUTABLE") or "unset"',
-                '    b.checksum = (os.getenv("NUPP_TEST_BENCH_SELECTION") or "current") .. ":" .. executable',
+                "    local executable = os.getenv(\"NUPP_BENCH_EXECUTABLE\") or \"unset\"",
+                "    b.checksum = (os.getenv(\"NUPP_TEST_BENCH_SELECTION\") or \"current\") .. \":\" .. executable",
                 "end, 1)",
                 "",
                 "bench.report()",
@@ -108,7 +109,7 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch(): 
     local chooser = assert(io.open(otherCheckout .. "/scripts/core-cli", "wb"))
     chooser:close()
     local wrapper = assert(io.open(other, "wb"))
-    wrapper:write(('#!/bin/sh\nexport NUPP_TEST_BENCH_SELECTION=other\nexec %q "$@"\n'):format(NUPP))
+    wrapper:write(("#!/bin/sh\nexport NUPP_TEST_BENCH_SELECTION=other\nexec %q \"$@\"\n"):format(NUPP))
     wrapper:close()
     local platform = os.info().platform
     if platform ~= "windows" then
@@ -182,6 +183,7 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch(): 
     assert(os.remove(working, true))
 end
 
+-- base-passes: moved from `benchprotocolprocesstest.lua`, with this suite's helpers.
 function M.caseListingIsSeparateFromApplicationOutputAndRunnerNIsFixed(): nil
     local working = workspace()
     local casesOut = working .. "/cases.jsonl"
@@ -276,6 +278,7 @@ end
 -- accepts its argument and discards it is worse than one that rejects it, so each
 -- dimension is asserted on its own rather than in combination, where another
 -- dimension's filtering can cover for it.
+-- base-passes: moved from `benchselectionprocesstest.lua`, with this suite's helpers.
 function M.eachSelectorNarrowsOnItsOwn(): nil
     local working = workspace(true)
     local stdout = working .. "/stdout.txt"
@@ -350,6 +353,7 @@ function M.eachSelectorNarrowsOnItsOwn(): nil
     loader("helpers.scratchdir").remove(working)
 end
 
+-- base-passes: moved from `benchsuiteprocesstest.lua`, with this suite's helpers.
 function M.suitesExpandParametersAndRequireOneSelectedPair(): nil
     local working = workspace()
     local casesOut = working .. "/cases.jsonl"
@@ -415,6 +419,7 @@ end
 -- A pilot answers how many processes a precision would take, and must not answer the
 -- benchmark: reporting a score from five forks is exactly the unearned claim the fork
 -- minimum exists to prevent.
+-- base-passes: moved from `benchpilotprocesstest.lua`, with this suite's helpers.
 function M.pilotSizesTheRunWithoutReportingAResult(): nil
     local working = workspace(true)
     local stdout = working .. "/stdout.txt"
@@ -436,6 +441,7 @@ function M.pilotSizesTheRunWithoutReportingAResult(): nil
     loader("helpers.scratchdir").remove(working)
 end
 
+-- base-passes: moved from `benchhistoryprocesstest.lua`, with this suite's helpers.
 function M.runnerUsesSpecificFilesAndAppendsMachineReadableHistory(): nil
     local working = workspace()
     local history = working .. "/history.jsonl"
@@ -526,6 +532,7 @@ function M.runnerUsesSpecificFilesAndAppendsMachineReadableHistory(): nil
     loader("helpers.scratchdir").remove(working)
 end
 
+-- base-passes: moved from `benchrecordsprocesstest.lua`, with this suite's helpers.
 function M.comparisonRecordsRetainBothSidesAndVerdicts(): nil
     local working = workspace(true)
     local stdout, history, baseline = working
@@ -602,6 +609,7 @@ end
 -- deterministic counters and every duration verdict against it is inconclusive. A
 -- schema this version does not read is refused, naming both, rather than decoding
 -- as a baseline that matches nothing and passes.
+-- base-passes: moved from `benchschemaprocesstest.lua`, with this suite's helpers.
 function M.aBaselineSchemaIsCheckedWhereItIsRead(): nil
     local working = workspace(true)
     local stdout, stderr, baseline = working .. "/stdout.json", working .. "/stderr.txt", working .. "/baseline.json"
@@ -719,6 +727,7 @@ function M.aBaselineSchemaIsCheckedWhereItIsRead(): nil
     loader("helpers.scratchdir").remove(working)
 end
 
+-- base-passes: moved from `benchgpuprocesstest.lua`, with this suite's helpers.
 function M.gpuCostFilesAreUniqueAcrossForksAndCandidates(): nil
     local working = workspace(true)
     local directory, stdout = working .. "/gpu-costs", working .. "/stdout.json"

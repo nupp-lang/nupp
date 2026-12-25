@@ -99,7 +99,7 @@ local CASES = {
         "acquire:1 later release:1 raised later"
     },
     aRaiseReleasesTheOwner = {
-        'local storage = acquire(1) if choose() then error("failure", 0) end return 7',
+        "local storage = acquire(1) if choose() then error(\"failure\", 0) end return 7",
         nil,
         "acquire:1 choose release:1 raised failure"
     },
@@ -156,17 +156,17 @@ local CASES = {
         "choose acquire:2 release:2 choose returned 7"
     },
     terminalErrorArgumentHasNoNormalResultOrLaterArgument = {
-        'local owned = acquire(1) outer(owned, error("stop", 0), later()) return 7',
+        "local owned = acquire(1) outer(owned, error(\"stop\", 0), later()) return 7",
         nil,
         "acquire:1 release:1 raised stop"
     },
     terminalErrorRHSStopsBeforePublicationAndLaterRHS = {
-        'local first, second, third = acquire(1), error("stop", 0), later() return 7',
+        "local first, second, third = acquire(1), error(\"stop\", 0), later() return 7",
         nil,
         "acquire:1 release:1 raised stop"
     },
     explicitCheckedRaiseUnwindsEnclosingAcquisitions = {
-        'do local value = acquire(1) error("stop", 0) end',
+        "do local value = acquire(1) error(\"stop\", 0) end",
         nil,
         "acquire:1 release:1 raised stop"
     },

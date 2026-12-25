@@ -39,7 +39,7 @@ local record ffi
     cdef: function(def: string)
 
     --- Loads a shared library and returns its namespace.
-    load: function(name: string, global: boolean?): any
+    load: function(name: string, globalValue: boolean?): any
 
     --- True when the ABI parameter holds (e.g. "64bit", "le").
     abi: function(param: string): boolean

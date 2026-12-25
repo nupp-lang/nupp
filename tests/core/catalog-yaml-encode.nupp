@@ -103,10 +103,10 @@ local functionValue = refusal({a = {b = sample}})
 local cycle = refusal(cyclic)
 local floatKey = refusal({[1.5] = "x"})
 if functionValue ~= nil
-    and functionValue.path == '$["a"]["b"]'
+    and functionValue.path == "$[\"a\"][\"b\"]"
     and functionValue.code == "unsupported"
     and cycle ~= nil
-    and cycle.path == '$["self"]["inner"]'
+    and cycle.path == "$[\"self\"][\"inner\"]"
     and floatKey ~= nil
     and floatKey.message:find("float", 1, true) ~= nil
 then

@@ -85,7 +85,7 @@ local function vectorType(elementTag: any, lanes: any): any
     }
 end
 
-local function struct(fields: any): any
+local function structOf(fields: any): any
     local order, byname = {}, {}
     for _, field in ipairs(fields) do
         order[#order + 1] = field[1]
@@ -99,11 +99,11 @@ end
 -- field at its alignment, occupying its padded size, and the struct aligned
 -- to the largest field and sized to a multiple of it.
 function M.aStructHoldingVectorsIsLaidOutByTheModel(): nil
-    local particle = struct{
+    local particle = structOf({
         {"mass", {tag = "float32"}},
         {"velocity", vectorType("float32", 4)},
         {"color", vectorType("float32", 3)}
-    }
+    })
     local layout, why = targetLayout.of(particle, "aarch64-apple-darwin")
     assert(layout, tostring(why))
     test.eq(layout.offsets.mass, 0)
@@ -123,14 +123,14 @@ end
 -- A mask and a preferred-species vector have no layout a struct could hold.
 function M.tierDependentFieldsHaveNoLayout(): nil
     local mask = {tag = "nominal", origin = {moduleName = "simd", name = "Mask"}, typeArgs = {{tag = "float32"}}}
-    local _, why = targetLayout.of(struct{{"hit", mask}}, "aarch64-apple-darwin")
+    local _, why = targetLayout.of(structOf({{"hit", mask}}), "aarch64-apple-darwin")
     assert(why and why:find("a mask has no storage layout", 1, true), tostring(why))
     local preferred = {
         tag = "nominal",
         origin = {moduleName = "simd", name = "Vector"},
         typeArgs = {{tag = "float32"}, {tag = "nominal", origin = {moduleName = "simd", name = "Preferred"}}},
     }
-    local _, reason = targetLayout.of(struct{{"v", preferred}}, "aarch64-apple-darwin")
+    local _, reason = targetLayout.of(structOf({{"v", preferred}}), "aarch64-apple-darwin")
     assert(reason and reason:find("tier-dependent species", 1, true), tostring(reason))
 end
 

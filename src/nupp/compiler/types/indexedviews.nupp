@@ -10,7 +10,7 @@ local T = require("nupp.compiler.types")
 local type Type = T.Type
 
 export record Descriptor
-    adapter: 'span' | 'soa'
+    adapter: "span" | "soa"
     element: Type
     writable: boolean
     fixedCount: Type?
@@ -18,7 +18,7 @@ export record Descriptor
 end
 
 export record Producer
-    kind: 'carray' | 'fixed-carray' | 'string' | 'heap' | 'soa' | 'buffer'
+    kind: "carray" | "fixed-carray" | "string" | "heap" | "soa" | "buffer"
     descriptor: Descriptor
 end
 
@@ -111,7 +111,7 @@ export function spanElement(t: Type): Type?
 end
 
 local SPAN_PRODUCERS: {
-    [string]: 'carray' | 'fixed-carray' | 'string'
+    [string]: "carray" | "fixed-carray" | "string"
 } = {
     fromCarray = "carray",
     writeCarray = "carray",
@@ -155,7 +155,7 @@ export function methodProducer(receiver: Type, member: string, result: Type): Pr
     local nominal = raw as T.Nominal
     local origin = (nominal.origin or nominal) as T.Nominal
     local moduleName = origin.moduleName or nominal.moduleName or origin.sealedModule
-    local kind: 'carray' | 'fixed-carray' | 'string' | 'heap' | 'soa' | 'buffer'
+    local kind: "carray" | "fixed-carray" | "string" | "heap" | "soa" | "buffer"
     if moduleName == "nupp.io.internal.bytes" and origin.name == "Buffer" and member == "span" then
         kind = "buffer"
     elseif origin.name == "Array" and (member == "read" or member == "write") then

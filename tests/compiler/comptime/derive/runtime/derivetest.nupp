@@ -60,7 +60,7 @@ local inner: Namespace.Inner = Namespace.Inner()
 return {box = boxed:debug(), inner = inner:debug()}
 ]]
     )
-    testAssert.eq(result.box, 'Box { value = Item { label = "ok" } }')
+    testAssert.eq(result.box, "Box { value = Item { label = \"ok\" } }")
     testAssert.eq(result.inner, "Inner { count = 0LL }")
 end
 

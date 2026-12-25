@@ -212,7 +212,7 @@ export const value = model.value
             testAssert.eq(project.check(a, {diagnostics = diagnostics}), 1)
             local refusal = assert(diagnostics[1])
             testAssert.eq(refusal.code, "NUPP2103")
-            assert(refusal.msg:find('project "model"', 1, true), refusal.msg)
+            assert(refusal.msg:find("project \"model\"", 1, true), refusal.msg)
             assert(refusal.notes[1]:find("app reaches model", 1, true), refusal.notes[1])
             local presented = loader("nupp.tools.cli.report").diagnosticValues(diagnostics)
             local edit = presented[1].fixes[1].edits[1]
@@ -360,7 +360,7 @@ return {dependencies = {native = {kind = "c", linkage = "dynamic"}},
     })
     local config, err = project.loadManifest(invalid)
     testAssert.eq(config, nil, "an unknown C linkage rejects the manifest")
-    assert(err:find('linkage must be "shared", "static", or "both"', 1, true), err)
+    assert(err:find("linkage must be \"shared\", \"static\", or \"both\"", 1, true), err)
     remove(invalid)
 
     local strayOutput = tempProject({
@@ -373,7 +373,7 @@ return {dependencies = {native = {kind = "c", staticOutput = "native.a"}},
     })
     config, err = project.loadManifest(strayOutput)
     testAssert.eq(config, nil, "a static output without static linkage rejects the manifest")
-    assert(err:find('staticOutput requires linkage = "static" or "both"', 1, true), err)
+    assert(err:find("staticOutput requires linkage = \"static\" or \"both\"", 1, true), err)
     remove(strayOutput)
 end
 
@@ -462,17 +462,17 @@ function M.manifestValidatesCrossTargetBinaryPlatforms(): nil
     } = {
         {platforms = "{}", message = "must not be empty"},
         {
-            platforms = '{"x86_64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"}',
+            platforms = "{\"x86_64-unknown-linux-gnu\", \"x86_64-unknown-linux-gnu\"}",
             message = "duplicates x86_64-unknown-linux-gnu",
         },
-        {platforms = '{"aarch64-unknown-linux-gnu"}', message = "unsupported binary platform"},
+        {platforms = "{\"aarch64-unknown-linux-gnu\"}", message = "unsupported binary platform"},
     }
     for _, case in ipairs(cases) do
         local dir = tempProject({
             [
                 "nupp.lua"
             ] = (
-                'return {build = {kind = "binary", stub = "nupp", entries = {"main"}, platforms = %s}}'
+                "return {build = {kind = \"binary\", stub = \"nupp\", entries = {\"main\"}, platforms = %s}}"
             ):format(case.platforms),
         })
         local rejected, why = project.loadManifest(dir)
@@ -493,8 +493,8 @@ function M.browserHostsCannotSelectNativeDistributionPlatforms(): nil
     })
     local rejected, why = project.loadManifest(dir)
     testAssert.eq(rejected, nil, "a browser host cannot use native distribution stubs")
-    assert(why:find('platforms selects native binary hosts', 1, true), why)
-    write(dir .. "/nupp.lua", read(dir .. "/nupp.lua"):gsub('host = "browser"', 'host = "native"'))
+    assert(why:find("platforms selects native binary hosts", 1, true), why)
+    write(dir .. "/nupp.lua", read(dir .. "/nupp.lua"):gsub("host = \"browser\"", "host = \"native\""))
     local accepted, problem = project.loadManifest(dir)
     assert(accepted, problem)
     testAssert.eq(
@@ -507,7 +507,7 @@ function M.browserHostsCannotSelectNativeDistributionPlatforms(): nil
 
     local status, _, _, output = loader("helpers.incli").run({"build", "--host", "browser"}, {cwd = dir})
     testAssert.eq(status, 1, "the command-line host override is also rejected\n" .. output)
-    assert(output:find('platforms selects native binary hosts', 1, true), output)
+    assert(output:find("platforms selects native binary hosts", 1, true), output)
     assert(loader("io.internal.files").stat(dir .. "/out") ~= "directory", "rejection writes no build output")
     remove(dir)
 end
@@ -574,21 +574,24 @@ function M.aMisspelledDocsKeyIsRejectedWithTheNameItMeant(): nil
         remove(dir)
     end
 
-    reject('{kind = "docs", sources = {"src"}, titel = "x"}', 'has no key "titel"; did you mean "title"?')
+    reject("{kind = \"docs\", sources = {\"src\"}, titel = \"x\"}", "has no key \"titel\"; did you mean \"title\"?")
     reject(
-        '{kind = "docs", sources = {"src"}, pages = {{titel = "x"}}}',
-        'pages[1] has no key "titel"; did you mean "title"?'
+        "{kind = \"docs\", sources = {\"src\"}, pages = {{titel = \"x\"}}}",
+        "pages[1] has no key \"titel\"; did you mean \"title\"?"
     )
     reject(
-        '{kind = "docs", sources = {"src"}, pages = {{glob = "docs/**.md", ' .. 'exlude = {"docs/style.md"}}}}',
-        'pages[1] has no key "exlude"; did you mean "exclude"?'
+        "{kind = \"docs\", sources = {\"src\"}, pages = {{glob = \"docs/**.md\", " .. "exlude = {\"docs/style.md\"}}}}",
+        "pages[1] has no key \"exlude\"; did you mean \"exclude\"?"
     )
     -- A page names what it publishes one way or the other, and one that names
     -- neither a route nor a pattern is a page nothing can place.
-    reject('{kind = "docs", sources = {"src"}, pages = {{source = "docs/x.md"}}}', 'pages[1].path must be a string')
-    reject('{kind = "docs", sources = {"src"}, pages = {{glob = 1}}}', 'pages[1].glob must be an array')
+    reject(
+        "{kind = \"docs\", sources = {\"src\"}, pages = {{source = \"docs/x.md\"}}}",
+        "pages[1].path must be a string"
+    )
+    reject("{kind = \"docs\", sources = {\"src\"}, pages = {{glob = 1}}}", "pages[1].glob must be an array")
     -- Nothing near enough to guess at is still named, without one.
-    reject('{kind = "docs", sources = {"src"}, wibble = 1}', 'has no key "wibble"')
+    reject("{kind = \"docs\", sources = {\"src\"}, wibble = 1}", "has no key \"wibble\"")
 end
 
 -- Retired keys are not refused by name: each fails as any key nothing reads does.
@@ -601,35 +604,35 @@ function M.retiredManifestKeysFailAsUnknownKeys(): nil
         remove(dir)
     end
 
-    reject('return {include = {"src"}, strict = true}\n', 'nupp.lua has no key "strict"')
+    reject("return {include = {\"src\"}, strict = true}\n", "nupp.lua has no key \"strict\"")
     reject(
-        'return {include = {"src"}, build = {targets = {app = {kind = "modules", aotCflags = {"-O2"}}}}}\n',
-        'has no key "aotCflags"'
+        "return {include = {\"src\"}, build = {targets = {app = {kind = \"modules\", aotCflags = {\"-O2\"}}}}}\n",
+        "has no key \"aotCflags\""
     )
     -- One spelling for a tier range: the string form read as an exact tier and meant
     -- a maximum.
     reject(
-        'return {include = {"src"}, build = {targets = {app = {kind = "modules", aot = "require", '
-        .. 'aotFeatures = "avx2"}}}}\n',
+        "return {include = {\"src\"}, build = {targets = {app = {kind = \"modules\", aot = \"require\", "
+        .. "aotFeatures = \"avx2\"}}}}\n",
         "aotFeatures must be a table"
     )
     -- A produced path is `output` everywhere a manifest names one.
     reject(
-        'return {include = {"src"}, dependencies = {native = {kind = "c", out = "lib/native.so"}}}\n',
-        'has no key "out"'
+        "return {include = {\"src\"}, dependencies = {native = {kind = \"c\", out = \"lib/native.so\"}}}\n",
+        "has no key \"out\""
     )
     reject(
-        'return {include = {"src"}, dependencies = {native = {kind = "c", bindings = '
-        .. '{header = "native.h", out = "src/native.nupp"}}}}\n',
-        'has no key "out"'
+        "return {include = {\"src\"}, dependencies = {native = {kind = \"c\", bindings = "
+        .. "{header = \"native.h\", out = \"src/native.nupp\"}}}}\n",
+        "has no key \"out\""
     )
     reject(
-        'return {include = {"src"}, dependencies = {native = {kind = "rust"}}}\n',
-        'kind must be "c", "luarocks", "types", or "project"'
+        "return {include = {\"src\"}, dependencies = {native = {kind = \"rust\"}}}\n",
+        "kind must be \"c\", \"luarocks\", \"types\", or \"project\""
     )
     reject(
-        'return {include = {"src"}, build = {targets = {site = {kind = "docs", sources = {"src"}, all = true}}}}\n',
-        'has no key "all"'
+        "return {include = {\"src\"}, build = {targets = {site = {kind = \"docs\", sources = {\"src\"}, all = true}}}}\n",
+        "has no key \"all\""
     )
 end
 
@@ -637,12 +640,12 @@ function M.deliverableTargetsStillRequireAnEntry(): nil
     local cases: {
         [string]: string
     } = {
-        bundle = '{kind = "bundle"}',
-        binary = '{kind = "binary", stub = "nupp"}',
-        component = '{kind = "component", exports = {"app.run"}}',
+        bundle = "{kind = \"bundle\"}",
+        binary = "{kind = \"binary\", stub = \"nupp\"}",
+        component = "{kind = \"component\", exports = {\"app.run\"}}",
     }
     for kind, target in pairs(cases) do
-        local dir = tempProject({["nupp.lua"] = 'return {include = {"src"}, build = ' .. target .. '}\n',})
+        local dir = tempProject({["nupp.lua"] = "return {include = {\"src\"}, build = " .. target .. "}\n",})
         local config, err = project.loadManifest(dir)
         testAssert.eq(config, nil, kind .. " without an entry is refused")
         assert(err and err:find("build.entries is required", 1, true), tostring(err))
@@ -654,24 +657,24 @@ end
 -- itself rather than configuring nothing.
 function M.fmtManifestKeyIsValidated(): nil
     local function loadFmt(fmt: any): (any, any)
-        local dir = tempProject({["nupp.lua"] = 'return {include = {"src"}, fmt = ' .. fmt .. '}\n'})
+        local dir = tempProject({["nupp.lua"] = "return {include = {\"src\"}, fmt = " .. fmt .. "}\n"})
         local config, err = project.loadManifest(dir)
         remove(dir)
         return config, err
     end
 
-    local config = loadFmt('{methodParens = false}')
+    local config = loadFmt("{methodParens = false}")
     assert(config, "a valid fmt table is accepted")
     testAssert.eq(config.fmt.methodParens, false, "and its value survives")
 
-    local _, err = loadFmt('"off"')
+    local _, err = loadFmt("\"off\"")
     assert(err and err:find("fmt must be a table", 1, true), err)
 
-    local _, typeErr = loadFmt('{methodParens = "no"}')
+    local _, typeErr = loadFmt("{methodParens = \"no\"}")
     assert(typeErr and typeErr:find("fmt.methodParens must be a boolean", 1, true), typeErr)
 
-    local _, nameErr = loadFmt('{methodParen = false}')
-    assert(nameErr and nameErr:find('fmt has no key "methodParen"; did you mean "methodParens"?', 1, true), nameErr)
+    local _, nameErr = loadFmt("{methodParen = false}")
+    assert(nameErr and nameErr:find("fmt has no key \"methodParen\"; did you mean \"methodParens\"?", 1, true), nameErr)
 end
 
 -- A package names the edition its modules are written in, and one that names
@@ -680,7 +683,7 @@ function M.editionManifestKeyIsValidated(): nil
     local edition = loader("nupp.compiler.edition")
 
     local function load(extra: any): (any, any)
-        local dir = tempProject({["nupp.lua"] = 'return {include = {"src"}' .. extra .. '}\n'})
+        local dir = tempProject({["nupp.lua"] = "return {include = {\"src\"}" .. extra .. "}\n"})
         local config, err = project.loadManifest(dir)
         remove(dir)
         return config, err
@@ -693,7 +696,7 @@ function M.editionManifestKeyIsValidated(): nil
         local config = assert(load(", edition = " .. value))
         testAssert.eq(edition.of(config), value, "edition " .. value .. " is accepted")
     end
-    for _, value in ipairs({"3", "0", '"2"', "2.5"}) do
+    for _, value in ipairs({"3", "0", "\"2\"", "2.5"}) do
         local config, err = load(", edition = " .. value)
         testAssert.eq(config, nil, "edition = " .. value .. " is refused")
         assert(err and err:find("edition must be 1 or 2", 1, true), tostring(err))
@@ -795,7 +798,7 @@ return {build = {kind = "component", entries = {"main"}, reload = true, optimize
     })
     config, err = project.loadManifest(optimized)
     testAssert.eq(config, nil, "optimize is not a target key")
-    assert(err:find('has no key "optimize"', 1, true), err)
+    assert(err:find("has no key \"optimize\"", 1, true), err)
     remove(optimized)
 
     local compiled = tempProject({
@@ -884,7 +887,7 @@ function M.guestSslFindsItsCryptoDependencyInThePinnedLayout(): nil
     }
     local config = {_guestLibraryRoot = root}
     local missing = libraries.resolve(root, config, options).bindings.nuppssl
-    assert(missing.error:find('requires "nuppcrypto"', 1, true), missing.error)
+    assert(missing.error:find("requires \"nuppcrypto\"", 1, true), missing.error)
     fixture.write(path("crypto"), "crypto")
     local bindings = libraries.resolve(root, config, options).bindings
     testAssert.eq(bindings.nuppssl.error, nil)
@@ -1018,7 +1021,7 @@ function M.missingUnusedLibrariesRemainDeclarative(): nil
             missing = {search = {"not-built"}, dependencies = {"parent"}},
         }
     }).bindings.parent
-    assert(parent.error:find('requires "missing"', 1, true), parent.error)
+    assert(parent.error:find("requires \"missing\"", 1, true), parent.error)
     fixture.remove(root)
 end
 
@@ -1032,7 +1035,7 @@ function M.checkedCdefIdentityUsesTheResolvedLibrary(): nil
             _nativeLibraryBindings = {physics = {name = "physics", reference = "@lib/physical.so", dependencies = {}},}
         }
     })
-    local result = parser.parse([[cdef function step(): int32 from '\112hysics'
+    local result = parser.parse([[cdef function step(): int32 from "\112hysics"
 return step]], "main.nupp")
     local diagnostics = loader("helpers.fragment").check(result, "main.nupp", configured)
     testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
@@ -1099,7 +1102,7 @@ function M.nativeForeignDescriptorsUseResolvedIdentitiesAndRejectMissingInputs()
                 }
             }
         })
-        local parsed = parser.parse('cdef function step(): int32 from "physics"\nreturn step()\n', "main.nupp")
+        local parsed = parser.parse("cdef function step(): int32 from \"physics\"\nreturn step()\n", "main.nupp")
         local diagnostics = loader("helpers.fragment").check(parsed, "main.nupp", env)
         testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
         local call = parsed.root[1][2].exprs[1]
@@ -1117,8 +1120,8 @@ end
 -- `from "<default>"` spelled out is the loader's default library, as a `cdef
 -- function` without `from` is, and never a logical library to resolve.
 function M.aLiteralDefaultLibraryNameIsStillALoaderName(): nil
-    local source = 'cdef function step(): int32 from "<default>"\nreturn step()\n'
-    local root = fixture.tempProject({["nupp.lua"] = 'return {include = {"src"}}', ["src/main.nupp"] = source})
+    local source = "cdef function step(): int32 from \"<default>\"\nreturn step()\n"
+    local root = fixture.tempProject({["nupp.lua"] = "return {include = {\"src\"}}", ["src/main.nupp"] = source})
     local path = root .. "/src/main.nupp"
     local parsed = loader("nupp.compiler.syntax.parser").parse(source, path)
     local env = fixture.compilerEnv.new(root, {cache = false})

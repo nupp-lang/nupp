@@ -264,7 +264,7 @@ local function holds(piece: any): nil
     need(type(piece) == "table", "a piece is not a table")
     need(piece.format == corepiece.FORMAT and piece.version == corepiece.VERSION, "unknown piece format")
     need(type(piece.module) == "table" and type(piece.module.name) == "string", "a piece names no module")
-    need(type(piece.module.interface) == "string", "a piece names no interface digest")
+    need(type(piece.module["interface"]) == "string", "a piece names no interface digest")
     list(piece.signatures)
     signatures(piece)
     owners(piece)

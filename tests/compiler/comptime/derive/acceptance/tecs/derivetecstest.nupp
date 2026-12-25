@@ -19,11 +19,11 @@ local corpus = {
     TecsMCPRequest(name = "world.list", arguments = "{}"),
     TecsMCPRequest(
         name = "world.spawn",
-        arguments = '{"components":["Position","Velocity"]}'
+        arguments = "{\"components\":[\"Position\",\"Velocity\"]}"
     ),
     TecsMCPRequest(
         name = "session.inspect",
-        arguments = '{"entity":42,"fields":["name"]}'
+        arguments = "{\"entity\":42,\"fields\":[\"name\"]}"
     ),
 }
 local bytes, debugged = {}, {}
@@ -42,7 +42,7 @@ for index, request in ipairs(corpus) do
         and (decoded as TecsMCPRequest).arguments == request.arguments
 end
 local malformed, failure = decode(serde.binding(TecsMCPRequest),
-    '{"name":"world.list","arguments":"{}","_handle":1}'
+    "{\"name\":\"world.list\",\"arguments\":\"{}\",\"_handle\":1}"
 )
 return {
     bytes = bytes,
@@ -54,9 +54,12 @@ return {
 ]]
     )
     assert(result.accepted, "the Tecs request corpus did not round-trip")
-    assert(result.bytes[1] == '{"name":"world.list","arguments":"{}"}', "Tecs request bytes are not deterministic")
     assert(
-        result.debugged[1] == 'TecsMCPRequest { name = "world.list", arguments = "{}" }',
+        result.bytes[1] == "{\"name\":\"world.list\",\"arguments\":\"{}\"}",
+        "Tecs request bytes are not deterministic"
+    )
+    assert(
+        result.debugged[1] == "TecsMCPRequest { name = \"world.list\", arguments = \"{}\" }",
         "Tecs request debug output changed"
     )
     assert(

@@ -14,6 +14,7 @@ local function runtime(storage: any): any
     )
 end
 
+-- base-passes: moved from `spirepresentationtest.lua`, with this suite's helpers.
 function M.facadesRetainSelectedRepresentationMembers(): nil
     local allocateBytes = function(): string
         return "allocated"
@@ -27,11 +28,13 @@ function M.facadesRetainSelectedRepresentationMembers(): nil
     test(rawequal(load("nupp.runtime.structvalue"), structs), "the facade keeps the structs")
 end
 
+-- base-passes: moved from `spirepresentationtest.lua`, with this suite's helpers.
 function M.missingStorageStructsUseTheTableFallback(): nil
     local load = runtime({representation = "native"})
     test(load("nupp.runtime.structvalue").referencevalued, "a missing struct provider uses tables")
 end
 
+-- base-passes: moved from `spirepresentationtest.lua`, with this suite's helpers.
 function M.incompatibleStorageIsRejectedBeforeUse(): nil
     local load = runtime({representation = "linear32"})
     local ok, problem = pcall(load, "bytes._representation")

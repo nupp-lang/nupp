@@ -12,6 +12,7 @@ local function routed(markdown: string): string
     return urls.rewriteConfiguredPageLinks(markdown, page, pages, "start/index.html")
 end
 
+-- base-passes: moved from `doclinkstest.lua`, with this suite's helpers.
 function M.longerAndTildeFencesPreserveLinksUntilTheirRealCloser(): nil
     for _, code in ipairs({
         "````markdown\n```md\n[Guide](guide.md)\n```\n````",
@@ -25,6 +26,7 @@ function M.longerAndTildeFencesPreserveLinksUntilTheirRealCloser(): nil
     test.eq(routed(unclosed), unclosed)
 end
 
+-- base-passes: moved from `doclinkstest.lua`, with this suite's helpers.
 function M.inlineCodeRequiresAnExactRunAndLabelsRemainLinks(): nil
     for _, code in ipairs({
         "`[Guide](guide.md)`",
@@ -40,6 +42,7 @@ function M.inlineCodeRequiresAnExactRunAndLabelsRemainLinks(): nil
     test.eq(routed("\\`[Guide](guide.md)\\`"), "\\`[Guide](../guide/index.html)\\`")
 end
 
+-- base-passes: moved from `doclinkstest.lua`, with this suite's helpers.
 function M.symbolLinksUseTheSameCodeBoundaries(): nil
     local code = "````markdown\n```md\n[](Thing)\n```\n````"
 

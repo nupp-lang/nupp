@@ -43,7 +43,7 @@ end
 local function standardLists(root: any): any
     local mapText = read(root .. "/src/nupp/compiler/project/carried.nupp")
     local pathMap = {}
-    for name in mapText:gmatch('%["([%w_%.]+)"%]%s*=%s*"/') do
+    for name in mapText:gmatch("%[\"([%w_%.]+)\"%]%s*=%s*\"/") do
         pathMap[name] = true
     end
     local manifest = assert(loadfile(root .. "/nupp.lua"))()
@@ -277,7 +277,7 @@ function M.everyRegisteredLibraryIsOnOneLineForTheBridgeCheck(): nil
     local text = read(ROOT .. "/src/nupp/compiler/project/builtins.nupp")
     local body = assert(text:match("\nexport const REGISTRY(.*)$"), "the registry table is named REGISTRY")
     local files = 0
-    for _ in body:gmatch('file = "[^"]+"') do
+    for _ in body:gmatch("file = \"[^\"]+\"") do
         files = files + 1
     end
     local expected = 0

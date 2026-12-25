@@ -65,21 +65,21 @@ local function coreFixture(mode: any): (any, any)
         table.concat(
             {
                 "#!/bin/sh",
-                'if [ "$#" -lt 3 ]; then',
+                "if [ \"$#\" -lt 3 ]; then",
                 "    echo 'nupp-core: usage: nupp-core BUNDLE INPUT OUTPUT [ARGUMENT...]' >&2",
                 "    exit 1",
                 "fi",
                 "out=$4",
-                'mkdir -p "$out/runtime"',
-                'cp "$1" "$out/compiler.bundle"',
+                "mkdir -p \"$out/runtime\"",
+                "cp \"$1\" \"$out/compiler.bundle\"",
                 (
                     "count=$(cat '%s/count' 2>/dev/null || echo 0); count=$((count + 1)); echo $count > '%s/count'"
                 ):format(dir, dir),
                 ("mode=%s"):format(mode),
-                'if [ "$mode" = differ ]; then',
-                '    printf "runtime %s\\n" "$count" > "$out/runtime/core.o"',
+                "if [ \"$mode\" = differ ]; then",
+                "    printf \"runtime %s\\n\" \"$count\" > \"$out/runtime/core.o\"",
                 "else",
-                '    printf "runtime\\n" > "$out/runtime/core.o"',
+                "    printf \"runtime\\n\" > \"$out/runtime/core.o\"",
                 "fi",
                 "",
             },
@@ -194,7 +194,7 @@ end
 -- whose switch names the command that emits the compiler as a core bundle.
 function M.compilerRecipeBuildsWithTheSelfBuildSwitch(): nil
     local root = loader("helpers.paths").absoluteTests .. "/.."
-    local dir = tempProject({["manifest.json"] = '{\n  "format": "nupp-core-seed-1",\n}\n'})
+    local dir = tempProject({["manifest.json"] = "{\n  \"format\": \"nupp-core-seed-1\",\n}\n"})
     local recipe = corefixpoint.compilerRecipe(root, dir, "/bin/echo")
     remove(dir)
     testAssert.eq(recipe.seedRuntime, "core", "the seed's runtime is read from its manifest")
@@ -218,7 +218,7 @@ local function coreSelfBuild(legacy: any): any
     local root = loader("helpers.paths").absoluteTests .. "/.."
     local dir = tempProject({
         ["scripts/core-self-build"] = assert(read(root .. "/scripts/core-self-build")),
-        ["scripts/available-memory"] = "printf '7168\\n'\n",
+        ["scripts/available-memory"] = "printf \"7168\\n\"\n",
         [
             "scripts/core-bridge"
         ] = [[
@@ -276,39 +276,39 @@ export = Globals
         table.concat(
             {
                 "#!/bin/sh",
-                'if [ "$1" = --catalog-runtime ]; then exit 0; fi',
-                'test "$NUPP_CORE_CATALOG" = 1 || exit 1',
-                'test "$NUPP_CORE_BUILD_JOBS:$NUPP_NATIVE_JOBS" = 2:1 || exit 1',
+                "if [ \"$1\" = --catalog-runtime ]; then exit 0; fi",
+                "test \"$NUPP_CORE_CATALOG\" = 1 || exit 1",
+                "test \"$NUPP_CORE_BUILD_JOBS:$NUPP_NATIVE_JOBS\" = 2:1 || exit 1",
                 (
-                    'if [ "$4" = __core-vm-bindings ] || [ "$4" = __core-prelude-bindings ]; then exit %d; fi'
+                    "if [ \"$4\" = __core-vm-bindings ] || [ \"$4\" = __core-prelude-bindings ]; then exit %d; fi"
                 ):format(legacy and 1 or 0),
-                'if [ "$4" = __core-c ]; then',
-                '    if [ -f "$NUPP_COMPILER_ROOT/src/nupp/runtime/vm/os.d.nupp" ]; then',
-                '        grep -q "^return Native$" "$NUPP_COMPILER_ROOT/src/nupp/runtime/vm/os.d.nupp" || exit 1',
-                '        echo checked > "$NUPP_CORE_RUNTIME_FACTS"',
-                '        exit 0',
-                '    fi',
-                legacy and '    test "$1" = "$NUPP_CORE_COMPILER" && test -s "$1" || exit 1'
-                or '    test ! -e "$1" || exit 1',
-                '    printf "generated runtime\\n" > "$5/generated.c"',
-                '    exit 0',
-                'fi',
-                'test "$4" = __core-compiler || exit 1',
+                "if [ \"$4\" = __core-c ]; then",
+                "    if [ -f \"$NUPP_COMPILER_ROOT/src/nupp/runtime/vm/os.d.nupp\" ]; then",
+                "        grep -q \"^return Native$\" \"$NUPP_COMPILER_ROOT/src/nupp/runtime/vm/os.d.nupp\" || exit 1",
+                "        echo checked > \"$NUPP_CORE_RUNTIME_FACTS\"",
+                "        exit 0",
+                "    fi",
+                legacy and "    test \"$1\" = \"$NUPP_CORE_COMPILER\" && test -s \"$1\" || exit 1"
+                or "    test ! -e \"$1\" || exit 1",
+                "    printf \"generated runtime\\n\" > \"$5/generated.c\"",
+                "    exit 0",
+                "fi",
+                "test \"$4\" = __core-compiler || exit 1",
                 legacy
-                and '! grep -q "^@!internal" "$NUPP_COMPILER_ROOT/src/nupp/compiler/decls/prelude.d.nupp" || exit 1'
-                or ':',
+                and "! grep -q \"^@!internal\" \"$NUPP_COMPILER_ROOT/src/nupp/compiler/decls/prelude.d.nupp\" || exit 1"
+                or ":",
                 legacy
-                and 'grep -q "^local types: {}$" "$NUPP_COMPILER_ROOT/src/nupp/compiler/decls/prelude.d.nupp" || exit 1'
-                or ':',
+                and "grep -q \"^local types: {}$\" \"$NUPP_COMPILER_ROOT/src/nupp/compiler/decls/prelude.d.nupp\" || exit 1"
+                or ":",
                 legacy
-                and 'grep -q "^const table: {}$" "$NUPP_COMPILER_ROOT/src/nupp/compiler/decls/lua.d.nupp" || exit 1'
-                or ':',
-                legacy and 'test -f "$NUPP_COMPILER_ROOT/src/nupp/runtime/vm/os.nupp" || exit 1' or ':',
-                legacy and 'test -s "$NUPP_CORE_RUNTIME_FACTS" && test ! -e "$5/.native-stage/runtime" || exit 1'
-                or 'test -f "$5/.native-stage/runtime" || exit 1',
+                and "grep -q \"^const table: {}$\" \"$NUPP_COMPILER_ROOT/src/nupp/compiler/decls/lua.d.nupp\" || exit 1"
+                or ":",
+                legacy and "test -f \"$NUPP_COMPILER_ROOT/src/nupp/runtime/vm/os.nupp\" || exit 1" or ":",
+                legacy and "test -s \"$NUPP_CORE_RUNTIME_FACTS\" && test ! -e \"$5/.native-stage/runtime\" || exit 1"
+                or "test -f \"$5/.native-stage/runtime\" || exit 1",
                 ("printf '%%s\\n' \"$@\" > '%s/arguments'"):format(dir),
                 ("printf '%%s\\n' \"$NUPP_CORE_RUNTIME\" \"$NUPP_CORE_COMPILER\" > '%s/pair'"):format(dir),
-                'printf "NUPPCORE\\n" > "$5/compiler.bundle"',
+                "printf \"NUPPCORE\\n\" > \"$5/compiler.bundle\"",
                 "",
             },
             "\n"

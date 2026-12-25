@@ -27,7 +27,7 @@ local popen = io.popen
 
 -- Reading: lines, a number, the rest, and close's results.
 do
-    local f = assert(popen("printf 'alpha\\nbeta\\n42 tail'"))
+    local f = assert(popen("printf \"alpha\\nbeta\\n42 tail\""))
     check(io.type(f) == "file")
     check(f:read("l") == "alpha" and f:read("L") == "beta\n")
     check(f:read("n") == 42 and f:read("a") == " tail" and f:read("a") == "")
@@ -57,7 +57,7 @@ end
 
 -- Lines in a loop.
 do
-    local f = assert(popen("printf 'a\\nb\\nc\\n'"))
+    local f = assert(popen("printf \"a\\nb\\nc\\n\""))
     local seen = {}
     for line in f:lines() do
         seen[#seen + 1] = line

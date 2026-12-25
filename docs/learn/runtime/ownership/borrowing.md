@@ -81,7 +81,7 @@ local function close(takes socket: SocketHandle): nil
     close(socket.descriptor)
 end
 
-global type Socket = affine(SocketHandle, close)
+local type Socket = affine(SocketHandle, close)
 ```
 
 There is no structural `Drop` inference. A foreign pointer or type with several

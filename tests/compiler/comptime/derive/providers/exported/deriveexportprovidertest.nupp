@@ -7,6 +7,7 @@ local M = {}
 
 -- `@derive(...) export record R` decorates R, the way it does without the
 -- visibility; the export is a wrapper the annotation looks through.
+-- base-passes: moved from `deriveexportprovidertest.lua`, with this suite's helpers.
 function M.attachesADeriveThroughAnExportWrapper(): nil
     fixture.checksStrictly(fixture.STRICT.exported, "the exported-derive main checks strictly")
     test.eq(fixture.ran(fixture.STRICT.exported, "the exported-derive main runs"), "Point { x = 3LL }\n")
@@ -15,6 +16,7 @@ end
 -- Reached through its module, an exported record is the `Type<R>` its own
 -- scope binds, so a `Type<T>` directed API and a construction pack take it
 -- from either side of the boundary.
+-- base-passes: moved from `deriveexportprovidertest.lua`, with this suite's helpers.
 function M.publishesAnExportedRecordAsItsWitness(): nil
     fixture.checksStrictly(fixture.STRICT.witness, "the exported-witness main checks strictly")
     test.eq(fixture.ran(fixture.STRICT.witness, "the exported-witness main runs"), "true\t1\t2\nspawned\tnumber\n")

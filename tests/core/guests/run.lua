@@ -1556,9 +1556,9 @@ local function oracle(lua, fixture)
         "local ok, v = pcall(function() "
         .. source
         .. "\nend)\n"
-        .. "if not ok then io.write('E', tostring(v))\n"
-        .. "elseif math.type(v) == 'integer' then io.write('I', string.format('%d', v))\n"
-        .. "else io.write('F', string.format('%016x', string.unpack('<I8', string.pack('<d', v)))) end\n"
+        .. "if not ok then io.write(\"E\", tostring(v))\n"
+        .. "elseif math.type(v) == \"integer\" then io.write(\"I\", string.format(\"%d\", v))\n"
+        .. "else io.write(\"F\", string.format(\"%016x\", string.unpack(\"<I8\", string.pack(\"<d\", v)))) end\n"
     )
     local status, output = shell(GUEST_ENV .. quote(lua) .. " " .. quote(program))
     assert(status == 0, output)

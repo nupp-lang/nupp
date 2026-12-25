@@ -197,10 +197,10 @@ end
 
 function M.anAllowSilencesIt(): nil
     assertQuiet(
-        PURE .. '@allow("discarded-result")\ndouble(21)\n\n' .. "return double\n",
+        PURE .. "@allow(\"discarded-result\")\ndouble(21)\n\n" .. "return double\n",
         "the statement disagreed with the judgement"
     )
-    assertQuiet(PURE .. '@allow("NUPP2508")\ndouble(21)\n\nreturn double\n', "and by code, which means the same lint")
+    assertQuiet(PURE .. "@allow(\"NUPP2508\")\ndouble(21)\n\nreturn double\n", "and by code, which means the same lint")
 end
 
 function M.aProjectMovesItsLevel(): nil

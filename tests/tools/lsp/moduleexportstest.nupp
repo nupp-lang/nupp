@@ -57,25 +57,25 @@ export = api
 ]=]
     )
     test.matches(result, "%-%- api%.get is documented here%.")
-    test.matches(result, '"api%.get"')
+    test.matches(result, "\"api%.get\"")
     test.matches(result, "value%.api")
 end
 
 function M.refusesChangesToIdentityMutationOrBindings(): nil
     local fixtures = {
-        'local api = {}\nfunction api.get(): any return api end\nexport = api',
-        'local api = {}\nfunction api.get(): nil end\nexport = setmetatable(api, {})',
-        'local api = {}\nfunction api.get(): nil end\napi.get = nil\nexport = api',
-        'local api = {}\nfunction api.get(get: any): any return api.get(get) end\nexport = api',
-        'local api = {}\nfunction api.get(): any return get() end\nexport = api',
-        'local api = {}\nfunction api.get(api: any): any return api.get end\nexport = api',
-        'local api = {}\nfunction api.get(key: string): any return api[key] end\nexport = api',
-        'local api = {}\nfunction api.get(): nil for get = 1, 2 do api.get() end end\nexport = api',
-        'local api = {}\nfunction api.get<get>(): nil end\nexport = api',
-        'local api = {}\nfunction api.get(x) return x end\nexport = api',
-        'local api = {}\nfunction api.get(): nil end\nfunction api.reset(): nil function api.get(): nil end end\nexport = api',
-        'local api = require("other")\nexport = api',
-        'local api = {answer = 42}\nexport = api',
+        "local api = {}\nfunction api.get(): any return api end\nexport = api",
+        "local api = {}\nfunction api.get(): nil end\nexport = setmetatable(api, {})",
+        "local api = {}\nfunction api.get(): nil end\napi.get = nil\nexport = api",
+        "local api = {}\nfunction api.get(get: any): any return api.get(get) end\nexport = api",
+        "local api = {}\nfunction api.get(): any return get() end\nexport = api",
+        "local api = {}\nfunction api.get(api: any): any return api.get end\nexport = api",
+        "local api = {}\nfunction api.get(key: string): any return api[key] end\nexport = api",
+        "local api = {}\nfunction api.get(): nil for get = 1, 2 do api.get() end end\nexport = api",
+        "local api = {}\nfunction api.get<get>(): nil end\nexport = api",
+        "local api = {}\nfunction api.get(x) return x end\nexport = api",
+        "local api = {}\nfunction api.get(): nil end\nfunction api.reset(): nil function api.get(): nil end end\nexport = api",
+        "local api = require(\"other\")\nexport = api",
+        "local api = {answer = 42}\nexport = api",
     }
     for _, fixture in ipairs(fixtures) do
         local result = refactor.plan("module sample\n" .. fixture .. "\n")
@@ -135,16 +135,16 @@ end
 
 function M.refusesUnsafeLocalFunctionPublication(): nil
     local fixtures = {
-        'local before = get\nlocal function get(): nil end\napi.get = get',
-        'local function get(): nil end\nlocal before = api.get\napi.get = get',
-        'api.get = get\nlocal function get(): nil end',
-        'local function get(): nil end\napi.get = get\nget = function(): nil end',
-        'local function get(): nil end\napi.get = get\nfunction get(): nil end',
-        'local function get(): nil end\napi.get = get\nlocal function get(): nil end',
-        'local function get(): nil end\napi.get = get\nlocal function call(get: any): any return api.get() end',
-        'local function get(): nil end\napi.get = get\napi.get = get',
-        'local function get() end\napi.get = get',
-        'local function get(value): any return value end\napi.get = get',
+        "local before = get\nlocal function get(): nil end\napi.get = get",
+        "local function get(): nil end\nlocal before = api.get\napi.get = get",
+        "api.get = get\nlocal function get(): nil end",
+        "local function get(): nil end\napi.get = get\nget = function(): nil end",
+        "local function get(): nil end\napi.get = get\nfunction get(): nil end",
+        "local function get(): nil end\napi.get = get\nlocal function get(): nil end",
+        "local function get(): nil end\napi.get = get\nlocal function call(get: any): any return api.get() end",
+        "local function get(): nil end\napi.get = get\napi.get = get",
+        "local function get() end\napi.get = get",
+        "local function get(value): any return value end\napi.get = get",
     }
     for _, fixture in ipairs(fixtures) do
         local result = refactor.plan("module sample\nlocal api = {}\n" .. fixture .. "\nexport = api\n")

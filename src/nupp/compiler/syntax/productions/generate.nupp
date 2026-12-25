@@ -156,7 +156,7 @@ export function text(list: {declare.Production}?): string
             ] = ("function %s.%s(tree: postorder.Tree, node: integer): %s"):format(item.name, field.name, result)
             lines[
                 #lines + 1
-            ] = ('    return %s(tree, node, %d, %d, "%s.%s")'):format(read, code, index, item.name, field.name)
+            ] = ("    return %s(tree, node, %d, %d, \"%s.%s\")"):format(read, code, index, item.name, field.name)
             lines[#lines + 1] = "end"
         end
         lines[#lines + 1] = ""
@@ -218,7 +218,7 @@ export function fieldsText(list: {declare.Production}?): string
         lines[#lines + 1] = ""
         lines[#lines + 1] = ("--- Whether `record` is a `%s` node."):format(item.kind)
         lines[#lines + 1] = ("function %s.is(view: View, record: any): boolean"):format(item.name)
-        lines[#lines + 1] = ('    return is(view, record, %d, "%s")'):format(code, item.kind)
+        lines[#lines + 1] = ("    return is(view, record, %d, \"%s\")"):format(code, item.kind)
         lines[#lines + 1] = "end"
         for index, field in ipairs(item.fields) do
             local read, result = "token", "any"
@@ -238,7 +238,7 @@ export function fieldsText(list: {declare.Production}?): string
             lines[
                 #lines + 1
             ] = (
-                '    return %s(view, record, %d, %d, "%s", "%s.%s")'
+                "    return %s(view, record, %d, %d, \"%s\", \"%s.%s\")"
             ):format(read, code, index, field.name, item.name, field.name)
             lines[#lines + 1] = "end"
         end

@@ -229,16 +229,16 @@ function M.anOperationOverAnInstantiatedNominalIsSubstitutedAtTheCall(): nil
                 "record m.Box<T>",
                 "   value: T",
                 "end",
-                'function m.get<T>(b: m.Box<T>): m.Box<T>.["value"]',
+                "function m.get<T>(b: m.Box<T>): m.Box<T>.[\"value\"]",
                 "   return b.value as any",
                 "end",
                 "function m.key<T>(b: m.Box<T>): keyof m.Box<T>",
-                '   return "value" as any',
+                "   return \"value\" as any",
                 "end",
                 "local one: integer = 1",
                 "local b = m.Box(value = one)",
                 "local n: integer = m.get(b)",
-                'local k: "value" = m.key(b)',
+                "local k: \"value\" = m.key(b)",
                 "print(n, k)",
             },
             "\n"
@@ -267,7 +267,7 @@ function M.aBoundedBinderAcceptsOnlyItself(): nil
     ) .. "\n"
     reports(
         body .. table.concat(
-            {"local function same<T is Named>(x: T): T", '   return P(name = "p")', "end", "return same",},
+            {"local function same<T is Named>(x: T): T", "   return P(name = \"p\")", "end", "return same",},
             "\n"
         ),
         "NUPP2002"
@@ -276,7 +276,7 @@ function M.aBoundedBinderAcceptsOnlyItself(): nil
         body .. table.concat(
             {
                 "local function store<T is Named>(cell: Cell<T>): nil",
-                '   cell.item = P(name = "p")',
+                "   cell.item = P(name = \"p\")",
                 "end",
                 "return store",
             },
@@ -289,7 +289,7 @@ function M.aBoundedBinderAcceptsOnlyItself(): nil
             {
                 "local function keep<T is Named>(x: T): nil",
                 "   local held: T = x",
-                '   held = P(name = "p")',
+                "   held = P(name = \"p\")",
                 "end",
                 "return keep",
             },
@@ -323,7 +323,7 @@ function M.aBoundedBinderAcceptsOnlyItself(): nil
                 "   return y",
                 "end",
                 "local function stop<T is Named>(x: T): T",
-                '   error("never")',
+                "   error(\"never\")",
                 "end",
                 "return same, other, stop",
             },
@@ -396,8 +396,8 @@ function M.anExpectedLiteralInfersItsResults(): nil
             {
                 "local mixed: {integer | string | nil} = map({1, 2}, function(x)",
                 "   if x > 1 then return x end",
-                '   if x < 0 then return end',
-                '   return "small"',
+                "   if x < 0 then return end",
+                "   return \"small\"",
                 "end)",
                 "return mixed",
             },
@@ -429,7 +429,7 @@ function M.anExpectedLiteralInfersItsResults(): nil
                 "   name: string",
                 "   extra: integer",
                 "end",
-                'local build: function(): Q = function() return P(name = "p") end',
+                "local build: function(): Q = function() return P(name = \"p\") end",
                 "return build",
             },
             "\n"
@@ -439,7 +439,7 @@ function M.anExpectedLiteralInfersItsResults(): nil
 end
 
 function M.anUninferredResultParameterIsAnError(): nil
-    local body = table.concat({"local function make<T>(): T", "   error('not reached')", "end",}, "\n") .. "\n"
+    local body = table.concat({"local function make<T>(): T", "   error(\"not reached\")", "end",}, "\n") .. "\n"
     -- A binder written at the same place under another name, as an edit renaming it
     -- leaves it, is a different binder: the diagnostic below names T, not A.
     local renamed = body:gsub("<T>%(%): T", "<A>(): A")
@@ -477,10 +477,10 @@ function M.aConstructedFieldIsADestination(): nil
     ) .. "\n"
     clean(body .. "local holder = Holder(items = make())\nholder.items = make()\nreturn holder\n")
     clean(body .. "local box = Box(default = 1, items = make())\nlocal n: integer = box.items[1] or 0\nreturn n\n")
-    clean(body .. "local box = Box<string>(default = 'x', items = make())\nreturn box\n")
+    clean(body .. "local box = Box<string>(default = \"x\", items = make())\nreturn box\n")
     -- a later field read without evaluating it -- a literal, a name -- settles it
     clean(body .. "local box = Box(items = make(), default = 1)\nlocal n: integer = box.items[1] or 0\nreturn n\n")
-    clean(body .. "local s = 'x'\nlocal box = Box(items = make(), default = s)\nreturn box\n")
+    clean(body .. "local s = \"x\"\nlocal box = Box(items = make(), default = s)\nreturn box\n")
     -- one that has to run first does not: it is inferred where it is written
     reports(
         body
@@ -512,7 +512,7 @@ function M.anArgumentIsADestination(): nil
             "   return b[1]",
             "end",
             "local function count(...: {integer}): integer",
-            "   return select('#', ...)",
+            "   return select(\"#\", ...)",
             "end",
             "local function sized(xs: {integer}, n: integer): integer",
             "   return #xs + n",
@@ -563,7 +563,7 @@ function M.onlyResultBindersNeedInferenceEvidence(): nil
         table.concat(
             {
                 "local function phantom<T>(): integer return 1 end",
-                "local function defaulted<T = string>(): T return 'ok' as T end",
+                "local function defaulted<T = string>(): T return \"ok\" as T end",
                 "local one = phantom()",
                 "local two: string = defaulted()",
                 "return one, two",
@@ -592,7 +592,8 @@ function M.anyArgumentsAreInferenceEvidence(): nil
     )
     clean(body)
     reports(
-        body .. "\nlocal function extra<T, U>(value: Box<T>): U error('not reached') end\nlocal missing = extra(value)",
+        body
+        .. "\nlocal function extra<T, U>(value: Box<T>): U error(\"not reached\") end\nlocal missing = extra(value)",
         "NUPP2148"
     )
 end
@@ -602,7 +603,7 @@ function M.typePackResultsNeedInferenceEvidence(): nil
         table.concat(
             {
                 "local function makePack<A...>(): A...",
-                "   error('not reached')",
+                "   error(\"not reached\")",
                 "end",
                 "local left, right = makePack()",
             },
@@ -614,14 +615,14 @@ end
 
 function M.genericConstructionsNeedInferenceEvidence(): nil
     local body = table.concat({"local record Empty<T>", "   tag: string", "end",}, "\n") .. "\n"
-    reports(body .. "local value = Empty(tag = 'x')\nreturn value\n", "NUPP2148")
-    clean(body .. "local value = Empty<integer>(tag = 'x')\nreturn value\n")
+    reports(body .. "local value = Empty(tag = \"x\")\nreturn value\n", "NUPP2148")
+    clean(body .. "local value = Empty<integer>(tag = \"x\")\nreturn value\n")
     local declared = table.concat(
         {"local record Made<T>", "   tag: string", "   constructor(self, tag: string) self.tag = tag end", "end",},
         "\n"
     ) .. "\n"
-    reports(declared .. "local value = Made('x')\nreturn value\n", "NUPP2148")
-    clean(declared .. "local value = Made<integer>('x')\nreturn value\n")
+    reports(declared .. "local value = Made(\"x\")\nreturn value\n", "NUPP2148")
+    clean(declared .. "local value = Made<integer>(\"x\")\nreturn value\n")
 end
 
 function M.genericMethodsNeedInferenceEvidence(): nil
@@ -636,14 +637,14 @@ end
 function M.onlyTheWinningOverloadReportsUninferredResults(): nil
     local body = table.concat(
         {
-            "local type Pick = function<T>(tag: 'generic'): T",
-            "   & function(tag: 'fixed'): integer",
+            "local type Pick = function<T>(tag: \"generic\"): T",
+            "   & function(tag: \"fixed\"): integer",
             "local pick: Pick = nil as any",
         },
         "\n"
     ) .. "\n"
-    clean(body .. "local value: integer = pick('fixed')\nreturn value\n")
-    reports(body .. "local value = pick('generic')\n", "NUPP2148")
+    clean(body .. "local value: integer = pick(\"fixed\")\nreturn value\n")
+    reports(body .. "local value = pick(\"generic\")\n", "NUPP2148")
 end
 
 -- A callback returning some other type that satisfies the bound widens the binder
@@ -664,7 +665,7 @@ function M.aCallbackResultJoinsTheBinderItReturns(): nil
             "local function make<T is Named>(proto: T, f: function(): T): T",
             "   return f()",
             "end",
-            'local q = make(Q(name = "q", extra = 1), function() return P(name = "p") end)',
+            "local q = make(Q(name = \"q\", extra = 1), function() return P(name = \"p\") end)",
         },
         "\n"
     ) .. "\n"
@@ -684,7 +685,7 @@ function M.aLiteralArgumentBindsItsBaseType(): nil
             "local function cell<T>(v: T): Cell<T>",
             "   return Cell(value = v)",
             "end",
-            'local function pick<T is "a" | "b">(v: T): T',
+            "local function pick<T is \"a\" | \"b\">(v: T): T",
             "   return v",
             "end",
             "local function map<A, B>(xs: {A}, f: function(A): B): {B}",
@@ -696,8 +697,8 @@ function M.aLiteralArgumentBindsItsBaseType(): nil
         "\n"
     ) .. "\n"
     clean(body .. "local c = cell(0)\nc.value = 5\nlocal d: Cell<integer> = c\nreturn d\n")
-    clean(body .. 'local a: "a" = pick("a")\nreturn a\n')
-    reports(body .. 'local b: "b" = pick("a")\nreturn b\n', "NUPP2001")
+    clean(body .. "local a: \"a\" = pick(\"a\")\nreturn a\n")
+    reports(body .. "local b: \"b\" = pick(\"a\")\nreturn b\n", "NUPP2001")
     clean(body .. "local zeros: {integer} = map({1, 2}, function(x) return 0 end)\nreturn zeros\n")
 end
 
@@ -735,7 +736,7 @@ function M.aPositionalLiteralReturnsAsTheDeclaredTuple(): nil
                 "local function pair<A, B>(a: A, b: B): {A, B}",
                 "   return {a, b}",
                 "end",
-                'local p = pair(1, "x")',
+                "local p = pair(1, \"x\")",
                 "local n: integer = p[1]",
                 "local s: string = p[2]",
                 "return n, s",
@@ -776,11 +777,11 @@ function M.aContainerElementFixesTheBinder(): nil
         },
         "\n"
     ) .. "\n"
-    reports(body .. 'push(ints, "s")\nreturn ints\n', "NUPP2006")
-    reports(body .. 'unshift("s", ints)\nreturn ints\n', "NUPP2006")
-    reports(body .. 'put(names, "k", 5)\nreturn names\n', "NUPP2006")
-    clean(body .. "push(ints, 2)\nunshift(0, ints)\nput(names, 'k', 'v')\nreturn ints\n")
-    clean(body .. 'local either: integer | string = first(ints, "none")\nreturn either\n')
+    reports(body .. "push(ints, \"s\")\nreturn ints\n", "NUPP2006")
+    reports(body .. "unshift(\"s\", ints)\nreturn ints\n", "NUPP2006")
+    reports(body .. "put(names, \"k\", 5)\nreturn names\n", "NUPP2006")
+    clean(body .. "push(ints, 2)\nunshift(0, ints)\nput(names, \"k\", \"v\")\nreturn ints\n")
+    clean(body .. "local either: integer | string = first(ints, \"none\")\nreturn either\n")
 end
 
 -- An application writes as many arguments as the declaration binds parameters. Left
@@ -838,7 +839,7 @@ function M.aGenericDeclarationStandsForItsOwnInstantiationInItsBody(): nil
         .. "local function valueOf(head: Node<integer>): string\n"
         .. "   local rest = head.next\n"
         .. "   if rest ~= nil then return rest.value end\n"
-        .. "   return 'none'\n"
+        .. "   return \"none\"\n"
         .. "end\n"
         .. "return valueOf\n",
         "NUPP2002"

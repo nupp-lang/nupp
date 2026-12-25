@@ -220,8 +220,6 @@ export record Binding
     --- The module a `require` result names, so `x.f` reaches its exports.
     requiredModule: string?
 
-    globalModule: string?
-
     --- Results of one call that narrow together, and which of them this is.
     packCorrelation: any
 

@@ -7,7 +7,8 @@ module nupp.runtime.native
 
 local ffi = require("ffi")
 
-ffi.cdef[[
+ffi.cdef(
+    [[
 uint32_t nuppNativeAbiVersion(void);
 uint64_t nuppNativeFeatures(void);
 const char *nuppNativeLastError(void);
@@ -21,6 +22,7 @@ int32_t nuppNativeBytesRelease(uint64_t handle);
 int32_t nuppNativePoll(uint64_t *generation);
 int32_t nuppNativeWait(uint64_t generation, uint64_t timeout_ms, uint64_t *output_generation);
 ]]
+)
 
 local native = {}
 

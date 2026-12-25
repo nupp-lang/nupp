@@ -185,7 +185,7 @@ function M.privateArtifactsRejectWideAndMultilineLiterals(): nil
         for _, view in ipairs({false, true}) do
             local parameter = view and "borrows values: span.Span<uint8>" or "value: number"
             local result = checked(
-                'local span = require("bytes.span")\nlocal function work('
+                "local span = require(\"bytes.span\")\nlocal function work("
                 .. parameter
                 .. "): "
                 .. case.result

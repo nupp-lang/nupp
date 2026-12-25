@@ -11,9 +11,9 @@ module nupp.runtime.provider.nativesystem
 
 const ffi = require("ffi")
 const native = require("nupp.runtime.native")
-native.ffi.cdef[[
+native.ffi.cdef([[
 size_t nuppNativeAvailableParallelism(void);
-]]
+]])
 
 local platforms: {
     [string]: string

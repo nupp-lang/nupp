@@ -63,13 +63,13 @@ function jsonSuite.test(provider: any): (boolean, string?)
                 1,
                 {answer = 42},
                 3
-            }) == '[1,{"answer":42},3]',
+            }) == "[1,{\"answer\":42},3]",
             "ordinary consecutive numeric keys must encode as an array"
         )
         assert(provider.encode(provider.NULL) == "null", "NULL must encode as null")
         assert(provider.decode("null", provider.NULL) == provider.NULL, "NULL must decode through its replacement")
 
-        local pulled = provider.pull('{"answer":42,"ignored":1}', {answer = true}, provider.NULL)
+        local pulled = provider.pull("{\"answer\":42,\"ignored\":1}", {answer = true}, provider.NULL)
         assert(type(pulled) == "table" and pulled.answer == 42, "pull must retain selected object members")
         assert(pulled.ignored == nil, "pull must discard unselected object members")
 
@@ -77,7 +77,7 @@ function jsonSuite.test(provider: any): (boolean, string?)
         writer:startobject()
             :key(provider.encodedstring("answer"))
             :write(1)
-            :key(provider.verifiedstring('"nothing"'))
+            :key(provider.verifiedstring("\"nothing\""))
             :write(provider.verified("null"))
             :key("nested")
             :write(provider.encoded({answer = 42}))

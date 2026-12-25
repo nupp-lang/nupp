@@ -13,7 +13,7 @@ per child, so a pass reads `syntaxtree.IfStmt.cond(tree, node)` by name.
 module nupp.compiler.syntax.productions.declare
 
 --- What a named child holds.
-export type ChildKind = 'node' | 'token'
+export type ChildKind = "node" | "token"
 
 --- One named child of a production.
 export type Field = {

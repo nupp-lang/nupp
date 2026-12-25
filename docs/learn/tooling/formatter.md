@@ -83,7 +83,7 @@ declaration -- a function, a record, a type -- keeps a line of its own above
 what it annotates, where it reads as a header:
 
 ::: code-group
-```nupp:fragment [Written]
+```lua:norun [Written]
 @derive(nupp.Inspect)
 record Cell
     @readonly
@@ -102,7 +102,7 @@ do
 end
 ```
 
-```nupp:fragment [Formatted]
+```lua:norun [Formatted]
 @derive(nupp.Inspect)
 record Cell
     @readonly value: string
@@ -132,11 +132,11 @@ between them rather than inside the first call's arguments. The receiver keeps
 the call that heads the chain and every later step lines up under it:
 
 ::: code-group
-```nupp:fragment [Written]
+```lua:norun [Written]
 local production = endpoint:withuserinfo(nil):withhost("api.example.com"):withport(nil):withquery(nil):withfragment(nil)
 ```
 
-```nupp:fragment [Formatted]
+```lua:norun [Formatted]
 local production = endpoint:withuserinfo(nil)
     :withhost("api.example.com")
     :withport(nil)
@@ -246,15 +246,17 @@ local function open(id: uint64): Session
 
 ### Method parentheses
 
-A method call left in its sugar form gets its parentheses back:
+A `.nupp` file has no call sugar, so every call already carries its
+parentheses. In a `.lua` file a method call left in its sugar form gets them
+back:
 
 ::: code-group
-```nupp:fragment [Written]
+```lua:norun [Written]
 obj:configure{retries = 3}
 obj:log"starting"
 ```
 
-```nupp:fragment [Formatted]
+```lua:norun [Formatted]
 obj:configure({retries = 3})
 obj:log("starting")
 ```
@@ -306,11 +308,11 @@ single-value annotation loses its redundant `member =` where the annotation's
 declaration shows the two forms equivalent:
 
 ::: code-group
-```nupp:fragment [Written]
+```lua:norun [Written]
 @documentation(text = "A user")
 ```
 
-```nupp:fragment [Formatted]
+```lua:norun [Formatted]
 @documentation("A user")
 ```
 :::

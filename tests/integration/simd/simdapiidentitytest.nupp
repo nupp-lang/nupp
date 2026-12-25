@@ -98,7 +98,7 @@ local rows = values:read()
 return rows[1], rows[5]
 ]]
         if not imported then
-            source = source:gsub('local lanes = require%("simd"%)', "local lanes = simd")
+            source = source:gsub("local lanes = require%(\"simd\"%)", "local lanes = simd")
         end
         local parsed = parser.parse(source, "simd-identity.nupp")
         test.eq(#parsed.errors, 0)
@@ -134,7 +134,7 @@ function M.importAndGlobalRootKeepTheCheckedWorkgroupContract(): nil
         local env = envMod.new(HERE .. "/..")
         local source = WORKGROUP:format("io.gpu")
         if not imported then
-            source = source:gsub('local gpu = require%("io%.gpu"%)', "local gpu = io.gpu")
+            source = source:gsub("local gpu = require%(\"io%.gpu\"%)", "local gpu = io.gpu")
         end
         local parsed = parser.parse(source, "gpu-identity.nupp")
         test.eq(#parsed.errors, 0)

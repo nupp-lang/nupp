@@ -116,7 +116,7 @@ return {
    build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
 }
 ]],
-        ["src/main.nupp"] = "local tiny = require('tiny')\nreturn tiny.tiny_add(2, 3)\n",
+        ["src/main.nupp"] = "local tiny = require(\"tiny\")\nreturn tiny.tiny_add(2, 3)\n",
         ["native/tiny.h"] = "int tiny_add(int a, int b);\n",
         ["native/tiny.c"] = "int tiny_add(int a, int b) { return a + b; }\n",
     })

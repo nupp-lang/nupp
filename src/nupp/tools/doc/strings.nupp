@@ -29,7 +29,7 @@ export function htmlEscape(text: string?): string, integer?
         :gsub("&", "&amp;")
         :gsub("<", "&lt;")
         :gsub(">", "&gt;")
-        :gsub('"', "&quot;")
+        :gsub("\"", "&quot;")
         :gsub("'", "&#39;")
 end
 
@@ -72,6 +72,11 @@ end
 
 export function escapeJs(text: string?): string
     return (
-        tostring(text or ""):gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("\r", "\\r"):gsub("\n", "\\n"):gsub("</", "<\\/")
+        tostring(text or "")
+            :gsub("\\", "\\\\")
+            :gsub("\"", "\\\"")
+            :gsub("\r", "\\r")
+            :gsub("\n", "\\n")
+            :gsub("</", "<\\/")
     )
 end

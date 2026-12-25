@@ -5,6 +5,7 @@ local native = require("nupp.compiler.native")
 local surface = require("nupp.compiler.standardsurface")
 local M = {}
 
+-- base-passes: moved from `compilerbackendtest.lua`, with this suite's helpers.
 function M.compressionFacadeRequiresItsCatalogBackend(): nil
     local feature = native.feature("native.compression")
     if feature == nil then
@@ -21,6 +22,7 @@ function M.compressionFacadeRequiresItsCatalogBackend(): nil
     test.eq(native.forModule(runtimeModule), "native.compression")
 end
 
+-- base-passes: moved from `compilerbackendtest.lua`, with this suite's helpers.
 function M.backendPrerequisiteDoesNotChangeImportEffects(): nil
     test.eq(native.forModule("nupp.compression"), nil)
     local classified: any = surface.classify("nupp.compression")
@@ -33,6 +35,7 @@ function M.backendPrerequisiteDoesNotChangeImportEffects(): nil
     test(effects["stdlib.io"] == true, "and the io library")
 end
 
+-- base-passes: moved from `compilerbackendtest.lua`, with this suite's helpers.
 function M.backendQueryDoesNotInferOptionalAlternatives(): nil
     for _, facade in ipairs({
         "nupp.runtime.bindings.clock",

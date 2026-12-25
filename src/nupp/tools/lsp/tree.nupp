@@ -326,7 +326,6 @@ end
 -- than used.
 local DECLARING = {
     ["local"] = true,
-    ["global"] = true,
     ["function"] = true,
     ["type"] = true,
     ["record"] = true,

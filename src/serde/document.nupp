@@ -7,11 +7,11 @@ documents, typed views, and saved [](types.Store) snapshots; see
 ```nupp
 local document = serde.document
 local json = serde.json
-local value = json.decodedocument(document.adapter(), '{"id":18446744073709551615,"tags":["a","b"]}')
+local value = json.decodedocument(document.adapter(), [=[{"id":18446744073709551615,"tags":["a","b"]}]=])
 assert(value.kind == "structure")
 assert(assert(value:get("id")):numbertoken() == "18446744073709551615")
 assert(assert(value:get("tags")):at(2):string() == "b")
-assert(json.encodedocument(document.adapter(), value) == '{"id":18446744073709551615,"tags":["a","b"]}')
+assert(json.encodedocument(document.adapter(), value) == [=[{"id":18446744073709551615,"tags":["a","b"]}]=])
 ```
 
 A document keeps what the codec read without rounding it: integers beyond 2^53
@@ -126,7 +126,7 @@ export const tuple = documents.tuple
 ---     document.Entry(name = "ok", value = document.bool(true)),
 ---     document.Entry(name = "note", value = document.null())
 --- })
---- assert(json.encodedocument(document.adapter(), value) == '{"ok":true,"note":null}')
+--- assert(json.encodedocument(document.adapter(), value) == [[{"ok":true,"note":null}]])
 --- ```
 ---
 --- @raises string when two members share a name
@@ -207,8 +207,8 @@ export const snapshot = readers.snapshot
 --- local frozen = live:snapshot()
 --- owner.count = 2
 --- local views = document.viewadapter(counters)
---- assert(json.encodedocument(views, live) == '{"count":2}')
---- assert(json.encodedocument(views, frozen) == '{"count":1}')
+--- assert(json.encodedocument(views, live) == [[{"count":2}]])
+--- assert(json.encodedocument(views, frozen) == [[{"count":1}]])
 --- ```
 export type View<T is own.Copyable> = views.View<T>
 

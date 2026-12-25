@@ -33,8 +33,8 @@ function M.standardSurfacesAreBundledOutsideThisCheckout(): nil
     local consumers: any = {
         process = table.concat(
             {
-                "local process = require('io')",
-                "local child = assert(process.popen({'true'}))",
+                "local process = require(\"io\")",
+                "local child = assert(process.popen({\"true\"}))",
                 "assert(child:isrunning() or not child:isrunning())",
             },
             "\n"
@@ -45,12 +45,12 @@ function M.standardSurfacesAreBundledOutsideThisCheckout(): nil
         ),
         hash = table.concat(
             {
-                "local digest = require('bytes').digest",
-                "local mac = require('bytes').mac",
-                "local rolling = digest('sha256'):create()",
-                "rolling:write('message')",
+                "local digest = require(\"bytes\").digest",
+                "local mac = require(\"bytes\").mac",
+                "local rolling = digest(\"sha256\"):create()",
+                "rolling:write(\"message\")",
                 "assert(#rolling:digest() == 32)",
-                "assert(#mac('hmac-sha256'):computehex('key', 'message') == 64)",
+                "assert(#mac(\"hmac-sha256\"):computehex(\"key\", \"message\") == 64)",
             },
             "\n"
         ),
@@ -65,7 +65,7 @@ assert(serde.document.into(binding, document).text == "value")
 local native = serde.native.encode(binding, value)
 assert(serde.native.decode(binding, native).text == "value")
 local json = serde.json.codec()
-local buffer = bytes.Buffer.create('{"text":"buffer"}')
+local buffer = bytes.Buffer.create("{\"text\":\"buffer\"}")
 assert(json:decodebuffer(binding, buffer).text == "buffer")
 ]],
     }
@@ -266,11 +266,11 @@ function M.openFilesAreOwnersOverTheSharedReaderContract(): nil
                 "    return source:transferto(sink)",
                 "end",
                 "do",
-                "    local file, reason = io.open('input.txt')",
+                "    local file, reason = io.open(\"input.txt\")",
                 "    if file == nil then error(reason) end",
                 "    local bytes: string? = file:read(16)",
-                "    local wrote: io.File? = file:write('x')",
-                "    local copy = assert(io.open('copy.txt', 'w'))",
+                "    local wrote: io.File? = file:write(\"x\")",
+                "    local copy = assert(io.open(\"copy.txt\", \"w\"))",
                 "    local reader = file:reader()",
                 "    local writer = copy:writer()",
                 "    local copied: integer? = drain(reader, writer)",
@@ -284,40 +284,40 @@ function M.openFilesAreOwnersOverTheSharedReaderContract(): nil
         table.concat(
             {
                 "local buffer = bytes.Buffer.create()",
-                "local reader = io.Reader.of('abc')",
+                "local reader = io.Reader.of(\"abc\")",
                 "local moved: integer? = reader:readinto(buffer)",
-                "local kind, size = os.stat('x')",
+                "local kind, size = os.stat(\"x\")",
                 "local bytes: integer? = kind and size",
             },
             "\n"
         )
     )
 
-    testAssert.eq((diagsOf("os.read('x')")), "NUPP2004:1")
-    testAssert.eq((diagsOf("os.write('x', 'bytes')")), "NUPP2004:1")
-    testAssert.eq((diagsOf("os.append('x', 'bytes')")), "NUPP2004:1")
-    assertClean("local paths: {io.Path} = assert(os.glob('src/**/*.nupp'))")
-    testAssert.eq((diagsOf("os.glob(io.Path.of('src'))")), "NUPP2006:1", "a glob takes a pattern, not a path")
-    assertClean("local kind: os.FileKind? = os.stat('x', nofollow = true)")
-    assertClean("local kind: os.FileKind? = os.stat('x', false)")
-    testAssert.eq((diagsOf("os.lstat('x')")), "NUPP2004:1")
+    testAssert.eq((diagsOf("os.read(\"x\")")), "NUPP2004:1")
+    testAssert.eq((diagsOf("os.write(\"x\", \"bytes\")")), "NUPP2004:1")
+    testAssert.eq((diagsOf("os.append(\"x\", \"bytes\")")), "NUPP2004:1")
+    assertClean("local paths: {io.Path} = assert(os.glob(\"src/**/*.nupp\"))")
+    testAssert.eq((diagsOf("os.glob(io.Path.of(\"src\"))")), "NUPP2006:1", "a glob takes a pattern, not a path")
+    assertClean("local kind: os.FileKind? = os.stat(\"x\", nofollow = true)")
+    assertClean("local kind: os.FileKind? = os.stat(\"x\", false)")
+    testAssert.eq((diagsOf("os.lstat(\"x\")")), "NUPP2004:1")
     testAssert.eq((diagsOf("os.stat(42)")), "NUPP2006:1")
-    testAssert.eq((diagsOf("io.open('x')")), "NUPP2605:1")
-    testAssert.eq((diagsOf("os.open('x')")), "NUPP2004:1")
-    testAssert.eq((diagsOf("os.lines('x')")), "NUPP2004:1")
+    testAssert.eq((diagsOf("io.open(\"x\")")), "NUPP2605:1")
+    testAssert.eq((diagsOf("os.open(\"x\")")), "NUPP2004:1")
+    testAssert.eq((diagsOf("os.lines(\"x\")")), "NUPP2004:1")
     testAssert.eq((diagsOf("os.mktemp()")), "NUPP2605:1")
 end
 
 function M.luaFilesAndPublicResourcesUseAffineConstructors(): nil
-    testAssert.eq((diagsOf("io.open('input.txt')")), "NUPP2605:1")
-    testAssert.eq((diagsOf("io.popen('true')")), "NUPP2605:1")
+    testAssert.eq((diagsOf("io.open(\"input.txt\")")), "NUPP2605:1")
+    testAssert.eq((diagsOf("io.popen(\"true\")")), "NUPP2605:1")
     testAssert.eq((diagsOf("io.tmpfile()")), "NUPP2605:1")
     assertClean(
         table.concat(
             {
                 "do",
-                "    local file = assert(io.open('input.txt'))",
-                "    local text: string? = file:read('*a')",
+                "    local file = assert(io.open(\"input.txt\"))",
+                "    local text: string? = file:read(\"*a\")",
                 "end",
             },
             "\n"
@@ -329,38 +329,38 @@ function M.luaFilesAndPublicResourcesUseAffineConstructors(): nil
             {
                 "const http = require(\"io.http\")",
                 "const io = require(\"io\")",
-                "const uri = require('io')",
-                "const process = require('io')",
+                "const uri = require(\"io\")",
+                "const process = require(\"io\")",
                 "do local client = http.Client.create() end",
                 "do",
                 "    local request = http.Request(",
-                "        url = assert(uri.URI.of('https://example.com')),",
-                "        body = http.reader(io.Reader.of('body'), 4, nil)",
+                "        url = assert(uri.URI.of(\"https://example.com\")),",
+                "        body = http.reader(io.Reader.of(\"body\"), 4, nil)",
                 "    )",
                 "end",
-                "do local child = assert(process.popen({'true'})) end",
+                "do local child = assert(process.popen({\"true\"})) end",
             },
             "\n"
         )
     )
     testAssert.eq((diagsOf(table.concat({"const http = require(\"io.http\")", "http.client()",}, "\n"))), "NUPP2004:2")
     testAssert.eq(
-        (diagsOf(table.concat({"const process = require('io')", "process.new({args = {'true'}})",}, "\n"))),
+        (diagsOf(table.concat({"const process = require(\"io\")", "process.new({args = {\"true\"}})",}, "\n"))),
         "NUPP2004:2"
     )
 
     assertClean(
         table.concat(
             {
-                "const path = require('io')",
-                "local source: path.Path = path.Path.of('src', 'main.nupp')",
+                "const path = require(\"io\")",
+                "local source: path.Path = path.Path.of(\"src\", \"main.nupp\")",
                 "print(source)",
             },
             "\n"
         )
     )
     testAssert.eq(
-        (diagsOf(table.concat({"const path = require('io')", "local value = path.Path()",}, "\n"))),
+        (diagsOf(table.concat({"const path = require(\"io\")", "local value = path.Path()",}, "\n"))),
         "NUPP2209:2"
     )
 
@@ -379,15 +379,15 @@ function M.luaFilesAndPublicResourcesUseAffineConstructors(): nil
     assertClean(
         table.concat(
             {
-                "const uri = require('io')",
-                "local endpoint: uri.URI = assert(uri.URI.of('https://example.com/api'))",
+                "const uri = require(\"io\")",
+                "local endpoint: uri.URI = assert(uri.URI.of(\"https://example.com/api\"))",
                 "print(endpoint)",
             },
             "\n"
         )
     )
     testAssert.eq(
-        (diagsOf(table.concat({"const uri = require('io')", "local value = uri.URI()",}, "\n"))),
+        (diagsOf(table.concat({"const uri = require(\"io\")", "local value = uri.URI()",}, "\n"))),
         "NUPP2209:2"
     )
 
@@ -420,6 +420,7 @@ function M.luaFilesAndPublicResourcesUseAffineConstructors(): nil
     )
 end
 
+-- base-passes: moved from `stdlibtest.lua`, with this suite's helpers.
 function M.bufferAppendsInAmortizedConstantTime(): nil
     local buffer = byteapi.Buffer.create()
     local writer = buffer:writer()
@@ -568,7 +569,7 @@ local UTF8_SHAPES: any = {
     {"\xee\x80\x80", true, "the scalar just above the surrogates"},
     {"\xf4\x8f\xbf\xbf", true, "the highest scalar"},
     {"abcd\xe2\x82\xacB", true, "an ASCII block before a scalar"},
-    {"say \"\xe2\x82\xac\"\n", true, "escapes beside a scalar", '"say \\"\xe2\x82\xac\\"\\n"'},
+    {"say \"\xe2\x82\xac\"\n", true, "escapes beside a scalar", "\"say \\\"\xe2\x82\xac\\\"\\n\""},
     {"\x80", false, "a continuation byte alone"},
     {"\xbf", false, "the last continuation byte alone"},
     {"\xc0\xaf", false, "an overlong two-byte solidus"},
@@ -596,7 +597,7 @@ function M.jsonEncodingRefusesEveryMalformedUtf8Shape(): nil
         local ok, result = pcall(json.encode, value)
         testAssert.eq(ok, valid, "encoding " .. what)
         if valid then
-            testAssert.eq(result, case[4] or ('"' .. value .. '"'), "the encoding of " .. what)
+            testAssert.eq(result, case[4] or ("\"" .. value .. "\""), "the encoding of " .. what)
         else
             assert(tostring(result):find("invalid UTF-8", 1, true), "a refusal says what was wrong with " .. what)
         end
@@ -637,7 +638,7 @@ function M.portableJsonAndUriRejectTheSameMalformedUtf8(): nil
         local what = case[3] or ("%q"):format(value)
         testAssert.eq(pcall(json.encode, value), valid, "portable JSON value: " .. what)
         testAssert.eq(pcall(json.encode, {[value] = 1}), valid, "portable JSON key: " .. what)
-        local encoded = case[4] or ('"' .. value .. '"')
+        local encoded = case[4] or ("\"" .. value .. "\"")
         testAssert.eq(pcall(json.decode, encoded), valid, "portable JSON input: " .. what)
         local parsed, problem = uri.parse("https://example.com/" .. value)
         testAssert.eq(parsed ~= nil, valid, "portable URI: " .. what)

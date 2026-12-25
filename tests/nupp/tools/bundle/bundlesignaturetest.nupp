@@ -16,6 +16,7 @@ local function little(value: integer, width: integer): string
     return table.concat(bytes)
 end
 
+-- base-passes: moved from `bundlesignaturetest.lua`, with this suite's helpers.
 function M.machOPackagingReplacesTheStubSignatureWithASignableLayout(): nil
     local header = "\207\250\237\254" .. little(
         0x0100000c,

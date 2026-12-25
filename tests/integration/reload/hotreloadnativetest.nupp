@@ -23,9 +23,9 @@ local M = {}
 function M.aRawFfiDeclarationPassesItsTextToTheCall(): nil
     local source = table.concat(
         {
-            "local ffi = require('ffi')",
+            "local ffi = require(\"ffi\")",
             "local function declare(): nil",
-            "   ffi.cdef('int hot_raw(int value);')",
+            "   ffi.cdef(\"int hot_raw(int value);\")",
             "end",
             "return declare",
         },
@@ -60,10 +60,10 @@ function M.sessionTracksDeriveProviderFilesystemInputs(): nil
             "end",
             "function M.labelValue(value: string): string return value end",
             "@comptime function M.derive(info: types.derive.Info): types.derive.Result<M.Labelled>",
-            "   local label = types.derive.file('schema.txt')",
-            "   return types.derive.implement{methods = {",
-            "      label = types.derive.forward{helper = types.derive.helper(M, 'labelValue'), arguments = {types.derive.constant(label)}},",
-            "   }}",
+            "   local label = types.derive.file(\"schema.txt\")",
+            "   return types.derive.implement({methods = {",
+            "      label = types.derive.forward({helper = types.derive.helper(M, \"labelValue\"), arguments = {types.derive.constant(label)}}),",
+            "   }})",
             "end",
             "@derive(M.derive)",
             "record M.Value",
@@ -96,6 +96,7 @@ end
 
 -- The provider is given the file's bytes, and the method it derives answers
 -- them when the lowered module runs.
+-- base-passes: moved from `hotreloadtest.lua`, with this suite's helpers.
 function M.aDerivedMethodAnswersItsProviderFile(): nil
     local source = table.concat(
         {
@@ -105,10 +106,10 @@ function M.aDerivedMethodAnswersItsProviderFile(): nil
             "end",
             "function M.labelValue(value: string): string return value end",
             "@comptime function M.derive(info: types.derive.Info): types.derive.Result<M.Labelled>",
-            "   local label = types.derive.file('schema.txt')",
-            "   return types.derive.implement{methods = {",
-            "      label = types.derive.forward{helper = types.derive.helper(M, 'labelValue'), arguments = {types.derive.constant(label)}},",
-            "   }}",
+            "   local label = types.derive.file(\"schema.txt\")",
+            "   return types.derive.implement({methods = {",
+            "      label = types.derive.forward({helper = types.derive.helper(M, \"labelValue\"), arguments = {types.derive.constant(label)}}),",
+            "   }})",
             "end",
             "@derive(M.derive)",
             "record M.Value",
@@ -141,11 +142,11 @@ function M.deriveProviderFilesystemInputsRequireLiteralPaths(): nil
             "interface M.Contract",
             "   value: function(self): string",
             "end",
-            "function M.value(): string return 'value' end",
+            "function M.value(): string return \"value\" end",
             "@comptime function M.derive(info: types.derive.Info): types.derive.Result<M.Contract>",
-            "   local path = 'schema.txt'",
+            "   local path = \"schema.txt\"",
             "   local schema = types.derive.file(path)",
-            "   return types.derive.implement{methods = {value = types.derive.forward{helper = types.derive.helper(M, 'value'), arguments = {}}}}",
+            "   return types.derive.implement({methods = {value = types.derive.forward({helper = types.derive.helper(M, \"value\"), arguments = {}})}})",
             "end",
             "@derive(M.derive)",
             "record M.Value end",
@@ -168,10 +169,10 @@ function M.deriveProviderFilesystemInputsStayInsideTheProject(): nil
             "interface M.Contract",
             "   value: function(self): string",
             "end",
-            "function M.value(): string return 'value' end",
+            "function M.value(): string return \"value\" end",
             "@comptime function M.derive(info: types.derive.Info): types.derive.Result<M.Contract>",
-            "   local schema = types.derive.file('../outside.txt')",
-            "   return types.derive.implement{methods = {value = types.derive.forward{helper = types.derive.helper(M, 'value'), arguments = {}}}}",
+            "   local schema = types.derive.file(\"../outside.txt\")",
+            "   return types.derive.implement({methods = {value = types.derive.forward({helper = types.derive.helper(M, \"value\"), arguments = {}})}})",
             "end",
             "@derive(M.derive)",
             "record M.Value end",
@@ -194,17 +195,18 @@ end
 
 function M.sessionIgnoresUnrelatedDeclarationChanges(): nil
     local dir = temporaryProject({
-        ["globals.nupp"] = table.concat({"global type Watched = number", "global type Unused = number",}, "\n"),
-        ["main.nupp"] = "local value: Watched = 1\nreturn value\n",
+        ["model.nupp"] = "local model = {}\ntype model.Watched = number\nreturn model\n",
+        ["other.nupp"] = "local other = {}\ntype other.Unused = number\nreturn other\n",
+        ["main.nupp"] = "local model = require(\"model\")\nlocal value: model.Watched = 1\nreturn value\n",
     })
     local mainPath = dir .. "/main.nupp"
-    local globalsPath = dir .. "/globals.nupp"
+    local otherPath = dir .. "/other.nupp"
     local session = loadedCompilerSession(dir, mainPath)
 
-    write(globalsPath, table.concat({"global type Watched = number", "global type Unused = string",}, "\n"))
-    session:diskChanged(globalsPath, 2)
-    local result = session:prepare({globalsPath})
-    testAssert.eq(result.kind, "no-change", "unobserved declarations stop at the query boundary")
+    write(otherPath, "local other = {}\ntype other.Unused = string\nreturn other\n")
+    session:diskChanged(otherPath, 2)
+    local result = session:prepare({otherPath})
+    testAssert.eq(result.kind, "no-change", "a module nothing loaded requires stops at the query boundary")
 end
 
 function M.sessionObservesHeaderSemanticsAndIgnoresComments(): nil
@@ -214,7 +216,7 @@ function M.sessionObservesHeaderSemanticsAndIgnoresComments(): nil
             "main.nupp"
         ] = table.concat(
             {
-                "local api = cheader('api.h')",
+                "local api = cheader(\"api.h\")",
                 "local function value(): integer return api.hot_header_value() end",
                 "return value",
             },
@@ -253,12 +255,12 @@ end
 function M.sessionPinsAndObservesMappedNativeArtifacts(): nil
     local dir = temporaryProject({
         ["libmini.bin"] = "generation one",
-        ["nupp.lua"] = "return { hotreload = { libraries = { mini = 'libmini.bin' } } }\n",
+        ["nupp.lua"] = "return { hotreload = { libraries = { mini = \"libmini.bin\" } } }\n",
         [
             "main.nupp"
         ] = table.concat(
             {
-                "cdef function hot_mini_value(): int32 from 'mini'",
+                "cdef function hot_mini_value(): int32 from \"mini\"",
                 "local function value(): number return hot_mini_value() end",
                 "return value",
             },
@@ -299,7 +301,7 @@ end
 
 function M.sessionReportsUnmappedNativeIdentityOnce(): nil
     local dir = temporaryProject({
-        ["main.nupp"] = "cdef function hot_unverified(): int32 from 'bare'\nreturn hot_unverified\n",
+        ["main.nupp"] = "cdef function hot_unverified(): int32 from \"bare\"\nreturn hot_unverified\n",
     })
     local path = dir .. "/main.nupp"
     local session = newSession(dir)
@@ -312,10 +314,10 @@ function M.sessionPinsLogicalLibrariesWithoutASeparateReloadMapping(): nil
     local library = loader("nupp.compiler.project.libraries").filename("mini")
     local dir = temporaryProject({
         ["native/" .. library] = "generation one",
-        ["nupp.lua"] = 'return {libraries = {mini = {search = {"native"}}}}\n',
+        ["nupp.lua"] = "return {libraries = {mini = {search = {\"native\"}}}}\n",
         [
             "main.nupp"
-        ] = "cdef function hot_mini_value(): int32 from 'mini'\n"
+        ] = "cdef function hot_mini_value(): int32 from \"mini\"\n"
         .. "local function value(): number return hot_mini_value() end\nreturn value\n",
     })
     local sourcePath = dir .. "/main.nupp"
@@ -346,14 +348,14 @@ function M.projectLogicalLibrariesPinAndObserveTheirCompanions(): nil
         local dir = temporaryProject({
             [
                 "nupp.lua"
-            ] = 'return { libraries = { physics = { search = {"."}, dependencies = {"companion"} }, companion = { search = {"."} } } }',
+            ] = "return { libraries = { physics = { search = {\".\"}, dependencies = {\"companion\"} }, companion = { search = {\".\"} } } }",
             [physics] = "physics generation one",
             [companion] = "companion generation one",
             -- The authored name is an escaped literal, decoded as the checker decodes
             -- it.
             [
                 "main.nupp"
-            ] = 'cdef function hot_logical_value(): int32 from "\\112hysics"\n'
+            ] = "cdef function hot_logical_value(): int32 from \"\\112hysics\"\n"
             .. "local function value(): number return hot_logical_value() end\nreturn value\n",
         })
         local session = newSession(dir)
@@ -381,11 +383,11 @@ end
 
 function M.rawDefaultLibraryNameCanBePinned(): nil
     local dir = temporaryProject({
-        ["nupp.lua"] = 'return { hotreload = { libraries = { ["<default>"] = "pinned.bin" } } }',
+        ["nupp.lua"] = "return { hotreload = { libraries = { [\"<default>\"] = \"pinned.bin\" } } }",
         ["pinned.bin"] = "native bytes",
         [
             "main.nupp"
-        ] = 'cdef function hot_raw_default(): int32 from "<default>"\n'
+        ] = "cdef function hot_raw_default(): int32 from \"<default>\"\n"
         .. "local function value(): number return hot_raw_default() end\nreturn value\n",
     })
     local session = newSession(dir)
@@ -398,13 +400,13 @@ end
 
 function M.aDefaultPinFollowsTheDeclarationACallResolvesTo(): nil
     -- A direct call names its library and symbol in one constant.
-    for _, second in ipairs({'from "<default>"', ""}) do
+    for _, second in ipairs({"from \"<default>\"", ""}) do
         local dir = temporaryProject({
-            ["nupp.lua"] = 'return { hotreload = { libraries = { ["<default>"] = "pinned.bin" } } }',
+            ["nupp.lua"] = "return { hotreload = { libraries = { [\"<default>\"] = \"pinned.bin\" } } }",
             ["pinned.bin"] = "native bytes",
             [
                 "main.nupp"
-            ] = 'cdef function hot_twice(): int32 from "<default>"\n'
+            ] = "cdef function hot_twice(): int32 from \"<default>\"\n"
             .. "local function first(): number return hot_twice() end\n"
             .. "cdef function hot_twice(): int32 "
             .. second
@@ -429,11 +431,11 @@ function M.explicitHotLibraryPinsOverrideLogicalResolutionIncludingMissingFiles(
         local files: any = {
             [
                 "nupp.lua"
-            ] = 'return { libraries = { physics = {search = {"."}} }, hotreload = { libraries = {physics = "pinned.bin"} } }',
+            ] = "return { libraries = { physics = {search = {\".\"}} }, hotreload = { libraries = {physics = \"pinned.bin\"} } }",
             ["pinned.bin"] = "explicit development artifact",
             [
                 "main.nupp"
-            ] = 'cdef function hot_explicit_pin(): int32 from "physics"\n'
+            ] = "cdef function hot_explicit_pin(): int32 from \"physics\"\n"
             .. "local function value(): number return hot_explicit_pin() end\nreturn value\n",
         }
         if not missing then
@@ -456,8 +458,8 @@ function M.headerWatchPathsCollapseDuplicateSpellingsButKeepConsumers(): nil
             "main.nupp"
         ] = table.concat(
             {
-                "local first = cheader('api.h')",
-                "local second = cheader('./api.h')",
+                "local first = cheader(\"api.h\")",
+                "local second = cheader(\"./api.h\")",
                 "local function value(): number return first.hot_duplicate() + second.hot_duplicate() end",
                 "return value",
             },
@@ -486,7 +488,7 @@ end
 function M.deletedHeaderRejectsWithoutLosingTheRunningManifest(): nil
     local dir = temporaryProject({
         ["api.h"] = "int hot_deleted(void);\n",
-        ["main.nupp"] = "local api = cheader('api.h')\nreturn api.hot_deleted\n",
+        ["main.nupp"] = "local api = cheader(\"api.h\")\nreturn api.hot_deleted\n",
     })
     local path = dir .. "/main.nupp"
     local headerPath = loader("nupp.compiler.fs").canonical(dir .. "/api.h")
@@ -508,7 +510,7 @@ end
 function M.unloadedModuleDoesNotObserveItsHeader(): nil
     local dir = temporaryProject({
         ["later.h"] = "int hot_later(void);\n",
-        ["later.nupp"] = "local api = cheader('later.h')\nreturn api.hot_later\n",
+        ["later.nupp"] = "local api = cheader(\"later.h\")\nreturn api.hot_later\n",
         ["main.nupp"] = "local function main(): integer return 1 end\nreturn main\n",
     })
     local session = loadedCompilerSession(dir, dir .. "/main.nupp")
@@ -518,6 +520,7 @@ function M.unloadedModuleDoesNotObserveItsHeader(): nil
     end
 end
 
+-- base-passes: moved from `hotreloadtest.lua`, with this suite's helpers.
 function M.mappedNativeSymlinkRetargetRequiresRestart(): nil
     if package.config:sub(1, 1) == "\\" then
         return loader("assert").suite.skip("symbolic-link fixture is POSIX-only")
@@ -525,8 +528,8 @@ function M.mappedNativeSymlinkRetargetRequiresRestart(): nil
     local dir = temporaryProject({
         ["one.bin"] = "identical bytes",
         ["two.bin"] = "identical bytes",
-        ["nupp.lua"] = "return { hotreload = { libraries = { mini = 'current.bin' } } }\n",
-        ["main.nupp"] = "cdef function hot_symlink(): int32 from 'mini'\nreturn hot_symlink\n",
+        ["nupp.lua"] = "return { hotreload = { libraries = { mini = \"current.bin\" } } }\n",
+        ["main.nupp"] = "cdef function hot_symlink(): int32 from \"mini\"\nreturn hot_symlink\n",
     })
     testAssert.eq(os.symlink(dir .. "/one.bin", dir .. "/current.bin"), true)
     local session = newSession(dir)

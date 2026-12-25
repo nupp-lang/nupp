@@ -59,9 +59,9 @@ local function data(value)
     elseif kind == "boolean" then
         return node(value and "trueExpr" or "falseExpr")
     elseif kind == "string" then
-        local quoted = '"' .. value:gsub('[%c"\\\128-\255]', function(character)
+        local quoted = "\"" .. value:gsub("[%c\"\\\128-\255]", function(character)
             return string.format("\\%03d", character:byte())
-        end) .. '"'
+        end) .. "\""
         return node("string", {token = {text = quoted}})
     elseif kind == "number" then
         return node("number", {token = {text = numbertext.literal(value)}})
@@ -606,7 +606,7 @@ end
 local function path(text)
     local result
     -- A declaration another module owns is spelled `require("module").Name`.
-    local module, rest = text:match('^require%("([^"]+)"%)%.(.+)$')
+    local module, rest = text:match("^require%(\"([^\"]+)\"%)%.(.+)$")
     if module then
         result, text = required(module), rest
     end

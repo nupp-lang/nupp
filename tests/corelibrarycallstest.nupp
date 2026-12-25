@@ -15,16 +15,16 @@ local M = {}
 -- Function, parameters, arguments, operation, arity, and the module when it is
 -- not the filesystem one.
 local cases: any = {
-    {"info", 'path: string', 'path, true', 39, 2},
-    {"status", 'fd: integer', 'fd', 40, 1},
-    {"readlink", 'path: string', 'path', 41, 1},
-    {"mkdir", 'path: string', 'path, 448', 42, 2},
-    {"symlink", 'path: string', 'path, path', 43, 2},
-    {"chmod", 'path: string', 'path, 384', 44, 2},
-    {"sync", 'fd: integer', 'fd', 45, 1},
-    {"query", 'path: string', '1, path', 46, 2},
-    {"signal", 'pid: integer, signal: integer', 'pid, signal', 48, 2, "processcalls"},
-    {"kill", 'pid: integer, signal: integer', 'pid, signal', 23, 2, "processcalls"}
+    {"info", "path: string", "path, true", 39, 2},
+    {"status", "fd: integer", "fd", 40, 1},
+    {"readlink", "path: string", "path", 41, 1},
+    {"mkdir", "path: string", "path, 448", 42, 2},
+    {"symlink", "path: string", "path, path", 43, 2},
+    {"chmod", "path: string", "path, 384", 44, 2},
+    {"sync", "fd: integer", "fd", 45, 1},
+    {"query", "path: string", "1, path", 46, 2},
+    {"signal", "pid: integer, signal: integer", "pid, signal", 48, 2, "processcalls"},
+    {"kill", "pid: integer, signal: integer", "pid, signal", 23, 2, "processcalls"}
 }
 
 -- The checked catalog of a module whose `entry` makes the case's call through
@@ -33,9 +33,9 @@ local function checked(case: any, moduleName: any, binding: any)
     local name = "nupp.runtime.librarycallfixture"
     local path = "=library-call-fixture.nupp"
     moduleName = moduleName or "nupp.runtime." .. (case[6] or "filesystemcalls")
-    local source = 'module ' .. name .. '\n' .. (
-        binding or 'local calls = require("' .. moduleName .. '")'
-    ) .. '\n' .. 'export function entry(' .. case[2] .. ')\n return calls.' .. case[1] .. '(' .. case[3] .. ')\nend\n'
+    local source = "module " .. name .. "\n" .. (
+        binding or "local calls = require(\"" .. moduleName .. "\")"
+    ) .. "\n" .. "export function entry(" .. case[2] .. ")\n return calls." .. case[1] .. "(" .. case[3] .. ")\nend\n"
     local parsed = parser.parse(source, path)
     assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
     local diagnostics, mt = checker.check(
@@ -69,7 +69,7 @@ local function checked(case: any, moduleName: any, binding: any)
     end
 
     walk(parsed.root)
-    assert(found, 'missing checked library call')
+    assert(found, "missing checked library call")
 
     return program.describe(
         {{name = name, path = path, parsed = parsed, diagnostics = diagnostics, type = mt}},
@@ -85,14 +85,14 @@ local function groupedCalls(complete: any, arity: any)
         local constants: any = {}
         for _, block in ipairs(g.blocks) do
             for i, op in ipairs(block.op) do
-                if op == 'K' then
+                if op == "K" then
                     constants[block.dst[i]] = g.constants[block.args[i][1] + 1]
                 end
-                if op == 'LibCall' and block.args[i][1] == 120 then
+                if op == "LibCall" and block.args[i][1] == 120 then
                     local args = block.args[i]
                     assert(#args == arity + 2)
                     local selector = assert(constants[args[2]])
-                    assert(selector.kind == 'int64')
+                    assert(selector.kind == "int64")
                     local key = tostring(selector.value)
                     found[key] = (found[key] or 0) + 1
                 end
@@ -106,7 +106,7 @@ end
 function M.checkedGroupedOperationsUseOnlyTheirCanonicalGroup(): nil
     for _, case in ipairs(cases) do
         local catalog, node = checked(case)
-        local identity = (case[6] or 'filesystemcalls') .. '.' .. case[1]
+        local identity = (case[6] or "filesystemcalls") .. "." .. case[1]
         assert(graph.coreLibraryCall(node) == identity)
         assert(library.opcall(identity) == 120)
         local spec = assert(library.operation(identity))
@@ -116,7 +116,7 @@ function M.checkedGroupedOperationsUseOnlyTheirCanonicalGroup(): nil
         for _, count in pairs(emitted) do
             total = total + count
         end
-        assert(emitted[tostring(case[4])] == 1 and total == 1, identity .. ' was not emitted exactly once')
+        assert(emitted[tostring(case[4])] == 1 and total == 1, identity .. " was not emitted exactly once")
     end
 end
 
@@ -137,15 +137,15 @@ function M.checkedGroupedOperationsRefuseChangedArityAndUnknownNames(): nil
         local catalog, node = checked(case)
         table.remove(node.args.exprs)
         local ok, why = pcall(program.compile, catalog, route.profile())
-        assert(not ok and tostring(why):find('argument count is not admitted', 1, true), tostring(why))
+        assert(not ok and tostring(why):find("argument count is not admitted", 1, true), tostring(why))
     end
-    assert(library.operation('filesystemcalls.unknown') == nil)
-    assert(library.operation('filecalls.info') == nil)
-    local ok = pcall(library.opcall, 'filesystemcalls.unknown')
+    assert(library.operation("filesystemcalls.unknown") == nil)
+    assert(library.operation("filecalls.info") == nil)
+    local ok = pcall(library.opcall, "filesystemcalls.unknown")
     assert(not ok)
     local _, node = checked(cases[1])
-    node.obj.obj.token.definition.requiredModule = 'untrusted.filesystemcalls'
-    assert(graph.coreLibraryCall(node) == nil, 'unrelated module acquired filesystem authority')
+    node.obj.obj.token.definition.requiredModule = "untrusted.filesystemcalls"
+    assert(graph.coreLibraryCall(node) == nil, "unrelated module acquired filesystem authority")
 end
 
 function M.sameNamedOrdinaryFunctionsCannotAcquireProcessAuthority(): nil

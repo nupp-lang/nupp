@@ -172,9 +172,11 @@ end
 
 -- The comparison above, on a prototype that has drifted.
 function M.aDriftedPrototypeIsReported(): nil
-    local header = prototypes('cdef function sqlite3_bind_int64(a: sqlite3_stmt*?, b: int32, c: int64): int32 from "x"')
+    local header = prototypes(
+        "cdef function sqlite3_bind_int64(a: sqlite3_stmt*?, b: int32, c: int64): int32 from \"x\""
+    )
     local drifted = prototypes(
-        'cdef function sqlite3_bind_int64(borrows a: voidptr, b: int32, c: int32): int32 from"x"'
+        "cdef function sqlite3_bind_int64(borrows a: voidptr, b: int32, c: int32): int32 from\"x\""
     )
     assert(header.sqlite3_bind_int64.parameters[3] == "int64")
     assert(drifted.sqlite3_bind_int64.parameters[1] == "pointer")

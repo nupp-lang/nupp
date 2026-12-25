@@ -12,7 +12,7 @@ local record Order
 end
 local orders = serde.binding(Order)
 local bytes = json.encode(orders, Order(id = 9, items = {"tea"}))
-assert(bytes == '{"id":9,"items":["tea"],"note":null}')
+assert(bytes == [=[{"id":9,"items":["tea"],"note":null}]=])
 local order = json.decode(orders, bytes)
 assert(order.items[1] == "tea" and order.note == nil)
 ```
@@ -78,7 +78,7 @@ unselected fields are omitted:
 ```nupp
 const json = serde.json
 
-local source = '[{"id": 1, "role": "admin", "profile": {"name": "Ada", "age": 36}}]'
+local source = "[{\"id\": 1, \"role\": \"admin\", \"profile\": {\"name\": \"Ada\", \"age\": 36}}]"
 local users, reason = json.pull(source, json.arrayof({id = true, profile = {name = true}}))
 ```
 
@@ -467,7 +467,7 @@ export const defaultpolicy: plans.PolicyFactory = defaults.factory
 --- )
 --- assert(not pcall(json.encode, title, "Dune"))
 --- local plain = json.codec(json.membernamepolicy)
---- assert(plain:encode(title, "Dune") == '"Dune"')
+--- assert(plain:encode(title, "Dune") == [["Dune"]])
 --- ```
 export const membernamepolicy: plans.PolicyFactory = documentValues.memberNames
 
@@ -528,7 +528,7 @@ local shared = codec()
 ---     left: string
 ---     right: string?
 --- end
---- assert(json.encode(serde.binding(Pair), Pair(left = "a")) == '{"left":"a","right":null}')
+--- assert(json.encode(serde.binding(Pair), Pair(left = "a")) == [[{"left":"a","right":null}]])
 --- ```
 ---
 --- @param binding the value's binding
@@ -562,7 +562,7 @@ end
 ---     low: integer
 ---     high: integer = 100
 --- end
---- local range = json.decode(serde.binding(Range), '{"low":5}')
+--- local range = json.decode(serde.binding(Range), [[{"low":5}]])
 --- assert(range.low == 5 and range.high == 100)
 --- ```
 ---
@@ -600,7 +600,7 @@ end
 --- json.writevalue(serde.binding(Tag), Tag(name = "x"), writer)
 --- writer:endarray()
 --- writer:close()
---- assert(buffer:tostring() == '[{"name":"x"}]')
+--- assert(buffer:tostring() == "[{\"name\":\"x\"}]")
 --- ```
 ---
 --- @param binding the value's binding

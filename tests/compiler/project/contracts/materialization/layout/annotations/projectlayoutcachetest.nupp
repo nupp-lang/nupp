@@ -51,7 +51,7 @@ return models
     local first = firstObservation.fingerprint
 
     local source = read(dir .. "/src/models.nupp")
-    write(dir .. "/src/models.nupp", source:gsub('name = "users"', 'name = "accounts"'))
+    write(dir .. "/src/models.nupp", source:gsub("name = \"users\"", "name = \"accounts\""))
     local changed, changedStats = {}, {}
     testAssert.eq(project.build(dir, {produced = changed, stats = changedStats}), 0)
     testAssert.eq(changedStats.checkedModules, 2, "changing exported reflected metadata rechecks its dependent module")

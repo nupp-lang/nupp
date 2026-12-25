@@ -22,8 +22,8 @@ end
 -- `command` may end the way a shell line here did: `2>&1` (both streams are
 -- captured anyway) and `; echo LABEL$?`, which appends the label and status.
 local function capture(dir: any, command: any): any
-    local label = command:match(';%s*echo%s+"?([^"$]*)%$%?"?%s*$')
-    command = command:gsub(';%s*echo%s+.*$', ""):gsub("%s*2>&1%s*$", "")
+    local label = command:match(";%s*echo%s+\"?([^\"$]*)%$%?\"?%s*$")
+    command = command:gsub(";%s*echo%s+.*$", ""):gsub("%s*2>&1%s*$", "")
     local code, _, _, both = incli.run(incli.words(command), {cwd = dir})
     if label then
         both = both .. label .. code .. "\n"
@@ -74,7 +74,7 @@ local LIB = table.concat(
 local MAIN = table.concat({"local lib = require(\"lib\")", "local answer = lib.double(21)", "print(answer)", "",}, "\n")
 
 local function project(): any
-    return tempProject({["nupp.lua"] = 'return {include = {"."}}\n', ["lib.nupp"] = LIB, ["main.nupp"] = MAIN,})
+    return tempProject({["nupp.lua"] = "return {include = {\".\"}}\n", ["lib.nupp"] = LIB, ["main.nupp"] = MAIN,})
 end
 
 local M = {}
@@ -122,7 +122,7 @@ end
 
 function M.inspectCarriesTheAutomaticCleanupBoundary(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return {include = {"."}}\n',
+        ["nupp.lua"] = "return {include = {\".\"}}\n",
         [
             "owner.nupp"
         ] = table.concat(
@@ -133,7 +133,7 @@ function M.inspectCarriesTheAutomaticCleanupBoundary(): nil
                 "local function close_handle(value: Handle)",
                 "end",
                 "local function open_handle(): affine(Handle, close_handle)",
-                "   return Handle(name = 'a')",
+                "   return Handle(name = \"a\")",
                 "end",
                 "local function work()",
                 "   local handle = open_handle()",
@@ -208,13 +208,12 @@ function M.actionsAndJsonDiagnosticsAreMachineReadable(): nil
         ["point.nupp"] = "local shapes = {}\nrecord Point\n" .. "    x: number\nend\nreturn shapes\n",
     })
     local actions = json.decode(captureJson(dir, "lsp actions --json --only quickfix point.nupp 2 8"))
-    assert(#actions.actions == 3, "the three visibility fixes are exposed")
+    assert(#actions.actions == 2, "the two visibility fixes are exposed")
     local titles = {}
     for _, action in ipairs(actions.actions) do
         titles[#titles + 1] = action.title
     end
     contains(table.concat(titles, "|"), "mark it local", "local action")
-    contains(table.concat(titles, "|"), "mark it global", "global action")
     -- Nothing produces a refactoring, so offering the kind would answer an empty list
     -- that cannot be told apart from "none here".
     contains(
@@ -227,7 +226,7 @@ function M.actionsAndJsonDiagnosticsAreMachineReadable(): nil
     assert(#checked.diagnostics == 1, "JSON check emits one diagnostic")
     assert(checked.diagnostics[1].code == "NUPP2119", "JSON check preserves the diagnostic code")
     assert(checked.diagnostics[1].severity == "error", "JSON check preserves severity")
-    assert(#checked.diagnostics[1].fixes == 3, "JSON check preserves machine-applicable fixes")
+    assert(#checked.diagnostics[1].fixes == 2, "JSON check preserves machine-applicable fixes")
     assert(
         checked.diagnostics[1].range["end"].column - checked.diagnostics[1].range.start.column == #"Point",
         "JSON range covers the diagnostic token"
@@ -248,7 +247,7 @@ end
 
 function M.refinementAndSpellingFixesReachLanguageActions(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return {include = {"."}}\n',
+        ["nupp.lua"] = "return {include = {\".\"}}\n",
         ["main.nupp"] = "local wide: integer = 5\n" .. "local small: int32 = wide\n",
         ["field.nupp"] = "local p: {horizontal: number} = {horizontal = 1}\n" .. "print(p.horizonal)\n",
     })
@@ -271,31 +270,6 @@ function M.refinementAndSpellingFixesReachLanguageActions(): nil
     loader("helpers.scratchdir").remove(dir)
 end
 
-function M.jsonDiagnosticsCarryCrossFileRelatedRanges(): nil
-    local dir = tempProject({
-        ["nupp.lua"] = [[return {
-   include = {"."},
-   build = {entries = {"use"}},
-}
-]],
-        ["a.nupp"] = "global record Shared end\n",
-        ["b.nupp"] = "global record Shared end\n",
-        ["use.nupp"] = "local value: Shared?\nreturn value\n",
-    })
-    local checked = json.decode(captureJson(dir, "check --json"))
-    local diagnostic = checked.diagnostics[1]
-    assert(diagnostic and diagnostic.code == "NUPP2102", "ambiguous global is serialized")
-    assert(#diagnostic.related == 2, "JSON carries both conflicting declaration locations")
-    for _, related in ipairs(diagnostic.related) do
-        assert(related.file:match("[ab]%.nupp$"), "related file is identified")
-        assert(
-            related.range["end"].column - related.range.start.column == #"Shared",
-            "related range covers the declaration name"
-        )
-    end
-    loader("helpers.scratchdir").remove(dir)
-end
-
 -- The artifact operations, which are what a client other than VS Code has.
 --
 -- An editor reaches the inspector over the protocol; everything else -- a
@@ -303,7 +277,7 @@ end
 -- a request with no command-line face is a request only one client can use.
 
 local ARTIFACT_PROJECT = {
-    ["nupp.lua"] = 'return {include = {"."}}\n',
+    ["nupp.lua"] = "return {include = {\".\"}}\n",
     [
         "sample.nupp"
     ] = table.concat(
@@ -404,7 +378,7 @@ end
 
 function M.artifactSaysWhyItCouldNotResolveOne(): nil
     local dir = tempProject({
-        ["nupp.lua"] = 'return {include = {"."}}\n',
+        ["nupp.lua"] = "return {include = {\".\"}}\n",
         ["broken.nupp"] = "local value: integer = \n",
     })
     local text = capture(dir, "lsp artifact --kind bytecode broken.nupp; echo \"__exit__:$?\"")

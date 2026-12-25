@@ -92,7 +92,7 @@ return run, closed
     assert(run(10, false) == 23 and run(20, false) == 43)
     local line = 1
     for text in source:gmatch("([^\n]*)\n") do
-        if text:find('error("hoisted-body-line")', 1, true) then
+        if text:find("error(\"hoisted-body-line\")", 1, true) then
             break
         end
         line = line + 1

@@ -135,7 +135,7 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone(): nil
     -- what it finds. This one arrives after the fact, the way a native build's does.
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/build/native/examples"))
     local intruder = assert(io.open(dir .. "/build/native/examples/tool.lua", "wb"))
-    intruder:write("#!/usr/bin/env lua\nprint('not a module')\n")
+    intruder:write("#!/usr/bin/env lua\nprint(\"not a module\")\n")
     intruder:close()
     local beside, besideOk = run(dir, "'" .. NUPP .. "' build")
     assert(besideOk, "the build still succeeds beside a foreign tree" .. where .. ": " .. beside)
@@ -149,7 +149,7 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone(): nil
     -- the manifest is rewritten here to ask for one that cannot be named, and the
     -- output directory goes again: this report is one a build makes from nothing
     -- rather than one an incremental build happened to keep.
-    local reaching = MANIFEST:gsub('"src/app/data/%*%.txt"', '"src/app/data/*.txt", "extra/*.txt"')
+    local reaching = MANIFEST:gsub("\"src/app/data/%*%.txt\"", "\"src/app/data/*.txt\", \"extra/*.txt\"")
     local rewritten = assert(io.open(dir .. "/nupp.lua", "wb"))
     rewritten:write(reaching)
     rewritten:close()
@@ -1183,7 +1183,7 @@ return {
     })
     local out, ok = run(dir, "'" .. NUPP .. "' build")
     loader("helpers.scratchdir").remove(dir)
-    assert(not ok and out:find('stub must be "nupp"', 1, true), "a foreign stub is refused: " .. out)
+    assert(not ok and out:find("stub must be \"nupp\"", 1, true), "a foreign stub is refused: " .. out)
 end
 
 return M

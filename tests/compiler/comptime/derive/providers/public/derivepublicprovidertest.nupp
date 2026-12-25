@@ -5,11 +5,13 @@ local loader: any = require
 local fixture: any = loader("helpers.deriveprovider")
 local M = {}
 
+-- base-passes: moved from `derivepublicprovidertest.lua`, with this suite's helpers.
 function M.runsAProviderThatDeclaresItsOwnMember(): nil
     fixture.checksStrictly(fixture.STRICT.custom, "the custom-derive example checks strictly")
     test.eq(fixture.ran(fixture.STRICT.custom, "the custom-derive example runs"), "<User>\n")
 end
 
+-- base-passes: moved from `derivepublicprovidertest.lua`, with this suite's helpers.
 function M.aPackageReadsItsDeriveDataThroughReflection(): nil
     fixture.checksStrictly(fixture.STRICT.reflected, "the reflected derive data consumer checks strictly")
     test.eq(fixture.ran(fixture.STRICT.reflected, "the reflected derive data consumer runs"), "reflected derive data\n")

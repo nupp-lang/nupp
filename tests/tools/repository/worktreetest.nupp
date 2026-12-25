@@ -59,7 +59,7 @@ function M.helperSeedsOnlyReusableWorktreeState(): nil
     write(origin .. "/src/log.nupp", "return true\n")
     write(origin .. "/build/log.lua", "checkout-owned output\n")
     write(origin .. "/build/cache/checks.buf", "compiler-cache\n")
-    write(origin .. "/build/.nupp-test-times.json", '{"suites":{"slow":10}}\n')
+    write(origin .. "/build/.nupp-test-times.json", "{\"suites\":{\"slow\":10}}\n")
     write(origin .. "/build/nupp/tools/main.lua", "return true\n")
     write(origin .. "/build/nupp.lua", "return true\n")
     write(origin .. "/build/lib/native", "library\n")
@@ -83,7 +83,7 @@ function M.helperSeedsOnlyReusableWorktreeState(): nil
     ):format(quote(origin), quote(task))
     assert(os.execute(command) == 0, "worktree helper failed")
     assert(read(task .. "/build/cache/checks.buf") == "compiler-cache\n", "the incremental cache was not seeded")
-    assert(read(task .. "/build/.nupp-test-times.json"):find('"slow":10', 1, true), "test timings were not seeded")
+    assert(read(task .. "/build/.nupp-test-times.json"):find("\"slow\":10", 1, true), "test timings were not seeded")
     assert(read(task .. "/build/nupp/tools/main.lua") == "return true\n", "a current compiler was not seeded")
     for _, name in ipairs({"serde", "bytes", "io"}) do
         assert(

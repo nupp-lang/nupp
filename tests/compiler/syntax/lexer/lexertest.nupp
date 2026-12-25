@@ -2,8 +2,8 @@ local loader: any = require
 local testAssert = require("assert")
 local lexer: any = loader("nupp.compiler.syntax.lexer")
 
-local function kindsOf(src: any): ...any
-    local tokens = select(1, lexer.lex(src))
+local function kindsOf(src: any, filename: string?): ...any
+    local tokens = select(1, lexer.lex(src, filename))
     local out = {}
     for _, t in ipairs(tokens) do
         if t.kind ~= "eof" then
@@ -15,7 +15,7 @@ local function kindsOf(src: any): ...any
 end
 
 local function assertRoundtrip(src: any): any
-    local tokens = select(1, lexer.lex(src))
+    local tokens = select(1, lexer.lex(src, filename))
     testAssert.eq(lexer.textOf(tokens), src, "round-trip failed for " .. ("%q"):format(src))
 end
 
@@ -25,13 +25,13 @@ local CORPUS = {
     "local x = 1 + 2  -- comment\n",
     "--[[ long\ncomment ]] return 1\n",
     "--[==[ nested ]] ]==]--tail",
-    "#!/usr/bin/env luajit\nprint('hi')\n",
+    "#!/usr/bin/env luajit\nprint(\"hi\")\n",
     "\239\187\191local bom = true",
-    'local s = "a\\"b\\\\" .. \'c\'',
+    "local s = \"a\\\"b\\\\\" .. \"c\"",
     "local long = [[raw\nlines]] .. [=[with ]] inside]=]",
     "if a ~= b and c ~= d then return not e end",
     "local f = |a, b| -> a + b",
-    "local g = x -> x * 2",
+    "local g = |x| -> x * 2",
     "local s = `sum: ${1 + 2} done`",
     "local t = `nested ${ {a = 1}.a } braces`",
     "local u = `deep ${`inner ${x}`} nesting`",
@@ -94,7 +94,7 @@ function M.triviaArenaProvidersShareOneContract(): nil
 end
 
 function M.packedFieldsAndPlainCopies(): nil
-    local source = '  local name = "café"\n-- trailing\n'
+    local source = "  local name = \"café\"\n-- trailing\n"
     local tokens, errors = lexer.lex(source)
     testAssert.eq(#errors, 0)
     local word = tokens[1]
@@ -128,9 +128,18 @@ end
 
 function M.basicKinds(): nil
     testAssert.eq(kindsOf("local x = 1 + 2"), "local name = number + number")
-    testAssert.eq(kindsOf('return "s" .. [[l]]'), "return string .. string")
+    testAssert.eq(kindsOf("return \"s\" .. [[l]]"), "return string .. string")
     testAssert.eq(kindsOf("const x = 1"), "name name = number", "const must remain a soft keyword")
-    testAssert.eq(kindsOf("local sealed interface Token end"), "local name name name end", "sealed is a soft keyword")
+    testAssert.eq(
+        kindsOf("local sealed interface Token end", "plain.lua"),
+        "local name name name end",
+        "sealed is a soft keyword in Lua"
+    )
+    testAssert.eq(
+        kindsOf("local sealed interface Token end"),
+        "local sealed interface name end",
+        "and reserved in a .nupp file"
+    )
 end
 
 function M.luajit3Operators(): nil
@@ -181,7 +190,7 @@ end
 function M.everySourceByteMakesProgress(): nil
     for value = 0, 255 do
         local source = string.char(value)
-        local tokens = lexer.lex(source)
+        local tokens = lexer.lex(source, filename)
         assert(#tokens >= 1 and #tokens <= 2, "one byte produces at most one token and eof")
         testAssert.eq(tokens[#tokens].kind, "eof", "byte " .. value .. " reaches eof")
         testAssert.eq(lexer.textOf(tokens), source, "byte " .. value .. " round trips")
@@ -287,7 +296,7 @@ function M.unterminatedString(): nil
 end
 
 function M.escapedNewlineInString(): nil
-    testAssert.eq(kindsOf("local s = 'a\\\nb'"), "local name = string")
+    testAssert.eq(kindsOf("local s = \"a\\\nb\""), "local name = string")
 end
 
 function M.unterminatedLongComment(): nil
@@ -309,9 +318,9 @@ end
 -- escaped backslash before a quote does not hide the quote from escaping.
 function M.backtickBodiesQuoteEscapedQuotesOnce(): nil
     local cases = {
-        {[[a\"b]], [["a\"b"]], 'a"b'},
+        {[[a\"b]], [["a\"b"]], "a\"b"},
         {[[a\\"b]], [["a\\\"b"]], [[a\"b]]},
-        {[[a"b]], [["a\"b"]], 'a"b'},
+        {[[a"b]], [["a\"b"]], "a\"b"},
         {[[a\`b\$c]], [["a`b$c"]], "a`b$c"},
         {"a\nb", [["a\nb"]], "a\nb"},
         {[[a\tb]], [["a\tb"]], "a\tb"},
@@ -340,11 +349,11 @@ end
 -- escapes that one line break. Both leave a raw newline after the escape.
 function M.stringContinuationsFollowLuaJIT(): nil
     for _, src in ipairs({
-        'local s = "a\\z\n   b"\nprint(s)',
-        'local s = "a\\z\r\n\r\n   b"\r\nprint(s)',
-        'local s = "a\\\r\nb"\r\nprint(s)',
-        'local s = "a\\\n\rb"\nprint(s)',
-        'local s = "a\\\rb"',
+        "local s = \"a\\z\n   b\"\nprint(s)",
+        "local s = \"a\\z\r\n\r\n   b\"\r\nprint(s)",
+        "local s = \"a\\\r\nb\"\r\nprint(s)",
+        "local s = \"a\\\n\rb\"\nprint(s)",
+        "local s = \"a\\\rb\"",
     }) do
         testAssert.eq(
             kindsOf(src):match("^local name = (%a+)"),
@@ -354,7 +363,7 @@ function M.stringContinuationsFollowLuaJIT(): nil
         testAssert.eq(errorsOf(src), "", "no error for " .. ("%q"):format(src))
         assertRoundtrip(src)
     end
-    local tokens = select(1, lexer.lex('local s = "a\\z\n   b"\nprint(s)'))
+    local tokens = select(1, lexer.lex("local s = \"a\\z\n   b\"\nprint(s)"))
     testAssert.eq(tokens[5].line, 3, "lines after a continued string are counted")
 end
 
@@ -362,21 +371,21 @@ end
 -- check and failing when the generated chunk loads.
 function M.invalidEscapesAreErrorsAtTheEscape(): nil
     for src, want in pairs({
-        ['print("\\q")'] = "1:8 invalid escape sequence '\\q'",
-        ['x = "ab\\300"'] = "1:8 invalid escape sequence '\\300'",
-        ["x = '\\x4g'"] = "1:6 invalid escape sequence '\\x4g'",
-        ['x = "\\u{110000}"'] = "1:6 invalid escape sequence '\\u{110000}'",
-        ['x = "\\u{7FFFFFFF}"'] = "1:6 invalid escape sequence '\\u{7FFFFFFF}'",
-        ['x = "\\u{}"'] = "1:6 invalid escape sequence '\\u{}'",
-        ['x = "\\u41"'] = "1:6 invalid escape sequence '\\u4'",
+        ["print(\"\\q\")"] = "1:8 invalid escape sequence '\\q'",
+        ["x = \"ab\\300\""] = "1:8 invalid escape sequence '\\300'",
+        ["x = \"\\x4g\""] = "1:6 invalid escape sequence '\\x4g'",
+        ["x = \"\\u{110000}\""] = "1:6 invalid escape sequence '\\u{110000}'",
+        ["x = \"\\u{7FFFFFFF}\""] = "1:6 invalid escape sequence '\\u{7FFFFFFF}'",
+        ["x = \"\\u{}\""] = "1:6 invalid escape sequence '\\u{}'",
+        ["x = \"\\u41\""] = "1:6 invalid escape sequence '\\u4'",
     }) do
         testAssert.eq(errorsOf(src), want, src)
         assertRoundtrip(src)
     end
     for _, src in ipairs({
-        'x = "\\a\\b\\f\\n\\r\\t\\v\\\\\\"\\\'"',
-        'x = "\\255\\0\\9\\x41\\xfF"',
-        'x = "\\u{10FFFF}\\u{0000000041}"',
+        "x = \"\\a\\b\\f\\n\\r\\t\\v\\\\\\\"\\'\"",
+        "x = \"\\255\\0\\9\\x41\\xfF\"",
+        "x = \"\\u{10FFFF}\\u{0000000041}\"",
     }) do
         testAssert.eq(errorsOf(src), "", src)
     end
@@ -398,10 +407,10 @@ end
 function M.unexpectedBytesAreNamedInASCII(): nil
     local _, errors = lexer.lex("local \255\254 = 2")
     testAssert.eq(#errors, 2)
-    testAssert.eq(errors[1].msg, 'unexpected character "\\xFF"')
-    testAssert.eq(errors[2].msg, 'unexpected character "\\xFE"')
+    testAssert.eq(errors[1].msg, "unexpected character \"\\xFF\"")
+    testAssert.eq(errors[2].msg, "unexpected character \"\\xFE\"")
     local _, others = lexer.lex("x = $")
-    testAssert.eq(others[1].msg, 'unexpected character "$"')
+    testAssert.eq(others[1].msg, "unexpected character \"$\"")
 end
 
 -- LuaJIT skips a hashbang line after a byte-order mark too.

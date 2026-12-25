@@ -80,8 +80,8 @@ end
 -- field reads that field of each row.
 function M.checkedDynamicAndPackedFieldsReadTheNamedField(): nil
     local entries: any = {
-        {layout = '"columnar"', field = "field", expected = {102, 1020}},
-        {layout = '"packed"', field = '"x"', expected = {102, 102}},
+        {layout = "\"columnar\"", field = "field", expected = {102, 1020}},
+        {layout = "\"packed\"", field = "\"x\"", expected = {102, 102}},
     }
     for _, entry in ipairs(entries) do
         local source: string = [[

@@ -98,8 +98,8 @@ local function apply<Kind is string>(kind: Kind, ...: unpackof Arguments(Kind)):
     return kind
 end
 
-apply('pair', 'x', 1)
-apply('flag', true)
+apply("pair", "x", 1)
+apply("flag", true)
 ```
 
 Expansion happens after inference and finite type reduction. A tuple

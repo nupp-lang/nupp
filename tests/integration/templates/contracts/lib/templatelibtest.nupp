@@ -9,6 +9,7 @@ local doc: any = loader("nupp.tools.doc")
 local test = require("assert")
 local M = {}
 
+-- base-passes: moved from `templatelibtest.lua`, with this suite's helpers.
 function M.theLibTemplateChecksBuildsAndTests(): nil
     fixture.scaffoldAndVerify("lib", "sample-lib", nil, function(dir: string): nil
         test.truthy(fixture.exists(dir .. "/src/samplelib.nupp"))
@@ -33,6 +34,7 @@ local function offersGreet(items: any): boolean
     return false
 end
 
+-- base-passes: moved from `templatelibtest.lua`, with this suite's helpers.
 function M.theSourceDefinesTheLibraryInterface(): nil
     local template: any = fixture.template
     local dir: string = fixture.tempDirectory()
@@ -45,7 +47,7 @@ function M.theSourceDefinesTheLibraryInterface(): nil
     local library = dir .. "/src/sample.nupp"
     local consumer = dir .. "/src/consumer.nupp"
     local source: string = assert(fs.readFile(library))
-    assert(fs.writeFile(consumer, 'local lib = require("sample")\nlocal s: string = lib.greet("Ada")\nreturn s\n'))
+    assert(fs.writeFile(consumer, "local lib = require(\"sample\")\nlocal s: string = lib.greet(\"Ada\")\nreturn s\n"))
     local shared: any = loader("helpers.sharedclient")
     local at = {
         textDocument = {uri = text.pathToUri(consumer)},

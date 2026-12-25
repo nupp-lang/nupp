@@ -14,7 +14,7 @@ function M.shellWordsPreserveQuotingAndEmptyArguments(): nil
     })
     test.deepeq(syntax.shellWords(" \t\r\n\v\f"), {})
     test.deepeq(syntax.shellWords("'a\\b' \"a\\b\" a\\\nb"), {"a\\b", "ab", "a\nb"})
-    for _, source in ipairs({'"unclosed', "'unclosed", "trailing\\", '"trailing\\'}) do
+    for _, source in ipairs({"\"unclosed", "'unclosed", "trailing\\", "\"trailing\\"}) do
         test.eq(syntax.shellWords(source), nil, source)
     end
 end
@@ -33,6 +33,7 @@ function M.depfilesPreserveEscapedPathsAndContinuations(): nil
     end
 end
 
+-- base-passes: moved from `shellsyntaxtest.lua`, with this suite's helpers.
 function M.globsRespectPathSegments(): nil
     local component = syntax.glob("src/*/file?.nupp")
     test(component("src/one/file1.nupp"), "a star matches one segment")

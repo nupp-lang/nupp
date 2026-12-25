@@ -7,6 +7,7 @@ local fixture: any = loader("helpers.templatefixture")
 local template: any = fixture.template
 local M = {}
 
+-- base-passes: moved from `templatetreetest.lua`, with this suite's helpers.
 function M.gitDirectoriesArePrunedAtEveryDepth(): nil
     local dir: string = fixture.templateDirectory({
         ["template.lua"] = "return {}",
@@ -38,6 +39,7 @@ local function holdsLink(dir: string): boolean
     return false
 end
 
+-- base-passes: moved from `templatetreetest.lua`, with this suite's helpers.
 function M.aSymlinkIsReportedRatherThanFollowed(): nil
     local dir: string = fixture.templateDirectory({["template.lua"] = "return {}", ["real.txt"] = "x"})
     os.execute("ln -s /etc/passwd '" .. dir .. "/link.txt'")
@@ -59,6 +61,7 @@ function M.aSymlinkIsReportedRatherThanFollowed(): nil
     fixture.remove(dir)
 end
 
+-- base-passes: moved from `templatetreetest.lua`, with this suite's helpers.
 function M.aDirectoryWithoutATemplateManifestIsNotATemplate(): nil
     local dir: string = fixture.templateDirectory({["some.txt"] = "x"})
     local plan, err = template.plan({kind = "directory", path = dir}, fixture.tempDirectory())

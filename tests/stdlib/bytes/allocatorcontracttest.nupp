@@ -16,6 +16,7 @@ function M.systemArenaAndLimitUseMatchingCleanup(): nil
     project.run("src/providers.nupp")
 end
 
+-- base-passes: moved from `allocatorcontracttest.lua`, with this suite's helpers.
 function M.blockCannotCloseWhileItsViewIsLive(): nil
     local ok, diagnostics = project.check({"invalid/borrowafterclose.nupp"})
     test(not ok, "expected the live view to prevent closing the block")

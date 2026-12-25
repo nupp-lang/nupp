@@ -103,6 +103,7 @@ function M.reflectionGraphsCannotBeReplacedThroughCheckedViews(): nil
     end
 end
 
+-- base-passes: moved from `serdecheckcontracttest.lua`, with this suite's helpers.
 function M.retainedDataAndCopyableBindingsRejectOwners(): nil
     local names: any = {
         "owning-copyable-binding.nupp",
@@ -131,6 +132,7 @@ function M.retainedDataAndCopyableBindingsRejectOwners(): nil
     end
 end
 
+-- base-passes: moved from `serdecheckcontracttest.lua`, with this suite's helpers.
 function M.bindingsAreInvariant(): nil
     local expected: any = {["widen.nupp"] = "NUPP2001", ["narrow.nupp"] = "NUPP2002",}
     local status, output = call({"check", "--json", "negative/widen.nupp", "negative/narrow.nupp"})
@@ -149,6 +151,7 @@ function M.bindingsAreInvariant(): nil
     end
 end
 
+-- base-passes: moved from `serdecontracttest.lua`, with this suite's helpers.
 function M.externalMembersEraseBehindACheckedBinding(): nil
     local status, output = call({
         "check",

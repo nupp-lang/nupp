@@ -24,6 +24,7 @@ function M.windowsMkdirUsesNativePathAndIsIdempotent(): nil
     test.eq(table.concat(process.mkdirCommand("build/nupp", false), " "), "mkdir -p build/nupp")
 end
 
+-- base-passes: moved from `projectpathtest.lua`, with this suite's helpers.
 function M.windowsAbsolutePathsAreNotModulesUnderTheCurrentRoot(): nil
     local path = "C:/Users/runner/AppData/Local/Temp/backend/source/example.nupp"
     test.eq(
@@ -44,6 +45,7 @@ end
 -- which import-c then wrote as the generated module's name. A `..` that stays
 -- inside keeps the name its spelling always had, because a source loaded
 -- through that spelling is already known by it.
+-- base-passes: moved from `projectpathtest.lua`, with this suite's helpers.
 function M.aPathThatClimbsOutOfItsRootIsNotAModuleBeneathIt(): nil
     for path, root in pairs({
         ["../mini.nupp"] = ".",

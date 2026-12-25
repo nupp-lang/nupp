@@ -40,8 +40,8 @@ end
 export const SYMBOL_KINDS = {
     record = 5,
     class = 5,
-    struct = 23,
-    interface = 11,
+    ["struct"] = 23,
+    ["interface"] = 11,
     type = 5,
     field = 8,
     ["function"] = 12,

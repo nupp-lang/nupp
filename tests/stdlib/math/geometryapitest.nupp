@@ -34,10 +34,12 @@ local function refusedAsOverlap(diagnostics: any): nil
     end
 end
 
+-- base-passes: moved from `geometryapitest.lua`, with this suite's helpers.
 function M.apiChecks(): nil
     checksClean(open("geometry-api"), SOURCES)
 end
 
+-- base-passes: moved from `geometryapitest.lua`, with this suite's helpers.
 function M.overlappingDestinationsAreRefused(): nil
     local ok, diagnostics = open("geometry-api").check({"refused/overlap.nupp"})
     test.falsy(ok, "an overlapping destination checks clean")
@@ -51,16 +53,19 @@ function M.overlappingDestinationsAreRefused(): nil
     end
 end
 
+-- base-passes: moved from `geometryapitest.lua`, with this suite's helpers.
 function M.layoutsAndWorkedExamplesHold(): nil
     open("geometry-api").run("src/main.nupp")
 end
 
+-- base-passes: moved from `geometryapitest.lua`, with this suite's helpers.
 function M.standardOperationsCheckAndRunInBothPrecisions(): nil
     local vectors = open("geometry-operations")
     checksClean(vectors, {"src/main.nupp"})
     vectors.run("src/main.nupp")
 end
 
+-- base-passes: moved from `geometryapitest.lua`, with this suite's helpers.
 function M.standardOperationsRejectOverlappingDestinations(): nil
     local ok, diagnostics = open("geometry-operations").check({"refused/overlap.nupp"})
     test.falsy(ok, "an overlapping destination checks clean")

@@ -34,6 +34,7 @@ function M.noArgumentIsTheDefaultTemplate(): nil
     test.eq(source.name, "app", "and it is app")
 end
 
+-- base-passes: moved from `templateresolutiontest.lua`, with this suite's helpers.
 function M.anUnknownBareNameNamesTheBuiltInsRatherThanGuessing(): nil
     local problem = refusal("nosuchtemplate")
     test.contains(problem, "no built-in template is called")
@@ -68,15 +69,18 @@ function M.aFullUrlIsUsedAsGiven(): nil
     test.eq(source.rev, nil, "the @ in the URL is not a revision")
 end
 
+-- base-passes: moved from `templateresolutiontest.lua`, with this suite's helpers.
 function M.aRevisionGivenTwiceIsRefused(): nil
     test.contains(refusal("owner/repo@v1", nil, "v2"), "given twice")
 end
 
+-- base-passes: moved from `templateresolutiontest.lua`, with this suite's helpers.
 function M.fromRefusesATemplateArgumentAndARevision(): nil
     test.contains(refusal("app", "/some/dir"), "one too many")
     test.contains(refusal(nil, "/some/dir", "v1"), "no meaning")
 end
 
+-- base-passes: moved from `templateresolutiontest.lua`, with this suite's helpers.
 function M.aBuiltInHasNoRevisions(): nil
     test.contains(refusal("app", nil, "v1"), "no revisions")
 end
