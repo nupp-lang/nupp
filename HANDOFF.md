@@ -172,7 +172,7 @@ repository:
   - perfbudget's budget stays at 2,048 KB; don't raise it.
 - test-suite-reset:
   - checks are `tests/compiler/checks/NAME.json` with their own CI legs;
-  - the runner configuration becomes `tests/groups.nupp`, in the subset
+  - the runner configuration becomes a `groups.nupp` under `tests/`, in the subset
     luajit loads;
   - `nupp test` falls back to a project's `tests/groups.lua` until
     `nupp migrate` renames it;
