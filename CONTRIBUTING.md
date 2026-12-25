@@ -1,9 +1,8 @@
 # Contributing to Nupp
 
-Build Nupp from a source checkout when you want to change the compiler,
-runtime, tooling, or documentation. To install a released binary for ordinary
-project work, use the
-[installation guide](https://nupp.dev/getting-started/installation/).
+Build from a checkout to use the language and runtime on `main`.
+The [installation guide](https://nupp.org/getting-started/installation/)
+also covers packaged releases.
 
 ## Clone and build
 
@@ -35,22 +34,6 @@ archives. On macOS, Xcode's command line tools provide everything but CMake.
 NASM, and native Perl with `Locale::Maketext::Simple`. **Windows ARM64** uses
 MSYS2's clangarm64 toolchain. Linux x64 also needs NASM.
 
-### LuaJIT
-
-Nothing Nupp builds runs on LuaJIT. The pinned LuaJIT is the interpreter
-LuaRocks runs on, for projects with [rock
-dependencies](https://nupp.dev/learn/projects/build/#rock-dependencies).
-`scripts/toolchain` fetches LuaJIT and LuaRocks by pinned revision, refuses any
-archive whose SHA-256 is not the one written down, builds each with the compiler
-pair, and caches the result beside the repository so every worktree shares one
-build. Outside Windows, `bin/nupp` provisions it the first time a build installs
-a rock; on Windows, LuaRocks is found on `PATH`.
-
-### JSON
-
-The JSON decoder is written in Nupp. The simdjson binding under
-`bench/serde-spike/simdjson-native` is used in performance comparisons.
-
 ### Offline and mirrored builds
 
 Three settings, shared by everything `scripts/toolchain` fetches:
@@ -71,7 +54,7 @@ built components land.
 
 | Component | Needed for | Installed by |
 | --- | --- | --- |
-| LuaRocks | projects that declare rock dependencies | `bin/nupp`, through `scripts/toolchain luarocks`, on first use |
+| LuaRocks | [Rock dependencies](https://nupp.org/learn/projects/build/#rock-dependencies) | Provisioned on first use on macOS and Linux. On Windows, put LuaRocks on `PATH`. |
 
 `nupp doc` uses the native compiler's Markdown renderer and Nupp's lexer.
 See [Compiler package](#compiler-package) for how to build a distribution.
@@ -178,39 +161,24 @@ it could not execute on the current runtime.
 
 ## What CI asks of a change
 
-`required-ci` is the one status the trunk requires. It waits on every job in
-`.github/workflows/compiler.yml` and passes only when each job the change
-selected succeeded; a job that was not selected is skipped, and a job that was
-selected and did not answer -- failed, or cancelled -- fails it. Its meaning
-does not change when the jobs beneath it are renamed or reorganized.
-
-The trunk ruleset requires that status and **nothing else**: no pull request, no
-review, no merge queue. The worktree flow is unchanged except that the branch
-goes up before the trunk does, so the commit has somewhere to be tested:
+Open a pull request against `main` when the local checks pass. Pushing a
+task branch or opening a draft leaves the compiler matrix idle. Marking
+the pull request ready starts CI.
 
 ```bash
-git push origin my-task-branch          # CI runs on this exact commit
-# ... wait for required-ci ...
-git push origin my-task-branch:main     # same SHA, already green
+git push -u origin my-task-branch
+gh pr create --base main
+gh pr merge --auto
 ```
 
-The second push is admitted because that commit already has a passing
-`required-ci`. A commit nothing has tested is refused. That is the only
-behaviour change, and it is the whole guarantee: what reaches `main` is a
-revision that passed, not a revision near one that passed.
+The branch rules require a pull request, the merge queue and a passing
+`required-ci` status. The queue tests the proposed merge with changes
+ahead of it, then squashes the pull request into one commit. To update a
+published branch, merge `origin/main` into it.
 
-`--no-verify` skips the local formatting hook; nothing skips this. If the gate
-ever wedges -- a workflow that cannot report `required-ci` at all -- set the
-ruleset's `enforcement` to `disabled`, fix it, and set it back. Rulesets stay
-editable by a repository admin whatever their bypass list says.
-
-What a change selects is decided by `.github/scripts/classify-changes.lua` from
-the paths it touches. It is deliberately conservative: a path no rule
-classifies selects every job, and so does any change to `nupp.lua`,
-`scripts/` or `.github/`.
-`tests/tools/repository/cichangeclassifiertest.lua` asserts what representative files select, and
-`.github/ci-coverage.json` records what each job and step covers -- the two are
-held to the workflow itself on every run, before anything is provisioned.
+The [CI classifier](.github/scripts/classify-changes.lua) selects jobs
+from the changed paths. The [compiler workflow](.github/workflows/compiler.yml)
+reports the combined result as `required-ci`.
 
 Measurements live in `.github/workflows/measurements.yml`, not in the gate. A
 benchmark harness that does not compile is a bug and fails there; a slower
@@ -232,16 +200,16 @@ nupp test
 nupp task start
 ```
 
-`nupp init --list` also shows the library template. See [Getting started](https://nupp.dev/getting-started/) for the
+`nupp init --list` also shows the library template. See [Getting started](https://nupp.org/getting-started/) for the
 project loop and what each template contains.
 
 ## See also
 
-- [build.md](https://nupp.dev/learn/projects/build/) for every manifest key,
+- [build.md](https://nupp.org/learn/projects/build/) for every manifest key,
   target kind, and cache
-- [tour.md](https://nupp.dev/getting-started/tour/) for the language itself,
+- [tour.md](https://nupp.org/getting-started/tour/) for the language itself,
   one construct at a time
-- [tooling.md](https://nupp.dev/learn/tooling/) for what the rest of the
+- [tooling.md](https://nupp.org/learn/tooling/) for what the rest of the
   binary does
-- [testing.md](https://nupp.dev/learn/projects/testing/) for configuring a
+- [testing.md](https://nupp.org/learn/projects/testing/) for configuring a
   suite of your own

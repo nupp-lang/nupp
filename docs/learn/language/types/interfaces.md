@@ -316,8 +316,8 @@ rebinds `self`, so that instance call returns `Position`. Calling the
 
 `__eq` and `__tostring` participate in conformance but do not change a result
 type: `==` is always `boolean` and `tostring` is always `string`. When the left
-operand has no contract, the checker consults the right one, matching Lua's
-fallback direction, and the declared parameters still describe the actual left
+operand has no contract, the checker consults the right one. The declared
+parameters still describe the actual left
 and right values, so a right-hand-only contract has to type both positions. See
 [metamethods.md](../metamethods.md#supported-contracts) for the
 declarable set and the parameters each one takes.

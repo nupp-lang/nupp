@@ -4,7 +4,7 @@ order: 340
 
 # Type packs
 
-A type pack describes a sequence of Lua values. Function parameters and
+A type pack describes a sequence of values. Function parameters and
 results, expanded call arguments, assignments, returns, varargs, and coroutine
 transfers all use one representation for it.
 
@@ -50,7 +50,7 @@ A pack is not a value type. Writing one as a field or a local annotation is
 reported. See [generics.md](generics.md) for how a binder is bound at a call
 site.
 
-## Lua value-list adjustment
+## Value-list adjustment
 
 Every non-final expression in a list contributes one value. A final call or
 `...` contributes its complete pack, and parentheses force it back to one:
@@ -115,7 +115,7 @@ outside a sequence position are reported against where they were written.
 
 ## Protected calls, selection, and unpacking
 
-The Lua functions that take a value list apart keep the pack rather than
+The functions that take a value list apart keep the pack rather than
 flattening it to `any`.
 
 ### Protected calls
@@ -285,7 +285,7 @@ Every fixed slot keeps its ownership mode, and a substituted generic pack keeps
 the modes of its actual slots. Generic forwarding also carries the source of a
 borrowed slot, so forwarding does not let a borrow outlive its owner.
 
-Lua truncation is allowed only for non-affine values. Parenthesizing a
+Truncation is allowed only for non-affine values. Parenthesizing a
 multi-result call, ignoring a call statement, truncating an assignment or
 argument list, count-only selection, or slicing a pack is reported when any
 discarded slot is owned, pinned, or a still-generic potentially affine slot:

@@ -17,9 +17,12 @@ nupp test
 nupp task start
 ```
 
-The program is in `src/main.nupp`. Change the return type or pass an argument
-of the wrong type, then run `nupp check` again to see the diagnostic and its
-repair help.
+The entry point, `src/main.nupp`, calls `greeting.forName("world")`.
+Edit `src/greeting.nupp` to change the message. To see a type error, pass
+`42` instead of `"world"` in `src/main.nupp` and run `nupp check`.
+
+The template uses [edition 1](../learn/projects/build.md#editions), the
+default for these guides. Edition 2 changes numeric types and indexing.
 
 ## Daily loop
 

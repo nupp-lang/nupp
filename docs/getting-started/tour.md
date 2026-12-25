@@ -19,37 +19,26 @@ local function scale(p: Point, k: number): Point
 end
 ```
 
-## Lua and Nupp files
+## Functions and types
 
-Use `.lua` for plain Lua and `.nupp` for checked code. Renaming a file
-enables checks such as unknown-variable errors. Both run on the Nupp VM.
-See [Differences from Lua](../learn/language/lua-differences.md) for runtime
-behavior that can affect existing code.
+Save this example in `greet.nupp` and run it with `nupp run greet.nupp`.
+The first `string` describes the argument and the second describes the result.
 
 ```nupp
-local function greet(name)
+local function greet(name: string): string
     return "Hello, " .. name .. "!"
 end
 
 print(greet("world"))
 ```
 
-Unannotated code is `any` and checks silently. Annotations are what turn
-checking on, one declaration at a time.
-
-```nupp
-local function greet(name: string): string
-    return "Hello, " .. name .. "!"
-end
-```
-
-In a `.nupp` file, `local type Alias = 5` declares a type alias. Put a
-newline or semicolon after `type` to read it as two Lua statements.
-See [Compatibility with Lua](../learn/language/syntax.md#compatibility-with-lua).
+The compiler can [infer](../learn/language/types/index.md#inference) a
+local variable's type from its initial value. Give exported functions explicit
+parameter and result types so callers can check their use of the module.
 
 ## Records are tables
 
-A `record` is a Lua table with a known shape and a nominal name. Methods go
+A `record` is a table with a known shape and a nominal name. Methods go
 inline, beside the fields they use.
 
 ```nupp
