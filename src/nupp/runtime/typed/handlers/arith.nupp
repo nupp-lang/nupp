@@ -382,6 +382,18 @@ export function negF64(
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
+-- The set bits of a word, counted by adding neighbouring fields in place,
+-- so the count is branch free and needs no native instruction.
+local function bitCount(value: uint64): uint64
+    local twos = value - ((value >> 1ULL) & 0x5555555555555555ULL)
+    local fours = (twos & 0x3333333333333333ULL) + ((twos >> 2ULL) & 0x3333333333333333ULL)
+    local bytes = (fours + (fours >> 4ULL)) & 0x0f0f0f0f0f0f0f0fULL
+    local halves = bytes + (bytes >> 8ULL)
+    local words = halves + (halves >> 16ULL)
+
+    return (words + (words >> 32ULL)) & 0x7fULL
+end
+
 export function popcntI32(
     pc: declare.Static<voidptr>,
     regs: voidptr,
@@ -391,7 +403,7 @@ export function popcntI32(
     frame: voidptr
 ): uint64
     local operand = slots.readIntegerBits(frame, ints, fieldB(pc)) & 0xffffffffULL
-    slots.writeIntegerBits(frame, ints, fieldA(pc), native.popcount(operand))
+    slots.writeIntegerBits(frame, ints, fieldA(pc), bitCount(operand))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
@@ -405,7 +417,7 @@ export function popcntI64(
     frame: voidptr
 ): uint64
     local operand = slots.readIntegerBits(frame, ints, fieldB(pc))
-    slots.writeIntegerBits(frame, ints, fieldA(pc), native.popcount(operand))
+    slots.writeIntegerBits(frame, ints, fieldA(pc), bitCount(operand))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
