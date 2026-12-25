@@ -10,6 +10,8 @@ local imagebytes = require("nupp.compiler.vm.imagebytes")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local coretyping = require("nupp.compiler.vm.coretyping")
 local checkedkinds = require("nupp.compiler.vm.checkedkinds")
+local constructionsites = require("nupp.compiler.vm.constructionsites")
+local typedrecords = require("nupp.compiler.vm.typedrecords")
 const {type Layout as FrameArrayLayout} = require("nupp.compiler.vm.framearrays")
 local framearrays = require("nupp.compiler.vm.framearrays")
 local cst = require("nupp.compiler.syntax.cst")
@@ -510,6 +512,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- each in a register of its class, then a scratch register for each
     -- class's parallel copies.
     local typedClass: {[integer]: string} = typing and typing.classes or {}
+    -- The record constructions it builds as typed objects
+    -- (nupp.compiler.vm.typedrecords), which make a function typed too.
+    local typedPlan: typedrecords.Plan = typedrecords.plan(g, typing and typing.constructions or {}, immediateOperands)
     local intReg: {[integer]: integer} = {}
     local floatReg: {[integer]: integer} = {}
     local intCount: integer = 0
@@ -544,7 +549,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             typedClass, intReg, floatReg, intCount, floatCount = {}, {}, {}, 0, 0
         end
     end
-    local typedValues = next(typedClass) ~= nil
+    local typedValues = next(typedClass) ~= nil or typedPlan.count > 0
     local wrapping: {[integer]: boolean} = typedValues and coretyping.wrapChecked(g) or {}
     -- One scratch register of each class for parallel copies; the float one
     -- and the next also hold the converted operands of a float operation.
@@ -718,6 +723,16 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- typed copies would hide, so it stays untyped.
     if typedValues and (lands or checks) then
         typedClass, intReg, floatReg, intCount, floatCount, typedValues = {}, {}, {}, 0, 0, false
+        typedPlan = typedrecords.Plan(count = 0, at = {})
+    end
+    -- A frame array's table is a table, whatever else might build it.
+    for _, held in ipairs({array, stacked}) do
+        if held ~= nil then
+            local claimed = typedPlan.at[held.block]
+            if claimed ~= nil and claimed[held.start] ~= nil then
+                typedPlan = typedrecords.Plan(count = 0, at = {})
+            end
+        end
     end
     local staged = stagedSlots(g, catalog, callBase, typedClass)
     local instructions, positions, starts, patches, calls = {}, {}, {}, {}, {}
@@ -825,6 +840,43 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local function unboxMade(value: integer, position: integer): nil
         if typedClass[value] ~= nil then
             emit({typedClass[value] == "i" and "UNBOX.I" or "UNBOX.F", register(value), physical(value)}, position)
+        end
+    end
+
+    -- Emits what operation `args` -> `dst` becomes on a typed object
+    -- (nupp.compiler.vm.typedrecords): its allocation, or a field store or
+    -- load at its word. A raw field moves through the scratch register of
+    -- its class where the value it stores or loads is tagged.
+    local function objectAccess(access: typedrecords.Access, args: {integer}, dst: integer?, position: integer): nil
+        local object = access.object
+        local integer = access.word == "I64"
+        local scratchRegister = integer and intScratch or floatScratch
+        local raw = integer and "i" or "f"
+        if access.kind == "new" then
+            emit({object.opcode, physical(dst as integer), object.refs, object.raws, 0}, position)
+        elseif access.kind == "store" then
+            local class = "." .. object.class:upper()
+            local from = args[3]
+            if access.word == "V" then
+                emit({"STOREF.V" .. class, physical(args[1]), valueIn(from, position), access.offset}, position)
+            elseif typedClass[from] == raw then
+                emit({"STOREF." .. access.word .. class, physical(args[1]), register(from), access.offset}, position)
+            else
+                emit({integer and "UNBOX.I" or "UNBOX.F", scratchRegister, valueIn(from, position)}, position)
+                emit({"STOREF." .. access.word .. class, physical(args[1]), scratchRegister, access.offset}, position)
+            end
+        elseif access.kind == "load" then
+            local into = dst as integer
+            if access.word == "V" then
+                emit({"LOADF.V", physical(into), physical(args[1]), access.offset}, position)
+                unboxMade(into, position)
+            elseif typedClass[into] == raw then
+                emit({"LOADF." .. access.word, register(into), physical(args[1]), access.offset}, position)
+            else
+                emit({"LOADF." .. access.word, scratchRegister, physical(args[1]), access.offset}, position)
+                emit({integer and "BOX.I" or "BOX.F", physical(into), scratchRegister}, position)
+                unboxMade(into, position)
+            end
         end
     end
 
@@ -1032,11 +1084,17 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     for blockIndex, block in ipairs(g.blocks) do
         local nextBlock = g.blocks[blockIndex + 1]
         local following: integer? = nextBlock and nextBlock.id or nil
+        local typedObjects = typedPlan.at[block.id]
         local objects = array and array.block == block.id and array or nil
         local data = stacked and stacked.block == block.id and stacked or nil
         starts[block.id] = #instructions + 1
         for at, op in ipairs(block.op) do
             local args, dst, position = block.args[at], block.dst[at], block.pos[at]
+            local access = typedObjects and typedObjects[at] or nil
+            if access ~= nil then
+                objectAccess(access, args, dst, position)
+                continue
+            end
             if typedOperation(op, args, dst, position) then
                 continue
             end
@@ -1641,6 +1699,7 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
             local checked = owners as {any}
             local owner = checked[(g.programOwner as integer) + 1]
             typing = {
+                constructions = constructionsites.of(g),
                 classes = coretyping.classes(
                     g,
                     owner,
