@@ -243,8 +243,10 @@ export function install(c: state.Checker): Ops
                     return
                 end
             end
-            for _, child in ipairs(syntaxview.children(view, node)) do
-                walk(child)
+            for _, child in ipairs(syntaxview.items(view, node)) do
+                if not syntaxview.isToken(child) then
+                    walk(child)
+                end
             end
         end
 

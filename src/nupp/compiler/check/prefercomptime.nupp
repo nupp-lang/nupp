@@ -50,8 +50,10 @@ local function worthwhile(view: View, node): boolean
         if F.Funcbody.is(view, value) or F.Shortfn.is(view, value) or F.FuncExpr.is(view, value) then
             return
         end
-        for _, child in ipairs(syntaxview.children(view, value)) do
-            walk(child)
+        for _, child in ipairs(syntaxview.items(view, value)) do
+            if not syntaxview.isToken(child) then
+                walk(child)
+            end
         end
     end
 

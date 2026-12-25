@@ -109,9 +109,11 @@ local function returnsAValue(view: View, body: any): boolean
     if F.ReturnStmt.is(view, body) and #(F.ReturnStmt.exprs(view, body) or {}) > 0 then
         return true
     end
-    for _, child in ipairs(syntaxview.children(view, body)) do
-        if returnsAValue(view, child) then
-            return true
+    for _, child in ipairs(syntaxview.items(view, body)) do
+        if not syntaxview.isToken(child) then
+            if returnsAValue(view, child) then
+                return true
+            end
         end
     end
 
@@ -210,8 +212,10 @@ local function ownBindings(view: View, body: any): any
                 remember(name)
             end
         end
-        for _, child in ipairs(syntaxview.children(view, node)) do
-            walk(child)
+        for _, child in ipairs(syntaxview.items(view, node)) do
+            if not syntaxview.isToken(child) then
+                walk(child)
+            end
         end
     end
 
@@ -262,8 +266,10 @@ local function writesOutward(view: View, body: any): boolean
         elseif F.CompoundAssign.is(view, node) then
             judge(F.CompoundAssign.target(view, node))
         end
-        for _, child in ipairs(syntaxview.children(view, node)) do
-            walk(child)
+        for _, child in ipairs(syntaxview.items(view, node)) do
+            if not syntaxview.isToken(child) then
+                walk(child)
+            end
         end
     end
 

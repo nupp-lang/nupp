@@ -43,8 +43,10 @@ local function walk(view: syntaxview.View, node: any, visit: function(any): nil,
         return
     end
     visit(node)
-    for _, child in ipairs(syntaxview.children(view, node)) do
-        walk(view, child, visit, lint)
+    for _, child in ipairs(syntaxview.items(view, node)) do
+        if not syntaxview.isToken(child) then
+            walk(view, child, visit, lint)
+        end
     end
 end
 

@@ -77,10 +77,12 @@ local function raisesAt(c: state.Checker, node: any): any
             return tok
         end
     end
-    for _, child in ipairs(syntaxview.children(view, node)) do
-        local at = raisesAt(c, child)
-        if at then
-            return at
+    for _, child in ipairs(syntaxview.items(view, node)) do
+        if not syntaxview.isToken(child) then
+            local at = raisesAt(c, child)
+            if at then
+                return at
+            end
         end
     end
 

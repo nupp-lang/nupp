@@ -121,8 +121,10 @@ export function install(c: state.Checker): Ops
                     end
                 end
             end
-            for _, child in ipairs(syntaxview.children(view, node)) do
-                walk(child)
+            for _, child in ipairs(syntaxview.items(view, node)) do
+                if not syntaxview.isToken(child) then
+                    walk(child)
+                end
             end
         end
 
@@ -258,9 +260,11 @@ export function install(c: state.Checker): Ops
                     return false
                 end
             end
-            for _, child in ipairs(syntaxview.children(view, node)) do
-                if not walk(child, root) then
-                    return false
+            for _, child in ipairs(syntaxview.items(view, node)) do
+                if not syntaxview.isToken(child) then
+                    if not walk(child, root) then
+                        return false
+                    end
                 end
             end
 
@@ -317,8 +321,10 @@ export function install(c: state.Checker): Ops
                     report(effect, node, why, info, queries)
                 end
             end
-            for _, child in ipairs(syntaxview.children(view, node)) do
-                walk(child, root, effect)
+            for _, child in ipairs(syntaxview.items(view, node)) do
+                if not syntaxview.isToken(child) then
+                    walk(child, root, effect)
+                end
             end
         end
 
