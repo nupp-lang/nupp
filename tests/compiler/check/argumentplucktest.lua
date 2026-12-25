@@ -488,6 +488,7 @@ function M.returnedSafePluckUsesEarlyReturnsWithoutAWrapper()
     testAssert.eq(answer, 11)
 end
 
+-- base-passes: replaces the case that also tested for the method.
 function M.safeReceiverPluckUsesAGuard()
     local answer = run(
         vector .. "\n" .. table.concat(
