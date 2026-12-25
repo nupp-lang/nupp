@@ -1,0 +1,213 @@
+module nupp.runtime.typed.handlers.alloc
+
+--[[
+Allocation, one opcode for each storage class that allocates
+(specs/design/planning/rewrite-core/placement-and-collector.md#storage-classes),
+which the checker's placement chose and the opcode carries, so every tier
+honors it. Each places its object in its own storage
+(nupp.runtime.core.typedstorage): a frame object on the values data stack,
+freed when the frame returns; a region object there too, above the mark
+`REGION.OPEN` took, freed at once by `REGION.CLOSE`; an owned object in a host
+block `DROP` frees at its cleanup; and a collected object on today's heap, the
+only one that may collect, and so the only safepoint. `b` and `c` are the
+object's reference and raw words and `d` its type, whose layout description
+they are until the image carries one.
+
+A frame, region or owned allocation the storage has no room for panics.
+]]
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const values = require("nupp.runtime.vm.values")
+const ops = require("nupp.runtime.core.guestops")
+const context = require("nupp.runtime.core.context")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const guestscope = require("nupp.runtime.core.guestscope")
+const typedstorage = require("nupp.runtime.core.typedstorage")
+local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+
+--- Value slot `a` holding a frame object, freed when this frame returns.
+export const NEW_FRAME = declare.family({
+    name = "NEW",
+    suffix = "FRAME",
+    operands = {a = "out v", b = "n", c = "n", d = "k"},
+    allocates = false,
+    suspends = false,
+    pool = "type"
+})
+
+--- Value slot `a` holding a region object, freed when the region open around it closes.
+export const NEW_REGION = declare.family({
+    name = "NEW",
+    suffix = "REGION",
+    operands = {a = "out v", b = "n", c = "n", d = "k"},
+    allocates = false,
+    suspends = false,
+    pool = "type"
+})
+
+--- Value slot `a` holding an owned object of `c` raw words, freed by its `DROP`.
+export const NEW_OWNED = declare.family({
+    name = "NEW",
+    suffix = "OWNED",
+    operands = {a = "out v", c = "n", d = "k"},
+    allocates = false,
+    suspends = false,
+    pool = "type"
+})
+
+--- Value slot `a` holding a collected object.
+export const NEW_GC = declare.family({
+    name = "NEW",
+    suffix = "GC",
+    operands = {a = "out v", b = "n", c = "n", d = "k"},
+    allocates = true,
+    suspends = false,
+    pool = "type"
+})
+
+--- Integer slot `a` holding the mark a region opens at.
+export const REGION_OPEN = declare.family({
+    name = "REGION",
+    suffix = "OPEN",
+    operands = {a = "out i"},
+    allocates = false,
+    suspends = false
+})
+
+--- Closes the region whose mark integer slot `a` holds, freeing its objects.
+export const REGION_CLOSE = declare.family({
+    name = "REGION",
+    suffix = "CLOSE",
+    operands = {a = "i"},
+    allocates = false,
+    suspends = false
+})
+
+--- Frees the owned object in value slot `a`, which then holds nil: the
+--- cleanup of an affine value, run once.
+export const DROP = declare.family({name = "DROP", operands = {a = "v"}, allocates = false, suspends = false})
+
+export function newFrame(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local object = typedstorage.frameObject(ctx, native.word(fieldB(pc)), native.word(fieldC(pc)))
+    if object == 0ULL then
+        guesterrors.fault(ctx, guestscope.FAULT_STORAGE, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    slots.writeValue(frame, regs, fieldA(pc), object)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function newRegion(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local object = typedstorage.regionObject(ctx, native.word(fieldB(pc)), native.word(fieldC(pc)))
+    if object == 0ULL then
+        guesterrors.fault(ctx, guestscope.FAULT_STORAGE, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    slots.writeValue(frame, regs, fieldA(pc), object)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function newOwned(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local object = typedstorage.ownedObject(ctx, native.word(fieldC(pc)))
+    if object == 0ULL then
+        guesterrors.fault(ctx, guestscope.FAULT_STORAGE, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    slots.writeValue(frame, regs, fieldA(pc), object)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function newGc(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeValue(
+        frame,
+        regs,
+        fieldA(pc),
+        typedstorage.collectedObject(ctx, native.word(fieldB(pc)), native.word(fieldC(pc)))
+    )
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function regionOpen(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeIntegerBits(frame, ints, fieldA(pc), typedstorage.openRegion(ctx))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function regionClose(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if typedstorage.closeRegion(ctx, slots.readIntegerBits(frame, ints, fieldA(pc))) ~= 1ULL then
+        guesterrors.fault(ctx, guestscope.FAULT_STORAGE, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function drop(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    typedstorage.releaseOwned(ctx, slots.readValue(frame, regs, fieldA(pc)))
+    slots.writeValue(frame, regs, fieldA(pc), values.NIL)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end

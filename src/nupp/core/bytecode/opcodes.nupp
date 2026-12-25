@@ -812,6 +812,540 @@ export const LIST: {
         suspends = false,
         role = "plain",
         pool = "type"
+    },
+    {
+        name = "LOADF.I64",
+        constant = "LOADF_I64",
+        number = 69,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LOADF.F64",
+        constant = "LOADF_F64",
+        number = 70,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "f", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LOADF.V",
+        constant = "LOADF_V",
+        number = 71,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "STOREF.I64.GC",
+        constant = "STOREF_I64_GC",
+        number = 72,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "store.gc",
+        pool = ""
+    },
+    {
+        name = "STOREF.F64.GC",
+        constant = "STOREF_F64_GC",
+        number = 73,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "f", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "store.gc",
+        pool = ""
+    },
+    {
+        name = "STOREF.V.GC",
+        constant = "STOREF_V_GC",
+        number = 74,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "store.gc",
+        pool = ""
+    },
+    {
+        name = "STOREF.I64.FRAME",
+        constant = "STOREF_I64_FRAME",
+        number = 75,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "store.frame",
+        pool = ""
+    },
+    {
+        name = "STOREF.F64.FRAME",
+        constant = "STOREF_F64_FRAME",
+        number = 76,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "f", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "store.frame",
+        pool = ""
+    },
+    {
+        name = "STOREF.V.FRAME",
+        constant = "STOREF_V_FRAME",
+        number = 77,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "store.frame",
+        pool = ""
+    },
+    {
+        name = "STOREF.I64.REGION",
+        constant = "STOREF_I64_REGION",
+        number = 78,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "store.region",
+        pool = ""
+    },
+    {
+        name = "STOREF.F64.REGION",
+        constant = "STOREF_F64_REGION",
+        number = 79,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "f", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "store.region",
+        pool = ""
+    },
+    {
+        name = "STOREF.V.REGION",
+        constant = "STOREF_V_REGION",
+        number = 80,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "store.region",
+        pool = ""
+    },
+    {
+        name = "STOREF.I64.OWNED",
+        constant = "STOREF_I64_OWNED",
+        number = 81,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "store.owned",
+        pool = ""
+    },
+    {
+        name = "STOREF.F64.OWNED",
+        constant = "STOREF_F64_OWNED",
+        number = 82,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "f", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "store.owned",
+        pool = ""
+    },
+    {
+        name = "SPANLEN",
+        constant = "SPANLEN",
+        number = 83,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "span.count",
+        pool = ""
+    },
+    {
+        name = "SPANGET.I64.BOUNDS",
+        constant = "SPANGET_I64_BOUNDS",
+        number = 84,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "element",
+        pool = ""
+    },
+    {
+        name = "SPANGET.F64.BOUNDS",
+        constant = "SPANGET_F64_BOUNDS",
+        number = 85,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "f", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "element",
+        pool = ""
+    },
+    {
+        name = "SPANGET.V.BOUNDS",
+        constant = "SPANGET_V_BOUNDS",
+        number = 87,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "element",
+        pool = ""
+    },
+    {
+        name = "SPANSET.I64.BOUNDS",
+        constant = "SPANSET_I64_BOUNDS",
+        number = 89,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "element",
+        pool = ""
+    },
+    {
+        name = "SPANSET.F64.BOUNDS",
+        constant = "SPANSET_F64_BOUNDS",
+        number = 90,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "f", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "element",
+        pool = ""
+    },
+    {
+        name = "SPANSET.V.BOUNDS",
+        constant = "SPANSET_V_BOUNDS",
+        number = 91,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "v", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "element",
+        pool = ""
+    },
+    {
+        name = "SPANGET.I64.CITED",
+        constant = "SPANGET_I64_CITED",
+        number = 92,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "element.cited",
+        pool = ""
+    },
+    {
+        name = "SPANGET.F64.CITED",
+        constant = "SPANGET_F64_CITED",
+        number = 93,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "f", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "element.cited",
+        pool = ""
+    },
+    {
+        name = "SPANGET.V.CITED",
+        constant = "SPANGET_V_CITED",
+        number = 94,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "element.cited",
+        pool = ""
+    },
+    {
+        name = "SPANSET.I64.CITED",
+        constant = "SPANSET_I64_CITED",
+        number = 95,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "element.cited",
+        pool = ""
+    },
+    {
+        name = "SPANSET.F64.CITED",
+        constant = "SPANSET_F64_CITED",
+        number = 96,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "f", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "element.cited",
+        pool = ""
+    },
+    {
+        name = "SPANSET.V.CITED",
+        constant = "SPANSET_V_CITED",
+        number = 97,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "v", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "element.cited",
+        pool = ""
+    },
+    {
+        name = "NEW.FRAME",
+        constant = "NEW_FRAME",
+        number = 98,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "n", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1},
+            {class = "k", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = "type"
+    },
+    {
+        name = "NEW.REGION",
+        constant = "NEW_REGION",
+        number = 99,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "n", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1},
+            {class = "k", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = "type"
+    },
+    {
+        name = "NEW.OWNED",
+        constant = "NEW_OWNED",
+        number = 105,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1},
+            {class = "k", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = "type"
+    },
+    {
+        name = "NEW.GC",
+        constant = "NEW_GC",
+        number = 106,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "n", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1},
+            {class = "k", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = true,
+        suspends = false,
+        role = "plain",
+        pool = "type"
+    },
+    {
+        name = "REGION.OPEN",
+        constant = "REGION_OPEN",
+        number = 107,
+        extended = false,
+        flow = "next",
+        fields = {{class = "i", mode = "def", offset = 1, bytes = 1}},
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "REGION.CLOSE",
+        constant = "REGION_CLOSE",
+        number = 108,
+        extended = false,
+        flow = "next",
+        fields = {{class = "i", mode = "use", offset = 1, bytes = 1}},
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "DROP",
+        constant = "DROP",
+        number = 109,
+        extended = false,
+        flow = "next",
+        fields = {{class = "v", mode = "use", offset = 1, bytes = 1}},
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
     }
 }
 
