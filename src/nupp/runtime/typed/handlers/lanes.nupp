@@ -15,8 +15,10 @@ const native = require("nupp.runtime.vm.intrinsics")
 --- The bytes of a vector slot.
 export const VECTOR_BYTES: int64 = 16
 
---- The float64 a float32's `bits` hold, exactly: every float32 is one.
-export function widenFloat32(bits: uint64): float64
+--- The bits of the float64 a float32's `bits` hold, exactly: every float32
+--- is one. Bits rather than a float64, since a native leaf takes and returns
+--- only integers.
+export function widenFloat32(bits: uint64): uint64
     local sign = (bits >> 31ULL) << 63ULL
     local exponent = (bits >> 23ULL) & 0xffULL
     local fraction = bits & 0x7fffffULL
@@ -28,13 +30,13 @@ export function widenFloat32(bits: uint64): float64
         result = sign | native.bits(native.unsignedFloat(fraction) * native.fromBits(0x36a0000000000000ULL))
     end
 
-    return native.fromBits(result)
+    return result
 end
 
---- The float32 nearest `value`, ties to even, as the signed 32 bits a lane
---- store takes.
-export function narrowFloat64(value: float64): int64
-    local bits = native.bits(value)
+--- The float32 nearest the float64 whose bits are `value`, ties to even, as
+--- the signed 32 bits a lane store takes.
+export function narrowFloat64(value: uint64): int64
+    local bits = value
     local sign = (bits >> 63ULL) << 31ULL
     local magnitude = bits & 0x7fffffffffffffffULL
     local result: uint64 = 0ULL

@@ -372,36 +372,44 @@ export function addF32x4(
         out,
         0,
         narrowFloat64(
-            widenFloat32(
-                native.word(native.load32(left, 0)) & 0xffffffffULL
-            ) + widenFloat32(native.word(native.load32(right, 0)) & 0xffffffffULL)
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 0)) & 0xffffffffULL)
+                ) + native.fromBits(widenFloat32(native.word(native.load32(right, 0)) & 0xffffffffULL))
+            )
         )
     )
     native.store32(
         out,
         4,
         narrowFloat64(
-            widenFloat32(
-                native.word(native.load32(left, 4)) & 0xffffffffULL
-            ) + widenFloat32(native.word(native.load32(right, 4)) & 0xffffffffULL)
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 4)) & 0xffffffffULL)
+                ) + native.fromBits(widenFloat32(native.word(native.load32(right, 4)) & 0xffffffffULL))
+            )
         )
     )
     native.store32(
         out,
         8,
         narrowFloat64(
-            widenFloat32(
-                native.word(native.load32(left, 8)) & 0xffffffffULL
-            ) + widenFloat32(native.word(native.load32(right, 8)) & 0xffffffffULL)
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 8)) & 0xffffffffULL)
+                ) + native.fromBits(widenFloat32(native.word(native.load32(right, 8)) & 0xffffffffULL))
+            )
         )
     )
     native.store32(
         out,
         12,
         narrowFloat64(
-            widenFloat32(
-                native.word(native.load32(left, 12)) & 0xffffffffULL
-            ) + widenFloat32(native.word(native.load32(right, 12)) & 0xffffffffULL)
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 12)) & 0xffffffffULL)
+                ) + native.fromBits(widenFloat32(native.word(native.load32(right, 12)) & 0xffffffffULL))
+            )
         )
     )
 
@@ -748,36 +756,44 @@ export function subF32x4(
         out,
         0,
         narrowFloat64(
-            widenFloat32(
-                native.word(native.load32(left, 0)) & 0xffffffffULL
-            ) - widenFloat32(native.word(native.load32(right, 0)) & 0xffffffffULL)
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 0)) & 0xffffffffULL)
+                ) - native.fromBits(widenFloat32(native.word(native.load32(right, 0)) & 0xffffffffULL))
+            )
         )
     )
     native.store32(
         out,
         4,
         narrowFloat64(
-            widenFloat32(
-                native.word(native.load32(left, 4)) & 0xffffffffULL
-            ) - widenFloat32(native.word(native.load32(right, 4)) & 0xffffffffULL)
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 4)) & 0xffffffffULL)
+                ) - native.fromBits(widenFloat32(native.word(native.load32(right, 4)) & 0xffffffffULL))
+            )
         )
     )
     native.store32(
         out,
         8,
         narrowFloat64(
-            widenFloat32(
-                native.word(native.load32(left, 8)) & 0xffffffffULL
-            ) - widenFloat32(native.word(native.load32(right, 8)) & 0xffffffffULL)
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 8)) & 0xffffffffULL)
+                ) - native.fromBits(widenFloat32(native.word(native.load32(right, 8)) & 0xffffffffULL))
+            )
         )
     )
     native.store32(
         out,
         12,
         narrowFloat64(
-            widenFloat32(
-                native.word(native.load32(left, 12)) & 0xffffffffULL
-            ) - widenFloat32(native.word(native.load32(right, 12)) & 0xffffffffULL)
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 12)) & 0xffffffffULL)
+                ) - native.fromBits(widenFloat32(native.word(native.load32(right, 12)) & 0xffffffffULL))
+            )
         )
     )
 

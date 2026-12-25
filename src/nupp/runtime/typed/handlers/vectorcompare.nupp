@@ -273,30 +273,30 @@ export function eqF32x4(
     local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
     local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
     local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
-    if widenFloat32(
-        native.word(native.load32(left, 0)) & 0xffffffffULL
-    ) == widenFloat32(native.word(native.load32(right, 0)) & 0xffffffffULL) then
+    if native.fromBits(
+        widenFloat32(native.word(native.load32(left, 0)) & 0xffffffffULL)
+    ) == native.fromBits(widenFloat32(native.word(native.load32(right, 0)) & 0xffffffffULL)) then
         native.store32(out, 0, -1)
     else
         native.store32(out, 0, 0)
     end
-    if widenFloat32(
-        native.word(native.load32(left, 4)) & 0xffffffffULL
-    ) == widenFloat32(native.word(native.load32(right, 4)) & 0xffffffffULL) then
+    if native.fromBits(
+        widenFloat32(native.word(native.load32(left, 4)) & 0xffffffffULL)
+    ) == native.fromBits(widenFloat32(native.word(native.load32(right, 4)) & 0xffffffffULL)) then
         native.store32(out, 4, -1)
     else
         native.store32(out, 4, 0)
     end
-    if widenFloat32(
-        native.word(native.load32(left, 8)) & 0xffffffffULL
-    ) == widenFloat32(native.word(native.load32(right, 8)) & 0xffffffffULL) then
+    if native.fromBits(
+        widenFloat32(native.word(native.load32(left, 8)) & 0xffffffffULL)
+    ) == native.fromBits(widenFloat32(native.word(native.load32(right, 8)) & 0xffffffffULL)) then
         native.store32(out, 8, -1)
     else
         native.store32(out, 8, 0)
     end
-    if widenFloat32(
-        native.word(native.load32(left, 12)) & 0xffffffffULL
-    ) == widenFloat32(native.word(native.load32(right, 12)) & 0xffffffffULL) then
+    if native.fromBits(
+        widenFloat32(native.word(native.load32(left, 12)) & 0xffffffffULL)
+    ) == native.fromBits(widenFloat32(native.word(native.load32(right, 12)) & 0xffffffffULL)) then
         native.store32(out, 12, -1)
     else
         native.store32(out, 12, 0)
@@ -557,30 +557,30 @@ export function ltF32x4(
     local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
     local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
     local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
-    if widenFloat32(
-        native.word(native.load32(left, 0)) & 0xffffffffULL
-    ) < widenFloat32(native.word(native.load32(right, 0)) & 0xffffffffULL) then
+    if native.fromBits(
+        widenFloat32(native.word(native.load32(left, 0)) & 0xffffffffULL)
+    ) < native.fromBits(widenFloat32(native.word(native.load32(right, 0)) & 0xffffffffULL)) then
         native.store32(out, 0, -1)
     else
         native.store32(out, 0, 0)
     end
-    if widenFloat32(
-        native.word(native.load32(left, 4)) & 0xffffffffULL
-    ) < widenFloat32(native.word(native.load32(right, 4)) & 0xffffffffULL) then
+    if native.fromBits(
+        widenFloat32(native.word(native.load32(left, 4)) & 0xffffffffULL)
+    ) < native.fromBits(widenFloat32(native.word(native.load32(right, 4)) & 0xffffffffULL)) then
         native.store32(out, 4, -1)
     else
         native.store32(out, 4, 0)
     end
-    if widenFloat32(
-        native.word(native.load32(left, 8)) & 0xffffffffULL
-    ) < widenFloat32(native.word(native.load32(right, 8)) & 0xffffffffULL) then
+    if native.fromBits(
+        widenFloat32(native.word(native.load32(left, 8)) & 0xffffffffULL)
+    ) < native.fromBits(widenFloat32(native.word(native.load32(right, 8)) & 0xffffffffULL)) then
         native.store32(out, 8, -1)
     else
         native.store32(out, 8, 0)
     end
-    if widenFloat32(
-        native.word(native.load32(left, 12)) & 0xffffffffULL
-    ) < widenFloat32(native.word(native.load32(right, 12)) & 0xffffffffULL) then
+    if native.fromBits(
+        widenFloat32(native.word(native.load32(left, 12)) & 0xffffffffULL)
+    ) < native.fromBits(widenFloat32(native.word(native.load32(right, 12)) & 0xffffffffULL)) then
         native.store32(out, 12, -1)
     else
         native.store32(out, 12, 0)

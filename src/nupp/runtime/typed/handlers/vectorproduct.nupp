@@ -399,36 +399,44 @@ export function mulF32x4(
         out,
         0,
         narrowFloat64(
-            widenFloat32(
-                native.word(native.load32(left, 0)) & 0xffffffffULL
-            ) * widenFloat32(native.word(native.load32(right, 0)) & 0xffffffffULL)
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 0)) & 0xffffffffULL)
+                ) * native.fromBits(widenFloat32(native.word(native.load32(right, 0)) & 0xffffffffULL))
+            )
         )
     )
     native.store32(
         out,
         4,
         narrowFloat64(
-            widenFloat32(
-                native.word(native.load32(left, 4)) & 0xffffffffULL
-            ) * widenFloat32(native.word(native.load32(right, 4)) & 0xffffffffULL)
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 4)) & 0xffffffffULL)
+                ) * native.fromBits(widenFloat32(native.word(native.load32(right, 4)) & 0xffffffffULL))
+            )
         )
     )
     native.store32(
         out,
         8,
         narrowFloat64(
-            widenFloat32(
-                native.word(native.load32(left, 8)) & 0xffffffffULL
-            ) * widenFloat32(native.word(native.load32(right, 8)) & 0xffffffffULL)
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 8)) & 0xffffffffULL)
+                ) * native.fromBits(widenFloat32(native.word(native.load32(right, 8)) & 0xffffffffULL))
+            )
         )
     )
     native.store32(
         out,
         12,
         narrowFloat64(
-            widenFloat32(
-                native.word(native.load32(left, 12)) & 0xffffffffULL
-            ) * widenFloat32(native.word(native.load32(right, 12)) & 0xffffffffULL)
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 12)) & 0xffffffffULL)
+                ) * native.fromBits(widenFloat32(native.word(native.load32(right, 12)) & 0xffffffffULL))
+            )
         )
     )
 
@@ -469,36 +477,44 @@ export function divF32x4(
         out,
         0,
         narrowFloat64(
-            widenFloat32(
-                native.word(native.load32(left, 0)) & 0xffffffffULL
-            ) / widenFloat32(native.word(native.load32(right, 0)) & 0xffffffffULL)
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 0)) & 0xffffffffULL)
+                ) / native.fromBits(widenFloat32(native.word(native.load32(right, 0)) & 0xffffffffULL))
+            )
         )
     )
     native.store32(
         out,
         4,
         narrowFloat64(
-            widenFloat32(
-                native.word(native.load32(left, 4)) & 0xffffffffULL
-            ) / widenFloat32(native.word(native.load32(right, 4)) & 0xffffffffULL)
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 4)) & 0xffffffffULL)
+                ) / native.fromBits(widenFloat32(native.word(native.load32(right, 4)) & 0xffffffffULL))
+            )
         )
     )
     native.store32(
         out,
         8,
         narrowFloat64(
-            widenFloat32(
-                native.word(native.load32(left, 8)) & 0xffffffffULL
-            ) / widenFloat32(native.word(native.load32(right, 8)) & 0xffffffffULL)
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 8)) & 0xffffffffULL)
+                ) / native.fromBits(widenFloat32(native.word(native.load32(right, 8)) & 0xffffffffULL))
+            )
         )
     )
     native.store32(
         out,
         12,
         narrowFloat64(
-            widenFloat32(
-                native.word(native.load32(left, 12)) & 0xffffffffULL
-            ) / widenFloat32(native.word(native.load32(right, 12)) & 0xffffffffULL)
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 12)) & 0xffffffffULL)
+                ) / native.fromBits(widenFloat32(native.word(native.load32(right, 12)) & 0xffffffffULL))
+            )
         )
     )
 
@@ -651,18 +667,24 @@ export function reduceF32x4Add(
 ): uint64
     local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
     local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
-    local sum = widenFloat32(native.word(native.load32(source, 0)) & 0xffffffffULL)
+    local sum = native.fromBits(widenFloat32(native.word(native.load32(source, 0)) & 0xffffffffULL))
     do
-        local bits = narrowFloat64(sum + widenFloat32(native.word(native.load32(source, 1 * 4)) & 0xffffffffULL))
-        sum = widenFloat32(native.word(bits) & 0xffffffffULL)
+        local bits = narrowFloat64(
+            native.bits(sum + native.fromBits(widenFloat32(native.word(native.load32(source, 1 * 4)) & 0xffffffffULL)))
+        )
+        sum = native.fromBits(widenFloat32(native.word(bits) & 0xffffffffULL))
     end
     do
-        local bits = narrowFloat64(sum + widenFloat32(native.word(native.load32(source, 2 * 4)) & 0xffffffffULL))
-        sum = widenFloat32(native.word(bits) & 0xffffffffULL)
+        local bits = narrowFloat64(
+            native.bits(sum + native.fromBits(widenFloat32(native.word(native.load32(source, 2 * 4)) & 0xffffffffULL)))
+        )
+        sum = native.fromBits(widenFloat32(native.word(bits) & 0xffffffffULL))
     end
     do
-        local bits = narrowFloat64(sum + widenFloat32(native.word(native.load32(source, 3 * 4)) & 0xffffffffULL))
-        sum = widenFloat32(native.word(bits) & 0xffffffffULL)
+        local bits = narrowFloat64(
+            native.bits(sum + native.fromBits(widenFloat32(native.word(native.load32(source, 3 * 4)) & 0xffffffffULL)))
+        )
+        sum = native.fromBits(widenFloat32(native.word(bits) & 0xffffffffULL))
     end
     slots.writeFloat(frame, floats, fieldA(pc), sum)
 
