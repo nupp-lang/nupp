@@ -1,8 +1,11 @@
+-- Worker support: argument packing, callable addresses, sendable resolution
+-- and the registration list.
 local check = require("assert")
-local support = require("nupp.workers.internal.support")
+local loader: any = require
+local support: any = loader("nupp.workers.internal.support")
 local M = {}
 
-function M.concatenationKeepsNilPositionsAndAvoidsCopyingUncapturedArguments()
+function M.concatenationKeepsNilPositionsAndAvoidsCopyingUncapturedArguments(): nil
     local arguments = support.pack(nil, "argument", nil)
     check.eq(support.concatenate(support.pack(), arguments), arguments)
     local joined = support.concatenate(support.pack("capture", nil), arguments)
@@ -14,7 +17,7 @@ function M.concatenationKeepsNilPositionsAndAvoidsCopyingUncapturedArguments()
     check.eq(joined.values[5], nil)
 end
 
-function M.callableAddressesPreferDescriptorsThenDeterministicLoadedAliases()
+function M.callableAddressesPreferDescriptorsThenDeterministicLoadedAliases(): nil
     local fn = function()
     end
     local descriptors, scanned, loaded = {}, setmetatable({}, {__mode = "k"}), {}
@@ -36,7 +39,7 @@ function M.callableAddressesPreferDescriptorsThenDeterministicLoadedAliases()
     check.eq(member, "body")
 end
 
-function M.resolutionLoadsModulesAndPrefersTheirOutlinedBodies()
+function M.resolutionLoadsModulesAndPrefersTheirOutlinedBodies(): nil
     local name = "__nupp_worker_support_resolve"
     local public = function()
         return "public"
@@ -58,7 +61,7 @@ function M.resolutionLoadsModulesAndPrefersTheirOutlinedBodies()
     check.matches(reason, "is not a registered sendable function")
 end
 
-function M.delistingHeadMiddleTailAndSingletonIsIdempotent()
+function M.delistingHeadMiddleTailAndSingletonIsIdempotent(): nil
     local scope = {_registered = 0}
     local first, middle, last = {}, {}, {}
     support.enlist(scope, first)
@@ -89,16 +92,16 @@ function M.delistingHeadMiddleTailAndSingletonIsIdempotent()
     check.eq(scope._last, nil)
 end
 
-function M.dedicatedWorkerCopiesItsAdmittedCodeOnce()
-    local recipe = require("nupp.runtime.coderecipe")
-    local service = require("nupp.compiler.pe.backgroundservice")
-    require("helpers.paths")
+function M.dedicatedWorkerCopiesItsAdmittedCodeOnce(): nil
+    local recipe = loader("nupp.runtime.coderecipe")
+    local service = loader("nupp.compiler.pe.backgroundservice")
+    loader("helpers.paths")
     assert(next(recipe.sources) ~= nil, "the caller has admitted source code")
 
     local originalCapture = recipe.capture
     local captures = 0
     recipe.capture = function()
-        captures = captures + 1
+        captures += 1
         return originalCapture()
     end
     local ok, answers = pcall(service.session, {})
@@ -110,10 +113,10 @@ function M.dedicatedWorkerCopiesItsAdmittedCodeOnce()
 end
 
 -- base-passes: Restoring a checkpoint must keep replaying its admitted code.
-function M.restoredWorkerIncludesItsAdmittedCode()
-    local recipe = require("nupp.runtime.coderecipe")
-    local lanes = require("nupp.runtime.workerlanes")
-    local workers = require("nupp.runtime.provider.coreworkers")
+function M.restoredWorkerIncludesItsAdmittedCode(): nil
+    local recipe = loader("nupp.runtime.coderecipe")
+    local lanes = loader("nupp.runtime.workerlanes")
+    local workers = loader("nupp.runtime.provider.coreworkers")
 
     local pending = {}
     local continuation = "saved worker continuation"
@@ -126,10 +129,18 @@ function M.restoredWorkerIncludesItsAdmittedCode()
     recipe.sources[moduleName] = {path = "restore-probe.lua", entry = 1, module = true}
 
     recipe.capture = function()
-        captures = captures + 1
+        captures += 1
         return {chunks = {}, sources = recipe.sources}
     end
-    lanes.request = function(moduleName, member, arguments, _, _, _, includeAdmittedCode)
+    lanes.request = function(
+        moduleName: any,
+        member: any,
+        arguments: any,
+        _: any,
+        _: any,
+        _: any,
+        includeAdmittedCode: any
+    )
         check.eq(arguments.values[3], nil)
         check.eq(arguments.values[4], continuation)
         -- Inspect serialization without moving the channel endpoints or starting a

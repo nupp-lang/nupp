@@ -361,7 +361,7 @@
     {"suite": "vmspanwritetest", "path": "tests/vmspanwritetest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "warntest", "path": "tests/stdlib/warn/warntest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "workerreporttest", "path": "tests/workerreporttest.lua", "outcome": "passed", "tests": 6, "passed": 6, "failed": 0},
-    {"suite": "workersupporttest", "path": "tests/stdlib/coroutine/workersupporttest.lua", "outcome": "passed", "tests": 4, "passed": 4, "failed": 0},
+    {"suite": "workersupporttest", "path": "tests/stdlib/coroutine/workersupporttest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "worktreetest", "path": "tests/tools/repository/worktreetest.lua", "outcome": "passed", "tests": 1, "passed": 1, "failed": 0}
   ]
 }
