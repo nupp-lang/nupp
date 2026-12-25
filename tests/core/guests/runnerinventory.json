@@ -307,7 +307,7 @@
     {"suite": "spirepresentationtest", "path": "tests/integration/providers/spirepresentationtest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "standardostest", "path": "tests/stdlib/os/standardostest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "standardtabletest", "path": "tests/stdlib/table/standardtabletest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
-    {"suite": "stdlibtest", "path": "tests/integration/stdlib/stdlibtest.lua", "outcome": "no-report", "cause": "nupp: tests/integration/stdlib/stdlibtest.lua: tagged graph: library calls answer one result at tests/integration/stdlib/stdlibtest.lua:2660:5", "first": "nupp: tests/integration/stdlib/stdlibtest.lua: tagged graph: library calls answer one result at tests/integration/stdlib/stdlibtest.lua:2660:5"},
+    {"suite": "stdlibtest", "path": "tests/integration/stdlib/stdlibtest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "storetest", "path": "tests/stdlib/types/storetest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "streamadapterstest", "path": "tests/stdlib/io/streamadapterstest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "stringbuffernamespacetest", "path": "tests/stdlib/string/stringbuffernamespacetest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},

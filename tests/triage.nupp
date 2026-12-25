@@ -420,7 +420,11 @@ sqlitefacadetest              | port        | -                     | the standa
 sqliteheadertest              | port        | -                     | the tools: The SQLite declarations the native core binds by hand (`nupp.runtime.core.sqlitecodec`) against the pinned header, as `nupp import-c` reads it; drop the process starts a direct call can replace
 standardostest                | keep        | -                     | the standard library: file operations remain usable without a clock provider; preserves the host table and caches immutable system info
 standardtabletest             | keep        | -                     | the standard library: keeps the host table and existing move; forced absence preserves overlap destination and missing values
-stdlibtest                    | port        | -                     | integration: digest finalization consumes but checksum reads do not; every standard owner closes through own drop alone; drop the process starts a direct call can replace
+stdlibbrowsereffectstest      | keep        | -                     | integration: the browser host's GPU resources, effect dispatch, responses and suspension sources release or refuse cancelled and malformed work
+stdlibbrowsertest             | keep        | -                     | integration: the browser and native host providers' HTTP, files, crypto, system and time reject malformed host values before they take effect
+stdlibiotest                  | keep        | -                     | integration: URI, path, process and popen types, native features, and public resources that hide their machinery
+stdlibsurfacestest            | keep        | -                     | integration: bundled standard surfaces, pure libraries, bitsets, keysets, open files, buffers and UTF-8
+stdlibtest                    | keep        | -                     | integration: owners close through own drop alone, readers take their cursor, and the string, math, select, pairs, table and require typing hold
 storetest                     | keep        | -                     | the standard library: Behavioral tests for types keys and stores, and the checker fixtures that hold a key to its value type
 streamadapterstest            | keep        | -                     | round trips every c scalar; moves raw bytes and tracks the cursor
 stringbuffernamespacetest     | keep        | -                     | the standard library: the retired namespace is not declared; the canonical buffer works without a require
