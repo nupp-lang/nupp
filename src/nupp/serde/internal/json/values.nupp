@@ -63,7 +63,7 @@ unselected fields are omitted:
 ```nupp
 const json = serde.json
 
-local source = '[{"id": 1, "role": "admin", "profile": {"name": "Ada", "age": 36}}]'
+local source = "[{\"id\": 1, \"role\": \"admin\", \"profile\": {\"name\": \"Ada\", \"age\": 36}}]"
 local users, reason = json.pull(source, json.arrayof({id = true, profile = {name = true}}))
 ```
 
@@ -111,8 +111,8 @@ local record User
     id: uint32
 end
 local users = serde.binding(User)
-local value = json.decode(users, '{"id":41}')
-assert(json.encode(users, value) == '{"id":41}')
+local value = json.decode(users, [=[{"id":41}]=])
+assert(json.encode(users, value) == [=[{"id":41}]=])
 ```
 
 See [serde.md](docs/learn/runtime/data/serde.md) for mappings, documents, and

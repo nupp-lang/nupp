@@ -101,7 +101,7 @@ end
 
 function M.realPhysicalScalarWitnessesCallTheActualCanonicalFactory()
     local kinds = {"uint8", "int8", "uint16", "int16", "uint32", "int32", "uint64", "int64", "float32", "float64"}
-    local lines = {"local ffi=require('ffi')"}
+    local lines = {"local ffi=require(\"ffi\")"}
     for index, kind in ipairs(kinds) do
         lines[
             #lines + 1
@@ -133,7 +133,7 @@ end
 
 function M.scalarWitnessesSurviveCompleteProgramAndExecutableValidation()
     local described = catalog(
-        fixture([[local ffi=require('ffi')
+        fixture([[local ffi=require("ffi")
 export function entry(): ctype<uint32> return ffi.typeof<uint32>() end]])
     )
     local complete = program.compile(described, route.profile())
@@ -145,7 +145,7 @@ end
 
 function M.syntheticScalarCallsitesRetainTheirSourceOwnerAndFactory()
     local described = catalog(
-        fixture([[local ffi=require('ffi')
+        fixture([[local ffi=require("ffi")
 export function entry(): ctype<uint16> return ffi.typeof<uint16>() end]])
     )
     local _, witness = next(described.scalartypes.witnesses)
@@ -232,7 +232,7 @@ end
 
 function M.scalarExecutableImportsRejectForeignTargetsAndChangedSourceSites()
     local described = catalog(
-        fixture([[local ffi=require('ffi')
+        fixture([[local ffi=require("ffi")
 export function entry(): ctype<uint32> return ffi.typeof<uint32>() end]])
     )
     local complete = program.compile(described, route.profile())
@@ -301,7 +301,7 @@ end
 function M.scalarWitnessesKeepSingleResultSemanticsWhenAdjustedOrDiscarded()
     compile(
         fixture(
-            [[local ffi=require('ffi')
+            [[local ffi=require("ffi")
 export function entry(): ctype<uint32>
  ffi.typeof<uint16>()
  local first, unused = ffi.typeof<uint32>()
@@ -319,17 +319,17 @@ export function entry(): ctype<uint8*> return ffi.typeof<uint8*>() end]],
         [[local ffi=require("ffi")
 local function touch(): integer return 1 end
 export function entry(): ctype<uint16> return ffi.typeof<uint16>(touch()) end]],
-        [[local ffi=require('ffi')
+        [[local ffi=require("ffi")
 export function entry(): integer return ffi.sizeof<uint16>() end]],
-        [[local ffi=require('ffi')
+        [[local ffi=require("ffi")
 export function entry(): ctype<uint16>
  local size=ffi.sizeof<uint16>()
  assert(size > 0)
  return ffi.typeof<uint16>()
 end]],
-        [[local ffi=require('ffi')
+        [[local ffi=require("ffi")
 export function entry(name: string): any return ffi.typeof(name) end]],
-        [[local ffi=require('ffi')
+        [[local ffi=require("ffi")
 local struct Row
  value: uint16
 end
@@ -350,9 +350,9 @@ end
 
 function M.shadowedOrUnrelatedNamespacesDoNotAcquireWitnessAuthority()
     local bodies = {
-        [[local ffi={typeof=function<T>(): ctype<T> error('shadow') end}
+        [[local ffi={typeof=function<T>(): ctype<T> error("shadow") end}
 export function entry(): ctype<uint16> return ffi.typeof<uint16>() end]],
-        [[local ffi=require('nupp.runtime.provider.heapstorage')
+        [[local ffi=require("nupp.runtime.provider.heapstorage")
 export function entry(): ctype<uint16> return ffi.typeof<uint16>() end]]
     }
     for _, body in ipairs(bodies) do
@@ -367,7 +367,7 @@ end
 
 function M.witnessAndFactoryMetadataCannotChangeAfterDiscovery()
     local described = catalog(
-        fixture([[local ffi=require('ffi')
+        fixture([[local ffi=require("ffi")
 export function entry(): ctype<uint16> return ffi.typeof<uint16>() end]])
     )
     local _, witness = next(described.scalartypes.witnesses)
@@ -405,13 +405,13 @@ function M.equivalentLiteralsRetainTheirDecodedCheckedImport()
         local _, imported = next(described.scalartypes.imports)
         assert(imported and imported.loader.requiredModule == "ffi" and imported.definition.requiredModule == "ffi")
     end
-    compile(fixture([[local ffi=require 'ffi'
+    compile(fixture([[local ffi=require "ffi"
 export function entry(): ctype<uint32> return ffi.typeof<uint32>() end]]))
 end
 
 function M.mismatchedOrIncompleteLiteralMetadataCannotAcquireAnImport()
     local described = catalog(
-        fixture([[local ffi=require('ffi')
+        fixture([[local ffi=require("ffi")
 export function entry(): ctype<uint16> return ffi.typeof<uint16>() end]])
     )
     local _, imported = next(described.scalartypes.imports)

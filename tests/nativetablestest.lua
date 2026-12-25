@@ -27,14 +27,14 @@ local M = {}
 function M.hashKeysIterateInInsertionOrderAcrossGrowth()
     local order, count = run({
         "local m: {[string]: integer} = {}",
-        "for i = 1, 100 do m['k' .. i] = i end",
-        "for i = 1, 100, 3 do m['k' .. i] = nil end",
-        "for i = 101, 140 do m['k' .. i] = i end",
+        "for i = 1, 100 do m[\"k\" .. i] = i end",
+        "for i = 1, 100, 3 do m[\"k\" .. i] = nil end",
+        "for i = 101, 140 do m[\"k\" .. i] = i end",
         "m.k5 = 500",
         "local order: {string} = {}",
         "local count = 0",
         "for k, v in pairs(m) do order[#order + 1] = k; count = count + 1 end",
-        "return table.concat(order, ','), count",
+        "return table.concat(order, \",\"), count",
     })
     local expected = {}
     for i = 1, 140 do
@@ -52,8 +52,8 @@ function M.nextContinuesFromAnyKeyAndSkipsNilValues()
         "m.a = 1; m.b = 2; m.c = 3; m.d = 4",
         "m.c = nil",
         "local k1 = next(m)",
-        "local k2 = next(m, 'b')",
-        "local k3 = next(m, 'd')",
+        "local k2 = next(m, \"b\")",
+        "local k3 = next(m, \"d\")",
         "local visited = 0",
         "for k in pairs(m) do visited = visited + 1; m[k] = nil end",
         "return k1 as string, k2 as string, k3 as string, visited",
@@ -87,10 +87,10 @@ function M.rehashDropsNilEntriesAndKeepsTheRest()
         "local m: {[string]: any} = {}",
         "m.a = 1; m.b = 2; m.c = 3; m.d = 4; m.e = 5; m.f = 6",
         "m.b = nil; m.d = nil; m.f = nil",
-        "for i = 1, 20 do m['g' .. i] = i end",
+        "for i = 1, 20 do m[\"g\" .. i] = i end",
         "local keys: {string} = {}",
         "for k in pairs(m) do keys[#keys + 1] = k end",
-        "return table.concat(keys, ','), m.b == nil and m.d == nil and m.f == nil",
+        "return table.concat(keys, \",\"), m.b == nil and m.d == nil and m.f == nil",
     })
     local expected = {"a", "c", "e"}
     for i = 1, 20 do
@@ -103,12 +103,12 @@ end
 function M.integerKeysFillTheArrayPartAndMigrateFromTheHash()
     local length, second, third, fifth, sparse = run({
         "local t: {[number]: string} = {}",
-        "t[3] = 'c'",
-        "t[5] = 'e'",
-        "t[2] = 'b'",
-        "t[1] = 'a'",
+        "t[3] = \"c\"",
+        "t[5] = \"e\"",
+        "t[2] = \"b\"",
+        "t[1] = \"a\"",
         "local sparse = #t",
-        "t[4] = 'd'",
+        "t[4] = \"d\"",
         "return #t, t[2], t[3], t[5], sparse",
     })
     testAssert.eq(sparse, 3, "keys contiguous from 1 are the border; a gap stops it")
@@ -151,9 +151,9 @@ end
 function M.negativeZeroIsTheKeyZero()
     local read, overwritten, count = run({
         "local t: {[number]: string} = {}",
-        "t[0] = 'z'",
+        "t[0] = \"z\"",
         "local read = t[-0.0]",
-        "t[-0.0] = 'w'",
+        "t[-0.0] = \"w\"",
         "local count = 0",
         "for _ in pairs(t) do count = count + 1 end",
         "return read, t[0], count",
@@ -169,12 +169,12 @@ function M.floatBooleanAndObjectKeysAreTheirOwnIdentity()
         "local key: {integer} = {}",
         "local other: {integer} = {}",
         "local function f() return 1 end",
-        "t[1.5] = 'half'",
-        "t[2 ^ 53] = 'big'",
-        "t[true] = 'yes'",
-        "t[false] = 'no'",
-        "t[key] = 'table'",
-        "t[f] = 'function'",
+        "t[1.5] = \"half\"",
+        "t[2 ^ 53] = \"big\"",
+        "t[true] = \"yes\"",
+        "t[false] = \"no\"",
+        "t[key] = \"table\"",
+        "t[f] = \"function\"",
         "return t[1.5] as string, t[2 ^ 53] as string, t[true] as string, t[false] as string, t[key] as string, t[other] as string, t[f] as string",
     })
     testAssert.eq(half, "half", "a fractional key")
@@ -190,8 +190,8 @@ function M.int64KeysBeyondTheExactRangeAreKeys()
     local found, other, length = run({
         "local t: {[integer]: string} = {}",
         "local big: integer = 9007199254740993",
-        "t[big] = 'boxed'",
-        "t[big + 1] = 'next'",
+        "t[big] = \"boxed\"",
+        "t[big + 1] = \"next\"",
         "return t[9007199254740993], t[big + 1], #t",
     })
     testAssert.eq(found, "boxed", "an integer a double cannot hold is a key")
@@ -202,14 +202,14 @@ end
 function M.stringKeysAreByContent()
     local long, built, longCount = run({
         "local m: {[string]: integer} = {}",
-        "local long = string.rep('x', 60)",
+        "local long = string.rep(\"x\", 60)",
         "m[long] = 1",
-        "m['a' .. 'b'] = 2",
-        "m[string.rep('y', 60)] = 3",
-        "m[string.rep('x', 60)] = 4",
+        "m[\"a\" .. \"b\"] = 2",
+        "m[string.rep(\"y\", 60)] = 3",
+        "m[string.rep(\"x\", 60)] = 4",
         "local longCount = 0",
         "for _ in pairs(m) do longCount = longCount + 1 end",
-        "return m[string.rep('x', 60)], m.ab, longCount",
+        "return m[string.rep(\"x\", 60)], m.ab, longCount",
     })
     testAssert.eq(long, 4, "a long string built twice is one key")
     testAssert.eq(built, 2, "a concatenated short key reads by name")
@@ -219,9 +219,9 @@ end
 function M.structuralRecordsReadFreshStringsAndSlicesByContent()
     local named, fresh, sliced = run({
         "local record = {field = 37}",
-        "local decode = assert(loadstring('return \"field\"'))",
+        "local decode = assert(loadstring(\"return \\\"field\\\"\"))",
         "local key = decode() as string",
-        "local slice = string.sub('__field__', 3, 7)",
+        "local slice = string.sub(\"__field__\", 3, 7)",
         "local dynamic: any = record",
         "return record.field as integer, dynamic[key] as integer, dynamic[slice] as integer",
     })
@@ -236,13 +236,13 @@ function M.dynamicRecordKeysPreserveAbsentAndNilMetamethods()
         "local record = {field = 37}",
         "local meta = {__index = function(t: any, key: any): string",
         "    count = count + 1",
-        "    if key == nil then return 'nil-key' end",
-        "    return 'missing:' .. tostring(key)",
+        "    if key == nil then return \"nil-key\" end",
+        "    return \"missing:\" .. tostring(key)",
         "end}",
         "local dynamic: any = setmetatable(record, meta)",
         "local function read(key: any): any return dynamic[key] end",
-        "local own = read('field')",
-        "local absent = read('absent')",
+        "local own = read(\"field\")",
+        "local absent = read(\"absent\")",
         "local nilKey = read(nil)",
         "return own as integer, absent as string, nilKey as string, count",
     })
@@ -261,7 +261,7 @@ function M.fieldStoresOnTablesKeepTheirPosition()
         "m.x = 9",
         "local order: {string} = {}",
         "for k in pairs(m) do order[#order + 1] = k end",
-        "return gone as string, table.concat(order, ',')",
+        "return gone as string, table.concat(order, \",\")",
     })
     testAssert.eq(x, nil, "a cleared field reads nil")
     testAssert.eq(order, "x,y,z", "a cleared field written again keeps its first position")
@@ -269,7 +269,7 @@ end
 
 function M.metatablesAnswerAbsentKeysOnly()
     local inherited, own, log, rawValue, viaIndexFn = run({
-        "local base: {[string]: any} = {value = 'base'}",
+        "local base: {[string]: any} = {value = \"base\"}",
         "local written: {string} = {}",
         "local meta: {[string]: any} = {}",
         "meta.__index = base",
@@ -277,9 +277,9 @@ function M.metatablesAnswerAbsentKeysOnly()
         "local obj: {[string]: any} = setmetatable({}, meta)",
         "obj.first = 1",
         "obj.first = 2",
-        "obj['second'] = 3",
-        "local fn: {[string]: any} = setmetatable({}, {__index = function(t: {[string]: any}, k: string): string return 'computed:' .. k end})",
-        "return obj.value as string, obj.first as integer, table.concat(written, ','), rawget(obj, 'value') as string, fn.anything as string",
+        "obj[\"second\"] = 3",
+        "local fn: {[string]: any} = setmetatable({}, {__index = function(t: {[string]: any}, k: string): string return \"computed:\" .. k end})",
+        "return obj.value as string, obj.first as integer, table.concat(written, \",\"), rawget(obj, \"value\") as string, fn.anything as string",
     })
     testAssert.eq(inherited, "base", "__index as a table answers an absent key")
     testAssert.eq(own, 2, "a present key is stored raw")
@@ -293,14 +293,14 @@ function M.setContractReadsMembersThroughTheMetatable()
         "local record View is Set<string>",
         "    count: boolean",
         "end",
-        "function View:__contains(element: string): boolean return element == 'member' end",
+        "function View:__contains(element: string): boolean return element == \"member\" end",
         "function View:__len(): integer return 1 end",
         "function View:__pairs(): (function(any, any): ((string, true) | (nil)), string, nil)",
         "    local function step(name: any, previous: any): ((string, true) | (nil))",
         "        if previous ~= nil then return nil end",
         "        return name as string, true",
         "    end",
-        "    return step, 'member', nil",
+        "    return step, \"member\", nil",
         "end",
         "local function member<T>(set: Set<T>, element: T): boolean",
         "    return table.contains(set, element)",
@@ -318,9 +318,9 @@ function M.setContractReadsMembersThroughTheMetatable()
         "local savedKey = iterator()",
         "local stop = iterator()",
         "local stopped = stop == nil and iterator() == nil",
-        "local ordinary = ''",
+        "local ordinary = \"\"",
         "for key, value in pairs({a = 1, b = 2}) do ordinary = ordinary .. key .. value end",
-        "return member(view, 'member'), table.contains(view, 'count'), contains(view, 'member'),",
+        "return member(view, \"member\"), table.contains(view, \"count\"), contains(view, \"member\"),",
         "    #selected, table.concat(seen, ','), savedKey, stopped, ordinary",
     })
     testAssert.eq(present, true)
@@ -335,15 +335,15 @@ end
 
 function M.setMembershipUsesTheActualMetatable()
     local direct, saved, directKey, savedKey, directReceiver, savedReceiver = run({
-        "local meta = {__metatable = false, __contains = function(_: any, key: any): boolean return key == 'x' end}",
+        "local meta = {__metatable = false, __contains = function(_: any, key: any): boolean return key == \"x\" end}",
         "local subject: any = setmetatable({}, meta)",
         "local library: any = table",
-        "local contains: any = library['contains']",
+        "local contains: any = library[\"contains\"]",
         "local raw: any = {x = true}",
         "local invalid: any = false",
-        "local directReceiver = pcall(function() return table.contains(invalid, 'x') end)",
-        "local savedReceiver = pcall(function() return contains(invalid, 'x') end)",
-        "return table.contains(subject, 'x'), contains(subject, 'x'),",
+        "local directReceiver = pcall(function() return table.contains(invalid, \"x\") end)",
+        "local savedReceiver = pcall(function() return contains(invalid, \"x\") end)",
+        "return table.contains(subject, \"x\"), contains(subject, \"x\"),",
         "    table.contains(raw, nil as any), contains(raw, nil), directReceiver, savedReceiver",
     })
     testAssert.eq(direct, true)
@@ -433,7 +433,7 @@ end
 function M.nilAndNaNKeysAreErrorsAndReadNil()
     local nilOk, nilMessage, nanOk, nanMessage, readNaN = run({
         "local t: {[any]: any} = {}",
-        "t[1] = 'one'",
+        "t[1] = \"one\"",
         "local nilKey: any = nil",
         "local nilOk, nilMessage = pcall(function() t[nilKey] = 1 end)",
         "local nan = 0 / 0",
@@ -454,14 +454,14 @@ function M.storesDuringCollectionKeepTheirValues()
         "for i = 1, 20000 do",
         "    local garbage: {integer} = {i, i + 1, i + 2}",
         "    if i % 7 == 0 then keep[#keep + 1] = garbage end",
-        "    if i % 11 == 0 then names['n' .. i] = garbage end",
+        "    if i % 11 == 0 then names[\"n\" .. i] = garbage end",
         "end",
-        "collectgarbage('collect')",
-        "collectgarbage('collect')",
+        "collectgarbage(\"collect\")",
+        "collectgarbage(\"collect\")",
         "local kept = 0",
         "for i = 1, #keep do local entry = keep[i] as {integer}; if entry[1] == i * 7 and entry[3] == i * 7 + 2 then kept = kept + 1 end end",
         "local hashKept = 0",
-        "for k, v in pairs(names) do if 'n' .. v[1] == k then hashKept = hashKept + 1 end end",
+        "for k, v in pairs(names) do if \"n\" .. v[1] == k then hashKept = hashKept + 1 end end",
         "return kept, hashKept",
     })
     testAssert.eq(kept, math.floor(20000 / 7), "every value stored while cycles ran survives")

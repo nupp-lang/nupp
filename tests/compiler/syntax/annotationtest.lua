@@ -341,7 +341,7 @@ function M.unknownAnnotationsAreErrors()
         "@affine\nlocal interface Owner end",
         "local record Owner\n@terminal close: function(takes self: Owner): nil\nend",
         "@stable\nlocal service = 1",
-        "@spanabi(read = { values = 'count' })\ncdef function old(borrows values: const int32*, count: uint64)",
+        "@spanabi(read = { values = \"count\" })\ncdef function old(borrows values: const int32*, count: uint64)",
     }) do
         testAssert.eq(diagsOf(source), "NUPP2111", source)
     end
@@ -671,7 +671,7 @@ function M.annotationValuesAreCompileTimeConstants()
             "    @annotationvalue",
             "    text: string",
             "end",
-            "local runtime = 'no'",
+            "local runtime = \"no\"",
             "@documentation(runtime)",
             "local record User end",
         },
@@ -1013,7 +1013,7 @@ end
 function M.unsafePreservesOtherRegionRestrictionsAndExits()
     testAssert.eq(checked('@nosuspend do @unsafe coroutine.yield() end'), 'NUPP2701')
     testAssert.eq(checked('@noalloc do @unsafe local value = {} end'), 'NUPP2710')
-    testAssert.eq(checked("@noraise do @unsafe error('failed') end"), 'NUPP2711')
+    testAssert.eq(checked("@noraise do @unsafe error(\"failed\") end"), 'NUPP2711')
     for _, body in ipairs({
         '@unsafe do return 1 end',
         '@unsafe if true then return 1 else return 2 end',
@@ -1029,7 +1029,7 @@ function M.unsafeCannotBypassGpuOrComptimeAdmission()
         local codes_ = checked("@gpu local function f(): number " .. body .. " end")
         assert(codes_:find("NUPP2903", 1, true), codes_)
     end
-    local codes_ = checked("local x = comptime do return @unsafe ffi.new('int[1]') end")
+    local codes_ = checked("local x = comptime do return @unsafe ffi.new(\"int[1]\") end")
     assert(codes_:find("NUPP2410", 1, true), codes_)
 end
 
@@ -1076,7 +1076,7 @@ local function forward(): integer, integer
     return @unsafe pair()
 end
 local c, d = forward()
-return a, b, values[1], values[2], chosen, c, d, table.concat(log, ',')
+return a, b, values[1], values[2], chosen, c, d, table.concat(log, ",")
 ]]
     local codes_, result = checked(source)
     testAssert.eq(codes_, "")

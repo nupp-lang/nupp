@@ -103,7 +103,7 @@ return {
          {source = "src/schema.nupp", output = "app/data/schema.nupp"}}},
 }
 ]],
-        ["src/app/main.nupp"] = "local lib = require('lib.util')\nreturn lib\n",
+        ["src/app/main.nupp"] = "local lib = require(\"lib.util\")\nreturn lib\n",
         ["src/lib/util.nupp"] = "return { answer = 42 }\n",
         ["src/app/data.json"] = "{}\n",
         ["src/schema.nupp"] = "return { version = 1 }\n",
@@ -148,10 +148,10 @@ return {
             "src/app/main.nupp"
         ] = table.concat(
             {
-                "local type Color = 'red' | 'green' | 'blue'",
+                "local type Color = \"red\" | \"green\" | \"blue\"",
                 "local function name(c: Color): string",
-                "    if c == 'red' then",
-                "        return 'r'",
+                "    if c == \"red\" then",
+                "        return \"r\"",
                 "    end",
                 "end",
                 "return { name = name }",
@@ -211,7 +211,7 @@ return {
 ]],
         [
             "src/main.nupp"
-        ] = table.concat({"local lib = require('lib')", "local value: number = lib.answer()", "return value",}, "\n"),
+        ] = table.concat({"local lib = require(\"lib\")", "local value: number = lib.answer()", "return value",}, "\n"),
         ["src/lib.nupp"] = depV1,
     })
 
@@ -245,7 +245,7 @@ return {
             },
             "\n"
         )
-            :gsub("return { answer = answer }", "return { answer = answer, label = 'answer' }")
+            :gsub("return { answer = answer }", "return { answer = answer, label = \"answer\" }")
     )
     local interfaceEdit = {}
     testAssert.eq(project.build(dir, {stats = interfaceEdit}), 0)
@@ -267,7 +267,7 @@ return {
    build = {outDir = "out", entries = {"main"}},
 }
 ]],
-        ["src/main.nupp"] = table.concat({"local lib = require('lib')", "return lib.answer()",}, "\n"),
+        ["src/main.nupp"] = table.concat({"local lib = require(\"lib\")", "return lib.answer()",}, "\n"),
         ["src/lib.nupp"] = lib,
     })
 

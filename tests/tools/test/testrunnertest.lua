@@ -18,7 +18,7 @@ function M.workerCommandQuotesShellMetacharactersInTheCompilerPath()
     package.loaded["nupp.compiler.bundled"] = {
         source = function(relative)
             assert(relative == "/nupp/test/runner.lua", tostring(relative))
-            return "assert(arg[1] == '--json'); assert(arg[2] == '--worker-report=/tmp/report path.json'); return 0"
+            return "assert(arg[1] == \"--json\"); assert(arg[2] == \"--worker-report=/tmp/report path.json\"); return 0"
         end,
     }
 

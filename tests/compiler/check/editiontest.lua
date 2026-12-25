@@ -84,10 +84,10 @@ function M.editionTwoSpellsSizedTypesShort()
 end
 
 function M.aTypeThePackageDeclaresWithABuiltinsLongNameIsThatTypeInEditionTwo()
-    local alias = "local type int32 = string\nlocal name: int32 = 'x'\nreturn name\n"
+    local alias = "local type int32 = string\nlocal name: int32 = \"x\"\nreturn name\n"
     testAssert.eq(#withCode(alias, 2, "NUPP2153"), 0, "no short name is offered for the package's own int32")
     noErrors(alias, 2, "edition 2 reads it as the package's alias")
-    local numbered = "local type number = string\nlocal n: number = 'x'\nreturn n\n"
+    local numbered = "local type number = string\nlocal n: number = \"x\"\nreturn n\n"
     testAssert.eq(#withCode(numbered, 2, "NUPP2152"), 0, "a declared number is no retired number")
     noErrors(numbered, 2, "and is the package's type")
     testAssert.eq(#withCode("local small: int32 = 1\nreturn small\n", 2, "NUPP2153"), 1, "the builtin's name is refused")

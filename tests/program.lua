@@ -69,7 +69,7 @@ local function packedReturns(source, returns)
     end
 
     -- On the first line, so every line keeps its number.
-    local prelude = "local function " .. PACK .. "(...: any): any return {n = select('#', ...), ...} end "
+    local prelude = "local function " .. PACK .. "(...: any): any return {n = select(\"#\", ...), ...} end "
 
     return prelude .. source
 end

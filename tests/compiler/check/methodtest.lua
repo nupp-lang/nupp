@@ -59,13 +59,13 @@ local TASK = table.concat(
 local M = {}
 
 function M.recordMethodsTypeAtCallSites()
-    assertClean(TASK .. "\nlocal t: Task = Task(title = 'test')\nlocal s: string = t:describe()")
+    assertClean(TASK .. "\nlocal t: Task = Task(title = \"test\")\nlocal s: string = t:describe()")
     testAssert.eq(
-        diagsOf(TASK .. "\nlocal t: Task = Task(title = 'test')\nlocal n: number = t:describe()"),
+        diagsOf(TASK .. "\nlocal t: Task = Task(title = \"test\")\nlocal n: number = t:describe()"),
         "NUPP2001:8"
     )
-    testAssert.eq(diagsOf(TASK .. "\nlocal t: Task = Task(title = 'test')\nt:describe(1)"), "NUPP2007:8")
-    testAssert.eq(diagsOf(TASK .. "\nlocal t: Task = Task(title = 'test')\nt:nosuch()"), "NUPP2004:8")
+    testAssert.eq(diagsOf(TASK .. "\nlocal t: Task = Task(title = \"test\")\nt:describe(1)"), "NUPP2007:8")
+    testAssert.eq(diagsOf(TASK .. "\nlocal t: Task = Task(title = \"test\")\nt:nosuch()"), "NUPP2004:8")
 end
 
 function M.selfIsBoundInsideMethods()
@@ -111,7 +111,7 @@ function M.inlineFunctionsNeedSelfToBeMethods()
             "    name: string",
             "",
             "    function greet(): string",
-            "        return 'hello, ' .. self.name",
+            "        return \"hello, \" .. self.name",
             "    end",
             "end",
         },
@@ -149,10 +149,10 @@ function M.inlineFunctionsNeedSelfToBeMethods()
                 {
                     "local interface Greeter",
                     "    function greet(name: string): string",
-                    "        return 'hello, ' .. name",
+                    "        return \"hello, \" .. name",
                     "    end",
                     "end",
-                    "return Greeter.greet('Ada')",
+                    "return Greeter.greet(\"Ada\")",
                 },
                 "\n"
             )
@@ -179,7 +179,7 @@ function M.dottedMembersTakeNoReceiver()
 end
 
 function M.recordMethodsRunAtRuntime()
-    testAssert.eq(run(TASK .. table.concat({"", "local t = Task(title = 'ok')", "return t:describe()",}, "\n")), "ok")
+    testAssert.eq(run(TASK .. table.concat({"", "local t = Task(title = \"ok\")", "return t:describe()",}, "\n")), "ok")
 end
 
 function M.structMethodsDispatchThroughMetatype()
@@ -205,7 +205,7 @@ end
 -- taking those for the expression's own type gave a function the type of
 -- whatever it last called.
 function M.onlyACallExpandsAcrossTargets()
-    local two = table.concat({"local function two(): number, string", "    return 1, 'two'", "end",}, "\n")
+    local two = table.concat({"local function two(): number, string", "    return 1, \"two\"", "end",}, "\n")
     -- the value is the function, not what its body returns
     assertClean(
         two .. "\n" .. table.concat(
@@ -225,7 +225,7 @@ function M.onlyACallExpandsAcrossTargets()
                 "end",
                 "local b = m.Box(one = function(n) return n end, two = function(n) return n, nil end)",
                 "b.one = function(n)",
-                "    if n == 'x' then return b.one(n) end",
+                "    if n == \"x\" then return b.one(n) end",
                 "    return b.two(n)",
                 "end",
                 "b.two = function(n)",
@@ -263,7 +263,7 @@ end
 
 function M.nonCallableDeclarationsUseOrdinaryCallChecks()
     testAssert.eq(
-        diagsOf("local interface I function of(): string return 'ok' end end\nlocal invalid = I()"),
+        diagsOf("local interface I function of(): string return \"ok\" end end\nlocal invalid = I()"),
         "NUPP2005:2"
     )
     testAssert.eq(diagsOf("local prim = string()"), "NUPP2005:1")
@@ -283,20 +283,20 @@ function M.whereRefinementsDecideIsAtRuntime()
                     "local interface Circle is Shape",
                     "   kind: string",
                     "   radius: number",
-                    "   satisfies |self| -> self.kind == 'circle'",
+                    "   satisfies |self| -> self.kind == \"circle\"",
                     "end",
                     "local interface Square is Shape",
                     "   kind: string",
                     "   side: number",
-                    "   satisfies |self| -> self.kind == 'square'",
+                    "   satisfies |self| -> self.kind == \"square\"",
                     "end",
                     "local function area(s: Shape): number",
                     "   if s is Circle then return 3 * s.radius * s.radius end",
                     "   if s is Square then return s.side * s.side end",
                     "   return 0",
                     "end",
-                    "local decoded: Shape = {kind = 'circle', radius = 2} as Shape",
-                    "local other: Shape = {kind = 'square', side = 3} as Shape",
+                    "local decoded: Shape = {kind = \"circle\", radius = 2} as Shape",
+                    "local other: Shape = {kind = \"square\", side = 3} as Shape",
                     "return area(decoded) + area(other)",
                 },
                 "\n"
@@ -315,13 +315,13 @@ function M.whereRefinementsGiveAnInterfaceARuntimeIdentity()
                 {
                     "local interface Tagged",
                     "   tag: string",
-                    "   satisfies |self| -> type(self.tag) == 'string'",
+                    "   satisfies |self| -> type(self.tag) == \"string\"",
                     "end",
                     "local function describe(v: any): string",
-                    "   if v is Tagged then return 'tagged ' .. v.tag end",
-                    "   return 'untagged'",
+                    "   if v is Tagged then return \"tagged \" .. v.tag end",
+                    "   return \"untagged\"",
                     "end",
-                    "return describe({tag = 'x'}) .. '/' .. describe(42)",
+                    "return describe({tag = \"x\"}) .. \"/\" .. describe(42)",
                 },
                 "\n"
             )
@@ -339,12 +339,12 @@ function M.aComputedSubjectIsEvaluatedOnce()
                 {
                     "local interface Tagged",
                     "   tag: string",
-                    "   satisfies |self| -> self.tag == 'x'",
+                    "   satisfies |self| -> self.tag == \"x\"",
                     "end",
                     "local calls = 0",
                     "local function make(): any",
                     "   calls = calls + 1",
-                    "   return {tag = 'x'}",
+                    "   return {tag = \"x\"}",
                     "end",
                     "local hit = make() is Tagged",
                     "return (hit and 10 or 0) + calls",
@@ -364,12 +364,12 @@ function M.refinementTestsKeepShortCircuiting()
             {
                 "local interface A",
                 "   tag: string",
-                "   satisfies |self| -> self.tag == 'x'",
+                "   satisfies |self| -> self.tag == \"x\"",
                 "end",
                 "local reached = 0",
                 "local function subject(): any",
                 "   reached += 1",
-                "   return {tag = 'x'}",
+                "   return {tag = \"x\"}",
                 "end",
                 "local always = true",
                 "local hit = subject() is A or subject() is A",
@@ -399,7 +399,7 @@ function M.aRefinementReachesThroughFieldsSafely()
             "end",
             "local interface Deep",
             "   a: Mid",
-            "   satisfies |self| -> self.a.b.c == 'x'",
+            "   satisfies |self| -> self.a.b.c == \"x\"",
             "end",
         },
         "\n"
@@ -410,7 +410,7 @@ function M.aRefinementReachesThroughFieldsSafely()
             decl .. table.concat(
                 {
                     "",
-                    "local full: any = {a = {b = {c = 'x'}}}",
+                    "local full: any = {a = {b = {c = \"x\"}}}",
                     "local partial: any = {a = {}}",
                     "local n: any = 42",
                     "return (full is Deep and 1 or 0) + (partial is Deep and 10 or 0)",
@@ -500,7 +500,7 @@ function M.aProvenInterfaceNeedsNoTest()
                     "   kind: string",
                     "   radius: number",
                     "end",
-                    "local c = Circle(kind = 'c', radius = 1)",
+                    "local c = Circle(kind = \"c\", radius = 1)",
                     "local maybe: Circle? = c",
                     "local absent: Circle? = nil",
                     "return (c is Shape and 1 or 0) + (maybe is Shape and 2 or 0)",
@@ -521,11 +521,11 @@ function M.aTaggedInterfaceDerivesItsOwnTest()
     local decl = table.concat(
         {
             "local interface Circle",
-            "   kind: 'circle'",
+            "   kind: \"circle\"",
             "   radius: number",
             "end",
             "local interface Square",
-            "   kind: 'square'",
+            "   kind: \"square\"",
             "   side: number",
             "end",
         },
@@ -537,9 +537,9 @@ function M.aTaggedInterfaceDerivesItsOwnTest()
                 {
                     "",
                     -- values nothing here built
-                    "local c: any = {kind = 'circle', radius = 2}",
-                    "local s: any = {kind = 'square', side = 3}",
-                    "local neither: any = {kind = 'triangle'}",
+                    "local c: any = {kind = \"circle\", radius = 2}",
+                    "local s: any = {kind = \"square\", side = 3}",
+                    "local neither: any = {kind = \"triangle\"}",
                     "return (c is Circle and 1 or 0) + (s is Square and 2 or 0)",
                     "   + (c is Square and 100 or 0) + (neither is Circle and 100 or 0)",
                     "   + ((42 as any) is Circle and 100 or 0)",
@@ -556,11 +556,11 @@ function M.aTaggedInterfaceDerivesItsOwnTest()
                 {
                     "",
                     "local interface Odd",
-                    "   kind: 'odd'",
-                    "   satisfies |self| -> self.kind == 'even'",
+                    "   kind: \"odd\"",
+                    "   satisfies |self| -> self.kind == \"even\"",
                     "end",
-                    "local v: any = {kind = 'odd'}",
-                    "local w: any = {kind = 'even'}",
+                    "local v: any = {kind = \"odd\"}",
+                    "local w: any = {kind = \"even\"}",
                     "return (v is Odd and 1 or 0) + (w is Odd and 2 or 0)",
                 },
                 "\n"
@@ -582,13 +582,13 @@ function M.interfacesCarryDefaultBodies()
                     "local interface Greeter",
                     "   name: string",
                     "   function greet(self): string",
-                    "      return 'hello, ' .. self.name",
+                    "      return \"hello, \" .. self.name",
                     "   end",
                     "end",
                     "local record Person is Greeter",
                     "   name: string",
                     "end",
-                    "local p = Person(name = 'Ada')",
+                    "local p = Person(name = \"Ada\")",
                     "return p:greet()",
                 },
                 "\n"
@@ -653,7 +653,7 @@ function M.overridingADefaultIsOptional()
             "local interface Greeter",
             "   name: string",
             "   function greet(self): string",
-            "      return 'hi'",
+            "      return \"hi\"",
             "   end",
             "end",
         },
@@ -668,10 +668,10 @@ function M.overridingADefaultIsOptional()
                     "local record Silent is Greeter",
                     "   name: string",
                     "   function greet(self): string",
-                    "      return '...'",
+                    "      return \"...\"",
                     "   end",
                     "end",
-                    "return (Silent(name = 'x')):greet()",
+                    "return (Silent(name = \"x\")):greet()",
                 },
                 "\n"
             )
@@ -688,10 +688,10 @@ function M.overridingADefaultIsOptional()
                     "   name: string",
                     "   @override",
                     "   function greet(self): string",
-                    "      return 'LOUD'",
+                    "      return \"LOUD\"",
                     "   end",
                     "end",
-                    "return (Loud(name = 'x')):greet()",
+                    "return (Loud(name = \"x\")):greet()",
                 },
                 "\n"
             )
@@ -774,8 +774,8 @@ function M.aDeclaredMemberMustFitTheClaimedContract()
                 "",
                 "local record Fine is Named",
                 "   name: string",
-                "   function describe(self): 'fine'",
-                "      return 'fine'",
+                "   function describe(self): \"fine\"",
+                "      return \"fine\"",
                 "   end",
                 "end",
                 "return Fine",
@@ -809,8 +809,8 @@ function M.subtypeMethodOverridesAreOptionalAndCompatible()
                 "",
                 "local interface Child is Parent",
                 "   @override",
-                "   function convert(self, value: string): 'child'",
-                "      return 'child'",
+                "   function convert(self, value: string): \"child\"",
+                "      return \"child\"",
                 "   end",
                 "end",
             },
@@ -932,8 +932,8 @@ function M.aReadonlyFieldStaysReadonlyUnderAWritableContract()
                     "local record Cell is Mut",
                     "   @readonly value: string",
                     "end",
-                    "local c = Cell(value = 'a')",
-                    "c.value = 'b'",
+                    "local c = Cell(value = \"a\")",
+                    "c.value = \"b\"",
                     "return c",
                 },
                 "\n"
@@ -951,7 +951,7 @@ function M.aReadonlyFieldStaysReadonlyUnderAWritableContract()
                 "local record Wide is RO",
                 "   value: string | integer",
                 "end",
-                "local w = Wide(value = 's')",
+                "local w = Wide(value = \"s\")",
                 "w.value = 1",
                 "return w",
             },
@@ -968,7 +968,7 @@ function M.aFieldCannotStandWhereADefaultIs()
             "local interface Greeter",
             "   name: string",
             "   function greet(self): string",
-            "      return 'hello, ' .. self.name",
+            "      return \"hello, \" .. self.name",
             "   end",
             "end",
         },
@@ -1012,12 +1012,12 @@ function M.aDefaultInheritedTwiceMustBeChosen()
         {
             "local interface A",
             "   function tag(self): string",
-            "      return 'a'",
+            "      return \"a\"",
             "   end",
             "end",
             "local interface B",
             "   function tag(self): string",
-            "      return 'b'",
+            "      return \"b\"",
             "   end",
             "end",
         },
@@ -1037,7 +1037,7 @@ function M.aDefaultInheritedTwiceMustBeChosen()
                     "   n: integer",
                     "   @override",
                     "   function tag(self): string",
-                    "      return 'mine'",
+                    "      return \"mine\"",
                     "   end",
                     "end",
                     "return (Good(n = 1)):tag()",
@@ -1067,7 +1067,7 @@ function M.constructorsRunAndFillEveryField()
                     "        self.balance = self.balance + credit",
                     "    end",
                     "end",
-                    "local a = Account('Hina', 500)",
+                    "local a = Account(\"Hina\", 500)",
                     "a:deposit(20)",
                     "return a.balance",
                 },
@@ -1289,18 +1289,18 @@ function M.genericConstructorsRemainOverloadedAfterInstantiation()
                 {
                     "local record Box<T>",
                     "    value: T",
-                    "    constructor(self, kind: 'value', value: T)",
+                    "    constructor(self, kind: \"value\", value: T)",
                     "        self.value = value",
                     "    end",
-                    "    constructor(self, kind: 'converted', value: T, convert: boolean)",
+                    "    constructor(self, kind: \"converted\", value: T, convert: boolean)",
                     "        self.value = (convert and tostring(value) or value) as T",
                     "    end",
                     "end",
-                    "local text = Box('value', 'ready')",
-                    "local number = Box('converted', 42, true)",
+                    "local text = Box(\"value\", \"ready\")",
+                    "local number = Box(\"converted\", 42, true)",
                     "local textValue: string = text.value",
                     "local numberValue: integer = number.value",
-                    "return text.value .. ':' .. number.value",
+                    "return text.value .. \":\" .. number.value",
                 },
                 "\n"
             )
@@ -1328,8 +1328,8 @@ function M.constructorResultsMayIntroduceAnAffinePolicy()
                     "    end",
                     "end",
                     "do",
-                    "    local file = File('notes.txt')",
-                    "    assert(file:read() == 'notes.txt')",
+                    "    local file = File(\"notes.txt\")",
+                    "    assert(file:read() == \"notes.txt\")",
                     "end",
                     "return closed",
                 },
@@ -1348,18 +1348,18 @@ function M.constructorOverloadsSelectTheirResultPolicy()
                     "local closed = 0",
                     "local record File",
                     "    label: string",
-                    "    constructor(self, kind: 'managed'): affine(File, File.destroy)",
+                    "    constructor(self, kind: \"managed\"): affine(File, File.destroy)",
                     "        self.label = kind",
                     "    end",
-                    "    constructor(self, kind: 'plain'): File",
+                    "    constructor(self, kind: \"plain\"): File",
                     "        self.label = kind",
                     "    end",
                     "    function destroy(takes self): nil",
                     "        closed += 1",
                     "    end",
                     "end",
-                    "do local managed = File('managed') end",
-                    "do local plain = File('plain') end",
+                    "do local managed = File(\"managed\") end",
+                    "do local plain = File(\"plain\") end",
                     "return closed",
                 },
                 "\n"
@@ -1383,7 +1383,7 @@ function M.genericConstructorResultsUseTheInferredInstance()
                     "    function destroy(takes self): nil closed += 1 end",
                     "end",
                     "do",
-                    "    local box = Box('ready')",
+                    "    local box = Box(\"ready\")",
                     "    local text: string = box.value",
                     "end",
                     "return closed",
@@ -1462,7 +1462,7 @@ function M.aConstructorClosesTheLiteralForm()
     assertClean(decl .. "\nlocal a = A(1)")
     -- `constructor` is contextual: a field may still be called one
     assertClean(
-        table.concat({"local record C", "    constructor: string", "end", "local c = C(constructor = 'x')",}, "\n")
+        table.concat({"local record C", "    constructor: string", "end", "local c = C(constructor = \"x\")",}, "\n")
     )
 end
 
@@ -1484,7 +1484,7 @@ function M.fieldDefaultsSeedDirectConstructionAndConstructors()
                 "end",
                 "local left = Settings(1)",
                 "local right = Settings(2)",
-                "left.tags[1] = 'changed'",
+                "left.tags[1] = \"changed\"",
                 "return {flags.active, flags.retries, left.port, right.port, #right.tags, left.tags ~= right.tags}",
             },
             "\n"
@@ -1531,7 +1531,7 @@ function M.aContractIsHeldToTheValueThatFulfilsIt()
         },
         "\n"
     )
-    testAssert.eq(diagsOf(i64 .. "\nsetmetatable(x, {__add = 'not a function'})"), "NUPP2123:6")
+    testAssert.eq(diagsOf(i64 .. "\nsetmetatable(x, {__add = \"not a function\"})"), "NUPP2123:6")
     assertClean(
         i64 .. table.concat(
             {"", "setmetatable(x, {__add = function(a: I64, b: I64): I64", "   return I64(v = a.v + b.v)", "end})",},
@@ -1545,9 +1545,9 @@ end
 function M.aKeyWithNoContractIsHeldToWhatLuaJITDoesWithIt()
     local r = "local record R end\nlocal r = R()\n"
     testAssert.eq(diagsOf(r .. "setmetatable(r, {__mode = 42})"), "NUPP2123:3")
-    testAssert.eq(diagsOf(r .. "setmetatable(r, {__gc = 'soon'})"), "NUPP2123:3")
+    testAssert.eq(diagsOf(r .. "setmetatable(r, {__gc = \"soon\"})"), "NUPP2123:3")
     testAssert.eq(diagsOf(r .. "setmetatable(r, {__index = 42})"), "NUPP2123:3")
-    assertClean(r .. "setmetatable(r, {__index = r, __mode = 'k'})")
+    assertClean(r .. "setmetatable(r, {__index = r, __mode = \"k\"})")
     -- and an unknown key is still a broken contract rather than a field
     testAssert.eq(diagsOf(r .. "setmetatable(r, {__tostirng = tostring})"), "NUPP2118:3")
 end
@@ -1676,7 +1676,7 @@ function M.aContractIsInstalledOnTheRecordsOwnTable()
                 {
                     "",
                     "I64.__tostring = function(self: I64): string",
-                    "   return 'I64(' .. tostring(self.v) .. ')'",
+                    "   return \"I64(\" .. tostring(self.v) .. \")\"",
                     "end",
                     "return tostring(I64(v = 7))",
                 },
@@ -1741,7 +1741,7 @@ function M.aGenericRecordsContractIsInstalledByALiteral()
             box(
                 "function(self, value: T): T"
             ) .. table.concat(
-                {"Box.__call = function<T>(self: Box<T>, value: T): string", "   return 'x'", "end",},
+                {"Box.__call = function<T>(self: Box<T>, value: T): string", "   return \"x\"", "end",},
                 "\n"
             )
         ),
@@ -1774,7 +1774,7 @@ function M.aDeclaredMetamethodIsHeldToItsContract()
         2
     )
     testAssert.eq(
-        diagsOf(box .. "function Box.__call<T>(self: Box<T>, value: T): string\n   return 'x'\nend"),
+        diagsOf(box .. "function Box.__call<T>(self: Box<T>, value: T): string\n   return \"x\"\nend"),
         "NUPP2123:5"
     )
     local v = table.concat(
@@ -1801,7 +1801,7 @@ function M.aDeclaredMetamethodIsHeldToItsContract()
             "\n"
         )
     )
-    testAssert.eq(diagsOf(v .. "function V:__len(): string\n   return 'x'\nend"), "NUPP2123:6")
+    testAssert.eq(diagsOf(v .. "function V:__len(): string\n   return \"x\"\nend"), "NUPP2123:6")
     testAssert.eq(diagsOf(v .. "function V.__add(a: V, b: integer): V\n   return a\nend"), "NUPP2123:6")
 end
 
@@ -1916,7 +1916,7 @@ function M.anOuterMethodOnAGenericRecordReceivesAnInstance()
                     "   default: T",
                     "end",
                     "function Box:describe(): string",
-                    "   return 'box of ' .. tostring(self.default)",
+                    "   return \"box of \" .. tostring(self.default)",
                     "end",
                     "local box = Box(default = 1)",
                     "return box:describe()",
@@ -1985,7 +1985,7 @@ function M.anIndexTableIsHeldToTheMembersItStandsIn()
                 "",
                 "setmetatable(c, {__index = {helper = 42,",
                 "   label = function(self: Counter): string",
-                "      return 'c'",
+                "      return \"c\"",
                 "   end}})",
             },
             "\n"
@@ -2082,7 +2082,7 @@ function M.aPlainCallableFieldDoesNotSatisfyAMethodMember()
                 "      return self.name .. tostring(n)",
                 "   end",
                 "end",
-                "local g: Greeter = Named(name = 'x')",
+                "local g: Greeter = Named(name = \"x\")",
                 "return g:greet(5)",
             },
             "\n"
@@ -2132,7 +2132,7 @@ function M.aBoundedReceiverCarriesItsContractIntoTheRegistrar()
                 {
                     "",
                     "local function newEvent<E is Event>(event: Type<E>): nil",
-                    "   setmetatable(event, {__call = 'not callable'})",
+                    "   setmetatable(event, {__call = \"not callable\"})",
                     "end",
                     "return newEvent",
                 },
@@ -2165,10 +2165,10 @@ function M.multiValueReturnsInAssignments()
     local two = table.concat(
         {
             "local function two(): number, string",
-            "    return 1, 'two'",
+            "    return 1, \"two\"",
             "end",
             "local a: number = 0",
-            "local b: string = ''",
+            "local b: string = \"\"",
         },
         "\n"
     )
@@ -2308,16 +2308,16 @@ function M.constructorsInitializeFieldsOnEveryReturningPath()
     for _, body in ipairs({
         "if flag then self.x = 1 else self.x = 2 end",
         "if flag then self.x = 1; return end; self.x = 2",
-        "if flag then error('stop') end; self.x = 1",
-        "if flag then error('stop') else self.x = 1 end",
+        "if flag then error(\"stop\") end; self.x = 1",
+        "if flag then error(\"stop\") else self.x = 1 end",
         "repeat self.x = 1 until flag",
         "repeat self.x = 1; if flag then break end until flag",
         "while true do self.x = 1; break end",
         "while true do end",
-        "error('stop')",
+        "error(\"stop\")",
         "do self.x = 1 end",
         "goto fill; ::fill:: self.x = 1",
-        "if flag then self.x = 1 elseif not flag then self.x = 2 else error('stop') end",
+        "if flag then self.x = 1 elseif not flag then self.x = 2 else error(\"stop\") end",
     }) do
         assertClean(source(body))
     end

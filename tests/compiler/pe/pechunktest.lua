@@ -534,7 +534,7 @@ end
 ]]
             .. text
             .. "\n",
-            text = "return table.concat(out, ' ')"
+            text = "return table.concat(out, \" \")"
         })
         if answer ~= "string:" .. expected then
             differing[#differing + 1] = name .. ": " .. answer .. " for " .. expected
@@ -646,7 +646,7 @@ function M.aWatchedBodysImplementationHoldsWhatItDoes()
 
     for _, pair in ipairs({
         {"return one(x)", "return two(x)"},
-        {"return require('a.b')", "return require('a.c')"},
+        {"return require(\"a.b\")", "return require(\"a.c\")"},
         {"return 1", "return 1.0"},
         {"return 0.0", "return -0.0"},
         {"return one(x)", "one(x) return nil"},

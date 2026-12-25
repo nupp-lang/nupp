@@ -800,7 +800,7 @@ end
 --- end
 ---
 --- local settings = Settings()
---- assert(settings:debug() == 'Settings { host = "localhost", port = 8080 }')
+--- assert(settings:debug() == [[Settings { host = "localhost", port = 8080 }]])
 --- ```
 ---
 --- #### Write a package provider
@@ -827,14 +827,14 @@ end
 ---         return types.derive.error("Named needs a first field named name", info.reference)
 ---     end
 ---
----     return types.derive.implement{
+---     return types.derive.implement({
 ---         methods = {
----             named = types.derive.forward{
+---             named = types.derive.forward({
 ---                 helper = types.derive.helper(M, "nameValue"),
 ---                 arguments = {types.derive.field(field)},
----             },
+---             }),
 ---         },
----     }
+---     })
 --- end
 ---
 --- @derive(M.derive)

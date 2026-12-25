@@ -19,12 +19,12 @@ local VERSION = 8
 local CHUNKS = {
     {
         name = "literal",
-        text = "return 1 + 2, 'a' .. 'b', nil, true",
+        text = "return 1 + 2, \"a\" .. \"b\", nil, true",
         expected = "boolean:true number:3 string:ab nil:nil boolean:true"
     },
     {
         name = "arguments",
-        text = "local a, b = ...\nreturn a + b, select('#', ...), ...",
+        text = "local a, b = ...\nreturn a + b, select(\"#\", ...), ...",
         arguments = {3, 4, 5},
         expected = "boolean:true number:7 number:3 number:3 number:4 number:5"
     },
@@ -642,7 +642,7 @@ local function denies(a: any): any
             bump()
         end
     end
-    return !a
+    return not a
 end
 local function negates(a: any): string
     local total: integer = 0
@@ -1292,13 +1292,13 @@ return math.type(x), math.type(y), math.type(x + y), math.type(z)
 local record Resource id: integer end
 ]],
         text = [[
-local calls = ''
+local calls = ""
 local function stop(value: Resource): nil
-    calls = calls .. 'stop'
-    error('stop failed')
+    calls = calls .. "stop"
+    error("stop failed")
 end
 local function release(value: Resource): nil
-    calls = calls .. ',release'
+    calls = calls .. ",release"
 end
 local function finish(takes value: Resource): nil
     own.attemptall(value, stop, release)

@@ -52,11 +52,11 @@ end
 local SHAPES = table.concat(
     {
         "local record Circle",
-        "    kind: 'circle'",
+        "    kind: \"circle\"",
         "    radius: number",
         "end",
         "local record Square",
-        "    kind: 'square'",
+        "    kind: \"square\"",
         "    side: number",
         "end",
     },
@@ -75,7 +75,7 @@ function M.theElseOfAnExhaustiveIsChainKeepsTheLastMember()
                 "    elseif v is Square then",
                 "        return v.side",
                 "    else",
-                "        error('unexpected shape ' .. tostring(v.kind))",
+                "        error(\"unexpected shape \" .. tostring(v.kind))",
                 "    end",
                 "end",
                 "return area",
@@ -96,7 +96,7 @@ function M.aStaleFactDoesNotEmptyAType()
                     "    v: string?",
                     "end",
                     "local function poke(target: R): nil",
-                    "    target.v = 'hi'",
+                    "    target.v = \"hi\"",
                     "end",
                     "local r = R(v = nil)",
                     "local holder = {inner = r}",
@@ -214,7 +214,7 @@ function M.aGotoGuardNarrowsLikeABreak()
     assertClean(
         table.concat(
             {
-                "local items: {string?} = {'a', nil, 'c'}",
+                "local items: {string?} = {\"a\", nil, \"c\"}",
                 "for i = 1, 3 do",
                 "    local v = items[i]",
                 "    if v == nil then",
@@ -230,7 +230,7 @@ function M.aGotoGuardNarrowsLikeABreak()
     assertClean(
         table.concat(
             {
-                "local items: {string?} = {'a', nil, 'c'}",
+                "local items: {string?} = {\"a\", nil, \"c\"}",
                 "for i = 1, 3 do",
                 "    local v = items[i]",
                 "    if v == nil then",
@@ -255,7 +255,7 @@ function M.aForwardGotoCarriesItsFactsToTheLabel()
                     "    if flag then",
                     "        goto skip",
                     "    end",
-                    "    x = 'a'",
+                    "    x = \"a\"",
                     "    ::skip::",
                     "    return #x",
                     "end",
@@ -271,14 +271,14 @@ function M.aForwardGotoCarriesItsFactsToTheLabel()
             table.concat(
                 {
                     "local function run(flag: boolean): integer",
-                    "    local x: string? = 'start'",
+                    "    local x: string? = \"start\"",
                     "    do",
                     "        if flag then",
                     "            x = nil",
                     "            goto skip",
                     "        end",
                     "    end",
-                    "    x = 'b'",
+                    "    x = \"b\"",
                     "    ::skip::",
                     "    return #x",
                     "end",
@@ -296,10 +296,10 @@ function M.aForwardGotoCarriesItsFactsToTheLabel()
                 "local function run(flag: boolean): integer",
                 "    local x: string? = nil",
                 "    if flag then",
-                "        x = 'a'",
+                "        x = \"a\"",
                 "        goto skip",
                 "    end",
-                "    x = 'b'",
+                "    x = \"b\"",
                 "    ::skip::",
                 "    return #x",
                 "end",
@@ -377,30 +377,30 @@ function M.aTypedLocalHoldsNilUntilEveryPathAssignsIt()
     -- Declared without a value, a typed local is read as nil until it is assigned.
     testAssert.eq(diagsOf("local x: string\nprint(x:upper())"), "NUPP2207:2")
     testAssert.eq(
-        diagsOf("local x: string\nif #io.cli.args > 5 then\n    x = 'set'\nend\nprint(x:upper())"),
+        diagsOf("local x: string\nif #io.cli.args > 5 then\n    x = \"set\"\nend\nprint(x:upper())"),
         "NUPP2207:5"
     )
-    testAssert.eq(diagsOf("local x: string\nwhile #io.cli.args > 5 do\n    x = 'set'\nend\nprint(#x)"), "NUPP2207:5")
-    testAssert.eq(diagsOf("local x: string\nfor _ = 1, #io.cli.args do\n    x = 'set'\nend\nprint(#x)"), "NUPP2207:5")
+    testAssert.eq(diagsOf("local x: string\nwhile #io.cli.args > 5 do\n    x = \"set\"\nend\nprint(#x)"), "NUPP2207:5")
+    testAssert.eq(diagsOf("local x: string\nfor _ = 1, #io.cli.args do\n    x = \"set\"\nend\nprint(#x)"), "NUPP2207:5")
     -- Every path assigning it is what makes it hold a value.
-    assertClean("local x: string\nif #io.cli.args > 5 then\n    x = 'a'\nelse\n    x = 'b'\nend\nprint(#x)")
-    assertClean("local x: string\nif #io.cli.args > 5 then\n    x = 'a'\nelse\n    return\nend\nprint(#x)")
-    assertClean("local x: string\nrepeat\n    x = 'a'\nuntil true\nprint(#x)")
+    assertClean("local x: string\nif #io.cli.args > 5 then\n    x = \"a\"\nelse\n    x = \"b\"\nend\nprint(#x)")
+    assertClean("local x: string\nif #io.cli.args > 5 then\n    x = \"a\"\nelse\n    return\nend\nprint(#x)")
+    assertClean("local x: string\nrepeat\n    x = \"a\"\nuntil true\nprint(#x)")
     -- An optional annotation admits the nil the declaration leaves there.
     assertClean("local x: string?\nprint(x)")
     -- A closure may run after the assignment, so its read is not known to come first.
-    assertClean("local x: string\nlocal function f(): string\n    return x\nend\nx = 'a'\nprint(f())")
+    assertClean("local x: string\nlocal function f(): string\n    return x\nend\nx = \"a\"\nprint(f())")
 end
 
 function M.nilChecksNarrowThroughFieldPaths()
     assertClean(
         CFG .. table.concat(
-            {"", "local c: Cfg = Cfg(name = 'test')", "if c.port ~= nil then", "    local p: number = c.port", "end",},
+            {"", "local c: Cfg = Cfg(name = \"test\")", "if c.port ~= nil then", "    local p: number = c.port", "end",},
             "\n"
         )
     )
     -- and outside the guard the field is still optional
-    testAssert.eq(diagsOf(CFG .. "\nlocal c: Cfg = Cfg(name = 'test')\nlocal p: number = c.port"), "NUPP2001:6")
+    testAssert.eq(diagsOf(CFG .. "\nlocal c: Cfg = Cfg(name = \"test\")\nlocal p: number = c.port"), "NUPP2001:6")
 end
 
 function M.narrowingSurvivesTheElseBranch()
@@ -408,7 +408,7 @@ function M.narrowingSurvivesTheElseBranch()
         CFG .. table.concat(
             {
                 "",
-                "local c: Cfg = Cfg(name = 'test')",
+                "local c: Cfg = Cfg(name = \"test\")",
                 "if c.port == nil then",
                 "else",
                 "    local p: number = c.port",
@@ -426,7 +426,7 @@ function M.assignmentForgetsWhatWasNarrowed()
             CFG .. table.concat(
                 {
                     "",
-                    "local c: Cfg = Cfg(name = 'test')",
+                    "local c: Cfg = Cfg(name = \"test\")",
                     "if c.port ~= nil then",
                     "    c.port = nil",
                     "    local p: number = c.port",
@@ -439,17 +439,17 @@ function M.assignmentForgetsWhatWasNarrowed()
     )
 end
 
-local SHAPE = "local s: {tag: 'circle', r: number} | {tag: 'rect', w: number} = nil as any"
+local SHAPE = "local s: {tag: \"circle\", r: number} | {tag: \"rect\", w: number} = nil as any"
 
 function M.literalTypesAreWritableInAnnotations()
-    assertClean("local t: 'circle' = 'circle'")
-    testAssert.eq(diagsOf("local t: 'circle' = 'square'"), "NUPP2001:1")
+    assertClean("local t: \"circle\" = \"circle\"")
+    testAssert.eq(diagsOf("local t: \"circle\" = \"square\""), "NUPP2001:1")
 end
 
 function M.discriminantNarrowsAUnionOfShapes()
     assertClean(
         SHAPE .. table.concat(
-            {"", "if s.tag == 'circle' then", "    local r: number = s.r", "else", "    local w: number = s.w", "end",},
+            {"", "if s.tag == \"circle\" then", "    local r: number = s.r", "else", "    local w: number = s.w", "end",},
             "\n"
         )
     )
@@ -460,7 +460,7 @@ end
 function M.discriminantInvertsForInequality()
     assertClean(
         SHAPE .. table.concat(
-            {"", "if s.tag ~= 'circle' then", "    local w: number = s.w", "else", "    local r: number = s.r", "end",},
+            {"", "if s.tag ~= \"circle\" then", "    local w: number = s.w", "else", "    local r: number = s.r", "end",},
             "\n"
         )
     )
@@ -530,7 +530,7 @@ function M.narrowingReachesLaterConjuncts()
         decl .. "\n" .. table.concat(
             {
                 "local function f(a: U, b: U): boolean",
-                "    if a.tag == 'f' and b.tag == 'f' then",
+                "    if a.tag == \"f\" and b.tag == \"f\" then",
                 "        if a.extra and b.extra and not pair(b.extra, a.extra) then",
                 "            return false",
                 "        end",
@@ -569,7 +569,7 @@ function M.noreturnHelperGuardsLikeError()
                 "    error(msg)",
                 "end",
                 "local function use(x: string?): nil",
-                "    if not x then fail('no x') end",
+                "    if not x then fail(\"no x\") end",
                 "    print(#x)",
                 "end",
                 "return {use = use}",
@@ -582,14 +582,14 @@ function M.noreturnHelperGuardsLikeError()
         table.concat(
             {
                 "local function fail(msg: string)",
-                "    if msg == '' then",
-                "        error('empty')",
+                "    if msg == \"\" then",
+                "        error(\"empty\")",
                 "    else",
                 "        error(msg)",
                 "    end",
                 "end",
                 "local function use(x: string?): nil",
-                "    if not x then fail('no x') end",
+                "    if not x then fail(\"no x\") end",
                 "    print(#x)",
                 "end",
                 "return {use = use}",
@@ -606,11 +606,11 @@ function M.noreturnIsNotInferredWhenAPathReturns()
             table.concat(
                 {
                     "local function maybe(msg: string): integer",
-                    "    if msg == '' then return 0 end",
+                    "    if msg == \"\" then return 0 end",
                     "    error(msg)",
                     "end",
                     "local function use(x: string?): nil",
-                    "    if not x then maybe('no x') end",
+                    "    if not x then maybe(\"no x\") end",
                     "    print(#x)",
                     "end",
                     "return {use = use}",
@@ -630,7 +630,7 @@ function M.declaredNeverReturn()
             {
                 "local function bail(code: integer): never",
                 "    print(code)",
-                "    error('bail')",
+                "    error(\"bail\")",
                 "end",
                 "local function use(x: string?): nil",
                 "    if x == nil then bail(1) end",
@@ -647,7 +647,7 @@ function M.declaredNeverReturn()
                 {
                     "local function claims(x: integer): never",
                     "    if x > 0 then return x end",
-                    "    error('no')",
+                    "    error(\"no\")",
                     "end",
                     "return {claims = claims}",
                 },
@@ -668,7 +668,7 @@ function M.errorItselfReturnsNever()
             {
                 "local function pick(s: string?): string",
                 "    if s then return s end",
-                "    return error('missing')",
+                "    return error(\"missing\")",
                 "end",
                 "return {pick = pick}",
             },
@@ -700,7 +700,7 @@ function M.defaultingADeclaredTableKeepsItsStructure()
         OPTS .. table.concat(
             {
                 "local function run(root: string?, opts: Opts?): string?",
-                "    root, opts = root or '.', opts or {}",
+                "    root, opts = root or \".\", opts or {}",
                 "    return opts.output or root",
                 "end",
                 "return {run = run}",
@@ -750,7 +750,7 @@ function M.aLoopBodyWriteIsForgottenAtTheLoopEntry()
         diagsOf(
             table.concat(
                 {
-                    "local x: string? = 'hi'",
+                    "local x: string? = \"hi\"",
                     "local n = 0",
                     "if x ~= nil then",
                     "    while n < 2 do",
@@ -769,7 +769,7 @@ function M.aLoopBodyWriteIsForgottenAtTheLoopEntry()
         diagsOf(
             table.concat(
                 {
-                    "local x: string? = 'hi'",
+                    "local x: string? = \"hi\"",
                     "if x ~= nil then",
                     "    for i = 1, 2 do",
                     "        local s: string = x",
@@ -786,7 +786,7 @@ function M.aLoopBodyWriteIsForgottenAtTheLoopEntry()
         diagsOf(
             table.concat(
                 {
-                    "local x: string? = 'hi'",
+                    "local x: string? = \"hi\"",
                     "local n = 0",
                     "if x ~= nil then",
                     "    repeat",
@@ -810,7 +810,7 @@ function M.aLoopBodyWriteIsForgottenAtTheLoopEntry()
                 "    a: string?",
                 "    b: string?",
                 "end",
-                "local p: Pair = Pair(a = 'x')",
+                "local p: Pair = Pair(a = \"x\")",
                 "if p.a ~= nil then",
                 "    for i = 1, 2 do",
                 "        local s: string = p.a",
@@ -828,7 +828,7 @@ function M.aBackwardGotoRepeatsTheWritesAfterItsLabel()
         diagsOf(
             table.concat(
                 {
-                    "local x: string? = 'hi'",
+                    "local x: string? = \"hi\"",
                     "local n = 0",
                     "if x ~= nil then",
                     "    ::again::",
@@ -856,7 +856,7 @@ function M.aClosureDoesNotKeepANarrowingOfALocalAssignedLater()
                 {
                     "local function outer(): nil",
                     "    local cbs: {function()} = {}",
-                    "    local x: string? = 'hi'",
+                    "    local x: string? = \"hi\"",
                     "    if x ~= nil then",
                     "        cbs[#cbs + 1] = function()",
                     "            local s: string = x",
@@ -878,7 +878,7 @@ function M.aClosureDoesNotKeepANarrowingOfALocalAssignedLater()
             {
                 "local function outer(): nil",
                 "    local cbs: {function()} = {}",
-                "    local x: string? = 'hi'",
+                "    local x: string? = \"hi\"",
                 "    if x ~= nil then",
                 "        cbs[#cbs + 1] = function()",
                 "            local s: string = x",
@@ -900,7 +900,7 @@ function M.aFunctionHandedToACallIsTakenToRun()
         diagsOf(
             table.concat(
                 {
-                    "local x: string? = 'hi'",
+                    "local x: string? = \"hi\"",
                     "local function run(cb: function())",
                     "    cb()",
                     "end",
@@ -918,7 +918,7 @@ function M.aFunctionHandedToACallIsTakenToRun()
         diagsOf(
             table.concat(
                 {
-                    "local x: string? = 'hi'",
+                    "local x: string? = \"hi\"",
                     "if x ~= nil then",
                     "    pcall(function() x = nil end)",
                     "    local s: string = x",
@@ -933,7 +933,7 @@ function M.aFunctionHandedToACallIsTakenToRun()
         diagsOf(
             table.concat(
                 {
-                    "local x: string? = 'hi'",
+                    "local x: string? = \"hi\"",
                     "if x ~= nil and (function() x = nil; return true end)() then",
                     "    local s: string = x",
                     "end",
@@ -951,7 +951,7 @@ function M.aCalleeWritesReachThroughTheFunctionsItCalls()
         diagsOf(
             table.concat(
                 {
-                    "local x: string? = 'hi'",
+                    "local x: string? = \"hi\"",
                     "local function g()",
                     "    x = nil",
                     "end",
@@ -972,7 +972,7 @@ function M.aCalleeWritesReachThroughTheFunctionsItCalls()
         diagsOf(
             table.concat(
                 {
-                    "local x: string? = 'hi'",
+                    "local x: string? = \"hi\"",
                     "local function f(depth: integer)",
                     "    if depth >= 1 then",
                     "        x = nil",
@@ -996,7 +996,7 @@ function M.aCalleeWritesReachThroughTheFunctionsItCalls()
                 {
                     "",
                     "local M = {}",
-                    "local x: Box = Box(f = 'hi')",
+                    "local x: Box = Box(f = \"hi\")",
                     "function M.a(): nil",
                     "    if x.f ~= nil then",
                     "        M.b()",
@@ -1016,7 +1016,7 @@ function M.aCalleeWritesReachThroughTheFunctionsItCalls()
 end
 
 function M.aLongCalleeChainReachesItsFinalWrite()
-    local lines = {"local x: string? = 'hi'"}
+    local lines = {"local x: string? = \"hi\""}
     local count = 70
     for index = 1, count do
         lines[#lines + 1] = "local function f" .. index .. "()"
@@ -1222,7 +1222,7 @@ function M.aFunctionValueReachedThroughAFieldOrReassignedIsRead()
         diagsOf(
             table.concat(
                 {
-                    "local x: string? = 'hi'",
+                    "local x: string? = \"hi\"",
                     "local ops: {clear: function()} = {clear = function() x = nil end}",
                     "if x ~= nil then",
                     "    ops.clear()",
@@ -1238,7 +1238,7 @@ function M.aFunctionValueReachedThroughAFieldOrReassignedIsRead()
         diagsOf(
             table.concat(
                 {
-                    "local x: string? = 'hi'",
+                    "local x: string? = \"hi\"",
                     "local g: function() = function() end",
                     "g = function() x = nil end",
                     "if x ~= nil then",
@@ -1267,7 +1267,7 @@ function M.aMethodThroughAnInterfaceMayWriteTheReceiver()
                     "function Box:clear()",
                     "    self.f = nil",
                     "end",
-                    "local box: Box = Box(f = 'hi')",
+                    "local box: Box = Box(f = \"hi\")",
                     "local i: Clearer = box",
                     "if box.f ~= nil then",
                     "    i:clear()",
@@ -1290,7 +1290,7 @@ function M.aNamedArgumentFindsItsParameter()
                     "local function clear(b: Box)",
                     "    b.f = nil",
                     "end",
-                    "local x: Box = Box(f = 'hi')",
+                    "local x: Box = Box(f = \"hi\")",
                     "if x.f ~= nil then",
                     "    clear(b = x)",
                     "    local s: string = x.f",
@@ -1314,7 +1314,7 @@ function M.aCalleeWriteThroughACopyOfItsParameterReachesTheCaller()
                     "    local me = self",
                     "    me.f = nil",
                     "end",
-                    "local x: Box = Box(f = 'hi')",
+                    "local x: Box = Box(f = \"hi\")",
                     "if x.f ~= nil then",
                     "    x:clear()",
                     "    local s: string = x.f",
@@ -1333,7 +1333,7 @@ function M.aCalleeWriteThroughACopyOfItsParameterReachesTheCaller()
                     "local function clear(b: Box)",
                     "    b.f = nil",
                     "end",
-                    "local x: Box = Box(f = 'hi')",
+                    "local x: Box = Box(f = \"hi\")",
                     "local y = x",
                     "if x.f ~= nil then",
                     "    clear(y)",
@@ -1351,22 +1351,22 @@ function M.aCalleeWriteThroughACopyOfItsParameterReachesTheCaller()
         table.concat(
             {
                 "local record Circle",
-                "    kind: 'circle'",
+                "    kind: \"circle\"",
                 "    radius: number",
                 "    seen: boolean?",
                 "end",
                 "local record Square",
-                "    kind: 'square'",
+                "    kind: \"square\"",
                 "    side: number",
                 "    seen: boolean?",
                 "end",
                 "local function mark(s: Circle | Square)",
                 "    s.seen = true",
                 "end",
-                "local s: Circle | Square = Circle(kind = 'circle', radius = 1)",
+                "local s: Circle | Square = Circle(kind = \"circle\", radius = 1)",
                 "local kind = s.kind",
                 "mark(s)",
-                "if kind == 'circle' then",
+                "if kind == \"circle\" then",
                 "    local r: number = s.radius",
                 "end",
             },
@@ -1383,7 +1383,7 @@ function M.copiesAreFollowedThroughAnnotationsAndCopiesOfCopies()
             BOX .. table.concat(
                 {
                     "",
-                    "local x: Box = Box(f = 'hi')",
+                    "local x: Box = Box(f = \"hi\")",
                     "local y: Box = x",
                     "if x.f ~= nil then",
                     "    y.f = nil",
@@ -1399,7 +1399,7 @@ function M.copiesAreFollowedThroughAnnotationsAndCopiesOfCopies()
         diagsOf(
             table.concat(
                 {
-                    "local x: {f: string?} = {f = 'hi'}",
+                    "local x: {f: string?} = {f = \"hi\"}",
                     "local y = x",
                     "local z = y",
                     "if x.f ~= nil then",
@@ -1416,7 +1416,7 @@ function M.copiesAreFollowedThroughAnnotationsAndCopiesOfCopies()
         diagsOf(
             table.concat(
                 {
-                    "local x: {f: string?} = {f = 'hi'}",
+                    "local x: {f: string?} = {f = \"hi\"}",
                     "local y = x",
                     "if y.f ~= nil then",
                     "    x.f = nil",
@@ -1437,13 +1437,13 @@ function M.aComputedIndexWriteClearsTheDottedFact()
         diagsOf(
             table.concat(
                 {
-                    "local x: {[string]: string?} = {f = 'hi'}",
+                    "local x: {[string]: string?} = {f = \"hi\"}",
                     "if x.f ~= nil then",
-                    "    x['f'] = nil",
+                    "    x[\"f\"] = nil",
                     "    local s: string = x.f",
                     "end",
-                    "local y: {[string]: string?} = {f = 'hi'}",
-                    "local k = 'f'",
+                    "local y: {[string]: string?} = {f = \"hi\"}",
+                    "local k = \"f\"",
                     "if y.f ~= nil then",
                     "    y[k] = nil",
                     "    local s: string = y.f",
@@ -1463,7 +1463,7 @@ function M.aComputedIndexWriteClearsTheDottedFact()
                 "local n: Args = Args()",
                 "n.exprs = {}",
                 "for i = 1, 3 do",
-                "    n.exprs[#n.exprs + 1] = 'x'",
+                "    n.exprs[#n.exprs + 1] = \"x\"",
                 "end",
                 "local first: {string} = n.exprs",
             },
@@ -1482,7 +1482,7 @@ function M.safeNavigationProvesThePathItWalked()
                 "local record Outer",
                 "    inner: Inner?",
                 "end",
-                "local o: Outer? = Outer(inner = Inner(f = 'hi'))",
+                "local o: Outer? = Outer(inner = Inner(f = \"hi\"))",
                 "if o?.inner?.f ~= nil then",
                 "    local s: string = o.inner.f",
                 "end",
@@ -1504,9 +1504,9 @@ function M.safeNavigationProvesThePathItWalked()
                     "local record Outer",
                     "    inner: Inner?",
                     "end",
-                    "local o: Outer? = Outer(inner = Inner(f = 'hi'))",
+                    "local o: Outer? = Outer(inner = Inner(f = \"hi\"))",
                     "if o?.inner == nil then",
-                    "    print('none')",
+                    "    print(\"none\")",
                     "else",
                     "    local i: Inner = o.inner",
                     "end",
@@ -1534,7 +1534,7 @@ function M.ifBindingsHoldTheNonNilValueForTheirArmOnly()
                 "    mixed: string | integer | nil",
                 "end",
                 "local function read(cfg: Cfg, other: Cfg?): integer",
-                "    local port = 'outer'",
+                "    local port = \"outer\"",
                 "    if port = cfg.port then",
                 "        local p: integer = port",
                 "        return p",
@@ -1650,7 +1650,7 @@ end
 function M.aCallThroughAnAliasEndsTheCalleesCapturedFact()
     local prelude = table.concat(
         {
-            "local function get(): string? return 'abc' end",
+            "local function get(): string? return \"abc\" end",
             "local x: string? = get()",
             "local function f(): nil x = nil end",
         },
@@ -1762,8 +1762,8 @@ function M.aCapturedFieldFactReturnsAfterTheClosureIsChecked()
         diagsOf(
             table.concat(
                 {
-                    "local box: {value: string?} = {value = 'x'}",
-                    "local other: {value: string?} = {value = 'y'}",
+                    "local box: {value: string?} = {value = \"x\"}",
+                    "local other: {value: string?} = {value = \"y\"}",
                     "if box.value ~= nil and other.value ~= nil then",
                     "    local function read(): nil",
                     "        local stale: string = box.value",
@@ -1786,7 +1786,7 @@ function M.aCapturedFieldFactReturnsAfterAClosureReplacesItsRoot()
         diagsOf(
             table.concat(
                 {
-                    "local box: {value: string?} = {value = 'x'}",
+                    "local box: {value: string?} = {value = \"x\"}",
                     "if box.value ~= nil then",
                     "    local function reset(): nil",
                     "        box = {value = nil}",

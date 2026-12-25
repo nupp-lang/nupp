@@ -70,9 +70,9 @@ function M.digestFinalizationConsumesButChecksumReadsDoNot()
         local _, diagnostics = diagsOf(
             table.concat(
                 {
-                    "local rolling = bytes.digest('sha256'):create()",
+                    "local rolling = bytes.digest(\"sha256\"):create()",
                     "local result = rolling:" .. finalizer,
-                    "rolling:write('too late')",
+                    "rolling:write(\"too late\")",
                 },
                 "\n"
             )
@@ -88,9 +88,9 @@ function M.digestFinalizationConsumesButChecksumReadsDoNot()
     assertClean(
         table.concat(
             {
-                "local sum = bytes.checksum('crc32c'):create()",
+                "local sum = bytes.checksum(\"crc32c\"):create()",
                 "local before = sum:value()",
-                "sum:write('still open')",
+                "sum:write(\"still open\")",
                 "local after = sum:value()",
             },
             "\n"
@@ -101,12 +101,12 @@ end
 -- Every owner the standard library hands out has a cleanup policy, and
 -- `own.drop` runs it early without adding a public `drop` on each resource.
 local FORMER_DROP_OWNERS = {
-    "local owner = bytes.Buffer.create('bytes')",
-    "local source = bytes.Buffer.create('bytes')\nlocal owner = source:reader()",
-    "local owner = io.Reader.of('abcd'):scalar()",
+    "local owner = bytes.Buffer.create(\"bytes\")",
+    "local source = bytes.Buffer.create(\"bytes\")\nlocal owner = source:reader()",
+    "local owner = io.Reader.of(\"abcd\"):scalar()",
     "local destination = bytes.Buffer.create(); local owner = destination:writer():scalar()",
-    "local owner = io.Reader.of('one'):lines()",
-    "local owner = assert(io.open('input.bin'))",
+    "local owner = io.Reader.of(\"one\"):lines()",
+    "local owner = assert(io.open(\"input.bin\"))",
     "local owner = assert(os.mktemp())",
     "local owner = table.Array.alloc(ffi.typeof<int32>(), 4)",
     "local struct Row\n    x: int32\nend\nlocal owner = table.Array.alloc(ffi.typeof<Row>(), 4)",
@@ -127,7 +127,7 @@ end
 function M.twoLiveReadersOverOneCursorAreRefused()
     local source = table.concat(
         {
-            "local stream = assert(io.net.connect({host = '127.0.0.1', port = 9}))",
+            "local stream = assert(io.net.connect({host = \"127.0.0.1\", port = 9}))",
             "local view = stream:asreader()",
             "local first = stream:read(1)",
             "print(view:read(1), first)",
@@ -139,7 +139,7 @@ function M.twoLiveReadersOverOneCursorAreRefused()
     assertClean(
         table.concat(
             {
-                "local stream = assert(io.net.connect({host = '127.0.0.1', port = 9}))",
+                "local stream = assert(io.net.connect({host = \"127.0.0.1\", port = 9}))",
                 "do",
                 "    local view = stream:asreader()",
                 "    print(view:read(1))",
@@ -152,10 +152,10 @@ function M.twoLiveReadersOverOneCursorAreRefused()
 end
 
 function M.aLineReaderReadTakesNoArguments()
-    local source = "local lines = io.Reader.of('a'):lines()\nprint(lines:read(1))"
+    local source = "local lines = io.Reader.of(\"a\"):lines()\nprint(lines:read(1))"
     local got = diagsOf(source)
     assert(got:find("NUPP", 1, true), "Lines:read takes nothing but the reader: " .. got)
-    assertClean("local lines = io.Reader.of('a'):lines()\nprint(lines:read())")
+    assertClean("local lines = io.Reader.of(\"a\"):lines()\nprint(lines:read())")
 end
 
 -- An invalid argument raises with the prefix every other standard module uses.
@@ -270,7 +270,7 @@ function M.aComputedRequireArgumentIsChecked()
         (
             diagsOf(
                 table.concat(
-                    {"local registry = require('serde.json')", "return require(registry.encodevalue('module.name'))",},
+                    {"local registry = require(\"serde.json\")", "return require(registry.encodevalue(\"module.name\"))",},
                     "\n"
                 )
             )
@@ -282,7 +282,7 @@ function M.aComputedRequireArgumentIsChecked()
         (
             diagsOf(
                 table.concat(
-                    {"local registry = require('serde.json')", "return require(registry.absent('data.json'))",},
+                    {"local registry = require(\"serde.json\")", "return require(registry.absent(\"data.json\"))",},
                     "\n"
                 )
             )
@@ -291,7 +291,7 @@ function M.aComputedRequireArgumentIsChecked()
         "a field no value has is reported inside the call"
     )
     testAssert.eq((diagsOf("local n: integer = 5\nreturn require(n)")), "NUPP2006:2", "require takes a string")
-    testAssert.eq((diagsOf("return require('serde', 'extra')")), "NUPP2007:1", "and takes one of them")
+    testAssert.eq((diagsOf("return require(\"serde\", \"extra\")")), "NUPP2007:1", "and takes one of them")
 end
 
 function M.browserHttpProviderHasAPortableDependencyClosure()
@@ -618,18 +618,18 @@ function M.filesystemNamesAreOsPathsEverywhere()
             {
                 "const http = require(\"io.http\")",
                 "const net = require(\"io.net\")",
-                "const paths = require('io')",
-                "const process = require('io')",
+                "const paths = require(\"io\")",
+                "const process = require(\"io\")",
                 "local function send(where: os.Path): nil",
                 "    local body = http.file(where)",
                 "    local listener = net.listen({path = where})",
                 "    local stream = net.connect({path = where})",
-                "    local child = process.popen({'true'}, {cwd = where})",
+                "    local child = process.popen({\"true\"}, {cwd = where})",
                 "    print(body, listener, stream, child)",
                 "end",
-                "send('/tmp/x')",
-                "send(paths.Path.of('/tmp/x'))",
-                "send((assert(os.appdir('data'))))",
+                "send(\"/tmp/x\")",
+                "send(paths.Path.of(\"/tmp/x\"))",
+                "send((assert(os.appdir(\"data\"))))",
             },
             "\n"
         )
@@ -646,7 +646,7 @@ function M.optionBagsArePlainTables()
                 "const http = require(\"io.http\")",
                 "local options: http.Options = {timeoutms = 5000, maxconnections = 2}",
                 "do local client = http.Client.create(options) end",
-                "do local client = http.Client.create({useragent = 'nupp/1'}) end",
+                "do local client = http.Client.create({useragent = \"nupp/1\"}) end",
             },
             "\n"
         )
@@ -661,7 +661,7 @@ function M.optionBagsArePlainTables()
             {
                 "const net = require(\"io.net\")",
                 "const tls = require(\"io.net\")",
-                "local stream = assert(net.connect({host = 'example.com', port = 443}))",
+                "local stream = assert(net.connect({host = \"example.com\", port = 443}))",
                 "local session = tls.tlsclient(stream)",
                 "print(session)",
             },
@@ -1405,23 +1405,23 @@ function M.browserSuspensionReleasesOnlySubscriptionOwnedSources()
 end
 
 function M.stringLibrary()
-    assertClean("local s: string = string.format('%d', 3)")
-    testAssert.eq((diagsOf("local n: number = string.format('%d', 3)")), "NUPP2001:1")
-    testAssert.eq((diagsOf("string.formt('%d', 3)")), "NUPP2004:1")
-    assertClean("local a, b = string.find('abc', 'b')\nlocal x: integer? = a")
+    assertClean("local s: string = string.format(\"%d\", 3)")
+    testAssert.eq((diagsOf("local n: number = string.format(\"%d\", 3)")), "NUPP2001:1")
+    testAssert.eq((diagsOf("string.formt(\"%d\", 3)")), "NUPP2004:1")
+    assertClean("local a, b = string.find(\"abc\", \"b\")\nlocal x: integer? = a")
 end
 
 function M.stringMethods()
-    assertClean("local s: string = ('abc'):sub(1, 2)")
-    assertClean("local s: string = 'abc'\nlocal u: string = s:upper()")
-    testAssert.eq((diagsOf("local s: string = 'abc'\ns:sub('bad')")), "NUPP2006:2")
+    assertClean("local s: string = (\"abc\"):sub(1, 2)")
+    assertClean("local s: string = \"abc\"\nlocal u: string = s:upper()")
+    testAssert.eq((diagsOf("local s: string = \"abc\"\ns:sub(\"bad\")")), "NUPP2006:2")
 end
 
 function M.mathAndBit()
     assertClean("local n: number = math.floor(1.7)")
     testAssert.eq((diagsOf("local i: integer = math.floor(1.7)")), "NUPP2001:1")
     assertClean("local n: number = math.max(1, 2, 3)")
-    testAssert.eq((diagsOf("math.floor('x')")), "NUPP2006:1")
+    testAssert.eq((diagsOf("math.floor(\"x\")")), "NUPP2006:1")
 
     assertClean("local i: integer = 0xFF & 0x0F")
     assertClean("local a: int32 = math.i32.andbits(-1, 0x0F)")
@@ -1456,7 +1456,7 @@ function M.mathMinMaxKeepIntegers()
     assertClean(
         table.concat(
             {
-                "local xs: {string} = {'a', 'b'}",
+                "local xs: {string} = {\"a\", \"b\"}",
                 "local n: integer = math.min(#xs, 2)",
                 "local m: integer = math.max(1, n)",
                 "local s: string = xs[math.min(#xs, 2)]",
@@ -1466,7 +1466,7 @@ function M.mathMinMaxKeepIntegers()
     )
     assertClean("local w: number = math.min(1.5, 2)")
     testAssert.eq((diagsOf("local bad: integer = math.min(1.5, 2.5)")), "NUPP2001:1")
-    testAssert.eq((diagsOf("math.min('nope', 1)")), "NUPP2116:1")
+    testAssert.eq((diagsOf("math.min(\"nope\", 1)")), "NUPP2116:1")
 end
 
 function M.typedVarargElements()
@@ -1477,22 +1477,22 @@ function M.typedVarargElements()
         (
             diagsOf(
                 table.concat(
-                    {"local function sum(...: integer): integer", "    return 0", "end", "sum(1, 'two')",},
+                    {"local function sum(...: integer): integer", "    return 0", "end", "sum(1, \"two\")",},
                     "\n"
                 )
             )
         ),
         "NUPP2006:4"
     )
-    testAssert.eq((diagsOf("string.char(65, 'B')")), "NUPP2006:1")
-    assertClean(table.concat({"local function anything(...) end", "anything(1, 'two', {})",}, "\n"))
+    testAssert.eq((diagsOf("string.char(65, \"B\")")), "NUPP2006:1")
+    assertClean(table.concat({"local function anything(...) end", "anything(1, \"two\", {})",}, "\n"))
 end
 
 function M.coreFunctions()
-    assertClean("print('hello', 42)")
+    assertClean("print(\"hello\", 42)")
     assertClean("local t: string = type({})")
-    assertClean("local n: number? = tonumber('42')")
-    assertClean("local v: number = assert(tonumber('42'))")
+    assertClean("local n: number? = tonumber(\"42\")")
+    assertClean("local v: number = assert(tonumber(\"42\"))")
     assertClean("local ok, err = pcall(function() end)\nlocal b: boolean = ok")
     assertClean("local t = setmetatable({}, {__index = {}})")
 end
@@ -1632,7 +1632,7 @@ print(address:host(), address is io.URI, valid, reason, kind, options.stderr, co
         assert(diagsOf("local value: io." .. name .. " = nil as any") ~= "", "retired io type remains: " .. name)
     end
     local methods = effectsOf(
-        "local function resolve(value: io.URI): io.URI local result = assert(value:resolve('/next')); return result end"
+        "local function resolve(value: io.URI): io.URI local result = assert(value:resolve(\"/next\")); return result end"
     )
     assert(methods["runtime.uri"], "URI method use carries its lazy factory even without a local parse")
     local getters = effectsOf("local function host(value: io.URI): string? return value:host() end")
@@ -1680,7 +1680,7 @@ print(path:filename(), io.sep())
 ]=]
     )
     assertClean(
-        "const {type Path} = require('io')\nconst {Path} = require('io')\nlocal path: Path = Path.of('src')\nprint(path)"
+        "const {type Path} = require(\"io\")\nconst {Path} = require(\"io\")\nlocal path: Path = Path.of(\"src\")\nprint(path)"
     )
     assert(
         #check.check(parser.parse("io.open({})", "bad-path.nupp"), "bad-path.nupp", envMod.new(HERE .. "/..")) > 0,
@@ -1702,13 +1702,13 @@ function M.nativeFeaturesAreResolvedEffects()
         "qualified nominals do not leak into the ambient type namespace"
     )
 
-    local json = effectsOf("local json = require('serde.json')")
-    assert(json["native.json"], "require('serde.json') records its JSON effect")
+    local json = effectsOf("local json = require(\"serde.json\")")
+    assert(json["native.json"], "require(\"serde.json\") records its JSON effect")
 
-    local test = effectsOf("local test = require('assert')")
-    assert(test["runtime.test"], "require('assert') carries the assertion module")
+    local test = effectsOf("local test = require(\"assert\")")
+    assert(test["runtime.test"], "require(\"assert\") carries the assertion module")
 
-    local process = effectsOf("local process = require('io')\nlocal child = process.popen({'true'})")
+    local process = effectsOf("local process = require(\"io\")\nlocal child = process.popen({\"true\"})")
     assert(process["runtime.process"], "structured popen records its process dependency")
     assert(not process["native.process"], "provider choice follows target catalog resolution")
     local workers = effectsOf(
@@ -1725,27 +1725,27 @@ function M.nativeFeaturesAreResolvedEffects()
     )
     assert(not shadowed["native.sha256"], "a local bytes table is not the global facility")
 
-    local shadowedIOSource = "local io = {sep = function(): string return '/' end}\nio.sep()"
+    local shadowedIOSource = "local io = {sep = function(): string return \"/\" end}\nio.sep()"
     assertClean(shadowedIOSource)
     local shadowedIO = effectsOf(shadowedIOSource)
     assert(not shadowedIO["runtime.path"] and not shadowedIO["native.path"], "a local io is not the global facility")
 
     local shadowedRequire = effectsOf(
-        table.concat({"local require = function(_) return {} end", "require('serde.json')",}, "\n")
+        table.concat({"local require = function(_) return {} end", "require(\"serde.json\")",}, "\n")
     )
     assert(not shadowedRequire["native.json"], "a local require is not the native module loader")
 
     local expected = {
         ["serde.json.encodevalue({answer = 42})"] = "native.json",
-        ["serde.json.pull('{}', {answer = true})"] = "native.json",
-        ["utf8.len('hello')"] = "runtime.data_utf8",
-        ["bytes.Buffer.create('hello')"] = "runtime.io_internal_bytes",
+        ["serde.json.pull(\"{}\", {answer = true})"] = "native.json",
+        ["utf8.len(\"hello\")"] = "runtime.data_utf8",
+        ["bytes.Buffer.create(\"hello\")"] = "runtime.io_internal_bytes",
         ["coroutine.sleep(0)"] = "runtime.time",
         [
-            "coroutine.suspend('ready', function(resume: function(integer)): function()? resume(42) return nil end)"
+            "coroutine.suspend(\"ready\", function(resume: function(integer)): function()? resume(42) return nil end)"
         ] = "runtime.suspension",
         [
-            "local co = coroutine; co.suspend('ready', function(resume: function(integer)): function()? resume(42) return nil end)"
+            "local co = coroutine; co.suspend(\"ready\", function(resume: function(integer)): function()? resume(42) return nil end)"
         ] = "runtime.suspension",
         ["coroutine.sleepuntil(0)"] = "runtime.time",
         ["coroutine.wakeat(0,function(ok: boolean): nil end)"] = "runtime.time",
@@ -1753,7 +1753,7 @@ function M.nativeFeaturesAreResolvedEffects()
         ["math.vec2.len(3, 4)"] = "stdlib.math",
         ["math.quat.len(0, 0, 0, 1)"] = "stdlib.math",
         ["io.sep()"] = "runtime.path",
-        ["io.URI.of('https://example.com')"] = "runtime.uri",
+        ["io.URI.of(\"https://example.com\")"] = "runtime.uri",
         ["os.uuid(7)"] = "runtime.uuid",
         ["os.info()"] = "runtime.system",
         ["os.host.attached()"] = "runtime.host",
@@ -1771,8 +1771,8 @@ function M.nativeFeaturesAreResolvedEffects()
     assertClean(
         table.concat(
             {
-                "const {type Path} = require('io')",
-                "local source: io.Path = io.Path.of('src', 'main.nupp')",
+                "const {type Path} = require(\"io\")",
+                "local source: io.Path = io.Path.of(\"src\", \"main.nupp\")",
                 "local components: io.URI.Components = nil as any",
                 "local URIOf: function(",
                 "    value: string | io.URI.Components",
@@ -1797,15 +1797,15 @@ function M.nativeFeaturesAreResolvedEffects()
     local typeOnly = effectsOf(
         table.concat(
             {
-                "const {type Path} = require('io')",
-                "local function describe(p: Path?): string return p == nil and 'none' or 'some' end",
+                "const {type Path} = require(\"io\")",
+                "local function describe(p: Path?): string return p == nil and \"none\" or \"some\" end",
                 "print(describe(nil))",
             },
             "\n"
         )
     )
     assert(next(typeOnly) == nil, "a type-only import selects no feature")
-    local mixed = effectsOf("const {type Path, sep as separator} = require('io')\nprint(separator)")
+    local mixed = effectsOf("const {type Path, sep as separator} = require(\"io\")\nprint(separator)")
     assert(mixed["runtime.path"], "a pattern that also selects a value still uses the module")
 end
 
@@ -1813,8 +1813,8 @@ function M.processViewsSatisfyTheSharedContracts()
     assertClean(
         table.concat(
             {
-                "local process = require('io')",
-                "local child = assert(process.popen({'true'}))",
+                "local process = require(\"io\")",
+                "local child = assert(process.popen({\"true\"}))",
                 "local running = child",
                 "print(running.pid)",
             },
@@ -1824,13 +1824,13 @@ function M.processViewsSatisfyTheSharedContracts()
     assertClean(
         table.concat(
             {
-                "local process = require('io')",
+                "local process = require(\"io\")",
                 "local function useStreams(borrows child: process.Process): nil",
                 "    local input = own.borrow(child.stdin)",
                 "    local output = own.borrow(child.stdout)",
                 "    assert(input ~= nil and output ~= nil)",
                 "    local function useReader(borrows value: io.Reader) value:read(1) end",
-                "    local function useWriter(borrows value: io.Writer) value:write('x') end",
+                "    local function useWriter(borrows value: io.Writer) value:write(\"x\") end",
                 "    local reader = output:asreader()",
                 "    local writer = input:aswriter()",
                 "    useReader(reader)",
@@ -1845,7 +1845,7 @@ function M.processViewsSatisfyTheSharedContracts()
             diagsOf(
                 table.concat(
                     {
-                        "local process = require('io')",
+                        "local process = require(\"io\")",
                         "local function leak(borrows child: process.Process): nil",
                         "    local output = own.borrow(child.stdout)",
                         "    assert(output ~= nil)",
@@ -1864,7 +1864,7 @@ function M.processViewsSatisfyTheSharedContracts()
         (
             diagsOf(
                 table.concat(
-                    {"local process = require('io')", "local impossible: process.ReaderView = nil as any",},
+                    {"local process = require(\"io\")", "local impossible: process.ReaderView = nil as any",},
                     "\n"
                 )
             )
@@ -1961,8 +1961,8 @@ function M.standardSurfacesAreBundledOutsideThisCheckout()
     local consumers = {
         process = table.concat(
             {
-                "local process = require('io')",
-                "local child = assert(process.popen({'true'}))",
+                "local process = require(\"io\")",
+                "local child = assert(process.popen({\"true\"}))",
                 "assert(child:isrunning() or not child:isrunning())",
             },
             "\n"
@@ -1973,12 +1973,12 @@ function M.standardSurfacesAreBundledOutsideThisCheckout()
         ),
         hash = table.concat(
             {
-                "local digest = require('bytes').digest",
-                "local mac = require('bytes').mac",
-                "local rolling = digest('sha256'):create()",
-                "rolling:write('message')",
+                "local digest = require(\"bytes\").digest",
+                "local mac = require(\"bytes\").mac",
+                "local rolling = digest(\"sha256\"):create()",
+                "rolling:write(\"message\")",
                 "assert(#rolling:digest() == 32)",
-                "assert(#mac('hmac-sha256'):computehex('key', 'message') == 64)",
+                "assert(#mac(\"hmac-sha256\"):computehex(\"key\", \"message\") == 64)",
             },
             "\n"
         ),
@@ -1993,7 +1993,7 @@ assert(serde.document.into(binding, document).text == "value")
 local native = serde.native.encode(binding, value)
 assert(serde.native.decode(binding, native).text == "value")
 local json = serde.json.codec()
-local buffer = bytes.Buffer.create('{"text":"buffer"}')
+local buffer = bytes.Buffer.create("{\"text\":\"buffer\"}")
 assert(json:decodebuffer(binding, buffer).text == "buffer")
 ]],
     }
@@ -2192,11 +2192,11 @@ function M.openFilesAreOwnersOverTheSharedReaderContract()
                 "    return source:transferto(sink)",
                 "end",
                 "do",
-                "    local file, reason = io.open('input.txt')",
+                "    local file, reason = io.open(\"input.txt\")",
                 "    if file == nil then error(reason) end",
                 "    local bytes: string? = file:read(16)",
-                "    local wrote: io.File? = file:write('x')",
-                "    local copy = assert(io.open('copy.txt', 'w'))",
+                "    local wrote: io.File? = file:write(\"x\")",
+                "    local copy = assert(io.open(\"copy.txt\", \"w\"))",
                 "    local reader = file:reader()",
                 "    local writer = copy:writer()",
                 "    local copied: integer? = drain(reader, writer)",
@@ -2210,40 +2210,40 @@ function M.openFilesAreOwnersOverTheSharedReaderContract()
         table.concat(
             {
                 "local buffer = bytes.Buffer.create()",
-                "local reader = io.Reader.of('abc')",
+                "local reader = io.Reader.of(\"abc\")",
                 "local moved: integer? = reader:readinto(buffer)",
-                "local kind, size = os.stat('x')",
+                "local kind, size = os.stat(\"x\")",
                 "local bytes: integer? = kind and size",
             },
             "\n"
         )
     )
 
-    testAssert.eq((diagsOf("os.read('x')")), "NUPP2004:1")
-    testAssert.eq((diagsOf("os.write('x', 'bytes')")), "NUPP2004:1")
-    testAssert.eq((diagsOf("os.append('x', 'bytes')")), "NUPP2004:1")
-    assertClean("local paths: {io.Path} = assert(os.glob('src/**/*.nupp'))")
-    testAssert.eq((diagsOf("os.glob(io.Path.of('src'))")), "NUPP2006:1", "a glob takes a pattern, not a path")
-    assertClean("local kind: os.FileKind? = os.stat('x', nofollow = true)")
-    assertClean("local kind: os.FileKind? = os.stat('x', false)")
-    testAssert.eq((diagsOf("os.lstat('x')")), "NUPP2004:1")
+    testAssert.eq((diagsOf("os.read(\"x\")")), "NUPP2004:1")
+    testAssert.eq((diagsOf("os.write(\"x\", \"bytes\")")), "NUPP2004:1")
+    testAssert.eq((diagsOf("os.append(\"x\", \"bytes\")")), "NUPP2004:1")
+    assertClean("local paths: {io.Path} = assert(os.glob(\"src/**/*.nupp\"))")
+    testAssert.eq((diagsOf("os.glob(io.Path.of(\"src\"))")), "NUPP2006:1", "a glob takes a pattern, not a path")
+    assertClean("local kind: os.FileKind? = os.stat(\"x\", nofollow = true)")
+    assertClean("local kind: os.FileKind? = os.stat(\"x\", false)")
+    testAssert.eq((diagsOf("os.lstat(\"x\")")), "NUPP2004:1")
     testAssert.eq((diagsOf("os.stat(42)")), "NUPP2006:1")
-    testAssert.eq((diagsOf("io.open('x')")), "NUPP2605:1")
-    testAssert.eq((diagsOf("os.open('x')")), "NUPP2004:1")
-    testAssert.eq((diagsOf("os.lines('x')")), "NUPP2004:1")
+    testAssert.eq((diagsOf("io.open(\"x\")")), "NUPP2605:1")
+    testAssert.eq((diagsOf("os.open(\"x\")")), "NUPP2004:1")
+    testAssert.eq((diagsOf("os.lines(\"x\")")), "NUPP2004:1")
     testAssert.eq((diagsOf("os.mktemp()")), "NUPP2605:1")
 end
 
 function M.luaFilesAndPublicResourcesUseAffineConstructors()
-    testAssert.eq((diagsOf("io.open('input.txt')")), "NUPP2605:1")
-    testAssert.eq((diagsOf("io.popen('true')")), "NUPP2605:1")
+    testAssert.eq((diagsOf("io.open(\"input.txt\")")), "NUPP2605:1")
+    testAssert.eq((diagsOf("io.popen(\"true\")")), "NUPP2605:1")
     testAssert.eq((diagsOf("io.tmpfile()")), "NUPP2605:1")
     assertClean(
         table.concat(
             {
                 "do",
-                "    local file = assert(io.open('input.txt'))",
-                "    local text: string? = file:read('*a')",
+                "    local file = assert(io.open(\"input.txt\"))",
+                "    local text: string? = file:read(\"*a\")",
                 "end",
             },
             "\n"
@@ -2255,38 +2255,38 @@ function M.luaFilesAndPublicResourcesUseAffineConstructors()
             {
                 "const http = require(\"io.http\")",
                 "const io = require(\"io\")",
-                "const uri = require('io')",
-                "const process = require('io')",
+                "const uri = require(\"io\")",
+                "const process = require(\"io\")",
                 "do local client = http.Client.create() end",
                 "do",
                 "    local request = http.Request(",
                 "        url = assert(uri.URI.of('https://example.com')),",
-                "        body = http.reader(io.Reader.of('body'), 4, nil)",
+                "        body = http.reader(io.Reader.of(\"body\"), 4, nil)",
                 "    )",
                 "end",
-                "do local child = assert(process.popen({'true'})) end",
+                "do local child = assert(process.popen({\"true\"})) end",
             },
             "\n"
         )
     )
     testAssert.eq((diagsOf(table.concat({"const http = require(\"io.http\")", "http.client()",}, "\n"))), "NUPP2004:2")
     testAssert.eq(
-        (diagsOf(table.concat({"const process = require('io')", "process.new({args = {'true'}})",}, "\n"))),
+        (diagsOf(table.concat({"const process = require(\"io\")", "process.new({args = {\"true\"}})",}, "\n"))),
         "NUPP2004:2"
     )
 
     assertClean(
         table.concat(
             {
-                "const path = require('io')",
-                "local source: path.Path = path.Path.of('src', 'main.nupp')",
+                "const path = require(\"io\")",
+                "local source: path.Path = path.Path.of(\"src\", \"main.nupp\")",
                 "print(source)",
             },
             "\n"
         )
     )
     testAssert.eq(
-        (diagsOf(table.concat({"const path = require('io')", "local value = path.Path()",}, "\n"))),
+        (diagsOf(table.concat({"const path = require(\"io\")", "local value = path.Path()",}, "\n"))),
         "NUPP2209:2"
     )
 
@@ -2305,15 +2305,15 @@ function M.luaFilesAndPublicResourcesUseAffineConstructors()
     assertClean(
         table.concat(
             {
-                "const uri = require('io')",
-                "local endpoint: uri.URI = assert(uri.URI.of('https://example.com/api'))",
+                "const uri = require(\"io\")",
+                "local endpoint: uri.URI = assert(uri.URI.of(\"https://example.com/api\"))",
                 "print(endpoint)",
             },
             "\n"
         )
     )
     testAssert.eq(
-        (diagsOf(table.concat({"const uri = require('io')", "local value = uri.URI()",}, "\n"))),
+        (diagsOf(table.concat({"const uri = require(\"io\")", "local value = uri.URI()",}, "\n"))),
         "NUPP2209:2"
     )
 
@@ -2594,7 +2594,7 @@ function M.nativeFeatureOverridesAreTriState()
     assert(resolved["native.json"], "an absent override remains automatic")
     assert(resolved["runtime.path"], "true adds an undetected feature")
 
-    local external = buildNative.sourceEffects("local json = require('serde.json')", "rock.lua", sharedEnv)
+    local external = buildNative.sourceEffects("local json = require(\"serde.json\")", "rock.lua", sharedEnv)
     assert(external["native.json"], "bundled Lua contributes its native effects")
 end
 
@@ -2602,15 +2602,15 @@ function M.selectOverloadsSeparateCountFromPackSelection()
     assertClean(
         table.concat(
             {
-                "local count: integer = select('#', 1, 'two', true)",
-                "local text, flag = select(2, 1, 'two', true)",
+                "local count: integer = select(\"#\", 1, \"two\", true)",
+                "local text, flag = select(2, 1, \"two\", true)",
                 "local s: string = text",
                 "local b: boolean = flag",
             },
             "\n"
         )
     )
-    testAssert.eq((diagsOf("select('bad', 1, 2)")), "NUPP2125:1")
+    testAssert.eq((diagsOf("select(\"bad\", 1, 2)")), "NUPP2125:1")
 
     testAssert.eq(select("#", 1, "two", true), 3, "the count overload matches LuaJIT")
     local text, flag = select(2, 1, "two", true)
@@ -2624,15 +2624,15 @@ function M.collectgarbageOverloadsTrackResultKinds()
         table.concat(
             {
                 "local collected: number = collectgarbage()",
-                "local size: number = collectgarbage('count')",
-                "local oldPause: integer = collectgarbage('param', 'pause', 200)",
-                "local stepped: boolean = collectgarbage('step', 0)",
-                "local running: boolean = collectgarbage('isrunning')",
+                "local size: number = collectgarbage(\"count\")",
+                "local oldPause: integer = collectgarbage(\"param\", \"pause\", 200)",
+                "local stepped: boolean = collectgarbage(\"step\", 0)",
+                "local running: boolean = collectgarbage(\"isrunning\")",
             },
             "\n"
         )
     )
-    testAssert.eq((diagsOf("collectgarbage('unknown')")), "NUPP2125:1")
+    testAssert.eq((diagsOf("collectgarbage(\"unknown\")")), "NUPP2125:1")
 
     testAssert.eq(type(collectgarbage()), "number", "the default collection reports a number")
     testAssert.eq(type(collectgarbage("count")), "number", "count reports a number")
@@ -2681,7 +2681,7 @@ end
 
 function M.tableLibrary()
     assertClean("local t: {number} = {}\ntable.insert(t, 5)")
-    assertClean("local s: string = table.concat({'a', 'b'}, ',')")
+    assertClean("local s: string = table.concat({\"a\", \"b\"}, \",\")")
     assertClean("local t = table.new(16, 0)")
     assertClean("local t = table.new(16, 0)\ntable.clear(t)")
     testAssert.eq((diagsOf("table.clear = function() end")), "NUPP2009:1")
@@ -2690,16 +2690,16 @@ end
 function M.moduleRequireTyped()
     assertClean(
         table.concat(
-            {"local geom = require('fixtures.geom')", "local p = geom.make(1, 2)", "local d: number = geom.dist2(p)",},
+            {"local geom = require(\"fixtures.geom\")", "local p = geom.make(1, 2)", "local d: number = geom.dist2(p)",},
             "\n"
         )
     )
     testAssert.eq(
-        (diagsOf(table.concat({"local geom = require('fixtures.geom')", "geom.make('a', 2)",}, "\n"))),
+        (diagsOf(table.concat({"local geom = require(\"fixtures.geom\")", "geom.make(\"a\", 2)",}, "\n"))),
         "NUPP2006:2"
     )
     testAssert.eq(
-        (diagsOf(table.concat({"local geom = require('fixtures.geom')", "geom.nope()",}, "\n"))),
+        (diagsOf(table.concat({"local geom = require(\"fixtures.geom\")", "geom.nope()",}, "\n"))),
         "NUPP2004:2"
     )
 end
@@ -2713,13 +2713,13 @@ local direct: uint64 = clib.length("Nupp")
 local aliased: uint64 = length("Nupp")
 ]]
     )
-    testAssert.eq((diagsOf("local clib = require('fixtures.clib')\nclib.length(42)")), "NUPP2006:2")
-    testAssert.eq((diagsOf("local clib = require('fixtures.clib')\nclib.strlen('hi')")), "NUPP2004:2")
+    testAssert.eq((diagsOf("local clib = require(\"fixtures.clib\")\nclib.length(42)")), "NUPP2006:2")
+    testAssert.eq((diagsOf("local clib = require(\"fixtures.clib\")\nclib.strlen(\"hi\")")), "NUPP2004:2")
 end
 
 function M.anUnresolvedModuleIsUnknown()
-    testAssert.eq((diagsOf("local value: number = require('no.such.module')")), "NUPP2001:1")
-    assertClean("local value = require('no.such.module') as number")
+    testAssert.eq((diagsOf("local value: number = require(\"no.such.module\")")), "NUPP2001:1")
+    assertClean("local value = require(\"no.such.module\") as number")
 end
 
 function M.publicResourceAliasesKeepConstructionAndPrivacy()

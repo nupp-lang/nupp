@@ -1,8 +1,8 @@
 local testAssert = require("assert")
 local lexer = require("nupp.compiler.syntax.lexer")
 
-local function kindsOf(src)
-    local tokens = select(1, lexer.lex(src))
+local function kindsOf(src, filename)
+    local tokens = select(1, lexer.lex(src, filename))
     local out = {}
     for _, t in ipairs(tokens) do
         if t.kind ~= "eof" then
@@ -24,13 +24,13 @@ local CORPUS = {
     "local x = 1 + 2  -- comment\n",
     "--[[ long\ncomment ]] return 1\n",
     "--[==[ nested ]] ]==]--tail",
-    "#!/usr/bin/env luajit\nprint('hi')\n",
+    "#!/usr/bin/env luajit\nprint(\"hi\")\n",
     "\239\187\191local bom = true",
-    'local s = "a\\"b\\\\" .. \'c\'',
+    'local s = "a\\"b\\\\" .. "c"',
     "local long = [[raw\nlines]] .. [=[with ]] inside]=]",
     "if a ~= b and c ~= d then return not e end",
     "local f = |a, b| -> a + b",
-    "local g = x -> x * 2",
+    "local g = |x| -> x * 2",
     "local s = `sum: ${1 + 2} done`",
     "local t = `nested ${ {a = 1}.a } braces`",
     "local u = `deep ${`inner ${x}`} nesting`",
@@ -129,7 +129,8 @@ function M.basicKinds()
     testAssert.eq(kindsOf("local x = 1 + 2"), "local name = number + number")
     testAssert.eq(kindsOf('return "s" .. [[l]]'), "return string .. string")
     testAssert.eq(kindsOf("const x = 1"), "name name = number", "const must remain a soft keyword")
-    testAssert.eq(kindsOf("local sealed interface Token end"), "local name name name end", "sealed is a soft keyword")
+    testAssert.eq(kindsOf("local sealed interface Token end", "plain.lua"), "local name name name end", "sealed is a soft keyword in Lua")
+    testAssert.eq(kindsOf("local sealed interface Token end"), "local sealed interface name end", "and reserved in a .nupp file")
 end
 
 function M.luajit3Operators()
@@ -286,7 +287,7 @@ function M.unterminatedString()
 end
 
 function M.escapedNewlineInString()
-    testAssert.eq(kindsOf("local s = 'a\\\nb'"), "local name = string")
+    testAssert.eq(kindsOf("local s = \"a\\\nb\""), "local name = string")
 end
 
 function M.unterminatedLongComment()
@@ -363,7 +364,7 @@ function M.invalidEscapesAreErrorsAtTheEscape()
     for src, want in pairs({
         ['print("\\q")'] = "1:8 invalid escape sequence '\\q'",
         ['x = "ab\\300"'] = "1:8 invalid escape sequence '\\300'",
-        ["x = '\\x4g'"] = "1:6 invalid escape sequence '\\x4g'",
+        ['x = "\\x4g"'] = "1:6 invalid escape sequence '\\x4g'",
         ['x = "\\u{110000}"'] = "1:6 invalid escape sequence '\\u{110000}'",
         ['x = "\\u{7FFFFFFF}"'] = "1:6 invalid escape sequence '\\u{7FFFFFFF}'",
         ['x = "\\u{}"'] = "1:6 invalid escape sequence '\\u{}'",

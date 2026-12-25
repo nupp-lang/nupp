@@ -51,9 +51,9 @@ return {
 ]==]
     },
     fenced = {text = "x = 1\ny = (y or 0) + 2\nreturn x + y, print == nil", sandboxed = true},
-    unprintable = {text = "print('hidden')", sandboxed = true},
-    capturing = {text = "print('captured')\nreturn string.format('%d', 7), type(1)", sandboxed = true},
-    ordinary = {text = "return type(1), string.format('%d', 7), tostring(nil)"},
-    nested = {text = "print('a' .. tostring(1))", sandboxed = true},
-    named = {text = "return debug.getinfo(1, 'S').source", sandboxed = true},
+    unprintable = {text = "print(\"hidden\")", sandboxed = true},
+    capturing = {text = "print(\"captured\")\nreturn string.format(\"%d\", 7), type(1)", sandboxed = true},
+    ordinary = {text = "return type(1), string.format(\"%d\", 7), tostring(nil)"},
+    nested = {text = "print(\"a\" .. tostring(1))", sandboxed = true},
+    named = {text = "return debug.getinfo(1, \"S\").source", sandboxed = true},
 }

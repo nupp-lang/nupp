@@ -151,7 +151,7 @@ function M.closedComptimeTypeFunctionsConstructTypes()
                 "@comptime local function Optional(T: type): type",
                 "   return types.optional(T)",
                 "end",
-                "local yes: Optional(string) = 'yes'",
+                "local yes: Optional(string) = \"yes\"",
                 "local no: Optional(string) = nil",
                 "return yes, no",
             },
@@ -183,23 +183,23 @@ function M.closedComptimeTypeFunctionsUseScalarControlFlowAndInspection()
                 "   local elements = {}",
                 "   for index = 1, #source do",
                 "      local digit = source:sub(index, index)",
-                "      if digit == '0' then",
+                "      if digit == \"0\" then",
                 "         elements[#elements + 1] = types.literal(0)",
-                "      elseif digit == '1' then",
+                "      elseif digit == \"1\" then",
                 "         elements[#elements + 1] = types.literal(1)",
                 "      else",
-                "         return types.error('expected binary digits')",
+                "         return types.error(\"expected binary digits\")",
                 "      end",
                 "   end",
                 "   return types.tuple(elements)",
                 "end",
                 "@comptime local function DeepElement(T: type): type",
-                "   while types.kind(T) == 'array' do",
+                "   while types.kind(T) == \"array\" do",
                 "      T = types.elements(T)[1]",
                 "   end",
                 "   return T",
                 "end",
-                "local bits: Binary('101') = nil as any",
+                "local bits: Binary(\"101\") = nil as any",
                 "local leaf: DeepElement({{{integer}}}) = 42",
                 "return bits, leaf",
             },
@@ -214,9 +214,9 @@ function M.closedComptimeTypeFunctionsReportApplicationFailures()
             table.concat(
                 {
                     "@comptime local function Binary(source: string): type",
-                    "   return types.error('expected binary digits')",
+                    "   return types.error(\"expected binary digits\")",
                     "end",
-                    "local bad: Binary('2')",
+                    "local bad: Binary(\"2\")",
                 },
                 "\n"
             )
@@ -258,7 +258,7 @@ function M.openComptimeTypeCallsCloseAfterGenericInference()
                 "local function choose<T>(value: T, fallback: Optional(T)): Optional(T)",
                 "   return fallback",
                 "end",
-                "local answer: string? = choose('ready', nil)",
+                "local answer: string? = choose(\"ready\", nil)",
                 "return answer",
             },
             "\n"
@@ -274,7 +274,7 @@ function M.openComptimeTypeCallsCloseAfterGenericInference()
                     "local function choose<T>(value: T, fallback: Optional(T)): Optional(T)",
                     "   return fallback",
                     "end",
-                    "return choose('ready', 42)",
+                    "return choose(\"ready\", 42)",
                 },
                 "\n"
             )
@@ -309,7 +309,7 @@ end
 ]]
     clean(declaration .. "local value: Literal(1) = 1\nreturn value")
     testAssert.eq(codes(declaration .. "local value: Literal(1.5) = 1\nreturn value"):match("NUPP2421"), "NUPP2421")
-    testAssert.eq(codes(declaration .. "local value: Literal('1') = 1\nreturn value"):match("NUPP2421"), "NUPP2421")
+    testAssert.eq(codes(declaration .. "local value: Literal(\"1\") = 1\nreturn value"):match("NUPP2421"), "NUPP2421")
 end
 
 function M.comptimeTypeFunctionsPreserveExistingNominalIdentity()
@@ -320,7 +320,7 @@ function M.comptimeTypeFunctionsPreserveExistingNominalIdentity()
                 "@comptime local function Maybe(T: type): type",
                 "   return types.optional(T)",
                 "end",
-                "local user: Maybe(User) = User(name = 'Ada')",
+                "local user: Maybe(User) = User(name = \"Ada\")",
                 "return user",
             },
             "\n"
@@ -336,7 +336,7 @@ function M.comptimeTypeFunctionsPreserveNestedNominalReferences()
                 "@comptime local function Element(T: type): type",
                 "   return types.elements(T)[1]",
                 "end",
-                "local user: Element({User}) = User(name = 'Ada')",
+                "local user: Element({User}) = User(name = \"Ada\")",
                 "return user",
             },
             "\n"
@@ -350,10 +350,10 @@ function M.comptimeTypeAliasesNameReusableDescriptorShapes()
             {
                 "@comptime local type Field = {name: string, read: type?}",
                 "@comptime local function ReadView(T: type): type",
-                "   local fields: {Field} = {{name = 'value', read = T}}",
+                "   local fields: {Field} = {{name = \"value\", read = T}}",
                 "   return types.shape(fields)",
                 "end",
-                "local view: ReadView(string) = {value = 'ready'}",
+                "local view: ReadView(string) = {value = \"ready\"}",
                 "return view.value",
             },
             "\n"
@@ -381,11 +381,11 @@ function M.comptimeReadsNominalFieldsThroughTheTypesAPI()
                 "   const direct = types.fields(T)",
                 "   const described = types.describe(T).fields",
                 "   if not described or #direct ~= 2 or #described ~= #direct then",
-                "      return types.error('nominal fields were not described')",
+                "      return types.error(\"nominal fields were not described\")",
                 "   end",
                 "   return types.shape(direct)",
                 "end",
-                "local user: Structural(User) = {name = 'Ada', age = 37}",
+                "local user: Structural(User) = {name = \"Ada\", age = 37}",
                 "return user.name, user.age",
             },
             "\n"
@@ -398,7 +398,7 @@ function M.constrainedOpenTypeCallsExposeOnlyTheirDeclaredBound()
         table.concat(
             {
                 "@comptime local function ReadView(T: type): type<{@readonly name: string}>",
-                "   return types.shape({{name = 'name', read = types.string}})",
+                "   return types.shape({{name = \"name\", read = types.string}})",
                 "end",
                 "local function nameOf<T>(value: ReadView(T)): string",
                 "   return value.name",
@@ -433,8 +433,8 @@ function M.comptimeTypePackResultsExpandThroughUnpackof()
                 "end",
                 "local function closed(...: unpackof Pair(integer)): nil end",
                 "local function inferred<T>(value: T, ...: unpackof Pair(T)): nil end",
-                "closed(1, 'one')",
-                "inferred(true, true, 'yes')",
+                "closed(1, \"one\")",
+                "inferred(true, true, \"yes\")",
                 "return closed, inferred",
             },
             "\n"
@@ -448,7 +448,7 @@ function M.comptimeTypePackResultsExpandThroughUnpackof()
                     "   return types.pack({T, types.string})",
                     "end",
                     "local function inferred<T>(value: T, ...: unpackof Pair(T)): nil end",
-                    "inferred(true, 1, 'yes')",
+                    "inferred(true, 1, \"yes\")",
                     "return inferred",
                 },
                 "\n"
@@ -466,7 +466,7 @@ function M.comptimeTypeFunctionsAcceptTypePackArguments()
                 "   return P",
                 "end",
                 "local function takes(...: unpackof Identity((string, integer))): nil end",
-                "takes('one', 1)",
+                "takes(\"one\", 1)",
                 "return takes",
             },
             "\n"
@@ -480,7 +480,7 @@ function M.comptimeTypeFunctionsAcceptTypePackArguments()
                     "   return P",
                     "end",
                     "local function takes(...: unpackof Identity((string, integer))): nil end",
-                    "takes('one', false)",
+                    "takes(\"one\", false)",
                     "return takes",
                 },
                 "\n"
@@ -546,17 +546,17 @@ function M.keyAndIndexedMemberOperatorsRespectCapabilities()
         table.concat(
             {
                 "local type Cell = {@readonly value: string, @writeonly value: string | integer}",
-                "local readKey: keyof Cell = 'value'",
-                "local writeKey: writekeyof Cell = 'value'",
-                "local readValue: Cell.['value'] = 'ready'",
-                "local writeValue: writeof Cell.['value'] = 4",
+                "local readKey: keyof Cell = \"value\"",
+                "local writeKey: writekeyof Cell = \"value\"",
+                "local readValue: Cell.[\"value\"] = \"ready\"",
+                "local writeValue: writeof Cell.[\"value\"] = 4",
             },
             "\n"
         )
     )
     testAssert.eq(
         codes(
-            table.concat({"local type Cell = {@readonly value: string}", "local bad: writekeyof Cell = 'value'",}, "\n")
+            table.concat({"local type Cell = {@readonly value: string}", "local bad: writekeyof Cell = \"value\"",}, "\n")
         ),
         "NUPP2001"
     )
@@ -568,9 +568,9 @@ function M.mappedShapesReduceAfterGenericSubstitution()
             {
                 "local type ReadonlyView<T> = {@readonly [K in keyof T]: T.[K]}",
                 "local type Sink<T> = {@writeonly [K in writekeyof T]: writeof T.[K]}",
-                "local source: ReadonlyView<{name: string, age: integer}> = {name = 'Ada', age = 37}",
+                "local source: ReadonlyView<{name: string, age: integer}> = {name = \"Ada\", age = 37}",
                 "local sink: Sink<{name: string, age: integer}> = nil as any",
-                "sink.name = 'Grace'",
+                "sink.name = \"Grace\"",
                 "sink.age = 42",
                 "local name: string = source.name",
             },
@@ -581,7 +581,7 @@ end
 
 function M.broadAndMissingMemberReductionsReportLocally()
     testAssert.eq(codes("local value: {@readonly [K in string]: K}"), "NUPP2130")
-    testAssert.eq(codes("local value: {name: string}.['missing']"), "NUPP2130")
+    testAssert.eq(codes("local value: {name: string}.[\"missing\"]"), "NUPP2130")
 end
 
 function M.finiteReducerCancellationIsBounded()
@@ -623,14 +623,14 @@ function M.constFunctionInferenceRequiresIdenticalKnownValues()
                 "local function field<const Name: string>(name: Name): Field<Name>",
                 "   return nil as any",
                 "end",
-                "local named: Field<'name'> = field('name')",
+                "local named: Field<\"name\"> = field(\"name\")",
             },
             "\n"
         )
     )
     testAssert.eq(
         codes(
-            table.concat({"local function same<const S: string>(left: S, right: S): nil end", "same('x', 'y')",}, "\n")
+            table.concat({"local function same<const S: string>(left: S, right: S): nil end", "same(\"x\", \"y\")",}, "\n")
         ),
         "NUPP2131"
     )
@@ -639,7 +639,7 @@ function M.constFunctionInferenceRequiresIdenticalKnownValues()
             table.concat(
                 {
                     "local function field<const S: string>(name: S): nil end",
-                    "local dynamic: string = 'x'",
+                    "local dynamic: string = \"x\"",
                     "field(dynamic)",
                 },
                 "\n"
@@ -685,7 +685,7 @@ function M.numericLiteralAndMemberIndexSyntaxStayDistinct()
                 "local exact: float[16] = fixed",
                 "local type Numeric = {[integer]: string}",
                 "local type Indexed = Numeric.[16]",
-                "local indexed: Indexed = 'value'",
+                "local indexed: Indexed = \"value\"",
             },
             "\n"
         )
@@ -698,18 +698,18 @@ function M.computedTypesExpandIntoCallablePacks()
             {
                 "@comptime local function Args(F: type): typepack",
                 "   local info = types.describe(F)",
-                "   if info.kind ~= 'literal' then return types.pack({}, types.any) end",
-                "   if info.value == 'pair' then return types.pack({types.string, types.number}) end",
-                "   if info.value == 'one' then return types.pack({types.bool}) end",
-                "   if info.value == 'many' then return types.pack({}, types.integer) end",
+                "   if info.kind ~= \"literal\" then return types.pack({}, types.any) end",
+                "   if info.value == \"pair\" then return types.pack({types.string, types.number}) end",
+                "   if info.value == \"one\" then return types.pack({types.bool}) end",
+                "   if info.value == \"many\" then return types.pack({}, types.integer) end",
                 "   return types.pack({}, types.any)",
                 "end",
                 "local function apply<F is string>(kind: F, ...: unpackof Args(F)): string",
                 "   return kind end",
-                "local pair: string = apply('pair', 'x', 1)",
-                "local one: string = apply('one', true)",
-                "local many: string = apply('many', 1, 2, 3)",
-                "local dynamic: string = 'dynamic'",
+                "local pair: string = apply(\"pair\", \"x\", 1)",
+                "local one: string = apply(\"one\", true)",
+                "local many: string = apply(\"many\", 1, 2, 3)",
+                "local dynamic: string = \"dynamic\"",
                 "local gradual: string = apply(dynamic, {}, false, 3)",
                 "print(pair, one, many, gradual)",
             },
@@ -722,13 +722,13 @@ function M.computedTypesExpandIntoCallablePacks()
                 {
                     "@comptime local function Args(F: type): typepack",
                     "   local info = types.describe(F)",
-                    "   if info.kind == 'literal' and info.value == 'pair' then",
+                    "   if info.kind == \"literal\" and info.value == \"pair\" then",
                     "      return types.pack({types.string, types.number})",
                     "   end",
                     "   return types.pack({}, types.any)",
                     "end",
                     "local function apply<F is string>(kind: F, ...: unpackof Args(F)): nil end",
-                    "apply('pair', 'x', 'wrong')",
+                    "apply(\"pair\", \"x\", \"wrong\")",
                 },
                 "\n"
             )
@@ -744,7 +744,7 @@ function M.computedTypesExpandIntoCallablePacks()
             {
                 "local type AddHead<Tail> = {string, unpackof Tail}",
                 "local function apply(...: unpackof AddHead<{number, boolean}>): nil end",
-                "apply('x', 1, true)",
+                "apply(\"x\", 1, true)",
             },
             "\n"
         )
@@ -753,7 +753,7 @@ function M.computedTypesExpandIntoCallablePacks()
         table.concat(
             {
                 "@comptime local function Failure(): typepack",
-                "   return types.error('computed contract failed')",
+                "   return types.error(\"computed contract failed\")",
                 "end",
                 "local function apply(...: unpackof Failure()): nil end",
                 "apply()",
@@ -772,20 +772,20 @@ function M.stringFormatDerivesArgumentsFromLiteralFormats()
             {
                 "@derive(types.debug)",
                 "local record User name: string end",
-                "local user = User(name = 'Ada')",
-                "local name = 'Ada'",
-                "local count = string.format('%s has %d messages', name, 3)",
-                "local debug = string.format('user=%?', user)",
-                "local debugMethod = ('user=%?'):format(user)",
-                "local percent = string.format('100%% ready')",
-                "local decimal = string.format('%.2f', 1.5)",
-                "local method = ('%d'):format(3)",
+                "local user = User(name = \"Ada\")",
+                "local name = \"Ada\"",
+                "local count = string.format(\"%s has %d messages\", name, 3)",
+                "local debug = string.format(\"user=%?\", user)",
+                "local debugMethod = (\"user=%?\"):format(user)",
+                "local percent = string.format(\"100%% ready\")",
+                "local decimal = string.format(\"%.2f\", 1.5)",
+                "local method = (\"%d\"):format(3)",
                 "local extended = string.format("
                 .. "'%a %A %c %d %i %o %u %x %X %e %E %f %g %G %p %q %s', "
                 .. "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, {}, true, 'text')",
-                "local flags = string.format('%-+#09.2f', 1.5)",
-                "local many = string.format('%d%d%d%d%d%d%d%d%d', 1, 2, 3, 4, 5, 6, 7, 8, 9)",
-                "local dynamic: string = '%s'",
+                "local flags = string.format(\"%-+#09.2f\", 1.5)",
+                "local many = string.format(\"%d%d%d%d%d%d%d%d%d\", 1, 2, 3, 4, 5, 6, 7, 8, 9)",
+                "local dynamic: string = \"%s\"",
                 "local gradual = string.format(dynamic, {}, false, 3)",
                 "print(count, debug, debugMethod, percent, decimal, method, extended, flags, many, gradual)",
             },
@@ -793,58 +793,58 @@ function M.stringFormatDerivesArgumentsFromLiteralFormats()
         )
     )
     oneDiagnostic(
-        "local bad = string.format('%d', 'three')\nprint(bad)",
+        "local bad = string.format(\"%d\", \"three\")\nprint(bad)",
         "NUPP2006",
         "argument 2: string is not a number"
     )
     oneDiagnostic(
-        "local bad = string.format('%d')\nprint(bad)",
+        "local bad = string.format(\"%d\")\nprint(bad)",
         "NUPP2006",
         "omitted argument 2 supplies nil, not number"
     )
     oneDiagnostic(
-        "local bad = string.format('%d', 1, 2)\nprint(bad)",
+        "local bad = string.format(\"%d\", 1, 2)\nprint(bad)",
         "NUPP2007",
         "too many arguments (expected 2, got 3)"
     )
     oneDiagnostic(
-        "local bad = string.format('plain', 1)\nprint(bad)",
+        "local bad = string.format(\"plain\", 1)\nprint(bad)",
         "NUPP2007",
         "too many arguments (expected 1, got 2)"
     )
     oneDiagnostic(
-        "local bad = string.format('%z', 1)\nprint(bad)",
+        "local bad = string.format(\"%z\", 1)\nprint(bad)",
         "NUPP2006",
         'invalid string.format directive starting at "%z"'
     )
     oneDiagnostic(
-        "local bad = string.format('%..f', 1)\nprint(bad)",
+        "local bad = string.format(\"%..f\", 1)\nprint(bad)",
         "NUPP2006",
         'invalid string.format directive starting at "%..f"'
     )
     oneDiagnostic(
-        "local bad = string.format('%100d', 1)\nprint(bad)",
+        "local bad = string.format(\"%100d\", 1)\nprint(bad)",
         "NUPP2006",
         'invalid string.format directive starting at "%100"'
     )
     oneDiagnostic(
-        "local bad = string.format('%*d', 1)\nprint(bad)",
+        "local bad = string.format(\"%*d\", 1)\nprint(bad)",
         "NUPP2006",
         'invalid string.format directive starting at "%*d"'
     )
     oneDiagnostic(
-        "local bad = string.format('%F', 1)\nprint(bad)",
+        "local bad = string.format(\"%F\", 1)\nprint(bad)",
         "NUPP2006",
         'invalid string.format directive starting at "%F"'
     )
     oneDiagnostic(
-        "local bad = string.format('%.100f', 1)\nprint(bad)",
+        "local bad = string.format(\"%.100f\", 1)\nprint(bad)",
         "NUPP2006",
         'invalid string.format directive starting at "%.100"'
     )
-    oneDiagnostic("local bad = ('%d'):format('three')\nprint(bad)", "NUPP2006", "argument 1: string is not a number")
+    oneDiagnostic("local bad = (\"%d\"):format(\"three\")\nprint(bad)", "NUPP2006", "argument 1: string is not a number")
     oneDiagnostic(
-        "local bad = string.format('%?', 'wrong')\nprint(bad)",
+        "local bad = string.format(\"%?\", \"wrong\")\nprint(bad)",
         "NUPP2006",
         "argument 2: string is not a Debug"
     )
@@ -857,7 +857,7 @@ function M.formatArgumentsIsReusableByUserFormattingWrappers()
                 "local function format<F is string>(fmt: F, ...: unpackof types.formatarguments(F)): string",
                 "   return string.format(fmt, ...)",
                 "end",
-                "local value = format('%s=%d', 'count', 3)",
+                "local value = format(\"%s=%d\", \"count\", 3)",
                 "print(value)",
             },
             "\n"
@@ -869,7 +869,7 @@ function M.formatArgumentsIsReusableByUserFormattingWrappers()
                 "local function format<F is string>(fmt: F, ...: unpackof types.formatarguments(F)): string",
                 "   return string.format(fmt, ...)",
                 "end",
-                "local value = format('%d', 'wrong')",
+                "local value = format(\"%d\", \"wrong\")",
                 "print(value)",
             },
             "\n"
@@ -883,7 +883,7 @@ function M.formatArgumentsIsReusableByUserFormattingWrappers()
                 "local function format<F is string>(fmt: F, ...: unpackof types.formatarguments(F)): string",
                 "   return string.format(fmt, ...)",
                 "end",
-                "local value = format('%?', {})",
+                "local value = format(\"%?\", {})",
                 "print(value)",
             },
             "\n"
@@ -909,14 +909,14 @@ function M.osDateDerivesItsResultFromALiteralFormat()
     clean(
         table.concat(
             {
-                "local stamp: string = os.date('%Y-%m-%dT%H:%M:%S')",
+                "local stamp: string = os.date(\"%Y-%m-%dT%H:%M:%S\")",
                 "local default: string = os.date()",
-                "local fields = os.date('*t')",
-                "local utc = os.date('!*t')",
-                "const storedFormat = '*t'",
+                "local fields = os.date(\"*t\")",
+                "local utc = os.date(\"!*t\")",
+                "const storedFormat = \"*t\"",
                 "local stored = os.date(storedFormat)",
                 "local chosen: os.DateFields | string = os.date(...)",
-                "local at: number = os.time(os.date('*t'))",
+                "local at: number = os.time(os.date(\"*t\"))",
                 "local year: integer, dst: boolean = fields.year, fields.isdst",
                 "return stamp, default, utc.yday, stored.wday, chosen, at, year, dst",
             },
@@ -924,18 +924,18 @@ function M.osDateDerivesItsResultFromALiteralFormat()
         )
     )
     oneDiagnostic(
-        "local held: string = os.date('*t')\nprint(held)",
+        "local held: string = os.date(\"*t\")\nprint(held)",
         "NUPP2001",
         "cannot initialize held: DateFields is not a string"
     )
-    oneDiagnostic("local fields = os.date('*t')\nprint(fields.mnoth)", "NUPP2004", 'no field "mnoth" in DateFields')
+    oneDiagnostic("local fields = os.date(\"*t\")\nprint(fields.mnoth)", "NUPP2004", 'no field "mnoth" in DateFields')
     oneDiagnostic(
-        "local bad = os.date('*t and more')\nprint(bad)",
+        "local bad = os.date(\"*t and more\")\nprint(bad)",
         "NUPP2006",
         'os.date reads "*t" and ignores the rest of "*t and more"'
     )
     oneDiagnostic(
-        "local bad = os.date('%Y-%m-%')\nprint(bad)",
+        "local bad = os.date(\"%Y-%m-%\")\nprint(bad)",
         "NUPP2006",
         'os.date format "%Y-%m-%" ends in a lone "%"'
     )
@@ -945,61 +945,61 @@ function M.luaPatternsDeriveLiteralCaptureResults()
     clean(
         table.concat(
             {
-                "local whole: string? = string.match('name=42', '[a-z]+=%d+')",
-                "local name: string?, count: string? = string.match('name=42', '([a-z]+)=(%d+)')",
-                "local value: string?, at: integer? = string.match('name', '([a-z]+)()')",
-                "local storedPattern = '([a-z]+)()'",
-                "local storedValue: string?, storedAt: integer? = string.match('name', storedPattern)",
-                "local first: integer?, last: integer?, word: string?, position: integer? = string.find('name', '([a-z]+)()')",
-                "local words: function(): (string?) = string.gmatch('one two', '[a-z]+')",
-                "local pairs: function(): (string?, string?) = string.gmatch('one=1', '([a-z]+)=(%d+)')",
-                "local method: string?, methodAt: integer? = ('name'):match('([a-z]+)()')",
-                "local methodFirst: integer?, methodLast: integer?, methodWord: string?, methodPosition: integer? = ('name'):find('([a-z]+)()')",
-                "local methodWords: function(): (string?) = ('one two'):gmatch('[a-z]+')",
-                "local replaced: string, replacements: integer = ('name'):gsub('[a-z]+', '#')",
-                "local literalFirst, literalLast = string.find('[', '[', 1, true)",
+                "local whole: string? = string.match(\"name=42\", \"[a-z]+=%d+\")",
+                "local name: string?, count: string? = string.match(\"name=42\", \"([a-z]+)=(%d+)\")",
+                "local value: string?, at: integer? = string.match(\"name\", \"([a-z]+)()\")",
+                "local storedPattern = \"([a-z]+)()\"",
+                "local storedValue: string?, storedAt: integer? = string.match(\"name\", storedPattern)",
+                "local first: integer?, last: integer?, word: string?, position: integer? = string.find(\"name\", \"([a-z]+)()\")",
+                "local words: function(): (string?) = string.gmatch(\"one two\", \"[a-z]+\")",
+                "local pairs: function(): (string?, string?) = string.gmatch(\"one=1\", \"([a-z]+)=(%d+)\")",
+                "local method: string?, methodAt: integer? = (\"name\"):match(\"([a-z]+)()\")",
+                "local methodFirst: integer?, methodLast: integer?, methodWord: string?, methodPosition: integer? = (\"name\"):find(\"([a-z]+)()\")",
+                "local methodWords: function(): (string?) = (\"one two\"):gmatch(\"[a-z]+\")",
+                "local replaced: string, replacements: integer = (\"name\"):gsub(\"[a-z]+\", \"#\")",
+                "local literalFirst, literalLast = string.find(\"[\", \"[\", 1, true)",
                 "return whole, name, count, value, at, storedValue, storedAt, first, last, word, position, words, pairs, method, methodAt, methodFirst, methodLast, methodWord, methodPosition, methodWords, replaced, replacements, literalFirst, literalLast",
             },
             "\n"
         )
     )
     oneDiagnostic(
-        "local value: integer? = string.match('name', '([a-z]+)')\nprint(value)",
+        "local value: integer? = string.match(\"name\", \"([a-z]+)\")\nprint(value)",
         "NUPP2001",
         "cannot initialize value: string? is not a integer? (member string does not fit)"
     )
     oneDiagnostic(
-        "local bad = string.match('name', '[abc')\nprint(bad)",
+        "local bad = string.match(\"name\", \"[abc\")\nprint(bad)",
         "NUPP2006",
         "invalid Lua pattern: malformed pattern"
     )
     oneDiagnostic(
-        "local bad = string.gmatch('name', '%')\nprint(bad)",
+        "local bad = string.gmatch(\"name\", \"%\")\nprint(bad)",
         "NUPP2006",
         "invalid Lua pattern: malformed pattern"
     )
     oneDiagnostic(
-        "local bad = string.match('name', '%b(')\nprint(bad)",
+        "local bad = string.match(\"name\", \"%b(\")\nprint(bad)",
         "NUPP2006",
         "invalid Lua pattern: malformed pattern"
     )
     oneDiagnostic(
-        "local bad = string.match('name', '%fabc')\nprint(bad)",
+        "local bad = string.match(\"name\", \"%fabc\")\nprint(bad)",
         "NUPP2006",
         "invalid Lua pattern: malformed pattern"
     )
     oneDiagnostic(
-        "local bad = string.match('name', ')')\nprint(bad)",
+        "local bad = string.match(\"name\", \")\")\nprint(bad)",
         "NUPP2006",
         "invalid Lua pattern: unexpected ')'"
     )
     oneDiagnostic(
-        "local bad = string.match('name', '(')\nprint(bad)",
+        "local bad = string.match(\"name\", \"(\")\nprint(bad)",
         "NUPP2006",
         "invalid Lua pattern: unfinished capture"
     )
     oneDiagnostic(
-        "local bad = string.gsub('name', '[abc', '#')\nprint(bad)",
+        "local bad = string.gsub(\"name\", \"[abc\", \"#\")\nprint(bad)",
         "NUPP2006",
         "invalid Lua pattern: malformed pattern"
     )
@@ -1053,11 +1053,11 @@ end
 
 function M.compilerOnlyNamespaceAliasesKeepRuntimeRefusals()
     oneDiagnostic(
-        "local library = require('types')\nlocal leaked = library.string",
+        "local library = require(\"types\")\nlocal leaked = library.string",
         "NUPP2421",
         'compiler-only member "string" is available only inside comptime'
     )
-    clean("local types: {string: string} = {string = 'runtime'}\nreturn types.string")
+    clean("local types: {string: string} = {string = \"runtime\"}\nreturn types.string")
     -- A shadowing runtime table is not a type function in a type position.
     testAssert.eq(
         codes(
@@ -1075,14 +1075,14 @@ function M.templateConstructionAndOneSegmentExtractionAreFinite()
         table.concat(
             {
                 "local type Event<const Name: string> = `${Name}Changed`",
-                "local event: Event<'ready'> = 'readyChanged'",
+                "local event: Event<\"ready\"> = \"readyChanged\"",
                 "@comptime local function Parameter(Path: type): type",
                 "   local info = types.describe(Path)",
-                "   local name = info.kind == 'literal' and (info.value as string):match(':(.+)$') or nil",
+                "   local name = info.kind == \"literal\" and (info.value as string):match(\":(.+)$\") or nil",
                 "   if name then return types.literal(name) end",
                 "   return types.never",
                 "end",
-                "local parameter: Parameter('users:id') = 'id'",
+                "local parameter: Parameter(\"users:id\") = \"id\"",
             },
             "\n"
         )
@@ -1101,11 +1101,11 @@ function M.mappedRemappingBuildsDependentEventAdapters()
                 "local onAge: function(value: integer): nil = events.ageChanged",
                 "@comptime local function PublicKey(K: type): type",
                 "   local info = types.describe(K)",
-                "   if info.kind == 'literal' and info.value == 'password' then return types.never end",
+                "   if info.kind == \"literal\" and info.value == \"password\" then return types.never end",
                 "   return K",
                 "end",
                 "local type Public<T> = {@readonly [K in keyof T as PublicKey(K)]: T.[K]}",
-                "local public: Public<{name: string, password: string}> = {name = 'Ada'}",
+                "local public: Public<{name: string, password: string}> = {name = \"Ada\"}",
                 "local name: string = public.name",
             },
             "\n"
@@ -1118,7 +1118,7 @@ function M.remapCollisionsReportAtTheOperator()
         codes(
             table.concat(
                 {
-                    "local type Collision<T> = {@readonly [K in keyof T as 'same']: T.[K]}",
+                    "local type Collision<T> = {@readonly [K in keyof T as \"same\"]: T.[K]}",
                     "local collision: Collision<{a: string, b: integer}> = nil as any",
                 },
                 "\n"
@@ -1129,7 +1129,7 @@ function M.remapCollisionsReportAtTheOperator()
 end
 
 function M.removedTypeProgrammingSyntaxHasNoSpecialCst()
-    local parsed = parser.parse("local value: typeerror<'broken'>", "removed.nupp")
+    local parsed = parser.parse("local value: typeerror<\"broken\">", "removed.nupp")
     testAssert.eq(#parsed.errors, 0)
     assert(not cst.dump(parsed.root):find("ttypeerror", 1, true), "typeerror is now an ordinary generic type name")
     local matched = parser.parse("local type Old<T> = match T when infer X then X end", "removed.nupp")
@@ -1158,9 +1158,9 @@ function M.boundsIntersectionsAndIndexersShareTheMemberVocabulary()
         table.concat(
             {
                 "local type NamedKeys<T is {@readonly name: string}> = keyof T",
-                "local named: NamedKeys<{@readonly name: string, @readonly age: integer}> = 'name'",
-                "local both: keyof ({@readonly left: string} & {@readonly right: integer}) = 'right'",
-                "local indexed: keyof {@readonly [string]: integer} = 'arbitrary'",
+                "local named: NamedKeys<{@readonly name: string, @readonly age: integer}> = \"name\"",
+                "local both: keyof ({@readonly left: string} & {@readonly right: integer}) = \"right\"",
+                "local indexed: keyof {@readonly [string]: integer} = \"arbitrary\"",
             },
             "\n"
         )
@@ -1191,8 +1191,8 @@ function M.constArgumentsParticipateInNominalIdentity()
             table.concat(
                 {
                     "local record Field<const Name: string> end",
-                    "local left: Field<'left'> = nil as any",
-                    "local right: Field<'right'> = left",
+                    "local left: Field<\"left\"> = nil as any",
+                    "local right: Field<\"right\"> = left",
                 },
                 "\n"
             )
@@ -1643,7 +1643,7 @@ function M.typeComputationAndConstBindersErase()
             "   return name",
             "end",
             "local type View<T> = {@readonly [K in keyof T]: T.[K]}",
-            "local value: View<{name: string}> = {name = field('ok')}",
+            "local value: View<{name: string}> = {name = field(\"ok\")}",
             "return value.name",
         },
         "\n"
@@ -1657,7 +1657,7 @@ function M.comptimeCallsInAnnotationPositionErase()
             "@comptime local function Optional(T: type): type",
             "   return types.optional(T)",
             "end",
-            "local value: Optional(string) = 'ok'",
+            "local value: Optional(string) = \"ok\"",
             "return value",
         },
         "\n"
@@ -1952,7 +1952,7 @@ function M.comptimeCanConstructAffineTypesFromFunctionIdentity()
                 "@comptime local function MakeOwner(T: type, const cleanup: function): type",
                 "   return types.affine(T, cleanup)",
                 "end",
-                "local function make(): MakeOwner(string, close) return 'value' end",
+                "local function make(): MakeOwner(string, close) return \"value\" end",
                 "local value = make()",
                 "own.drop(value)",
             },
@@ -2046,12 +2046,12 @@ function M.comptimeReadsTheHeadOfAPack()
                 "@comptime local function FirstParameter(F: type): type",
                 "   const supplied = types.elements(types.parameters(F))",
                 "   if #supplied ~= 2 then",
-                "      return types.error('this one takes two')",
+                "      return types.error(\"this one takes two\")",
                 "   end",
                 "   return supplied[2]",
                 "end",
                 "local type Pair = function(left: integer, right: string): nil",
-                "local second: FirstParameter(Pair) = 'value'",
+                "local second: FirstParameter(Pair) = \"value\"",
             },
             "\n"
         )
@@ -2068,11 +2068,11 @@ function M.comptimeReadsTheArgumentsOfAGenericApplication()
                 "@comptime local function Held(C: type): type",
                 "   const supplied = types.arguments(C)",
                 "   if #supplied ~= 1 then",
-                "      return types.error('a cell holds one type')",
+                "      return types.error(\"a cell holds one type\")",
                 "   end",
                 "   return supplied[1]",
                 "end",
-                "local held: Held(Cell<string>) = 'value'",
+                "local held: Held(Cell<string>) = \"value\"",
             },
             "\n"
         )
@@ -2086,11 +2086,11 @@ function M.aTypeWithNoArgumentsHasNone()
                 "@comptime local function Held(C: type): type",
                 "   const supplied = types.arguments(C)",
                 "   if #supplied ~= 1 then",
-                "      return types.error('a cell holds one type')",
+                "      return types.error(\"a cell holds one type\")",
                 "   end",
                 "   return supplied[1]",
                 "end",
-                "local held: Held(string) = 'value'",
+                "local held: Held(string) = \"value\"",
             },
             "\n"
         ),
@@ -2212,11 +2212,11 @@ function M.comptimeTypeCachesPreserveNominalIdentity()
                 "local sameIdentity: Same(Item, Item) = true",
                 "local function first(): nil",
                 "   local record Item value: string end",
-                "   local item: Identity(Item) = Item(value = 'first')",
+                "   local item: Identity(Item) = Item(value = \"first\")",
                 "end",
                 "local function second(): nil",
                 "   local record Item value: string end",
-                "   local item: Identity(Item) = Item(value = 'second')",
+                "   local item: Identity(Item) = Item(value = \"second\")",
                 "end",
                 "first()",
                 "second()",
@@ -2244,7 +2244,7 @@ local PACK_QUERY = table.concat(
         "   for index = 1, #members do",
         "      const supplied = types.arguments(members[index])",
         "      if #supplied ~= 1 then",
-        "         return types.error('a query argument must be a component handle')",
+        "         return types.error(\"a query argument must be a component handle\")",
         "      end",
         "      out[index] = supplied[1]",
         "   end",
@@ -2344,7 +2344,7 @@ function M.computedIteratorModesMakeBindingsIterationScopedBorrows()
                     "   const modes = {}",
                     "   for index = 1, #members do",
                     "      out[index] = types.arguments(members[index])[1]",
-                    "      modes[index] = index == 1 and 'exclusive' or 'borrowed'",
+                    "      modes[index] = index == 1 and \"exclusive\" or \"borrowed\"",
                     "   end",
                     "   return types.pack(out, nil, modes)",
                     "end",
@@ -2375,7 +2375,7 @@ function M.comptimeCountsThePackItWasPassed()
                 "   width: function<C...>(self, ...: C...): Count(C...)",
                 "end",
                 "local counter: Counter = nil as any",
-                "local counted: 2 = counter:width('a', 'b')",
+                "local counted: 2 = counter:width(\"a\", \"b\")",
             },
             "\n"
         )
@@ -2475,7 +2475,7 @@ function M.expectedResultInfersANullaryGenericConstructor()
                 "local interface Token<T>",
                 "end",
                 "local function make<T>(): Token<T>",
-                "   error('not executed')",
+                "   error(\"not executed\")",
                 "end",
                 "local value: Token<number> = make()",
                 "return value",
@@ -2864,7 +2864,7 @@ function M.admissionIsWrittenWhereProofRunsOut()
     )
     -- and the value has to be the constraint's base: this admits, it does not convert
     testAssert.eq(
-        codes(alias .. "local function of(v: string): Small\n    return types.admit(v)\nend\nprint(of('x'))"),
+        codes(alias .. "local function of(v: string): Small\n    return types.admit(v)\nend\nprint(of(\"x\"))"),
         "NUPP2013"
     )
 end
@@ -3163,12 +3163,12 @@ function M.aConstrainedTypeReachesAUnionAsItself()
                 "    end",
                 "    return nil",
                 "end",
-                "print(named('ab'))",
+                "print(named(\"ab\"))",
             },
             "\n"
         )
     )
-    clean(alias .. "local function pass(v: Short): Short?\n    return v\nend\nprint(pass('ab'))")
+    clean(alias .. "local function pass(v: Short): Short?\n    return v\nend\nprint(pass(\"ab\"))")
     -- and an assignment into a field resolves what it admits into, like a binding
     local box = alias .. "local record Box\n    text: Short\nend\n"
     clean(box .. "local function put(b: Box, v: string): nil\n    b.text = types.admit(v)\nend\nprint(put)")

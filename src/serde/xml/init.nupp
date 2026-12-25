@@ -353,7 +353,7 @@ export type Writer = writers.Writer
 --- ```nupp
 --- local w = serde.xml.writer()
 --- w:start("note", {lang = "en"}):text("a < b"):cdata("x]]>y"):finishelement("note")
---- assert(w:finish() == '<note lang="en">a &lt; b<![CDATA[x]]]]><![CDATA[>y]]></note>')
+--- assert(w:finish() == "<note lang=\"en\">a &lt; b<![CDATA[x]]]]><![CDATA[>y]]></note>")
 --- ```
 ---
 --- @param sink receives the document in chunks, such as an io.Writer's
@@ -378,7 +378,7 @@ end
 ---     id = xml.FieldOptions(attribute = true),
 ---     tags = xml.FieldOptions(flattened = true, name = "tag"),
 --- }})
---- assert(items:encode(Item(id = "7", tags = {"a", "b"})) == '<Item id="7"><tag>a</tag><tag>b</tag></Item>')
+--- assert(items:encode(Item(id = "7", tags = {"a", "b"})) == [[<Item id="7"><tag>a</tag><tag>b</tag></Item>]])
 --- ```
 export type FieldOptions = plans.FieldOptions
 

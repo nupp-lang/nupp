@@ -183,7 +183,7 @@ function M.interfaceCutoffAcrossModules()
         "\n"
     )
     write(depPath, depV1)
-    write(mainPath, table.concat({"local dep = require('dep')", "local x: number = dep.scale(21)", "return x",}, "\n"))
+    write(mainPath, table.concat({"local dep = require(\"dep\")", "local x: number = dep.scale(21)", "return x",}, "\n"))
 
     local inc = incremental.new(dir)
     local r = inc.checkFile(mainPath)
@@ -228,7 +228,7 @@ local function pointProject()
         {
             "module lib",
             "",
-            "local shapes = require('shapes')",
+            "local shapes = require(\"shapes\")",
             "",
             "export function point(): shapes.Point",
             "    return shapes.Point(x = 1, y = 2)",
@@ -239,7 +239,7 @@ local function pointProject()
     )
     inc.openDocument("shapes.nupp", shapes)
     inc.openDocument("lib.nupp", lib)
-    inc.openDocument("main.nupp", "local lib = require('lib')\nprint(lib.point().x)\n")
+    inc.openDocument("main.nupp", "local lib = require(\"lib\")\nprint(lib.point().x)\n")
 
     return inc, shapes, lib
 end
@@ -360,7 +360,7 @@ function M.recursiveDerivedGraphRechecksAcrossThreeModules()
         table.concat(
             {
                 "module bridge",
-                "local model = require('model')",
+                "local model = require(\"model\")",
                 "export function binding(): serde.Binding<model.Node>",
                 "   return serde.binding(model.Node)",
                 "end",
@@ -372,10 +372,10 @@ function M.recursiveDerivedGraphRechecksAcrossThreeModules()
         mainPath,
         table.concat(
             {
-                "local model = require('model')",
-                "local bridge = require('bridge')",
+                "local model = require(\"model\")",
+                "local bridge = require(\"bridge\")",
                 "local binding: serde.Binding<model.Node> = bridge.binding()",
-                "local root = model.Node(name = 'root', children = {",
+                "local root = model.Node(name = \"root\", children = {",
                 "   model.Node(name = 'leaf', children = {}),",
                 "})",
                 "return binding, root",
@@ -433,7 +433,7 @@ function M.changingADeriveProviderReplansItsClaim()
     write(
         mainPath,
         table.concat(
-            {"local model = require('model')", "local config = model.Config(value = 'x')", "return config:debug()",},
+            {"local model = require(\"model\")", "local config = model.Config(value = \"x\")", "return config:debug()",},
             "\n"
         )
     )
@@ -482,7 +482,7 @@ function M.countedPointerLogicalSignaturesCrossModuleSummaries()
         mainPath,
         table.concat(
             {
-                "local native = require('native')",
+                "local native = require(\"native\")",
                 "local spans = require(\"bytes.span\")",
                 "local output = ffi.new<int32[4]>()",
                 "local input = ffi.new<int32[4]>()",
@@ -545,7 +545,7 @@ function M.deriveRecipesMemoizeAndPublishBehaviorChanges()
     write(depPath, dep)
     write(
         mainPath,
-        table.concat({"local dep = require('dep')", "local config = dep.Config()", "return config:debug()",}, "\n")
+        table.concat({"local dep = require(\"dep\")", "local config = dep.Config()", "return config:debug()",}, "\n")
     )
 
     local inc = incremental.new(dir, {cache = false})
@@ -612,7 +612,7 @@ function M.deriveDocumentationChangesInvalidateGeneratedBehavior()
     )
     local dep = table.concat(
         {
-            "local provider = require('provider')",
+            "local provider = require(\"provider\")",
             "local dep = {}",
             "--- First documentation.",
             "@derive(provider.derive)",
@@ -627,7 +627,7 @@ function M.deriveDocumentationChangesInvalidateGeneratedBehavior()
     write(
         mainPath,
         table.concat(
-            {"local dep = require('dep')", "local config = dep.Config(value = 1)", "return config:documentation()",},
+            {"local dep = require(\"dep\")", "local config = dep.Config(value = 1)", "return config:documentation()",},
             "\n"
         )
     )
@@ -662,7 +662,7 @@ function M.interfaceMetadataEditsRecheckTheirDependents()
                 {"local dep = {}", "record dep.Config", "   value: integer = 1", "end", "return dep",},
                 "\n"
             ),
-            main = "local dep = require('dep')\nreturn dep.Config()",
+            main = "local dep = require(\"dep\")\nreturn dep.Config()",
             edit = function(dep)
                 return (dep:gsub("= 1", "= 2"))
             end,
@@ -670,12 +670,12 @@ function M.interfaceMetadataEditsRecheckTheirDependents()
         {
             label = "a public result pack",
             dep = table.concat(
-                {"local m = {}", "function m.pair(): (number, string)", "   return 1, 'one'", "end", "return m",},
+                {"local m = {}", "function m.pair(): (number, string)", "   return 1, \"one\"", "end", "return m",},
                 "\n"
             ),
             main = table.concat(
                 {
-                    "local dep = require('dep')",
+                    "local dep = require(\"dep\")",
                     "local n, s = dep.pair()",
                     "local exactNumber: number = n",
                     "local exactString: string = s",
@@ -684,7 +684,7 @@ function M.interfaceMetadataEditsRecheckTheirDependents()
                 "\n"
             ),
             edit = function(dep)
-                return (dep:gsub("%(number, string%)", "(string, number)"):gsub("return 1, 'one'", "return 'one', 1"))
+                return (dep:gsub("%(number, string%)", "(string, number)"):gsub("return 1, \"one\"", "return \"one\", 1"))
             end,
             code = "NUPP2001",
         },
@@ -694,7 +694,7 @@ function M.interfaceMetadataEditsRecheckTheirDependents()
                 {"local M = {}", "function M.answer(): number", "   return 42", "end", "return M",},
                 "\n"
             ),
-            main = "local dep = require('dep')\nreturn dep.answer()",
+            main = "local dep = require(\"dep\")\nreturn dep.answer()",
             edit = function(dep)
                 return (
                     dep:gsub("function M.answer", '@deprecated(replacement = "dep.currentAnswer")\nfunction M.answer')
@@ -907,7 +907,7 @@ function M.diskWatcherPreservesOpenOverlay()
     write("local value: number = 1\nreturn value\n")
     local inc = incremental.new(dir)
     inc.openDocument(path, "local value: number = 2\nreturn value\n")
-    write("local value: number = 'disk error'\nreturn value\n")
+    write("local value: number = \"disk error\"\nreturn value\n")
     inc.diskChanged(path, 2)
     testAssert.eq(#inc.checkFile(path).diags, 0, "disk event does not replace an editor overlay")
     inc.closeDocument(path)
@@ -1214,7 +1214,7 @@ function M.aRequireCycleEnteredByFileLeavesItsInterfaceForLaterDependents()
         "cycle_a.nupp",
         table.concat(
             {
-                "local cycleB = require('cycle_b')",
+                "local cycleB = require(\"cycle_b\")",
                 "local cycleA = {}",
                 "function cycleA.base(): number return 1 end",
                 "function cycleA.value(): number return cycleB.value() + 1 end",
@@ -1227,7 +1227,7 @@ function M.aRequireCycleEnteredByFileLeavesItsInterfaceForLaterDependents()
         "cycle_b.nupp",
         table.concat(
             {
-                "local cycleA = require('cycle_a')",
+                "local cycleA = require(\"cycle_a\")",
                 "local cycleB = {}",
                 "function cycleB.value(): number return cycleA.base() + 1 end",
                 "return cycleB",
@@ -1235,7 +1235,7 @@ function M.aRequireCycleEnteredByFileLeavesItsInterfaceForLaterDependents()
             "\n"
         )
     )
-    write("user.nupp", "local cycleA = require('cycle_a')\nlocal wrong: string = cycleA.base()\nreturn wrong\n")
+    write("user.nupp", "local cycleA = require(\"cycle_a\")\nlocal wrong: string = cycleA.base()\nreturn wrong\n")
 
     local inc = incremental.new(dir, {cache = false})
     testAssert.eq(#inc.checkFile(dir .. "/cycle_a.nupp").diags, 0, "the cycle's first member checks clean")
@@ -1266,20 +1266,20 @@ function M.aCycleMemberCheckedThroughAnUnfinishedInterfaceIsCheckedAgain()
 
     write(
         "calls.nupp",
-        "module calls\nconst native = require('native')\nexport const MAX: integer = 16\n"
+        "module calls\nconst native = require(\"native\")\nexport const MAX: integer = 16\n"
         .. "export function omits(given: integer): boolean\n    return given > MAX and native.ready()\nend\n"
     )
     write(
         "native.nupp",
-        "module native\nconst graph = require('graph')\nexport function ready(): boolean\n"
+        "module native\nconst graph = require(\"graph\")\nexport function ready(): boolean\n"
         .. "    return graph.limit() > 0\nend\n"
     )
     write(
         "graph.nupp",
-        "module graph\nconst calls = require('calls')\nexport const MAX = calls.MAX\n"
+        "module graph\nconst calls = require(\"calls\")\nexport const MAX = calls.MAX\n"
         .. "export function limit(): integer\n    return MAX\nend\n"
     )
-    write("user.nupp", "const graph = require('graph')\nconst wrong: string = graph.MAX\nreturn wrong\n")
+    write("user.nupp", "const graph = require(\"graph\")\nconst wrong: string = graph.MAX\nreturn wrong\n")
 
     local inc = incremental.new(dir, {cache = false})
     testAssert.eq(#inc.checkFile(dir .. "/calls.nupp").diags, 0, "the cycle's root checks clean")
@@ -1379,8 +1379,8 @@ function M.aMethodSignatureNamesWhatItsLocalsRequire()
     write("thing.nupp", {"global record Thing", "    s: string", "end", "return {}"})
     write("b.nupp", {
         "local m = {}",
-        "local alias = require('pkg.dep')",
-        "const {type Thing} = require('pkg.dep')",
+        "local alias = require(\"pkg.dep\")",
+        "const {type Thing} = require(\"pkg.dep\")",
         "record m.R",
         "    v: integer",
         "end",
@@ -1420,7 +1420,7 @@ function M.aRecordClaimNamesWhatItsLocalsRequire()
     write("pkg/dep.nupp", {"module pkg.dep", "export interface Named", "    name: function(self): string", "end"})
     write("pkg/b.nupp", {
         "module pkg.b",
-        "local alias = require('pkg.dep')",
+        "local alias = require(\"pkg.dep\")",
         "export record Options",
         "    n: integer = 0",
         "end",
@@ -1433,10 +1433,10 @@ function M.aRecordClaimNamesWhatItsLocalsRequire()
     })
     write("pkg/alias.nupp", {
         "module pkg.alias",
-        "local b = require('pkg.b')",
+        "local b = require(\"pkg.b\")",
         "export const options: b.Options? = nil"
     })
-    write("main.nupp", {"local b = require('pkg.b')", "local o: b.Options = b.Options()", "print(o.n)"})
+    write("main.nupp", {"local b = require(\"pkg.b\")", "local o: b.Options = b.Options()", "print(o.n)"})
 
     local inc = incremental.new(dir, {cache = false})
     local diags = inc.checkFile(dir .. "/main.nupp").diags
@@ -1494,8 +1494,8 @@ function M.stagingACarriedModuleChecksNothingAgain()
     file:write(
         table.concat(
             {
-                "const {type MessageBus} = require('events')",
-                "local events = require('events')",
+                "const {type MessageBus} = require(\"events\")",
+                "local events = require(\"events\")",
                 "local http = require(\"io.http\")",
                 "local m = {}",
                 "record m.Holder",

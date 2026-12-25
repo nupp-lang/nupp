@@ -58,9 +58,9 @@ end
 local M = {}
 
 function M.cdefFunctionTyping()
-    assertClean("cdef function strlen(s: cstring): uint64\nstrlen('hi')")
+    assertClean("cdef function strlen(s: cstring): uint64\nstrlen(\"hi\")")
     testAssert.eq((diagsOf("cdef function strlen(s: cstring): uint64\nstrlen(42)")), "NUPP2006:2")
-    testAssert.eq((diagsOf("cdef function strlen(s: cstring): uint64\nstrlen('a', 'b')")), "NUPP2007:2")
+    testAssert.eq((diagsOf("cdef function strlen(s: cstring): uint64\nstrlen(\"a\", \"b\")")), "NUPP2007:2")
     -- non-C types are rejected in signatures
     testAssert.eq((diagsOf("cdef function bad(t: {number}): int32")), "NUPP2203:1")
     testAssert.eq((diagsOf("cdef function bad2(): {[string]: number}")), "NUPP2203:1")
@@ -76,7 +76,7 @@ function M.countedPointerCallsCheckAgainstSpans()
             "cdef struct CountedVelocity",
             "   x: float",
             "end",
-            "local count = 'not the parameter'",
+            "local count = \"not the parameter\"",
             "cdef function counted_integrate(",
             "   borrows positions: CountedPosition* countedBy(count),",
             "   borrows velocities: const CountedVelocity* countedBy(count),",
@@ -393,7 +393,7 @@ function M.ownershipOnACdefReturnRequiresAPointer()
 end
 
 function M.stringToCstringConversion()
-    assertClean("cdef function puts2(s: cstring): int32\nputs2('hello')")
+    assertClean("cdef function puts2(s: cstring): int32\nputs2(\"hello\")")
     -- but a cstring result is NOT a Lua string
     testAssert.eq((diagsOf("cdef function nm(): cstring\nlocal s: string = nm()")), "NUPP2001:2")
 end
@@ -450,7 +450,7 @@ end
 function M.realLibcCall()
     -- an actual C call through a typed declaration, end to end
     testAssert.eq(
-        run(table.concat({"cdef function strlen(s: cstring): uint64", "return tonumber(strlen('hello, C'))",}, "\n")),
+        run(table.concat({"cdef function strlen(s: cstring): uint64", "return tonumber(strlen(\"hello, C\"))",}, "\n")),
         8
     )
     testAssert.eq(
@@ -617,14 +617,14 @@ end
 function M.fromClauseBindsNamedLibrary()
     -- symbols resolve through the named library instead of the default
     -- namespace; zlib is not linked into the runtime
-    local declaration = windows and "cdef function GetCurrentProcessId(): uint32 from 'kernel32'"
-        or "cdef function crc32(crc: uint64, buf: cstring, len: uint32): uint64 from 'z'"
+    local declaration = windows and "cdef function GetCurrentProcessId(): uint32 from \"kernel32\""
+        or "cdef function crc32(crc: uint64, buf: cstring, len: uint32): uint64 from \"z\""
     assertClean(declaration)
     if windows then
         assert(run(declaration .. "\nreturn GetCurrentProcessId()") > 0)
     else
         testAssert.eq(
-            run(table.concat({declaration, "return tonumber(crc32(0, 'hello, world', 12))",}, "\n")),
+            run(table.concat({declaration, "return tonumber(crc32(0, \"hello, world\", 12))",}, "\n")),
             4289425978
         )
     end
@@ -643,12 +643,12 @@ function M.luaStringCannotBeStoredInACstringField()
     -- struct field outlives the call and the collector may move on from the
     -- string while the field still points at it
     local HOLDER = "cdef struct holder\n   name: cstring\nend\n"
-    testAssert.eq((diagsOf(HOLDER .. "local h = holder()\nlocal text = 'a' .. 'b'\nh.name = text")), "NUPP2604:6")
-    testAssert.eq((diagsOf(HOLDER .. "local h = holder('hi')")), "NUPP2604:4")
+    testAssert.eq((diagsOf(HOLDER .. "local h = holder()\nlocal text = \"a\" .. \"b\"\nh.name = text")), "NUPP2604:6")
+    testAssert.eq((diagsOf(HOLDER .. "local h = holder(\"hi\")")), "NUPP2604:4")
     -- inside unsafe the author vouches that the string outlives the slot
-    assertClean(HOLDER .. "local h = holder()\nlocal text = 'a' .. 'b'\n@unsafe do\n   h.name = text\nend")
+    assertClean(HOLDER .. "local h = holder()\nlocal text = \"a\" .. \"b\"\n@unsafe do\n   h.name = text\nend")
     -- the call-scoped conversion is unchanged
-    assertClean("cdef function strlen2(s: cstring): uint64\nstrlen2('hi')")
+    assertClean("cdef function strlen2(s: cstring): uint64\nstrlen2(\"hi\")")
 end
 
 return M

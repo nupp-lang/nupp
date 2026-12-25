@@ -859,11 +859,11 @@ end]],
             true
         },
         {[[--- @raises documented.errors.Problem when invalid
-export function read(): string return '' end]], true},
+export function read(): string return "" end]], true},
         {
             [[local record Reader
  --- @raises documented.errors.Problem when invalid
- function read(self): string return '' end
+ function read(self): string return "" end
 end]],
             true
         },
@@ -877,14 +877,14 @@ local read: function(): string]], true},
             [[--- ```text
 --- @raises documented.errors.Problem when invalid
 --- ```
-export function read(): string return '' end]],
+export function read(): string return "" end]],
             false
         },
         {[[--- @raises documented.errors.Problem when invalid
 
-export function read(): string return '' end]], false},
+export function read(): string return "" end]], false},
         {[[--- @raises documented..errors.Problem when invalid
-export function read(): string return '' end]], false},
+export function read(): string return "" end]], false},
     }
     samples[#samples + 1] = {"--- @raises documented.errors.Problem when invalid\ncdef function read(): int32", true,}
     samples[

@@ -251,7 +251,7 @@ function M.moduleSourceCheckFailuresReleaseTheirPendingEntry()
         not replaced and env.loaded.sample == completed and env.loadedPaths[path] == completed,
         "a thrown replacement restores the completed record it temporarily owned"
     )
-    local _, broken = compilerEnv.checkModuleSource(env, path, "module sample\nexport const value: integer = 'bad'\n", {
+    local _, broken = compilerEnv.checkModuleSource(env, path, "module sample\nexport const value: integer = \"bad\"\n", {
         moduleName = "sample"
     })
     assert(#broken > 0 and not env.loaded.sample.inProgress, "diagnostic failures complete their module record")

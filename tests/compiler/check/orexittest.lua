@@ -101,7 +101,7 @@ function M.everyPositionParses()
         "return ok(1) or return",
         "if (ok(1) or return) > 0 then end",
         "local value = (ok(1) or return)",
-        "local value = ok(1) || return",
+        "local value = ok(1) or return",
     }) do
         local tree = parsed(HELPER .. "local value = 0\n" .. form .. "\n")
         assert(#tree.errors == 0, form .. ": " .. (tree.errors[1] and tree.errors[1].msg or ""))
@@ -262,7 +262,7 @@ return wrapped(1)
     assert(fmt.format(formatted) == formatted, formatted)
     assert(formatted:find("or return", 1, true), "the exit stays beside its or: " .. formatted)
     -- The customary spelling is left as written, as it is everywhere else.
-    local customary = fmt.format(HELPER .. "local value = ok(1) || return\n")
+    local customary = fmt.format(HELPER .. "local value = ok(1) or return\n")
     assert(customary:find("|| return", 1, true), customary)
     assert(fmt.format(customary) == customary, customary)
     -- A suffix whose operand is broken across lines keeps the exit word on the

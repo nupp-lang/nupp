@@ -33,7 +33,7 @@ return {
    build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
 }
 ]],
-        ["src/main.nupp"] = "local tiny = require('tiny')\nreturn tiny.tiny_add(2, 3)\n",
+        ["src/main.nupp"] = "local tiny = require(\"tiny\")\nreturn tiny.tiny_add(2, 3)\n",
         ["native/tiny.h"] = "int tiny_add(int a, int b);\n",
         ["native/base.c"] = "int base_add(int a, int b) { return a + b; }\n",
         [
@@ -131,7 +131,7 @@ return {
             "src/main.nupp"
         ] = table.concat(
             {
-                "local tiny = require('tiny')",
+                "local tiny = require(\"tiny\")",
                 "local tripled: int32 = tiny.tiny_triple(14)",
                 "local clamped: int32 = tiny.TINY_CLAMP(20, 2, 8)",
                 "tiny.TINY_IGNORE(clamped)",

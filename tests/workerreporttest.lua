@@ -82,7 +82,7 @@ local function noisyWorkerSuite(failing, hookFailure)
     return [[
 for _, argument in ipairs(arg) do
     if argument:match("^%-%-queue=") or argument:match("^%-%-shard=") then
-        io.stdout:write('q {"not":"the report"}\n')
+        io.stdout:write("q {\"not\":\"the report\"}\n")
         break
     end
 end
@@ -262,7 +262,7 @@ function M.workerReportsRejectMissingMalformedAndAbnormalChildren()
                 '#!/bin/sh\nfor argument in "$@"; do\ncase "$argument" in --worker-report=*) report=${argument#--worker-report=};; esac\ndone\n'
                 .. (
                     mode ~= "missing" and ("printf '%%s' %s >\"$report\"\n"):format(shellWord(document)) or ""
-                ) .. 'printf \'q bad-child\\n\'\n' .. (
+                ) .. 'printf "q bad-child\\n"\n' .. (
                     mode == "signal" and "kill -KILL $$\n" or mode == "exit" and "exit 2\n" or "exit 0\n"
                 )
             )
@@ -270,7 +270,7 @@ function M.workerReportsRejectMissingMalformedAndAbnormalChildren()
             write(
                 dir .. "/tests/groups.lua",
                 (
-                    "rawset(_G, '__NUPP_TEST_RUNNER_COMMAND', %q)\nreturn {fixture = {'alphatest', 'betatest'}}\n"
+                    "rawset(_G, \"__NUPP_TEST_RUNNER_COMMAND\", %q)\nreturn {fixture = {\"alphatest\", \"betatest\"}}\n"
                 ):format(shellWord(wrapper))
             )
             local args = "--group=fixture --lane=shell --jobs=2 --json"

@@ -119,11 +119,11 @@ function M.aChunkGivenAnEnvironmentReadsAndWritesOnlyIt()
     test.eq(run("return io and io.open"), nil, "a library function through its table")
     test.eq(run("return (function() return os end)()"), nil, "a nested function's read")
     test.eq(run("local function f() return io end return f()"), nil, "a local function's read")
-    test(not pcall(run, "return io.open('/etc/passwd')"), "a library call")
-    test(not pcall(run, "io.stdout:write('escaped')"), "a method call")
-    test(not pcall(run, "return os.getenv('HOME')"), "a call of a library field")
+    test(not pcall(run, "return io.open(\"/etc/passwd\")"), "a library call")
+    test(not pcall(run, "io.stdout:write(\"escaped\")"), "a method call")
+    test(not pcall(run, "return os.getenv(\"HOME\")"), "a call of a library field")
 
-    run("written = 1; io = 'shadowed'")
+    run("written = 1; io = \"shadowed\"")
     test.eq(env.written, 1, "a write lands in the environment")
     test.eq(rawget(_G, "written"), nil, "and not in the program's globals")
     test.eq(env.io, "shadowed")
@@ -136,7 +136,7 @@ function M.aChunkGivenAnEnvironmentReadsAndWritesOnlyIt()
 
         return self
     end}}
-    run("io.stdout:write('through the environment')")
+    run("io.stdout:write(\"through the environment\")")
     test.eq(wrote, "through the environment", "a method call reaches what the environment holds")
 
     -- `_ENV` is the environment itself, as Lua 5.5 names it. The Rust VM's

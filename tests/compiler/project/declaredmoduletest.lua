@@ -521,7 +521,7 @@ module sample
 end
 
 function M.moduleWordsRemainContextualNames()
-    local parsed = parser.parse("export = function() end\nexport()\nmodule('legacy')\n", "names.lua")
+    local parsed = parser.parse("export = function() end\nexport()\nmodule(\"legacy\")\n", "names.lua")
     testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
     testAssert.eq(parsed.root.blocks[1].stats[1].kind, "assignStmt")
     testAssert.eq(parsed.root.blocks[1].stats[2].kind, "callStmt")
@@ -1235,9 +1235,9 @@ interface methods.Named
 end
 function methods.derivedName(): string return "derived" end
 @comptime function methods.NamedRecord(_info: types.derive.Info): types.derive.Result<methods.Named>
-    return types.derive.implement{methods = {name = types.derive.forward{
+    return types.derive.implement({methods = {name = types.derive.forward({
         helper = types.derive.helper(methods, "derivedName"), arguments = {},
-    }}}
+    })}})
 end
 local argv: {string} = {"one", "two"}
 export = setmetatable(argv, {__index = methods})

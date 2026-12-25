@@ -111,6 +111,8 @@ local EXPR_START = {
     ["("] = true,
     ["|"] = true,
     ["istringOpen"] = true,
+    -- Reserved in a .nupp file, where it always opens a switch expression.
+    ["switch"] = true,
 }
 
 --- How deep expressions, blocks and types may nest before a file is refused.
@@ -1785,6 +1787,17 @@ export function parse(source: string, filename: string?): ParseResult
             add(n, expectGenericClose("to close method type arguments")).generic = true
         end
         if cur().kind == "?." then
+            if nuppRules then
+                -- A typed receiver says whether the method exists, so the call
+                -- needs no runtime test for it.
+                errAt(
+                    cur(),
+                    "a method call does not test for the method",
+                    "NUPP1005",
+                    "call it as obj:m(...), or test the receiver with obj?.:m(...)",
+                    {{title = "remove '?.'", edits = {{offset = cur().offset, length = 2, newText = ""}}}}
+                )
+            end
             n.safeMethod = add(n, advance())
         end
         local args = parseCallargs()
@@ -2067,8 +2080,25 @@ export function parse(source: string, filename: string?): ParseResult
             close._shortfnClose = true
         else
             local p = cst.Param(kind = "param")
+            local nameTok = cur()
             p.name = add(p, expectName("in short function"))
             n.params[1] = add(n, p)
+            if nuppRules and nameTok.kind == "name" then
+                errAt(
+                    nameTok,
+                    "short function parameters are written between pipes",
+                    "NUPP1005",
+                    ("write |%s| -> ..."):format(nameTok.text),
+                    {
+                        {
+                            title = "add the pipes",
+                            edits = {
+                                {offset = nameTok.offset, length = #nameTok.text, newText = "|" .. nameTok.text .. "|"},
+                            },
+                        }
+                    }
+                )
+            end
         end
         add(n, expect("->", "in short function"))
         if cur().kind == "do" then
@@ -3643,6 +3673,16 @@ export function parse(source: string, filename: string?): ParseResult
         if compoundOp() then
             local n = cst.CompoundAssign(kind = "compoundAssign")
             n.target = add(n, e)
+            if nuppRules and cur().kind == "~=" then
+                -- `~=` is inequality and nothing else in a .nupp file.
+                local target = sourceText(e)
+                errAt(
+                    cur(),
+                    "'~=' is not-equal; xor-assign is written 'x = x ~ y'",
+                    "NUPP1005",
+                    ("write %s = %s ~ ..."):format(target, target)
+                )
+            end
             n.op = add(n, advance())
             n.value = add(n, parseExp())
             if not ASSIGN_TARGETS[e.kind] then

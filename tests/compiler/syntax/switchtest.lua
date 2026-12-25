@@ -56,7 +56,7 @@ function M.anAnySelectorNeedsItsElse()
     )
     testAssert.eq(
         run(
-            "local function g(x: any): string\n    return switch x do\n        case 1 -> 'one'\n        else -> 'other'\n    end\nend\nreturn g(1) .. g(2)"
+            "local function g(x: any): string\n    return switch x do\n        case 1 -> \"one\"\n        else -> \"other\"\n    end\nend\nreturn g(1) .. g(2)"
         ),
         "oneother"
     )
@@ -78,8 +78,8 @@ function M.staticCasesAreExhaustiveAndRun()
                 "local type Status = 200 | 301 | 302",
                 "local function label(status: Status): string",
                 "   return switch status do",
-                "      case 200 -> 'ok'",
-                "      case 301, 302 -> 'redirect'",
+                "      case 200 -> \"ok\"",
+                "      case 301, 302 -> \"redirect\"",
                 "   end",
                 "end",
                 "return label(200), label(301), label(302)",
@@ -98,11 +98,11 @@ function M.aDiscriminantCaseNarrowsTheValueItBelongsTo()
     local SHAPES = table.concat(
         {
             "local record Circle",
-            "   kind: 'circle'",
+            "   kind: \"circle\"",
             "   radius: number",
             "end",
             "local record Square",
-            "   kind: 'square'",
+            "   kind: \"square\"",
             "   side: number",
             "end",
             "local type Shape = Circle | Square",
@@ -126,7 +126,7 @@ function M.aDiscriminantCaseNarrowsTheValueItBelongsTo()
                 "      case 'square' -> s.side",
                 "   end",
                 "end",
-                "local square = Square(kind = 'square', side = 4)",
+                "local square = Square(kind = \"square\", side = 4)",
                 "return direct(square), copied(square)",
             },
             "\n"
@@ -165,7 +165,7 @@ function M.typeBindingsAndDestructuringRun()
                 "      case is string as contents -> #contents",
                 "   end",
                 "end",
-                "return measure(Circle(radius = 4)), measure('abc')",
+                "return measure(Circle(radius = 4)), measure(\"abc\")",
             },
             "\n"
         )
@@ -181,13 +181,13 @@ function M.blockArmsYieldWithoutChangingReturn()
                 "local function describe(value: integer): string",
                 "   return switch value do",
                 "      case 0 -> do",
-                "         return 'early'",
+                "         return \"early\"",
                 "      end",
                 "      case 1 -> do",
-                "         local answer = 'one'",
+                "         local answer = \"one\"",
                 "         yield answer",
                 "      end",
-                "      else -> 'other'",
+                "      else -> \"other\"",
                 "   end",
                 "end",
                 "return describe(1), describe(2), describe(0)",
@@ -207,9 +207,9 @@ function M.staticExpressionArmsWorkAtComptime()
                 "const selected: string = comptime do",
                 "   local code = 302",
                 "   return switch code do",
-                "      case 200 -> 'ok'",
-                "      case 301, 302 -> 'redirect'",
-                "      else -> 'other'",
+                "      case 200 -> \"ok\"",
+                "      case 301, 302 -> \"redirect\"",
+                "      else -> \"other\"",
                 "   end",
                 "end",
                 "return selected",
@@ -232,11 +232,11 @@ function M.liftingPreservesEagerEvaluationOrder()
                 "local function add(a: integer, b: integer, c: integer): integer",
                 "   return a + b + c",
                 "end",
-                "local value = add(mark('left', 1), switch mark('selector', 2) do",
-                "   case 2 -> mark('arm', 2)",
+                "local value = add(mark(\"left\", 1), switch mark(\"selector\", 2) do",
+                "   case 2 -> mark(\"arm\", 2)",
                 "   else -> 0",
-                "end, mark('right', 3))",
-                "return table.concat(events, ','), value",
+                "end, mark(\"right\", 3))",
+                "return table.concat(events, \",\"), value",
             },
             "\n"
         )
@@ -252,18 +252,18 @@ function M.liftingPreservesAssignmentTargetOrder()
                 "local events: {string} = {}",
                 "local row = {value = 0}",
                 "local function target(): {value: integer}",
-                "   events[#events + 1] = 'target'",
+                "   events[#events + 1] = \"target\"",
                 "   return row",
                 "end",
                 "local function selector(): integer",
-                "   events[#events + 1] = 'selector'",
+                "   events[#events + 1] = \"selector\"",
                 "   return 1",
                 "end",
                 "target().value = switch selector() do",
                 "   case 1 -> 9",
                 "   else -> 0",
                 "end",
-                "return table.concat(events, ','), row.value",
+                "return table.concat(events, \",\"), row.value",
             },
             "\n"
         )
@@ -276,15 +276,15 @@ function M.yieldCompletesCleanupBeforeTheSwitchContinues()
     local value, events = run(
         table.concat(
             {
-                "local events = ''",
+                "local events = \"\"",
                 "local record Resource",
                 "   name: string",
                 "end",
                 "local function closeResource(takes value: Resource): nil",
-                "   events = events .. 'close'",
+                "   events = events .. \"close\"",
                 "end",
                 "local function openResource(): affine(Resource, closeResource)",
-                "   return Resource(name = 'selected')",
+                "   return Resource(name = \"selected\")",
                 "end",
                 "local value = switch 1 do",
                 "   case 1 -> do",
@@ -293,7 +293,7 @@ function M.yieldCompletesCleanupBeforeTheSwitchContinues()
                 "      end",
                 "   end",
                 "end",
-                "events = events .. ',after'",
+                "events = events .. \",after\"",
                 "return value, events",
             },
             "\n"
@@ -312,10 +312,10 @@ function M.nestedSwitchesStayAtTheirStatementBoundary()
                 "   events[#events + 1] = name",
                 "   return value",
                 "end",
-                "local value = switch mark('outer', 1) do",
+                "local value = switch mark(\"outer\", 1) do",
                 "   case 1 -> do",
-                "      mark('before-inner', 0)",
-                "      local inner = switch mark('inner', 2) do",
+                "      mark(\"before-inner\", 0)",
+                "      local inner = switch mark(\"inner\", 2) do",
                 "         case 2 -> 8",
                 "         else -> 0",
                 "      end",
@@ -323,7 +323,7 @@ function M.nestedSwitchesStayAtTheirStatementBoundary()
                 "   end",
                 "   else -> 0",
                 "end",
-                "return table.concat(events, ','), value",
+                "return table.concat(events, \",\"), value",
             },
             "\n"
         )
@@ -356,11 +356,11 @@ function M.denseIntegerMapsHandleEveryKindOfMiss()
             {
                 "local function classify(value: number): string",
                 "   return switch value do",
-                "      case 1 -> 'one'",
-                "      case 2 -> 'two'",
-                "      case 3 -> 'three'",
-                "      case 4 -> 'four'",
-                "      else -> 'miss'",
+                "      case 1 -> \"one\"",
+                "      case 2 -> \"two\"",
+                "      case 3 -> \"three\"",
+                "      case 4 -> \"four\"",
+                "      else -> \"miss\"",
                 "   end",
                 "end",
                 "return classify(1), classify(4), classify(1.5), classify(-1),",
@@ -383,7 +383,7 @@ function M.stringAndSparseMapsHandleHitsAndMisses()
     for index = 1, 8 do
         lines[#lines + 1] = ("      case 'k%d' -> %s"):format(index, index == 3 and "nil" or ("'v%d'"):format(index))
     end
-    lines[#lines + 1] = "      else -> 'miss'"
+    lines[#lines + 1] = "      else -> \"miss\""
     lines[#lines + 1] = "   end"
     lines[#lines + 1] = "end"
     lines[#lines + 1] = "local function sparse(value: number): integer"
@@ -394,7 +394,7 @@ function M.stringAndSparseMapsHandleHitsAndMisses()
     lines[#lines + 1] = "      else -> 0"
     lines[#lines + 1] = "   end"
     lines[#lines + 1] = "end"
-    lines[#lines + 1] = "return word('k1'), word('k3'), word('no'), sparse(1601), sparse(2)"
+    lines[#lines + 1] = "return word(\"k1\"), word(\"k3\"), word(\"no\"), sparse(1601), sparse(2)"
     local first, nilResult, missing, sparseHit, sparseMiss = run(table.concat(lines, "\n"))
     testAssert.eq(first, "v1")
     testAssert.eq(nilResult, nil)
@@ -451,7 +451,7 @@ function M.manySwitchesInOneChunkEachAnswer()
         lines[#lines + 1] = "   end"
         lines[#lines + 1] = "end"
     end
-    lines[#lines + 1] = "return f1('f1-k1'), f34('f34-k8'), f34('f34-k3')"
+    lines[#lines + 1] = "return f1(\"f1-k1\"), f34(\"f34-k8\"), f34(\"f34-k3\")"
     local first, last, nilResult = run(table.concat(lines, "\n"))
     testAssert.eq(first, 101)
     testAssert.eq(last, 3408)
@@ -470,11 +470,11 @@ function M.aNestedSwitchMaySupplyAnotherSwitchSelector()
                 "      case 4 -> 13",
                 "      else -> 0",
                 "   end) do",
-                "      case 10 -> 'one'",
-                "      case 11 -> 'two'",
-                "      case 12 -> 'three'",
-                "      case 13 -> 'four'",
-                "      else -> 'missing'",
+                "      case 10 -> \"one\"",
+                "      case 11 -> \"two\"",
+                "      case 12 -> \"three\"",
+                "      case 13 -> \"four\"",
+                "      else -> \"missing\"",
                 "   end",
                 "end",
                 "return classify(1), classify(4), classify(99)",
@@ -493,23 +493,23 @@ function M.aNestedArmStaysLazyAndPlansIndependently()
             "local reads = 0",
             "local function read(): string",
             "   reads = reads + 1",
-            "   return 'k8'",
+            "   return \"k8\"",
             "end",
             "local function choose(outer: number): string",
             "   return switch outer do",
             "      case 1 -> switch read() do",
-            "         case 'k1' -> 'v1'",
-            "         case 'k2' -> 'v2'",
-            "         case 'k3' -> 'v3'",
-            "         case 'k4' -> 'v4'",
-            "         case 'k5' -> 'v5'",
-            "         case 'k6' -> 'v6'",
-            "         case 'k7' -> 'v7'",
-            "         case 'k8' -> 'v8'",
-            "         else -> 'inner-miss'",
+            "         case 'k1' -> \"v1\"",
+            "         case 'k2' -> \"v2\"",
+            "         case 'k3' -> \"v3\"",
+            "         case 'k4' -> \"v4\"",
+            "         case 'k5' -> \"v5\"",
+            "         case 'k6' -> \"v6\"",
+            "         case 'k7' -> \"v7\"",
+            "         case 'k8' -> \"v8\"",
+            "         else -> \"inner-miss\"",
             "      end",
-            "      case 2 -> 'outer-two'",
-            "      else -> 'outer-miss'",
+            "      case 2 -> \"outer-two\"",
+            "      else -> \"outer-miss\"",
             "   end",
             "end",
             "local first = choose(2)",
@@ -529,9 +529,9 @@ end
 function M.anOpenUnionKeepsAskingForItsElseArm()
     local source = table.concat(
         {
-            "local type Status = 'on' | 'off' | types.nonexhaustive()",
-            "local status: Status = 'on'",
-            "local value = switch status do case 'on' -> 1 case 'off' -> 2 end",
+            "local type Status = \"on\" | \"off\" | types.nonexhaustive()",
+            "local status: Status = \"on\"",
+            "local value = switch status do case \"on\" -> 1 case \"off\" -> 2 end",
         },
         "\n"
     )
@@ -543,9 +543,9 @@ function M.anOpenUnionKeepsAskingForItsElseArm()
     local covered = diagnosticCodes(
         table.concat(
             {
-                "local type Status = 'on' | 'off' | types.nonexhaustive()",
-                "local status: Status = 'on'",
-                "local value = switch status do case 'on' -> 1 case 'off' -> 2 else -> 3 end",
+                "local type Status = \"on\" | \"off\" | types.nonexhaustive()",
+                "local status: Status = \"on\"",
+                "local value = switch status do case \"on\" -> 1 case \"off\" -> 2 else -> 3 end",
             },
             "\n"
         )
@@ -556,9 +556,9 @@ function M.anOpenUnionKeepsAskingForItsElseArm()
     local closed = diagnosticCodes(
         table.concat(
             {
-                "local type Status = 'on' | 'off'",
-                "local status: Status = 'on'",
-                "local value = switch status do case 'on' -> 1 case 'off' -> 2 end",
+                "local type Status = \"on\" | \"off\"",
+                "local status: Status = \"on\"",
+                "local value = switch status do case \"on\" -> 1 case \"off\" -> 2 end",
             },
             "\n"
         )
@@ -570,9 +570,9 @@ function M.anOpenUnionDoesNotFitTheMembersItLists()
     local narrowing = diagnosticCodes(
         table.concat(
             {
-                "local type Status = 'on' | 'off' | types.nonexhaustive()",
-                "local status: Status = 'on'",
-                "local closed: 'on' | 'off' = status",
+                "local type Status = \"on\" | \"off\" | types.nonexhaustive()",
+                "local status: Status = \"on\"",
+                "local closed: \"on\" | \"off\" = status",
             },
             "\n"
         )
@@ -581,11 +581,11 @@ function M.anOpenUnionDoesNotFitTheMembersItLists()
 
     -- a member still assigns into it, so writing one costs nothing at a call site
     local widening = diagnosticCodes(
-        table.concat({"local type Status = 'on' | 'off' | types.nonexhaustive()", "local status: Status = 'on'",}, "\n")
+        table.concat({"local type Status = \"on\" | \"off\" | types.nonexhaustive()", "local status: Status = \"on\"",}, "\n")
     )
     testAssert.eq(widening, "", "a member of an open union fits it")
 
-    local arguments = diagnosticCodes("local type Status = 'on' | types.nonexhaustive(1)")
+    local arguments = diagnosticCodes("local type Status = \"on\" | types.nonexhaustive(1)")
     testAssert.eq(arguments, "NUPP2421", "the open member takes no arguments")
 end
 
@@ -612,9 +612,9 @@ function M.switchDiagnosticsAreSpecific()
     local missing = diagnosticCodes(
         table.concat(
             {
-                "local type Status = 'on' | 'off'",
-                "local status: Status = 'on'",
-                "local value = switch status do case 'on' -> 1 end",
+                "local type Status = \"on\" | \"off\"",
+                "local status: Status = \"on\"",
+                "local value = switch status do case \"on\" -> 1 end",
             },
             "\n"
         )
@@ -646,7 +646,7 @@ local value = switch selector do case "\x61", "a" -> 1 else -> 0 end]]
                 "local function fail(): string",
                 "   return switch 1 do",
                 "      case 1 -> do",
-                "         error('no value')",
+                "         error(\"no value\")",
                 "      end",
                 "   end",
                 "end",
@@ -672,12 +672,12 @@ local function formatStatus(status: number): string return tostring(status) end
 local function choose(status: number): string
     local text = switch status do
         case 200 -> formatStatus(status)
-        case 301 -> 'redirect'
-        else -> 'other'
+        case 301 -> "redirect"
+        else -> "other"
     end
     return text
 end
-return choose(200) .. ':' .. choose(301) .. ':' .. choose(500)
+return choose(200) .. ":" .. choose(301) .. ":" .. choose(500)
 ]],
         "200:redirect:other"
     )
@@ -686,11 +686,11 @@ end
 function M.directSwitchKeepsOuterNamesInScope()
     leanSwitch(
         [[
-local text = 'outer'
+local text = "outer"
 local status: number = 200
 local text = switch status do
     case 200 -> text
-    else -> 'other'
+    else -> "other"
 end
 return text
 ]],
@@ -707,11 +707,11 @@ local source = setmetatable({}, {__index = function(_, _)
     return 301
 end}) as {status: number}
 local text = switch source.status do
-    case 200 -> 'ok'
-    case 301 -> 'redirect'
-    else -> 'other'
+    case 200 -> "ok"
+    case 301 -> "redirect"
+    else -> "other"
 end
-return text .. ':' .. tostring(reads)
+return text .. ":" .. tostring(reads)
 ]],
         "redirect:1"
     )
@@ -722,12 +722,12 @@ function M.mapInitializesItsDestinationBeforeItEntersScope()
         [[
 local label: number = 10
 local label = switch label do
-    case 9 -> 'tab'
-    case 10 -> 'newline'
-    case 11 -> 'vertical tab'
-    case 12 -> 'form feed'
-    case 13 -> 'return'
-    else -> 'other'
+    case 9 -> "tab"
+    case 10 -> "newline"
+    case 11 -> "vertical tab"
+    case 12 -> "form feed"
+    case 13 -> "return"
+    else -> "other"
 end
 return label
 ]],
@@ -742,13 +742,13 @@ local function lookup(key: number): string
     local value = switch key do
         case 1 -> nil
         case 2 -> false
-        case 3 -> 'three'
-        case 4 -> 'four'
-        else -> 'other'
+        case 3 -> "three"
+        case 4 -> "four"
+        else -> "other"
     end
     return tostring(value)
 end
-return lookup(1) .. ':' .. lookup(2) .. ':' .. lookup(3) .. ':' .. lookup(9)
+return lookup(1) .. ":" .. lookup(2) .. ":" .. lookup(3) .. ":" .. lookup(9)
 ]],
         "nil:false:three:other"
     )
@@ -757,11 +757,11 @@ end
 function M.earlyDestinationDoesNotShadowAnArmLocalOrClosure()
     leanSwitch(
         [[
-local text = 'outer'
+local text = "outer"
 local status: number = 200
 local text = switch status do
     case 200 -> (function(): string return text end)()
-    else -> 'other'
+    else -> "other"
 end
 return text
 ]],
@@ -775,7 +775,7 @@ function M.destinationDoesNotShadowCompilerIntroducedBuiltins()
 local function choose(status: number): string
     local tostring = switch status do
         case 200 -> `status ${status}`
-        else -> 'other'
+        else -> "other"
     end
     return tostring
 end
@@ -791,10 +791,10 @@ function M.blockArmLocalsKeepTheirOwnScope()
 local function choose(status: number): string
     local text = switch status do
         case 200 -> do
-            local text = 'ok'
+            local text = "ok"
             yield text
         end
-        else -> 'other'
+        else -> "other"
     end
     return text
 end
@@ -809,8 +809,8 @@ function M.constSwitchResultsKeepASingleInitialization()
         [[
 local function choose(status: number): string
     const text = switch status do
-        case 200 -> 'ok'
-        else -> 'other'
+        case 200 -> "ok"
+        else -> "other"
     end
     return text
 end
@@ -826,14 +826,14 @@ function M.mappedComputedSelectorStillRunsOnce()
 local calls = 0
 local function read(): number calls = calls + 1 return 10 end
 local label = switch read() do
-    case 9 -> 'tab'
-    case 10 -> 'newline'
-    case 11 -> 'vertical tab'
-    case 12 -> 'form feed'
-    case 13 -> 'return'
-    else -> 'other'
+    case 9 -> "tab"
+    case 10 -> "newline"
+    case 11 -> "vertical tab"
+    case 12 -> "form feed"
+    case 13 -> "return"
+    else -> "other"
 end
-return label .. ':' .. tostring(calls)
+return label .. ":" .. tostring(calls)
 ]],
         "newline:1"
     )
@@ -844,9 +844,9 @@ function M.guardedArmRunsOnlyWhenItsPredicateHolds()
         [[
 local function classify(n: integer): string
     return switch n do
-        case 1, 2, 3 where n % 2 == 0 -> 'small even'
-        case 1, 2, 3 -> 'small odd'
-        else -> 'big'
+        case 1, 2, 3 where n % 2 == 0 -> "small even"
+        case 1, 2, 3 -> "small odd"
+        else -> "big"
     end
 end
 return classify(2), classify(3), classify(9)
@@ -865,8 +865,8 @@ function M.guardedArmProvesNoCoverage()
             [[
 local function f(b: boolean): string
     return switch b do
-        case true where b -> 'yes'
-        case false -> 'no'
+        case true where b -> "yes"
+        case false -> "no"
     end
 end
 return f(true)
@@ -882,9 +882,9 @@ function M.guardedArmDoesNotShadowTheArmBelowIt()
             [[
 local function f(n: 1 | 2): string
     return switch n do
-        case 1 where n > 0 -> 'guarded'
-        case 1 -> 'plain'
-        case 2 -> 'two'
+        case 1 where n > 0 -> "guarded"
+        case 1 -> "plain"
+        case 2 -> "two"
     end
 end
 return f(1)
@@ -900,9 +900,9 @@ function M.repeatedValueAfterAnUnguardedArmIsStillADuplicate()
             [[
 local function f(n: 1 | 2): string
     return switch n do
-        case 1 -> 'plain'
-        case 1 where n > 0 -> 'guarded'
-        case 2 -> 'two'
+        case 1 -> "plain"
+        case 1 where n > 0 -> "guarded"
+        case 2 -> "two"
     end
 end
 return f(1)
@@ -920,8 +920,8 @@ local record Box
 end
 local function g(v: Box | string): string
     return switch v do
-        case is Box as box where box.n > 10 -> 'big box'
-        case is Box as box -> 'box ' .. tostring(box.n)
+        case is Box as box where box.n > 10 -> "big box"
+        case is Box as box -> "box " .. tostring(box.n)
         case is string -> v
     end
 end
@@ -939,8 +939,8 @@ function M.aBareNameGuardIsNotAShortFunction()
         [[
 local function f(b: boolean): string
     return switch b do
-        case true where b -> 'yes'
-        else -> 'no'
+        case true where b -> "yes"
+        else -> "no"
     end
 end
 return f(true), f(false)
@@ -961,8 +961,8 @@ local function any(xs: {integer}, f: function(integer): boolean): boolean
 end
 local function f(xs: {integer}): string
     return switch #xs > 0 do
-        case true where any(xs, x -> x > 2) -> 'found'
-        else -> 'missing'
+        case true where any(xs, x -> x > 2) -> "found"
+        else -> "missing"
     end
 end
 return f({5}), f({1})
@@ -985,7 +985,7 @@ local function firstBig(xs: {integer}): integer
                 found = x
                 break
             end
-            else -> 'keep'
+            else -> "keep"
         end
         if tag == nil then break end
     end
@@ -1003,10 +1003,10 @@ function M.guardedSwitchesNest()
 local function nested(a: integer, b: integer): string
     return switch a do
         case 1 where a > 0 -> switch b do
-            case 2 where b > 1 -> 'one-two'
-            else -> 'one-other'
+            case 2 where b > 1 -> "one-two"
+            else -> "one-other"
         end
-        else -> 'other'
+        else -> "other"
     end
 end
 return nested(1, 2), nested(1, 9), nested(5, 2)
@@ -1038,21 +1038,21 @@ function M.aTaskStatusSwitchNeedsNoElse()
         "local tasks = require(\"coroutine\")",
         "local function label(task: tasks.Task<function(): integer>): string",
         "    return switch task:status() do",
-        "        case 'queued' -> 'waiting'",
-        "        case 'running' -> 'busy'",
-        "        case 'done' -> 'finished'",
-        "        case 'failed' -> 'broken'",
+        "        case 'queued' -> \"waiting\"",
+        "        case 'running' -> \"busy\"",
+        "        case 'done' -> \"finished\"",
+        "        case 'failed' -> \"broken\"",
     }
-    local complete = table.concat(head, "\n") .. "\n        case 'cancelled' -> 'stopped'\n    end\nend\nprint(label)"
+    local complete = table.concat(head, "\n") .. "\n        case 'cancelled' -> \"stopped\"\n    end\nend\nprint(label)"
     testAssert.eq(diagnosticCodes(complete), "", "the five states cover the status")
     local missing = table.concat(head, "\n") .. "\n    end\nend\nprint(label)"
     testAssert.eq(diagnosticCodes(missing), "NUPP2140", "a missing state is not exhaustive")
     local status = table.concat(
         {
             "local tasks = require(\"coroutine\")",
-            "local state: tasks.Status = 'queued'",
-            "print(switch state do case 'queued' -> 1 case 'running' -> 2 case 'done' -> 3 "
-            .. "case 'failed' -> 4 case 'cancelled' -> 5 end)",
+            "local state: tasks.Status = \"queued\"",
+            "print(switch state do case \"queued\" -> 1 case \"running\" -> 2 case \"done\" -> 3 "
+            .. "case \"failed\" -> 4 case \"cancelled\" -> 5 end)",
         },
         "\n"
     )

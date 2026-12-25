@@ -761,7 +761,7 @@ function M.sessionRestartsBeforeAChangedSoALayoutCanReachLiveStorage()
     local before = table.concat(
         {
             "local soa = table.Array",
-            "local ffi = require('ffi')",
+            "local ffi = require(\"ffi\")",
             "local struct Particle",
             "   x: float",
             "   y: float",
@@ -844,7 +844,7 @@ function M.sessionRechecksCallableFactsWithoutTreatingThemAsAbi()
             ] = "local M = {}\nfunction M.identity(value: integer): integer return value end\nreturn M",
             [
                 "main.nupp"
-            ] = "local dependency = require('dependency')\nlocal function work(value: integer): integer "
+            ] = "local dependency = require(\"dependency\")\nlocal function work(value: integer): integer "
             .. body
             .. " end\nreturn work",
         })
@@ -875,7 +875,7 @@ function M.sessionNamesTheImportedModuleWhoseInterfaceChanged()
             {"local M = {}", "function M.identity(value: int32): int32 return value end", "return M",},
             "\n"
         ),
-        ["main.nupp"] = "local dependency = require('dependency')\nreturn dependency.identity\n",
+        ["main.nupp"] = "local dependency = require(\"dependency\")\nreturn dependency.identity\n",
     })
     local mainPath = dir .. "/main.nupp"
     local dependencyPath = dir .. "/dependency.nupp"
@@ -901,7 +901,7 @@ function M.sessionRejectsChangedCLayoutsBeforePatching()
         [
             "native.nupp"
         ] = table.concat({"cdef struct hot_point", "   value: int32", "end", "return {hot_point = hot_point}",}, "\n"),
-        ["main.nupp"] = table.concat({"local native = require('native')", "return native.hot_point",}, "\n"),
+        ["main.nupp"] = table.concat({"local native = require(\"native\")", "return native.hot_point",}, "\n"),
     })
     local mainPath = dir .. "/main.nupp"
     local nativePath = dir .. "/native.nupp"
@@ -957,7 +957,7 @@ end
 function M.sessionKeysCFunctionsByDecodedLibraryAndSymbol()
     local before = table.concat(
         {
-            "cdef function hot_library_value(): int32 from 'hot-one'",
+            "cdef function hot_library_value(): int32 from \"hot-one\"",
             "local function value(): int32 return 1 end",
             "return value",
         },
@@ -1008,9 +1008,9 @@ end
 function M.sessionKeepsRawFfiDeclarationsOnTheConservativeFallback()
     local before = table.concat(
         {
-            "local ffi = require('ffi')",
+            "local ffi = require(\"ffi\")",
             "local function declare(): nil",
-            "   ffi.cdef('int hot_raw(int value);')",
+            "   ffi.cdef(\"int hot_raw(int value);\")",
             "end",
             "return declare",
         },
@@ -1034,9 +1034,9 @@ end
 function M.aRawFfiDeclarationPassesItsTextToTheCall()
     local source = table.concat(
         {
-            "local ffi = require('ffi')",
+            "local ffi = require(\"ffi\")",
             "local function declare(): nil",
-            "   ffi.cdef('int hot_raw(int value);')",
+            "   ffi.cdef(\"int hot_raw(int value);\")",
             "end",
             "return declare",
         },
@@ -1071,7 +1071,7 @@ function M.sessionTracksDeriveProviderFilesystemInputs()
             "end",
             "function M.labelValue(value: string): string return value end",
             "@comptime function M.derive(info: types.derive.Info): types.derive.Result<M.Labelled>",
-            "   local label = types.derive.file('schema.txt')",
+            "   local label = types.derive.file(\"schema.txt\")",
             "   return types.derive.implement{methods = {",
             "      label = types.derive.forward{helper = types.derive.helper(M, 'labelValue'), arguments = {types.derive.constant(label)}},",
             "   }}",
@@ -1116,7 +1116,7 @@ function M.aDerivedMethodAnswersItsProviderFile()
             "end",
             "function M.labelValue(value: string): string return value end",
             "@comptime function M.derive(info: types.derive.Info): types.derive.Result<M.Labelled>",
-            "   local label = types.derive.file('schema.txt')",
+            "   local label = types.derive.file(\"schema.txt\")",
             "   return types.derive.implement{methods = {",
             "      label = types.derive.forward{helper = types.derive.helper(M, 'labelValue'), arguments = {types.derive.constant(label)}},",
             "   }}",
@@ -1152,11 +1152,11 @@ function M.deriveProviderFilesystemInputsRequireLiteralPaths()
             "interface M.Contract",
             "   value: function(self): string",
             "end",
-            "function M.value(): string return 'value' end",
+            "function M.value(): string return \"value\" end",
             "@comptime function M.derive(info: types.derive.Info): types.derive.Result<M.Contract>",
-            "   local path = 'schema.txt'",
+            "   local path = \"schema.txt\"",
             "   local schema = types.derive.file(path)",
-            "   return types.derive.implement{methods = {value = types.derive.forward{helper = types.derive.helper(M, 'value'), arguments = {}}}}",
+            "   return types.derive.implement({methods = {value = types.derive.forward({helper = types.derive.helper(M, \"value\"), arguments = {}})}})",
             "end",
             "@derive(M.derive)",
             "record M.Value end",
@@ -1179,10 +1179,10 @@ function M.deriveProviderFilesystemInputsStayInsideTheProject()
             "interface M.Contract",
             "   value: function(self): string",
             "end",
-            "function M.value(): string return 'value' end",
+            "function M.value(): string return \"value\" end",
             "@comptime function M.derive(info: types.derive.Info): types.derive.Result<M.Contract>",
-            "   local schema = types.derive.file('../outside.txt')",
-            "   return types.derive.implement{methods = {value = types.derive.forward{helper = types.derive.helper(M, 'value'), arguments = {}}}}",
+            "   local schema = types.derive.file(\"../outside.txt\")",
+            "   return types.derive.implement({methods = {value = types.derive.forward({helper = types.derive.helper(M, \"value\"), arguments = {}})}})",
             "end",
             "@derive(M.derive)",
             "record M.Value end",
@@ -1225,7 +1225,7 @@ function M.sessionObservesHeaderSemanticsAndIgnoresComments()
             "main.nupp"
         ] = table.concat(
             {
-                "local api = cheader('api.h')",
+                "local api = cheader(\"api.h\")",
                 "local function value(): integer return api.hot_header_value() end",
                 "return value",
             },
@@ -1272,7 +1272,7 @@ function M.sessionTracksPreprocessedHeaderClosure()
             "main.nupp"
         ] = table.concat(
             {
-                "local api = cheader('api.h', nil, 'preprocess')",
+                "local api = cheader(\"api.h\", nil, \"preprocess\")",
                 "local function value(): integer return api.hot_nested() end",
                 "return value",
             },
@@ -1299,12 +1299,12 @@ end
 function M.sessionPinsAndObservesMappedNativeArtifacts()
     local dir = temporaryProject({
         ["libmini.bin"] = "generation one",
-        ["nupp.lua"] = "return { hotreload = { libraries = { mini = 'libmini.bin' } } }\n",
+        ["nupp.lua"] = "return { hotreload = { libraries = { mini = \"libmini.bin\" } } }\n",
         [
             "main.nupp"
         ] = table.concat(
             {
-                "cdef function hot_mini_value(): int32 from 'mini'",
+                "cdef function hot_mini_value(): int32 from \"mini\"",
                 "local function value(): number return hot_mini_value() end",
                 "return value",
             },
@@ -1345,7 +1345,7 @@ end
 
 function M.sessionReportsUnmappedNativeIdentityOnce()
     local dir = temporaryProject({
-        ["main.nupp"] = "cdef function hot_unverified(): int32 from 'bare'\nreturn hot_unverified\n",
+        ["main.nupp"] = "cdef function hot_unverified(): int32 from \"bare\"\nreturn hot_unverified\n",
     })
     local path = dir .. "/main.nupp"
     local session = newSession(dir)
@@ -1361,7 +1361,7 @@ function M.sessionPinsLogicalLibrariesWithoutASeparateReloadMapping()
         ["nupp.lua"] = 'return {libraries = {mini = {search = {"native"}}}}\n',
         [
             "main.nupp"
-        ] = "cdef function hot_mini_value(): int32 from 'mini'\n"
+        ] = "cdef function hot_mini_value(): int32 from \"mini\"\n"
         .. "local function value(): number return hot_mini_value() end\nreturn value\n",
     })
     local sourcePath = dir .. "/main.nupp"
@@ -1502,8 +1502,8 @@ function M.headerWatchPathsCollapseDuplicateSpellingsButKeepConsumers()
             "main.nupp"
         ] = table.concat(
             {
-                "local first = cheader('api.h')",
-                "local second = cheader('./api.h')",
+                "local first = cheader(\"api.h\")",
+                "local second = cheader(\"./api.h\")",
                 "local function value(): number return first.hot_duplicate() + second.hot_duplicate() end",
                 "return value",
             },
@@ -1532,7 +1532,7 @@ end
 function M.deletedHeaderRejectsWithoutLosingTheRunningManifest()
     local dir = temporaryProject({
         ["api.h"] = "int hot_deleted(void);\n",
-        ["main.nupp"] = "local api = cheader('api.h')\nreturn api.hot_deleted\n",
+        ["main.nupp"] = "local api = cheader(\"api.h\")\nreturn api.hot_deleted\n",
     })
     local path = dir .. "/main.nupp"
     local headerPath = require("nupp.compiler.fs").canonical(dir .. "/api.h")
@@ -1554,7 +1554,7 @@ end
 function M.unloadedModuleDoesNotObserveItsHeader()
     local dir = temporaryProject({
         ["later.h"] = "int hot_later(void);\n",
-        ["later.nupp"] = "local api = cheader('later.h')\nreturn api.hot_later\n",
+        ["later.nupp"] = "local api = cheader(\"later.h\")\nreturn api.hot_later\n",
         ["main.nupp"] = "local function main(): integer return 1 end\nreturn main\n",
     })
     local session = loadedCompilerSession(dir, dir .. "/main.nupp")
@@ -1571,8 +1571,8 @@ function M.mappedNativeSymlinkRetargetRequiresRestart()
     local dir = temporaryProject({
         ["one.bin"] = "identical bytes",
         ["two.bin"] = "identical bytes",
-        ["nupp.lua"] = "return { hotreload = { libraries = { mini = 'current.bin' } } }\n",
-        ["main.nupp"] = "cdef function hot_symlink(): int32 from 'mini'\nreturn hot_symlink\n",
+        ["nupp.lua"] = "return { hotreload = { libraries = { mini = \"current.bin\" } } }\n",
+        ["main.nupp"] = "cdef function hot_symlink(): int32 from \"mini\"\nreturn hot_symlink\n",
     })
     testAssert.eq(os.execute(("ln -s '%s/one.bin' '%s/current.bin'"):format(dir, dir)), 0)
     local session = newSession(dir)
@@ -1597,7 +1597,7 @@ function M.headerDependencyClosureGrowsAndShrinksAfterNoChange()
     local dir = temporaryProject({
         ["nested.h"] = "/* contributes no declarations */\n",
         ["api.h"] = withInclude,
-        ["main.nupp"] = "local api = cheader('api.h', nil, 'preprocess')\nreturn api.hot_closure\n",
+        ["main.nupp"] = "local api = cheader(\"api.h\", nil, \"preprocess\")\nreturn api.hot_closure\n",
     })
     local sourcePath = dir .. "/main.nupp"
     local fs = require("nupp.compiler.fs")
@@ -1690,28 +1690,28 @@ function M.cliWatchCommitsAndKeepsTheLastGoodGeneration()
     end
 
     local versionTwo = string.format("%q", watched("return 2"))
-    local rejected = string.format("%q", watched("return 'bad'"))
+    local rejected = string.format("%q", watched("return \"bad\""))
     local structural = string.format("%q", "local marker: integer = 1\n" .. watched("return 3"))
     withProject(
         {
-            ["nupp.lua"] = "return { include = { 'src' } }\n",
+            ["nupp.lua"] = "return { include = { \"src\" } }\n",
             ["writer.lua"] = WRITER,
             ["src/watched.nupp"] = watched("return 1"),
             [
                 "main.nupp"
             ] = table.concat(
                 {
-                    "local watched = require('watched')",
-                    "local write = require('writer')",
+                    "local watched = require(\"watched\")",
+                    "local write = require(\"writer\")",
                     "debug.reload.poll()",
                     "print(watched.value())",
-                    "write('src/watched.nupp', " .. versionTwo .. ")",
+                    "write(\"src/watched.nupp\", " .. versionTwo .. ")",
                     "debug.reload.poll()",
                     "print(watched.value())",
-                    "write('src/watched.nupp', " .. rejected .. ")",
+                    "write(\"src/watched.nupp\", " .. rejected .. ")",
                     "debug.reload.poll()",
                     "print(watched.value())",
-                    "write('src/watched.nupp', " .. structural .. ")",
+                    "write(\"src/watched.nupp\", " .. structural .. ")",
                     "debug.reload.poll()",
                     "print(watched.value())",
                     "",
@@ -1743,7 +1743,7 @@ function M.cliWatchPatchesUnderARunningLoop()
     local function program(message, nextVersion)
         return table.concat(
             {
-                "local write = require('writer')",
+                "local write = require(\"writer\")",
                 "local function message(): string",
                 "   return '" .. message .. "'",
                 "end",
@@ -1752,7 +1752,7 @@ function M.cliWatchPatchesUnderARunningLoop()
                 "      debug.reload.poll()",
                 "      print(message())",
                 "      if round == 1 then",
-                "         write('main.nupp', " .. nextVersion .. ")",
+                "         write(\"main.nupp\", " .. nextVersion .. ")",
                 "      end",
                 "   end",
                 "end",
@@ -1811,7 +1811,7 @@ print(restored.lookup)
 ]]
     withProject(
         {
-            ["nupp.lua"] = "return {include = {'src'}}\n",
+            ["nupp.lua"] = "return {include = {\"src\"}}\n",
             ["writer.lua"] = WRITER,
             ["src/watched.nupp"] = generation(1),
             ["main.nupp"] = program:format(string.format("%q", generation(2)), string.format("%q", generation(3))),
@@ -1857,7 +1857,7 @@ end
 print(watched.withLiteral(2))
 ]]
     local files = {
-        ["nupp.lua"] = "return {include = {'src'}}\n",
+        ["nupp.lua"] = "return {include = {\"src\"}}\n",
         ["writer.lua"] = WRITER,
         ["src/dependency.nupp"] = "module dependency\nexport function value(): integer return 5 end\n",
         ["src/watched.nupp"] = generation(1),
@@ -1960,8 +1960,8 @@ function M.cliWatchRequiresRestartForMappedNativeReplacement()
                 dir .. "/main.nupp",
                 table.concat(
                     {
-                        "cdef function hot_native_value(): int32 from 'mini'",
-                        "local replace = require('replace')",
+                        "cdef function hot_native_value(): int32 from \"mini\"",
+                        "local replace = require(\"replace\")",
                         "debug.reload.poll()",
                         "print(hot_native_value())",
                         ("replace(%q, %q)"):format(replacement, current),

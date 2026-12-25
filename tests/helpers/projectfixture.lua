@@ -86,7 +86,7 @@ local function answerFrom(dir)
     )
     assert(replaced == 1, "the manifest builds main: " .. manifest)
     write(dir .. "/nupp.lua", program)
-    write(dir .. "/src/answer.nupp", "print('VALUE ' .. tostring(require('main')))\n")
+    write(dir .. "/src/answer.nupp", "print(\"VALUE \" .. tostring(require(\"main\")))\n")
     local diagnostics = {}
     local built = project.build(dir, {diagnostics = diagnostics})
     write(dir .. "/nupp.lua", manifest)
@@ -145,7 +145,7 @@ return {
    build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
 }
 ]],
-        ["src/main.nupp"] = "local tiny = require('tiny')\nreturn tiny.tiny_add(2, 3)\n",
+        ["src/main.nupp"] = "local tiny = require(\"tiny\")\nreturn tiny.tiny_add(2, 3)\n",
         ["native/tiny.h"] = "int tiny_add(int a, int b);\n",
         ["native/tiny.c"] = "int tiny_add(int a, int b) { return a + b; }\n",
     })

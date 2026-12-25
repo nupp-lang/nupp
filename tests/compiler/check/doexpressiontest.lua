@@ -99,17 +99,17 @@ function M.eagerOrderAndMultipleValues()
         assert(
             run(
                 [[
-local events = ''
+local events = ""
 local function mark(label: string): string
     events = events .. label
     return label
 end
 local function tail(): (integer, integer)
-    mark('c')
+    mark("c")
     return 3, 4
 end
-local a, b, c, d = mark('a'), do yield mark('b') end, tail()
-return events == 'abc' and a == 'a' and b == 'b' and c == 3 and d == 4
+local a, b, c, d = mark("a"), do yield mark("b") end, tail()
+return events == "abc" and a == "a" and b == "b" and c == 3 and d == 4
 ]]
             )
         )
@@ -184,7 +184,7 @@ function M.scopesTypesAndMissingYields()
     for _, source in ipairs({
         "local x = do local y = 1 end",
         "local flag: boolean = true\nlocal x = do if flag then yield 1 end end",
-        "local x = do yield 1; print('unreachable') end",
+        "local x = do yield 1; print(\"unreachable\") end",
     }) do
         local _, found = checked(source)
         assert(found[1] and found[1].code == "NUPP2141", source)
@@ -286,7 +286,7 @@ local target = {10, 20}
 local index: integer = 1
 local original = target
 target[index], index = do target = {30, 40}; yield 11 end, 2
-local values = {[do local key = 'key'; yield key end] = do yield original[1] end, do yield 7 end}
+local values = {[do local key = "key"; yield key end] = do yield original[1] end, do yield 7 end}
 return original[1] == 11 and target[1] == 30 and index == 2 and values.key == 11 and values[1] == 7
 ]]
         )
@@ -489,7 +489,7 @@ local a, b = call?.(do yield 4 end)
 local obj: any = {}
 function obj:pair(value) return value, value + 2 end
 local c, d = obj?.:pair(do yield 6 end)
-local function count(...) return select('#', ...) end
+local function count(...) return select("#", ...) end
 local missing: any = nil
 return a == 4 and b == 5 and c == 6 and d == 8 and count(missing?.(do yield 4 end)) == 1
 ]]

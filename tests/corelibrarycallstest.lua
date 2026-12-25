@@ -267,7 +267,7 @@ function M.missingRequiredArgumentsRaiseAsLuaDoes()
     local refusals = {
         {"tonumber", tonumber, {}, "bad argument #1 to 'tonumber' (value expected)"},
         {"tostring", tostring, {}, "bad argument #1 to 'tostring' (value expected)"},
-        {"type", type, {}, "bad argument #1 to 'type' (value expected)"},
+        {"type", type, {}, "bad argument #1 to \"type\" (value expected)"},
         {"getmetatable", getmetatable, {}, "bad argument #1 to 'getmetatable' (value expected)"},
         {"ipairs", ipairs, {}, "bad argument #1 to 'ipairs' (value expected)"},
         {"rawget", rawget, {{}}, "bad argument #2 to 'rawget' (value expected)"},

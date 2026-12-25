@@ -511,7 +511,7 @@ local function withProject(depSource, run)
 
     local depPath, mainPath = dir .. "/dep.nupp", dir .. "/main.nupp"
     write(depPath, depSource)
-    write(mainPath, table.concat({"local dep = require('dep')", "local f = dep.waiter", "return f",}, "\n"))
+    write(mainPath, table.concat({"local dep = require(\"dep\")", "local f = dep.waiter", "return f",}, "\n"))
     local inc = incremental.new(dir)
     local ok, err = pcall(run, inc, depPath, mainPath, write)
     os.execute("rm -rf '" .. dir .. "'")
@@ -579,7 +579,7 @@ function M.aNominalMethodThatStartsYieldingInvalidatesDependents()
     write(
         mainPath,
         table.concat(
-            {"local dep = require('dep')", "local value = dep.Thing(n = 1)", "@nosuspend do value:waiter() end",},
+            {"local dep = require(\"dep\")", "local value = dep.Thing(n = 1)", "@nosuspend do value:waiter() end",},
             "\n"
         )
     )

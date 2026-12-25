@@ -309,9 +309,8 @@ type shapes.Drawable = shapes.Point
 --   ^^^^^^ entity.name.namespace.nupp
 --          ^^^^^^^^ entity.name.type.nupp
 
-local reply = handler?.:respond?.(payload) ?? fallback
+local reply = handler?.:respond(payload) ?? fallback
 --                   ^^ keyword.operator.nupp
---                             ^^ keyword.operator.nupp
 --                                         ^^ keyword.operator.nupp
 
 local type Events<T> = {

@@ -275,7 +275,7 @@ end
 -- open files, start processes, or wait for a network peer.
 function M.everyLuaExampleParses()
     local problems, checked = {}, 0
-    for _, path in ipairs(listed("find docs src -type f \\( -name '*.md' -o -name '*.nupp' \\)")) do
+    for _, path in ipairs(listed("find docs src -type f \\( -name \"*.md\" -o -name \"*.nupp\" \\)")) do
         local text = assert(fs.readFile(ROOT .. "/" .. path))
         local lines = path:match("%.nupp$") and commentLines(text) or fileLines(text)
         for _, block in ipairs(fencedBlocks(lines, "lua")) do
@@ -308,7 +308,7 @@ end
 
 function M.everyModuleDocblockExampleChecks()
     local problems, counts = {}, {checked = 0}
-    for _, path in ipairs(listed("find src -type f -name '*.nupp'")) do
+    for _, path in ipairs(listed("find src -type f -name \"*.nupp\"")) do
         examine(
             environment(),
             path,

@@ -44,7 +44,9 @@ total //= 3
 Logic is written `not`, `and` and `or`, and inequality `~=`. The C spellings
 `!`, `&&`, `||` and `!=` are syntax errors in a `.nupp` file, each with the word
 as its fix; `||` still opens a short function with no parameters, `|| -> e`. The
-ternary `c ? a : b` chooses between two expressions.
+ternary `c ? a : b` chooses between two expressions. `~=` means inequality
+everywhere, so exclusive-or assignment is written `x = x ~ y`; LuaJIT's
+`x ~= y` statement is `.lua` only.
 
 ```nupp
 local loaded, failed = true, false
@@ -66,7 +68,9 @@ ended with.
 ### Optional values
 
 Safe navigation `?.` stops a member chain at the first `nil`, and `??`
-supplies a fallback for one.
+supplies a fallback for one. `obj?.:m()` calls a method on a receiver that may
+be `nil`. A method call never tests whether the method exists: the receiver's
+type says so, and LuaJIT's `obj:m?.()` is `.lua` only.
 
 ```nupp
 local record Profile

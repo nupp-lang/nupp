@@ -36,8 +36,8 @@ return gen
         write(
             "src/main.nupp",
             [[
-local dep = require('dep')
-local gen = require('gen')
+local dep = require("dep")
+local gen = require("gen")
 local value: gen.Shape(integer) = nil
 local dependency: dep.Scalar? = nil
 local shared: dep.Indexed? = nil
@@ -116,8 +116,8 @@ end
 
 function M.checkedExternalInputsIncludeAbsentCandidates()
     fixture(function(root, write)
-        write("src/imported.nupp", "local header = cheader('observed.h')\nreturn header\n")
-        write("src/main.nupp", "local imported = require('imported')\nreturn imported\n")
+        write("src/imported.nupp", "local header = cheader(\"observed.h\")\nreturn header\n")
+        write("src/main.nupp", "local imported = require(\"imported\")\nreturn imported\n")
         local path = root .. "/src/main.nupp"
 
         local function key()

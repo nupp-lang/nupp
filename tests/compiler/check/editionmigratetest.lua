@@ -65,7 +65,7 @@ end
 
 function M.anIpairsLoopKeepsAnIndexThatOnlyIndexesTheArray()
     local plan = planned(table.concat({
-        "local t: {string} = {'a'}",
+        "local t: {string} = {\"a\"}",
         "for i, v in ipairs(t) do",
         "    print(t[i], v)",
         "end",
@@ -81,13 +81,13 @@ end
 
 function M.anExpressionOfAPositionThatMovesIsFlaggedRatherThanShifted()
     local plan = planned(table.concat({
-        "local t: {string} = {'a'}",
-        "local u: {string} = {'b', 'c'}",
+        "local t: {string} = {\"a\"}",
+        "local u: {string} = {\"b\", \"c\"}",
         "for i, v in ipairs(t) do",
         "    print(u[i + 1], v)",
         "end",
-        "local s = 'hello'",
-        "local at = s:find('l')",
+        "local s = \"hello\"",
+        "local at = s:find(\"l\")",
         "return at and s:sub(1, at - 1)",
         "",
     }, "\n"))
@@ -99,33 +99,33 @@ end
 function M.anAppendCountedFromTheLengthBecomesTheEditionTwoAppend()
     local plan = planned(table.concat({
         "local t: {string} = {}",
-        "t[#t + 1] = 'a'",
+        "t[#t + 1] = \"a\"",
         "local n = 1",
-        "t[n] = 'b'",
+        "t[n] = \"b\"",
         "return t",
         "",
     }, "\n"))
-    contains(plan.text, "t[#t] = 'a'", "the append")
+    contains(plan.text, "t[#t] = \"a\"", "the append")
     testAssert.eq(rules(plan.rewrites), "append@2", "is the append rule")
     testAssert.eq(rules(plan.flagged), "position@4", "a counter the tool cannot follow is flagged")
 end
 
 function M.anEmptyTableAppendedToTakesTheArrayAnnotation()
-    local plan = planned("local names = {}\nnames[#names + 1] = 'x'\nreturn names[1]\n")
+    local plan = planned("local names = {}\nnames[#names + 1] = \"x\"\nreturn names[1]\n")
     contains(plan.text, "local names: {string} = {}", "the annotation its use implies")
-    contains(plan.text, "names[#names] = 'x'", "and the append")
+    contains(plan.text, "names[#names] = \"x\"", "and the append")
     testAssert.eq(rules(plan.flagged), "position@3", "a numeric key into an untyped table is flagged")
 end
 
 function M.constantPositionsAndLibraryPositionsCountFromZero()
     local plan = planned(table.concat({
         "local t: {integer} = {1, 2, 3}",
-        "local s = 'hello'",
+        "local s = \"hello\"",
         "local function tail(k: integer): string",
         "    return s:sub(k)",
         "end",
         "table.insert(t, 1, 0)",
-        "return t[1], t[#t], t[#t - 1], s:sub(2, 3), string.sub(s, -2), select(2, 'a', 'b'), tail",
+        "return t[1], t[#t], t[#t - 1], s:sub(2, 3), string.sub(s, -2), select(2, \"a\", \"b\"), tail",
         "",
     }, "\n"))
     contains(plan.text, "table.insert(t, 0, 0)", "an inserted position")
@@ -135,12 +135,12 @@ end
 
 function M.thePositionsFindReportsAreFollowedToTheLibraryPositionsTheyFeed()
     local plan = planned(table.concat({
-        "local s = 'hello'",
-        "local a, b = s:find('l')",
+        "local s = \"hello\"",
+        "local a, b = s:find(\"l\")",
         "if a then",
         "    print(s:sub(a, b))",
         "end",
-        "local at = s:find('o')",
+        "local at = s:find(\"o\")",
         "return at and at + 1",
         "",
     }, "\n"))
@@ -164,8 +164,8 @@ function M.numberAndSizedNamesTakeTheTypesEditionTwoNames()
 end
 
 function M.aDeclaredTypeNamedLikeASizedOneIsFlagged()
-    local plan = planned("local type int32 = string\nlocal name: int32 = 'x'\nreturn name\n")
-    contains(plan.text, "local name: int32 = 'x'", "a package's own int32 is not renamed")
+    local plan = planned("local type int32 = string\nlocal name: int32 = \"x\"\nreturn name\n")
+    contains(plan.text, "local name: int32 = \"x\"", "a package's own int32 is not renamed")
     testAssert.eq(#plan.rewrites, 0, "nothing is rewritten")
     testAssert.eq(rules(plan.flagged), "sized@2", "the use, which edition 1 read as the builtin, is flagged")
 end

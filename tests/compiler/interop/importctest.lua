@@ -411,7 +411,7 @@ function M.anEnumMemberIsAcceptedWhereItsFunctionWantsIt()
     local env = envMod.new(dir)
 
     local result = parser.parse(
-        table.concat({"local e = require('enums')", "local rc: number = e.mini_status(e.MINI_BUSY)",}, "\n"),
+        table.concat({"local e = require(\"enums\")", "local rc: number = e.mini_status(e.MINI_BUSY)",}, "\n"),
         "consumer"
     )
     assert(#result.errors == 0, "consumer must parse")
@@ -478,7 +478,7 @@ function M.anOutputPathThatIsNotLuacaseIsRefused()
     })
     assert(status ~= 0, "the path is refused")
     assertContains(output, "lowercase luacase, such as src/myheader.nupp")
-    assertContains(output, "Try 'nupp help import-c'")
+    assertContains(output, "Try \"nupp help import-c\"")
     assert(not io.open(dir .. "/src/My_Header.nupp", "rb"), "and nothing is written")
     os.execute("rm -rf '" .. dir .. "'")
 end
@@ -730,7 +730,7 @@ function M.consumerTypechecksAgainstImport()
     local clean, cleanDiags = diagsOf(
         table.concat(
             {
-                "local mini = require('mini')",
+                "local mini = require(\"mini\")",
                 "local n: number = mini.mini_add(1, 2)",
                 "local cap: number = mini.MINI_MAX",
             },
@@ -739,10 +739,10 @@ function M.consumerTypechecksAgainstImport()
     )
     assert(clean == "", "consumer should check cleanly: " .. (cleanDiags[1] and cleanDiags[1].msg or ""))
 
-    local bad = diagsOf(table.concat({"local mini = require('mini')", "mini.mini_add('x', 2)",}, "\n"))
+    local bad = diagsOf(table.concat({"local mini = require(\"mini\")", "mini.mini_add(\"x\", 2)",}, "\n"))
     assert(bad == "NUPP2006:2", "argument mismatch caught: " .. bad)
 
-    local typo = diagsOf(table.concat({"local mini = require('mini')", "mini.mini_addd(1, 2)",}, "\n"))
+    local typo = diagsOf(table.concat({"local mini = require(\"mini\")", "mini.mini_addd(1, 2)",}, "\n"))
     assert(typo == "NUPP2004:2", "typo caught: " .. typo)
 
     os.execute("rm -rf '" .. dir .. "'")

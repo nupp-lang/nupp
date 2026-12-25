@@ -20,11 +20,11 @@ local corpus = {
     TecsMCPRequest(name = "world.list", arguments = "{}"),
     TecsMCPRequest(
         name = "world.spawn",
-        arguments = '{"components":["Position","Velocity"]}'
+        arguments = "{\"components\":[\"Position\",\"Velocity\"]}"
     ),
     TecsMCPRequest(
         name = "session.inspect",
-        arguments = '{"entity":42,"fields":["name"]}'
+        arguments = "{\"entity\":42,\"fields\":[\"name\"]}"
     ),
 }
 local bytes, debugged = {}, {}
@@ -43,7 +43,7 @@ for index, request in ipairs(corpus) do
         and (decoded as TecsMCPRequest).arguments == request.arguments
 end
 local malformed, failure = decode(serde.binding(TecsMCPRequest),
-    '{"name":"world.list","arguments":"{}","_handle":1}'
+    "{\"name\":\"world.list\",\"arguments\":\"{}\",\"_handle\":1}"
 )
 return {
     bytes = bytes,

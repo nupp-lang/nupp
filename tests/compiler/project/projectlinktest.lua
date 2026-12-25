@@ -540,7 +540,7 @@ end
 function M.cliRunsRequiredModulesAndGlobalStructs()
     withProject(
         {
-            ["nupp.lua"] = "return { include = { 'src' } }\n",
+            ["nupp.lua"] = "return { include = { \"src\" } }\n",
             [
                 "main.nupp"
             ] = [[
@@ -602,7 +602,7 @@ end
 function M.cliConstructsRecordsFromAnotherModule()
     withProject(
         {
-            ["nupp.lua"] = "return { include = { 'src' } }\n",
+            ["nupp.lua"] = "return { include = { \"src\" } }\n",
             [
                 "main.nupp"
             ] = [[
@@ -652,7 +652,7 @@ end
 function M.cleanupIdentitySurvivesRepeatedModuleChecks()
     withProject(
         {
-            ["nupp.lua"] = "return { include = { 'src' } }\n",
+            ["nupp.lua"] = "return { include = { \"src\" } }\n",
             ["main.nupp"] = [[
 local res = require("res")
 
@@ -709,7 +709,7 @@ end
 function M.aPrivateCleanupCrossesIntoAConsumersDischarge()
     withProject(
         {
-            ["nupp.lua"] = "return { include = { 'src' } }\n",
+            ["nupp.lua"] = "return { include = { \"src\" } }\n",
             ["input.txt"] = "hello\n",
             [
                 "main.nupp"

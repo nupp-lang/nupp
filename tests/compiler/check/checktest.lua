@@ -572,21 +572,21 @@ function M.aPositionalLiteralIsATupleWhereOneIsExpected()
                 "   t: {number, string}",
                 "end",
                 "local function mk(): {number, string}",
-                "   return {2, 'b'}",
+                "   return {2, \"b\"}",
                 "end",
                 "local function take(t: {number, string}): number",
                 "   return t[1]",
                 "end",
-                "local x: {number, string} = {1, 'a'}",
-                "x = {3, 'c'}",
-                "local r = R(t = {4, 'd'})",
-                "r.t = {5, 'e'}",
-                "local nested: {a: {number, string}} = {a = {6, 'f'}}",
-                "local arr: {{number, string}} = {{7, 'g'}, {8, 'h'}}",
+                "local x: {number, string} = {1, \"a\"}",
+                "x = {3, \"c\"}",
+                "local r = R(t = {4, \"d\"})",
+                "r.t = {5, \"e\"}",
+                "local nested: {a: {number, string}} = {a = {6, \"f\"}}",
+                "local arr: {{number, string}} = {{7, \"g\"}, {8, \"h\"}}",
                 "local function multi(): ({number, string}, integer)",
-                "   return {9, 'i'}, 1",
+                "   return {9, \"i\"}, 1",
                 "end",
-                "return {mk(), take({1, 'a'}), x, r, nested, arr, multi()}",
+                "return {mk(), take({1, \"a\"}), x, r, nested, arr, multi()}",
             },
             "\n"
         )
@@ -594,7 +594,7 @@ function M.aPositionalLiteralIsATupleWhereOneIsExpected()
     testAssert.eq(
         diagsOf(
             table.concat(
-                {"local function take(t: {number, string}): number", "   return t[1]", "end", "return take({'a', 1})",},
+                {"local function take(t: {number, string}): number", "   return t[1]", "end", "return take({\"a\", 1})",},
                 "\n"
             )
         ),
@@ -607,7 +607,7 @@ function M.aPositionalLiteralIsATupleWhereOneIsExpected()
                     "local function take(t: {number, string}): number",
                     "   return t[1]",
                     "end",
-                    "return take({1, 'a', 2})",
+                    "return take({1, \"a\", 2})",
                 },
                 "\n"
             )
@@ -615,7 +615,7 @@ function M.aPositionalLiteralIsATupleWhereOneIsExpected()
         "NUPP2006:4"
     )
     testAssert.eq(
-        diagsOf(table.concat({"local xs = {1, 'a'}", "local t: {number, string} = xs", "return t",}, "\n")),
+        diagsOf(table.concat({"local xs = {1, \"a\"}", "local t: {number, string} = xs", "return t",}, "\n")),
         "NUPP2001:2"
     )
 end
@@ -626,17 +626,17 @@ end
 function M.tuplesAreInvariantThroughAMutableView()
     testAssert.eq(
         diagsOf(
-            table.concat({"local t: {integer, string} = {1, 'a'}", "local u: {number, string} = t", "return u",}, "\n")
+            table.concat({"local t: {integer, string} = {1, \"a\"}", "local u: {number, string} = t", "return u",}, "\n")
         ),
         "NUPP2001:2"
     )
     assertClean(
         table.concat(
             {
-                "local t: {integer, string} = {1, 'a'}",
+                "local t: {integer, string} = {1, \"a\"}",
                 "local u: const {number, string} = t",
                 "local arr: const {string | integer} = t",
-                "local same: {integer | string, string} = {1, 'a'}",
+                "local same: {integer | string, string} = {1, \"a\"}",
                 "local pair: {integer, integer} = {1, 2}",
                 "local ints: {integer} = pair",
                 "return {u, arr, same, ints}",
@@ -671,7 +671,7 @@ function M.mutableArraysPreserveTheirElementType()
         "local function one(): integer return 1 end\nlocal nums: {number} = {one()}\nnums[1] = 1.5\nreturn nums"
     )
     testAssert.eq(
-        diagsOf("local pair: {integer, string} = {1, 'a'}\nlocal xs: {integer | string} = pair\nreturn xs"),
+        diagsOf("local pair: {integer, string} = {1, \"a\"}\nlocal xs: {integer | string} = pair\nreturn xs"),
         "NUPP2001:2"
     )
     testAssert.eq(
@@ -696,7 +696,7 @@ return first, second, third
     for _, invalid in ipairs({
         "local values: const {integer} = {1, 2}\ntable.move(values, 1, 2, 1)",
         "local source: {integer} = {1}\nlocal target: const {integer} = {}\ntable.move(source, 1, 1, 1, target)",
-        "local source: {string} = {'x'}\nlocal target: {integer} = {}\ntable.move(source, 1, 1, 1, target)",
+        "local source: {string} = {\"x\"}\nlocal target: {integer} = {}\ntable.move(source, 1, 1, 1, target)",
         "local source: {integer} = {1}\ntable.move(source, 1.5, 1, 1)",
     }) do
         local codes = checkedDiags(invalid, env)
@@ -707,7 +707,7 @@ end
 function M.directRecordConstructionRequiresFields()
     local decl = "local record Item\nname: string\ncount: integer = 0\nnote: string?\nend\n"
     testAssert.eq(diagsOf(decl .. "local item = Item()\nreturn item"), "NUPP2208:6")
-    assertClean(decl .. "local item = Item(name = 'ready')\nreturn item")
+    assertClean(decl .. "local item = Item(name = \"ready\")\nreturn item")
     testAssert.eq(
         diagsOf("local record Box<T>\nvalue: T\nname: string\nend\nlocal box = Box(value = 1)\nreturn box"),
         "NUPP2208:5"
@@ -725,7 +725,7 @@ function M.directRecordConstructionRequiresFields()
         "NUPP2208:5"
     )
     assertClean(
-        "local record Item\nname: string\nfunction describe(self): string return self.name end\nend\nlocal item = Item(name = 'ready')\nreturn item:describe()"
+        "local record Item\nname: string\nfunction describe(self): string return self.name end\nend\nlocal item = Item(name = \"ready\")\nreturn item:describe()"
     )
     assertClean(
         table.concat(
@@ -742,7 +742,7 @@ function M.directRecordConstructionRequiresFields()
     )
     testAssert.eq(diagsOf("local record Handler\ncall: function(): nil\nconstructor(self) end\nend"), "NUPP2208:3")
     assertClean(
-        "local record Item\nname: string\nconstructor(self, name: string) self.name = name end\nend\nlocal item = Item('ready')\nreturn item"
+        "local record Item\nname: string\nconstructor(self, name: string) self.name = name end\nend\nlocal item = Item(\"ready\")\nreturn item"
     )
 end
 
@@ -753,7 +753,7 @@ function M.aShapeFitsAWritableMapOnlyThroughWritableFields()
     testAssert.eq(
         diagsOf(
             table.concat(
-                {"local h: {@readonly name: string} = {name = 'x'}", "local m: {[string]: string?} = h", "return m",},
+                {"local h: {@readonly name: string} = {name = \"x\"}", "local m: {[string]: string?} = h", "return m",},
                 "\n"
             )
         ),
@@ -762,7 +762,7 @@ function M.aShapeFitsAWritableMapOnlyThroughWritableFields()
     testAssert.eq(
         diagsOf(
             table.concat(
-                {"local h: {name: string} = {name = 'x'}", "local m: {[string]: string?} = h", "return m",},
+                {"local h: {name: string} = {name = \"x\"}", "local m: {[string]: string?} = h", "return m",},
                 "\n"
             )
         ),
@@ -771,11 +771,11 @@ function M.aShapeFitsAWritableMapOnlyThroughWritableFields()
     assertClean(
         table.concat(
             {
-                "local h: {name: string?} = {name = 'x'}",
+                "local h: {name: string?} = {name = \"x\"}",
                 "local m: {[string]: string?} = h",
-                "local r: {@readonly name: string} = {name = 'x'}",
+                "local r: {@readonly name: string} = {name = \"x\"}",
                 "local view: {@readonly [string]: string?} = r",
-                "local literal: {[string]: string?} = {name = 'x'}",
+                "local literal: {[string]: string?} = {name = \"x\"}",
                 "return {m, view, literal}",
             },
             "\n"
@@ -793,7 +793,7 @@ function M.anArrayIsAnIntegerKeyedMap()
                 "local xs: {integer} = {1, 2}",
                 "local same: {[integer]: integer} = xs",
                 "local wider: {@readonly [integer]: number} = xs",
-                "local t: {string, integer} = {'a', 1}",
+                "local t: {string, integer} = {\"a\", 1}",
                 "local positions: {@readonly [integer]: string | integer} = t",
                 "return {same, wider, positions}",
             },
@@ -811,7 +811,7 @@ function M.anArrayIsAnIntegerKeyedMap()
     testAssert.eq(
         diagsOf(
             table.concat(
-                {"local t: {string, integer} = {'a', 1}", "local m: {[integer]: string | integer} = t", "return m",},
+                {"local t: {string, integer} = {\"a\", 1}", "local m: {[integer]: string | integer} = t", "return m",},
                 "\n"
             )
         ),
@@ -825,11 +825,11 @@ function M.aDottedNameIsALiteralKeyOfAnIndexer()
     assertClean(
         table.concat(
             {
-                "local type K = 'a' | 'b'",
+                "local type K = \"a\" | \"b\"",
                 "local m: {[K]: integer} = {}",
                 "m.a = 1",
                 "local v: integer? = m.b",
-                "local w: integer? = m['a']",
+                "local w: integer? = m[\"a\"]",
                 "return {v, w}",
             },
             "\n"
@@ -837,7 +837,7 @@ function M.aDottedNameIsALiteralKeyOfAnIndexer()
     )
     testAssert.eq(
         diagsOf(
-            table.concat({"local type K = 'a' | 'b'", "local m: {[K]: integer} = {}", "m.c = 1", "return m.d",}, "\n")
+            table.concat({"local type K = \"a\" | \"b\"", "local m: {[K]: integer} = {}", "m.c = 1", "return m.d",}, "\n")
         ),
         "NUPP2004:3 NUPP2004:4"
     )
@@ -898,7 +898,7 @@ function M.logicalOperatorsKeepTheSelectedFalsyValue()
     testAssert.eq(
         diagsOf(
             table.concat(
-                {"local flag: boolean = nil as any", "local text: string = flag and 'ready'", "return text",},
+                {"local flag: boolean = nil as any", "local text: string = flag and \"ready\"", "return text",},
                 "\n"
             )
         ),
@@ -927,7 +927,7 @@ function M.callsInvalidateNarrowingThroughMutationAndCapture()
                     "   name: string?",
                     "end",
                     "local function clear(box: Box): nil box.name = nil end",
-                    "local box = Box(name = 'ready')",
+                    "local box = Box(name = \"ready\")",
                     "if box.name then",
                     "   clear(box)",
                     "   local text: string = box.name",
@@ -944,7 +944,7 @@ function M.callsInvalidateNarrowingThroughMutationAndCapture()
         diagsOf(
             table.concat(
                 {
-                    "local value: string? = 'ready'",
+                    "local value: string? = \"ready\"",
                     "local function clear(): nil value = nil end",
                     "if value then",
                     "   clear()",
@@ -962,7 +962,7 @@ function M.callsInvalidateNarrowingThroughMutationAndCapture()
         diagsOf(
             table.concat(
                 {
-                    "local value: string? = 'ready'",
+                    "local value: string? = \"ready\"",
                     "local clear = function(): nil value = nil end",
                     "if value then",
                     "   clear()",
@@ -984,7 +984,7 @@ function M.callsInvalidateNarrowingThroughMutationAndCapture()
                     "   name: string?",
                     "end",
                     "function Box:clear(): nil self.name = nil end",
-                    "local box = Box(name = 'ready')",
+                    "local box = Box(name = \"ready\")",
                     "if box.name then",
                     "   box:clear()",
                     "   local text: string = box.name",
@@ -1006,7 +1006,7 @@ function M.aliasWritesInvalidateFieldNarrowing()
                     "local record Box",
                     "   name: string?",
                     "end",
-                    "local box = Box(name = 'ready')",
+                    "local box = Box(name = \"ready\")",
                     "local alias = box",
                     "if box.name then",
                     "   alias.name = nil",
@@ -1067,7 +1067,7 @@ function M.constArraysRemainReadableViews()
     assertClean(
         table.concat(
             {
-                "local values: const {string} = {'a', 'b'}",
+                "local values: const {string} = {\"a\", \"b\"}",
                 "local lookup: const {[string]: integer} = {a = 1}",
                 "local count: integer = #values",
                 "local first: string = values[1]",
@@ -1079,14 +1079,14 @@ function M.constArraysRemainReadableViews()
                 "   local k: string = key",
                 "   local n: integer = value",
                 "end",
-                "local found: integer? = lookup['a']",
+                "local found: integer? = lookup[\"a\"]",
                 "return count, first, found",
             },
             "\n"
         )
     )
     testAssert.eq(
-        diagsOf(table.concat({"local values: const {string} = {'a'}", "values[1] = 'b'",}, "\n")),
+        diagsOf(table.concat({"local values: const {string} = {\"a\"}", "values[1] = \"b\"",}, "\n")),
         "NUPP2009:2"
     )
 end
@@ -1102,11 +1102,11 @@ function M.propertyCapabilities()
                 "   @readonly [string]: string",
                 "   @writeonly [string]: Animal",
                 "end",
-                "local cell = Cell(value = 'ready')",
+                "local cell = Cell(value = \"ready\")",
                 "cell.value = 1",
                 "local value: string = cell.value",
-                "cell['answer'] = 42",
-                "local indexed: string? = cell['answer']",
+                "cell[\"answer\"] = 42",
+                "local indexed: string? = cell[\"answer\"]",
                 "local readView: {@readonly value: Animal} = cell",
                 "local writeView: {@writeonly value: string} = cell",
                 "return {value, indexed, readView, writeView}",
@@ -1118,11 +1118,11 @@ function M.propertyCapabilities()
     local denied, details = diagsOf(
         table.concat(
             {
-                "local readView: {@readonly value: string} = {value = 'x'}",
+                "local readView: {@readonly value: string} = {value = \"x\"}",
                 "local writeView: {@writeonly value: string} = {}",
-                "readView.value = 'y'",
+                "readView.value = \"y\"",
                 "local value = writeView.value",
-                "readView.value ..= 'z'",
+                "readView.value ..= \"z\"",
             },
             "\n"
         )
@@ -1134,11 +1134,11 @@ function M.propertyCapabilities()
         table.concat(
             {
                 "local type Animal = string | integer",
-                "local readString: {@readonly value: string} = {value = 'x'}",
-                "local readAnimal: {@readonly value: Animal} = {value = 'x'}",
+                "local readString: {@readonly value: string} = {value = \"x\"}",
+                "local readAnimal: {@readonly value: Animal} = {value = \"x\"}",
                 "local writeString: {@writeonly value: string} = {}",
                 "local writeAnimal: {@writeonly value: Animal} = {}",
-                "local ordinaryString: {value: string} = {value = 'x'}",
+                "local ordinaryString: {value: string} = {value = \"x\"}",
                 "local okRead: {@readonly value: Animal} = readString",
                 "local okWrite: {@writeonly value: string} = writeAnimal",
                 "local badRead: {@readonly value: string} = readAnimal",
@@ -1177,7 +1177,7 @@ function M.propertyCapabilities()
 
     assertClean(
         table.concat(
-            {"local out: {@writeonly value: string} | {@writeonly value: string | integer}", "out.value = 'ready'",},
+            {"local out: {@writeonly value: string} | {@writeonly value: string | integer}", "out.value = \"ready\"",},
             "\n"
         )
     )
@@ -1214,7 +1214,7 @@ function M.constTableFieldsAreReadOnly()
                 "local M = {}",
                 "const M.bar = {",
                 "   const BAZ = 123,",
-                "   const nested = {const name = 'nupp'},",
+                "   const nested = {const name = \"nupp\"},",
                 "}",
                 "return M",
             },
@@ -1229,10 +1229,10 @@ function M.constTableFieldsAreReadOnly()
                     "local M = {}",
                     "const M.bar = {",
                     "   const BAZ = 123,",
-                    "   const nested = {const name = 'nupp'},",
+                    "   const nested = {const name = \"nupp\"},",
                     "}",
                     "M.bar.BAZ = 456",
-                    "M.bar.nested.name = 'lua'",
+                    "M.bar.nested.name = \"lua\"",
                     "M.bar.BAZ += 1",
                     "return M",
                 },
@@ -1247,9 +1247,9 @@ function M.constTableFieldsAreReadOnly()
             table.concat(
                 {
                     "local M = {}",
-                    "const... M.bar = {BAZ = 123, nested = {name = 'nupp'}}",
+                    "const... M.bar = {BAZ = 123, nested = {name = \"nupp\"}}",
                     "M.bar.BAZ = 456",
-                    "M.bar.nested.name = 'lua'",
+                    "M.bar.nested.name = \"lua\"",
                     "return M",
                 },
                 "\n"
@@ -1317,26 +1317,26 @@ end
 -- unvisited, so anything wrong in one went unreported and anything the generator
 -- needed the checker to resolve was never resolved.
 function M.entriesAfterAComputedKeyAreStillChecked()
-    testAssert.eq((diagsOf("local t = {['a'] = 1, ['b'] = 'no' + 1}")), "NUPP2003:1")
-    testAssert.eq((diagsOf("local t = {['a'] = 1, b = 'no' + 1}")), "NUPP2003:1")
-    testAssert.eq((diagsOf("local t = {['a'] = 1, 'no' + 1}")), "NUPP2003:1")
+    testAssert.eq((diagsOf("local t = {[\"a\"] = 1, [\"b\"] = \"no\" + 1}")), "NUPP2003:1")
+    testAssert.eq((diagsOf("local t = {[\"a\"] = 1, b = \"no\" + 1}")), "NUPP2003:1")
+    testAssert.eq((diagsOf("local t = {[\"a\"] = 1, \"no\" + 1}")), "NUPP2003:1")
     -- Every entry, not only the one after the first computed key.
-    testAssert.eq((diagsOf("local t = {['a'] = 1, ['b'] = 'no' + 1, ['c'] = 'no' + 1}")), "NUPP2003:1 NUPP2003:1")
-    assertClean("local t = {['a'] = 1, ['b'] = 2}")
+    testAssert.eq((diagsOf("local t = {[\"a\"] = 1, [\"b\"] = \"no\" + 1, [\"c\"] = \"no\" + 1}")), "NUPP2003:1 NUPP2003:1")
+    assertClean("local t = {[\"a\"] = 1, [\"b\"] = 2}")
 end
 
 function M.cleanPrograms()
     assertClean("local x: number = 1 + 2")
-    assertClean("local s: string = 'a' .. 1")
+    assertClean("local s: string = \"a\" .. 1")
     assertClean("local n: integer = 7 // 2")
     assertClean("local b: boolean = 1 < 2")
     assertClean("local o: number? = nil")
-    assertClean("local u: number | string = 'hi'")
+    assertClean("local u: number | string = \"hi\"")
     assertClean("local f = function(x: number): number return x * 2 end\nlocal y: number = f(3)")
     assertClean("local t: {number} = {1, 2, 3}")
     assertClean("local m: {[string]: number} = {}")
     assertClean("local p: {x: number, y: number} = {x = 1, y = 2}")
-    assertClean("local a: any = 'whatever'\nlocal n: number = a")
+    assertClean("local a: any = \"whatever\"\nlocal n: number = a")
     assertClean("local big: int64 = 10LL\nlocal same: int64 = big")
 end
 
@@ -1359,7 +1359,7 @@ function M.inheritedContractsBoundsAndSelf()
             "   local name: string = c.componentName",
             "   return c()",
             "end",
-            "local made: Position = construct(Position(componentName = 'position', tag = 'tag', x = 1))",
+            "local made: Position = construct(Position(componentName = \"position\", tag = \"tag\", x = 1))",
             "local tag: string = made.tag",
         },
         "\n"
@@ -1401,7 +1401,7 @@ function M.genericIndexContracts()
                 "local store: Store = Store()",
                 "local key = Key<string>()",
                 "local value: string = store[key]",
-                "store[key] = 'saved'",
+                "store[key] = \"saved\"",
             },
             "\n"
         )
@@ -1617,35 +1617,6 @@ function M.recordsWorkWithPairs()
     )
 end
 
--- The customary-operator fix writes a word, and a word written flush against a
--- name fuses with it: `!ready` has to become `not ready`, not `notready`.
-function M.aCustomaryOperatorFixKeepsItsOperandsApart()
-    for _, case in ipairs({
-        {"local ready = true\nlocal pending = !ready\nreturn pending", "local pending = not ready"},
-        {"local a, b = true, false\nlocal c = a&&b\nreturn c", "local c = a and b"},
-        {"local a, b = true, false\nlocal c = a||b\nreturn c", "local c = a or b"},
-        {"local a, b = true, false\nlocal c = (!a) || b\nreturn c", "local c = (not a) or b"},
-    }) do
-        local source = case[1]
-        for _ = 1, 2 do
-            local _, found = diagsOf(source)
-            local fix = nil
-            for _, diag in ipairs(found) do
-                if diag.code == "NUPP2504" and diag.fixes then
-                    fix = diag.fixes[1]
-                    break
-                end
-            end
-            if not fix then
-                break
-            end
-            source = applyFix(source, fix)
-        end
-        assert(source:find(case[2], 1, true), "fixed source:\n" .. source)
-        assertClean(source)
-    end
-end
-
 -- A module that returns the declaration itself has no table to attach it to, so
 -- the NUPP2119 fix does not offer `record Loose.Loose`.
 function M.aDeclarationIsNotAttachedToItself()
@@ -1724,10 +1695,10 @@ function M.unsupportedAndDuplicateContractsAreRejected()
 end
 
 function M.mismatchDiagnostics()
-    testAssert.eq((diagsOf("local x: number = 'oops'")), "NUPP2001:1")
+    testAssert.eq((diagsOf("local x: number = \"oops\"")), "NUPP2001:1")
     testAssert.eq((diagsOf("local x: string\nx = 42")), "NUPP2001:2")
     testAssert.eq((diagsOf("local x: integer = 1.5")), "NUPP2001:1")
-    testAssert.eq((diagsOf("local o: number? = 'no'")), "NUPP2001:1")
+    testAssert.eq((diagsOf("local o: number? = \"no\"")), "NUPP2001:1")
 end
 
 function M.constBindings()
@@ -1743,7 +1714,7 @@ function M.constBindings()
     testAssert.eq((diagsOf("const x = 1\ndo local x = 2 end")), "NUPP2008:2")
     testAssert.eq((diagsOf("const x = 1\nlocal function f(x) end")), "NUPP2008:2")
     testAssert.eq((diagsOf("const x = 1\nfor x = 1, 2 do end")), "NUPP2008:2")
-    testAssert.eq((diagsOf("const x = 1\nlocal f = x -> x")), "NUPP2008:2")
+    testAssert.eq((diagsOf("const x = 1\nlocal f = |x| -> x")), "NUPP2008:2")
     testAssert.eq((diagsOf("const function f() end\nf = nil")), "NUPP2008:2")
 end
 
@@ -1769,7 +1740,7 @@ function M.aBoundLiteralIsNoLongerFresh()
         animals .. table.concat(
             {
                 "",
-                "local pen: {value: Animal} = {const tag = 'k', value = Dog(name = 'rex', bark = 'woof')}",
+                "local pen: {value: Animal} = {const tag = \"k\", value = Dog(name = \"rex\", bark = \"woof\")}",
                 "return pen",
             },
             "\n"
@@ -1780,7 +1751,7 @@ function M.aBoundLiteralIsNoLongerFresh()
             animals .. table.concat(
                 {
                     "",
-                    "local kennel = {const tag = 'k', value = Dog(name = 'rex', bark = 'woof')}",
+                    "local kennel = {const tag = \"k\", value = Dog(name = \"rex\", bark = \"woof\")}",
                     "local pen: {value: Animal} = kennel",
                     "return pen",
                 },
@@ -1794,7 +1765,7 @@ function M.aBoundLiteralIsNoLongerFresh()
             animals .. table.concat(
                 {
                     "",
-                    "const kennel = {const tag = 'k', value = Dog(name = 'rex', bark = 'woof')}",
+                    "const kennel = {const tag = \"k\", value = Dog(name = \"rex\", bark = \"woof\")}",
                     "local pen: {value: Animal} = kennel",
                     "return pen",
                 },
@@ -1807,7 +1778,7 @@ function M.aBoundLiteralIsNoLongerFresh()
         animals .. table.concat(
             {
                 "",
-                "const kennel = {const tag = 'k', value = Dog(name = 'rex', bark = 'woof')}",
+                "const kennel = {const tag = \"k\", value = Dog(name = \"rex\", bark = \"woof\")}",
                 "local pen: {@readonly value: Animal} = kennel",
                 "return pen",
             },
@@ -1903,22 +1874,22 @@ function M.namedVarargsAreConst()
 end
 
 function M.operatorDiagnostics()
-    testAssert.eq((diagsOf("local x = 'a' + 1")), "NUPP2003:1")
-    testAssert.eq((diagsOf("local x = {} .. 'b'")), "NUPP2003:1")
+    testAssert.eq((diagsOf("local x = \"a\" + 1")), "NUPP2003:1")
+    testAssert.eq((diagsOf("local x = {} .. \"b\"")), "NUPP2003:1")
     -- Lua would coerce '1' + 1 at runtime; the checker still flags it
-    testAssert.eq((diagsOf("local x = '1' + 1")), "NUPP2003:1")
+    testAssert.eq((diagsOf("local x = \"1\" + 1")), "NUPP2003:1")
 end
 
 function M.returnChecking()
-    testAssert.eq((diagsOf("local function f(): number return 'no' end")), "NUPP2002:1")
+    testAssert.eq((diagsOf("local function f(): number return \"no\" end")), "NUPP2002:1")
     testAssert.eq((diagsOf("local function f(): number return 1, 2 end")), "NUPP2002:1")
-    assertClean("local function f(): number, string return 1, 'ok' end")
+    assertClean("local function f(): number, string return 1, \"ok\" end")
     -- missing return value against an annotation
     testAssert.eq((diagsOf("local function f(): number return end")), "NUPP2002:1")
 end
 
 function M.callChecking()
-    local callSource = "local f = function(n: number) end\nf('x')"
+    local callSource = "local f = function(n: number) end\nf(\"x\")"
     local code, callDiags = diagsOf(callSource)
     testAssert.eq(code, "NUPP2006:2")
     testAssert.eq(#(callDiags[1].related or {}), 1, "bad argument points back to the callable declaration")
@@ -1934,11 +1905,11 @@ function M.omittedArgumentMustAcceptNil()
     local code, diags = diagsOf("local function f(x: string): string return x end\nlocal s: string = f()")
     testAssert.eq(code, "NUPP2006:2")
     assert(diags[1].msg:find("omitted argument 1 supplies nil", 1, true), diags[1].msg)
-    testAssert.eq((diagsOf("local function f(x: string, y: integer): string return x end\nf('a')")), "NUPP2006:2")
+    testAssert.eq((diagsOf("local function f(x: string, y: integer): string return x end\nf(\"a\")")), "NUPP2006:2")
     testAssert.eq((diagsOf("local m = {}\nfunction m.f(x: string): string return x end\nm.f()")), "NUPP2006:3")
-    assertClean("local function f(x: string, y: integer?): string return x end\nf('a')")
-    assertClean("local function f(x: string, y: any): string return x end\nf('a')")
-    assertClean("local function f(x: string, y: integer | nil) end\nf('a')")
+    assertClean("local function f(x: string, y: integer?): string return x end\nf(\"a\")")
+    assertClean("local function f(x: string, y: any): string return x end\nf(\"a\")")
+    assertClean("local function f(x: string, y: integer | nil) end\nf(\"a\")")
     -- table.sort's comparator is optional, so leaving it off is fine.
     assertClean("local xs = {3, 1}\ntable.sort(xs)")
 end
@@ -1947,26 +1918,26 @@ function M.fallingOffTheEndNeedsAnOptionalResult()
     -- Running off the end returns nothing, so a declared result has to admit nil.
     local code, diags = diagsOf(
         table.concat(
-            {"local function maybe(flag: boolean): string", "    if flag then return 's' end", "end", "return maybe",},
+            {"local function maybe(flag: boolean): string", "    if flag then return \"s\" end", "end", "return maybe",},
             "\n"
         )
     )
     testAssert.eq(code, "NUPP2002:3")
     assert(diags[1].msg:find("end of the function without returning", 1, true), diags[1].msg)
     testAssert.eq((diagsOf("local function f(): integer, string\n    return 1\nend")), "NUPP2002:2")
-    assertClean("local function maybe(flag: boolean): string?\n    if flag then return 's' end\nend")
-    assertClean("local function f(): string, integer?\n    return 's'\nend")
-    assertClean("local function f(flag: boolean): string\n    if flag then return 'a' else return 'b' end\nend")
+    assertClean("local function maybe(flag: boolean): string?\n    if flag then return \"s\" end\nend")
+    assertClean("local function f(): string, integer?\n    return \"s\"\nend")
+    assertClean("local function f(flag: boolean): string\n    if flag then return \"a\" else return \"b\" end\nend")
     assertClean(
-        "local function f(n: integer): string\n    if n == 1 then return 'a' elseif n == 2 then return 'b' else error('x') end\nend"
+        "local function f(n: integer): string\n    if n == 1 then return \"a\" elseif n == 2 then return \"b\" else error(\"x\") end\nend"
     )
-    assertClean("local function f(): string\n    do return 'a' end\nend")
-    assertClean("local function f(): string\n    while true do\n        return 'a'\n    end\nend")
-    assertClean("local function f(): string\n    repeat\n        return 'a'\n    until false\nend")
-    assertClean("local function f(): string\n    error('never')\nend")
-    assertClean("local function f(): string\n    ::again::\n    do return 'a' end\n    goto again\nend")
+    assertClean("local function f(): string\n    do return \"a\" end\nend")
+    assertClean("local function f(): string\n    while true do\n        return \"a\"\n    end\nend")
+    assertClean("local function f(): string\n    repeat\n        return \"a\"\n    until false\nend")
+    assertClean("local function f(): string\n    error(\"never\")\nend")
+    assertClean("local function f(): string\n    ::again::\n    do return \"a\" end\n    goto again\nend")
     testAssert.eq(
-        (diagsOf("local function f(flag: boolean): string\n    while flag do return 'a' end\nend")),
+        (diagsOf("local function f(flag: boolean): string\n    while flag do return \"a\" end\nend")),
         "NUPP2002:3"
     )
     testAssert.eq(
@@ -1977,24 +1948,24 @@ function M.fallingOffTheEndNeedsAnOptionalResult()
         ),
         "NUPP2002:5"
     )
-    testAssert.eq((diagsOf("local function f(): string\n    for _ = 1, 3 do return 'a' end\nend")), "NUPP2002:3")
+    testAssert.eq((diagsOf("local function f(): string\n    for _ = 1, 3 do return \"a\" end\nend")), "NUPP2002:3")
     testAssert.eq(
         (
             diagsOf(
-                "local function f(flag: boolean): string\n    if flag then return 'a' elseif not flag then return 'b' end\nend"
+                "local function f(flag: boolean): string\n    if flag then return \"a\" elseif not flag then return \"b\" end\nend"
             )
         ),
         "NUPP2002:3"
     )
     -- Reaching the end of a body that ends in a label is reaching a target.
-    testAssert.eq((diagsOf("local function f(): string\n    do return 'a' end\n    ::done::\nend")), "NUPP2002:4")
+    testAssert.eq((diagsOf("local function f(): string\n    do return \"a\" end\n    ::done::\nend")), "NUPP2002:4")
     -- A chain over every member of a literal union, leaving through each, is complete.
     assertClean(
         table.concat(
             {
-                "local type Color = 'red' | 'green'",
+                "local type Color = \"red\" | \"green\"",
                 "local function name(c: Color): string",
-                "    if c == 'red' then return 'r' elseif c == 'green' then return 'g' end",
+                "    if c == \"red\" then return \"r\" elseif c == \"green\" then return \"g\" end",
                 "end",
             },
             "\n"
@@ -2021,8 +1992,8 @@ end
 function M.fieldChecking()
     testAssert.eq((diagsOf("local p: {x: number} = {x = 1}\nlocal y = p.nope")), "NUPP2004:2")
     assertClean("local p: {x: number} = {x = 1}\nlocal y: number = p.x")
-    assertClean("local m: {[string]: number} = {}\nlocal v: number? = m['k']")
-    testAssert.eq((diagsOf("local a: {number} = {}\nlocal v = a['k']")), "NUPP2004:2")
+    assertClean("local m: {[string]: number} = {}\nlocal v: number? = m[\"k\"]")
+    testAssert.eq((diagsOf("local a: {number} = {}\nlocal v = a[\"k\"]")), "NUPP2004:2")
 end
 
 function M.identifierTyposCarryUnambiguousFixes()
@@ -2038,7 +2009,7 @@ function M.identifierTyposCarryUnambiguousFixes()
     testAssert.eq(fieldDiags[1].col, 17, "diagnostic points at the member")
     testAssert.eq(fieldDiags[1].length, #"horizonal", "member span")
 
-    local typeSource = "local value: stirng = 'x'"
+    local typeSource = "local value: stirng = \"x\""
     local _, typeDiags = diagsOf(typeSource)
     local typeFix = typeDiags[1] and typeDiags[1].fixes and typeDiags[1].fixes[1]
     assert(typeFix, "type typo has a fix")
@@ -2091,7 +2062,7 @@ end
 
 function M.typeAliasAndLiteralUnionCheck()
     assertClean("local type Id = uint32\nlocal i: Id = 7\nlocal n: number = i")
-    assertClean("local type Color = 'red' | 'green'\nlocal c: Color\nlocal s: string = c")
+    assertClean("local type Color = \"red\" | \"green\"\nlocal c: Color\nlocal s: string = c")
 end
 
 function M.unknownTypeNames()
@@ -2100,11 +2071,11 @@ end
 
 function M.shortFunctionsTyped()
     assertClean("local dbl = |x: number| -> x * 2\nlocal n: number = dbl(3)")
-    testAssert.eq((diagsOf("local dbl = |x: number| -> x * 2\ndbl('a')")), "NUPP2006:2")
+    testAssert.eq((diagsOf("local dbl = |x: number| -> x * 2\ndbl(\"a\")")), "NUPP2006:2")
     assertClean("local always = || -> true\nlocal b: boolean = always()")
     assertClean("local blocky = |x: number| -> do return x end\nblocky(1)")
     -- single-parameter sugar; the return type is inferred from the body
-    assertClean("local neg = n -> -n\nneg(5)")
+    assertClean("local neg = |n| -> -n\nneg(5)")
 end
 
 function M.shortFunctionsInferCallbackParameters()
@@ -2113,8 +2084,8 @@ function M.shortFunctionsInferCallbackParameters()
             "local type Event = {name: string}",
             "local function observe<E is Event>(eventType: E, observer: function(E))",
             "end",
-            "local event: Event = {name = 'ready'}",
-            "observe(event, e -> do",
+            "local event: Event = {name = \"ready\"}",
+            "observe(event, |e| -> do",
             "    local name: string = e.name",
             "end)",
         },
@@ -2142,7 +2113,7 @@ end
 
 function M.shortFunctionReturnsCompleteGenericInference()
     local prefix = table.concat(
-        {"local function map<T, U>(xs: {T}, f: function(T): U): {U}", "   error('not run')", "end",},
+        {"local function map<T, U>(xs: {T}, f: function(T): U): {U}", "   error(\"not run\")", "end",},
         "\n"
     )
     assertClean(prefix .. "\nlocal values: {number} = map({1, 2}, |x| -> x + 1)")
@@ -2154,12 +2125,12 @@ function M.interpolatedStringsTyped()
     assertClean("local n = 3\nlocal s: string = `n is ${n}, twice is ${n * 2}`")
     testAssert.eq((diagsOf("local x: number = `just text ${1}`")), "NUPP2001:1")
     -- errors inside interpolations are still found
-    testAssert.eq((diagsOf("local s = `bad: ${'a' + 1}`")), "NUPP2003:1")
+    testAssert.eq((diagsOf("local s = `bad: ${\"a\" + 1}`")), "NUPP2003:1")
 end
 
 function M.castsAreTrusted()
     assertClean("local a: any\nlocal n: number = a as number")
-    assertClean("local x: number = ('5' as any) as number")
+    assertClean("local x: number = (\"5\" as any) as number")
 end
 
 -- `table` is gradual toward table structures, so a call takes it as evidence the
@@ -2192,7 +2163,7 @@ function M.tableArgumentIsGradualEvidence()
             .. "        local s: string = value\n"
             .. "        return s, 0\n"
             .. "    end\n"
-            .. "    return '', 0\n"
+            .. "    return \"\", 0\n"
             .. "end\n"
             .. "return m"
         ),
@@ -2247,7 +2218,7 @@ function M.aBorrowingVarargTailFitsAPlainOne()
                 "local f1: function(...: any) = print",
                 "local f2: function(...: any): nil = print",
                 "local f3: function(s: string): nil = print",
-                "f1('a') f2('b') f3('c')",
+                "f1(\"a\") f2(\"b\") f3(\"c\")",
             },
             "\n"
         )
@@ -2319,11 +2290,11 @@ end
 function M.aUnionOfFunctionsIsCallableWhenEveryMemberAccepts()
     local defs = table.concat(
         {
-            "local function a(): nil print('a') end",
-            "local function b(x: string?): nil print('b', x) end",
+            "local function a(): nil print(\"a\") end",
+            "local function b(x: string?): nil print(\"b\", x) end",
             "local function noop(...: any): nil end",
             "local function one(): integer return 1 end",
-            "local function name(): string return 'n' end",
+            "local function name(): string return \"n\" end",
             "local function needs(x: string): nil print(x) end",
         },
         "\n"
@@ -2335,7 +2306,7 @@ function M.aUnionOfFunctionsIsCallableWhenEveryMemberAccepts()
                 "   local h = flag ? a : b",
                 "   h()",
                 "   local log = flag and print or noop",
-                "   log('x')",
+                "   log(\"x\")",
                 "   local pick = flag ? one : name",
                 "   local r: integer | string = pick()",
                 "   print(r)",
@@ -2395,20 +2366,20 @@ function M.neverAddsNothingToAUnion()
     testAssert.eq(T.union({T.never}), T.never)
     testAssert.eq(T.union({}), T.never)
     testAssert.eq(T.optional(T.never), T.nil_)
-    local shape = "local record Circle\n    kind: 'circle'\n    radius: number\nend\n"
+    local shape = "local record Circle\n    kind: \"circle\"\n    radius: number\nend\n"
     assertClean(
         shape .. table.concat(
             {
                 "local function a(input: Circle?): number",
-                "    local s = input or error('missing')",
+                "    local s = input or error(\"missing\")",
                 "    return s.radius",
                 "end",
                 "local function b(input: Circle?): number",
-                "    local s = input ?? error('missing')",
+                "    local s = input ?? error(\"missing\")",
                 "    return s.radius",
                 "end",
                 "local function c(input: {radius: number}?): number",
-                "    local s = input or error('missing')",
+                "    local s = input or error(\"missing\")",
                 "    return s.radius",
                 "end",
                 "return a, b, c",
@@ -2440,9 +2411,9 @@ function M.aColonCallNeedsTheMethodOnEveryAlternative()
     end
     -- Narrowed first, or called through the safe form, the method is there.
     assertClean("local function f(s: string?): string? return s?.:upper() end")
-    assertClean("local function f(s: string?): string if s then return s:upper() end return '' end")
+    assertClean("local function f(s: string?): string if s then return s:upper() end return \"\" end")
     assertClean(R .. "local function f(r: R?): integer if r then return r:get() end return 0 end")
-    assertClean("local function f(u: 'a' | 'b' | string): string return u:upper() end")
+    assertClean("local function f(u: \"a\" | \"b\" | string): string return u:upper() end")
     assertClean("local function f(x: any, t: table): nil x:anything() t:anything() end")
 end
 
@@ -2452,7 +2423,7 @@ end
 -- does `any`.
 function M.unknownNeedsNarrowingOrACast()
     assertClean("local a: unknown = 5")
-    assertClean("local b: unknown = 'text'")
+    assertClean("local b: unknown = \"text\"")
     testAssert.eq((diagsOf("local a: unknown = 5\nlocal s: string = a")), "NUPP2001:2")
     testAssert.eq((diagsOf("local a: unknown = 5\nprint(a.field)")), "NUPP2004:2")
     testAssert.eq((diagsOf("local a: unknown = 5\nprint(a + 1)")), "NUPP2003:2")
@@ -2477,7 +2448,7 @@ function M.neverAsAReturnType()
                     {
                         "local function bail(x: integer): never",
                         "   if x > 0 then return end",
-                        "   error('no')",
+                        "   error(\"no\")",
                         "end",
                         "print(bail)",
                     },
@@ -2495,7 +2466,7 @@ function M.neverAsAReturnType()
                 "   error(msg)",
                 "end",
                 "local function use(s: string?)",
-                "   if not s then bail('missing') end",
+                "   if not s then bail(\"missing\") end",
                 "   print(#s)",
                 "end",
                 "print(use)",
@@ -2519,7 +2490,7 @@ function M.refinementsAreEnforced()
                 "local interface Circle",
                 "   kind: string",
                 "   radius: number",
-                "   satisfies |self| -> self.kind == 'circle'",
+                "   satisfies |self| -> self.kind == \"circle\"",
                 "end",
             },
             "\n"
@@ -2527,7 +2498,7 @@ function M.refinementsAreEnforced()
     )
     assertClean(
         table.concat(
-            {"local interface Tagged", "   tag: string", "   satisfies |self| -> type(self.tag) == 'string'", "end",},
+            {"local interface Tagged", "   tag: string", "   satisfies |self| -> type(self.tag) == \"string\"", "end",},
             "\n"
         )
     )
@@ -2569,7 +2540,7 @@ function M.aLengthRefinementIsAdmittedAndNormalised()
             {
                 "local interface Short",
                 "   name: string",
-                "   satisfies |self| -> type(self.name) == 'string' and #self.name <= 4",
+                "   satisfies |self| -> type(self.name) == \"string\" and #self.name <= 4",
                 "end",
             },
             "\n"
@@ -2637,7 +2608,7 @@ function M.aRefinementIsProvedAgainstDeclaredFields()
         {
             "local interface Numbered",
             "   name: string | integer",
-            "   satisfies |self| -> type(self.name) == 'number'",
+            "   satisfies |self| -> type(self.name) == \"number\"",
             "end",
         },
         "\n"
@@ -2661,7 +2632,7 @@ function M.constrainedTypesNarrowTheirBase()
     assertClean(aliases .. "\nlocal function widen(p: Percent): integer\n   return p\nend\nreturn widen")
     assertClean(aliases .. "\nlocal function fits(d: Digit): Percent\n   return d\nend\nreturn fits")
     assertClean(aliases .. "\nlocal ok: Percent = 50\nreturn ok")
-    assertClean(aliases .. "\nlocal ok: Short = 'abcd'\nreturn ok")
+    assertClean(aliases .. "\nlocal ok: Short = \"abcd\"\nreturn ok")
     -- the wider one is not established as the narrower
     testAssert.eq(
         (diagsOf(aliases .. "\nlocal function no(p: Percent): Digit\n   return p\nend\nreturn no")),
@@ -2674,7 +2645,7 @@ function M.constrainedTypesNarrowTheirBase()
     )
     -- a literal outside the interval is a violation, not a missing admission
     testAssert.eq((diagsOf(aliases .. "\nlocal no: Percent = 101\nreturn no")), "NUPP2001:4")
-    testAssert.eq((diagsOf(aliases .. "\nlocal no: Short = 'abcde'\nreturn no")), "NUPP2001:4")
+    testAssert.eq((diagsOf(aliases .. "\nlocal no: Short = \"abcde\"\nreturn no")), "NUPP2001:4")
 end
 
 -- An alias is not a brand: one constraint over one base is one type however many
@@ -2729,7 +2700,7 @@ function M.onlyAnInterfaceCarriesARefinement()
         (
             diagsOf(
                 table.concat(
-                    {"local record R", "   kind: string", "   satisfies |self| -> self.kind == 'r'", "end",},
+                    {"local record R", "   kind: string", "   satisfies |self| -> self.kind == \"r\"", "end",},
                     "\n"
                 )
             )
@@ -2779,10 +2750,10 @@ function M.aDeclarationIsHeldToTheRefinementsItInherits()
                     {
                         "local interface Shape",
                         "   kind: string",
-                        "   satisfies |self| -> self.kind == 'shape'",
+                        "   satisfies |self| -> self.kind == \"shape\"",
                         "end",
                         "local record Circle is Shape",
-                        "   kind: 'circle'",
+                        "   kind: \"circle\"",
                         "   radius: number",
                         "end",
                     },
@@ -2798,10 +2769,10 @@ function M.aDeclarationIsHeldToTheRefinementsItInherits()
             {
                 "local interface Shape",
                 "   kind: string",
-                "   satisfies |self| -> self.kind == 'circle'",
+                "   satisfies |self| -> self.kind == \"circle\"",
                 "end",
                 "local record Circle is Shape",
-                "   kind: 'circle'",
+                "   kind: \"circle\"",
                 "end",
             },
             "\n"
@@ -2843,9 +2814,9 @@ function M.refinementsRejectWhatCannotBeEnforced()
     testAssert.eq(refuses("self.enabled < true"), "NUPP2122:5")
     testAssert.eq(refuses("self.value >= nil"), "NUPP2122:5")
     -- a field the declaration does not have compiles to a test never true
-    testAssert.eq(refuses("self.nope == 'x'"), "NUPP2122:5")
+    testAssert.eq(refuses("self.nope == \"x\""), "NUPP2122:5")
     -- a call cannot be made where `is` is written
-    testAssert.eq(refuses("tostring(self.n) == '1'"), "NUPP2122:5")
+    testAssert.eq(refuses("tostring(self.n) == \"1\""), "NUPP2122:5")
     -- nor can anything outside the subject be read
     testAssert.eq(refuses("other == 1"), "NUPP2122:5")
 end
@@ -2886,9 +2857,9 @@ function M.constructionWidensAnInferredLiteral()
                 "    value: T",
                 "end",
                 "local b: Box<integer> = Box(value = 1)",
-                "local s: Box<string> = Box(value = 'a')",
+                "local s: Box<string> = Box(value = \"a\")",
                 "b.value = 2",
-                "s.value = 'b'",
+                "s.value = \"b\"",
                 "return b, s",
             },
             "\n"

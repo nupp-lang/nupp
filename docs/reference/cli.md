@@ -1248,10 +1248,10 @@ Options:
 ```text [nupp explain NUPP2119]
 NUPP2119  A declaration does not say where it lives
 
-A declaration is file-local (`local`), exported from its module (`export`), or a
-member of a table (`record m.R`). Plain Lua would have made it a global silently; Nupp
-asks instead, because a name that means one thing here and another elsewhere is
-worth one word to prevent.
+A declaration is file-local (`local`), exported from its module (`export`), or
+a member of a table (`record m.R`). Plain Lua would have made it a global
+silently; Nupp asks instead, because a name that means one thing here and
+another elsewhere is worth one word to prevent.
 
 Reports it:
 

@@ -166,7 +166,7 @@ function M.computedPacksComposeWithAssociatedMembers()
         "end",
         "@comptime local function Arguments(Kind: type): typepack",
         "   local info = types.describe(Kind)",
-        "   if info.kind == 'literal' and info.value == 'pair' then",
+        "   if info.kind == \"literal\" and info.value == \"pair\" then",
         "      return types.pack({types.string, types.number})",
         "   end",
         "   return types.pack({}, types.any)",
@@ -180,8 +180,8 @@ function M.computedPacksComposeWithAssociatedMembers()
         "end",
         "local row = Row()"
     )
-    clean(signature .. src("local out: string = apply('pair', row, 'x', 1)", "return out"))
-    reports(signature .. src("local wrong: integer = apply('pair', row, 'x', 1)", "return wrong"), "NUPP2001")
+    clean(signature .. src("local out: string = apply(\"pair\", row, \"x\", 1)", "return out"))
+    reports(signature .. src("local wrong: integer = apply(\"pair\", row, \"x\", 1)", "return wrong"), "NUPP2001")
 end
 
 return M

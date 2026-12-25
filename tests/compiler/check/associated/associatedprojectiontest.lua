@@ -82,7 +82,7 @@ function M.aBoundFieldIsReadableAndWritable()
             "   return item.name",
             "end",
             "local function rename<T is Reader>(item: T.Item): nil",
-            "   item.name = 'x'",
+            "   item.name = \"x\"",
             "end",
             "return label, rename"
         )
@@ -252,7 +252,7 @@ function M.selfAnsweredExplicitlyResolvesToTheImplementor()
             "   tag: string",
             "end",
             "local function wrong(n: Node): Node.Value",
-            "   return 'not a node'",
+            "   return \"not a node\"",
             "end",
             "return wrong"
         ),
@@ -280,7 +280,7 @@ function M.selfInheritedAsADefaultResolvesToTheImplementor()
             "   tag: string",
             "end",
             "local function wrong(n: Node): Node.Value",
-            "   return 'not a node'",
+            "   return \"not a node\"",
             "end",
             "return wrong"
         ),
@@ -380,7 +380,7 @@ function M.aBinderBoundedByARecordReduces()
         "   associated type Value = string",
         "end"
     )
-    clean(contract .. src("local function held<T is Node>(n: T): T.Value", "   return 'x'", "end", "return held"))
+    clean(contract .. src("local function held<T is Node>(n: T): T.Value", "   return \"x\"", "end", "return held"))
     reports(
         contract .. src("local function wrong<T is Node>(n: T): T.Value", "   return 42", "end", "return wrong"),
         "NUPP2002"
