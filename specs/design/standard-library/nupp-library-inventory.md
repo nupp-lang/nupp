@@ -48,6 +48,9 @@ the migration is open, then use the generated reference for the living API.
   `step`, `incremental`, `generational` and `param` including `minormul`,
   `majorminor`, `minormajor`, `pause`, `stepmul` and `stepsize`.
   Use owned resources and `defer` in place of proxies and finalizers.
+- Replace `bytes.allocator` and the `allocator` option on arrays and buffers
+  with [`Region<T>`](../../todo/runtime/regions.md#replacing-bytesallocator),
+  once a region can hold their bytes.
 - Use `table.unpack` for `unpack`. Replace `table.maxn` with explicit
   iteration for sparse numeric keys. Sequence length answers a different
   question.
@@ -298,10 +301,10 @@ the methods on its exported types.
 | --- | --- | --- | --- |
 | `bytes` | Keep | `base64decode`, `base64encode`, `checksum`, `compress`, `digest`, `fnv1a64`, `formats`, `hexdecode`, `hexencode`, `mac` | `Bitset`, `Buffer`, `BufferWriteLease`, `Checksum`, `ChecksumFormat`, `CompressionFormat`, `CompressionReaderOptions`, `CompressionWriter`, `CompressionWriterOptions`, `DeflateRawWriterOptions`, `Digest`, `DigestFormat`, `FormatKind`, `GzipReaderOptions` |
 | `bytes` | Keep |  | `GzipWriterOptions`, `Mac`, `MacFormat`, `SharedBytes`, `ZlibWriterOptions` |
-| `bytes.allocator` | Keep | `arena`, `limit` | `Allocator`, `Arena`, `Block`, `system` |
-| `bytes.allocator.Allocator` | Keep | `allocate` |  |
-| `bytes.allocator.Arena` | Keep | `allocate`, `close`, `reset` |  |
-| `bytes.allocator.Block` | Keep | `close`, `read`, `write` | `alignment`, `size` |
+| `bytes.allocator` | Retire | `arena`, `limit` | `Allocator`, `Arena`, `Block`, `system` |
+| `bytes.allocator.Allocator` | Retire | `allocate` |  |
+| `bytes.allocator.Arena` | Retire | `allocate`, `close`, `reset` |  |
+| `bytes.allocator.Block` | Retire | `close`, `read`, `write` | `alignment`, `size` |
 | `bytes.Bitset` | Keep | `andnotwith`, `andwith`, `clear`, `clearall`, `constructor`, `containsall`, `copyfrom`, `count`, `disjoint`, `get`, `isempty`, `nextsetbit`, `orwith`, `overlaps` |  |
 | `bytes.Bitset` | Keep | `positionsinto`, `reserve`, `set`, `setonly`, `setrange`, `wordat`, `wordcount`, `xorwith` |  |
 | `bytes.Buffer` | Keep | `__len`, `__tostring`, `capacity`, `close`, `copy`, `create`, `ensure`, `fill`, `freeze`, `get`, `isreleased`, `len`, `put`, `putf` |  |
