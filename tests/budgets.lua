@@ -92,6 +92,10 @@ M.DECLARED = {
         seconds = 60,
         reason = "38.3 s on the hosted Linux arm64 runner on 23 December 2026, 18% of it in its cases"
     },
+    editionmigratetest = {
+        seconds = 10,
+        reason = "6.5 s of CPU for its cases in the dev container on 25 December 2026, loading excluded; each plan checks twice"
+    },
     eventstest = {
         seconds = 37,
         reason = "22.8 s at most over four hosted Linux arm64 runs on 24 December 2026, loading included"
@@ -123,6 +127,10 @@ M.DECLARED = {
     processcompat_test = {
         seconds = 20,
         reason = "12.0 s at most over four hosted Linux arm64 runs on 24 December 2026, loading included"
+    },
+    queryenginetest = {
+        seconds = 6,
+        reason = "not yet measured hosted; 35.1 s in a local container where randomtest takes 31.8 s against 3.2 s hosted"
     },
     randomtest = {
         seconds = 6,

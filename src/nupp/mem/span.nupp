@@ -730,7 +730,7 @@ end
 --- @export
 type span.ByteWriteSpan = span.WriteSpan<uint8>
 
---- Creates a byte span over a Lua string and keeps that string rooted.
+--- Creates a byte span over a string and keeps that string rooted.
 ---
 --- ```nupp:fragment
 --- const text = "hello"

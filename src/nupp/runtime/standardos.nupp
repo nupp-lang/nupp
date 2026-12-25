@@ -15,9 +15,7 @@ See [system services](docs/learn/runtime/system.md) for facts, clocks, and UUIDs
 
 ## The filesystem
 
-A path argument is a string or an [](io.Path) on a native host. Browser
-programs accept only paths derived from [](os.appdir), whose private storage
-identity stays with the path through supported operations. An operation that
+A path argument is a string or an [](io.Path). An operation that
 fails because of the environment returns nil or false with an [](io.Error), and
 a malformed argument raises at the call site.
 
@@ -65,8 +63,7 @@ assert(scratch:persist("out/report.json"))
 
 An app's own storage comes from `appdir` after `setappid`. Configuration, data
 and cache are always three distinct directories, so clearing one with a
-recursive `os.remove` never reaches another. Browser app storage lives in the
-Origin Private File System and stays evictable unless `persiststorage` succeeds.
+recursive `os.remove` never reaches another.
 ]]
 
 --- @namespace os
@@ -159,16 +156,14 @@ end
 
 --- Removes a file, symbolic link, or directory.
 ---
---- Native hosts accept strings and `io.Path` values. Browser hosts accept
---- application paths and refuse raw paths. A populated directory
---- requires `recursive = true`; symbolic links are removed without following
---- their targets. Without that flag, native calls retain Lua's behavior.
+--- Pass a string or `io.Path`. A populated directory requires
+--- `recursive = true`. Removing a symbolic link leaves its target intact.
 ---
 --- @param path the path to remove
 --- @param recursive whether to remove a directory's contents
 --- @return true on success, or nil on failure
 --- @return a failure reason, when unsuccessful
---- @return the native error code, when supplied by Lua
+--- @return the native error code, when supplied by the operating system
 export function remove(path: Path, recursive: boolean?): (boolean?, string?, number?)
     if recursive ~= nil and type(recursive) ~= "boolean" then
         error("bad argument #2 to 'remove' (recursive must be a boolean)", 2)
@@ -186,15 +181,13 @@ end
 
 --- Renames a file or directory, replacing the destination when supported.
 ---
---- Native hosts accept strings and `io.Path` values in either position and
---- retain Lua's success and error returns. Browser hosts accept app-owned
---- paths but currently return an unsupported-operation reason.
+--- Both arguments accept strings and `io.Path` values.
 ---
 --- @param from the source path
 --- @param to the destination path
 --- @return true on success, or nil on failure
 --- @return a failure reason, when unsuccessful
---- @return the native error code, when supplied by Lua
+--- @return the native error code, when supplied by the operating system
 export function rename(from: Path, to: Path): (boolean?, string?, number?)
     if rawget(_G, "__nuppBrowser") ~= nil then
         local renamed, reason = implementation("nupp.runtime.bindings.files").rename(from, to)
@@ -383,9 +376,7 @@ end
 --- local file = assert(io.open(data:join("notes.txt"), "w"))
 --- ```
 --- The returned [](io.Path) retains its storage identity when joined or renamed.
---- Components must be portable names, and `parent` stops at this root. Browser
---- paths cannot be canonicalized; rebuilding a path from its text grants no
---- storage access.
+--- Components must be portable names, and `parent` stops at this root.
 --- @param which `config`, `data` or `cache`
 --- @return the root, or nil on failure
 --- @return the failure, when unsuccessful
@@ -393,8 +384,8 @@ export function appdir(which: AppDir): (io.Path?, io.Error?)
     return filesystem().appdir(which)
 end
 
---- Requests that browser storage not be evicted. Native storage is never evicted,
---- so a native call succeeds without doing anything.
+--- Requests persistent application storage. On native hosts this succeeds
+--- without changing the storage policy.
 --- @return whether persistence is guaranteed
 --- @return the failure, when unsuccessful
 export function persiststorage(): (boolean, io.Error?)

@@ -165,9 +165,7 @@ local loadBuildTool: function(string): any = require
 
 local function mentionsGpuTarget(path: string): boolean
     local source = fs.readFile(path)
-    return source ~= nil
-        and (source as string):find("@aot", 1, true) ~= nil
-        and (source as string):match("target%s*=%s*[\"']gpu[\"']") ~= nil
+    return source ~= nil and (source as string):find("@gpu%f[^%w_]") ~= nil
 end
 
 --- A check does not enter the AOT phase that normally stages this runtime before
@@ -829,6 +827,9 @@ buildWorkspace = function(root: string, opts: project.BuildOptions, graph: Proje
     local reached: {[string]: workspaceinterfaces.Owners} = {}
     local producers: {[string]: Inc} = {}
     local compiled, reused = 0, 0
+    -- Each kind's counts summed over the members, in the order kinds first appear.
+    local queryCounts: {any} = {}
+    local queryIndex: {[string]: any} = {}
     for _, member in ipairs(graph.order) do
         local label = member.config.name or fs.basename(member.root)
         local context, conflict = workspaceinterfaces.plan(
@@ -874,8 +875,22 @@ buildWorkspace = function(root: string, opts: project.BuildOptions, graph: Proje
         if timing ~= nil then
             compiled = compiled + timing.compiledModules
             reused = reused + timing.reusedModules
+            for _, count in ipairs(timing.queries or {}) do
+                local sum = queryIndex[count.kind]
+                if sum == nil then
+                    sum = {kind = count.kind, reran = 0, reused = 0}
+                    queryIndex[count.kind] = sum
+                    queryCounts[#queryCounts + 1] = sum
+                end
+                sum.reran, sum.reused = sum.reran + count.reran, sum.reused + count.reused
+            end
             if not context.publish then
                 timing.compiledModules, timing.reusedModules = compiled, reused
+                local summed: {any} = {}
+                for index, sum in ipairs(queryCounts) do
+                    summed[index] = {kind = sum.kind, reran = sum.reran, reused = sum.reused}
+                end
+                timing.queries = summed
             end
         end
     end

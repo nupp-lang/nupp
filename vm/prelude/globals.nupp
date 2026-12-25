@@ -162,7 +162,7 @@ interface types.Layout
     fields: {Field}
 end
 
---- A file handle with Lua file methods and borrowed byte-stream views.
+--- A file handle with file methods and borrowed byte-stream views.
 ---
 --- Ownership is attached by producers rather than this interface, so standard
 --- streams and borrowed handles use the same type.
@@ -415,7 +415,7 @@ local record Globals
     ---
     --- A call through the unshadowed builtin with a literal name is resolved by the
     --- checker to the module's declared type, and one with a computed name returns
-    --- `unknown` in a Nupp file. The `any` declared here is what a plain Lua file
+    --- `unknown` in a Nupp file. The `any` declared here is what a legacy `.lua` file
     --- gets for a computed name, and what any call through a shadowing binding
     --- gets.
     ---
@@ -423,7 +423,7 @@ local record Globals
     --- @return the value the module returned
     require: function(name: string): any
 
-    --- Controls the garbage collector, as Lua 5.5's does. `opt` is "collect" for a full
+    --- Controls the garbage collector. `opt` is "collect" for a full
     --- cycle, the default, or "stop", "restart", "count", "step", "isrunning",
     --- "incremental", "generational" or "param".
     ---
@@ -824,12 +824,12 @@ local record Globals
     -- package
     ----------------------------------------------------------------------------
 
-    --- Lua's module-loader configuration.
+    --- Module search paths and loaded modules.
     package: {
         --- Platform path separators and template markers.
         config: string,
 
-        --- Search templates used by `require` for Lua modules.
+        --- Search templates used by `require` for source modules.
         path: string,
 
         --- Search templates used by `require` for C modules.

@@ -83,7 +83,7 @@ somewhere else: `[ownership](docs/learn/runtime/ownership/borrowing.md)`.
 --- @param id the stable account identifier
 --- @return the open session
 --- @raises string when the service refuses the connection
-local function openSession(id: uint64): affine(Session, closeSession)
+local function open(id: uint64): affine(Session, close)
 ```
 
 Only the final adjacent run counts. An ordinary `--` comment or a blank line is
@@ -154,8 +154,7 @@ The JSON model exposes the same groups in `forms`.
 ### Raised errors
 
 `@raises <Type> [text]` says what a function raises and what brings it about,
-one line per raise. Lua has no signature to find that out from, so it is written
-down:
+one line per raise. The function signature omits this information.
 
 ```nupp:fragment
 --- Reads the whole file at `path`.
@@ -165,7 +164,7 @@ down:
 local function slurp(path: string): string
 ```
 
-The type is the value `error` is called with. An ordinary Lua message is a
+The type is the value `error` is called with. An ordinary error message is a
 `string`; a raise that carries a declaration names it, and the generated page
 links the name to that declaration's own documentation:
 
@@ -288,7 +287,7 @@ surface, so a reader never sees a name the documentation refuses to describe.
 every one of them.
 
 Metamethods are the one exception to the `_` rule. A metamethod is named for
-the Lua operation it implements, so `__index` says which operator this is
+the operation it implements, so `__index` says which operator this is
 rather than that it is private, and a declared `metamethod` is documented like
 any other member. `@internal` still opts one out. See
 [metamethods.md](../language/metamethods.md) for declaring them.

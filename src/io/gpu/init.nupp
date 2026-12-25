@@ -26,7 +26,7 @@ context:synchronize()
 context:readdownloaded(output, result:write())
 ```
 
-Here `kernels.scale` is generated from an `@aot(target = "gpu")` function by a
+Here `kernels.scale` is generated from an `@gpu` function by a
 target with `aot = "require"`. Shader source, entrypoint identity, binding order
 and uniform packing remain compiler details. Ordinary spans are the CPU
 boundary; a chain of kernels keeps its intermediate buffers resident and pays

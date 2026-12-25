@@ -185,7 +185,7 @@ entry to the public tables when it ships.
 | `table.Array.Layout` | Keep | `forcount` | `alignment`, `fields`, `fingerprint`, `name` |
 | `table.Array.SegmentLayout` | Keep |  | `bytecount`, `field`, `offset` |
 | `table.Pool` | Keep | `acquire`, `constructor`, `free`, `live`, `pages`, `release`, `reserve`, `reset`, `used` | `capacity` |
-| `utf8` | Keep | `decodeat`, `decodebefore`, `encode`, `isvalid`, `len`, `truncate`, `validprefixlen` |  |
+| `utf8` | Keep | `checked`, `checkedall`, `checkedc`, `checkedlines`, `checkedvalues`, `decodeat`, `decodebefore`, `decoded`, `encode`, `found`, `isvalid`, `len`, `positions`, `truncate`, `validprefixlen` |  |
 
 ## Math and geometry
 
@@ -638,17 +638,21 @@ change, so a binding is the edition 1 function with its positions moved.
 
 | Function | Edition 2 binding |
 | --- | --- |
-| `ipairs` | In a loop header, the loop binds its index from 0; elsewhere refused |
+| `ipairs` | In a loop header, the loop binds its index from 0; elsewhere `utf8.positions`, whose iterator yields positions from 0 |
 | `table.insert` | The position, when one is given, is one more |
 | `table.remove` | The position, when one is given, is one more |
 | `table.move` | The source range and the destination are one more |
 | `table.concat` | The range is one more |
+| `table.unpack` | The range is one more |
 | `select` | A numeric count is one more; `"#"` is unchanged |
 | `string.sub`, `string.byte` | The range is one more; a negative constant counts from the end |
+| `string.find` | `init` is one more, and the start and end it reports, through `utf8.found`, one less; a constant pattern with a position capture is refused |
+| `string.match` | `init` is one more |
 | `utf8.codepoint` | The range is one more; a negative constant counts from the end |
-| `string.find`, `string.index`, `string.rindex` | Refused: the result is a 1-based position |
-| `utf8.offset`, `utf8.codes` | Refused: the result is a 1-based position |
-| `regex` `test`, `find`, `each`, `replace`, `split` | No binding yet: `init` and match spans stay 1-based |
+| `utf8.decodeat`, `utf8.decodebefore` | The offset is one more, and the offset reported, through `utf8.decoded`, one less |
+| `string.index`, `string.rindex` | Not in the library yet; refused until each lands with its binding |
+| `utf8.offset`, `utf8.codes` | Not in the library yet; refused until each lands with its binding |
+| `regex` `test`, `find`, `each`, `replace`, `split` | Not in the library yet; `text-regex` declares their `init` and match span bindings when it adds them |
 
 ## Migration of retired public names
 

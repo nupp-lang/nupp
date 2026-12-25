@@ -38,7 +38,7 @@ local type HasMessage = {
     @readonly message: string
 }
 local type Timeout = {
-    @readonly timedOut: true
+    @readonly timedout: true
 }
 
 local type Failure = Timeout | HasCode & HasMessage

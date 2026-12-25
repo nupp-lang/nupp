@@ -288,6 +288,27 @@ export function checkedArgument(ctx: voidptr, position: uint64, expected: uint64
     end
 end
 
+-- "bad result (EXPECTED expected, got TYPE)": a function's result `value`
+-- its signature, which promises `expected` (a TEXT_), does not admit.
+export function checkedResult(ctx: voidptr, expected: uint64, value: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestHeap(ctx)
+        local builderLifetime = strings.open(h, state as strings.Builder*)
+        local builder = state as strings.Builder*
+        local refused = librarytexts.append(h, builder, librarytexts.TEXT_BAD_RESULT)
+            | librarytexts.append(h, builder, expected)
+            | librarytexts.append(h, builder, librarytexts.TEXT_EXPECTED)
+            | strings.appendString(h, builder, strings.header(guesterrors.typeName(ctx, value)))
+            | librarytexts.append(h, builder, librarytexts.TEXT_CLOSE)
+        if refused ~= 0ULL then
+            strings.release(builder)
+            error("not enough memory")
+        end
+        return values.TAG_OBJ | strings.finish(h, builder)
+    end
+end
+
 -- Raises "bad argument #n to 'name' (invalid option 'X')", X the text of
 -- the string `value`, as Lua's luaL_checkoption does.
 export function optionError(ctx: voidptr, position: uint64, value: uint64): nil

@@ -658,7 +658,7 @@ local function validateTarget(target, label, dependencies)
         if kind ~= "component" then
             return nil, label .. ".reload is only valid for a component target"
         end
-        -- An `@aot` policy rewrites a body into a call to compiled machine code,
+        -- An AOT policy rewrites a body into a call to compiled machine code,
         -- and reload replaces Lua bodies. Patching the wrapper would report a
         -- committed generation the kernel behind it knows nothing about, so the
         -- two are refused together rather than one quietly doing nothing.
@@ -783,7 +783,7 @@ local function validateTarget(target, label, dependencies)
         end
     end
     if target.aot ~= nil then
-        -- One policy per artifact, chosen before any `@aot` body is looked at.
+        -- One policy per artifact, chosen before any kernel is looked at.
         local valid, err = validateString(target.aot, label .. ".aot")
         if not valid then
             return nil, err

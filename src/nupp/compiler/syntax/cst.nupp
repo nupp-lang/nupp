@@ -130,15 +130,10 @@ interface cst.Hints
     --- The ownership audit consumes this after checking.
     unsafeOwnershipOperation: string?
 
-    --- `@aot` asks for this body to compile ahead of time rather than leaving it to
-    --- LuaJIT. Checking records it; the AOT subset pass consumes it.
-    aotRequired: boolean?
+    --- A top-level `@gpu` map kernel.
+    gpuKernel: boolean?
 
-    --- The execution family requested by `@aot(target = ...)`. Absent is the
-    --- established CPU target; `gpu` is consumed by the GPU emitter.
-    aotTarget: string?
-
-    --- The `@aot` body's signature carries a vector or a mask, so the entry is
+    --- The `@gpu` body's signature carries a vector or a mask, so the entry is
     --- callable from native code only.
     aotNativeOnly: boolean?
 
