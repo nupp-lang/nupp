@@ -29,31 +29,6 @@ local function isToken(x: cst.Child): x is Token
     return (x as Token).trivia ~= nil
 end
 
--- The values of field `field` of `record`, which is one value or a list of them.
-local function valuesOf(record: cst.Node, field: syntaxtree.Field): {any}
-    const value = (record as any)[field.name]
-    if value == nil then
-        return {}
-    end
-    if field.list then
-        return value as {any}
-    end
-
-    return {value}
-end
-
--- Whether `indices` are in ascending order, which is source order for both nodes
--- and tokens.
-local function ascending(indices: {integer}): boolean
-    for index = 2, #indices do
-        if indices[index] <= indices[index - 1] then
-            return false
-        end
-    end
-
-    return true
-end
-
 --- The postorder arrays of `parsed`, over the flat tokens of its tokens, the token
 --- record at each flat index that holds one, and the node record each node was read
 --- from, for a pass that still keeps state on records while it reads syntax through
@@ -75,7 +50,6 @@ export function fromParse(parsed: parser.ParseResult): (postorder.Tree, {[intege
         const mark = postorder.open(tree)
         local first: integer? = nil
         local stop: integer? = nil
-        local kids: {integer} = {}
         for _, item in ipairs(record) do
             if isToken(item) then
                 owner[item] = record
@@ -87,7 +61,6 @@ export function fromParse(parsed: parser.ParseResult): (postorder.Tree, {[intege
                 end
             else
                 const kid = walk(item, false)
-                kids[#kids + 1] = kid
                 if tree.ends[kid] > tree.firsts[kid] then
                     first = first or tree.firsts[kid]
                     stop = tree.ends[kid]
@@ -104,8 +77,10 @@ export function fromParse(parsed: parser.ParseResult): (postorder.Tree, {[intege
             from, to = 1, flat.count + 1
         end
         const node = postorder.close(tree, mark, kind, from, to)
-        for _, kid in ipairs(kids) do
-            parentOf[kid] = node
+        for _, item in ipairs(record) do
+            if not isToken(item) then
+                parentOf[nodeIndex[item] as integer] = node
+            end
         end
         nodeIndex[record] = node
         records[node] = record
@@ -119,41 +94,65 @@ export function fromParse(parsed: parser.ParseResult): (postorder.Tree, {[intege
     end
     walk(root, true)
 
+    -- The flat index of `value` in field `field` of `node`, and whether it is a
+    -- child or token `node` holds itself that no earlier field claimed.
+    local function placed(node: integer, record: cst.Node, field: syntaxtree.Field, value: any): (integer?, boolean)
+        if field.token then
+            const at = indexOf[value as Token]
+            return at, at ~= nil and owner[value as Token] == record and tree.tokenRoles[at] == 0
+        end
+        const at = nodeIndex[value as cst.Node]
+        -- A node the field names that is not in the tree, such as a return pack
+        -- whose types were spliced into the function, is no child of it.
+
+        return at, at ~= nil and parentOf[at] == node and tree.roles[at] == 0
+    end
+
     for node = 1, tree.count do
         const record = records[node]
         for code, field in ipairs(syntaxtree.FIELDS[tree.kinds[node]]) do
-            const indices: {integer} = {}
-            local structural = true
-            for _, value in ipairs(valuesOf(record, field)) do
-                if field.token then
-                    const at = indexOf[value as Token]
-                    if at then
-                        indices[#indices + 1] = at
-                        if owner[value as Token] ~= record or tree.tokenRoles[at] ~= 0 then
-                            structural = false
-                        end
+            const value = (record as any)[field.name]
+            if value ~= nil then
+                const list: {any}? = field.list and value as {any} or nil
+                const count = list and #list or 1
+                -- Kept as roles when every value is one of the node's own, in
+                -- source order; otherwise as links.
+                local structural = true
+                local previous = 0
+                for position = 1, count do
+                    -- A list is read as `ipairs` reads it, up to its first hole.
+                    const item = list and list[position] or value
+                    if list and list[position] == nil then
+                        break
                     end
-                else
-                    const at = nodeIndex[value as cst.Node]
+                    const at, own = placed(node, record, field, item)
                     if at then
-                        indices[#indices + 1] = at
-                        if parentOf[at] ~= node or tree.roles[at] ~= 0 then
+                        if not own or at <= previous then
                             structural = false
                         end
-                    else
-                        -- A node the field names that is not in the tree, such as a
-                        -- return pack whose types were spliced into the function.
+                        previous = at
+                    elseif not field.token then
                         structural = false
                     end
                 end
-            end
-            if structural and ascending(indices) then
                 const roles = field.token and tree.tokenRoles or tree.roles
-                for _, at in ipairs(indices) do
-                    roles[at] = code
+                const indices: {integer}? = not structural and {} or nil
+                for position = 1, count do
+                    if list and list[position] == nil then
+                        break
+                    end
+                    const at = placed(node, record, field, list and list[position] or value)
+                    if at then
+                        if indices then
+                            indices[#indices + 1] = at
+                        else
+                            roles[at] = code
+                        end
+                    end
                 end
-            else
-                tree.links[node * postorder.FIELD_LIMIT + code] = indices
+                if indices then
+                    tree.links[node * postorder.FIELD_LIMIT + code] = indices
+                end
             end
         end
     end
