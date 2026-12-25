@@ -17,9 +17,10 @@ nupp test
 nupp task start
 ```
 
-The entry point, `src/main.nupp`, calls `greeting.forName("world")`.
-Edit `src/greeting.nupp` to change the message. To see a type error, pass
-`42` instead of `"world"` in `src/main.nupp` and run `nupp check`.
+In the new project's `src` directory, `main.nupp` calls
+`greeting.forName("world")`. Edit `greeting.nupp` to change the message.
+To see a type error, pass `42` instead of `"world"` in `main.nupp` and
+run `nupp check`.
 
 The template uses [edition 1](../learn/projects/build.md#editions), the
 default for these guides. Edition 2 changes numeric types and indexing.

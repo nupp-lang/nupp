@@ -36,7 +36,7 @@ nupp test
 nupp task start
 ```
 
-Edit `src/greeting.nupp` to change the greeting. The
+Edit `hello/src/greeting.nupp` to change the greeting. The
 [tour](docs/getting-started/tour.md) introduces the language and the
 [guides](docs/learn/index.md) cover the standard library and tools.
 

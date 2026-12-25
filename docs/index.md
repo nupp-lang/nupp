@@ -31,7 +31,10 @@ and the compiler rejects `salePrice(2500, 101)` at the call site.
 ```nupp
 local type Percent = types.range(integer, 0, 100)
 
-local function salePrice(cents: integer, discount: Percent): integer
+local function salePrice(
+    cents: integer,
+    discount: Percent
+): integer
     return cents * (100 - discount) // 100
 end
 
@@ -86,7 +89,9 @@ ahead-of-time compiler. This loop doubles each element of a writable span.
 local span = bytes.span
 
 @aot
-local function double(exclusive values: span.WriteSpan<float>): nil
+local function double(
+    exclusive values: span.WriteSpan<float>
+): nil
     for index = 1, #values do
         values[index] = values[index] * 2.0
     end

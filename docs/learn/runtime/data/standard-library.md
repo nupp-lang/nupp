@@ -161,10 +161,10 @@ SHA-256 needs none: it is Nupp rather than a native provider.
 
 ## Byte positions
 
-Offsets in a [](bytes.Buffer), a [](bytes.SharedBytes) or an open file count
-bytes from zero. Specify a range with an offset and a byte count.
+Offsets in `bytes.Buffer`, `bytes.SharedBytes` and open files count bytes
+from zero. Specify a range with an offset and a byte count.
 
-In the default edition, the first element of an array, [span](bytes.span)
+In the default edition, the first element of an array, [span](bytes.md#index-bases)
 or [SoA view](structure-of-arrays.md) is at position 1. String positions
 also start at 1. Subtract one from a `string.find` result before using it
 as a byte offset into a buffer containing the same text.
