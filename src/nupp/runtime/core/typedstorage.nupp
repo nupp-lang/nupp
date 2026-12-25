@@ -1,0 +1,169 @@
+module nupp.runtime.core.typedstorage
+
+--[[
+The storage the typed allocation handlers (nupp.runtime.typed.handlers.alloc)
+place objects in, one for each storage class of
+specs/design/planning/rewrite-core/placement-and-collector.md#storage-classes
+that allocates:
+
+| Class | Storage | Freed | Its references |
+| --- | --- | --- | --- |
+| Frame | The values data stack (frames.DataStacks) | When the frame returns (`frames.dataMark`) | Traced with the stack |
+| Region | The values data stack, above a mark `openRegion` takes | At `closeRegion`, all at once | Traced with the stack |
+| Owned | A host block of its own | At `releaseOwned`, its cleanup | None: owned storage holds raw words |
+| Collected | Today's heap, as a cell | By the collector | Its first words, the cell's |
+
+Every object has one shape, whichever class holds it, so a field or element
+access never asks which: a header of heap.HEADER_BYTES, then its reference
+words, then its raw words. A field's address is the object's address, the
+header's size and its word offset. A collected object is a heap.KIND_CELL whose
+traced words (`auxLen`) are its references and nothing after them, so a raw
+word is never read as a reference. Every other object's header opens with its
+layout word: an integer, so nothing reads it as a reference, whose low byte, a
+heap header's kind, is heap.KIND_FREED, so anything handed one as a heap object
+reads a freed one. Such an object is TAG_OBJ | its address, which no heap holds:
+the collector skips it (heap.isLiveSlot) wherever it is, and finds a frame or
+region object's references as it finds every word of the values stack, which
+it validates as root candidates. Its raw words are such candidates too, so one
+can keep an object alive, never free one. An owned object is untraced, so it
+holds raw words alone.
+
+Frame and region storage come from one stack. A frame object allocated while a
+region is open is freed when that region closes, so placement gives an object
+the class of the innermost scope it outlives.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const heap = require("nupp.runtime.vm.heap")
+const collector = require("nupp.runtime.vm.collector")
+const context = require("nupp.runtime.core.context")
+const frames = require("nupp.runtime.core.frames")
+const stacks = require("nupp.runtime.core.stacks")
+const guestscope = require("nupp.runtime.core.guestscope")
+const tables = require("nupp.runtime.core.coretables")
+
+cdef function calloc(count: uint64, size: uint64): voidptr
+cdef function free(borrows block: voidptr)
+
+--- The storage classes a layout word names.
+export const CLASS_FRAME: uint64 = 1ULL
+
+export const CLASS_REGION: uint64 = 2ULL
+export const CLASS_OWNED: uint64 = 3ULL
+
+-- A layout word: the reference count, the raw count and the class above the
+-- kind byte.
+const REFS_SHIFT: uint64 = 8ULL
+const RAWS_SHIFT: uint64 = 16ULL
+const CLASS_SHIFT: uint64 = 24ULL
+const COUNT_MASK: uint64 = 0xffULL
+const WORD_BYTES: uint64 = 8ULL
+
+--- The layout word of a `class` object of `refs` reference and `raws` raw
+--- words.
+export function layoutWord(class: uint64, refs: uint64, raws: uint64): uint64
+    return values.TAG_INTEGER | (refs << REFS_SHIFT) | (raws << RAWS_SHIFT) | (class << CLASS_SHIFT)
+end
+
+--- The class a layout word names, or 0 for a collected object's header.
+export function classOf(word: uint64): uint64
+    if word & values.TAG_MASK ~= values.TAG_INTEGER then
+        return 0ULL
+    end
+
+    return (word >> CLASS_SHIFT) & COUNT_MASK
+end
+
+--- The reference words of the layout word `word`.
+export function refsOf(word: uint64): uint64
+    return (word >> REFS_SHIFT) & COUNT_MASK
+end
+
+--- The raw words of the layout word `word`.
+export function rawsOf(word: uint64): uint64
+    return (word >> RAWS_SHIFT) & COUNT_MASK
+end
+
+-- The bytes an object of `words` words takes.
+local function objectBytes(words: uint64): uint64
+    return heap.HEADER_BYTES + words * WORD_BYTES
+end
+
+-- A `class` object of `refs` and `raws` words on the values stack of the
+-- task `ctx` runs; 0 when it has no room.
+local function stacked(ctx: voidptr, class: uint64, refs: uint64, raws: uint64): uint64
+    local state = native.pointer(native.load64(ctx, context.STATE))
+    local address = stacks.reserveData(state, stacks.VALUES, objectBytes(refs + raws))
+    if address == 0ULL then
+        return 0ULL
+    end
+    native.store64(native.pointer(address), 0, layoutWord(class, refs, raws))
+
+    return values.TAG_OBJ | address
+end
+
+--- A frame object of `refs` reference words, each nil, and `raws` raw words,
+--- freed when the running frame returns; 0 when the stack has no room.
+export function frameObject(ctx: voidptr, refs: uint64, raws: uint64): uint64
+    return stacked(ctx, CLASS_FRAME, refs, raws)
+end
+
+--- A region object, freed when the region open around it closes; 0 when the
+--- stack has no room.
+export function regionObject(ctx: voidptr, refs: uint64, raws: uint64): uint64
+    return stacked(ctx, CLASS_REGION, refs, raws)
+end
+
+--- Opens a region: the mark its close returns the data stacks to.
+export function openRegion(ctx: voidptr): uint64
+    return frames.dataMark(native.pointer(native.load64(ctx, context.STATE)))
+end
+
+--- Closes the region `mark` opened, freeing every object above it at once.
+--- Answers 1, or 0 when the stacks are already below the mark.
+export function closeRegion(ctx: voidptr, mark: uint64): uint64
+    return frames.restoreData(native.pointer(native.load64(ctx, context.STATE)), mark)
+end
+
+--- An owned object of `raws` raw words, each zero, in a host block of its
+--- own; 0 when the host refuses it.
+export function ownedObject(ctx: voidptr, raws: uint64): uint64
+    @unsafe do
+        local block = native.address(calloc(1ULL, objectBytes(raws)))
+        if block == 0ULL then
+            return 0ULL
+        end
+        native.store64(native.pointer(block), 0, layoutWord(CLASS_OWNED, 0ULL, raws))
+
+        return values.TAG_OBJ | block
+    end
+end
+
+--- Frees the owned object `object`, once: its cleanup's work.
+export function releaseOwned(ctx: voidptr, object: uint64): nil
+    @unsafe free(native.pointer(object & values.PAYLOAD))
+end
+
+--- A collected object of `refs` reference words, each nil, and `raws` raw
+--- words, each zero: a cell whose traced words are the references.
+export function collectedObject(ctx: voidptr, refs: uint64, raws: uint64): uint64
+    @unsafe do
+        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        tables.drain(h)
+        local o = collector.allocate(h, heap.KIND_CELL, (refs + raws) * WORD_BYTES)
+        o.auxLen = refs
+        local at: uint64 = 0ULL
+        while at < refs + raws do
+            native.store64(
+                native.pointer(o.auxPtr),
+                native.index(at * WORD_BYTES),
+                native.chooseWord(at < refs, values.NIL, 0ULL)
+            )
+            at = at + 1ULL
+        end
+        collector.initialized(h, o)
+
+        return values.TAG_OBJ | native.address(o as voidptr)
+    end
+end
