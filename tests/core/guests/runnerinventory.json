@@ -10,7 +10,7 @@
     {"suite": "apishortnamestest", "path": "tests/compiler/check/apishortnamestest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "argumentplucktest", "path": "tests/compiler/check/argumentplucktest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "asserttest", "path": "tests/stdlib/assert/asserttest.lua", "outcome": "failed", "tests": 20, "passed": 18, "failed": 2, "cause": "at value[3]: want false, got <missing>", "first": "preservesErrorObjectsAndEvaluatesEveryArgument: at value[3]: want false, got <missing>"},
-    {"suite": "associatedcompletetest", "path": "tests/compiler/check/associated/associatedcompletetest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
+    {"suite": "associatedcompletetest", "path": "tests/nupp/compiler/associatedcompletetest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "associatedcomposetest", "path": "tests/compiler/check/associated/associatedcomposetest.lua", "outcome": "passed", "tests": 7, "passed": 7, "failed": 0},
     {"suite": "associatedconformancetest", "path": "tests/compiler/check/associated/associatedconformancetest.lua", "outcome": "passed", "tests": 10, "passed": 10, "failed": 0},
     {"suite": "associatedcycletest", "path": "tests/compiler/check/associated/associatedcycletest.lua", "outcome": "passed", "tests": 10, "passed": 10, "failed": 0},

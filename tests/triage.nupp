@@ -48,7 +48,7 @@ apiidentitytest               | port        | -                     | the checke
 apishortnamestest             | port        | -                     | the checker: short math names keep the existing functions and contracts; soa alloc keeps the existing allocation operation
 argumentplucktest             | port        | -                     | the checker: a final function literal binds an explicit constructor callback; a final function literal fills the final parameter after named arguments
 asserttest                    | port        | -                     | the standard library: public helpers use final names without compatibility keys; describes different values
-associatedcompletetest        | port        | -                     | the checker: runtime completion never offers an associated name; members through an opaque projection keep the projection as receiver
+associatedcompletetest        | keep        | -                     | the checker: runtime completion never offers an associated name; members through an opaque projection keep the projection as receiver
 associatedcomposetest         | port        | -                     | the checker: indexed member and keyof over a concrete projection; indexed member over an opaque projection stays blocked
 associatedconformancetest     | port        | -                     | the checker: a structural value cannot satisfy an associated interface; a concrete record with a fitting answer satisfies it
 associatedcycletest           | port        | -                     | the checker: a direct cycle reports; an indirect cycle reports once

@@ -1,0 +1,43 @@
+-- Completion over associated types (nupp.tools.lsp.complete): an associated
+-- name is a type member, never a runtime one, since it is erased. The types
+-- are built with the checker's own constructors.
+local test = require("assert")
+local T = require("nupp.compiler.types")
+local complete = require("nupp.tools.lsp.complete")
+local M = {}
+
+-- An associated type is erased, so it is never a runtime member.
+function M.runtimeCompletionNeverOffersAnAssociatedName(): nil
+    local rec = T.nominal("R4", "record")
+    rec.byname = {field = T.string}
+    rec.associatedAnswers = {Item = T.AssociatedAnswer(type = T.string, kind = "answer", definition = nil)}
+    local out: {string} = {}
+    for name in pairs(complete.membersOf(rec)) do
+        out[#out + 1] = name
+    end
+    table.sort(out)
+    test.eq(table.concat(out, ","), "field")
+end
+
+-- Members reached through an opaque projection come from its bound, and are
+-- read as the projection: a `self`-returning member shows `T.Item`, not the
+-- contract.
+function M.membersThroughAnOpaqueProjectionKeepTheProjectionAsReceiver(): nil
+    local cloneable = T.nominal("Cloneable4", "interface")
+    local cloneableSelf = T.typevar("self", "Cloneable4:self")
+    cloneable.selfType = cloneableSelf
+    cloneable.byname = {clone = T.func({cloneableSelf}, {cloneableSelf})}
+    local holds = T.nominal("Copies4", "interface")
+    holds.selfType = T.typevar("self", "Copies4:self")
+    holds.associatedRequirements = {T.AssociatedRequirement(name = "Item", bound = cloneable, definition = nil)}
+    local binder = T.typevar("T", "complete-test:receiver") as T.TypeVar
+    binder.bound = holds
+    local members = complete.membersOf(T.projection(binder, "Item"))
+    local clone = members.clone
+    if clone == nil then
+        error("the bound's members were not offered")
+    end
+    test.eq(T.tostring(clone.type), "function(T.Item): T.Item", "the bound was shown instead of the projection")
+end
+
+return M
