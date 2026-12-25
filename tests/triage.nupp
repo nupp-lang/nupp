@@ -362,7 +362,7 @@ projectsyntaxtest             | port        | -                     | the projec
 projecttasktest               | port        | -                     | the project model: named task runs its argv without building by default; named task runs from its configured working directory; drop the process starts a direct call can replace
 projecttest                   | port        | -                     | the project model: a docs task reports where the generator will write; docs task reports its privacy setting; drop the process starts a direct call can replace
 projecttestcommandtest        | port        | -                     | the project model: test command builds then runs argv; test command defaults to bundled runner; keeps the process starts that test exit codes
-providerconformancetest       | port        | -                     | integration: scalar bitops match signed word vectors; json preserves markers and generic arrays
+providerconformancetest       | keep        | -                     | integration: scalar bitops match signed word vectors; json preserves markers and generic arrays
 publicclitest                 | port        | -                     | the standard library: runs the public option stream; runs a program requiring the process module from the repository root; keeps the process starts that test argument parsing
 ]==],
     -- q to y
@@ -406,7 +406,7 @@ simdapiidentitytest           | port        | -                     | integratio
 simdfixedlanestest            | port        | -                     | integration: A fixed species: `simd.species(array.float, 4)` is four lanes wherever the kernel runs
 simdreducertest               | port        | -                     | integration: Independent reducer contracts: a level-at-a-time tree, never the runtime's online partial stack, decides the expected association
 snapshotrecordtest            | keep        | -                     | record graphs keep methods typed references and cycles; table graphs preserve shared and protected metatables
-snapshotresourcetest          | port        | -                     | the standard library: resources restore once with aliases and cycles; restore failure discards staged resources in reverse
+snapshotresourcetest          | keep        | -                     | the standard library: resources restore once with aliases and cycles; restore failure discards staged resources in reverse
 snapshotstoragetest           | keep        | -                     | numeric storage restores values and keeps views on one owner; string backed storage stays read only after restore
 soatest                       | port        | -                     | the standard library: allocator follows the layout and buffer growth; direct fields and whole rows keep value semantics
 spanloweringtest              | port        | -                     | lowering: removed span members are unknown members; a lookalike indexed type cannot enter the trusted range
@@ -472,9 +472,9 @@ vmdefaultmethodtest           | keep        | -                     | the compil
 vmfornumtest                  | retire-with | optimizing-tier       | checks numeric for loops in the old route's native lowering, which optimizing-tier deletes
 vmindexkeytest                | retire-with | stencil-tier          | checks index keys in the current core's graphs, which stencil-tier deletes
 vmopcodetabletest             | retire-with | stencil-tier          | checks the opcode table the untyped bytecode and its graphs share, which stencil-tier deletes
-vmqualifiedcleanuptest        | port        | -                     | the compiler: generic method rearms a qualified export terminal; loaded checked module does not need its source
+vmqualifiedcleanuptest        | keep        | -                     | the compiler: generic method rearms a qualified export terminal; loaded checked module does not need its source
 vmspanaccesstest              | retire-with | stencil-tier          | checks span access in the current core's graphs, which stencil-tier deletes
-warntest                      | port        | -                     | the standard library: starts enabled and concatenates without formatting; single control strings toggle warnings
+warntest                      | keep        | -                     | the standard library: starts enabled and concatenates without formatting; single control strings toggle warnings
 windowtest                    | port        | -                     | the standard library: frames run and end when the platform closes the window; size and scale changes raise the revision between frames; drop the process starts a direct call can replace
 workerreporttest              | port        | -                     | the compiler: Process report transport controls through the ordinary installed CLI; keeps the process starts that test stdout and stderr
 workersupporttest             | port        | -                     | the standard library: concatenation keeps nil positions and avoids copying uncaptured arguments; callable addresses prefer descriptors then deterministic loaded aliases; drop the process starts a direct call can replace
