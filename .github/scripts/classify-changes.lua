@@ -260,7 +260,7 @@ local rules = {
     {"^tests/compiler/pe/tierup/", {"tier-up"}},
     {"^tests/compiler/pe/corpus/scalar%.nupp$", {"tier-up"}},
     {"^tests/compiler/pe/corpus/scalarsamples%.lua$", {"tier-up"}},
-    {"^tests/stdlib/serde/json/jsonfuseddifferentialtest%.lua$", {"tests", "aot"}},
+    {"^tests/stdlib/serde/json/jsonfuseddifferentialtest%.nupp$", {"tests", "aot"}},
     {"^tests/integration/simd/", {"tests", "aot"}},
     {"^tests/integration/acceptance/", {"tests"}},
     {"^tests/tools/packaging/pages%-current%.test%.mjs$", {"docs"}},

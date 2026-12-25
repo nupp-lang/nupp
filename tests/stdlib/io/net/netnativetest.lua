@@ -1,7 +1,7 @@
 local testAssert = require("assert")
 -- Real sockets, against the Rust-backed provider.
 --
--- The other half of `nettest.lua`: that one drives the state machine with a fake
+-- The other half of `nettest.nupp`: that one drives the state machine with a fake
 -- platform, and this one checks that the platform means what the state machine
 -- assumes. Everything here is loopback and an ephemeral port, so nothing depends
 -- on a fixed port being free or on anything outside this machine.

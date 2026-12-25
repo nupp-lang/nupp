@@ -1,15 +1,16 @@
 local testAssert = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local program = require("program")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
-local stdlib = require("nupp.compiler.stdlib")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local program: any = loader("program")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local stdlib: any = loader("nupp.compiler.stdlib")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 -- Check, then lower under the module name a logged line should carry.
-local function checked(src, moduleName)
+local function checked(src: any, moduleName: any)
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
     local diags = check.check(result, "test.nupp", env)
@@ -20,18 +21,18 @@ local function checked(src, moduleName)
 end
 
 -- The VM image a module lowers to.
-local function compile(src, moduleName)
+local function compile(src: any, moduleName: any)
     return program.image(checked(src, moduleName), moduleName or "test")
 end
 
-local function run(src, moduleName)
+local function run(src: any, moduleName: any)
     return program.run(checked(src, moduleName), moduleName or "test")
 end
 
-local function codesOf(src)
+local function codesOf(src: any)
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
-    local out = {}
+    local out: any = {}
     for _, d in ipairs(check.check(result, "test.nupp", env)) do
         out[#out + 1] = d.code
     end
@@ -42,26 +43,26 @@ end
 -- The logging module itself, so behaviour can be exercised without generating a
 -- module around it. It is an ordinary module now, not something a bootstrap installs.
 local function runtime()
-    return require("debug.log")
+    return loader("debug.log")
 end
 
 -- A sink that records what it was handed, so a test can read the parts rather
 -- than parse a rendered line back apart.
 local function recorder()
-    local lines = {}
-    return lines, runtime().callback(function(level, module, line, message)
+    local lines: any = {}
+    return lines, runtime().callback(function(level: any, module: any, line: any, message: any)
         lines[#lines + 1] = {level = level, module = module, line = line, message = message}
     end)
 end
 
 local M = {}
 
-function M.severityContainsOnlyEmittedLevels()
+function M.severityContainsOnlyEmittedLevels(): nil
     testAssert.eq(codesOf("local level: debug.log.Severity = 4"), "")
     assert(codesOf("local level: debug.log.Severity = 5"):find("NUPP2001"))
 end
 
-function M.writerSinkCarriesTheWriterOwnership()
+function M.writerSinkCarriesTheWriterOwnership(): nil
     local path = os.tmpname()
     local source = (
         [[
@@ -84,7 +85,7 @@ return true
     assert(result)
 end
 
-function M.formatDirectivesAreCheckedAtTheCallSite()
+function M.formatDirectivesAreCheckedAtTheCallSite(): nil
     testAssert.eq(codesOf("debug.log.error('id %d', 3)"), "", "a well-formed call is clean")
     testAssert.eq(codesOf("debug.log.error('id %d')"), "NUPP2006", "a directive with no argument is reported")
     testAssert.eq(
@@ -111,7 +112,7 @@ function M.formatDirectivesAreCheckedAtTheCallSite()
     )
 end
 
-function M.levelNamesAreCheckedAtTheCallSite()
+function M.levelNamesAreCheckedAtTheCallSite(): nil
     testAssert.eq(codesOf("debug.log.setlevel('debug')"), "", "a known level is clean")
     testAssert.eq(codesOf("debug.log.setmodulelevel('game.physics', 'debug')"), "", "a module level is checked")
     testAssert.eq(codesOf("debug.log.setmodulelevel('game.physics', 'inherit')"), "", "an override can be removed")
@@ -127,19 +128,19 @@ function M.levelNamesAreCheckedAtTheCallSite()
 end
 
 -- What a module logged at `level`, as recorded lines, and what it returned.
-local function logged(src, level)
+local function logged(src: any, level: any)
     local log = runtime()
     local lines, sink = recorder()
     local previous = log.setsink(sink)
     log.setlevel(level or "debug")
-    local answers = {run(src, "amb")}
+    local answers: any = {run(src, "amb")}
     log.setlevel("warn")
     log.setsink(previous):close()
 
-    return lines, unpack(answers)
+    return lines, table.unpack(answers)
 end
 
-function M.aStatementCallWithALiteralFormatIsLowered()
+function M.aStatementCallWithALiteralFormatIsLowered(): nil
     local lines = logged("debug.log.error('id %d', 3)")
     testAssert.eq(#lines, 1, "the site emitted")
     testAssert.eq(lines[1].level, 1, "at its own severity")
@@ -148,7 +149,7 @@ function M.aStatementCallWithALiteralFormatIsLowered()
     testAssert.eq(lines[1].message, "id 3", "the message is built at the site")
 end
 
-function M.aDebugDirectiveLowersInsideTheLevelGuard()
+function M.aDebugDirectiveLowersInsideTheLevelGuard(): nil
     local src = table.concat(
         {
             "local renders = 0",
@@ -181,7 +182,7 @@ function M.aDebugDirectiveLowersInsideTheLevelGuard()
     testAssert.eq(lines[2].message, "n=1", "and %d formats the evaluated argument")
 end
 
-function M.debugDirectivesRunThroughDirectAndMethodFormattingCalls()
+function M.debugDirectivesRunThroughDirectAndMethodFormattingCalls(): nil
     local direct, method = run(
         table.concat(
             {
@@ -200,7 +201,7 @@ function M.debugDirectivesRunThroughDirectAndMethodFormattingCalls()
     testAssert.eq(method, 'method=Value { name = "ready" }')
 end
 
-function M.eachSeverityCarriesItsOwnIndex()
+function M.eachSeverityCarriesItsOwnIndex(): nil
     for index, name in ipairs({"error", "warn", "info", "debug"}) do
         local lines = logged(("debug.log.%s('m')"):format(name))
         testAssert.eq(lines[1].level, index, name .. " tests its own level")
@@ -209,8 +210,8 @@ end
 
 -- Logging is an ordinary module, so the view is reached through `require` and there
 -- is no installer to be ordered against.
-function M.loadingTheLoggerDoesNotInitializeByteIO()
-    local load = require("helpers.providerstate").instance(
+function M.loadingTheLoggerDoesNotInitializeByteIO(): nil
+    local load = loader("helpers.providerstate").instance(
         {["debug.log"] = true},
         nil,
         {
@@ -229,14 +230,14 @@ end
 
 -- A form that keeps its ordinary call logs the same line with the module shown as
 -- `?`, and evaluates its arguments.
-local function assertOrdinaryCall(src, message, why)
+local function assertOrdinaryCall(src: any, message: any, why: any)
     local lines = logged(src)
     testAssert.eq(#lines, 1, why .. ": the call emitted")
     testAssert.eq(lines[1].module, "?", why)
     testAssert.eq(lines[1].message, message, why .. ": with its message")
 end
 
-function M.whatIsNotLoweredStaysAnOrdinaryCall()
+function M.whatIsNotLoweredStaysAnOrdinaryCall(): nil
     assertOrdinaryCall("local f = 'id %d'\ndebug.log.error(f, 3)", "id 3", "a computed format has nothing to fold")
     assertOrdinaryCall("local f = debug.log.error\nf('id %d', 3)", "id 3", "reading the function is not calling it")
 
@@ -273,13 +274,13 @@ function M.whatIsNotLoweredStaysAnOrdinaryCall()
     testAssert.eq(#reached, 0, "and the logger is not reached")
 end
 
-function M.aNamedArgumentKeepsTheOrdinaryCall()
+function M.aNamedArgumentKeepsTheOrdinaryCall(): nil
     -- Named arguments are positional only after the adjustment the ordinary call path
     -- performs, and lowering goes around it.
     assertOrdinaryCall("debug.log.error(fmt = 'plain')", "plain", "a named argument keeps its call")
 end
 
-function M.aPluckedArgumentKeepsTheOrdinaryCall()
+function M.aPluckedArgumentKeepsTheOrdinaryCall(): nil
     assertOrdinaryCall(
         table.concat(
             {
@@ -296,16 +297,16 @@ function M.aPluckedArgumentKeepsTheOrdinaryCall()
     )
 end
 
-function M.aNamedLoggerDefersDebugFormattingUntilTheLevelIsEnabled()
+function M.aNamedLoggerDefersDebugFormattingUntilTheLevelIsEnabled(): nil
     local log = runtime()
     local lines, sink = recorder()
     local previous = log.setsink(sink)
     log.setlevel("warn")
 
     local calls = 0
-    local value = {
+    local value: any = {
         debug = function()
-            calls = calls + 1
+            calls += 1
             return "rendered"
         end
     }
@@ -320,7 +321,7 @@ function M.aNamedLoggerDefersDebugFormattingUntilTheLevelIsEnabled()
     log.setsink(previous):close()
 end
 
-function M.aLevelAdmitsItselfAndEverythingAboveIt()
+function M.aLevelAdmitsItselfAndEverythingAboveIt(): nil
     local log = runtime()
     local _, sink = recorder()
     local previous = log.setsink(sink)
@@ -341,7 +342,7 @@ function M.aLevelAdmitsItselfAndEverythingAboveIt()
     log.setsink(previous):close()
 end
 
-function M.settersAnswerWhatTheyReplaced()
+function M.settersAnswerWhatTheyReplaced(): nil
     local log = runtime()
     log.setlevel("warn")
     testAssert.eq(log.setlevel("info"), "warn", "the level setter answers the previous level")
@@ -359,7 +360,7 @@ function M.settersAnswerWhatTheyReplaced()
     testAssert.eq(log.timestampformat(), "%H ", "and the new one is in force")
 end
 
-function M.anUnknownLevelRaisesWhereItIsNotALiteral()
+function M.anUnknownLevelRaisesWhereItIsNotALiteral(): nil
     local log = runtime()
     assert(not pcall(log.setlevel, "verbose"), "an unknown level is refused")
     assert(not pcall(log.setmodulelevel, "test.scoped.invalid", "verbose"), "including for a module")
@@ -370,7 +371,7 @@ function M.anUnknownLevelRaisesWhereItIsNotALiteral()
     assert(not pcall(log.named, 3), "a name that is not a string is refused")
 end
 
-function M.theTimestampIsCachedToTheSecond()
+function M.theTimestampIsCachedToTheSecond(): nil
     local log = runtime()
     log.settimestampformat("%Y-%m-%d %H:%M:%S ")
     -- Take the pair just after the clock ticks, so the two reads have a whole
@@ -392,25 +393,25 @@ function M.theTimestampIsCachedToTheSecond()
     assert(log.timestamp() ~= first, "changing the format drops the cached value")
 end
 
-function M.writerSinksOwnTheirFormatterAndWriter()
+function M.writerSinksOwnTheirFormatterAndWriter(): nil
     local log = runtime()
     local written, closed = {}, 0
 
     local function writer()
         return {
-            write = function(_, bytes)
+            write = function(_: any, bytes: any)
                 written[#written + 1] = bytes
                 return true
             end,
             close = function()
-                closed = closed + 1
+                closed += 1
             end,
         }
     end
 
     log.settimestampformat("")
     log.setlevel("debug")
-    local first = log.writersink(writer(), function(level, module, line, message, stamp)
+    local first = log.writersink(writer(), function(level: any, module: any, line: any, message: any, stamp: any)
         return ("<%d|%s|%d|%s|%s>"):format(level, module, line, message, stamp)
     end)
     local original = log.setsink(first)
@@ -428,15 +429,16 @@ function M.writerSinksOwnTheirFormatterAndWriter()
     testAssert.eq(written[3], "<2|amb|14|restored|>\n")
 end
 
-function M.theDefaultSinkCanBeRestored()
-    local previousLog, previousError = package.loaded["debug.log"], io.stderr
+function M.theDefaultSinkCanBeRestored(): nil
+    local streams: any = io
+    local previousLog, previousError = package.loaded["debug.log"], streams.stderr
     local previousWarn = rawget(_G, "warn")
     package.loaded["debug.log"] = nil
     local ok, problem = pcall(function()
         local log = runtime()
-        local written = {}
-        io.stderr = {
-            write = function(_, bytes)
+        local written: any = {}
+        streams.stderr = {
+            write = function(_: any, bytes: any)
                 written[#written + 1] = bytes
                 return true
             end
@@ -454,13 +456,13 @@ function M.theDefaultSinkCanBeRestored()
         testAssert.eq(written[1], "warn sample:7: first\n")
         testAssert.eq(written[2], "warn sample: restored\n")
     end)
-    io.stderr, package.loaded["debug.log"] = previousError, previousLog
+    streams.stderr, package.loaded["debug.log"] = previousError, previousLog
     -- Reloading debug.log also replaces the global warning function.
     rawset(_G, "warn", previousWarn)
     assert(ok, problem)
 end
 
-function M.aNamedLoggerCarriesItsNameAndNoLine()
+function M.aNamedLoggerCarriesItsNameAndNoLine(): nil
     local log = runtime()
     local lines, sink = recorder()
     local previous = log.setsink(sink)
@@ -477,7 +479,7 @@ function M.aNamedLoggerCarriesItsNameAndNoLine()
     log.setsink(previous):close()
 end
 
-function M.aModuleLevelOverridesOnlyThatExactModule()
+function M.aModuleLevelOverridesOnlyThatExactModule(): nil
     local log = runtime()
     log.setlevel("warn")
 
@@ -509,7 +511,7 @@ function M.aModuleLevelOverridesOnlyThatExactModule()
     log.setmodulelevel("test.scoped.physics", "inherit")
 end
 
-function M.aModuleLevelConfiguredBeforeTheViewIsCreatedIsApplied()
+function M.aModuleLevelConfiguredBeforeTheViewIsCreatedIsApplied(): nil
     local log = runtime()
     log.setlevel("warn")
 
@@ -521,7 +523,7 @@ function M.aModuleLevelConfiguredBeforeTheViewIsCreatedIsApplied()
     log.setmodulelevel("test.scoped.future", "inherit")
 end
 
-function M.aNamedLoggerUsesTheLevelForItsName()
+function M.aNamedLoggerUsesTheLevelForItsName(): nil
     local log = runtime()
     local lines, sink = recorder()
     local previous = log.setsink(sink)
@@ -541,7 +543,7 @@ function M.aNamedLoggerUsesTheLevelForItsName()
     log.setsink(previous):close()
 end
 
-function M.levelNamesRoundTrip()
+function M.levelNamesRoundTrip(): nil
     local log = runtime()
     for index, name in ipairs({"error", "warn", "info", "debug"}) do
         testAssert.eq(log.levelname(index), name, "severity " .. index .. " names itself")
@@ -549,7 +551,7 @@ function M.levelNamesRoundTrip()
     testAssert.eq(log.levelname(0), "off", "and zero is off")
 end
 
-function M.theLoggingViewLandsOnlyInModulesThatLog()
+function M.theLoggingViewLandsOnlyInModulesThatLog(): nil
     local without = compile("local m = {}\nreturn m", "amb")
     testAssert.eq(without:find("log", 1, true), nil, "a module that never logs requires no logging module")
 end
@@ -558,9 +560,9 @@ end
 -- than only checking. The path reaches the module table; the lowered severity sites
 -- reach a per-module view carrying only `on` and `emit`, and a module that did both
 -- used to hand the path the view, so `log.level()` called nil (ER-009).
-function M.everyPathCallRunsFromAModule()
+function M.everyPathCallRunsFromAModule(): nil
     local log = runtime()
-    local saved = {stamp = log.timestampformat()}
+    local saved: any = {stamp = log.timestampformat()}
     log.setlevel("warn")
     -- A fragment body's results are `...any`, which a function with a
     -- self-contained input cannot be erased into, so this one is a module.
@@ -601,7 +603,7 @@ function M.everyPathCallRunsFromAModule()
     replaced:close()
     log.settimestampformat(saved.stamp)
     log.setlevel("warn")
-    local want = {"warn", "debug", "debug", "error", "error", true, saved.stamp, "", "", "info",}
+    local want: any = {"warn", "debug", "debug", "error", "error", true, saved.stamp, "", "", "info",}
     for index, value in ipairs(want) do
         testAssert.eq(answers[index], value, "path call " .. index)
     end
@@ -610,13 +612,13 @@ function M.everyPathCallRunsFromAModule()
     testAssert.eq(lines[2].module, "amb", "the lowered site carries the module")
 end
 
-function M.precedingModuleViewFactoryIsAbsent()
-    local log = require("debug.log")
+function M.precedingModuleViewFactoryIsAbsent(): nil
+    local log = loader("debug.log")
     testAssert.eq(log.forModule, nil)
     testAssert.eq(type(log.formodule), "function")
 end
 
-function M.theFormerGlobalIsUnavailable()
+function M.theFormerGlobalIsUnavailable(): nil
     assert(codesOf("log.info('old root')") ~= "", "logging is only under debug.log")
 end
 

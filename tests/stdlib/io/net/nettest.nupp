@@ -1,4 +1,5 @@
 local testAssert = require("assert")
+local loader: any = require
 -- The platform-neutral socket state machine.
 --
 -- Driven by a fake backend, on purpose: what is checked here is the policy above
@@ -8,19 +9,19 @@ local testAssert = require("assert")
 -- real sockets check that the provider means what this one assumes.
 local net
 
-local function install(provider)
-    net = require("helpers.providerstate").load("net", provider)
+local function install(provider: any)
+    net = loader("helpers.providerstate").load("net", provider)
 end
 
-local io_ = require("io")
-local native = require("nupp.compiler.native")
+local io_: any = loader("io")
+local native: any = loader("nupp.compiler.native")
 
 -- A backend whose connection is a script. Nothing here blocks, which is the
 -- contract a real backend also has. The interesting cases are the ones where a
 -- read makes no progress and the caller must come back for it, so `arriving` is
 -- a list of what each successive poll produces: false means nothing yet.
-local function fakeBackend(script)
-    local state = {
+local function fakeBackend(script: any)
+    local state: any = {
         runs = 0,
         written = {},
         pending = 0,
@@ -31,9 +32,9 @@ local function fakeBackend(script)
     }
     local arriving = script.arriving or {}
     local at = 1
-    local self = {}
+    local self: any = {}
 
-    function self:listen(host, port, backlog, reusePort)
+    function self:listen(host: any, port: any, backlog: any, reusePort: any)
         if script.listenFails then
             return nil, "nupp: could not listen: " .. script.listenFails
         end
@@ -43,11 +44,11 @@ local function fakeBackend(script)
         return {host = host, port = port}
     end
 
-    function self:listenerport(listener)
+    function self:listenerport(listener: any)
         return listener.port == 0 and 54321 or listener.port
     end
 
-    function self:accept(listener)
+    function self:accept(listener: any)
         state.accepted = state.accepted + 1
         if script.acceptFails then
             return nil, "nupp: could not accept: " .. script.acceptFails
@@ -59,11 +60,11 @@ local function fakeBackend(script)
         return {which = "accepted"}
     end
 
-    function self:closelistener(listener)
+    function self:closelistener(listener: any)
         state.closedListeners = state.closedListeners + 1
     end
 
-    function self:connect(host, port, timeoutMs)
+    function self:connect(host: any, port: any, timeoutMs: any)
         state.connectTimeout = timeoutMs
         if script.connectFails then
             return nil, "nupp: could not connect: " .. script.connectFails
@@ -72,7 +73,7 @@ local function fakeBackend(script)
         return {host = host, port = port}
     end
 
-    function self:connectpoll(request)
+    function self:connectpoll(request: any)
         state.connectPolls = (state.connectPolls or 0) + 1
         if state.connectPolls < (script.connectAfter or 1) then
             return nil
@@ -81,16 +82,16 @@ local function fakeBackend(script)
         return {which = "connected"}
     end
 
-    function self:closeconnect(request)
+    function self:closeconnect(request: any)
         state.closedConnect = true
     end
 
-    function self:read(stream, wanted)
+    function self:read(stream: any, wanted: any)
         if script.readFails then
             return nil, "nupp: could not read: " .. script.readFails
         end
         local next = arriving[at]
-        at = at + 1
+        at += 1
         if next == nil or next == false then
             return ""
         end
@@ -98,13 +99,13 @@ local function fakeBackend(script)
         return next:sub(1, wanted)
     end
 
-    function self:ended(stream)
+    function self:ended(stream: any)
         -- The end is only ever after the script has run out, which is what makes a
         -- gap in the middle of it a quiet connection rather than a finished one.
         return at > #arriving and script.ends ~= false
     end
 
-    function self:write(stream, bytes)
+    function self:write(stream: any, bytes: any)
         if script.backpressureOnce and not state.backpressured then
             state.backpressured = true
             state.pending = script.backendPending or 1
@@ -117,19 +118,19 @@ local function fakeBackend(script)
         return #bytes
     end
 
-    function self:pending(stream)
+    function self:pending(stream: any)
         return state.pending
     end
 
-    function self:writefailed(stream)
+    function self:writefailed(stream: any)
         return script.writeFails == true
     end
 
-    function self:shuttingdown(stream)
+    function self:shuttingdown(stream: any)
         return state.shuttingdown == true
     end
 
-    function self:shutdownwrite(stream)
+    function self:shutdownwrite(stream: any)
         state.shutdown = true
         -- A real platform takes the request and finishes it later; the fake
         -- finishes it on the next turn of the reactor, so a caller that waits for
@@ -138,16 +139,16 @@ local function fakeBackend(script)
         return true
     end
 
-    function self:keepalive(stream, enabled, delayMs)
+    function self:keepalive(stream: any, enabled: any, delayMs: any)
         state.keepalive = {enabled = enabled, delayMs = delayMs}
         return true
     end
 
-    function self:closestream(stream)
+    function self:closestream(stream: any)
         state.closedStreams = state.closedStreams + 1
     end
 
-    function self:binddatagram(host, port, reusePort)
+    function self:binddatagram(host: any, port: any, reusePort: any)
         if script.bindFails then
             return nil, "nupp: could not bind: " .. script.bindFails
         end
@@ -156,11 +157,11 @@ local function fakeBackend(script)
         return {host = host, port = port}
     end
 
-    function self:datagramport(socket)
+    function self:datagramport(socket: any)
         return socket.port == 0 and 41234 or socket.port
     end
 
-    function self:receive(socket, maximum)
+    function self:receive(socket: any, maximum: any)
         state.receives = (state.receives or 0) + 1
         if script.receiveFails then
             return nil, nil, nil, nil, "nupp: could not receive: " .. script.receiveFails
@@ -174,17 +175,17 @@ local function fakeBackend(script)
         return bytes, next.host or "10.0.0.1", next.port or 5000, #bytes < #next.bytes
     end
 
-    function self:sendto(socket, host, port, bytes)
+    function self:sendto(socket: any, host: any, port: any, bytes: any)
         state.sent = state.sent or {}
         state.sent[#state.sent + 1] = {host = host, port = port, bytes = bytes}
         return true
     end
 
-    function self:closedatagram(socket)
+    function self:closedatagram(socket: any)
         state.closedDatagrams = (state.closedDatagrams or 0) + 1
     end
 
-    function self:run(timeoutMs)
+    function self:run(timeoutMs: any)
         state.runs = state.runs + 1
         -- Draining one queued write per turn, so a caller waiting on the send
         -- bound makes progress rather than spinning forever.
@@ -197,7 +198,7 @@ local function fakeBackend(script)
     return self, state
 end
 
-local function connected(script)
+local function connected(script: any)
     local backend, state = fakeBackend(script or {})
     install(backend)
     local stream = assert(net.connect({host = "example", port = 80}))
@@ -206,12 +207,12 @@ end
 
 local M = {}
 
-function M.publicNetworkImportDoesNotInitializeTls()
-    local underlying = {
+function M.publicNetworkImportDoesNotInitializeTls(): nil
+    local underlying: any = {
         connect = function()
         end
     }
-    local load = require("helpers.providerstate").instance({["io.net"] = true}, {["nupp.io.net"] = underlying,}, {
+    local load = loader("helpers.providerstate").instance({["io.net"] = true}, {["nupp.io.net"] = underlying,}, {
         ["io.net.internal.tls"] = function()
             error("plain network import initialized TLS")
         end,
@@ -222,7 +223,7 @@ function M.publicNetworkImportDoesNotInitializeTls()
     assert(api.tls == nil and api.client == nil and api.server == nil)
 end
 
-function M.aQuietConnectionIsNotTheEnd()
+function M.aQuietConnectionIsNotTheEnd(): nil
     -- The whole point of the three-state read: a gap in the middle of a stream
     -- must not read as end of stream, or a parser stops on the first lull.
     local stream, state = connected({arriving = {"ab", false, "cd"}})
@@ -234,7 +235,7 @@ function M.aQuietConnectionIsNotTheEnd()
     stream:close()
 end
 
-function M.readReportsWhyItCouldNotRead()
+function M.readReportsWhyItCouldNotRead(): nil
     local stream = connected({readFails = "connection reset"})
     local got, why = stream:read(4)
     testAssert.eq(got, nil, "a failed read answers nil")
@@ -242,7 +243,7 @@ function M.readReportsWhyItCouldNotRead()
     stream:close()
 end
 
-function M.writeLargerThanTheBoundStillProceeds()
+function M.writeLargerThanTheBoundStillProceeds(): nil
     -- The bound governs how much is queued at one time, not how much may be
     -- sent. An input larger than the high-water mark must not deadlock.
     local backend, state = fakeBackend({drains = false, drainsOnRun = true})
@@ -254,7 +255,7 @@ function M.writeLargerThanTheBoundStillProceeds()
     stream:close()
 end
 
-function M.aBackendMayApplyAStricterSendBound()
+function M.aBackendMayApplyAStricterSendBound(): nil
     -- The Rust transport owns a structural ceiling even when the caller chooses
     -- a larger policy bound. Zero acceptance means wait for the observed native
     -- queue to retire, not spin while it remains below the caller's bound.
@@ -267,7 +268,7 @@ function M.aBackendMayApplyAStricterSendBound()
     stream:close()
 end
 
-function M.writeRefusesAfterTheSendingHalfIsClosed()
+function M.writeRefusesAfterTheSendingHalfIsClosed(): nil
     local stream, state = connected({})
     assert(stream:shutdownwrite(), "the sending half closes")
     assert(state.shutdown, "which reaches the platform")
@@ -277,14 +278,14 @@ function M.writeRefusesAfterTheSendingHalfIsClosed()
     stream:close()
 end
 
-function M.pendingIsALocalFact()
+function M.pendingIsALocalFact(): nil
     local stream, state = connected({drains = false})
     assert(stream:write("four"), "the write completes locally")
     testAssert.eq(stream:pending(), 4, "and the bytes are still this process's")
     stream:close()
 end
 
-function M.closingTheWriterViewHalfCloses()
+function M.closingTheWriterViewHalfCloses(): nil
     -- The departure from a process stream's asWriter that the proposal records: a
     -- socket has one handle with two halves, so closing the writing view ends a
     -- direction rather than returning a resource.
@@ -297,7 +298,7 @@ function M.closingTheWriterViewHalfCloses()
     testAssert.eq(state.closedStreams, 1, "which the owner still has to close")
 end
 
-function M.closingTheReaderViewLeavesTheConnection()
+function M.closingTheReaderViewLeavesTheConnection(): nil
     local stream, state = connected({arriving = {"ab"}})
     local reader = stream:asreader()
     testAssert.eq(assert(reader:read(4)), "ab", "the view reads")
@@ -310,7 +311,7 @@ function M.closingTheReaderViewLeavesTheConnection()
     stream:close()
 end
 
-function M.directionViewsExposeOnlyTheirOwnHalf()
+function M.directionViewsExposeOnlyTheirOwnHalf(): nil
     local stream = connected({arriving = {"readable"}})
     local reader = stream:asreader()
     local wrote, writeWhy = reader:write("wrong way")
@@ -329,7 +330,7 @@ function M.directionViewsExposeOnlyTheirOwnHalf()
     stream:close()
 end
 
-function M.acceptWaitsForAConnection()
+function M.acceptWaitsForAConnection(): nil
     local backend, state = fakeBackend({acceptAfter = 3})
     install(backend)
     local listener = assert(net.listen({host = "127.0.0.1", port = 0}))
@@ -340,7 +341,7 @@ function M.acceptWaitsForAConnection()
     listener:close()
 end
 
-function M.aListenerReportsThePortItGot()
+function M.aListenerReportsThePortItGot(): nil
     local backend = fakeBackend({})
     install(backend)
     local listener = assert(net.listen({host = "127.0.0.1", port = 0}))
@@ -348,7 +349,7 @@ function M.aListenerReportsThePortItGot()
     listener:close()
 end
 
-function M.reusePortIsPassedThroughRatherThanAssumed()
+function M.reusePortIsPassedThroughRatherThanAssumed(): nil
     local backend, state = fakeBackend({})
     install(backend)
     local listener = assert(net.listen({host = "127.0.0.1", port = 0, reuseport = true}))
@@ -359,7 +360,7 @@ function M.reusePortIsPassedThroughRatherThanAssumed()
     plain:close()
 end
 
-function M.listenReportsWhyItCouldNotBind()
+function M.listenReportsWhyItCouldNotBind(): nil
     install((fakeBackend({listenFails = "address already in use"})))
     local listener, why = net.listen({host = "127.0.0.1", port = 80})
     testAssert.eq(listener, nil, "a refused bind answers nil")
@@ -369,7 +370,7 @@ function M.listenReportsWhyItCouldNotBind()
     )
 end
 
-function M.connectReportsWhyItCouldNotConnect()
+function M.connectReportsWhyItCouldNotConnect(): nil
     install((fakeBackend({connectFails = "connection refused"})))
     local stream, why = net.connect({host = "example", port = 80})
     testAssert.eq(stream, nil, "a refused connect answers nil")
@@ -380,7 +381,7 @@ function M.connectReportsWhyItCouldNotConnect()
     testAssert.eq(why.kind, "refused", "as a refusal a caller can branch on")
 end
 
-function M.connectWaitsForTheHandshake()
+function M.connectWaitsForTheHandshake(): nil
     local backend, state = fakeBackend({connectAfter = 3})
     install(backend)
     local stream = assert(net.connect({host = "example", port = 80}))
@@ -389,15 +390,15 @@ function M.connectWaitsForTheHandshake()
     stream:close()
 end
 
-function M.aConnectPolledAgainBeforeItRunsResumesOnce()
+function M.aConnectPolledAgainBeforeItRunsResumesOnce(): nil
     -- A host that polls every frame can reach the connect's source again after it
     -- resumed the connect and before the connect runs. That once resumed it twice.
     local backend, state = fakeBackend({connectAfter = 2})
     install(backend)
-    local suspension = require("nupp.runtime.standardcoroutine").value
-    local suspensionHost = require("coroutine.host")
+    local suspension = loader("nupp.runtime.standardcoroutine").value
+    local suspensionHost = loader("coroutine.host")
     local installation = suspensionHost.install({
-        park = function(_, waiting)
+        park = function(_: any, waiting: any)
             while not waiting:ready() do
                 suspensionHost.poll()
             end
@@ -414,11 +415,11 @@ function M.aConnectPolledAgainBeforeItRunsResumesOnce()
     stream:close()
 end
 
-function M.abandoningAConnectReleasesItsRequest()
+function M.abandoningAConnectReleasesItsRequest(): nil
     local backend, state = fakeBackend({connectAfter = 2})
     install(backend)
-    local suspension = require("nupp.runtime.standardcoroutine").value
-    local suspensionHost = require("coroutine.host")
+    local suspension = loader("nupp.runtime.standardcoroutine").value
+    local suspensionHost = loader("coroutine.host")
     local installation = suspensionHost.install({
         park = function()
         end,
@@ -433,7 +434,7 @@ function M.abandoningAConnectReleasesItsRequest()
     assert(state.closedConnect, "and releases the in-flight connection request")
 end
 
-function M.aFailedConnectPollReleasesItsRequest()
+function M.aFailedConnectPollReleasesItsRequest(): nil
     local backend, state = fakeBackend({})
     backend.connectpoll = function()
         error("broken poll")
@@ -445,18 +446,18 @@ function M.aFailedConnectPollReleasesItsRequest()
     assert(state.closedConnect, "and releases the in-flight connection request")
 end
 
-function M.closingIsIdempotent()
+function M.closingIsIdempotent(): nil
     local stream, state = connected({})
     stream:close()
     testAssert.eq(state.closedStreams, 1, "the first close releases")
     testAssert.eq(stream:isreleased(), true, "and the stream says so")
 end
 
-function M.aDatagramCarriesItsPeerAndItsLength()
+function M.aDatagramCarriesItsPeerAndItsLength(): nil
     local backend, state = fakeBackend({datagrams = {{bytes = "ping", host = "10.0.0.7", port = 9001}}})
     install(backend)
     local socket = assert(net.bind({host = "0.0.0.0", port = 0}))
-    local buffer = require("bytes").Buffer.create(64)
+    local buffer = loader("bytes").Buffer.create(64)
     local message = assert(socket:receivefrom(buffer, 64))
     testAssert.eq(message.len, 4, "the length is what landed")
     testAssert.eq(buffer:readstring(0, 4), "ping", "and the bytes went into the storage offered")
@@ -467,13 +468,13 @@ function M.aDatagramCarriesItsPeerAndItsLength()
     socket:close()
 end
 
-function M.aTruncatedDatagramSaysSo()
+function M.aTruncatedDatagramSaysSo(): nil
     -- The security-relevant one: parsing the first part of a larger message
     -- without being told is parsing something nobody sent.
     local backend = fakeBackend({datagrams = {{bytes = "0123456789"}}})
     install(backend)
     local socket = assert(net.bind({host = "0.0.0.0", port = 0}))
-    local buffer = require("bytes").Buffer.create(64)
+    local buffer = loader("bytes").Buffer.create(64)
     local message = assert(socket:receivefrom(buffer, 4))
     testAssert.eq(message.len, 4, "only what there was room for landed")
     testAssert.eq(message.truncated, true, "and the caller is told the rest is gone")
@@ -481,13 +482,13 @@ function M.aTruncatedDatagramSaysSo()
     socket:close()
 end
 
-function M.anEmptyDatagramIsAMessageNotAnAbsence()
+function M.anEmptyDatagramIsAMessageNotAnAbsence(): nil
     -- A quiet socket comes back for more; an empty datagram is delivered. A
     -- receive that could not tell them apart would make a live peer look silent.
     local backend, state = fakeBackend({datagrams = {false, false, {bytes = "", host = "10.0.0.9", port = 7}},})
     install(backend)
     local socket = assert(net.bind({host = "0.0.0.0", port = 0}))
-    local buffer = require("bytes").Buffer.create(64)
+    local buffer = loader("bytes").Buffer.create(64)
     local message = assert(socket:receivefrom(buffer, 64))
     testAssert.eq(message.len, 0, "an empty datagram is zero bytes")
     testAssert.eq(message.address.port, 7, "and still carries the peer that sent it")
@@ -496,7 +497,7 @@ function M.anEmptyDatagramIsAMessageNotAnAbsence()
     socket:close()
 end
 
-function M.sendingNamesThePeer()
+function M.sendingNamesThePeer(): nil
     local backend, state = fakeBackend({})
     install(backend)
     local socket = assert(net.bind({host = "0.0.0.0", port = 0}))
@@ -507,14 +508,14 @@ function M.sendingNamesThePeer()
     socket:close()
 end
 
-function M.aDatagramSocketReportsItsPort()
+function M.aDatagramSocketReportsItsPort(): nil
     install((fakeBackend({})))
     local socket = assert(net.bind({host = "0.0.0.0", port = 0}))
     testAssert.eq(socket:port(), 41234, "asking for zero answers what was chosen")
     socket:close()
 end
 
-function M.bindReportsWhyItCouldNotBind()
+function M.bindReportsWhyItCouldNotBind(): nil
     install((fakeBackend({bindFails = "address already in use"})))
     local socket, why = net.bind({host = "0.0.0.0", port = 53})
     testAssert.eq(socket, nil, "a refused bind answers nil")
@@ -524,7 +525,7 @@ function M.bindReportsWhyItCouldNotBind()
     )
 end
 
-function M.flushWaitsForTheQueueToEmpty()
+function M.flushWaitsForTheQueueToEmpty(): nil
     local backend, state = fakeBackend({drains = false, drainsOnRun = true})
     install(backend)
     local stream = assert(net.connect({host = "example", port = 80}))
@@ -535,7 +536,7 @@ function M.flushWaitsForTheQueueToEmpty()
     stream:close()
 end
 
-function M.flushReportsAWriteThatFailedAfterItWasAccepted()
+function M.flushReportsAWriteThatFailedAfterItWasAccepted(): nil
     -- A failed write leaves nothing pending, so an empty queue is not by itself
     -- success: without asking about the failure a caller sees success at the
     -- exact moment its bytes were lost.
@@ -549,7 +550,7 @@ function M.flushReportsAWriteThatFailedAfterItWasAccepted()
     stream:close()
 end
 
-function M.closingAWritingViewWaitsForTheDirectionToEnd()
+function M.closingAWritingViewWaitsForTheDirectionToEnd(): nil
     -- The shutdown request carries no bytes, so waiting on the byte count would
     -- return the moment the writes landed and leave the end of the direction
     -- exactly as cancellable as before.
@@ -564,7 +565,7 @@ function M.closingAWritingViewWaitsForTheDirectionToEnd()
     stream:close()
 end
 
-function M.endingTheSendingHalfWaitsForIt()
+function M.endingTheSendingHalfWaitsForIt(): nil
     -- The public operation, not only the view's close: a caller that writes,
     -- ends its sending half and then closes must not cancel either.
     local backend, state = fakeBackend({shutdownPends = true})
@@ -577,7 +578,7 @@ function M.endingTheSendingHalfWaitsForIt()
     stream:close()
 end
 
-function M.portsAreChecked()
+function M.portsAreChecked(): nil
     install((fakeBackend({})))
     local ok = pcall(function()
         return net.listen({host = "127.0.0.1", port = 99999})
@@ -593,7 +594,7 @@ function M.portsAreChecked()
     testAssert.eq(datagram, false, "on a datagram socket too")
 end
 
-function M.listenerBacklogsAndPumpDelaysAreChecked()
+function M.listenerBacklogsAndPumpDelaysAreChecked(): nil
     local backend, state = fakeBackend({})
     install(backend)
     for _, backlog in ipairs({0, -1, 4294967296}) do
@@ -611,22 +612,22 @@ function M.listenerBacklogsAndPumpDelaysAreChecked()
     stream:close()
 end
 
-function M.aSocketPathMayBeAPathValue()
+function M.aSocketPathMayBeAPathValue(): nil
     -- The filesystem names every other io facade accepts: text, a io.Path,
     -- or an application path. The platform receives the text either way.
     local backend, state = fakeBackend({})
-    function backend:listenpath(path, backlog)
+    function backend:listenpath(path: any, backlog: any)
         state.listenedPath = path
         return {host = "", port = 0}
     end
 
-    function backend:connectpath(path, timeoutMs)
+    function backend:connectpath(path: any, timeoutMs: any)
         state.connectedPath = path
         return nil, "nobody there"
     end
 
     install(backend)
-    local paths = require("io.internal.path")
+    local paths = loader("io.internal.path")
     local listener = assert(net.listen({path = paths.newpath("/tmp/nupp-b04.sock")}))
     testAssert.eq(state.listenedPath, "/tmp/nupp-b04.sock", "a Path listens on its text")
     listener:close()
@@ -639,7 +640,7 @@ function M.aSocketPathMayBeAPathValue()
     assert(tostring(problem):find("path", 1, true) ~= nil, tostring(problem))
 end
 
-function M.keepAliveDelayIsMilliseconds()
+function M.keepAliveDelayIsMilliseconds(): nil
     -- Every other duration in the io facades is milliseconds; this one used to be
     -- seconds, so a caller who wrote 30000 asked for eight hours.
     local backend, state = fakeBackend({})
@@ -650,7 +651,7 @@ function M.keepAliveDelayIsMilliseconds()
     stream:close()
 end
 
-function M.providerByteCountsCannotExceedTheRequest()
+function M.providerByteCountsCannotExceedTheRequest(): nil
     local backend = fakeBackend({})
     backend.read = function()
         return "too many"
@@ -663,7 +664,7 @@ function M.providerByteCountsCannotExceedTheRequest()
     stream:close()
 
     backend = fakeBackend({})
-    backend.write = function(_, _, bytes)
+    backend.write = function(_: any, _: any, bytes: any)
         return #bytes + 1
     end
     install(backend)
@@ -679,7 +680,7 @@ function M.providerByteCountsCannotExceedTheRequest()
     end
     install(backend)
     local socket = assert(net.bind({host = "0.0.0.0", port = 0}))
-    local destination = require("bytes").Buffer.create()
+    local destination = loader("bytes").Buffer.create()
     local message, datagramWhy = socket:receivefrom(destination, 4)
     testAssert.eq(message, nil, "an oversized datagram with no peer is refused")
     assert(tostring(datagramWhy):find("invalid datagram", 1, true) ~= nil, "and reports the malformed result")
@@ -687,7 +688,7 @@ function M.providerByteCountsCannotExceedTheRequest()
     socket:close()
 end
 
-function M.netAndTlsSelectTheUnifiedRustProvider()
+function M.netAndTlsSelectTheUnifiedRustProvider(): nil
     local netFeature = assert(native.feature("native.net"))
     testAssert.eq(netFeature.provider, "nupp_native", "network provider")
     testAssert.eq(netFeature.providerDriver, "native-rust", "network provider driver")

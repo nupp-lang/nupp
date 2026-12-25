@@ -12,13 +12,14 @@
 -- Nothing here builds anything. The decoder runs as ordinary Nupp, which is the
 -- same source and the same answers. Every literal below is ASCII, so a byte sequence
 -- under test is written as an escape and never as itself.
+local loader: any = require
 
-local fused = require("nupp.codec.json.aot")
-local lunajson = require("nupp.runtime.provider.lunajson")
+local fused: any = loader("nupp.codec.json.aot")
+local lunajson: any = loader("nupp.runtime.provider.lunajson")
 
 local M = {}
 
-local NULL = setmetatable({}, {
+local NULL: any = setmetatable({}, {
     __tostring = function()
         return "null"
     end
@@ -29,7 +30,7 @@ local NULL = setmetatable({}, {
 ----------------------------------------------------------------------------
 
 -- Documents both decoders must accept and agree on.
-local WELL_FORMED = {
+local WELL_FORMED: any = {
     -- Scalars and the whitespace around them.
     "0",
     "-0",
@@ -135,7 +136,7 @@ local WELL_FORMED = {
 }
 
 -- Inputs neither decoder may accept.
-local MALFORMED = {
+local MALFORMED: any = {
     "",
     "   ",
     "\n",
@@ -230,12 +231,12 @@ local MALFORMED = {
 }
 
 -- Deep containers, built rather than written out.
-local function nested(open, close, depth)
+local function nested(open: any, close: any, depth: any)
     return string.rep(open, depth) .. "1" .. string.rep(close, depth)
 end
 
-local function wideArray(count)
-    local parts = {}
+local function wideArray(count: any)
+    local parts: any = {}
     for i = 1, count do
         parts[i] = tostring(i)
     end
@@ -243,8 +244,8 @@ local function wideArray(count)
     return "[" .. table.concat(parts, ",") .. "]"
 end
 
-local function wideObject(count)
-    local parts = {}
+local function wideObject(count: any)
+    local parts: any = {}
     for i = 1, count do
         parts[i] = string.format('"k%d":%d', i, i)
     end
@@ -253,7 +254,7 @@ local function wideObject(count)
 end
 
 local function corpus()
-    local all = {}
+    local all: any = {}
     for _, text in ipairs(WELL_FORMED) do
         all[#all + 1] = text
     end
@@ -300,7 +301,7 @@ local OK, INVALID_UTF8, INVALID_CONTROL, INVALID_BACKSLASH = 0, 2, 3, 4
 -- position of the byte that raised it, or `OK, 0`. A UTF-8 scalar the end of
 -- the input cut off is raised one past the last byte. It says nothing about
 -- the grammar above the bytes; that is what the decoders are compared on.
-local function referenceScan(source)
+local function referenceScan(source: any)
     local inString, slashRun = false, 0
     local owed, constraint, lastNonAscii = 0, 0, -1
 
@@ -341,7 +342,7 @@ local function referenceScan(source)
             if not inString then
                 return INVALID_BACKSLASH, offset + 1
             end
-            slashRun = slashRun + 1
+            slashRun += 1
         else
             local escaped = slashRun % 2 == 1
             slashRun = 0
@@ -366,7 +367,7 @@ end
 -- Comparison
 ----------------------------------------------------------------------------
 
-local function render(value, seen)
+local function render(value: any, seen: any)
     local kind = type(value)
     if value == NULL then
         return "null"
@@ -380,7 +381,7 @@ local function render(value, seen)
     seen = seen or {}
     assert(not seen[value], "the decoded value is cyclic")
     seen[value] = true
-    local keys = {}
+    local keys: any = {}
     for key in pairs(value) do
         keys[#keys + 1] = key
     end
@@ -391,7 +392,7 @@ local function render(value, seen)
             break
         end
     end
-    local parts = {}
+    local parts: any = {}
     if array then
         for index = 1, #keys do
             parts[index] = render(value[index], seen)
@@ -400,7 +401,7 @@ local function render(value, seen)
 
         return "[" .. table.concat(parts, ",") .. "]"
     end
-    table.sort(keys, function(left, right)
+    table.sort(keys, function(left: any, right: any)
         return tostring(left) < tostring(right)
     end)
     for index, key in ipairs(keys) do
@@ -411,7 +412,7 @@ local function render(value, seen)
     return "{" .. table.concat(parts, ",") .. "}"
 end
 
-local function decodedBy(provider, text, dropNulls)
+local function decodedBy(provider: any, text: any, dropNulls: any)
     local ok, value
     if dropNulls then
         ok, value = pcall(provider.decode, text)
@@ -425,8 +426,8 @@ local function decodedBy(provider, text, dropNulls)
     return render(value), nil
 end
 
-local function show(text)
-    return (text:gsub("[^\032-\126]", function(c)
+local function show(text: any)
+    return (text:gsub("[^\032-\126]", function(c: any)
         return string.format("<%d>", c:byte())
     end)):sub(1, 60)
 end
@@ -435,7 +436,7 @@ end
 -- The checks
 ----------------------------------------------------------------------------
 
-function M.theFusedDecoderDecodesEveryCorpusDocumentAsLunajsonDoes()
+function M.theFusedDecoderDecodesEveryCorpusDocumentAsLunajsonDoes(): nil
     local checked = 0
     for _, text in ipairs(corpus()) do
         local mine, myError = decodedBy(fused, text)
@@ -462,12 +463,12 @@ function M.theFusedDecoderDecodesEveryCorpusDocumentAsLunajsonDoes()
                 tostring(theirs or theirError)
             )
         )
-        checked = checked + 1
+        checked += 1
     end
     assert(checked > 700, "the corpus shrank to " .. checked .. " documents")
 end
 
-function M.theFusedDecoderRejectsEveryDocumentLunajsonRejects()
+function M.theFusedDecoderRejectsEveryDocumentLunajsonRejects(): nil
     for _, text in ipairs(MALFORMED) do
         local mine, myError = decodedBy(fused, text)
         local theirs, theirError = decodedBy(lunajson, text)
@@ -491,7 +492,7 @@ function M.theFusedDecoderRejectsEveryDocumentLunajsonRejects()
     assert(ok, "1,024 nested containers were refused: " .. tostring(value))
     local depth = 0
     while type(value) == "table" and value[1] ~= nil do
-        depth = depth + 1
+        depth += 1
         value = value[1]
     end
     assert(depth == 1024 and value == 1, "the nesting boundary decoded incorrectly")
@@ -509,11 +510,11 @@ end
 -- member is still a member: a repeated name is refused wherever it sits. The
 -- pull and serde builders exist only in a compiled artifact, so this runs
 -- where the fused-json fixture links one.
-function M.compiledPullAndSerdeRefuseRepeatedMemberNames()
+function M.compiledPullAndSerdeRefuseRepeatedMemberNames(): nil
     if not pcall(fused.pull, "{}", {}) then
         return
     end
-    local pulled = {
+    local pulled: any = {
         {'{"a":1,"a":2}', {a = true}, 8},
         {'{"a":1,"b":2,"b":3}', {a = true}, 14},
         {'{"a":{"x":1,"x":2}}', {b = true}, 13},
@@ -528,7 +529,7 @@ function M.compiledPullAndSerdeRefuseRepeatedMemberNames()
             show(row[1]) .. ": " .. tostring(problem)
         )
     end
-    local plan = {
+    local plan: any = {
         kind = "structure",
         access = "dynamic",
         fields = {
@@ -538,7 +539,7 @@ function M.compiledPullAndSerdeRefuseRepeatedMemberNames()
     }
     for _, unknown in ipairs({"reject", "ignore"}) do
         local schema = fused.compileserde(plan, unknown)
-        local decoded = {{'{"id":1,"id":2}', 9}, {'{"id":1,"name":null,"name":"b"}', 21},}
+        local decoded: any = {{'{"id":1,"id":2}', 9}, {'{"id":1,"name":null,"name":"b"}', 21},}
         if unknown == "ignore" then
             decoded[#decoded + 1] = {'{"id":1,"other":2,"other":3}', 19}
         end
@@ -554,7 +555,7 @@ function M.compiledPullAndSerdeRefuseRepeatedMemberNames()
     end
 end
 
-function M.theFusedScanReportsTheSameFirstErrorAsTheScalarReference()
+function M.theFusedScanReportsTheSameFirstErrorAsTheScalarReference(): nil
     local checked = 0
     for _, text in ipairs(MALFORMED) do
         local code, position = referenceScan(text)
@@ -570,7 +571,7 @@ function M.theFusedScanReportsTheSameFirstErrorAsTheScalarReference()
                 reported == position,
                 string.format("%s raises at byte %d but the reference says %d", show(text), reported, position)
             )
-            checked = checked + 1
+            checked += 1
         end
     end
     assert(checked > 20, "the reference agreed on only " .. checked .. " inputs")
@@ -579,7 +580,7 @@ end
 -- Malformed byte sequences on their own, to be placed at a chosen offset. The
 -- sweeps below push them past whole vectors, so the lookup4 validator is what
 -- finds them and its lane is what names the byte.
-local BAD_UTF8 = {
+local BAD_UTF8: any = {
     "\128",
     "\191",
     "\192\128",
@@ -601,11 +602,11 @@ local BAD_UTF8 = {
     "\240\159\152",
 }
 
-function M.wellFormedUnicodeSurvivesEveryVectorOffset()
+function M.wellFormedUnicodeSurvivesEveryVectorOffset(): nil
     -- The boundary scalars of every encoded length, pushed past whole vectors,
     -- so a validator that is merely eager cannot pass the malformed sweep in
     -- scanPreservesSparseUnicodeTransitionsAndFirstErrors.
-    local scalars = {
+    local scalars: any = {
         "\194\128",
         "\223\191",
         "\224\160\128",
@@ -625,14 +626,14 @@ function M.wellFormedUnicodeSurvivesEveryVectorOffset()
     end
 end
 
-function M.theScalarReferenceAcceptsEveryWellFormedCorpusDocument()
+function M.theScalarReferenceAcceptsEveryWellFormedCorpusDocument(): nil
     for _, text in ipairs(corpus()) do
         local code, position = referenceScan(text)
         assert(code == OK, string.format("the reference rejected the well-formed %s at byte %d", show(text), position))
     end
 end
 
-function M.decodingIsUnchangedByTheSourceLength()
+function M.decodingIsUnchangedByTheSourceLength(): nil
     -- One document at every offset a vector may start on, so the whole-vector
     -- path and the byte-at-a-time tail both cover every byte of it.
     for pad = 0, 65 do
@@ -646,7 +647,7 @@ end
 
 -- Sweep sparse Unicode transitions and short tails across vector boundaries.
 -- A later malformed sequence must never displace the first error in the input.
-function M.scanPreservesSparseUnicodeTransitionsAndFirstErrors()
+function M.scanPreservesSparseUnicodeTransitionsAndFirstErrors(): nil
     local euro, smile = "\226\130\172", "\240\159\152\128"
     for pad = 0, 260 do
         for _, gap in ipairs({0, 15, 16, 31, 32, 63, 64, 65, 127, 128, 129}) do
@@ -689,7 +690,7 @@ end
 
 -- Exercise every byte class on both sides of the ASCII/Unicode transition,
 -- with enough following bytes to cover full vectors as well as short tails.
-function M.everyByteClassPreservesValuesAndFirstErrorsAcrossTransitions()
+function M.everyByteClassPreservesValuesAndFirstErrorsAcrossTransitions(): nil
     for _, prefix in ipairs({"", "\226\130\172"}) do
         for pad = 0, 80 do
             for byte = 0, 255 do

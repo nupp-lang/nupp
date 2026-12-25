@@ -232,7 +232,7 @@ intersectiontest              | port        | -                     | the type s
 iofilepositionstest           | keep        | -                     | the compiler: Receiver and argument positions of real file handles' errors, called as a method and with the receiver written out
 jsonfacadedefaulttest         | keep        | -                     | the standard library: Using JSON must not depend on AOT
 jsonfastpathtest              | keep        | -                     | the standard library: the typed JSON one-pass encoder and schema decoder answer as the checked writer and reader do
-jsonfuseddifferentialtest     | port        | -                     | the standard library: The AOT fused JSON decoder and the Lunajson provider are two independent readings of the same grammar: one scans with vectors and walks a structural tape, the other is a third-party byte-at-a-time parser Nupp did not write
+jsonfuseddifferentialtest     | keep        | -                     | the standard library: The AOT fused JSON decoder and the Lunajson provider are two independent readings of the same grammar: one scans with vectors and walks a structural tape, the other is a third-party byte-at-a-time parser Nupp did not write
 jsonpolicytest                | keep        | -                     | the standard library: The public JSON policy is fixed by Nupp rather than inherited from a provider's build options
 jsonschematest                | keep        | -                     | the standard library: What `--schema` promises against what `--json` actually writes; keeps the process starts that test stdout and stderr
 kernelidentitytest            | keep        | -                     | the compiler: checked inputs ignore unread bodies and track semantic reads; member reads observe only their modules declarations
@@ -240,7 +240,7 @@ layouttest                    | port        | -                     | C interop:
 lexertest                     | port        | -                     | the parser: trivia arena providers share one contract; packed fields and plain copies
 libcurlpintest                | keep        | -                     | the C library provisioning contracts (tests/tools/toolchain/clibraries.test.mjs), a Node test the suite starts as its subject
 librarytextstest              | retire-with | stencil-tier          | holds the current core's generated library texts, which stencil-tier deletes
-logtest                       | port        | -                     | the standard library: severity contains only emitted levels; writer sink carries the writer ownership
+logtest                       | keep        | -                     | the standard library: severity contains only emitted levels; writer sink carries the writer ownership
 lspclitest                    | port        | -                     | the tools: Command-line semantic operations, driven through the real launcher; keeps the process starts that test stdout and stderr
 lsptest                       | port        | -                     | the tools: Exercises framed JSON-RPC against LSP sessions and the stdio server; keeps the process starts that test stdout and stderr
 materializeirtest             | port        | -                     | comptime and derive: renders a direct value without source fragments; renders a hygienic factory on one line; drop the process starts a direct call can replace
@@ -273,7 +273,7 @@ nativetablestest              | retire-with | collector-and-barrier | holds the 
 nativeunittest                | retire-with | optimizing-tier       | builds the old route's native units, which optimizing-tier deletes
 nativevoidleaftest            | retire-with | optimizing-tier       | checks the old route's native leaf calls, which optimizing-tier deletes
 netnativetest                 | port        | -                     | the standard library: the module example connects its own peer; a half close is the end in one direction only; drop the process starts a direct call can replace
-nettest                       | port        | -                     | the standard library: public network import does not initialize tls; a quiet connection is not the end
+nettest                       | keep        | -                     | the standard library: public network import does not initialize tls; a quiet connection is not the end
 neutralpolicytest             | keep        | -                     | lowering: every audited boundary has an explicit neutral policy
 nominaleffectpublicationtest  | port        | -                     | the checker: fresh pool applications keep finalized effects; restored pool effects match fresh source without replacing members
 normalizetest                 | port        | -                     | the type system: one hop reduces; many hops reduce to a fixed point
