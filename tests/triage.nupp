@@ -466,7 +466,7 @@ unsignedtexttest              | keep        | -                     | A checked 
 unusedtest                    | port        | -                     | the checker: flags a local nothing reads; a require nothing uses names its module
 uritest                       | port        | -                     | the standard library: `io.URI` through the real provider; drop the process starts a direct call can replace
 vmalternativeresulttest       | port        | -                     | the compiler: finite arms keep their identity and actual return counts; methods and fallthrough use the same existing pack transport
-vmasserttest                  | port        | -                     | the compiler: statement assertions keep truthiness effects and failure message; shadowed assertions still call their function
+vmasserttest                  | keep        | -                     | the compiler: statement assertions keep truthiness effects and failure message; shadowed assertions still call their function
 vmcolumnarsimdtest            | port        | -                     | the compiler: column fields use packed descriptors and evaluate arguments once; checked dynamic and packed fields read the named field
 vmdefaultmethodtest           | keep        | -                     | the compiler: environment aware interface defaults reclaim closure temporaries; environment aware record methods reclaim closure temporaries
 vmfornumtest                  | retire-with | optimizing-tier       | checks numeric for loops in the old route's native lowering, which optimizing-tier deletes
@@ -492,7 +492,7 @@ xmltreetest                   | keep        | -                     | serde.xml.
 xmlwritertest                 | keep        | -                     | serde.xml.Writer: escaping, the refusals that keep output well formed, CDATA splitting, and streaming to a sink
 yamlbindingtest               | keep        | -                     | serde.yaml with bindings: defaults and strictness apply as from any codec, scalars read as YAML writes them, failures name their path, line and column, and what encode writes decodes back to the value
 yamlresolvetest               | keep        | -                     | the standard library: The YAML 1.2 core schema's resolution of plain and tagged scalars (serde.yaml.internal.resolve), which is plain Nupp and runs without libyaml
-yamlstyletest                 | port        | -                     | the standard library: How the YAML encoder writes a scalar (serde.yaml.internal.style): a string is plain only when it reads back as itself under the 1.2 core schema and YAML 1.1, and a float's text is the shortest that reads back as it
+yamlstyletest                 | keep        | -                     | the standard library: How the YAML encoder writes a scalar (serde.yaml.internal.style): a string is plain only when it reads back as itself under the 1.2 core schema and YAML 1.1, and a float's text is the shortest that reads back as it
 ]==],
 }
 

@@ -349,7 +349,7 @@
     {"suite": "unusedtest", "path": "tests/compiler/check/unusedtest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "uritest", "path": "tests/stdlib/io/uri/uritest.lua", "outcome": "failed", "tests": 22, "passed": 3, "failed": 19, "cause": "attempt to index a nil value", "first": "browserHostUrlIsReadBack: attempt to index a nil value"},
     {"suite": "vmalternativeresulttest", "path": "tests/vmalternativeresulttest.lua", "outcome": "passed", "tests": 6, "passed": 6, "failed": 0},
-    {"suite": "vmasserttest", "path": "tests/vmasserttest.lua", "outcome": "failed", "tests": 4, "passed": 0, "failed": 4, "cause": "fragments run on the VM", "first": "resultAssertionsAndDynamicMessagesKeepTheirValues: fragments run on the VM"},
+    {"suite": "vmasserttest", "path": "tests/vmasserttest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "vmcolumnarsimdtest", "path": "tests/vmcolumnarsimdtest.lua", "outcome": "failed", "tests": 3, "passed": 2, "failed": 1, "cause": "fragments run on the VM", "first": "columnFieldsUsePackedDescriptorsAndEvaluateArgumentsOnce: fragments run on the VM"},
     {"suite": "vmdefaultmethodtest", "path": "tests/vmdefaultmethodtest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "vmfornumtest", "path": "tests/vmfornumtest.lua", "outcome": "failed", "tests": 8, "passed": 0, "failed": 8, "cause": "fragments run on the VM", "first": "bodyMutationsCannotChangeTheCapturedControls: fragments run on the VM"},
