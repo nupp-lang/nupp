@@ -29,32 +29,12 @@ local function tempProject(files)
     return dir
 end
 
-local function capture(command)
-    local pipe = assert(io.popen(command .. " 2>&1"))
-    local output = pipe:read("*a")
-    pipe:close()
-    return output
-end
-
 local incli = require("helpers.incli")
 
--- `nupp LINE` from `dir`: both streams, and with `status` the exit status
--- appended as `rc=N`, as `2>&1; echo rc=$?` did. In this process, unless the
--- run names its own executable in NUPP_TEST_BIN, which runs as a process.
+-- `nupp LINE` from `dir`, in this process: both streams, and with `status` the
+-- exit status appended as `rc=N`, as `2>&1; echo rc=$?` did.
 local function nupp(dir, line, status, env)
-    local argv = incli.words(line)
-    local code, output
-    if os.getenv("NUPP_TEST_BIN") then
-        local prefix = ""
-        for name, value in pairs(env or {}) do
-            prefix = prefix .. name .. "='" .. value .. "' "
-        end
-        output = capture(("cd '%s' && %s'%s' %s; echo rc=$?"):format(dir, prefix, NUPP, line))
-        code = tonumber(output:match("rc=(%d+)%s*$"))
-        output = output:gsub("rc=%d+%s*$", "")
-    else
-        code, _, _, output = incli.run(argv, {cwd = dir, env = env})
-    end
+    local code, _, _, output = incli.run(incli.words(line), {cwd = dir, env = env})
     if status then
         output = output .. "rc=" .. code .. "\n"
     end

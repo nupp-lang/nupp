@@ -3234,8 +3234,28 @@ local function processIsolated(suiteInfo)
     return suiteSource(suiteInfo) == nil or sourceContains(suiteInfo, processCalls)
 end
 
+-- Helpers that run a command in the suite's own process, from another
+-- directory and with other variables (helpers.incli): those belong to the
+-- process, which a shared-lane worker shares with other suites' threads, so a
+-- suite that loads one takes a process worker as a suite that shells out does.
+local inProcessCommands = {
+    "helpers.incli",
+    "helpers.inlsp",
+    "helpers.formatcli",
+    "helpers.formattree",
+    "helpers.templatefixture",
+    "helpers.buildprogressfixture",
+    "helpers.bundlefixture",
+    "tools.packaging.builtinclosure",
+}
+
 local function usesShell(suiteInfo)
-    return suiteInfo ~= nil and (SHELLING[suiteInfo.name] or sourceContains(suiteInfo, shellCalls))
+    return suiteInfo ~= nil
+        and (
+            SHELLING[suiteInfo.name]
+            or sourceContains(suiteInfo, shellCalls)
+            or sourceContains(suiteInfo, inProcessCommands)
+        )
 end
 
 local function suiteLane(suiteInfo)

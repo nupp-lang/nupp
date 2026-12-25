@@ -13,21 +13,39 @@
 -- call with that status. One that raises ends it as an uncaught error ends a
 -- process: status 1, the message on stderr.
 --
--- Where this process cannot change its working directory (the runner's host
--- calls have no `chdir`, as on Windows, or the suite runs in a shared-lane
--- worker beside other suites), the command runs as a process instead,
--- on the compiler pair `helpers.nuppcommand` names, with the same answer.
+-- The working directory and the variables belong to the process, so a suite
+-- that runs commands here needs a process of its own: the runner gives a suite
+-- that loads this helper, or one built on it, a process worker rather than the
+-- shared lane, whose workers share their process with other suites' threads.
 local fs = require("nupp.compiler.fs")
-local nuppcommand = require("helpers.nuppcommand")
 
 local M = {}
 
+-- What a command run here needs of the runner's host calls, by their POSIX
+-- names on either host: the Windows C runtime's `_chdir`, `_putenv_s` (which an
+-- empty value clears), `_dup`, `_dup2`, `_open` and `_close` stand in for them
+-- there. Nil where the runner hands none.
 local function host()
-    return rawget(_G, "__NUPP_TEST_HOST_CALLS")
-end
+    local handed = rawget(_G, "__NUPP_TEST_HOST_CALLS")
+    if type(handed) ~= "table" or handed._putenv_s == nil then
+        return handed
+    end
 
-local function quote(text)
-    return "'" .. tostring(text):gsub("'", "'\\''") .. "'"
+    return {
+        chdir = handed._chdir,
+        setenv = function(name, value)
+            return handed._putenv_s(name, value)
+        end,
+        unsetenv = function(name)
+            return handed._putenv_s(name, "")
+        end,
+        dup = handed._dup,
+        dup2 = handed._dup2,
+        open = handed._open,
+        close = handed._close,
+        fflush = handed.fflush,
+        windows = true,
+    }
 end
 
 local EXIT = {}
@@ -35,7 +53,11 @@ local EXIT = {}
 -- `open` flags for a file written from its start: write-only, create, truncate.
 local writeFlags = nil
 
-local function truncating()
+local function truncating(calls)
+    if calls.windows then
+        -- `_O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY`.
+        return 0x1 + 0x100 + 0x200 + 0x8000
+    end
     if writeFlags == nil then
         local darwin = io.open("/System/Library/CoreServices/SystemVersion.plist", "rb")
         if darwin then
@@ -71,8 +93,8 @@ local function redirect(calls, merge)
     local outPath, errPath = os.tmpname(), not merge and os.tmpname() or nil
     flush()
     local savedOut, savedErr = calls.dup(1), calls.dup(2)
-    local out = calls.open(outPath, truncating(), 384)
-    local err = errPath and calls.open(errPath, truncating(), 384) or out
+    local out = calls.open(outPath, truncating(calls), 384)
+    local err = errPath and calls.open(errPath, truncating(calls), 384) or out
     assert(savedOut >= 0 and savedErr >= 0 and out >= 0 and err >= 0, "cannot capture command output")
     assert(calls.dup2(out, 1) >= 0 and calls.dup2(err, 2) >= 0, "cannot redirect command output")
     calls.close(out)
@@ -91,8 +113,60 @@ local function redirect(calls, merge)
     end
 end
 
-local function inProcess(argv, options)
+-- The host calls, once this is known to be a process the suite has to itself.
+local function ownProcess()
     local calls = host()
+    assert(
+        type(calls) == "table" and calls.chdir and calls.setenv,
+        "running a command in this process needs the runner's chdir and setenv host calls"
+    )
+    assert(
+        rawget(_G, "__NUPP_TEST_CAPTURE") == nil,
+        "a shared-lane worker shares its directory and variables with other suites: "
+        .. "the runner gives a suite that loads helpers.incli a process worker"
+    )
+
+    return calls
+end
+
+-- Enters `cwd` with `env` set (`false` unsets a variable), as `cd DIR &&
+-- NAME=V` would, and returns the function that puts both back.
+local function enter(calls, cwd, env)
+    cwd = cwd and fs.absolute(cwd) or nil
+    local before = cwd and assert(require("io.internal.path").cwd()):tostring() or nil
+    local restoreEnv = {}
+    for name, value in pairs(env or {}) do
+        restoreEnv[name] = os.getenv(name) or false
+        if value == false then
+            calls.unsetenv(name)
+        else
+            calls.setenv(name, tostring(value), 1)
+        end
+    end
+    if cwd then
+        restoreEnv.PWD = os.getenv("PWD") or false
+        assert(calls.chdir(cwd) == 0, "cannot enter " .. cwd)
+        calls.setenv("PWD", cwd, 1)
+        fs.forgetWorkingDirectory()
+    end
+
+    return function()
+        if cwd then
+            calls.chdir(before)
+            fs.forgetWorkingDirectory()
+        end
+        for name, value in pairs(restoreEnv) do
+            if value == false then
+                calls.unsetenv(name)
+            else
+                calls.setenv(name, value, 1)
+            end
+        end
+    end
+end
+
+local function inProcess(argv, options)
+    local calls = ownProcess()
     local chunks, out, err = {}, {}, {}
 
     local function sink(list)
@@ -131,24 +205,7 @@ local function inProcess(argv, options)
         exit = os.exit,
         output = io.output,
     }
-    local cwd = options.cwd and fs.absolute(options.cwd) or nil
-    local before = cwd and assert(require("io.internal.path").cwd()):tostring() or nil
-    local restoreEnv = {}
-    for name, value in pairs(options.env or {}) do
-        restoreEnv[name] = os.getenv(name) or false
-        if value == false then
-            calls.unsetenv(name)
-        else
-            calls.setenv(name, tostring(value), 1)
-        end
-    end
-    if cwd then
-        restoreEnv.PWD = os.getenv("PWD") or false
-        assert(calls.chdir(cwd) == 0, "cannot enter " .. cwd)
-        calls.setenv("PWD", cwd, 1)
-        fs.forgetWorkingDirectory()
-    end
-
+    local leave = enter(calls, options.cwd, options.env)
     local restore = nil
     if options.descriptors then
         restore = redirect(calls, options.merge)
@@ -212,17 +269,7 @@ local function inProcess(argv, options)
         out[#out + 1], err[#err + 1] = outText, errText
         chunks[#chunks + 1] = options.merge and outText or (outText .. errText)
     end
-    if cwd then
-        calls.chdir(before)
-        fs.forgetWorkingDirectory()
-    end
-    for name, value in pairs(restoreEnv) do
-        if value == false then
-            calls.unsetenv(name)
-        else
-            calls.setenv(name, value, 1)
-        end
-    end
+    leave()
 
     local code
     if ok then
@@ -239,37 +286,6 @@ local function inProcess(argv, options)
     return code, table.concat(out), table.concat(err), table.concat(chunks)
 end
 
-local function asProcess(argv, options)
-    local parts = {}
-    if options.cwd then
-        parts[#parts + 1] = "cd " .. quote(options.cwd) .. " &&"
-    end
-    for name, value in pairs(options.env or {}) do
-        parts[#parts + 1] = value == false and ("unset " .. name .. ";") or (name .. "=" .. quote(value))
-    end
-    parts[#parts + 1] = nuppcommand.command
-    for _, argument in ipairs(argv) do
-        parts[#parts + 1] = quote(argument)
-    end
-    local base = os.tmpname()
-    local command = table.concat(parts, " ")
-    local errTarget = options.merge and "&1" or (" " .. quote(base .. ".err"))
-    local pipe = assert(io.popen(("%s > %s 2>%s; echo $?"):format(command, quote(base .. ".out"), errTarget)))
-    local code = tonumber(pipe:read("*a"):match("(%d+)%s*$"))
-    pipe:close()
-
-    local out = slurp(base .. ".out")
-    local err = options.merge and out or slurp(base .. ".err")
-    os.remove(base)
-    if options.merge then
-        return code, out, err, out
-    end
-    -- shortcut: a process's two streams arrive separately, so `combined` is
-    -- stdout then stderr rather than interleaved.
-
-    return code, out, err, out .. err
-end
-
 --- Runs `nupp ARGV...` and returns status, stdout, stderr, and both streams.
 --- `options.cwd` is the directory it runs from, `options.env` maps names to
 --- values (`false` unsets one) for the duration of the call.
@@ -280,15 +296,20 @@ end
 --- inherits the descriptors. `options.merge` then writes both to one file, as
 --- `2>&1` does, so the combined text keeps its order.
 function M.run(argv, options)
-    options = options or {}
-    local calls = host()
-    -- A shared-lane worker shares its process, so its working directory and
-    -- environment, with other suites' threads: a command runs as a process there.
-    if calls and calls.chdir and calls.setenv and rawget(_G, "__NUPP_TEST_CAPTURE") == nil then
-        return inProcess(argv, options)
+    return inProcess(argv, options or {})
+end
+
+--- Calls `body` from `cwd` with `env` set, as `run` runs a command, and returns
+--- what it returns; an error it raises is raised once both are put back.
+function M.within(cwd, env, body)
+    local leave = enter(ownProcess(), cwd, env)
+    local results = table.pack(pcall(body))
+    leave()
+    if not results[1] then
+        error(results[2], 0)
     end
 
-    return asProcess(argv, options)
+    return table.unpack(results, 2, results.n)
 end
 
 --- Splits a command line as the tests here write one: words separated by
