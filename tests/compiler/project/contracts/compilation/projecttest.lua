@@ -122,11 +122,11 @@ return {
     -- covered every edit made while the build was running: an edit that landed too late
     -- to be compiled was also too old to ask for another build, and the tree stayed one
     -- edit behind until something unrelated happened to move.
-    testAssert.eq(
-        os.execute(("test ! '%s/out/.nupp-complete' -nt '%s/out/.nupp-state.json'"):format(dir, dir)),
-        0,
-        "the completion marker must not be newer than what the build wrote"
-    )
+    local files = require("io.internal.files")
+    local _, _, completed = files.stat(dir .. "/out/.nupp-complete")
+    local _, _, stated = files.stat(dir .. "/out/.nupp-state.json")
+    assert(completed and stated, "the build wrote its marker and its state")
+    assert(completed <= stated, "the completion marker must not be newer than what the build wrote")
     testAssert.eq(project.build(dir), 0, "warm build succeeds")
     write(dir .. "/out/.nupp-state.json", "not json")
     testAssert.eq(project.build(dir), 0, "corrupt state degrades to a cold build")

@@ -73,7 +73,7 @@ local function tempProject(section)
     for name, source in pairs(context) do
         local companionParent = name:match("^(.*)/[^/]+$")
         if companionParent then
-            assert(os.execute("mkdir -p '" .. dir .. "/" .. companionParent .. "'") == 0)
+            assert(require("nupp.compiler.fs").mkdir(dir .. "/" .. companionParent))
         end
         local companion = assert(io.open(dir .. "/" .. name, "wb"))
         companion:write(source)
@@ -82,7 +82,7 @@ local function tempProject(section)
     local relative = examplePath(section.example)
     local parent = relative:match("^(.*)/[^/]+$")
     if parent then
-        assert(os.execute("mkdir -p '" .. dir .. "/" .. parent .. "'") == 0)
+        assert(require("nupp.compiler.fs").mkdir(dir .. "/" .. parent))
     end
     local file = assert(io.open(dir .. "/" .. relative, "wb"))
     file:write(section.example)
@@ -209,12 +209,13 @@ end
 
 function M.everyReferenceOutputBranchReportsWriteFailure()
     if package.config:sub(1, 1) == "\\" then
-        require("assert").suite.skip("POSIX directory permissions provide this failure seam")
+        require("assert").suite.skip("POSIX paths provide this failure seam")
     end
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/locked"))
-    assert(os.execute("chmod 555 '" .. dir .. "/locked'") == 0)
+    -- `locked` is a file, so nothing can be staged beneath it.
+    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(require("nupp.compiler.fs").writeFile(dir .. "/locked", ""))
     local commands = {
         "--section types -o locked/section.md",
         "--section types --json -o locked/section.json",
@@ -231,7 +232,6 @@ function M.everyReferenceOutputBranchReportsWriteFailure()
             assert(output:find("nupp:", 1, true), command .. " reports the failed write: " .. output)
         end
     end
-    assert(os.execute("chmod 755 '" .. dir .. "/locked'") == 0)
     require("helpers.scratchdir").remove(dir)
 end
 

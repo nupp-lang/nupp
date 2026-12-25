@@ -58,7 +58,6 @@ function M.afterAll()
         installedBootstrap = false
     end
     if root then
-        os.execute("chmod -R u+w '" .. root .. "' 2>/dev/null")
         require("helpers.scratchdir").remove(root)
     end
 end

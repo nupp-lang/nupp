@@ -267,7 +267,7 @@ local function withProject(source, callback)
     assert(require("nupp.compiler.fs").mkdir(dir .. "/src"))
     local moduleName = assert(source:match("module ([%w_.]+)"))
     local path = dir .. "/src/" .. moduleName:gsub("%.", "/") .. ".nupp"
-    assert(os.execute("mkdir -p '" .. path:match("^(.*)/[^/]+$") .. "'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(path:match("^(.*)/[^/]+$")))
     local file = assert(io.open(path, "wb"))
     file:write(source)
     file:close()
@@ -891,7 +891,8 @@ end
 local function withComptimeFacade(callback)
     local root = os.tmpname()
     os.remove(root)
-    assert(os.execute("mkdir -p '" .. root .. "/src/nupp/internal' '" .. root .. "/src/coroutine/workers'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(root .. "/src/nupp/internal"))
+    assert(require("nupp.compiler.fs").mkdir(root .. "/src/coroutine/workers"))
     local files = {
         [
             "nupp/internal/typehelper.nupp"

@@ -33,9 +33,7 @@ local test = require("assert")
 
 local HERE = require("helpers.paths").absoluteTests
 if HERE:sub(1, 1) ~= "/" and not HERE:match("^%a:[/\\]") then
-    local pipe = assert(io.popen("pwd"))
-    HERE = assert(pipe:read("*l")) .. "/" .. HERE
-    pipe:close()
+    HERE = assert((assert(require("io.internal.path").cwd()):tostring():gsub("\\", "/"))) .. "/" .. HERE
 end
 local ROOT = HERE .. "/.."
 local NUPP = require("helpers.nuppcommand").command

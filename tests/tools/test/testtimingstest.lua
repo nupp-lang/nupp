@@ -7,9 +7,7 @@ local M = {}
 
 local ROOT = debug.getinfo(1, "S").source:match("^@(.+)/tests/")
 if not ROOT then
-    local pwd = assert(io.popen("pwd"))
-    ROOT = pwd:read("*l")
-    pwd:close()
+    ROOT = (assert(require("io.internal.path").cwd()):tostring():gsub("\\", "/"))
 end
 ROOT = ROOT:gsub("\\", "/")
 -- Started as processes: the subject is the runner and its workers.
@@ -45,7 +43,7 @@ end
 local function project()
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p " .. ("%q"):format(dir .. "/tests")) == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
     for _, name in ipairs({"alpha", "beta", "gamma"}) do
         write(
             ("%s/tests/%stest.lua"):format(dir, name),
@@ -81,7 +79,7 @@ local function suitesIn(dir)
 end
 
 local function discard(dir)
-    os.execute("rm -rf " .. ("%q"):format(dir))
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- The defect this case exists for: the file was written in place of what was
@@ -109,7 +107,7 @@ end
 -- got as far as rewriting the file, so every run after it failed the same way.
 function M.aRecordThatIsNotADurationIsIgnored()
     local dir = project()
-    assert(os.execute("mkdir -p " .. ("%q"):format(dir .. "/build")) == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/build"))
     write(
         dir .. "/build/.nupp-test-times.json",
         '{"suites":{"alphatest":"slow","betatest":[1],"gammatest":5},'

@@ -5,9 +5,7 @@ local M = {}
 
 local ROOT = debug.getinfo(1, "S").source:match("^@(.+)/tests/")
 if not ROOT then
-    local p = assert(io.popen("pwd"))
-    ROOT = p:read("*l")
-    p:close()
+    ROOT = (assert(require("io.internal.path").cwd()):tostring():gsub("\\", "/"))
 end
 ROOT = ROOT:gsub("\\", "/")
 -- Started as processes: the subject is the runner and its workers.

@@ -23,9 +23,7 @@ local json = require("testjson")
 
 local HERE = require("helpers.paths").absoluteTests
 if HERE:sub(1, 1) ~= "/" and not HERE:match("^%a:[/\\]") then
-    local pipe = assert(io.popen("pwd"))
-    HERE = assert(pipe:read("*l")) .. "/" .. HERE
-    pipe:close()
+    HERE = assert((assert(require("io.internal.path").cwd()):tostring():gsub("\\", "/"))) .. "/" .. HERE
 end
 local NUPP = HERE .. "/../bin/nupp"
 -- How long each child a case starts may take. The runner's two-minute default is

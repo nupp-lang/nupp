@@ -1,9 +1,7 @@
 local testAssert = require("assert")
 
 local HERE = require("helpers.paths").tests
-local cwdPipe = assert(io.popen("pwd"))
-local currentDir = assert(cwdPipe:read("*l"))
-cwdPipe:close()
+local currentDir = assert((assert(require("io.internal.path").cwd()):tostring():gsub("\\", "/")))
 local ROOT = HERE:sub(1, 1) == "/" and (HERE .. "/..") or (currentDir .. "/" .. HERE .. "/..")
 
 local function readFile(path)

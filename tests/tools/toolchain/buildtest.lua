@@ -13,7 +13,7 @@ local function tempProject(files)
     for name, text in pairs(files) do
         local sub = name:match("^(.*)/[^/]+$")
         if sub then
-            assert(os.execute("mkdir -p '" .. dir .. "/" .. sub .. "'") == 0)
+            assert(require("nupp.compiler.fs").mkdir(dir .. "/" .. sub))
         end
         local f = assert(io.open(dir .. "/" .. name, "wb"))
         f:write(text)
@@ -385,7 +385,8 @@ function M.theLoweringDialectIsNotAnOptionAKeyOrAField()
     })
     local refused = nupp(keyed, "check")
     assert(refused:find('has no key "dialect"', 1, true), refused)
-    os.execute("rm -rf '" .. dir .. "' '" .. keyed .. "'")
+    require("helpers.scratchdir").remove(dir)
+    require("helpers.scratchdir").remove(keyed)
 end
 
 function M.cliProvidesMainHelpAndRefusesRemovedCommands()

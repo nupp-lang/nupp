@@ -53,13 +53,21 @@ local M = {}
 -- for the suite's own fixtures.
 local LINTS = {["unused-binding"] = "off", ["discarded-result"] = "off"}
 
-local function listed(command)
-    local pipe = assert(io.popen("cd '" .. ROOT .. "' && " .. command))
+-- The files under ROOT's directories `roots` whose names end in one of
+-- `suffixes`, relative to ROOT and sorted, as `find` listed them.
+local function listed(roots, suffixes)
+    local fs = require("nupp.compiler.fs")
     local paths = {}
-    for path in pipe:lines() do
-        paths[#paths + 1] = path
+    for _, root in ipairs(roots) do
+        for _, path in ipairs(fs.listFiles(ROOT .. "/" .. root)) do
+            for _, suffix in ipairs(suffixes) do
+                if path:sub(-#suffix) == suffix then
+                    paths[#paths + 1] = path:sub(#fs.normalize(ROOT) + 2)
+                    break
+                end
+            end
+        end
     end
-    pipe:close()
     table.sort(paths)
 
     return paths
@@ -233,7 +241,7 @@ end
 
 function M.everyGuideExampleChecks()
     local problems, counts = {}, {checked = 0}
-    for _, path in ipairs(listed("find docs -name '*.md'")) do
+    for _, path in ipairs(listed({"docs"}, {".md"})) do
         examine(
             environment(),
             path,
@@ -275,7 +283,7 @@ end
 -- open files, start processes, or wait for a network peer.
 function M.everyLuaExampleParses()
     local problems, checked = {}, 0
-    for _, path in ipairs(listed("find docs src -type f \\( -name '*.md' -o -name '*.nupp' \\)")) do
+    for _, path in ipairs(listed({"docs", "src"}, {".md", ".nupp"})) do
         local text = assert(fs.readFile(ROOT .. "/" .. path))
         local lines = path:match("%.nupp$") and commentLines(text) or fileLines(text)
         for _, block in ipairs(fencedBlocks(lines, "lua")) do
@@ -308,7 +316,7 @@ end
 
 function M.everyModuleDocblockExampleChecks()
     local problems, counts = {}, {checked = 0}
-    for _, path in ipairs(listed("find src -type f -name '*.nupp'")) do
+    for _, path in ipairs(listed({"src"}, {".nupp"})) do
         examine(
             environment(),
             path,

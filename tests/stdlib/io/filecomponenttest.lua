@@ -3,9 +3,7 @@ local process = require("nupp.compiler.process")
 
 local here = require("helpers.paths").tests
 if not here:match("^/") then
-    local pipe = assert(io.popen("pwd"))
-    here = pipe:read("*l") .. "/" .. here
-    pipe:close()
+    here = (assert(require("io.internal.path").cwd()):tostring():gsub("\\", "/")) .. "/" .. here
 end
 local compiler = here .. "/../bin/nupp"
 local M = {}

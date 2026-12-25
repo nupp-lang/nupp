@@ -236,15 +236,27 @@ end
 function M.everyCodeTheCompilerCanEmitHasAReference()
     -- Scraped from the source, so a new code added without a family shows up here
     -- rather than as a diagnostic that cannot be looked up.
-    -- `-I`: a build writes binary caches under src/.nupp, which are not source.
-    local pipe = assert(io.popen(("grep -rIhoE '\"NUPP[0-9]{4}\"' '%s/../src' | sort -u"):format(HERE)))
+    -- Binary files are skipped: a build writes caches under src/.nupp, which are
+    -- not source.
+    local fs = require("nupp.compiler.fs")
+    local codes = {}
+    for _, path in ipairs(
+        fs.listFiles(HERE .. "/../src", function(name)
+            return name == ".nupp"
+        end)
+    ) do
+        local text = fs.readFile(path) or ""
+        if not text:find("\0", 1, true) then
+            for code in text:gmatch('"(NUPP%d%d%d%d)"') do
+                codes[code] = true
+            end
+        end
+    end
     local seen = 0
-    for line in pipe:lines() do
-        local code = line:gsub('"', "")
+    for code in pairs(codes) do
         seen = seen + 1
         assert(explain.anchor(code), code .. " has no reference anchor")
     end
-    pipe:close()
     assert(seen > 50, "the scrape found the codes: " .. seen)
 end
 

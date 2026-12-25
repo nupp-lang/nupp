@@ -6,9 +6,7 @@ local fmt = require("nupp.tools.fmt")
 local program = require("program")
 
 local HERE = require("helpers.paths").tests
-local cwdPipe = assert(io.popen("pwd"))
-local currentDir = assert(cwdPipe:read("*l"))
-cwdPipe:close()
+local currentDir = assert((assert(require("io.internal.path").cwd()):tostring():gsub("\\", "/")))
 local ROOT = HERE:sub(1, 1) == "/" and (HERE .. "/..") or (currentDir .. "/" .. HERE .. "/..")
 
 -- `cd 'DIR' && 'ROOT/bin/nupp' ARGS > 'OUT' 2> 'ERR'`, run in this process:

@@ -23,7 +23,7 @@ local function tempProject(files)
     for name, text in pairs(files) do
         local sub = name:match("^(.*)/[^/]+$")
         if sub then
-            assert(os.execute("mkdir -p '" .. dir .. "/" .. sub .. "'") == 0)
+            assert(require("nupp.compiler.fs").mkdir(dir .. "/" .. sub))
         end
         local file = assert(io.open(dir .. "/" .. name, "wb"))
         file:write(text)
@@ -687,7 +687,8 @@ function M.namedCacheDirectoryHoldsTheStoresThatAnswerAboutContent()
         exists(dir .. "/build/cache/checks.buf"),
         "the check state is keyed by module name and stays with the project"
     )
-    os.execute("rm -rf '" .. dir .. "' '" .. shared .. "'")
+    require("helpers.scratchdir").remove(dir)
+    require("helpers.scratchdir").remove(shared)
 end
 
 -- Which compiler wrote a stored check result is asked once, of the state as a whole,

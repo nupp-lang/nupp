@@ -19,7 +19,7 @@ local function tempProject(files)
     for name, text in pairs(files) do
         local sub = name:match("^(.*)/[^/]+$")
         if sub then
-            assert(os.execute("mkdir -p '" .. dir .. "/" .. sub .. "'") == 0)
+            assert(require("nupp.compiler.fs").mkdir(dir .. "/" .. sub))
         end
         local f = assert(io.open(dir .. "/" .. name, "wb"))
         f:write(text)
@@ -6023,7 +6023,8 @@ function M.stdlibIndexIsWrittenWhereTheManifestAsked()
     local dir2 = tempProject({["src/math.nupp"] = SOURCE})
     assert(doc.build(dir2, config, {sources = {"src"}}, {format = "site", output = "site"}) == 0)
     assert(not io.open(dir2 .. "/site/reference/luajit/index.html", "rb"), "a manifest that asked for no page got one")
-    os.execute("rm -rf '" .. dir .. "' '" .. dir2 .. "'")
+    require("helpers.scratchdir").remove(dir)
+    require("helpers.scratchdir").remove(dir2)
 end
 
 -- A declaration file whose bindings are globals documents each shape-typed one as the
@@ -6904,7 +6905,7 @@ function M.gpuPublicPageExpandsItsExplicitAliases()
         "src/nupp/runtime/browser/webgpu/internal.nupp",
     }) do
         local destination = dir .. "/" .. relative
-        assert(os.execute("mkdir -p '" .. destination:match("^(.*)/[^/]+$") .. "'") == 0)
+        assert(require("nupp.compiler.fs").mkdir(destination:match("^(.*)/[^/]+$")))
         local file = assert(io.open(destination, "wb"))
         file:write(readFile(HERE .. "/../" .. relative))
         file:close()

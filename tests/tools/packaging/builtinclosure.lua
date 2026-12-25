@@ -25,20 +25,13 @@
 -- unreached builtin costs nothing.
 local json = require("testjson")
 
+local fs = require("nupp.compiler.fs")
+local scratchdir = require("helpers.scratchdir")
+
 local closure = {}
 
 local function quote(text)
     return "'" .. tostring(text):gsub("'", "'\\''") .. "'"
-end
-
-local function succeeded(...)
-    local first, _, code = ...
-
-    return first == true or first == 0 or code == 0
-end
-
-local function run(command)
-    assert(succeeded(os.execute(command)), "failed: " .. command)
 end
 
 local function capture(command)
@@ -117,9 +110,8 @@ end
 local function copyProject(source)
     local directory = os.tmpname()
     os.remove(directory)
-    run("mkdir -p " .. quote(directory))
-    run("cp -R " .. quote(source) .. "/. " .. quote(directory))
-    run("rm -rf " .. quote(directory .. "/build"))
+    scratchdir.copyTree(source, directory)
+    scratchdir.remove(directory .. "/build")
 
     return directory
 end
@@ -274,7 +266,7 @@ function closure.runMany(options, hellos)
     local fixture = nil
     local scratch = os.tmpname()
     os.remove(scratch)
-    run("mkdir -p " .. quote(scratch))
+    assert(fs.mkdir(scratch))
     if options.entry ~= nil then
         fixture = scratch .. "/builtins.json"
         write(fixture, json.encode({[options.name] = options.entry}))
@@ -374,8 +366,8 @@ function closure.runMany(options, hellos)
             problem(result, "the stripped build wrote an artifact")
         end
     end
-    run("rm -rf " .. quote(uses))
-    run("rm -rf " .. quote(stripped))
+    scratchdir.remove(uses)
+    scratchdir.remove(stripped)
 
     local results = {}
     for index, helloProject in ipairs(hellos) do
@@ -443,9 +435,9 @@ function closure.runMany(options, hellos)
             if fixture ~= nil then
                 local registered = helloGeneration:match("([^/]+)$")
                 local kept = scratch .. "/hello-registered-" .. index
-                run("cp -R " .. quote(helloGeneration) .. " " .. quote(kept))
+                scratchdir.copyTree(helloGeneration, kept)
                 helloGeneration = kept
-                run("rm -rf " .. quote(hello .. "/build"))
+                scratchdir.remove(hello .. "/build")
                 local plain = hello
                 local plainReport, plainBuilt, plainErrors = closure.build(plain, "", nil)
                 local plainGeneration = plainBuilt and closure.generationOf(plain .. "/" .. plainReport.artifact) or nil
@@ -471,7 +463,7 @@ function closure.runMany(options, hellos)
         if observation.sizes.uses ~= nil and observation.sizes.hello ~= nil then
             observation.sizes.difference = observation.sizes.uses - observation.sizes.hello
         end
-        run("rm -rf " .. quote(hello))
+        scratchdir.remove(hello)
         if helloProject.record ~= nil then
             write(
                 helloProject.record,
@@ -484,7 +476,7 @@ function closure.runMany(options, hellos)
         end
         results[index] = observation
     end
-    run("rm -rf " .. quote(scratch))
+    scratchdir.remove(scratch)
 
     return results
 end
