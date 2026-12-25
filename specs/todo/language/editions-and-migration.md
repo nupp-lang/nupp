@@ -162,6 +162,10 @@ rewrites it to edition 2 from the checked types:
 - A string that holds binary data becomes `bytes` when every use is a
   byte operation.
 
+- A package's `tests/groups.lua` becomes `tests/groups.nupp`, the same
+  text, when it checks as Nupp. `nupp test` reads either until edition 1
+  is deleted, and then only `tests/groups.nupp`.
+
 Any other site is reported with its rule and its reason, and the tool
 leaves it unchanged. The dry run over the repository counts the flagged
 sites by rule before the flip is planned, and that count is the size of
@@ -237,11 +241,13 @@ graph TD
     edition_flip_repo["edition-flip-repo Migrate every package in one pull request (R5)"]
   end
   subgraph phase_edition_retire["edition-retire Delete the old edition and the edition mechanism"]
+    edition_migrate_test_groups["edition-migrate-test-groups Move a package's test groups to Nupp (R4)"]
     edition_old_removed["edition-old-removed Delete edition 1 (R7)"]
     edition_manifest_seed["edition-manifest-seed Publish a seed that reads package.nupp"]
     edition_lua_manifest_removed["edition-lua-manifest-removed Delete the generated nupp.lua files"]
     edition_mechanism_removed["edition-mechanism-removed Delete the edition key and the migration tool (R7)"]
   end
+  spec_test_suite_reset[["spec test-suite-reset"]]
   edition_metatables_landed --> edition_manifest_key
   edition_manifest_key --> edition_indexing
   edition_indexing --> edition_literals
@@ -255,10 +261,12 @@ graph TD
   edition_manifest_record --> edition_manifest_generated
   edition_manifest_generated --> edition_text_ready
   edition_text_ready --> edition_flip_repo
-  edition_flip_repo --> edition_old_removed
+  edition_flip_repo --> edition_migrate_test_groups
+  edition_migrate_test_groups --> edition_old_removed
   edition_old_removed --> edition_manifest_seed
   edition_manifest_seed --> edition_lua_manifest_removed
   edition_lua_manifest_removed --> edition_mechanism_removed
+  spec_test_suite_reset --> edition_migrate_test_groups
 ```
 <!-- /task-graph -->
 
@@ -278,7 +286,7 @@ graph TD
       gets different results.
     - The repository's own manifests do not use the key until
       `edition-pin-move` lands.
-  - [ ] `edition-indexing` Index from zero in edition 2 (R2, R3)
+  - [x] `edition-indexing` Index from zero in edition 2 (R2, R3)
     - Bracket indexing, sealed view access and frame and data array access
       add the offset for edition 2 modules, and table storage is unchanged.
     - Every function in the design's position list that exists on `main`
@@ -303,21 +311,21 @@ graph TD
       `f32` and `f64`, and the long names report a diagnostic whose fix
       writes the short one.
     - Edition 1 checking is unchanged, which the existing suites show.
-  - [ ] `edition-utf8` Validate strings in edition 2 (R2)
+  - [x] `edition-utf8` Validate strings in edition 2 (R2)
     - A string made from bytes, a file read or a C value is validated where
       it is made, and invalid input raises an error naming `bytes`.
     - The offsets of the string and `utf8` helpers on `main` are 0-based
       under edition 2, and the reference sections for strings state both
       editions. Text matching's helpers take theirs as they land.
 - [ ] `edition-migration` Build the migration tool and size the flip (**PHASE**)
-  - [ ] `edition-migrate-tool` Rewrite a package to edition 2 (R4)
+  - [x] `edition-migrate-tool` Rewrite a package to edition 2 (R4)
     - Door: one-way: `nupp migrate --edition 2` is a CLI command outside packages call.
     - Each rewrite in the design has an in-process test with a site it
       rewrites and a site it flags instead.
     - A flagged site is a diagnostic with its rule, its reason and its
       position, and `--json` reports the same records.
     - Running the tool on its own output changes nothing.
-  - [ ] `edition-dry-run` Count the sites the flip leaves to hand work
+  - [x] `edition-dry-run` Count the sites the flip leaves to hand work
     - `bench/edition-migration/dry-run.md` records, for the whole
       repository, rewritten and flagged sites by rule and by top-level
       directory, with the command that produced them.
@@ -354,6 +362,10 @@ graph TD
     - `bench/edition-migration/dry-run.md` records the flagged sites fixed
       by hand and the defects the suites found after the tool ran.
 - [ ] `edition-retire` Delete the old edition and the edition mechanism (**PHASE**)
+  - [ ] `edition-migrate-test-groups` Move a package's test groups to Nupp (R4)
+    - Depends on spec: `test-suite-reset`
+    - `nupp migrate --edition 2` renames a package's `tests/groups.lua` to `tests/groups.nupp` when it checks as Nupp, and otherwise flags it with the check's diagnostics, each in an in-process test.
+    - Once edition 1 is deleted, `nupp test` reads only `tests/groups.nupp`, and a project with only `tests/groups.lua` gets a diagnostic that names `nupp migrate`.
   - [ ] `edition-old-removed` Delete edition 1 (R7)
     - Door: one-way: edition 1 programs stop compiling.
     - The compiler refuses `edition = 1` with a diagnostic that names

@@ -120,7 +120,7 @@ It may decorate functions, methods, bindings, type declarations, C declarations,
 and record/interface fields. A use reports the suppressible
 [`deprecated`](docs/reference/lints.md#deprecated) lint; completion and semantic tokens carry
 the LSP deprecated tag and modifier; hover shows the reason and replacement; and
-generated documentation retains the annotation. It emits no Lua.
+generated documentation retains the annotation. It generates no runtime instructions.
 ]====],
     [
         "syntax"
@@ -141,37 +141,27 @@ understand them. See [editors.md](docs/learn/tooling/editors.md#visual-studio-co
 what the extension provides.
 ]====],
     [
-        "aot"
+        "gpu"
     ] = [====[
-`@aot` reserves a required whole-function ahead-of-time compilation contract
-on a top-level local function declaration:
+Use `@gpu` to define a GPU map kernel on a top-level local function.
 
 ```nupp
-@aot
-local function clamp(value: number, low: number, high: number): number
-    if value < low then return low end
-    if value > high then return high end
-    return value
+module kernels
+
+local span = bytes.span
+
+@gpu
+local function offset(exclusive output: span.WriteSpan<uint32>, borrows input: span.Span<uint32>, extra: uint32): nil
+    assert(#output == #input)
+    for index = 1, #output do
+        output[index] = input[index] + extra
+    end
 end
+
+export const offset = offset
 ```
 
-The VM lowers an `@aot` body itself, and a GPU kernel through the typed graph.
-The structured lowering a target's `aot = "require"` policy once ran, and the
-refusals it published, are retired.
-
-A closure, table, interpolated string, vararg, `goto`, dynamic call, or unsafe
-operation inside the body reports `NUPP2903` at the construct, and annotating a
-constructor or inline requirement reports `NUPP2902`, since neither is a whole
-function to compile.
-
-`NUPP2905` through `NUPP2908` were that lowering's refusals and are retired:
-nothing reports them.
-
-Code that runs in vector lanes uses `simd`. See
-[simd-programming.md](docs/learn/performance/ahead-of-time/simd-programming.md) for the
-vector loop and scalar continuation patterns.
-
-`target = "gpu"` marks a complete-span map. A native binary target with
+A native binary target with
 `aot = "require"` emits WGSL and replaces the export with a typed kernel
 specification. Compile it against an `io.gpu` context, bind its span
 parameters to resident buffers, and pass the scalar uniforms to
@@ -238,10 +228,10 @@ sequence. It is useful for throughput-oriented inference and simulation where
 the caller validates an error bound rather than an element-exact answer:
 
 ```nupp
-local span = nupp.mem.span
+local span = bytes.span
 
 @relax("fp-transcendentals")
-@aot(target = "gpu")
+@gpu
 local function activate(
     exclusive output: span.WriteSpan<float32>,
     borrows input: span.Span<float32>

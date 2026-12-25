@@ -54,8 +54,9 @@ local groups = {
         "referencetest",
     },
 
-    -- The rewrite contracts' conformance suite, which the core interpreter's
-    -- lowering runs on the new interpreter (specs/todo/testing/test-suite-reset.md#conformance-suite).
+    -- The rewrite contracts' conformance suite, which the core interpreter's lowering
+    -- runs on the new interpreter
+    -- (specs/todo/testing/test-suite-reset.md#conformance-suite).
     conformance = {"conformance*test"},
 
     ["fmt"] = {"fmt*test"},
@@ -178,6 +179,7 @@ aotverifytest aotvisittest allowtest apishortnamestest argumentplucktest
 associatedcompletetest associatedcomposetest associatedconformancetest associatedcycletest associateddecltest
 associatedgradualtest associatedlookuptest associatedmetadatatest associatedprojectiontest associatedsyntaxtest
 bindingpatterntest callableconstructiontest checktest declarationwitnessestest discardtest editiontest
+editionmigratetest
 doexpressiontest channelcontracttest nosuspendlooptest nosuspendtest raisestest
 sendabletest exhausttest indexedassignmenttest inlinemethodtest memberstest
 methodtest orexittest automaticdestructiontest ownershipflowtest ownershipregiontest
@@ -198,7 +200,7 @@ stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelisting
 docheadingstest doclinkstest overloaddoctest duplicatestest fmtfuzztest
 fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest authorcheckstest
 toollayeringtest testrunnertest declarationstest typedruntest bytecodeformattest bytecodeverifytest
-framerootstest placementtest typedrecordstest instantiationstest
+framerootstest placementtest typedrecordstest unwindtest instantiationstest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "component"
@@ -336,6 +338,9 @@ scopes.nativecodecabittest = "integration"
 for name in ("s0allocationtest s0arm64test s0framepairtest s0oracletest s0readertest s0selectiontest"):gmatch("%S+") do
     scopes[name] = "component"
 end
+
+-- The query engine the incremental core is built on (nupp.compiler.queries).
+scopes.queryenginetest = "unit"
 
 -- Independent packages retain the original suite obligations.
 scopes.derivemanifesttest = "component"
@@ -591,16 +596,9 @@ local profiles = {
         "tests/compiler/syntax",
         "tests/run.lua"
     }),
-    documentation = contract({
-        "docs",
-        "evals"
-    }),
-    runner = contract({
-        "tests"
-    }),
-    benchmark = contract({
-        "bench"
-    }),
+    documentation = contract({"docs", "evals"}),
+    runner = contract({"tests"}),
+    benchmark = contract({"bench"}),
     evaluations = contract({"evals"}),
     -- The conformance suite reads the rewrite contracts, the rewrite plan's
     -- member specs and the tree whose files the pending cases look for.
@@ -868,6 +866,7 @@ packages[
 ] = {cache = false, reason = "Local generator rocks also read external LuaRocks configuration."}
 
 enable("repository", [[
+nupp/compiler/queries
 nupp/compiler/s0
 nupp/test
 ]])

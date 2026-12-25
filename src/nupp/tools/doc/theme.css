@@ -1376,7 +1376,7 @@ details.nuppdoc-admonition>.nuppdoc-admonition-body {
 .nuppdoc-annotation[data-annotation="event"] { --nuppdoc-badge-color: hsl(325 64% 47%) }
 .nuppdoc-annotation[data-annotation="syntax"] { --nuppdoc-badge-color: hsl(340 65% 48%) }
 .nuppdoc-annotation[data-annotation="jit"] { --nuppdoc-badge-color: hsl(52 70% 38%) }
-.nuppdoc-annotation[data-annotation="aot"] { --nuppdoc-badge-color: hsl(93 55% 38%) }
+.nuppdoc-annotation[data-annotation="gpu"] { --nuppdoc-badge-color: hsl(93 55% 38%) }
 
 .nuppdoc-home-shell {
     display: block;

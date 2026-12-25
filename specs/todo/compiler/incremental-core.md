@@ -162,13 +162,16 @@ order of declarations, which is what holds R3.
   a typed accessor per child, so a pass still reads `If.cond(tree, node)` by
   name and a field belonging to another kind is still not readable. The
   formatter, the language server and the checker read syntax only through the
-  accessors.
+  accessors. Until the record tree is deleted, the accessors answer from it, and
+  the arrays are built only for a reader that asks for node indexes.
 - **Interning** is one pool per kind of value (strings, symbols, paths and
   effect paths), sharded by hash so workers intern without a global lock.
   Equality of interned values is an integer comparison.
 - **Types** are interned into arrays of tag and operand range, so type
   equality is an ID comparison. Whether a record satisfies a structural
-  interface is cached by the pair of their type IDs.
+  interface is cached by the pair of their type IDs. The checker compares
+  interned types by identity until worker tables are shared; reading types from
+  the arrays comes with `incr-bodies`.
 
 The checker moves onto these representations one layer at a time, behind the
 accessors, so each step leaves the repository working.
@@ -261,6 +264,7 @@ graph TD
   subgraph phase_incr_declarations["incr-declarations Check one declaration at a time"]
     incr_signatures["incr-signatures Build parse, declarations and signature queries (R2)"]
     incr_facts["incr-facts Key facts apart from signatures (R1)"]
+    incr_warm_check["incr-warm-check Check a warm check against a fresh one after random edits (R1, R2)"]
     incr_bodies["incr-bodies Check bodies per function on workers (R1, R3)"]
   end
   subgraph phase_incr_memory["incr-memory Free working sets and map the cache"]
@@ -281,7 +285,8 @@ graph TD
   incr_syntax --> incr_types
   incr_types --> incr_signatures
   incr_signatures --> incr_facts
-  incr_facts --> incr_bodies
+  incr_facts --> incr_warm_check
+  incr_warm_check --> incr_bodies
   incr_bodies --> incr_scratch
   incr_scratch --> incr_mapped_file
   incr_mapped_file --> incr_disk_cache
@@ -298,10 +303,10 @@ graph TD
     - Depends on spec: `editions-and-migration`
     - Each kind is one file under `src/nupp/compiler/queries/`, and the generator writes the kind numbering, the engine's dispatch `switch` and the record codec table from them, with no lookup by name at run time.
     - A test fixture kind is added by a diff that touches only its file, `kinds.list` and its test, and the completeness test fails when a kind lacks a codec, a content key or an engine case.
-  - [ ] `incr-engine-core` Validate, recompute and cut off per entry (R1, R3)
+  - [x] `incr-engine-core` Validate, recompute and cut off per entry (R1, R3)
     - In-process tests show that an unchanged input reruns nothing, that a result equal to its last value stops invalidation at that entry, and that a recursive group reaches one fixed point.
     - The engine's written records are byte-identical from a one-worker and a sixteen-worker run of the same session.
-  - [ ] `incr-timing` Report queries in `nupp check --json` (R7)
+  - [x] `incr-timing` Report queries in `nupp check --json` (R7)
     - `timing.queries` gives reran and reused counts by kind and `timing.slowest` the slowest queries by kind and key, `--schema` describes both, and `timing.compiledModules` counts modules with any query that reran.
 - [ ] `incr-flat` Flatten the front half's data (**PHASE**)
   - [ ] `incr-intern` Intern through sharded pools (R4)
@@ -309,15 +314,19 @@ graph TD
   - [ ] `incr-tokens` Lex into parallel token arrays (R4)
     - The lexer writes kind and start offset arrays with trivia tokens, and reprinting every `.nupp` file in the repository from its tokens gives its bytes back.
   - [ ] `incr-syntax` Parse into postorder syntax arrays (R4, R6)
-    - Productions are declared under `src/nupp/compiler/syntax/productions/`, the generator writes the node builders and accessors, and the formatter, the language server and the checker read syntax only through the accessors.
+    - Productions are declared under `src/nupp/compiler/syntax/productions/`, the generator writes the node builders and accessors, and the formatter, the language server and the checker read syntax only through the accessors, which may answer from the record tree until `incr-delete-record-syntax`.
     - `nupp fmt` over the repository is byte-identical before and after, and the phase PR records bytes per syntax node for the compiler's own sources before and after.
   - [ ] `incr-types` Intern types into flat arrays (R4)
-    - Type equality is an ID comparison, structural conformance is cached by the pair of type IDs, and the checker's suites pass on the flat types.
+    - Every type has a 32-bit ID that two types share exactly when they are the same type, across tables and runs; type equality across tables is an ID comparison; structural conformance is cached by the pair of type IDs; and the checker's suites pass.
 - [ ] `incr-declarations` Check one declaration at a time (**PHASE**)
   - [ ] `incr-signatures` Build parse, declarations and signature queries (R2)
     - Signatures are computed from syntax and named signatures alone, every body is checked against immutable signatures, and a body that tries to shape an exported signature is a diagnostic.
   - [ ] `incr-facts` Key facts apart from signatures (R1)
     - A body edit that makes a function allocate reruns only the bodies that read its `allocates` fact, and an in-process test shows a caller that read only the signature keeps its result.
+  - [ ] `incr-warm-check` Check a warm check against a fresh one after random edits (R1, R2)
+    - The check writes a project of a few small modules in memory, applies random edits that rename a field, change a field's type, swap a type for another module's of the same name, and add or drop an import, at one, two and three modules' distance from the reader, and after each compares the warm check's diagnostics with a fresh one's, in process.
+    - With either of the two stale checks of [#808](https://github.com/nupp-lang/nupp/pull/808) put back, the check fails in at least nine of ten runs with different seeds.
+    - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
   - [ ] `incr-bodies` Check bodies per function on workers (R1, R3)
     - Body queries run on worker threads against immutable signatures and facts, and diagnostics are byte-identical at one and at sixteen workers.
     - After the private body edit in `bench/compiler-reuse/edits.py`, `timing.queries` shows one body query rerun and no signature or facts change, and after its layout edit only the declarations that read the reordered type's signature rerun.
@@ -334,3 +343,4 @@ graph TD
     - The module-keyed graph in `project/incremental.nupp`, the module records in `project/edges.nupp`, `project/interfaceimage.nupp`, `project/preludecache.nupp` and the per-module diagnostics in `checks.buf` are gone, and nothing refers to them.
   - [ ] `incr-delete-record-syntax` Delete the record-tree syntax (R8)
     - `syntax/cst.nupp`'s record tree and the record token stream are gone, and `./bin/nupp duplicates` over `src/nupp/compiler/queries/`, `syntax/` and `project/` reports no duplication that should be shared.
+    - The parser writes the postorder arrays through the generated builders, and the accessors read them.

@@ -4,8 +4,8 @@ order: 90
 
 # Modules
 
-A declared module is one real source file and one real Lua module. The first
-declaration gives its canonical name, and `export` defines its public surface:
+A declared module occupies one `.nupp` file. The `module` declaration gives
+it a name, and `export` makes a declaration available to callers.
 
 ```nupp
 --[[
@@ -20,7 +20,7 @@ export record Point
     y: Coordinate
 end
 
-export const originName: string = "origin"
+export const originname: string = "origin"
 
 export function origin(): Point
     return Point(x = 0, y = 0)
@@ -52,7 +52,7 @@ takes precedence: each of them reports `NUPP1002` naming the other, whether or
 not they carry a `module` line.
 
 Module segments use luacase: lowercase words run together, such as
-`nupp.runtime.hotreload` and `nupp.workers.native`.
+`geom.shapes` and `app.imagecodec`.
 
 ## Exports and privacy
 
@@ -105,7 +105,7 @@ module below it. Public modules can use and wrap their own internal modules;
 the implementation types of a public return value do not make the public
 import illegal.
 
-This is a checked API boundary. Dynamic or shadowed Lua `require` remains
+This is a checked API boundary. A dynamic or shadowed `require` remains
 unchecked; it is not an access-control sandbox.
 
 A module with children lives in `name/init.nupp`. Keeping `name.nupp` beside
@@ -114,14 +114,14 @@ in a single named file until it acquires children.
 
 ## Explicit imports
 
-`require` stays the explicit, Lua-shaped import:
+Use `require` to import a module by name.
 
 ```nupp:fragment
 module app.main
 
 const shapes = require("geom.shapes")
 
-export function makePoint(): shapes.Point
+export function makepoint(): shapes.Point
     return shapes.Point(x = 1, y = 2)
 end
 ```
@@ -154,7 +154,7 @@ local answer: number = mathutil.double(21)
 Brace selection imports several values without repetitive field reads:
 
 ```nupp:fragment
-const {origin, originName as label} = require("geom.shapes")
+const {origin, originname as label} = require("geom.shapes")
 ```
 
 `as` changes the local binding name. The syntax is the same generic shallow
@@ -178,7 +178,7 @@ An erased type selection is available for declared modules:
 ```nupp:fragment
 const {
     type Point as ShapePoint,
-    origin as makeOrigin,
+    origin as makeorigin,
 } = require("geom.shapes")
 ```
 
@@ -213,7 +213,7 @@ to `any`. The facility is generic, so dependency roots such as
 A lexical binding wins:
 
 ```nupp:fragment
-local tecs = makeTestDouble()
+local tecs = stub()
 tecs.world.query -- ordinary field access on the test double
 ```
 
@@ -221,27 +221,15 @@ Language intrinsics such as `own.pin`, `own.borrow`, `types.sizeof`, and
 `types` keep their compiler meaning and are reserved against module or
 export collisions.
 
-Qualified access is lazy at the module boundary, not at every field access. Each
-selected module becomes one hidden direct import in the containing Lua chunk,
-and repeated source accesses reuse it:
-
-```lua:norun
-local __nuppModule = require("bytes.span")
-return __nuppModule.fromcarray(pointer, count)
-```
-
-There is no per-call loader, proxy, metatable guard, or injected helper. A
-module removed with dead code is not selected; a live reference loads once when
-its containing module initializes, and Lua's `require` cache owns reuse. Use an
-explicit dynamic `require` when runtime-first-use loading is genuinely needed. A
-qualified type path creates no runtime import when it is used only as a type.
+A qualified reference to a module value creates a direct import. Repeated
+references in the same file share that import. The selected module loads
+when the importing module initializes. A type-only reference requires no
+runtime import.
 
 ## Grouped checking and cycles
 
-The compiler derives the static dependency graph and checks mutually dependent
-modules as a group. This is generic project behavior, not a special standard
-library mode and not a source keyword. Files keep separate lexical scopes,
-generated chunks, caches, and Lua module identities.
+The compiler checks mutually dependent modules as a group. Each file
+keeps its own lexical scope, cache and module identity.
 
 Before checking bodies, the group publishes written exported type and function
 signatures. Mutually referring exported types and functions therefore keep their
@@ -253,8 +241,8 @@ real types instead of degrading to `any`:
 module a
 const b = require("b")
 
-export function fromA(value: integer): integer
-    return b.fromB(value)
+export function froma(value: integer): integer
+    return b.fromb(value)
 end
 ```
 
@@ -262,12 +250,12 @@ end
 module b
 const a = require("a")
 
-export function fromB(value: integer): integer
+export function fromb(value: integer): integer
     return value + 1
 end
 
-export function throughA(value: integer): integer
-    return a.fromA(value)
+export function througha(value: integer): integer
+    return a.froma(value)
 end
 ```
 
@@ -300,8 +288,7 @@ checked together.
 
 ## Migrating a table-shaped module
 
-Existing Lua-shaped modules keep working. A file that builds a table and returns
-it needs no change:
+A module can build a table and return it directly.
 
 ```nupp
 local shapes = {}
@@ -320,7 +307,7 @@ return shapes
 
 Such a file does not gain declared-module cycle behavior or qualified namespace
 access. Qualified paths resolve only declared modules, so migration stays
-explicit and cannot accidentally reinterpret an arbitrary Lua table as a package
+explicit and cannot accidentally reinterpret an arbitrary table as a package
 tree.
 
 `export = value` adopts a declared identity without an internal rewrite:
@@ -344,8 +331,8 @@ export = shapes
 
 The value is evaluated once and becomes the module value itself, preserving
 table identity, mutable fields, and callable metatables. It adds no loader,
-proxy, field copy, or wrapper to exported calls, and it keeps ordinary Lua
-initialization, which leaves it unchecked across an active cycle.
+proxy, field copy, or wrapper to exported calls, and preserves initialization order. Avoid reading the value
+from a module that is still initializing.
 
 The two forms do not mix for anything that carries a runtime value. A module
 either exports its declarations, and the compiler builds the table, or it names

@@ -4,6 +4,6 @@ module greeting
 ---
 --- @param name who to greet
 --- @return the greeting
-export function forName(name: string): string
+export function hello(name: string): string
     return "Hello, " .. name .. "!"
 end

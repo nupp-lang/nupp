@@ -174,7 +174,7 @@ end
 --- The identity an event type has in this runtime.
 ---
 --- Assigned once, the first time a bus, `id`, or `name` asks, from a counter
---- local to this Lua state. It is stable for the life of the state and is never
+--- local to this VM. It is stable for the life of the VM and is never
 --- a persistent or wire identity.
 --- @param event the event declaration
 --- @return its identity

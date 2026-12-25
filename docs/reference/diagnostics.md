@@ -132,7 +132,7 @@ that page:
 | Comptime types | [type-level-computation.md](../learn/language/types/comptime-types.md) | `NUPP2001` |
 | Constrained types | [constrained.md](../learn/language/types/constrained.md) | `NUPP2001`, `NUPP2013`, `NUPP2422` |
 | Derives | [derives.md](derives.md) | `NUPP2810` |
-| Editions | [build.md](../learn/projects/build.md#editions) | `NUPP2152` through `NUPP2156` |
+| Editions | [build.md](../learn/projects/build.md#editions) | `NUPP2152` through `NUPP2157` |
 | Effect contracts | [effects.md](../learn/language/effects.md) | `NUPP2112`, `NUPP2710`, `NUPP2711` |
 | File types | [file-types.md](../learn/language/file-types.md) | `NUPP1006`, `NUPP1008`, `NUPP2105`, `NUPP2106` |
 | Files | [](os.stat) | `NUPP2701` |
@@ -205,7 +205,6 @@ validates real output against it, so the two cannot drift.
 
 | Command | `--json` reports |
 | --- | --- |
-| `aot` | what every `@aot` function in one file lowered to |
 | `ast` | the lossless syntax tree |
 | `bc` | the bytecode of one file, instruction by instruction |
 | `build` | diagnostics, the target, and every path written |
@@ -297,6 +296,7 @@ different project.
    rather than a wall of progress text.
 7. Read `timing.compiledModules` and `timing.slowest` when a check of an
    unchanged project is slower than expected. `compiledModules = 0` is the
-   authoritative answer that nothing was redone, and `slowest` ranks modules by
-   time actually spent either way, since confirming that a cache entry is still
-   valid costs time too.
+   authoritative answer that nothing was redone, `timing.queries` gives each
+   query kind's reran and reused counts, and `slowest` ranks modules by time
+   actually spent either way, each named by its query's kind and key, since
+   confirming that a cache entry is still valid costs time too.

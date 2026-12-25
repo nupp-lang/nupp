@@ -1,6 +1,6 @@
 local span = require("bytes.span")
 
-@aot(target = "gpu")
+@gpu
 local function heavy(
     exclusive output: span.WriteSpan<float>,
     borrows input: span.Span<float>,

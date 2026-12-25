@@ -371,7 +371,7 @@ end
 --- [](Statement.close), and cannot outlive its connection.
 ---
 --- Parameters are numbered from one, as SQLite numbers them, and so are
---- columns, as a Lua sequence is.
+--- columns, as a sequence is.
 export record Statement is own.Closeable
     @private handle: contracts.Statement?
     @private guard: Guard

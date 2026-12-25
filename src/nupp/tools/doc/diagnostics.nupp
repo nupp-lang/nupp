@@ -78,7 +78,7 @@ local function section(
     if entry.aot then
         out[
             #out + 1
-        ] = "This applies only to a build target whose `aot` policy compiles `@aot` "
+        ] = "This applies only to a build target whose `aot` policy compiles `@gpu` "
             .. "functions, which is every policy but `off`."
         out[#out + 1] = ""
     end

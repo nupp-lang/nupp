@@ -148,7 +148,7 @@ packages = {
       closed = true,
       inputs = {"src", "tests/helpers", "tests/fixtures/serializer"},
       compiled = "src",
-      commands = {"sh", "luajit"},
+      commands = {"sh", "cc"},
    },
 }
 ```
@@ -231,7 +231,7 @@ A test is a function on the table a suite returns:
 local test = assert
 local M = {}
 
-function M.narrowsOnIs()
+function M.narrowing()
    local got = checkOf("local s: string | number = 'x' if s is string then end")
    test.eq(got, "")
 end
@@ -240,7 +240,7 @@ return M
 ```
 
 `assert` is a callable table and a shipped module. Calling it returns every
-argument when the first is truthy and keeps Lua's error behavior otherwise.
+argument when the first is truthy and raises an error otherwise.
 
 `test.eq`, `test.ne`, `test.matches`, and `test.raises` include the
 relevant values in failures. Long and multiline values use a block layout,
@@ -298,7 +298,7 @@ The runner publishes the directory only after the producer succeeds:
 
 ```lua:norun
 local path, manifest, reused = test.suite.fixture("parser-9d30c2-linux-x64", function(dir)
-   buildParser(dir)
+   buildparser(dir)
    return { executable = "parser" }
 end)
 
@@ -391,7 +391,7 @@ function M.afterAll()
    -- once, even when beforeAll fails
 end
 
-function M.opensAConnection()
+function M.connect()
    -- test body
 end
 
@@ -417,11 +417,11 @@ module tests.arithmetictest
 local fixture = tests.tools.test.fixtures.nuppfixture
 local test = assert
 
-export function addsNumbers(): nil
+export function addition(): nil
     test.eq(20 + 22, 42)
 end
 
-export function requiresNuppProjectModules(): nil
+export function imports(): nil
     test.eq(fixture.answer, 42)
 end
 ```
@@ -493,13 +493,13 @@ a summary plus a record per test:
   "failed": 0,
   "durationMs": 41230.5,
   "tests": [
-    {"suite": "checktest", "name": "narrowsOnIs", "status": "passed",
+    {"suite": "checktest", "name": "narrowing", "status": "passed",
      "durationMs": 12.4}
   ],
   "suites": [
     {"suite": "checktest", "durationMs": 431.2, "loadMs": 18.6,
      "hooksMs": 0, "casesMs": 412.6, "tests": 37,
-     "slowestCase": "narrowsOnIs", "slowestCaseMs": 12.4, "shard": 3}
+     "slowestCase": "narrowing", "slowestCaseMs": 12.4, "shard": 3}
   ],
   "shards": [
     {"index": 3, "specs": ["checktest", "lexertest"], "durationMs": 1204.7,

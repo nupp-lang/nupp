@@ -393,6 +393,8 @@
 
 .nuppdoc-showcase-visual pre {
   margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   padding: 1.2rem 1.35rem;
   border-radius: 6px;
 }

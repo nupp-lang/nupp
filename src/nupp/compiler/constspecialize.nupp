@@ -112,7 +112,7 @@ local function candidate(node: any, filename: string): any?
         identity = stableIdentity,
         filename = filename,
         name = node.name.text,
-        requiredAot = node.body.aotRequired == true,
+        gpuKernel = node.body.gpuKernel == true,
         binders = binders,
         specializations = {},
         byKey = {},
@@ -146,8 +146,8 @@ local function byKey(a: any, b: any): boolean
 end
 
 local function byPriority(a: any, b: any): boolean
-    if a.requiredAot ~= b.requiredAot then
-        return a.requiredAot == true
+    if a.gpuKernel ~= b.gpuKernel then
+        return a.gpuKernel == true
     end
 
     return a.key < b.key
@@ -309,7 +309,7 @@ export function collectCalls(result: any, filename: string, candidates: {[any]: 
                 ),
                 calls = {},
                 owner = owner,
-                requiredAot = owner.requiredAot,
+                gpuKernel = owner.gpuKernel,
             }
             owner.byKey[key] = specialization
             owner.specializations[#owner.specializations + 1] = specialization

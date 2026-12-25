@@ -58,6 +58,7 @@ export const NEW_CELL: uint64 = 101ULL
 export const GET_CELL: uint64 = 102ULL
 export const SET_CELL: uint64 = 103ULL
 export const GET_UPVAL: uint64 = 104ULL
+export const TYPED_YIELD_V: uint64 = 182ULL
 export const DATA_GET: uint64 = 244ULL
 export const DATA_PUT: uint64 = 245ULL
 export const DATA_NEW: uint64 = 246ULL
@@ -437,7 +438,7 @@ export function shape(op: uint64): uint64
         return 0x402003000ULL
     elseif op == 181ULL then -- TYPED_REDUCE_F64X2_ADD
         return 0x402003000ULL
-    elseif op == 182ULL then -- TYPED_YIELD_V
+    elseif op == TYPED_YIELD_V then
         return 0x3006ULL
     elseif op == 183ULL then -- TYPED_AWAIT_V
         return 0x3002ULL

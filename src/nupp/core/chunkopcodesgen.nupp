@@ -59,8 +59,9 @@ local function shape(description: any): integer
     return bits
 end
 
--- The typed opcodes the runtime names (chunk admission reads ENTER).
-const NAMED_TYPED: {[string]: boolean} = {TYPED_ENTER = true}
+-- The typed opcodes the runtime names: chunk admission reads ENTER, and a
+-- checkpoint the YIELD.V a typed frame stopped at.
+const NAMED_TYPED: {[string]: boolean} = {TYPED_ENTER = true, TYPED_YIELD_V = true}
 
 -- Every opcode the core's handlers run, with its recipe, by id.
 local function described(): {any}

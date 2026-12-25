@@ -4,7 +4,7 @@ local span = require("bytes.span")
 
 -- GPU kernels need 32-bit storage, so the GPU forms read the same bytes as
 -- little-endian uint32 words: weight k is byte k % 4 of word k / 4.
-@aot(target = "gpu")
+@gpu
 local function q8(
     exclusive output: span.WriteSpan<float>,
     borrows weights: span.Span<uint32>,
@@ -69,7 +69,7 @@ local function q8Cpu(
 end
 
 -- Weight k of the packed int4 form is nibble k % 8 of word k / 8.
-@aot(target = "gpu")
+@gpu
 local function q4(
     exclusive output: span.WriteSpan<float>,
     borrows weights: span.Span<uint32>,

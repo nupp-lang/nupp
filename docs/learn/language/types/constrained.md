@@ -115,9 +115,8 @@ value is not established as ShiftCount
 For `ShiftCount` the test is that the value is integral and lies between 0 and
 31.
 
-The integrality test is not decoration. `type(x) == "number"` is all Lua's own
-test says, and an integer base says more than that: without it a fraction inside
-the bounds would pass, and so would an infinity and a NaN.
+`type(x) == "number"` also accepts fractions. An integer range requires
+both an integral value and a value inside its inclusive bounds.
 
 An admission the compiler did discharge costs nothing at all. Writing one around
 a value that is already proved is deliberate rather than an error, because a

@@ -12,9 +12,9 @@
 -- `:refused`, and is held to that: it has to report an error, or it has stopped
 -- demonstrating what the prose around it says it does.
 --
--- An `@aot` example claims more than that it checks: that the function compiles
+-- A `@gpu` example claims more than that it checks: that the function compiles
 -- ahead of time. So it is lowered as well, the way `nupp check` lowers for a target
--- that compiles `@aot` code, and what lowering refuses is an error like any other.
+-- that compiles `@gpu` code, and what lowering refuses is an error like any other.
 --
 -- ```nupp:fragment
 -- ```nupp:refused

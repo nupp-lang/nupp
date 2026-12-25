@@ -17,7 +17,7 @@ local struct EscapeValue
     escaped: uint32
 end
 
-@aot(target = "gpu")
+@gpu
 local function generatedMandelbrot(
     exclusive escapes: span.WriteSpan<EscapeValue>,
     borrows points: span.Span<PointValue>,

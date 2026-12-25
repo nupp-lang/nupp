@@ -10,8 +10,7 @@ mask:
 local array = table.Array
 local span = bytes.span
 
-@aot
-local function countQuotes(borrows source: span.Span<uint8>): uint32
+local function quotes(borrows source: span.Span<uint8>): uint32
     local species = simd.species(array.uint8)
     local found: uint32 = 0
     for at, active in species:over(#source) do
@@ -22,14 +21,11 @@ end
 ```
 
 Loads are span-checked, inactive tail lanes read as zero, and `bits()` maps the
-first logical lane to bit zero. A vector and a mask have no boxed Lua
-representation in compiled code, where they are registers. In a body running
-as ordinary Lua a preferred species is one lane wide, so a vector is a number
-and a mask a boolean, and a fixed species `simd.species(array.float, 4)` is
-its four lanes, so a vector is a table of four numbers and a mask of four
-booleans. `simd.vectors` is the species where there are vector registers and
-nil where there are none, for a kernel that keeps a hand-written scalar loop
-of its own.
+first logical lane to bit zero. In the scalar implementation a preferred
+species is one lane wide, so a vector is a number and a mask is a boolean.
+A fixed species such as `simd.species(array.float, 4)` keeps its four lanes.
+Use `simd.vectors` to select a separate scalar loop when vector registers
+are unavailable.
 
 Use explicit vectors when SIMD execution is part of the algorithm: shuffles,
 transposes, prefix scans, fixed-tree reductions, gathers, compress, expand, or
@@ -175,8 +171,7 @@ end
 --- `float64`, or from an element witness and the initial value --
 --- `pairwisesum(array.float, 0.0)` -- which accumulates in the `float32` or
 --- `float64` the witness names. An integer reducer always names its element
---- with its witness, because an `int32` and a `uint32` are the same Lua
---- number.
+--- with its witness to distinguish signed and unsigned values.
 --- @export
 local reducer: {
     orderedsum: function(initial: number): simd.OrderedSum<float64>
@@ -302,11 +297,11 @@ record simd.OrderedSum<T is float32 | float64> is simd.Reducer<T>
     @private total: number
     @private round: function(number): number
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -338,11 +333,11 @@ record simd.PairwiseSum<T is float32 | float64> is simd.Reducer<T>
     @private count: integer
     @private round: function(number): number
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -394,7 +389,7 @@ end
 
 --- A floating-point sum whose named contract permits reassociation.
 ---
---- Ordinary Lua has no lane width to exploit, so its executable reference uses
+--- The scalar implementation uses
 --- a left fold. Native lowering may use several accumulators.
 ---
 --- `T` is the element it accumulates in: `float64` is binary64, and `float32`
@@ -405,11 +400,11 @@ record simd.AlgebraicSum<T is float32 | float64> is simd.Reducer<T>
     @private total: number
     @private round: function(number): number
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -457,11 +452,11 @@ record simd.CompensatedSum<T is float32 | float64> is simd.Reducer<T>
     @private compensation: number
     @private round: function(number): number
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -499,11 +494,11 @@ record simd.OrderedProduct<T is float32 | float64> is simd.Reducer<T>
     @private total: number
     @private round: function(number): number
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -535,11 +530,11 @@ record simd.PairwiseProduct<T is float32 | float64> is simd.Reducer<T>
     @private count: integer
     @private round: function(number): number
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -599,11 +594,11 @@ record simd.AlgebraicProduct<T is float32 | float64> is simd.Reducer<T>
     @private total: number
     @private round: function(number): number
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -635,11 +630,11 @@ record simd.OrderedDot<T is float32 | float64> is simd.Reducer<T>
     @private total: number
     @private round: function(number): number
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, left: T | simd.Vector<T, S>, right: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(left) or lanesOf(right)
         if n ~= nil then
@@ -671,11 +666,11 @@ record simd.PairwiseDot<T is float32 | float64> is simd.Reducer<T>
     @private sum: simd.PairwiseSum<T>
     @private round: function(number): number
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, left: T | simd.Vector<T, S>, right: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(left) or lanesOf(right)
         if n ~= nil then
@@ -701,18 +696,18 @@ end
 --- `T` is the element it accumulates in: `float64` is binary64, and `float32`
 --- is binary32, each contribution and every operation's result rounded as
 --- `math.f32` rounds them.
---- Ordinary Lua rounds each product before adding it; native lowering may
+--- The scalar implementation rounds each product before adding it. Native code may
 --- fuse the two.
 --- @export
 record simd.AlgebraicDot<T is float32 | float64> is simd.Reducer<T>
     @private total: number
     @private round: function(number): number
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, left: T | simd.Vector<T, S>, right: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(left) or lanesOf(right)
         if n ~= nil then
@@ -856,17 +851,17 @@ end) as any
 
 --- Fixed-width reducers name their element with its array witness, as a species
 --- does. Their initial value participates in the fold. Narrow storage loads contribute
---- to i32 or u32; i64 and u64 never pass through a Lua double.
+--- to i32 or u32; i64 and u64 never pass through a double.
 --- @export
 record simd.WrappingSum<T is int32 | uint32 | int64 | uint64> is simd.Reducer<T>
     @private total: T
     @private operation: function(T, T): T
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -892,11 +887,11 @@ record simd.WrappingProduct<T is int32 | uint32 | int64 | uint64> is simd.Reduce
     @private total: T
     @private operation: function(T, T): T
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -922,11 +917,11 @@ record simd.AndBits<T is int32 | uint32 | int64 | uint64> is simd.Reducer<T>
     @private total: T
     @private operation: function(T, T): T
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -952,11 +947,11 @@ record simd.OrBits<T is int32 | uint32 | int64 | uint64> is simd.Reducer<T>
     @private total: T
     @private operation: function(T, T): T
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -982,11 +977,11 @@ record simd.XorBits<T is int32 | uint32 | int64 | uint64> is simd.Reducer<T>
     @private total: T
     @private operation: function(T, T): T
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -1194,11 +1189,11 @@ end
 record simd.Any is simd.Reducer<boolean>
     @private total: boolean
 
-    --- `active` selects the lanes of a mask that contribute, each lane's truth
-    --- in lane order, as one masked contribution per iteration of the `do`
-    --- block around it. As ordinary Lua a preferred species is one lane wide,
-    --- so both masks are booleans; a fixed species contributes its lanes in
-    --- order, each under its own lane of `active`.
+    --- `active` selects the lanes of a mask that contribute, each lane's truth in lane
+    --- order, as one masked contribution per iteration of the `do` block around it. In
+    --- the scalar implementation, a preferred species is one lane wide, so both masks
+    --- are booleans; a fixed species contributes its lanes in order, each under its own
+    --- lane of `active`.
     function add<T, S>(self, value: boolean | simd.Mask<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -1229,11 +1224,11 @@ end
 record simd.All is simd.Reducer<boolean>
     @private total: boolean
 
-    --- `active` selects the lanes of a mask that contribute, each lane's truth
-    --- in lane order, as one masked contribution per iteration of the `do`
-    --- block around it. As ordinary Lua a preferred species is one lane wide,
-    --- so both masks are booleans; a fixed species contributes its lanes in
-    --- order, each under its own lane of `active`.
+    --- `active` selects the lanes of a mask that contribute, each lane's truth in lane
+    --- order, as one masked contribution per iteration of the `do` block around it. In
+    --- the scalar implementation, a preferred species is one lane wide, so both masks
+    --- are booleans; a fixed species contributes its lanes in order, each under its own
+    --- lane of `active`.
     function add<T, S>(self, value: boolean | simd.Mask<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -1264,11 +1259,11 @@ end
 record simd.Count is simd.Reducer<uint64>
     @private total: uint64
 
-    --- `active` selects the lanes of a mask that contribute, each lane's truth
-    --- in lane order, as one masked contribution per iteration of the `do`
-    --- block around it. As ordinary Lua a preferred species is one lane wide,
-    --- so both masks are booleans; a fixed species contributes its lanes in
-    --- order, each under its own lane of `active`.
+    --- `active` selects the lanes of a mask that contribute, each lane's truth in lane
+    --- order, as one masked contribution per iteration of the `do` block around it. In
+    --- the scalar implementation, a preferred species is one lane wide, so both masks
+    --- are booleans; a fixed species contributes its lanes in order, each under its own
+    --- lane of `active`.
     function add<T, S>(self, value: boolean | simd.Mask<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -1303,11 +1298,11 @@ end
 record simd.IntegerMin<T is int32 | uint32 | int64 | uint64> is simd.Reducer<T>
     @private best: T
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -1347,14 +1342,13 @@ record simd.IntegerArgMin<T is int32 | uint32 | int64 | uint64> is simd.Reducer<
     @private position: integer
     @private count: integer
 
-    --- `active` selects the lanes of a vector that are candidates, in lane
-    --- order, as one masked contribution per iteration of the `do` block
-    --- around it. Lane `i` of the vector has logical position `base + i`, where
-    --- `base` advances by the species' lane count for every vector contribution
-    --- and by one for every scalar one, whether or not a lane was active. As
-    --- ordinary Lua a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its
-    --- lanes in order, each taking a position.
+    --- `active` selects the lanes of a vector that are candidates, in lane order, as
+    --- one masked contribution per iteration of the `do` block around it. Lane `i` of
+    --- the vector has logical position `base + i`, where `base` advances by the
+    --- species' lane count for every vector contribution and by one for every scalar
+    --- one, whether or not a lane was active. In the scalar implementation, a preferred
+    --- species is one lane wide, so the vector is that lane's value and the mask a
+    --- boolean; a fixed species contributes its lanes in order, each taking a position.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -1391,11 +1385,11 @@ end
 record simd.IntegerMax<T is int32 | uint32 | int64 | uint64> is simd.Reducer<T>
     @private best: T
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -1435,14 +1429,13 @@ record simd.IntegerArgMax<T is int32 | uint32 | int64 | uint64> is simd.Reducer<
     @private position: integer
     @private count: integer
 
-    --- `active` selects the lanes of a vector that are candidates, in lane
-    --- order, as one masked contribution per iteration of the `do` block
-    --- around it. Lane `i` of the vector has logical position `base + i`, where
-    --- `base` advances by the species' lane count for every vector contribution
-    --- and by one for every scalar one, whether or not a lane was active. As
-    --- ordinary Lua a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its
-    --- lanes in order, each taking a position.
+    --- `active` selects the lanes of a vector that are candidates, in lane order, as
+    --- one masked contribution per iteration of the `do` block around it. Lane `i` of
+    --- the vector has logical position `base + i`, where `base` advances by the
+    --- species' lane count for every vector contribution and by one for every scalar
+    --- one, whether or not a lane was active. In the scalar implementation, a preferred
+    --- species is one lane wide, so the vector is that lane's value and the mask a
+    --- boolean; a fixed species contributes its lanes in order, each taking a position.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -1499,11 +1492,11 @@ end
 record simd.PropagatingMin<T is float32 | float64> is simd.Reducer<T>
     @private best: number
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -1548,14 +1541,13 @@ record simd.PropagatingArgMin<T is float32 | float64> is simd.Reducer<integer>
     @private position: integer
     @private count: integer
 
-    --- `active` selects the lanes of a vector that are candidates, in lane
-    --- order, as one masked contribution per iteration of the `do` block
-    --- around it. Lane `i` of the vector has logical position `base + i`, where
-    --- `base` advances by the species' lane count for every vector contribution
-    --- and by one for every scalar one, whether or not a lane was active. As
-    --- ordinary Lua a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its
-    --- lanes in order, each taking a position.
+    --- `active` selects the lanes of a vector that are candidates, in lane order, as
+    --- one masked contribution per iteration of the `do` block around it. Lane `i` of
+    --- the vector has logical position `base + i`, where `base` advances by the
+    --- species' lane count for every vector contribution and by one for every scalar
+    --- one, whether or not a lane was active. In the scalar implementation, a preferred
+    --- species is one lane wide, so the vector is that lane's value and the mask a
+    --- boolean; a fixed species contributes its lanes in order, each taking a position.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -1599,11 +1591,11 @@ end) as any
 record simd.PropagatingMax<T is float32 | float64> is simd.Reducer<T>
     @private best: number
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -1648,14 +1640,13 @@ record simd.PropagatingArgMax<T is float32 | float64> is simd.Reducer<integer>
     @private position: integer
     @private count: integer
 
-    --- `active` selects the lanes of a vector that are candidates, in lane
-    --- order, as one masked contribution per iteration of the `do` block
-    --- around it. Lane `i` of the vector has logical position `base + i`, where
-    --- `base` advances by the species' lane count for every vector contribution
-    --- and by one for every scalar one, whether or not a lane was active. As
-    --- ordinary Lua a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its
-    --- lanes in order, each taking a position.
+    --- `active` selects the lanes of a vector that are candidates, in lane order, as
+    --- one masked contribution per iteration of the `do` block around it. Lane `i` of
+    --- the vector has logical position `base + i`, where `base` advances by the
+    --- species' lane count for every vector contribution and by one for every scalar
+    --- one, whether or not a lane was active. In the scalar implementation, a preferred
+    --- species is one lane wide, so the vector is that lane's value and the mask a
+    --- boolean; a fixed species contributes its lanes in order, each taking a position.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -1699,11 +1690,11 @@ end) as any
 record simd.NumberMin<T is float32 | float64> is simd.Reducer<T>
     @private best: number
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -1748,14 +1739,13 @@ record simd.NumberArgMin<T is float32 | float64> is simd.Reducer<integer>
     @private position: integer
     @private count: integer
 
-    --- `active` selects the lanes of a vector that are candidates, in lane
-    --- order, as one masked contribution per iteration of the `do` block
-    --- around it. Lane `i` of the vector has logical position `base + i`, where
-    --- `base` advances by the species' lane count for every vector contribution
-    --- and by one for every scalar one, whether or not a lane was active. As
-    --- ordinary Lua a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its
-    --- lanes in order, each taking a position.
+    --- `active` selects the lanes of a vector that are candidates, in lane order, as
+    --- one masked contribution per iteration of the `do` block around it. Lane `i` of
+    --- the vector has logical position `base + i`, where `base` advances by the
+    --- species' lane count for every vector contribution and by one for every scalar
+    --- one, whether or not a lane was active. In the scalar implementation, a preferred
+    --- species is one lane wide, so the vector is that lane's value and the mask a
+    --- boolean; a fixed species contributes its lanes in order, each taking a position.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -1799,11 +1789,11 @@ end) as any
 record simd.NumberMax<T is float32 | float64> is simd.Reducer<T>
     @private best: number
 
-    --- `active` selects the lanes of a vector that contribute, in lane order,
-    --- as one masked contribution per iteration of the `do` block around it.
-    --- As ordinary Lua a preferred species is one lane wide, so the vector is
-    --- that lane's value and the mask a boolean; a fixed species contributes
-    --- its lanes in order, each under its own lane of the mask.
+    --- `active` selects the lanes of a vector that contribute, in lane order, as one
+    --- masked contribution per iteration of the `do` block around it. In the scalar
+    --- implementation, a preferred species is one lane wide, so the vector is that
+    --- lane's value and the mask a boolean; a fixed species contributes its lanes in
+    --- order, each under its own lane of the mask.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -1848,14 +1838,13 @@ record simd.NumberArgMax<T is float32 | float64> is simd.Reducer<integer>
     @private position: integer
     @private count: integer
 
-    --- `active` selects the lanes of a vector that are candidates, in lane
-    --- order, as one masked contribution per iteration of the `do` block
-    --- around it. Lane `i` of the vector has logical position `base + i`, where
-    --- `base` advances by the species' lane count for every vector contribution
-    --- and by one for every scalar one, whether or not a lane was active. As
-    --- ordinary Lua a preferred species is one lane wide, so the vector is that
-    --- lane's value and the mask a boolean; a fixed species contributes its
-    --- lanes in order, each taking a position.
+    --- `active` selects the lanes of a vector that are candidates, in lane order, as
+    --- one masked contribution per iteration of the `do` block around it. Lane `i` of
+    --- the vector has logical position `base + i`, where `base` advances by the
+    --- species' lane count for every vector contribution and by one for every scalar
+    --- one, whether or not a lane was active. In the scalar implementation, a preferred
+    --- species is one lane wide, so the vector is that lane's value and the mask a
+    --- boolean; a fixed species contributes its lanes in order, each taking a position.
     function add<S>(self, value: T | simd.Vector<T, S>, active: simd.Mask<T, S>?): nil
         local n = lanesOf(value)
         if n ~= nil then
@@ -1932,7 +1921,7 @@ sealed interface simd.Vector<T, S>
     metamethod __mul: function(left: simd.Vector<T, S>, right: simd.Vector<T, S> | T): simd.Vector<T, S>
     metamethod __div: function(left: simd.Vector<T, S>, right: simd.Vector<T, S> | T): simd.Vector<T, S>
 
-    --- `%` and `//` are Lua's: the remainder takes the divisor's sign and the
+    --- For `%` and `//` the remainder takes the divisor's sign and the
     --- quotient rounds toward negative infinity, lane by lane, as `a - floor(a
     --- / b) * b` and `floor(a / b)` on a floating species and exactly on an
     --- integer one. An integer lane divided by zero returns zero, as `/` does,
@@ -2361,8 +2350,7 @@ end
 ----------------------------------------------------------------------------
 
 --[[
-Where a kernel runs as ordinary Lua -- under `aot = "off"`, in the retained body
-beside an emitted artifact, in a function that is not `@aot` -- the species
+In scalar execution the species
 `simd.species` returns is the one below, and the code generator routes every
 operator and method whose operand the checker typed as a vector or a mask
 through `simd.lane`. A preferred species is one lane wide, since there are no
@@ -3204,7 +3192,7 @@ local function convertLane(element: string, value: any): any
 end
 
 --- One lane's bits read as `element`.
---- @raises string for a 64-bit element, whose bits a Lua number cannot carry
+--- @raises string for a 64-bit element, whose bits a double cannot carry
 local function reinterpretLane(element: string, value: any): any
     if element == "float" then
         return math.f32.frombits(pattern("uint32", value))
@@ -3218,7 +3206,7 @@ local function reinterpretLane(element: string, value: any): any
     return wrap(element, value)
 end
 
---- The species object as ordinary Lua: one lane wide for a preferred species, N
+--- The scalar implementation of a species: one lane wide for a preferred species, N
 --- wide for a fixed one. Every method visits `lanes` lanes and returns through
 --- `make`, so the two forms share one body.
 local record LuaSpecies
@@ -3531,12 +3519,10 @@ end
 --- end
 --- ```
 ---
---- A kernel that wants a hand-written scalar loop instead, because a
---- species run as ordinary Lua is slower than plain Lua, asks
+--- A kernel with its own scalar loop asks
 --- `simd.vectors` for the species, which is nil where there are none.
 ---
---- The lane count is decided when the enclosing `@aot` function is lowered,
---- once per artifact tier. The argument must be one of the standard
+--- The argument must be one of the standard
 --- witnesses or an alias of one; the checker refuses any other expression.
 --- @export
 simd.species = (function(element: any, lanes: any): any
@@ -3598,7 +3584,7 @@ end
 local transpose: function<Rows...>(
     ...: Rows...
 ): unpackof Transposed(Rows..., simd.Vector<uint32, simd.Fixed<2>>, simd.Fixed<2>) = function(...: any): ...any
-    -- As ordinary Lua a preferred-species row is one lane, so the tile is
+    -- In the scalar implementation, a preferred-species row is one lane, so the tile is
     -- its own transpose; fixed-species rows are transposed lane by lane.
     local first = ...
     local n = lanesOf(first)
@@ -3743,7 +3729,7 @@ local function argLane(value: any, name: string): integer
     return position
 end
 
---- As ordinary Lua a preferred-species vector is one lane, which is the
+--- In the scalar implementation, a preferred-species vector is one lane, which is the
 --- reduction; a fixed-species vector is folded.
 --- @export
 function horizontal.orderedsum<T, S>(value: simd.Vector<T, S>): T
@@ -3754,7 +3740,7 @@ function horizontal.orderedsum<T, S>(value: simd.Vector<T, S>): T
     return value as T
 end
 
---- As ordinary Lua a preferred-species vector is one lane, which is the
+--- In the scalar implementation, a preferred-species vector is one lane, which is the
 --- reduction; a fixed-species vector is folded.
 --- @export
 function horizontal.pairwisesum<T, S>(value: simd.Vector<T, S>): T
@@ -3765,7 +3751,7 @@ function horizontal.pairwisesum<T, S>(value: simd.Vector<T, S>): T
     return value as T
 end
 
---- As ordinary Lua a preferred-species vector is one lane, which is the
+--- In the scalar implementation, a preferred-species vector is one lane, which is the
 --- reduction; a fixed-species vector is folded.
 --- @export
 function horizontal.algebraicsum<T, S>(value: simd.Vector<T, S>): T
@@ -3776,7 +3762,7 @@ function horizontal.algebraicsum<T, S>(value: simd.Vector<T, S>): T
     return value as T
 end
 
---- As ordinary Lua a preferred-species vector is one lane, which is the
+--- In the scalar implementation, a preferred-species vector is one lane, which is the
 --- reduction; a fixed-species vector is folded.
 --- @export
 function horizontal.orderedproduct<T, S>(value: simd.Vector<T, S>): T
@@ -3787,7 +3773,7 @@ function horizontal.orderedproduct<T, S>(value: simd.Vector<T, S>): T
     return value as T
 end
 
---- As ordinary Lua a preferred-species vector is one lane, which is the
+--- In the scalar implementation, a preferred-species vector is one lane, which is the
 --- reduction; a fixed-species vector is folded.
 --- @export
 function horizontal.pairwiseproduct<T, S>(value: simd.Vector<T, S>): T
@@ -3798,7 +3784,7 @@ function horizontal.pairwiseproduct<T, S>(value: simd.Vector<T, S>): T
     return value as T
 end
 
---- As ordinary Lua a preferred-species vector is one lane, which is the
+--- In the scalar implementation, a preferred-species vector is one lane, which is the
 --- reduction; a fixed-species vector is folded.
 --- @export
 function horizontal.algebraicproduct<T, S>(value: simd.Vector<T, S>): T
@@ -3809,7 +3795,7 @@ function horizontal.algebraicproduct<T, S>(value: simd.Vector<T, S>): T
     return value as T
 end
 
---- As ordinary Lua the vectors are one lane each, which is the product.
+--- In the scalar implementation, the vectors are one lane each, which is the product.
 --- @export
 function horizontal.ordereddot<T, S>(left: simd.Vector<T, S>, right: simd.Vector<T, S>): T
     if lanesOf(left) ~= nil then
@@ -3818,7 +3804,7 @@ function horizontal.ordereddot<T, S>(left: simd.Vector<T, S>, right: simd.Vector
     return ((left as any) * (right as any)) as T
 end
 
---- As ordinary Lua the vectors are one lane each, which is the product.
+--- In the scalar implementation, the vectors are one lane each, which is the product.
 --- @export
 function horizontal.pairwisedot<T, S>(left: simd.Vector<T, S>, right: simd.Vector<T, S>): T
     if lanesOf(left) ~= nil then
@@ -3827,7 +3813,7 @@ function horizontal.pairwisedot<T, S>(left: simd.Vector<T, S>, right: simd.Vecto
     return ((left as any) * (right as any)) as T
 end
 
---- As ordinary Lua the vectors are one lane each, which is the product.
+--- In the scalar implementation, the vectors are one lane each, which is the product.
 --- @export
 function horizontal.algebraicdot<T, S>(left: simd.Vector<T, S>, right: simd.Vector<T, S>): T
     if lanesOf(left) ~= nil then
@@ -3848,7 +3834,7 @@ end
 --- `propagatingmin` returns the canonical NaN when any lane is NaN, so its
 --- answer does not depend on how many lanes the target chose. `numbermin`
 --- returns the smallest lane that is not NaN, and the canonical NaN only when
---- every lane is. `-0` is the smaller zero under both. As ordinary Lua a
+--- every lane is. `-0` is the smaller zero under both. In the scalar implementation, a
 --- preferred-species vector is one lane, which is the reduction; a
 --- fixed-species vector is folded.
 --- @export
@@ -3860,7 +3846,7 @@ function horizontal.propagatingmin<T, S>(value: simd.Vector<T, S>): T
     return value as T
 end
 
---- As ordinary Lua a preferred-species vector is one lane, which is the
+--- In the scalar implementation, a preferred-species vector is one lane, which is the
 --- reduction; a fixed-species vector is folded.
 --- @export
 function horizontal.propagatingmax<T, S>(value: simd.Vector<T, S>): T
@@ -3871,7 +3857,7 @@ function horizontal.propagatingmax<T, S>(value: simd.Vector<T, S>): T
     return value as T
 end
 
---- As ordinary Lua a preferred-species vector is one lane, which is the
+--- In the scalar implementation, a preferred-species vector is one lane, which is the
 --- reduction; a fixed-species vector is folded.
 --- @export
 function horizontal.numbermin<T, S>(value: simd.Vector<T, S>): T
@@ -3882,7 +3868,7 @@ function horizontal.numbermin<T, S>(value: simd.Vector<T, S>): T
     return value as T
 end
 
---- As ordinary Lua a preferred-species vector is one lane, which is the
+--- In the scalar implementation, a preferred-species vector is one lane, which is the
 --- reduction; a fixed-species vector is folded.
 --- @export
 function horizontal.numbermax<T, S>(value: simd.Vector<T, S>): T
@@ -3903,10 +3889,10 @@ end
 --- `value:extract(horizontal.<name>ArgMin(value))` holds against the reduction
 --- of the same name.
 ---
---- A lane index rather than a lane and its value, because an AOT expression
---- returns a value and `extract` already spells the pair. As ordinary Lua a
---- preferred-species vector is one lane, which is the position; a fixed-species
---- vector is searched.
+--- A lane index rather than a lane and its value, because an AOT expression returns a
+--- value and `extract` already spells the pair. In the scalar implementation, a
+--- preferred-species vector is one lane, which is the position; a fixed-species vector
+--- is searched.
 --- @export
 function horizontal.propagatingargmin<T, S>(value: simd.Vector<T, S>): integer
     if lanesOf(value) ~= nil then
@@ -3916,7 +3902,7 @@ function horizontal.propagatingargmin<T, S>(value: simd.Vector<T, S>): integer
     return 1
 end
 
---- As ordinary Lua a preferred-species vector is one lane, which is the
+--- In the scalar implementation, a preferred-species vector is one lane, which is the
 --- position; a fixed-species vector is searched.
 --- @export
 function horizontal.propagatingargmax<T, S>(value: simd.Vector<T, S>): integer
@@ -3927,7 +3913,7 @@ function horizontal.propagatingargmax<T, S>(value: simd.Vector<T, S>): integer
     return 1
 end
 
---- As ordinary Lua a preferred-species vector is one lane, which is the
+--- In the scalar implementation, a preferred-species vector is one lane, which is the
 --- position; a fixed-species vector is searched.
 --- @export
 function horizontal.numberargmin<T, S>(value: simd.Vector<T, S>): integer
@@ -3938,7 +3924,7 @@ function horizontal.numberargmin<T, S>(value: simd.Vector<T, S>): integer
     return 1
 end
 
---- As ordinary Lua a preferred-species vector is one lane, which is the
+--- In the scalar implementation, a preferred-species vector is one lane, which is the
 --- position; a fixed-species vector is searched.
 --- @export
 function horizontal.numberargmax<T, S>(value: simd.Vector<T, S>): integer
@@ -3949,11 +3935,11 @@ function horizontal.numberargmax<T, S>(value: simd.Vector<T, S>): integer
     return 1
 end
 
---- The lanes of an integer vector summed, wrapping in the lane's own width: a
---- byte vector's sum wraps at a byte, as `simd.reducer.wrappingsum` wraps at
---- its element. Every association returns the same, so there is one name. As
---- ordinary Lua a preferred-species vector is one lane, which is the reduction;
---- a fixed-species vector is folded.
+--- The lanes of an integer vector summed, wrapping in the lane's own width: a byte
+--- vector's sum wraps at a byte, as `simd.reducer.wrappingsum` wraps at its element.
+--- Every association returns the same, so there is one name. In the scalar
+--- implementation, a preferred-species vector is one lane, which is the reduction; a
+--- fixed-species vector is folded.
 --- @export
 function horizontal.wrappingsum<T, S>(value: simd.Vector<T, S>): T
     if lanesOf(value) ~= nil then
@@ -3964,7 +3950,7 @@ function horizontal.wrappingsum<T, S>(value: simd.Vector<T, S>): T
 end
 
 --- The lanes of an integer vector multiplied, wrapping in the lane's width.
---- As ordinary Lua a preferred-species vector is one lane, which is the
+--- In the scalar implementation, a preferred-species vector is one lane, which is the
 --- reduction; a fixed-species vector is folded.
 --- @export
 function horizontal.wrappingproduct<T, S>(value: simd.Vector<T, S>): T
@@ -3976,7 +3962,7 @@ function horizontal.wrappingproduct<T, S>(value: simd.Vector<T, S>): T
 end
 
 --- The bitwise and of every lane of an integer vector.
---- As ordinary Lua a preferred-species vector is one lane, which is the
+--- In the scalar implementation, a preferred-species vector is one lane, which is the
 --- reduction; a fixed-species vector is folded.
 --- @export
 function horizontal.andbits<T, S>(value: simd.Vector<T, S>): T
@@ -3988,7 +3974,7 @@ function horizontal.andbits<T, S>(value: simd.Vector<T, S>): T
 end
 
 --- The bitwise or of every lane of an integer vector.
---- As ordinary Lua a preferred-species vector is one lane, which is the
+--- In the scalar implementation, a preferred-species vector is one lane, which is the
 --- reduction; a fixed-species vector is folded.
 --- @export
 function horizontal.orbits<T, S>(value: simd.Vector<T, S>): T
@@ -4000,7 +3986,7 @@ function horizontal.orbits<T, S>(value: simd.Vector<T, S>): T
 end
 
 --- The bitwise exclusive or of every lane of an integer vector.
---- As ordinary Lua a preferred-species vector is one lane, which is the
+--- In the scalar implementation, a preferred-species vector is one lane, which is the
 --- reduction; a fixed-species vector is folded.
 --- @export
 function horizontal.xorbits<T, S>(value: simd.Vector<T, S>): T
@@ -4012,7 +3998,7 @@ function horizontal.xorbits<T, S>(value: simd.Vector<T, S>): T
 end
 
 --- The smallest lane of an integer vector, by the element's signedness.
---- As ordinary Lua a preferred-species vector is one lane, which is the
+--- In the scalar implementation, a preferred-species vector is one lane, which is the
 --- reduction; a fixed-species vector is folded.
 --- @export
 function horizontal.integermin<T, S>(value: simd.Vector<T, S>): T
@@ -4024,7 +4010,7 @@ function horizontal.integermin<T, S>(value: simd.Vector<T, S>): T
 end
 
 --- The largest lane of an integer vector, by the element's signedness.
---- As ordinary Lua a preferred-species vector is one lane, which is the
+--- In the scalar implementation, a preferred-species vector is one lane, which is the
 --- reduction; a fixed-species vector is folded.
 --- @export
 function horizontal.integermax<T, S>(value: simd.Vector<T, S>): T
