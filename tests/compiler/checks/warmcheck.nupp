@@ -29,7 +29,7 @@ local EDITS = 6
 
 local FIELDS = {"x", "z", "width"}
 local TYPES = {"integer", "string", "boolean"}
-local LITERALS: {[string]: string} = {integer = "1", string = '"one"', boolean = "true"}
+local LITERALS: {[string]: string} = {integer = "1", string = "\"one\"", boolean = "true"}
 -- No directory of this name exists, so a session finds no files but the ones it is
 -- given and does not list the repository.
 local ROOT = "tests/compiler/checks/warmcheck.project"
@@ -69,7 +69,7 @@ local function declaring(name: string, point: any): string
 end
 
 local function import(project: any, file: string, target: string): string
-    return project.dropped[file] and "" or 'local source = require("' .. target .. '")'
+    return project.dropped[file] and "" or "local source = require(\"" .. target .. "\")"
 end
 
 -- A link holds what its source makes in a record of its own, so its readers reach
@@ -155,7 +155,7 @@ local function records(session: any): any
     for _, file in ipairs(FILES) do
         local path = ROOT .. "/" .. file .. ".nupp"
         local result = session.checkFile(path)
-        local surface = interfacehash.interface(result.moduleType, result.exports, nil, nil, file)
+        local surface = interfacehash.moduleInterface(result.moduleType, result.exports, nil, nil, file)
         kept[file] = {read = session.moduleDependencies(path), hash = surface.hash, reaches = surface.modules}
     end
 

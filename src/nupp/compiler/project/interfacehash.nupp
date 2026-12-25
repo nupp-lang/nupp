@@ -12,6 +12,7 @@ const {type ConstTerm} = require("nupp.compiler.types")
 const {type Type} = require("nupp.compiler.types")
 const {type Pack} = require("nupp.compiler.types")
 
+local T = require("nupp.compiler.types")
 local hash = require("nupp.compiler.hash")
 local stable = require("nupp.compiler.stable")
 
@@ -114,6 +115,96 @@ local function packFingerprint(pack: Pack, active: {[Type]: boolean}, binders: B
     return "pack(" .. table.concat(head, ",") .. ";" .. tailFingerprint .. ")"
 end
 
+--- What a function type promises beyond its parameters and results. Each part is
+--- spelled only when it is there, and every part a reader's check can turn on is
+--- here: one left out lets a later process keep a check of a changed function.
+local function functionGuarantees(t: any, active: {[Type]: boolean}, binders: Binders): string
+    local parts: {string} = {}
+
+    local function say(name: string, value: string): nil
+        parts[#parts + 1] = "!" .. name .. "(" .. value .. ")"
+    end
+
+    local function indexed(name: string, values: any): nil
+        local items: {string} = {}
+        for at, value in pairs(values or {}) do
+            items[#items + 1] = tostring(at) .. "=" .. tostring(value)
+        end
+        if #items > 0 then
+            table.sort(items)
+            say(name, table.concat(items, ","))
+        end
+    end
+
+    local partitions: {string} = {}
+    for result, fields in pairs(t.partitionResults or {}) do
+        for name, region in pairs(fields) do
+            partitions[#partitions + 1] = tostring(result) .. ":" .. name .. "=" .. region
+        end
+    end
+    if #partitions > 0 then
+        table.sort(partitions)
+        say("partition", table.concat(partitions, ","))
+    end
+    for _, name in ipairs({
+        "foreign",
+        "noYield",
+        "noreturn",
+        "sendable",
+        "borrowsSelf",
+        "borrowsParam",
+        "borrowsResult"
+    }) do
+        if t[name] then
+            say(name, tostring(t[name]))
+        end
+    end
+    for _, output in ipairs(t.ffiOut or {}) do
+        local cleanups: {string}, sources: {string} = {}, {}
+        for at, cleanup in ipairs(output.cleanups or {}) do
+            cleanups[at] = tostring(cleanup.id)
+        end
+        for at, source in ipairs(output.sourceParams or {}) do
+            sources[at] = tostring(source)
+        end
+        say(
+            "out",
+            (
+                output.kind or "affine"
+            ) .. ":" .. output.name .. ":" .. table.concat(
+                cleanups,
+                ","
+            ) .. ":" .. (output.success or "always") .. ":" .. table.concat(sources, ",")
+        )
+    end
+    indexed("borrows", t.borrowsParams)
+    indexed("preserves", t.preservesResults)
+    indexed("wrotePreserves", t.explicitPreserves)
+    if t.predicate then
+        say("is", tostring(t.predicate.param) .. ":" .. typeFingerprint(t.predicate.type, active, binders))
+    end
+    if t.vararg then
+        -- The element type and mode of `...` are the parameter pack's tail alone.
+        say("rest", packFingerprint(t.paramPack, active, binders))
+    end
+    if t.retPack and (t.retPack.tail or t.retPack.alternatives) then
+        say("returns", packFingerprint(t.retPack, active, binders))
+    end
+    for _, name in ipairs({"yieldPack", "resumePack"}) do
+        if t[name] then
+            say(name, packFingerprint(t[name], active, binders))
+        end
+    end
+    for at, parameter in ipairs(t.typeParams or {}) do
+        local bound = (t.typeBounds or {})[at] or parameter.bound
+        if bound then
+            say("bound", tostring(at) .. ":" .. typeFingerprint(bound, active, binders))
+        end
+    end
+
+    return table.concat(parts)
+end
+
 typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binders?): string
     if not t then
         return "nil"
@@ -209,17 +300,10 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
         for _, item in ipairs(t.rets or {}) do
             returns[#returns + 1] = typeFingerprint(item, active, binders)
         end
-        -- The suspension guarantee is part of the boundary a dependent compiled
-        -- against, so a body that starts yielding has to invalidate a reuse of it. The
-        -- interning key carries the same qualifier for the in-memory cutoff; these are
-        -- two identity mechanisms and both need telling.
-        local partitions = {}
-        for result, fields in pairs(t.partitionResults or {}) do
-            for name, region in pairs(fields) do
-                partitions[#partitions + 1] = tostring(result) .. ":" .. name .. "=" .. region
-            end
-        end
-        table.sort(partitions)
+        -- What a body proves is part of the boundary a dependent compiled against, so
+        -- a body that starts yielding has to invalidate a reuse of it. The interning
+        -- key carries the same parts for the in-memory cutoff; these are two identity
+        -- mechanisms and both need telling.
         value = "fn(" .. table.concat(
             params,
             ","
@@ -228,9 +312,7 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
         ) .. ")->(" .. table.concat(
             returns,
             ","
-        ) .. ")" .. (
-            #partitions > 0 and "!partition(" .. table.concat(partitions, ",") .. ")" or ""
-        ) .. (t.noYield and "!noyield" or "") .. (t.comptimeOnly and "!comptime" or "")
+        ) .. ")" .. (t.comptimeOnly and "!comptime" or "") .. functionGuarantees(t, active, binders)
         if t.equalities ~= nil and #t.equalities > 0 then
             local constraints = {}
             for index, equality in ipairs(t.equalities) do
@@ -531,6 +613,147 @@ export function interfaceHash(
     moduleName: string?
 ): string
     return moduleInterface(moduleType, exports, externalSourceHash, digest, moduleName).hash
+end
+
+--- One declaration's digests: what it writes, and what bodies proved about it.
+---
+--- They move apart, so a reader of a function's signature alone keeps its result
+--- when a body edit changes only what the body proves.
+export type Declaration = {
+    signature: string,
+    facts: string,
+
+    --- The nominals the signature names, as `nominals` keys them, sorted. A reader
+    --- that looks inside one depends on that declaration too.
+    names: {string}
+}
+
+--- What a module declares to its readers, one entry a declaration.
+export type Declarations = {
+    values: {[string]: Declaration},
+    types: {[string]: Declaration},
+
+    --- Each nominal of the module's own that its interface reaches, with its members.
+    nominals: {[string]: Declaration}
+}
+
+--- A callable with what its body can prove taken off, and that as text.
+local function withoutFacts(t: any): (any, string)
+    if t.tag == "intersection" then
+        local members, facts = {}, {}
+        for at, member in ipairs(t.members) do
+            members[at], facts[at] = withoutFacts(member)
+        end
+        return T.intersection(members), table.concat(facts, "|")
+    end
+    if t.tag ~= "func" then
+        return t, ""
+    end
+    local written: {[integer]: integer}? = nil
+    for result in pairs(t.explicitPreserves or {}) do
+        written = written or {}
+        written[result] = t.preservesResults and t.preservesResults[result] or nil
+    end
+    local signature = T.funcWith(t, {
+        noYield = false,
+        noreturn = false,
+        partitionResults = false,
+        preservesResults = written or false,
+    })
+    if signature == t then
+        return t, ""
+    end
+
+    return signature, functionGuarantees(t, {}, {order = {}, count = 0})
+end
+
+--- The digests of each declaration a module's readers can name.
+export function declarations(moduleType: Type?, exports: any, moduleName: string?): Declarations
+    local out: Declarations = {values = {}, types = {}, nominals = {}}
+    local pending: {any} = {}
+
+    local function declare(parts: {string}, facts: {string}, named: {any}): Declaration
+        local names: {string}, seen: {[string]: boolean} = {}, {}
+        for _, nominal in ipairs(named) do
+            local declaration = nominal.origin or nominal
+            local name = nominalDeclaration(declaration)
+            if not seen[name] then
+                seen[name] = true
+                names[#names + 1] = name
+                pending[#pending + 1] = declaration
+            end
+        end
+        table.sort(names)
+        table.sort(parts)
+        table.sort(facts)
+
+        return {
+            signature = hash.digest(table.concat(parts, "\0")),
+            facts = #facts > 0 and hash.digest(table.concat(facts, "\0")) or "",
+            names = names,
+        }
+    end
+
+    local function member(parts: {string}, facts: {string}, named: {any}, label: string, t: any): nil
+        local signature, proved = withoutFacts(t)
+        parts[#parts + 1] = label .. ":" .. typeFingerprint(signature, nil, {order = {}, count = 0, nominals = named})
+        if proved ~= "" then
+            facts[#facts + 1] = label .. ":" .. proved
+        end
+    end
+
+    local function one(label: string, t: any): Declaration
+        local parts, facts, named = {}, {}, {}
+        member(parts, facts, named, label, t)
+
+        return declare(parts, facts, named)
+    end
+
+    for name, t in pairs(exports and exports.types or {}) do
+        out.types[name] = one("type", t)
+    end
+    local surface: any = moduleType
+    if surface and surface.tag == "shape" then
+        for _, field in ipairs(surface.fields or {}) do
+            local parts, facts, named = {}, {}, {}
+            if field.read then
+                member(parts, facts, named, "read", field.read)
+            end
+            if field.write then
+                member(parts, facts, named, "write", field.write)
+            end
+            out.values[field.name] = declare(parts, facts, named)
+        end
+    elseif surface then
+        -- A module that is one value answers every read of it with that value.
+        out.values[""] = one("value", surface)
+    end
+    while #pending > 0 do
+        local nominal = table.remove(pending) as any
+        local name = nominalDeclaration(nominal)
+        local owner = nominal.moduleName or nominal.hoistedModule
+        if out.nominals[name] == nil and (owner == nil or owner == moduleName) then
+            local parts, facts, named = {}, {}, {}
+            for _, field in ipairs({"byname", "writeByname", "staticByname", "staticWriteByname", "metamethods"}) do
+                for at, value in pairs(nominal[field] or {}) do
+                    member(parts, facts, named, field .. "." .. at, value)
+                end
+            end
+            for _, field in ipairs({"indexReadKey", "indexReadValue", "indexWriteKey", "indexWriteValue"}) do
+                if nominal[field] then
+                    member(parts, facts, named, field, nominal[field])
+                end
+            end
+            for at, supertype in ipairs(nominal.supertypes or {}) do
+                member(parts, facts, named, "is." .. at, supertype)
+            end
+            -- The order fields are written in is a layout a reader can depend on.
+            parts[#parts + 1] = "order:" .. table.concat(nominal.fieldOrder or {}, ",")
+            out.nominals[name] = declare(parts, facts, named)
+        end
+    end
+
+    return out
 end
 
 --- A type as an interface fingerprint spells it, for a test that holds two
