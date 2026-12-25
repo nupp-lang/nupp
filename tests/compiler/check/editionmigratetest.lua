@@ -4,6 +4,8 @@ local testAssert = require("assert")
 -- command reports, and a package migrated twice changing nothing the second time.
 
 local envMod = require("nupp.compiler.project.env")
+local parser = require("nupp.compiler.syntax.parser")
+local check = require("nupp.compiler.check")
 local fs = require("nupp.compiler.fs")
 local migrate = require("nupp.tools.editionmigrate")
 local tempProject = require("helpers.tempproject").create
@@ -163,18 +165,59 @@ end
 
 function M.aDeclaredTypeNamedLikeASizedOneIsFlagged()
     local plan = planned("local type int32 = string\nlocal name: int32 = 'x'\nreturn name\n")
-    contains(plan.text, "local name: int32 = 'x'", "a package's own int32 is not the builtin")
+    contains(plan.text, "local name: int32 = 'x'", "a package's own int32 is not renamed")
     testAssert.eq(#plan.rewrites, 0, "nothing is rewritten")
-    testAssert.eq(rules(plan.flagged), "sized@2", "the use is flagged")
+    testAssert.eq(rules(plan.flagged), "sized@2", "the use, which edition 1 read as the builtin, is flagged")
 end
 
-function M.aStringMadeFromBytesIsFlaggedForBytes()
-    local plan = planned("local made = string.char(255)\nlocal text = 'plain' .. 'text'\nreturn made, text\n")
-    testAssert.eq(plan.text, plan.source, "the tool does not guess where binary data goes")
+function M.aStringMadeFromBytesAndReadAsBytesBecomesABuffer()
+    local plan = planned(table.concat({
+        "local header = string.char(137, 80, 78)",
+        "local first = header:byte(1)",
+        "local rest = header:sub(2, 3)",
+        "local size = #header",
+        "local pad = string.rep(string.char(0), 4)",
+        "local zero = string.byte(pad, 4)",
+        "local shown = string.char(255)",
+        "print(shown)",
+        "return first, rest, size, zero",
+        "",
+    }, "\n"))
+    testAssert.eq(plan.text, table.concat({
+        "local bytes = require(\"bytes\")",
+        "",
+        "local header = bytes.Buffer.create(3)",
+        "header:resize(3)",
+        "header:writeu8(0, 137)",
+        "header:writeu8(1, 80)",
+        "header:writeu8(2, 78)",
+        "local first = header:readu8(0)",
+        "local rest = header:readstring(1, 2)",
+        "local size = #header",
+        "local pad = bytes.Buffer.create(4)",
+        "pad:resize(4)",
+        "for offset = 0, 4 - 1 do",
+        "    pad:writeu8(offset, 0)",
+        "end",
+        "local zero = pad:readu8(3)",
+        "local shown = string.char(255)",
+        "print(shown)",
+        "return first, rest, size, zero",
+        "",
+    }, "\n"), "byte values become a buffer and their reads its API")
+    testAssert.eq(rules(plan.rewrites), "bytes@1 bytes@5", "by the bytes rule")
     local flags = flaggedOnly(plan, "bytes")
-    testAssert.eq(#flags, 1, "the made string is flagged and the literal is not")
-    testAssert.eq(flags[1].line, 1, "at the call")
-    testAssert.eq(flags[1].col, 14, "its column")
+    testAssert.eq(#flags, 1, "a made string printed as text is flagged")
+    testAssert.eq(flags[1].line, 7, "at the call")
+    testAssert.eq(flags[1].col, 15, "its column")
+    local parsed = parser.parse(plan.text, "test.nupp")
+    local errors = {}
+    for _, diag in ipairs(check.check(parsed, "test.nupp", envMod.new(".", {cache = false}), {edition = 2})) do
+        if diag.severity == "error" then
+            errors[#errors + 1] = diag.code .. " " .. diag.msg
+        end
+    end
+    testAssert.eq(table.concat(errors, "; "), "", "the output checks by edition 2")
 end
 
 function M.aFlaggedSiteIsADiagnosticWithItsRuleReasonAndPosition()

@@ -1966,7 +1966,8 @@ default, to [edition 2](../learn/projects/build.md#migrating-to-edition-2). It
 checks each module by edition 1 and rewrites what edition 2 reads differently
 from the checked types: a loop over an array whose index only indexes it, an
 append counted from the length, a constant position, `number`, the long sized
-names and an empty `{}`. Every other such site is reported as a `NUPP2157`
+names, an empty `{}`, and a string made from byte values and read only as bytes,
+which becomes a `bytes.Buffer`. Every other such site is reported as a `NUPP2157`
 warning with its rule and its reason, a note `rule: RULE` under `--json`, and
 left unchanged. The manifest takes `edition = 2`, so running the tool again
 changes nothing. Positions are in the files as they were before the run, and

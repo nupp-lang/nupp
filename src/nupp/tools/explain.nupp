@@ -860,7 +860,8 @@ return use
         .. "and reports every other site edition 2 reads differently, with its rule and its "
         .. "reason, leaving it unchanged: a position held in a name it cannot follow, a "
         .. "numeric key into a table with no declared type, a string made from bytes, a file "
-        .. "read or C, or a constant no edition 2 type holds. Rewrite the site by hand in "
+        .. "read or C that is used as more than bytes, a long sized name the package declares "
+        .. "as a type of its own, or a constant no edition 2 type holds. Rewrite the site by hand in "
         .. "edition 2's terms.",
         related = {"NUPP2152", "NUPP2156"},
         docs = "docs/learn/projects/build.md#migrating-to-edition-2",

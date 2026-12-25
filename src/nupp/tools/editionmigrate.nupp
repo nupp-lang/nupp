@@ -9,6 +9,9 @@ A file is planned in two passes, each from the checker's types:
    constant key or position argument, `#t`, and `k + n` or `k - n` are written
    one less; and the positions a library function reports are left alone where
    the tool can follow them from the call to the library position they feed.
+   A local string made from byte values and read only as bytes becomes a
+   `bytes.Buffer` holding them, its byte reads, length and slices on the
+   buffer's API.
 2. That text, checked by edition 2, takes the fixes edition 2 offers for
    `number` (`NUPP2152`), the long sized names (`NUPP2153`) and an empty `{}`
    with no type to take (`NUPP2154`).
@@ -24,6 +27,7 @@ module nupp.tools.editionmigrate
 
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
+local lexer = require("nupp.compiler.syntax.lexer")
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 local editionindex = require("nupp.compiler.check.editionindex")
@@ -214,6 +218,14 @@ local function planner(path: string, source: string, flags: {any}, rewrites: {Re
         end
     end
 
+    --- Put `text` before the first token of `node`, after its leading trivia.
+    function self.prepend(node: any, text: string): nil
+        local first = at(node)
+        if first then
+            edits[#edits + 1] = migrate.Edit(offset = whole(first.offset), length = 0, newText = text)
+        end
+    end
+
     --- Put `text` after the last token of `node`.
     function self.append(node: any, text: string): nil
         local last = cst.lastToken(node)
@@ -370,13 +382,258 @@ local function keyedIndex(use: any, parents: {[any]: any}, array: string): any
     return nil
 end
 
+--- The most byte values a `string.char` is rewritten for, one write each.
+const MOST_BYTES = 16
+
+--- The `bytes` rule: a local string made from byte values, every use of which
+--- reads a byte, its length or a byte slice, becomes a `bytes.Buffer`, which
+--- edition 2 never validates. The uses move onto the buffer's API, whose
+--- offsets count from 0 in either edition: `s:byte(i)` reads `s:readu8(i - 1)`,
+--- `s:sub(i, j)` reads `s:readstring(i - 1, j - i + 1)`, and `#s` is the
+--- buffer's length. Any other local made from bytes is left to edition 2's
+--- check, which the second pass flags. Answers the calls it rewrote, which no
+--- other rule touches.
+local function moveBytes(p: any, root: any, env: any, parents: {[any]: any}, source: string): {[any]: boolean}
+    local rewritten: {[any]: boolean} = {}
+    local names: {[string]: boolean} = {}
+    local imported: string? = nil
+    local first: any = nil
+    local moduleStmt: any = nil
+    eachNode(root, function(node: any): nil
+        if node.kind == "name" and node.token then
+            names[node.token.text] = true
+        end
+        if node.kind == "moduleStmt" then
+            moduleStmt = node
+        end
+        if node.kind == "localStmt" and #node.names == 1 and node.exprs and #node.exprs == 1 then
+            local call = node.exprs[1]
+            local argument = call.kind == "call"
+                and isGlobal(env, call.obj, "require")
+                and call.args
+                and call.args.exprs
+                and call.args.exprs[1]
+            if argument and argument.kind == "string" and lexer.stringValue(argument.token.text) == "bytes" then
+                imported = node.names[1].text
+            end
+        end
+    end)
+    for _, stat in ipairs(root.blocks and root.blocks[1] and root.blocks[1].stats or {}) do
+        if not first and stat.kind ~= "moduleStmt" then
+            first = stat
+        end
+    end
+
+    local function isStringCall(node: any, name: string): boolean
+        return node ~= nil
+            and node.kind == "call"
+            and node.obj ~= nil
+            and node.obj.kind == "dotIndex"
+            and node.obj.name ~= nil
+            and node.obj.name.text == name
+            and isGlobal(env, node.obj.obj, "string")
+    end
+
+    -- A value the rewrite may evaluate more than once.
+    local function simple(node: any): boolean
+        return node ~= nil and (node.kind == "name" or literal(node) ~= nil)
+    end
+
+    -- The 0-based offset an edition 1 position names, as text.
+    local function offsetText(node: any): string?
+        if node == nil then
+            return "0"
+        end
+        if fromEnd(node) then
+            return nil
+        end
+        local moved = lessOne(p, node)
+        if moved then
+            return moved
+        end
+        if node.kind == "name" or node.kind == "call" or node.kind == "methodCall" or node.kind == "paren" then
+            return p.text(node) .. " - 1"
+        end
+
+        return "(" .. p.text(node) .. ") - 1"
+    end
+
+    -- The count of bytes `s:sub(i, j)` reads, as text.
+    local function countText(from: any, to: any): string?
+        if fromEnd(to) then
+            return nil
+        end
+        local low, high = literal(from), literal(to)
+        if low ~= nil and high ~= nil then
+            return high >= low and tostring(high - low + 1) or nil
+        end
+        if low == 1 then
+            return p.text(to)
+        end
+
+        return ("%s - %s + 1"):format(p.text(to), simple(from) and p.text(from) or "(" .. p.text(from) .. ")")
+    end
+
+    -- What `use` is rewritten to: the call that reads it and the text it
+    -- becomes, or nil when it is no byte read, length or slice.
+    local function byteUse(use: any, name: string): (any, string?)
+        local parent = parents[use]
+        if parent and parent.kind == "unop" and parent.op and parent.op.kind == "#" then
+            return parent, nil
+        end
+        local method: string? = nil
+        local args: {any} = {}
+        local call: any = nil
+        if parent and parent.kind == "methodCall" and parent.obj == use and parent.name then
+            method, call = parent.name.text, parent
+            args = parent.args and parent.args.exprs or {}
+        elseif parent and parent.kind == "args" and parent.exprs and parent.exprs[1] == use then
+            local outer = parents[parent]
+            for _, candidate in ipairs({"byte", "sub"}) do
+                if isStringCall(outer, candidate) then
+                    method, call = candidate, outer
+                    args = {}
+                    for index = 2, #parent.exprs do
+                        args[#args + 1] = parent.exprs[index]
+                    end
+                end
+            end
+        end
+        if method == "byte" and #args <= 1 then
+            local offset = offsetText(args[1])
+            return call, offset and ("%s:readu8(%s)"):format(name, offset) or nil
+        elseif method == "sub" and #args >= 1 and #args <= 2 then
+            local offset = offsetText(args[1])
+            if not offset then
+                return call, nil
+            end
+            if #args == 1 then
+                return call, ("%s:readstring(%s)"):format(name, offset)
+            end
+            local count = countText(args[1], args[2])
+            return call, count and ("%s:readstring(%s, %s)"):format(name, offset, count) or nil
+        end
+
+        return call, nil
+    end
+
+    -- The statements that make the buffer `name` holds, from the made string
+    -- `made`, at the indentation `indent`, or nil.
+    local function making(made: any, name: string, module: string, indent: string): string?
+        local create = module .. ".Buffer.create"
+        if isStringCall(made, "char") then
+            local values = made.args and made.args.exprs or {}
+            if #values > MOST_BYTES then
+                return nil
+            end
+            local lines = {("local %s = %s(%d)"):format(name, create, #values)}
+            if #values > 0 then
+                lines[#lines + 1] = ("%s:resize(%d)"):format(name, #values)
+            end
+            for index, value in ipairs(values) do
+                lines[#lines + 1] = ("%s:writeu8(%d, %s)"):format(name, index - 1, p.text(value))
+            end
+            return table.concat(lines, "\n" .. indent)
+        end
+        if isStringCall(made, "rep") then
+            local repeated = made.args and made.args.exprs or {}
+            local piece, times = repeated[1], repeated[2]
+            local value = isStringCall(piece, "char") and piece.args and piece.args.exprs or {}
+            if #repeated ~= 2 or #value ~= 1 or not simple(value[1]) or not simple(times) then
+                return nil
+            end
+            local count = p.text(times)
+            return table.concat(
+                {
+                    ("local %s = %s(%s)"):format(name, create, count),
+                    ("%s:resize(%s)"):format(name, count),
+                    ("for offset = 0, %s - 1 do"):format(count),
+                    ("    %s:writeu8(offset, %s)"):format(name, p.text(value[1])),
+                    "end",
+                },
+                "\n" .. indent
+            )
+        end
+
+        return nil
+    end
+
+    local module = imported
+    local needsImport = false
+    eachNode(root, function(node: any): nil
+        if node.kind ~= "localStmt" or #node.names ~= 1 or not node.exprs or #node.exprs ~= 1 or node.types[1] then
+            return
+        end
+        local made = node.exprs[1]
+        if not isStringCall(made, "char") and not isStringCall(made, "rep") then
+            return
+        end
+        local name = node.names[1]
+        local uses: {any} = {}
+        local scopeParents: {[any]: any} = {}
+        for _, use in ipairs(usesOf(parents[node] or root, name.definition, scopeParents)) do
+            if use.token ~= name then
+                uses[#uses + 1] = use
+            end
+        end
+        local edits: {any} = {}
+        for _, use in ipairs(uses) do
+            local call, text = byteUse(use, name.text)
+            if not call or (text == nil and call.kind ~= "unop") then
+                return
+            end
+            edits[#edits + 1] = {call = call, text = text}
+        end
+        local chosen = module
+        if not chosen then
+            chosen = "bytes"
+            local index = 1
+            while names[chosen as string] do
+                index += 1
+                chosen = "bytes" .. tostring(index)
+            end
+        end
+        local start: any = cst.firstToken(node)
+        local lineStart = source:sub(1, start.offset - 1):match("()[^\n]*$") as integer
+        local indent = source:sub(lineStart, start.offset - 1):match("^[ \t]*$") or ""
+        local text = making(made, name.text, chosen as string, indent)
+        if not text then
+            return
+        end
+        module = chosen
+        needsImport = imported == nil
+        p.replace(node, text)
+        p.rewrote(node, "bytes")
+        for _, edit in ipairs(edits) do
+            if edit.text then
+                p.replace(edit.call, edit.text)
+            end
+            rewritten[edit.call] = true
+        end
+        rewritten[made] = true
+    end)
+    if needsImport and module then
+        local line = ("local %s = require(\"bytes\")"):format(module as string)
+        if moduleStmt then
+            p.append(moduleStmt, "\n\n" .. line)
+        elseif first then
+            p.prepend(first, line .. "\n\n")
+        end
+    end
+
+    return rewritten
+end
+
 --- The first pass, from edition 1's types: positions moved to count from 0.
-local function movePositions(p: any, root: any, env: any): nil
+local function movePositions(p: any, root: any, env: any, source: string): nil
     local handled: {[any]: boolean} = {}
     local parents: {[any]: any} = {}
     eachNode(root, function(node: any, parent: any): nil
         parents[node] = parent
     end)
+    for node in pairs(moveBytes(p, root, env, parents, source)) do
+        handled[node] = true
+    end
 
     -- Each use of a loop's index must key the array the loop walks.
     local function indexesOnly(body: any, definition: any, array: string): {any}?
@@ -665,8 +922,9 @@ end
 --- that touch the same text is dropped.
 local function applied(source: string, edits: {migrate.Edit}): (string, {migrate.Edit})
     table.sort(edits, function(a: migrate.Edit, b: migrate.Edit): boolean
+        -- An insertion goes in front of a replacement that starts where it does.
         if a.offset == b.offset then
-            return a.length > b.length
+            return a.length < b.length
         end
         return a.offset < b.offset
     end)
@@ -769,26 +1027,30 @@ export function planSource(source: string, path: string, env: any): (FilePlan?, 
         return nil, parsed.errors[1].msg, parsed.errors[1]
     end
     check.check(parsed, path, env, {edition = 1})
-    -- A long sized name the package declares as a type of its own is not the
-    -- builtin edition 2 spells short.
-    local declaredNames: {[string]: boolean} = {}
-    eachNode(parsed.root, function(node: any): nil
-        local name = (node.kind == "typeAlias" or node.kind == "recordDecl") and node.name or nil
-        if name and editiontypes.shortName(name.text) then
-            declaredNames[name.text] = true
-        end
-    end)
-    local declared: {[integer]: boolean} = {}
-    eachNode(parsed.root, function(node: any): nil
-        local base = node.kind == "tname" and node.base or nil
-        if base and declaredNames[base.text] then
-            declared[whole(base.offset)] = true
-        end
-    end)
     local flags: {any} = {}
     local rewrites: {Rewrite} = {}
     local edits: {migrate.Edit} = {}
-    movePositions(planner(path, source, flags, rewrites, edits), parsed.root, env)
+    local p = planner(path, source, flags, rewrites, edits)
+    -- Edition 1 reads a long sized name as the builtin even where the package
+    -- declares a type of that name, and edition 2 as the package's type.
+    local declaredNames: {[string]: boolean} = {}
+    eachNode(parsed.root, function(node: any): nil
+        local name = (node.kind == "typeAlias" or node.kind == "recordDecl") and node.name or nil
+        if name and (editiontypes.shortName(name.text) or name.text == "number") then
+            declaredNames[name.text] = true
+        end
+    end)
+    eachNode(parsed.root, function(node: any): nil
+        local base = node.kind == "tname" and node.base or nil
+        if base and declaredNames[base.text] then
+            p.flag(
+                node,
+                "sized",
+                ("edition 1 reads `%s` as the builtin and edition 2 as the type the package declares"):format(base.text)
+            )
+        end
+    end)
+    movePositions(p, parsed.root, env, source)
     local moved, first = applied(source, edits)
 
     local again = parser.parse(moved, path)
@@ -800,19 +1062,7 @@ export function planSource(source: string, path: string, env: any): (FilePlan?, 
         local rule = FIXED[diagnostic.code]
         local fix = rule and diagnostic.fixes and diagnostic.fixes[1]
         local original = diagnostic.offset and backward(diagnostic.offset, first) or nil
-        if fix and rule == "sized" and original and declared[original] then
-            flags[
-                #flags + 1
-            ] = flagAt(
-                path,
-                source,
-                original,
-                diagnostic.length,
-                "sized",
-                "this name is a type the package declares, which edition 2 reads as the builtin it spells",
-                {"rule: sized"}
-            )
-        elseif fix then
+        if fix then
             for _, edit in ipairs(fix.edits) do
                 fixes[
                     #fixes + 1
