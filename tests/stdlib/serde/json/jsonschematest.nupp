@@ -4,18 +4,19 @@
 -- is the arrangement that always drifts. So every command that declares one is
 -- run for real and its output validated against it. A field that goes away, or
 -- changes type, or stops being written, fails here.
-local json = require("testjson")
+local loader: any = require
+local json: any = loader("testjson")
 
-local HERE = require("helpers.paths").absoluteTests
-local NUPP = require("helpers.nuppcommand").command
-local incli = require("helpers.incli")
+local HERE: any = loader("helpers.paths").absoluteTests
+local NUPP: any = loader("helpers.nuppcommand").command
+local incli: any = loader("helpers.incli")
 
 local M = {}
 
 --- A JSON Schema validator covering exactly the keywords the schemas use:
 --- type, properties, required, items, enum, oneOf, anyOf, and $ref into #/definitions.
 --- Returns nil and the path of the first thing wrong.
-local function validate(value, schema, root, path)
+local function validate(value: any, schema: any, root: any, path: any)
     root, path = root or schema, path or "$"
     local ref = schema["$ref"]
     if ref then
@@ -30,7 +31,7 @@ local function validate(value, schema, root, path)
         for _, branch in ipairs(schema.oneOf) do
             local ok, err = validate(value, branch, root, path)
             if ok then
-                matched = matched + 1
+                matched += 1
             else
                 reasons[#reasons + 1] = err
             end
@@ -40,7 +41,7 @@ local function validate(value, schema, root, path)
         end
     end
     if schema.anyOf then
-        local reasons = {}
+        local reasons: any = {}
         local matched = false
         for _, branch in ipairs(schema.anyOf) do
             local ok, err = validate(value, branch, root, path)
@@ -111,7 +112,7 @@ local function validate(value, schema, root, path)
 end
 
 -- Runs a command and returns what it wrote to stdout and its exit status.
-local function statusOf(dir, argv)
+local function statusOf(dir: any, argv: any)
     local words = incli.words(argv)
     -- `nupp test` starts the test runner and its workers, which a run inside
     -- this runner cannot stand in for: kept as a process (real worker processes).
@@ -129,7 +130,7 @@ local function statusOf(dir, argv)
     return out, code
 end
 
-local function capture(dir, argv)
+local function capture(dir: any, argv: any)
     return (statusOf(dir, argv))
 end
 
@@ -137,7 +138,7 @@ end
 --- the second against the first.
 -- `alreadyJson` is for a command whose only report is JSON, so there is no
 -- `--json` to ask for and passing one would be a usage error.
-local function agrees(dir, argv, alreadyJson)
+local function agrees(dir: any, argv: any, alreadyJson: any)
     local schemaText = capture(dir, argv .. " --schema")
     local ok, schema = pcall(json.decode, schemaText)
     assert(ok and type(schema) == "table", argv .. " --schema did not produce a schema: " .. schemaText)
@@ -151,10 +152,10 @@ local function agrees(dir, argv, alreadyJson)
     return decoded
 end
 
-local function tempProject(files)
+local function tempProject(files: any)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     for name, text in pairs(files) do
         local file = assert(io.open(dir .. "/" .. name, "wb"))
         file:write(text)
@@ -168,15 +169,15 @@ local BAD = 'local x: number = "text"\nreturn x\n'
 local UGLY = "local  y   =  1\nreturn y\n"
 local GOOD = "local z: integer = 1\nreturn z\n"
 
-function M.checkOutputMatchesItsSchema()
+function M.checkOutputMatchesItsSchema(): nil
     local dir = tempProject({["nupp.lua"] = 'return {include = {"."}}\n', ["bad.nupp"] = BAD})
     local decoded = agrees(dir, "check bad.nupp")
     assert(#decoded.diagnostics == 1, "the diagnostic is reported")
     assert(decoded.diagnostics[1].docs, "and carries the reference anchor explain uses")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.buildOutputMatchesItsSchemaWhenItFailsAndWhenItDoesNot()
+function M.buildOutputMatchesItsSchemaWhenItFailsAndWhenItDoesNot(): nil
     local bad = tempProject({["nupp.lua"] = 'return {include = {"."}, build = {outDir = "out"}}\n', ["bad.nupp"] = BAD})
     local failed = agrees(bad, "build")
     assert(failed.ok == false, "a build that reported an error is not ok")
@@ -191,15 +192,15 @@ function M.buildOutputMatchesItsSchemaWhenItFailsAndWhenItDoesNot()
     os.execute("rm -rf '" .. bad .. "' '" .. good .. "'")
 end
 
-function M.fmtOutputMatchesItsSchemaAndSeparatesFailureFromUnformatted()
+function M.fmtOutputMatchesItsSchemaAndSeparatesFailureFromUnformatted(): nil
     local dir = tempProject({["nupp.lua"] = 'return {include = {"."}}\n', ["ugly.nupp"] = UGLY})
     local decoded = agrees(dir, "fmt ugly.nupp")
     assert(#decoded.unformatted == 1, "the unformatted file is listed")
     assert(#decoded.failed == 0, "and is not confused with a failure")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.lintsOutputMatchesItsSchema()
+function M.lintsOutputMatchesItsSchema(): nil
     local decoded = agrees(nil, "lints")
     assert(#decoded.lints > 0, "the lints are listed")
     for _, lint in ipairs(decoded.lints) do
@@ -207,25 +208,25 @@ function M.lintsOutputMatchesItsSchema()
     end
 end
 
-function M.taskListOutputMatchesItsSchema()
+function M.taskListOutputMatchesItsSchema(): nil
     local decoded = agrees(HERE .. "/..", "task --list")
     assert(#decoded.tasks > 0, "the tasks are listed")
 end
 
-function M.astOutputMatchesItsSchema()
+function M.astOutputMatchesItsSchema(): nil
     local dir = tempProject({["nupp.lua"] = 'return {include = {"."}}\n', ["good.nupp"] = GOOD})
     agrees(dir, "ast good.nupp", true)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.cleanOutputMatchesItsSchema()
+function M.cleanOutputMatchesItsSchema(): nil
     local dir = tempProject({["nupp.lua"] = 'return {include = {"."}, build = {outDir = "out"}}\n'})
     local decoded = agrees(dir, "clean --dry-run")
     assert(decoded.dryRun == true, "a dry run says so")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.docOutputMatchesItsSchema()
+function M.docOutputMatchesItsSchema(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return {include = {"."}}\n',
         ["good.nupp"] = "--- A point in the plane.\nglobal record Point\n" .. "    x: number\nend\n"
@@ -233,13 +234,13 @@ function M.docOutputMatchesItsSchema()
     local decoded = agrees(dir, "doc --kind markdown -o out/api.md")
     assert(decoded.kind == "markdown", "what was produced is reported")
     assert(#decoded.files > 0, "and every path it wrote")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.initListsAndScaffoldsAgainstOneSchema()
+function M.initListsAndScaffoldsAgainstOneSchema(): nil
     local dir = tempProject({})
     local listed = agrees(dir, "init --list")
-    local names = {}
+    local names: any = {}
     for _, entry in ipairs(listed.templates) do
         names[entry.name] = entry.kind
         assert(entry.description ~= "", entry.name .. " describes itself")
@@ -247,10 +248,10 @@ function M.initListsAndScaffoldsAgainstOneSchema()
     assert(names.app == "builtin" and names.lib == "builtin", "the listing names the built-ins")
     local planned = agrees(dir, "init --dry-run app greeter")
     assert(planned.dryRun and #planned.written > 0, "a dry run is the scaffold shape")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.lspOperationsMatchTheirOwnSchemas()
+function M.lspOperationsMatchTheirOwnSchemas(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return {include = {"."}}\n',
         [
@@ -269,18 +270,18 @@ function M.lspOperationsMatchTheirOwnSchemas()
     agrees(dir, "lsp actions lib.nupp 4 16")
     local renamed = agrees(dir, "lsp rename lib.nupp 4 16 twice")
     assert(renamed.written == false, "rename previews by default")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.versionOutputMatchesItsSchema()
+function M.versionOutputMatchesItsSchema(): nil
     local decoded = agrees(nil, "version")
     assert(
-        decoded.version == require("nupp.tools.version").VERSION,
+        decoded.version == loader("nupp.tools.version").VERSION,
         "the version reported is the one the compiler carries"
     )
 end
 
-function M.explainOutputMatchesItsSchema()
+function M.explainOutputMatchesItsSchema(): nil
     local decoded = agrees(nil, "explain NUPP2119")
     assert(decoded.code == "NUPP2119", "the code is echoed")
     assert(decoded.docs, "and its reference given")
@@ -303,7 +304,7 @@ end
 -- `jsonFlag` false is for a command whose only report is JSON. `runner` marks `test`,
 -- which answers a failure before its tests started with its own record rather than
 -- with diagnostics.
-local function holdsTheContract(dir, argv, options)
+local function holdsTheContract(dir: any, argv: any, options: any)
     options = options or {}
     local schemaArgv = options.schema or argv
     local full = options.alreadyJson and argv or (argv .. " --json")
@@ -363,25 +364,27 @@ local function failureProjects()
     return good, broken, none
 end
 
-function M.everyCommandReportsAMissingFileAsACodedFailure()
+function M.everyCommandReportsAMissingFileAsACodedFailure(): nil
     local good, broken, none = failureProjects()
-    for _, argv in ipairs({
-        "check nosuch.nupp",
-        "fmt nosuch.nupp",
-        "bc nosuch.nupp",
-        "doc nosuch.nupp",
-        "import-c nosuch.h",
-        "migrate nosuch.lua",
-        "ownership-audit nosuch.nupp",
-        "lsp inspect nosuch.nupp 1 1",
-        "lsp definition nosuch.nupp 1 1",
-        "lsp references nosuch.nupp 1 1",
-        "lsp rename nosuch.nupp 1 1 other",
-        "lsp actions nosuch.nupp 1 1",
-        "lsp artifacts nosuch.nupp 1 1",
-        "lsp artifact --kind bytecode nosuch.nupp",
-        "lsp symbols --file nosuch.nupp",
-    }) do
+    for _, argv in ipairs(
+        {
+            "check nosuch.nupp",
+            "fmt nosuch.nupp",
+            "bc nosuch.nupp",
+            "doc nosuch.nupp",
+            "import-c nosuch.h",
+            "migrate nosuch.lua",
+            "ownership-audit nosuch.nupp",
+            "lsp inspect nosuch.nupp 1 1",
+            "lsp definition nosuch.nupp 1 1",
+            "lsp references nosuch.nupp 1 1",
+            "lsp rename nosuch.nupp 1 1 other",
+            "lsp actions nosuch.nupp 1 1",
+            "lsp artifacts nosuch.nupp 1 1",
+            "lsp artifact --kind bytecode nosuch.nupp",
+            "lsp symbols --file nosuch.nupp",
+        } as any
+    ) do
         holdsTheContract(good, argv, {code = "NUPP0001", where = "a project"})
     end
     holdsTheContract(good, "ast nosuch.nupp", {alreadyJson = true, code = "NUPP0001", where = "a project"})
@@ -392,21 +395,23 @@ function M.everyCommandReportsAMissingFileAsACodedFailure()
     os.execute("rm -rf '" .. good .. "' '" .. broken .. "' '" .. none .. "'")
 end
 
-function M.everyCommandReportsABrokenManifestAsACodedFailure()
+function M.everyCommandReportsABrokenManifestAsACodedFailure(): nil
     local good, broken, none = failureProjects()
-    for _, argv in ipairs({
-        "check",
-        "check good.nupp",
-        "build",
-        "clean",
-        "task --list",
-        "lints",
-        "doc",
-        "fixpoint",
-        "export-c -o out.h good.nupp good.Missing",
-        "lsp symbols",
-        "lsp inspect good.nupp 1 7",
-    }) do
+    for _, argv in ipairs(
+        {
+            "check",
+            "check good.nupp",
+            "build",
+            "clean",
+            "task --list",
+            "lints",
+            "doc",
+            "fixpoint",
+            "export-c -o out.h good.nupp good.Missing",
+            "lsp symbols",
+            "lsp inspect good.nupp 1 7",
+        } as any
+    ) do
         holdsTheContract(broken, argv, {code = "NUPP0002", where = "a broken manifest"})
     end
     -- `task` stops reading options at its first argument, which is the task's name.
@@ -415,7 +420,7 @@ function M.everyCommandReportsABrokenManifestAsACodedFailure()
     os.execute("rm -rf '" .. good .. "' '" .. broken .. "' '" .. none .. "'")
 end
 
-function M.everyCommandAnswersWithoutAManifestOrSaysWhy()
+function M.everyCommandAnswersWithoutAManifestOrSaysWhy(): nil
     local good, broken, none = failureProjects()
     for _, argv in ipairs({"check", "build", "clean", "task --list", "fixpoint"}) do
         holdsTheContract(none, argv, {code = "NUPP0002", where = "no manifest"})
@@ -428,14 +433,11 @@ function M.everyCommandAnswersWithoutAManifestOrSaysWhy()
     os.execute("rm -rf '" .. good .. "' '" .. broken .. "' '" .. none .. "'")
 end
 
-function M.everyCommandReportsAnUnknownNameAsACodedFailure()
+function M.everyCommandReportsAnUnknownNameAsACodedFailure(): nil
     local good, broken, none = failureProjects()
-    for _, argv in ipairs({
-        "check --target nosuch",
-        "build --target nosuch",
-        "clean --target nosuch",
-        "doc --target nosuch",
-    }) do
+    for _, argv in ipairs(
+        {"check --target nosuch", "build --target nosuch", "clean --target nosuch", "doc --target nosuch",} as any
+    ) do
         holdsTheContract(good, argv, {code = "NUPP0003", where = "a project"})
     end
     holdsTheContract(good, "task --list --json nosuch", {alreadyJson = true, schema = "task", code = "NUPP0003"})
@@ -444,16 +446,18 @@ end
 
 -- A usage error is decided from the arguments, before any format could be honoured, so
 -- stdout stays empty even under `--json` and the status alone says what happened.
-function M.aUsageErrorWritesNothingToStdout()
+function M.aUsageErrorWritesNothingToStdout(): nil
     local good, broken, none = failureProjects()
-    for _, argv in ipairs({
-        "check --json --nosuchflag",
-        "explain --json NUPP9999",
-        "reference --json --section nosuchsection",
-        "lsp inspect --json good.nupp 0 1",
-        "init --json nosuchtemplate x",
-        "fmt --json --width 3 good.nupp",
-    }) do
+    for _, argv in ipairs(
+        {
+            "check --json --nosuchflag",
+            "explain --json NUPP9999",
+            "reference --json --section nosuchsection",
+            "lsp inspect --json good.nupp 0 1",
+            "init --json nosuchtemplate x",
+            "fmt --json --width 3 good.nupp",
+        } as any
+    ) do
         local out, code = statusOf(good, argv)
         assert(code == 2, argv .. " is a usage error, status 2, not " .. code)
         assert(out == "", argv .. " writes nothing to stdout on a usage error: " .. out)
@@ -461,10 +465,16 @@ function M.aUsageErrorWritesNothingToStdout()
     os.execute("rm -rf '" .. good .. "' '" .. broken .. "' '" .. none .. "'")
 end
 
-function M.reportEncodingSortsKeysWithoutChangingValues()
-    local report = require("nupp.tools.cli.report")
-    local first = {text = "line\nbreak", number = 1.25, flag = true, list = {3, 2}, nested = {z = "last", a = "first"},}
-    local second = {
+function M.reportEncodingSortsKeysWithoutChangingValues(): nil
+    local report = loader("nupp.tools.cli.report")
+    local first: any = {
+        text = "line\nbreak",
+        number = 1.25,
+        flag = true,
+        list = {3, 2},
+        nested = {z = "last", a = "first"},
+    }
+    local second: any = {
         nested = {a = "first", z = "last"},
         list = {3, 2},
         flag = true,
@@ -476,8 +486,8 @@ function M.reportEncodingSortsKeysWithoutChangingValues()
     assert(report.encode(second) == expected, report.encode(second))
 end
 
-function M.fileDiagnosticsAlwaysCarryAMessage()
-    local report = require("nupp.tools.cli.report")
+function M.fileDiagnosticsAlwaysCarryAMessage(): nil
+    local report = loader("nupp.tools.cli.report")
     local diagnostic = report.fileDiagnostic("missing.nupp", nil, "check the path")
     local value = report.diagnosticValues({diagnostic})[1]
     assert(value.message == "cannot access missing.nupp", "an absent OS error gets a useful message")
@@ -492,7 +502,7 @@ end
 --- Every name a schema requires is one it also describes, at every depth. A
 --- required name with no property is a field the validator above can never
 --- check the type of, which is how a promise goes unkept without anything failing.
-local function requiredAreDescribed(schema, path)
+local function requiredAreDescribed(schema: any, path: any)
     if type(schema) ~= "table" then
         return
     end
@@ -516,7 +526,7 @@ end
 -- look like. The shapes a failure document takes are the command's own, so
 -- every schema requires `ok` and a reader validates a failure against the same
 -- schema as a success. And every name a schema requires is one it describes.
-local function requiresOk(schema, name)
+local function requiresOk(schema: any, name: any)
     if schema.oneOf or schema.anyOf then
         for _, branch in ipairs(schema.oneOf or schema.anyOf) do
             requiresOk(branch, name)
@@ -530,8 +540,8 @@ local function requiresOk(schema, name)
     assert(found, name .. " --schema does not require ok")
 end
 
-function M.everyCommandDescribesItsJsonWithASchemaThatRequiresOk()
-    local cli = require("nupp.tools.cli")
+function M.everyCommandDescribesItsJsonWithASchemaThatRequiresOk(): nil
+    local cli = loader("nupp.tools.cli")
     for _, name in ipairs(cli.names()) do
         if name ~= "help" then
             local help = capture(nil, "help " .. name)
@@ -548,16 +558,9 @@ function M.everyCommandDescribesItsJsonWithASchemaThatRequiresOk()
             end
         end
     end
-    for _, operation in ipairs({
-        "inspect",
-        "definition",
-        "references",
-        "symbols",
-        "rename",
-        "actions",
-        "artifacts",
-        "artifact",
-    }) do
+    for _, operation in ipairs(
+        {"inspect", "definition", "references", "symbols", "rename", "actions", "artifacts", "artifact",} as any
+    ) do
         local schema = json.decode(capture(nil, "lsp " .. operation .. " --schema"))
         requiredAreDescribed(schema, "lsp " .. operation)
         requiresOk(schema, "lsp " .. operation)

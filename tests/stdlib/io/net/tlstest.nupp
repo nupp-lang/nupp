@@ -1,13 +1,14 @@
 local testAssert = require("assert")
+local loader: any = require
 -- TLS over real loopback connections.
 --
 -- Real connections check whether a handshake completes, a certificate is
 -- verified, and an unverifiable peer is refused. Two narrow fake-provider cases
 -- check the facade's bounds without pretending to implement TLS.
-local net = require("io.net")
-local tls = require("io.net")
+local net: any = loader("io.net")
+local tls: any = loader("io.net")
 
-local function slurp(path)
+local function slurp(path: any)
     local f = assert(io.open(path, "rb"), "cannot open " .. path)
     local text = f:read("*a")
     f:close()
@@ -25,7 +26,7 @@ local function sockets()
     return listener, client, served
 end
 
-local function connectTo(listener)
+local function connectTo(listener: any)
     local client = assert(net.connect({host = "127.0.0.1", port = listener:port()}))
     local served = assert(listener:accept())
     return client, served
@@ -33,7 +34,7 @@ end
 
 -- Two peers taking turns until both are done or one refuses. Answers what each
 -- side ended up saying, so a test can assert on a refusal as easily as success.
-local function shake(client, server)
+local function shake(client: any, server: any)
     local clientDone, serverDone = false, false
     local clientWhy, serverWhy
     for _ = 1, 6000 do
@@ -56,7 +57,7 @@ local function shake(client, server)
         if (clientDone or clientWhy) and (serverDone or serverWhy) then
             break
         end
-        require("io.net").pump(2)
+        loader("io.net").pump(2)
     end
 
     return clientDone, clientWhy, serverDone, serverWhy
@@ -64,8 +65,8 @@ end
 
 local M = {}
 
-local function boundarySession(provider)
-    local facade = require("helpers.providerstate").tls(provider)
+local function boundarySession(provider: any)
+    local facade = loader("helpers.providerstate").tls(provider)
     local session = assert(facade.tlsclient({}, {verify = false}))
     assert(session:handshake(), "the boundary fixture handshake completes")
 
@@ -76,7 +77,7 @@ end
 -- fixture can prove both sides of the nil-versus-empty contract without the
 -- rest of this suite having initialized the real machine roots first.
 if os.getenv("NUPP_TLS_SYSTEM_ROOTS_CHILD") == "1" then
-    function M.omittedAuthorityUsesTheConfiguredSystemRoots()
+    function M.omittedAuthorityUsesTheConfiguredSystemRoots(): nil
         local listener, clientSock, serverSock = sockets()
         local server = assert(tls.tlsserver(serverSock, {certificate = CERT, privatekey = KEY}))
         local client = assert(tls.tlsclient(clientSock, {hostname = "localhost"}))
@@ -114,20 +115,20 @@ end
 
 -- A peer that stops reading fills every buffer between the two ends. Closing
 -- then drains for a bounded time rather than waiting for room that never comes.
-function M.closeReturnsWhenThePeerHasStoppedReading()
+function M.closeReturnsWhenThePeerHasStoppedReading(): nil
     local listener, clientSock, serverSock = sockets()
     local server = assert(tls.tlsserver(serverSock, {certificate = CERT, privatekey = KEY}))
     local client = assert(tls.tlsclient(clientSock, {hostname = "localhost", authority = CERT}))
     local clientDone, clientWhy, serverDone, serverWhy = shake(client, server)
     assert(clientDone and serverDone, tostring(clientWhy or serverWhy))
-    local provider = require("nupp.runtime.provider.nativetls")
+    local provider = loader("nupp.runtime.provider.nativetls")
     local chunk = string.rep("x", 16384)
     local pending = 0
     while pending < 200 do
         local accepted, why = provider:write(client._session, chunk)
         assert(why == nil, why)
         if accepted == nil then
-            pending = pending + 1
+            pending += 1
             net.pump(1)
         end
     end
@@ -140,8 +141,8 @@ function M.closeReturnsWhenThePeerHasStoppedReading()
     listener:close()
 end
 
-function M.anOmittedAuthorityUsesThePlatformTrustStore()
-    local source = require("helpers.paths").root
+function M.anOmittedAuthorityUsesThePlatformTrustStore(): nil
+    local source = loader("helpers.paths").root
     local runner = rawget(_G, "__NUPP_TEST_RUNNER_COMMAND") or ("%q"):format(source .. "/build/nupp-test")
     local command = (
         "cd %q && NUPP_TLS_SYSTEM_ROOTS_CHILD=1 "
@@ -156,7 +157,7 @@ function M.anOmittedAuthorityUsesThePlatformTrustStore()
     assert(output:find("1 tests, 1 passed", 1, true) ~= nil, "the isolated system-root case ran:\n" .. output)
 end
 
-function M.aClientResumesAStoredSession()
+function M.aClientResumesAStoredSession(): nil
     local listener = assert(net.listen({host = "127.0.0.1", port = 0}))
 
     local firstSock, firstServed = connectTo(listener)
@@ -209,7 +210,7 @@ function M.aClientResumesAStoredSession()
     listener:close()
 end
 
-function M.resumptionCacheSeparatesProtocolsAndTrustMaterial()
+function M.resumptionCacheSeparatesProtocolsAndTrustMaterial(): nil
     local listener = assert(net.listen({host = "127.0.0.1", port = 0}))
 
     local firstSock, firstServed = connectTo(listener)
@@ -284,7 +285,7 @@ function M.resumptionCacheSeparatesProtocolsAndTrustMaterial()
     listener:close()
 end
 
-function M.aRejectedTicketFallsBackToAFullHandshake()
+function M.aRejectedTicketFallsBackToAFullHandshake(): nil
     local listener = assert(net.listen({host = "127.0.0.1", port = 0}))
 
     local firstSock, firstServed = connectTo(listener)
@@ -331,7 +332,7 @@ function M.aRejectedTicketFallsBackToAFullHandshake()
     listener:close()
 end
 
-function M.aVerifiedHandshakeCarriesBytesBothWays()
+function M.aVerifiedHandshakeCarriesBytesBothWays(): nil
     local listener, clientSock, serverSock = sockets()
     local server = assert(tls.tlsserver(serverSock, {certificate = CERT, privatekey = KEY}))
     local client = assert(tls.tlsclient(clientSock, {hostname = "localhost", authority = CERT}))
@@ -357,7 +358,7 @@ function M.aVerifiedHandshakeCarriesBytesBothWays()
     listener:close()
 end
 
-function M.anUntrustedCertificateIsRefused()
+function M.anUntrustedCertificateIsRefused(): nil
     -- The property that makes verification worth having: the machine's ordinary
     -- roots must not trust this private self-signed fixture.
     local listener, clientSock, serverSock = sockets()
@@ -375,7 +376,7 @@ function M.anUntrustedCertificateIsRefused()
     listener:close()
 end
 
-function M.verificationCanBeTurnedOffDeliberately()
+function M.verificationCanBeTurnedOffDeliberately(): nil
     local listener, clientSock, serverSock = sockets()
     local server = assert(tls.tlsserver(serverSock, {certificate = CERT, privatekey = KEY}))
     local client = assert(tls.tlsclient(clientSock, {verify = false}))
@@ -393,7 +394,7 @@ function M.verificationCanBeTurnedOffDeliberately()
     listener:close()
 end
 
-function M.verifyingWithNoNameIsAMistakeAtTheCallSite()
+function M.verifyingWithNoNameIsAMistakeAtTheCallSite(): nil
     -- A certificate verified against no name is a certificate belonging to
     -- anybody, so asking for one is refused where it is written.
     local listener, clientSock, serverSock = sockets()
@@ -406,7 +407,7 @@ function M.verifyingWithNoNameIsAMistakeAtTheCallSite()
     listener:close()
 end
 
-function M.closeNotifyReadsAsTheEnd()
+function M.closeNotifyReadsAsTheEnd(): nil
     -- TLS's end, which is not the socket's: a session that ends with
     -- close_notify has said so, and a truncated one has not.
     local listener, clientSock, serverSock = sockets()
@@ -418,7 +419,7 @@ function M.closeNotifyReadsAsTheEnd()
 
     client:close()
     for _ = 1, 200 do
-        require("io.net").pump(2)
+        loader("io.net").pump(2)
     end
     testAssert.eq(assert(server:read(64)), "", "the peer's close_notify reads as the end")
     assert(server:isended(), "and the session says so")
@@ -429,7 +430,7 @@ function M.closeNotifyReadsAsTheEnd()
     listener:close()
 end
 
-function M.readingBeforeTheHandshakeIsRefused()
+function M.readingBeforeTheHandshakeIsRefused(): nil
     local listener, clientSock, serverSock = sockets()
     local client = assert(tls.tlsclient(clientSock, {verify = false}))
     local got, why = client:read(16)
@@ -444,7 +445,7 @@ function M.readingBeforeTheHandshakeIsRefused()
     listener:close()
 end
 
-function M.closingDuringAHandshakeIsImmediateAndTerminal()
+function M.closingDuringAHandshakeIsImmediateAndTerminal(): nil
     local listener, clientSock, serverSock = sockets()
     local server = assert(tls.tlsserver(serverSock, {certificate = CERT, privatekey = KEY}))
     local client = assert(tls.tlsclient(clientSock, {hostname = "localhost", authority = CERT}))
@@ -467,7 +468,7 @@ function M.closingDuringAHandshakeIsImmediateAndTerminal()
     listener:close()
 end
 
-function M.aPeerCloseDuringHandshakeBecomesAFailure()
+function M.aPeerCloseDuringHandshakeBecomesAFailure(): nil
     local listener, clientSock, serverSock = sockets()
     local client = assert(tls.tlsclient(clientSock, {hostname = "localhost", authority = CERT}))
     testAssert.eq(client:step(), false, "the client emits its first handshake flight")
@@ -479,7 +480,7 @@ function M.aPeerCloseDuringHandshakeBecomesAFailure()
         if done == nil then
             break
         end
-        require("io.net").pump(2)
+        loader("io.net").pump(2)
     end
     testAssert.eq(done, nil, "transport closure fails the pending handshake")
     assert(why ~= nil, "the failed handshake reports its terminal reason")
@@ -489,7 +490,7 @@ function M.aPeerCloseDuringHandshakeBecomesAFailure()
     listener:close()
 end
 
-function M.aBadCertificateIsReportedRatherThanRaising()
+function M.aBadCertificateIsReportedRatherThanRaising(): nil
     local listener, clientSock, serverSock = sockets()
     local session, why = tls.tlsserver(serverSock, {
         certificate = "-----BEGIN CERTIFICATE-----\nnot a certificate\n-----END CERTIFICATE-----\n",
@@ -502,7 +503,7 @@ function M.aBadCertificateIsReportedRatherThanRaising()
     listener:close()
 end
 
-function M.alpnNegotiatesOneProtocol()
+function M.alpnNegotiatesOneProtocol(): nil
     local listener, clientSock, serverSock = sockets()
     local server = assert(
         tls.tlsserver(serverSock, {
@@ -532,7 +533,7 @@ function M.alpnNegotiatesOneProtocol()
     listener:close()
 end
 
-function M.alpnSharingNothingRefusesTheHandshake()
+function M.alpnSharingNothingRefusesTheHandshake(): nil
     -- Naming protocols is a commitment: a server that speaks only h2 does not
     -- quietly continue with a client that speaks only http/1.1.
     local listener, clientSock, serverSock = sockets()
@@ -555,7 +556,7 @@ function M.alpnSharingNothingRefusesTheHandshake()
     listener:close()
 end
 
-function M.aProtocolNameIsChecked()
+function M.aProtocolNameIsChecked(): nil
     local listener, clientSock, serverSock = sockets()
     local empty = pcall(function()
         return tls.tlsclient(clientSock, {verify = false, protocols = {""}})
@@ -570,7 +571,7 @@ function M.aProtocolNameIsChecked()
     listener:close()
 end
 
-function M.providerReadsCannotExceedTheRequestedCount()
+function M.providerReadsCannotExceedTheRequestedCount(): nil
     local session = boundarySession({
         wrap = function()
             return {}
@@ -599,7 +600,7 @@ function M.providerReadsCannotExceedTheRequestedCount()
     session:close()
 end
 
-function M.providerWritesMustMakeValidProgress()
+function M.providerWritesMustMakeValidProgress(): nil
     local writes = 0
     local session = boundarySession({
         wrap = function()
@@ -609,7 +610,7 @@ function M.providerWritesMustMakeValidProgress()
             return true
         end,
         write = function()
-            writes = writes + 1
+            writes += 1
 
             return writes == 1 and 0 or 3
         end,
@@ -631,13 +632,23 @@ function M.providerWritesMustMakeValidProgress()
     session:close()
 end
 
-function M.aClientNeedsNoOptionsTable()
+function M.aClientNeedsNoOptionsTable(): nil
     -- Every client option is optional, so the table is too. Verification stays on
     -- without one, and a verified session with no name to check is refused rather
     -- than trusting whoever answers.
-    local wrapped = {}
-    local facade = require("helpers.providerstate").tls({
-        wrap = function(_self, _stream, isServer, hostname, _certificate, _key, _authority, _protocols, verify)
+    local wrapped: any = {}
+    local facade = loader("helpers.providerstate").tls({
+        wrap = function(
+            _self: any,
+            _stream: any,
+            isServer: any,
+            hostname: any,
+            _certificate: any,
+            _key: any,
+            _authority: any,
+            _protocols: any,
+            verify: any
+        )
             wrapped[#wrapped + 1] = {isServer = isServer, hostname = hostname, verify = verify}
             return {}
         end,
@@ -654,14 +665,14 @@ function M.aClientNeedsNoOptionsTable()
     session:close()
 end
 
-function M.sessionsExchangeCheckedSpans()
+function M.sessionsExchangeCheckedSpans(): nil
     local listener, clientSock, serverSock = sockets()
     local server = assert(tls.tlsserver(serverSock, {certificate = CERT, privatekey = KEY}))
     local client = assert(tls.tlsclient(clientSock, {hostname = "localhost", authority = CERT}))
     local clientDone, clientWhy, serverDone, serverWhy = shake(client, server)
     assert(clientDone, clientWhy);
     assert(serverDone, serverWhy)
-    local buffers = require("bytes").Buffer
+    local buffers = loader("bytes").Buffer
     local payload = buffers.create("encrypted spans")
     assert(client:writespan(payload:span()) == 15)
     assert(client:flush())

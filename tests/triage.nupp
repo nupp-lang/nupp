@@ -68,7 +68,7 @@ benchtest                     | port        | -                     | the standa
 bigbackingstest               | keep        | -                     | integration: A program may hold many more large tables than the runtime once kept page mappings for: on the core each array part past 4,096 words is a mapping of its own, and the ledger used to refuse the 4,097th
 binderidentitytest            | port        | -                     | the type system: string domain constants render non string values; shadowed binders do not collide
 bindingpatterntest            | port        | -                     | the checker: syntax round trips and records aliases and annotations; source and fields evaluate once from left to right
-bitsettest                    | port        | -                     | the standard library: Behavioral tests for bytes.Bitset
+bitsettest                    | keep        | -                     | the standard library: Behavioral tests for bytes.Bitset
 bootstraptest                 | port        | -                     | the tools: The repository must remain runnable when the ignored build tree is absent; keeps the process starts that test exit codes
 boundedcachetest              | keep        | -                     | the standard library: promotion and replacement preserve the eviction order; independent caches do not share keys or evictions
 bufferapitest                 | keep        | -                     | the standard library: lua consumers see unread length and text; buffer readers consume without taking the buffer
@@ -232,7 +232,7 @@ jsonfacadedefaulttest         | keep        | -                     | the standa
 jsonfastpathtest              | keep        | -                     | the standard library: the typed JSON one-pass encoder and schema decoder answer as the checked writer and reader do
 jsonfuseddifferentialtest     | port        | -                     | the standard library: The AOT fused JSON decoder and the Lunajson provider are two independent readings of the same grammar: one scans with vectors and walks a structural tape, the other is a third-party byte-at-a-time parser Nupp did not write
 jsonpolicytest                | keep        | -                     | the standard library: The public JSON policy is fixed by Nupp rather than inherited from a provider's build options
-jsonschematest                | port        | -                     | the standard library: What `--schema` promises against what `--json` actually writes; keeps the process starts that test stdout and stderr
+jsonschematest                | keep        | -                     | the standard library: What `--schema` promises against what `--json` actually writes; keeps the process starts that test stdout and stderr
 kernelidentitytest            | keep        | -                     | the compiler: checked inputs ignore unread bodies and track semantic reads; member reads observe only their modules declarations
 layouttest                    | port        | -                     | C interop: descriptor types use their owning namespaces; assertion helpers are available through the prelude
 lexertest                     | port        | -                     | the parser: trivia arena providers share one contract; packed fields and plain copies
@@ -336,7 +336,7 @@ privateexporttest             | port        | -                     | the checke
 processargumenttest           | port        | -                     | the compiler: only issued process record and exact file import forward errors; process forwarding rejects changed callee and missing import site; drop the process starts a direct call can replace
 processcompat_test            | keep        | -                     | The tecs Process surface, using the shared popen command argument
 processfiletest               | keep        | -                     | the standard library: read formats and eof match lua files across chunk boundaries; numeric reads match lua and preserve unread input
-processnativetest             | port        | -                     | the standard library: The public process state machine joined to the real native provider; keeps the process starts that test signals
+processnativetest             | keep        | -                     | the standard library: The public process state machine joined to the real native provider; keeps the process starts that test signals
 processtest                   | port        | -                     | the standard library: drains both pipes and waits; writes and closes standard input; keeps the process starts that test exit codes
 programgraphtest              | retire-with | optimizing-tier       | builds the old route's program graph, which optimizing-tier deletes
 projectchecktest              | port        | -                     | the project model: store keeps what it was given and forgets nothing live; check reuses unchanged modules and still reports them; drop the process starts a direct call can replace
@@ -403,7 +403,7 @@ sharedservertest              | port        | -                     | the tools:
 sharedstatetest               | port        | -                     | the tools: The sharing pilot's correctness gate: every answer the shared server gives after an edit, a change on disk, a cancellation or a restart is the answer a fresh one-shot run gives for the same bytes; drop the process starts a direct call can replace
 shellsyntaxtest               | keep        | -                     | the compiler: shell words preserve quoting and empty arguments; depfiles preserve escaped paths and continuations
 simdapiidentitytest           | keep        | -                     | integration: final module keeps vector storage and native boundaries; call aliases keep semantic identity and shadowing
-simdfixedlanestest            | port        | -                     | integration: A fixed species: `simd.species(array.float, 4)` is four lanes wherever the kernel runs
+simdfixedlanestest            | keep        | -                     | integration: A fixed species: `simd.species(array.float, 4)` is four lanes wherever the kernel runs
 simdreducertest               | port        | -                     | integration: Independent reducer contracts: a level-at-a-time tree, never the runtime's online partial stack, decides the expected association
 snapshotrecordtest            | keep        | -                     | record graphs keep methods typed references and cycles; table graphs preserve shared and protected metatables
 snapshotresourcetest          | keep        | -                     | the standard library: resources restore once with aliases and cycles; restore failure discards staged resources in reverse
@@ -454,7 +454,7 @@ testrunnertest                | keep        | -                     | the tools:
 testtimingstest               | port        | -                     | the tools: Selection and timing persistence, exercised through a real runner in a temporary project rather than against this repository's own suite: what these cases assert is what the file on disk says after a run, and running them here would mean rewriting the timings the rest of this run is packed from; drop the process starts a direct call can replace
 tier2test                     | port        | -                     | lowering: literal union members assign directly; literal unions remain strings
 timerstest                    | keep        | -                     | integration: monotonic time only moves forward; wall time is unix milliseconds and not the monotonic reading
-tlstest                       | port        | -                     | the standard library: omitted authority uses the configured system roots; close returns when the peer has stopped reading; drop the process starts a direct call can replace
+tlstest                       | keep        | -                     | the standard library: omitted authority uses the configured system roots; close returns when the peer has stopped reading
 toollayeringtest              | port        | -                     | the tools: The compiler may not depend on the tools built on it
 tracebacktest                 | keep        | -                     | the standard library: debug.traceback([thread,] [message [, level]]): the message, then a 'stack traceback:' listing of the levels from `level` outward
 typedruntest                  | port        | -                     | the typed interpreter: typed programs answer as untyped ones do, loops stop before their counter wraps, typed division by zero raises

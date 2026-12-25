@@ -4,12 +4,13 @@
 -- and `simd.transpose` fold the lanes. The kernels here are compiled and run,
 -- and their answers are held to what the same source means in lanes.
 local testAssert = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local program = require("program")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local program: any = loader("program")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").absoluteTests
+local HERE: any = loader("helpers.paths").absoluteTests
 local env = envMod.new(HERE .. "/..")
 local M = {}
 
@@ -19,7 +20,7 @@ local span = require("bytes.span")
 local simd = require("simd")
 ]]
 
-local function compile(src)
+local function compile(src: any)
     local result = parser.parse(src, "fixed.nupp")
     testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "syntax errors")
     local diagnostics = check.check(result, "fixed.nupp", env)
@@ -28,7 +29,7 @@ local function compile(src)
     return program.run(result, "fixed", "fixed.nupp")
 end
 
-function M.aFixedSpeciesIsItsLanesAndOverVisitsChunksUnderATailMask()
+function M.aFixedSpeciesIsItsLanesAndOverVisitsChunksUnderATailMask(): nil
     local run = compile(
         PRELUDE
         .. [[
@@ -78,7 +79,7 @@ end
     testAssert.eq(chunks, 0, "an empty span is visited by no chunk")
 end
 
-function M.laneOperatorsRunLaneByLaneAndScalarsStandForEveryLane()
+function M.laneOperatorsRunLaneByLaneAndScalarsStandForEveryLane(): nil
     local run = compile(
         PRELUDE
         .. [[
@@ -139,7 +140,7 @@ end
     })
 end
 
-function M.theLaneVocabularyRearrangesPacksAndScans()
+function M.theLaneVocabularyRearrangesPacksAndScans(): nil
     local run = compile(
         PRELUDE
         .. [[
@@ -228,7 +229,7 @@ return probe
     })
 end
 
-function M.reducersTakeFixedVectorContributionsLaneByLane()
+function M.reducersTakeFixedVectorContributionsLaneByLane(): nil
     local run = compile(
         PRELUDE
         .. [[
@@ -299,7 +300,7 @@ end
     })
 end
 
-function M.horizontalsFoldTheLanesUnderTheirContracts()
+function M.horizontalsFoldTheLanesUnderTheirContracts(): nil
     local run = compile(
         PRELUDE
         .. [[
@@ -354,7 +355,7 @@ return fold
     })
 end
 
-function M.transposeTurnsFixedRowsIntoColumns()
+function M.transposeTurnsFixedRowsIntoColumns(): nil
     local run = compile(
         PRELUDE
         .. [[
@@ -382,7 +383,7 @@ end
 
 -- A typed row pack expands once, whether it is every row or trails a first row
 -- that is evaluated before it.
-function M.transposeExpandsATypedRowPackOnceInOrder()
+function M.transposeExpandsATypedRowPackOnceInOrder(): nil
     local run = compile(
         PRELUDE
         .. [[
@@ -429,7 +430,7 @@ end
     testAssert.deepeq(columns, {11, 21, 31, 12, 22, 32, 13, 23, 33})
 end
 
-function M.memoryMethodsMoveWholeChunks()
+function M.memoryMethodsMoveWholeChunks(): nil
     local run = compile(
         PRELUDE
         .. [[
@@ -533,7 +534,7 @@ end
     })
 end
 
-function M.aStoredFixedVectorFieldIsReadAndWrittenWhole()
+function M.aStoredFixedVectorFieldIsReadAndWrittenWhole(): nil
     local run = compile(
         PRELUDE
         .. [[

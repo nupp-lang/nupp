@@ -4,15 +4,16 @@
 -- provider, as a program does, so it proves the binding, blocking readiness and real
 -- child lifecycle together.
 local test = require("assert")
-local native = require("nupp.compiler.native")
-local stdlib = require("nupp.compiler.stdlib")
+local loader: any = require
+local native: any = loader("nupp.compiler.native")
+local stdlib: any = loader("nupp.compiler.stdlib")
 
 local M = {}
 
 local process, buffers
 
-local function startProcess(options)
-    local given = {stdin = "pipe", stdout = "pipe", stderr = "pipe"}
+local function startProcess(options: any)
+    local given: any = {stdin = "pipe", stdout = "pipe", stderr = "pipe"}
     for key, value in pairs(options) do
         if key ~= "args" then
             given[key] = value
@@ -24,20 +25,20 @@ end
 
 local SHELL = os.getenv("NUPP_TEST_SH") or "/bin/sh"
 
-local function shell(command)
+local function shell(command: any)
     return {SHELL, "-c", command}
 end
 
 -- A command line for the platform's own shell, cmd.exe on Windows. The Windows
 -- test runner otherwise hands a test's command lines to Git Bash through a
 -- stand-in that is not a process handle, and these cases are about the handle.
-local function platformCommand(command)
+local function platformCommand(command: any)
     return (rawget(_G, "__NUPP_TEST_CMD_MARKER") or "") .. command
 end
 
-function M.beforeAll()
-    process = require("io")
-    buffers = require("bytes")
+function M.beforeAll(): nil
+    process = loader("io")
+    buffers = loader("bytes")
 end
 
 local function ready()
@@ -48,14 +49,14 @@ local function packed(...)
     return {n = select("#", ...), ...}
 end
 
-local function assertStartFailure(result)
+local function assertStartFailure(result: any)
     test.eq(result.n, 3)
     test.eq(result[1], nil)
     assert(type(result[2]) == "string" and #result[2] > 0, tostring(result[2]))
     assert(type(result[3]) == "number" and result[3] ~= 0, tostring(result[3]))
 end
 
-function M.communicateDrainsRealPipesWhileFeedingInput()
+function M.communicateDrainsRealPipesWhileFeedingInput(): nil
     ready()
     local child = assert(
         startProcess({
@@ -70,7 +71,7 @@ function M.communicateDrainsRealPipesWhileFeedingInput()
     assert(result:succeeded(), "the real child succeeded")
 end
 
-function M.stderrCanJoinTheActualStdoutDestination()
+function M.stderrCanJoinTheActualStdoutDestination(): nil
     ready()
     local child = assert(startProcess({args = shell("printf out; printf err >&2"), stderr = "stdout",}))
     local result = assert(child:communicate())
@@ -81,7 +82,7 @@ function M.stderrCanJoinTheActualStdoutDestination()
     assert(result:succeeded())
 end
 
-function M.deadlineEndsAQuietRealChild()
+function M.deadlineEndsAQuietRealChild(): nil
     ready()
     local child = assert(startProcess({args = shell("sleep 10"), stdout = "null", stderr = "null", timeoutms = 30,}))
     local exit = child:wait()
@@ -92,7 +93,7 @@ function M.deadlineEndsAQuietRealChild()
     assert(not (not exit.killed and not exit.timedout and exit.exitcode == 0))
 end
 
-function M.sharedViewsUseTheRealStreamsAndDeliverEof()
+function M.sharedViewsUseTheRealStreamsAndDeliverEof(): nil
     ready()
     local child = assert(startProcess({args = shell("cat"), stderr = "null"}))
     local writer = assert(child.stdin):aswriter()
@@ -112,7 +113,7 @@ function M.sharedViewsUseTheRealStreamsAndDeliverEof()
     assert((not exit.killed and not exit.timedout and exit.exitcode == 0))
 end
 
-function M.theTecsPublicCallShapesRunAgainstTheNuppModule()
+function M.theTecsPublicCallShapesRunAgainstTheNuppModule(): nil
     ready()
     local child = assert(startProcess({args = shell("cat"), stderr = "null"}))
     assert(type(child.pid) == "number" and child.pid > 0)
@@ -128,7 +129,7 @@ function M.theTecsPublicCallShapesRunAgainstTheNuppModule()
     child:_drop()
 end
 
-function M.aMissingProgramAnswersAReasonRatherThanRaising()
+function M.aMissingProgramAnswersAReasonRatherThanRaising(): nil
     ready()
     local ok, failure = pcall(function()
         return packed(startProcess({args = {"/no/such/nupp-program"}}))
@@ -148,7 +149,7 @@ function M.aMissingProgramAnswersAReasonRatherThanRaising()
     child:_drop()
 end
 
-function M.communicateAcceptsSpansAndEnforcesItsCombinedLimit()
+function M.communicateAcceptsSpansAndEnforcesItsCombinedLimit(): nil
     ready()
     local input = buffers.Buffer.create("buffer input")
     local child = assert(startProcess({args = shell("cat"), stderr = "null"}))
@@ -166,7 +167,7 @@ function M.communicateAcceptsSpansAndEnforcesItsCombinedLimit()
     noisy:_drop()
 end
 
-function M.environmentAndWorkingDirectoryKeepTheirTecsMeaning()
+function M.environmentAndWorkingDirectoryKeepTheirTecsMeaning(): nil
     ready()
     local child = assert(
         startProcess({
@@ -186,7 +187,7 @@ function M.environmentAndWorkingDirectoryKeepTheirTecsMeaning()
     child:_drop()
 end
 
-function M.plainLuaReceivesTheSameArgumentAndTimeoutChecks()
+function M.plainLuaReceivesTheSameArgumentAndTimeoutChecks(): nil
     ready()
 
     local ok, reason = pcall(startProcess, {args = {}})
@@ -207,7 +208,7 @@ function M.plainLuaReceivesTheSameArgumentAndTimeoutChecks()
     child:_drop()
 end
 
-function M.thePublicModuleSelectsOnlyItsPrivateProvider()
+function M.thePublicModuleSelectsOnlyItsPrivateProvider(): nil
     ready()
     test.eq(native.forModule("io.internal.process"), "runtime.process")
     local feature = assert(native.feature("native.process"))
@@ -226,7 +227,7 @@ function M.thePublicModuleSelectsOnlyItsPrivateProvider()
     )
 end
 
-local function assertExit(child, expected)
+local function assertExit(child: any, expected: any)
     local result = packed(child:close())
     test.eq(result.n, 3)
     test.eq(result[1], expected == 0 and true or nil)
@@ -235,7 +236,7 @@ local function assertExit(child, expected)
     test.eq(io.type(child), "closed file")
 end
 
-function M.shellAndArgumentVectorsReturnTheSamePublicProcess()
+function M.shellAndArgumentVectorsReturnTheSamePublicProcess(): nil
     local public = ready()
     for _, command in ipairs({platformCommand("echo unified-process"), shell("printf unified-process")}) do
         local child = assert(public.popen(command, "r"))
@@ -252,7 +253,7 @@ function M.shellAndArgumentVectorsReturnTheSamePublicProcess()
     end
 end
 
-function M.fileFormatsPreserveMultipleResultsAndLuaEof()
+function M.fileFormatsPreserveMultipleResultsAndLuaEof(): nil
     local public = ready()
     local child = assert(public.popen(shell("printf '12 2.5\nalpha\nbeta\nlast'"), "rb"))
     local first = packed(child:read("*n", "*n", "*l"))
@@ -278,10 +279,10 @@ function M.fileFormatsPreserveMultipleResultsAndLuaEof()
     assertExit(child, 0)
 end
 
-function M.processLinesKeepFormatsAndLeaveTheHandleOpen()
+function M.processLinesKeepFormatsAndLeaveTheHandleOpen(): nil
     local public = ready()
     local child = assert(public.popen(shell("printf '1 first\n2 second\n'")))
-    local rows = {}
+    local rows: any = {}
     for number, text in child:lines("*n", "*l") do
         rows[#rows + 1] = {number, text}
     end
@@ -294,7 +295,7 @@ function M.processLinesKeepFormatsAndLeaveTheHandleOpen()
     assertExit(child, 0)
 end
 
-function M.defaultInputReadsAndIteratesAProcess()
+function M.defaultInputReadsAndIteratesAProcess(): nil
     local public = ready()
     -- A process becomes the default input through the host's `io.input`.
     test.suite.requirecapability("io.input", (pcall(io.input)))
@@ -304,7 +305,7 @@ function M.defaultInputReadsAndIteratesAProcess()
         test.eq(io.input(child), child)
         test.eq(io.input(), child)
         test.eq(io.read("*l"), "first")
-        local lines = {}
+        local lines: any = {}
         for line in io.lines() do
             lines[#lines + 1] = line
         end
@@ -316,7 +317,7 @@ function M.defaultInputReadsAndIteratesAProcess()
     assert(ok, reason)
 end
 
-function M.writeModeAcceptsStringsNumbersAndLuaBuffering()
+function M.writeModeAcceptsStringsNumbersAndLuaBuffering(): nil
     local public = ready()
     local windows = package.config:sub(1, 1) == "\\"
     -- No quotes in the Windows line: the host passes it to cmd as one argument,
@@ -334,7 +335,7 @@ function M.writeModeAcceptsStringsNumbersAndLuaBuffering()
     assertExit(child, 0)
 end
 
-function M.defaultOutputWritesFlushesAndClosesAProcess()
+function M.defaultOutputWritesFlushesAndClosesAProcess(): nil
     local public = ready()
     test.suite.requirecapability("io.output", (pcall(io.output)))
     -- Windows' "w" translates text, so the line reaches a POSIX shell with its
@@ -354,7 +355,7 @@ function M.defaultOutputWritesFlushesAndClosesAProcess()
         test.eq(io.output(), child)
         assert(child:setvbuf("line", 64))
         test.eq(io.write("output", 42, "\n"), child)
-        assert(io.flush())
+        assert((io as any).flush())
         result = packed(io.close())
     end)
     io.output(previous)
@@ -369,7 +370,7 @@ function M.defaultOutputWritesFlushesAndClosesAProcess()
     test.eq(io.type(child), "closed file")
 end
 
-function M.closePreservesExitCodesAndDistinguishesSignals()
+function M.closePreservesExitCodesAndDistinguishesSignals(): nil
     local public = ready()
     for _, code in ipairs({0, 7, 143}) do
         local child = assert(public.popen(shell("exit " .. code)))
@@ -390,35 +391,37 @@ function M.closePreservesExitCodesAndDistinguishesSignals()
     end
 end
 
-function M.publicMissingDirectoriesReturnTheLuaFailureTriple()
+function M.publicMissingDirectoriesReturnTheLuaFailureTriple(): nil
     local public = ready()
     local missing = os.tmpname()
     os.remove(missing)
     assertStartFailure(packed(public.popen(shell("exit 0"), {cwd = missing .. "-missing-cwd"})))
 end
 
-function M.theNativeAdapterRetainsLegacyAndExplicitSystemErrors()
+function M.theNativeAdapterRetainsLegacyAndExplicitSystemErrors(): nil
     local name = "nupp.runtime.provider.nativeprocess"
     local answer
-    local provider = require("helpers.providerstate").instance({[name] = true}, {
+    local provider = loader("helpers.providerstate").instance({[name] = true}, {
         ["nupp.vm.process"] = {
             spawn = function()
-                return unpack(answer, 1, answer.n)
+                return table.unpack(answer, 1, answer.n)
             end,
         },
     })(name)
-    for _, scenario in ipairs({
-        {reason = "No such file or directory (os error 2)", expected = 2},
-        {reason = "Access is denied. (os error 5)", expected = 5},
-        {reason = "host reason (os error 2)", explicit = 13, expected = 13},
-        {reason = "missing program"},
-        {reason = "program not found", expected = 2},
-        {reason = "host reason (os error 2) extra"},
-        {reason = "host reason (os error 0)"},
-        {reason = "host reason (os error 2.5)"},
-        {reason = "host reason (os error 2147483648)"},
-        {reason = "host reason (os error -2147483649)"},
-    }) do
+    for _, scenario in ipairs(
+        {
+            {reason = "No such file or directory (os error 2)", expected = 2},
+            {reason = "Access is denied. (os error 5)", expected = 5},
+            {reason = "host reason (os error 2)", explicit = 13, expected = 13},
+            {reason = "missing program"},
+            {reason = "program not found", expected = 2},
+            {reason = "host reason (os error 2) extra"},
+            {reason = "host reason (os error 0)"},
+            {reason = "host reason (os error 2.5)"},
+            {reason = "host reason (os error 2147483648)"},
+            {reason = "host reason (os error -2147483649)"},
+        } as any
+    ) do
         answer = packed(nil, nil, nil, nil, 0, scenario.reason)
         if scenario.explicit ~= nil then
             answer.n, answer[7] = 7, scenario.explicit
@@ -439,7 +442,7 @@ function M.theNativeAdapterRetainsLegacyAndExplicitSystemErrors()
     test.eq(result[7], nil)
 end
 
-function M.publicModesRejectInvalidCallsBeforeLaunching()
+function M.publicModesRejectInvalidCallsBeforeLaunching(): nil
     local public = ready()
     for _, mode in ipairs({"x", "r+", "rw", "", true, 42}) do
         local ok, reason = pcall(public.popen, shell("exit 0"), mode)
@@ -450,7 +453,7 @@ function M.publicModesRejectInvalidCallsBeforeLaunching()
     assert(not ok and tostring(reason):find("first argument", 1, true), tostring(reason))
 end
 
-function M.communicateSendsBufferedFileWritesBeforeItsInputExactlyOnce()
+function M.communicateSendsBufferedFileWritesBeforeItsInputExactlyOnce(): nil
     local public = ready()
     local child = assert(public.popen(shell("cat"), {stdin = "pipe", stdout = "pipe", stderr = "null"}))
     assert(child:setvbuf("full", 64))
@@ -462,20 +465,20 @@ function M.communicateSendsBufferedFileWritesBeforeItsInputExactlyOnce()
     assertExit(child, 0)
 end
 
-function M.luaFileIterationParksUnderASuspensionHandler()
+function M.luaFileIterationParksUnderASuspensionHandler(): nil
     local public = ready()
-    local host = require("coroutine.host")
+    local host = loader("coroutine.host")
     local child
     local parked = 0
     local installation = host.install({
-        park = function(_self, waiting)
-            parked = parked + 1
+        park = function(_self: any, waiting: any)
+            parked += 1
             while not waiting:ready() do
                 host.poll()
             end
         end,
     })
-    local lines = {}
+    local lines: any = {}
     local ok, reason = pcall(function()
         -- Opening the null device here also goes through the reactor.
         child = assert(public.popen(shell("sleep 0.1; printf 'first\nsecond\n'"), {stdin = "null"}))
@@ -497,7 +500,7 @@ function M.luaFileIterationParksUnderASuspensionHandler()
 end
 
 -- A pipe accepts and fills checked spans directly at its native boundary.
-function M.processStreamsMoveCheckedSpansAndReportEof()
+function M.processStreamsMoveCheckedSpansAndReportEof(): nil
     ready()
     local child = assert(startProcess({args = shell("cat"), stderr = "null"}))
     local pending, ended = child.stdout:poll(16384, 0)
@@ -533,7 +536,7 @@ function M.processStreamsMoveCheckedSpansAndReportEof()
 end
 
 -- base-passes: pins the lease contract across the direct pipe read.
-function M.pipeReadLeasesCommitPartialProgressAndPreserveBytesOnFailure()
+function M.pipeReadLeasesCommitPartialProgressAndPreserveBytesOnFailure(): nil
     ready()
     local child = assert(startProcess({args = shell("printf abc"), stdin = "null", stderr = "null"}))
     local output = buffers.Buffer.create("prefix")
