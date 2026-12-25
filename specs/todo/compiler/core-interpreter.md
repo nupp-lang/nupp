@@ -490,7 +490,7 @@ graph TD
     - `CALLC` calls C through its signature id, `PANIC` unwinds to the task or worker boundary running cleanup records in order, and `ANYCAST` is the only handler that reads a type id.
   - [ ] `interp-handlers-suspend` Write the suspension handlers
     - A suspended frame is written in the canonical form, resumed by the scheduler, and walked by a snapshot, each in an in-process test.
-  - [ ] `interp-handlers-vector` Write the vector handlers
+  - [x] `interp-handlers-vector` Write the vector handlers
     - Every vector declaration has a handler and a conformance case at each width, with masked tails.
   - [ ] `interp-dispatch` Generate the interpreter and its typed boundary (R1)
     - `nupp run --core typed` runs a program on the generated interpreter, built by both the generated-C and the owned backends, and a call between today's core and the new one converts each argument once by its declared type.
