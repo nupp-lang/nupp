@@ -37,6 +37,24 @@ function M.aLateDraftCannotCancelReadyChecks()
     end
 end
 
+-- A pull request and the merge queue wait for the short checks alone, and a
+-- nightly run started on a pull request's head cannot answer for them.
+function M.onlyTheShortChecksHoldUpAPullRequestOrTheQueue()
+    local checks = workflowText(".github/workflows/checks.yml")
+    test(checks:find("\n  pull_request:\n", 1, true) and checks:find("\n  merge_group:\n", 1, true))
+    test(checks:find("\n    name: required-ci\n", 1, true))
+    for _, build in ipairs({"actions/prepare", "bin/nupp", "core-cli", "needs:"}) do
+        test(not checks:find(build, 1, true), "the short checks use " .. build)
+    end
+    local triggers = compilerWorkflow():match("\non:\n(.-)\npermissions:")
+    test(triggers:find("schedule:", 1, true) and triggers:find("workflow_dispatch:", 1, true))
+    for _, event in ipairs({"pull_request:", "merge_group:", "push:"}) do
+        test(not triggers:find(event, 1, true), "the nightly run starts on " .. event)
+    end
+    test(not compilerWorkflow():find("name: required-ci\n", 1, true))
+    test(not compilerWorkflow():find("|| 'required-ci'", 1, true))
+end
+
 function M.onlyContendedPullRequestsAndFullBackgroundRunsLimitLinuxShards()
     local workflow = compilerWorkflow()
     local linux = assert(workflow:match("\n  integration%-linux:\n(.-)\n  %S"))
@@ -1626,10 +1644,6 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
     local workflowFile = assert(io.open(".github/workflows/compiler.yml", "rb"))
     local workflowText = workflowFile:read("*a"):gsub("\r\n", "\n")
     workflowFile:close()
-    test(
-        workflowText:find("types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]", 1, true),
-        "a label added to or removed from an open pull request starts a run"
-    )
     test(
         workflowText:find(
             "NUPP_CI_WINDOWS_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:windows') }}",

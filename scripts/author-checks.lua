@@ -12,7 +12,7 @@
 -- the PR body, which only CI has. --summary appends the table to FILE as
 -- well, as CI's job summary. --compiler adds the rows that need ./bin/nupp,
 -- and --only CHECK[,CHECK] runs the rows of those names. --list-cases writes the
--- change's new test cases to FILE, one a line, for CI's Test strength job.
+-- change's new test cases to FILE, one a line, for scripts/test-strength.
 -- --all-docs runs the Doc examples of every page, not only those the change
 -- touches, as the nightly run does.
 -- The exit status is 1 when a row fails, 2 on a usage error or a base with
