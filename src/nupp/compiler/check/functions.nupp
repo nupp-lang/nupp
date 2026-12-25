@@ -1310,7 +1310,9 @@ export function install(c: state.Checker): state.StatHandlers
                 declaredBorrow, declaredBorrowResult = ret, result
             end
         end
-        local sharedBorrow = retPack.tail == nil and not retPack.alternatives and borrowResults.shared(body.rets)
+        local sharedBorrow = retPack.tail == nil
+            and not retPack.alternatives
+            and borrowResults.shared(c.view, body.rets)
         if sharedBorrow then
             declaredBorrowResult = 0
         end
