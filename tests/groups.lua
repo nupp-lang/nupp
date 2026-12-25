@@ -155,6 +155,7 @@ asserttest base64test bitsettest bufferapitest compressiondifferentialtest compr
 digestprovidertest digesttest sustest taskfailuretest taskstest
 workerstartuptest workersupporttest boundedcachetest portablefiletest
 processfiletest processprovidertest processtest scalaradapterstest jsonfuseddifferentialtest
+processlifecycletest processdrivingtest processteardowntest
 jsonpolicytest valuebuildertest standardtabletest typefactoriestest
 ]]
 ):gmatch("%S+") do

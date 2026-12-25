@@ -243,7 +243,7 @@
     {"suite": "processcompat_test", "path": "tests/stdlib/io/process/processcompat_test.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "processfiletest", "path": "tests/stdlib/io/process/processfiletest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "processnativetest", "path": "tests/stdlib/io/process/processnativetest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
-    {"suite": "processtest", "path": "tests/stdlib/io/process/processtest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
+    {"suite": "processtest", "path": "tests/stdlib/io/process/processtest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "programgraphtest", "path": "tests/programgraphtest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "projectchecktest", "path": "tests/compiler/project/contracts/check/projectchecktest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "projectclinktest", "path": "tests/compiler/project/contracts/clink/projectclinktest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
