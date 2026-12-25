@@ -250,12 +250,12 @@ function M.oneSectionIsSelectableAndFarSmallerThanItsChapter()
 end
 
 function M.anAnnotationPointerNamesItsGeneratedDeclaration()
-    local out, code = stdout({"reference", "--section", "docs/api.md#annotation-aot"})
+    local out, code = stdout({"reference", "--section", "docs/api.md#annotation-gpu"})
     assert(code == 0, out)
-    assert(out:find("# @aot", 1, true), out)
-    assert(out:find("required whole-function ahead-of-time compilation contract", 1, true), out)
-    assert(out:find("target", 1, true) and out:find('"gpu"', 1, true), out)
-    assert(not out:find("### `@aot`", 1, true), "the declaration heading was repeated")
+    assert(out:find("# @gpu", 1, true), out)
+    assert(out:find("GPU map kernel", 1, true), out)
+    assert(out:find("target", 1, true) and out:find("WGSL", 1, true), out)
+    assert(not out:find("### `@gpu`", 1, true), "the declaration heading was repeated")
 end
 
 --- The loop a diagnostic half-closes: holding a code is enough to reach the prose.

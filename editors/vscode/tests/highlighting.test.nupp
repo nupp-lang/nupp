@@ -409,7 +409,7 @@ local y = @unsafe own.adopt<Owner>(raw)
 cdef function fill(out data: voidptr countedBy(n), n: uint64): int32
 --                                   ^^^^^^^^^ storage.modifier.ownership.nupp
 
-@aot
+@gpu
 -- <- punctuation.definition.annotation.nupp
 -- <~--- entity.name.tag.nupp
 local function sumLanes(values: WriteSpan): nil

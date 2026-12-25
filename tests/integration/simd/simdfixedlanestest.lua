@@ -32,7 +32,6 @@ function M.aFixedSpeciesIsItsLanesAndOverVisitsChunksUnderATailMask()
     local run = compile(
         PRELUDE
         .. [[
-@aot
 local function scale(exclusive output: span.WriteSpan<float32>, borrows input: span.Span<float32>, factor: float32): (number, number, number)
     local species = simd.species(array.float, 4)
     local chunks: integer = 0
@@ -83,7 +82,6 @@ function M.laneOperatorsRunLaneByLaneAndScalarsStandForEveryLane()
     local run = compile(
         PRELUDE
         .. [[
-@aot
 local function probe(borrows bytes: span.Span<uint8>): {number}
     local s = simd.species(array.uint8, 4)
     local v = s:load(bytes, 1)
@@ -145,7 +143,6 @@ function M.theLaneVocabularyRearrangesPacksAndScans()
     local run = compile(
         PRELUDE
         .. [[
-@aot
 local function probe(): {number}
     local s = simd.species(array.int32, 4)
     local v = s:iota(1, 1)
@@ -235,7 +232,6 @@ function M.reducersTakeFixedVectorContributionsLaneByLane()
     local run = compile(
         PRELUDE
         .. [[
-@aot
 local function fold(borrows values: span.Span<float64>, borrows counts: span.Span<int32>): {number}
     local s = simd.species(array.number, 4)
     local sum = simd.reducer.orderedsum(0.0)
@@ -307,7 +303,6 @@ function M.horizontalsFoldTheLanesUnderTheirContracts()
     local run = compile(
         PRELUDE
         .. [[
-@aot
 local function fold(): {number}
     local f = simd.species(array.float, 4)
     local v = f:iota(1.5, 1.0)
@@ -363,7 +358,6 @@ function M.transposeTurnsFixedRowsIntoColumns()
     local run = compile(
         PRELUDE
         .. [[
-@aot
 local function tile(): {number}
     local s = simd.species(array.uint32, 4)
     local r1 = s:iota(11, 1)
@@ -439,7 +433,6 @@ function M.memoryMethodsMoveWholeChunks()
     local run = compile(
         PRELUDE
         .. [[
-@aot
 local function probe(
     exclusive out: span.WriteSpan<float32>,
     borrows data: span.Span<float32>,

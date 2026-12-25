@@ -1,0 +1,210 @@
+--[[
+Today's per-module check, run through the query engine as coarse kinds.
+
+The check cache still decides what is checked and holds what checking found;
+these kinds account for it in the engine's terms, so a run's counts are the
+engine's, until per-declaration queries replace the module as the unit.
+
+- `source`, an input keyed by module name: the module's source hash.
+- `checkCache`, an input keyed by module name: `held` when the check cache
+  reused the module's record and `rechecked` when it checked the module again,
+  for whatever reason it had. A previous session is always restored as `held`.
+- `module`, keyed by module name: the module's interface hash. It reads the
+  module's `source` and `checkCache` and the `module` of each dependency this
+  run also asks for, so an equal interface stops invalidation there.
+
+The previous session is restored from the check cache's own records, each
+require cycle among them as one recursive group.
+]]
+module nupp.compiler.queries.modules
+
+const engine = require("nupp.compiler.queries.engine")
+const {type Engine, type KindCount, type Request} = require("nupp.compiler.queries.engine")
+
+--- What the check cache keeps about a module that these kinds read.
+export type ModuleState = {
+    sourceHash: string?,
+    interfaceHash: string?,
+    dependencies: {string}?
+}
+
+--- One run, in the engine's terms.
+export record Account
+    --- Modules whose `module` query ran.
+    compiled: integer
+
+    --- Modules whose `module` query was validated without running.
+    reused: integer
+
+    --- Every kind's counts.
+    queries: {KindCount}
+
+    --- The modules whose `module` query ran.
+    reran: {[string]: boolean}
+end
+
+local HELD = "held"
+local RECHECKED = "rechecked"
+
+local function request(name: string, key: string): Request
+    return engine.Request(name = name, key = key)
+end
+
+local function sortedNames(states: {[string]: ModuleState}): {string}
+    const names: {string} = {}
+    for name in pairs(states) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+
+    return names
+end
+
+-- The require cycles among `states`, each as its members in name order: the
+-- strongly connected components with more than one member or a self edge.
+local function cycles(states: {[string]: ModuleState}, names: {string}): {{string}}
+    const index: {[string]: integer} = {}
+    const low: {[string]: integer} = {}
+    const onStack: {[string]: boolean} = {}
+    const stack: {string} = {}
+    const out: {{string}} = {}
+    local counter: integer = 0
+
+    local visit: function(name: string)
+    visit = function(name: string)
+        counter = counter + 1
+        index[name], low[name] = counter, counter
+        stack[#stack + 1] = name
+        onStack[name] = true
+        local selfEdge = false
+        for _, dep in ipairs(assert(states[name]).dependencies or {}) do
+            if dep == name then
+                selfEdge = true
+            end
+            if states[dep] ~= nil then
+                if index[dep] == nil then
+                    visit(dep)
+                    low[name] = math.min(assert(low[name]), assert(low[dep]))
+                elseif onStack[dep] then
+                    low[name] = math.min(assert(low[name]), assert(index[dep]))
+                end
+            end
+        end
+        if low[name] == index[name] then
+            const members: {string} = {}
+            while true do
+                const top = assert(stack[#stack])
+                stack[#stack] = nil
+                onStack[top] = nil
+                members[#members + 1] = top
+                if top == name then
+                    break
+                end
+            end
+            if #members > 1 or selfEdge then
+                table.sort(members)
+                out[#out + 1] = members
+            end
+        end
+    end
+
+    for _, name in ipairs(names) do
+        if index[name] == nil then
+            visit(name)
+        end
+    end
+
+    return out
+end
+
+local function define(e: Engine, current: {[string]: ModuleState}, asked: {[string]: boolean}): nil
+    engine.define(e, engine.KindSpec(name = "source"))
+    engine.define(e, engine.KindSpec(name = "checkCache"))
+    engine.define(
+        e,
+        engine.KindSpec(
+            name = "module",
+            compute = function(q: any, name: string): any
+                const session = q as Engine
+                engine.get(session, "source", name)
+                engine.get(session, "checkCache", name)
+                const state = current[name]
+                for _, dep in ipairs(state and state.dependencies or {}) do
+                    if asked[dep] then
+                        engine.get(session, "module", dep)
+                    end
+                end
+
+                return state and state.interfaceHash or ""
+            end,
+            initial = function(name: string): any
+                return ""
+            end
+        )
+    )
+end
+
+local function restore(e: Engine, previous: {[string]: ModuleState}): nil
+    const names = sortedNames(previous)
+    for _, name in ipairs(names) do
+        const state = assert(previous[name])
+        engine.restore(e, "source", name, state.sourceHash or "", {})
+        engine.restore(e, "checkCache", name, HELD, {})
+    end
+    for _, name in ipairs(names) do
+        const state = assert(previous[name])
+        const reads: {Request} = {request("source", name), request("checkCache", name)}
+        for _, dep in ipairs(state.dependencies or {}) do
+            if previous[dep] ~= nil then
+                reads[#reads + 1] = request("module", dep)
+            end
+        end
+        engine.restore(e, "module", name, state.interfaceHash or "", reads)
+    end
+    for _, members in ipairs(cycles(previous, names)) do
+        const group: {Request} = {}
+        for _, name in ipairs(members) do
+            group[#group + 1] = request("module", name)
+        end
+        engine.restoreGroup(e, group)
+    end
+end
+
+--- Accounts for one run of the check: `previous` is what the check cache held
+--- before it, `current` what it holds now, `order` the modules the run asked
+--- about and `rechecked` those the check cache checked again.
+export function account(
+    previous: {[string]: ModuleState},
+    current: {[string]: ModuleState},
+    order: {string},
+    rechecked: {[string]: boolean}
+): Account
+    const asked: {[string]: boolean} = {}
+    for _, name in ipairs(order) do
+        asked[name] = true
+    end
+    const e = engine.new()
+    define(e, current, asked)
+    restore(e, previous)
+    const since = engine.revision(e)
+    for _, name in ipairs(order) do
+        const state = current[name]
+        engine.setInput(e, "source", name, state and state.sourceHash or "")
+        engine.setInput(e, "checkCache", name, rechecked[name] and RECHECKED or HELD)
+    end
+    for _, name in ipairs(order) do
+        engine.get(e, "module", name)
+    end
+    const reran: {[string]: boolean} = {}
+    local compiled: integer, reused: integer = 0, 0
+    for _, name in ipairs(order) do
+        if engine.reran(e, "module", name, since) then
+            reran[name] = true
+            compiled = compiled + 1
+        else
+            reused = reused + 1
+        end
+    end
+
+    return Account(compiled = compiled, reused = reused, queries = engine.summary(e, since), reran = reran)
+end

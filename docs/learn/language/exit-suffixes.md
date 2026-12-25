@@ -24,8 +24,7 @@ end
 ```
 
 There are three exits and no more. `or else` is not one of them, because `??`
-already supplies a fallback for nil and ordinary `or` already handles Lua
-truthiness.
+already supplies a fallback for nil and `or` supplies one for nil or false.
 
 ## Operands
 
@@ -38,7 +37,7 @@ An ordinary operand needs a fixed result count, results that are not a
 correlated pack union, and a first result that can be both falsy and a value. Anything else is refused and keeps the explicit conditional:
 
 ```nupp:fragment
-local always = nonOptional() or return  -- NUPP2149: never nil or false
+local always = required() or return  -- NUPP2149: never nil or false
 ```
 
 No slot after the first may carry an owner, because the successful path
@@ -55,7 +54,7 @@ A binding list that takes two names from a suffix gets nil in the second, which
 the `exit-suffix-binding` lint reports:
 
 ```nupp:fragment
-local left, right = readPair() or return  -- right is always nil
+local left, right = readpair() or return  -- right is always nil
 ```
 
 A caller that wants the other results writes the conditional out.
@@ -67,7 +66,7 @@ slot narrowed to the falsy part. That is what makes a wrapper type-check without
 values:
 
 ```nupp:fragment
-function loadCount(store: Store): (integer?, Store.Problem?)
+function loadcount(store: Store): (integer?, Store.Problem?)
     local entry = store:fetch("count") or return
 
     return entry.value, nil

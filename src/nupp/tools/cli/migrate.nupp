@@ -22,10 +22,28 @@ local REPORT_SCHEMA = {
                     text = {type = "string"},
                     edits = {type = "array", items = {type = "object"}},
                     warnings = {type = "array", items = {type = "object"}},
+                    rewrites = {
+                        type = "array",
+                        description = "The sites an edition migration rewrote, by rule and position. "
+                        .. "What it flagged instead is a NUPP2157 diagnostic.",
+                        items = {
+                            type = "object",
+                            properties = {
+                                rule = {type = "string"},
+                                line = {type = "integer"},
+                                col = {type = "integer"},
+                            },
+                            required = {"rule", "line", "col"},
+                        },
+                    },
                     written = {type = "boolean"},
                 },
                 required = {"source", "destination", "dialect", "edits", "warnings", "written"},
             },
+        },
+        edition = {
+            type = "integer",
+            description = "The edition `--edition` migrated the package to. Absent for a file migration."
         },
         diagnostics = report.DIAGNOSTICS,
     },
@@ -44,7 +62,123 @@ local function publicPlan(plan: any, written: boolean, includeText: boolean): an
     }
 end
 
+--- `nupp migrate --edition 2 [PACKAGE]`: the package rewritten to edition 2,
+--- each site the tool cannot rewrite flagged as a `NUPP2157` warning.
+local function runEdition(options: any): integer
+    local asJson = options.format == "json"
+    local asking = options.dryRun and true or false
+    local editionmigrate = require("nupp.tools.editionmigrate")
+    if options.edition ~= editionmigrate.TARGET then
+        return usageError(("--edition takes %d, the edition this compiler migrates to"):format(editionmigrate.TARGET))
+    end
+    if options.dialect ~= nil and options.dialect ~= "auto" then
+        return usageError("--edition migrates a package and takes no --dialect")
+    end
+    local positional: {string} = options.files
+    if #positional > 1 then
+        return usageError("--edition migrates one package; name its directory")
+    end
+    local root = positional[1] or "."
+    local plan, why, failure = editionmigrate.planPackage(root)
+    local failures: {any} = {}
+    local errors: {string} = {}
+    if not plan then
+        errors[#errors + 1] = tostring(why)
+        failures[#failures + 1] = failure or report.fileDiagnostic(root, tostring(why), "name a package directory")
+    end
+    -- Ranges are resolved against the files as they stand before any is
+    -- rewritten: a flagged site's position is in the source the tool read.
+    local flagged = plan and report.diagnosticValues(plan.flagged) or {}
+    local written = false
+    if plan and not asking and #errors == 0 then
+        local path, err = editionmigrate.write(plan)
+        if path then
+            errors[#errors + 1] = path .. ": " .. tostring(err)
+            failures[#failures + 1] = report.fileDiagnostic(path, tostring(err), "check that the file is writable")
+        else
+            written = true
+        end
+    end
+    local migrations: {any} = {}
+    for _, file in ipairs(plan and plan.files or {}) do
+        if file.text ~= file.source or #file.flagged > 0 then
+            migrations[
+                #migrations + 1
+            ] = {
+                source = file.path,
+                destination = file.path,
+                dialect = "edition",
+                text = asJson and file.text or nil,
+                edits = file.edits,
+                warnings = {},
+                rewrites = file.rewrites,
+                written = written and file.text ~= file.source,
+            }
+        end
+    end
+    if asJson then
+        local diagnostics = report.diagnosticValues(failures)
+        for _, value in ipairs(flagged) do
+            diagnostics[#diagnostics + 1] = value
+        end
+        report.write({
+            ok = #errors == 0,
+            dryRun = asking,
+            edition = editionmigrate.TARGET,
+            migrations = migrations,
+            diagnostics = diagnostics,
+        })
+    elseif plan then
+        if plan.edition == editionmigrate.TARGET then
+            io.write(("%s is edition %d already; nothing to migrate\n"):format(plan.manifestPath, plan.edition))
+        else
+            for _, migration in ipairs(migrations) do
+                local file = plan.files[1]
+                for _, candidate in ipairs(plan.files) do
+                    if candidate.path == migration.source then
+                        file = candidate
+                    end
+                end
+                io.write(
+                    (
+                        "%s: %d rewritten, %d flagged%s\n"
+                    ):format(migration.source, #file.rewrites, #file.flagged, asking and " (planned)" or "")
+                )
+            end
+            if plan.manifestText then
+                io.write(
+                    (
+                        "%s: edition = %d%s\n"
+                    ):format(plan.manifestPath, editionmigrate.TARGET, asking and " (planned)" or "")
+                )
+            end
+            for _, item in ipairs(plan.flagged) do
+                io.stderr:write(
+                    (
+                        "%s:%s:%s: warning: %s: %s [%s]\n"
+                    ):format(
+                        item.filename,
+                        tostring(item.line or 1),
+                        tostring(item.col or 1),
+                        item.code,
+                        item.msg,
+                        item.rule
+                    )
+                )
+            end
+        end
+    end
+    for _, message in ipairs(errors) do
+        io.stderr:write("nupp: " .. message .. "\n")
+    end
+
+    return #errors == 0 and 0 or 1
+end
+
 local function run(options: any): integer
+    if options.edition ~= nil then
+        return runEdition(options)
+    end
     local positional: {string} = options.files
     local paths: {string} = positional
     if #paths == 0 then
@@ -192,16 +326,19 @@ local function run(options: any): integer
     return #errors == 0 and 0 or 1
 end
 
---- Migrates annotated Lua or retired serialization APIs.
+--- Migrates annotated Lua, retired serialization APIs, or a package's edition.
 ---
 --- Annotated Lua moves to a checked `.nupp` destination. Serialization
 --- migrations update `.nupp` files only after the replacement type-checks.
+--- `--edition 2` rewrites the package in a directory, `.` by default, to
+--- edition 2 and flags each site it cannot rewrite.
 ---
 --- Examples:
 ---
 ---     nupp migrate --dry-run src/legacy.lua
 ---     nupp migrate src/legacy.lua
 ---     nupp migrate --dialect luacats src/one.lua src/two.lua
+---     nupp migrate --edition 2 --dry-run
 @cli("migrate")
 @derive(cliModule.command)
 local record Migrate
@@ -212,6 +349,10 @@ local record Migrate
     @cli(value = "DIALECT")
     dialect: "auto" | "luacats" | "emmy" | "luadoc" | "serde" = "auto"
 
+    --- Migrate a package to this edition.
+    @cli(value = "EDITION")
+    edition: integer?
+
     --- Select the report representation.
     @cli(value = "FORMAT", constantaliases = {json = "json", text = "text"})
     format: "text" | "json" = "text"
@@ -219,9 +360,9 @@ local record Migrate
     --- Print the JSON Schema of JSON output and exit.
     schema: boolean = false
 
-    --- Files to migrate.
+    --- Files to migrate, or with --edition the package directory.
     @cli(positional = "FILE")
-    files: {string}
+    files: {string} = {}
 
     function run(self): integer
         return run(self)

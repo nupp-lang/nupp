@@ -68,7 +68,7 @@ end
 
 --- A floating-point value with the width it was written at.
 export record Float
-    --- The value as a Lua number.
+    --- The value as a number.
     @readonly value: number
 
     --- The width in bits the value was written at.

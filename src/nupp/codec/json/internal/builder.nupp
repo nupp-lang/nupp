@@ -5,7 +5,7 @@ These sit beside the fused decoder rather than in
 [](serde.valuebuilder), whose byte readers, scratch buffers and stream
 events stay public for any codec: a pull or serde selection shape, the escape
 positions a structural scan retained, and JSON's number grammar mean nothing
-to another format. They lower the same way inside `@aot`, and each works on a
+to another format. They lower the same way inside native code, and each works on a
 stream or scratch buffer that `serde.valuebuilder` made.
 ]]
 module nupp.codec.json.internal.builder
@@ -29,7 +29,7 @@ export function newPull(
     arrayShapeMarker: any,
     serdeMarkers: any
 ): any
-    error("newPull exists only inside an @aot function", 2)
+    error("newPull requires native lowering", 2)
 end
 
 --- Starts the schema-specialized form of a bounded native value stream.
@@ -48,7 +48,7 @@ export function newSerde(
     arrayShapeMarker: any,
     serdeMarkers: any
 ): any
-    error("newSerde exists only inside an @aot function", 2)
+    error("newSerde requires native lowering", 2)
 end
 
 --- Publishes an escaped source slice using backslash positions retained by
@@ -63,7 +63,7 @@ export function stringEscapes(
     escapeStart: uint32,
     escapeCount: uint32
 ): nil
-    error("stringEscapes exists only inside an @aot function", 2)
+    error("stringEscapes requires native lowering", 2)
 end
 
 --- Selects an escaped object key using retained backslash positions. Internal
@@ -78,7 +78,7 @@ export function keyEscapes(
     escapeStart: uint32,
     escapeCount: uint32
 ): nil
-    error("keyEscapes exists only inside an @aot function", 2)
+    error("keyEscapes requires native lowering", 2)
 end
 
 --- Parses and publishes one JSON number without returning to source-level
@@ -88,7 +88,7 @@ end
 --- not a portable parser API.
 ---
 --- The ordinary body below is the executable semantics of that boundary, not an
---- API anything outside a codec should reach for. It exists because an `@aot`
+--- API anything outside a codec should reach for. It exists because a compiled
 --- function must return the same values when its artifact is absent, and
 --- without it the one decoder that calls this could not run under `aot = "off"`
 --- at all -- which is also how it is differentially tested.
@@ -170,11 +170,11 @@ end
 --- Reads a retained escape position in source order.
 --- @raises string outside an AOT-compiled function
 export function scratchEscapeWord(scratch: any, index: uint32): uint32
-    error("scratchEscapeWord exists only inside an @aot function", 2)
+    error("scratchEscapeWord requires native lowering", 2)
 end
 
 --- Returns how many escape positions the structural scan retained.
 --- @raises string outside an AOT-compiled function
 export function scratchEscapeLength(scratch: any): uint32
-    error("scratchEscapeLength exists only inside an @aot function", 2)
+    error("scratchEscapeLength requires native lowering", 2)
 end

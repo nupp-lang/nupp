@@ -13,20 +13,20 @@ local record File
     closed: boolean
 end
 
-local function closeFile(takes file: File): nil
+local function close(takes file: File): nil
     file.closed = true
 end
 
-local function openFile(): affine(File, closeFile)
+local function open(): affine(File, close)
     return File(closed = false)
 end
 
-local function readOnce(): nil
-    local file = openFile()
+local function readonce(): nil
+    local file = open()
     print(file.closed)
-end -- `closeFile(file)` runs here.
+end -- `close(file)` runs here.
 
-readOnce()
+readonce()
 ```
 
 Ownership is opt in. A value takes part only once an API hands it an obligation,
@@ -44,17 +44,17 @@ local record Session
     id: integer
 end
 
-local function closeSession(takes session: Session): nil
+local function close(takes session: Session): nil
     print("closing", session.id)
 end
 
-local function openSession(id: integer): affine(Session, closeSession)
+local function open(id: integer): affine(Session, close)
     return Session(id = id)
 end
 ```
 
 The terminal is a function that takes the represented value and returns `nil`.
-It is named by a binding that stays that function: assigning to `closeSession`
+It is named by a binding that stays that function: assigning to `close`
 anywhere in the file is refused, because the type's identity would then name a
 function the discharge no longer calls.
 It may raise, and it may suspend: a terminal that waits for what the resource
@@ -63,9 +63,9 @@ the way any wait does, so it is refused inside a `@nosuspend` region. General
 affine policies name the exact function; `own.Closeable` selects `close` through
 an explicit `own.Affine` claim.
 
-The parentheses are compile-time call syntax: `affine(Session, closeSession)`
+The parentheses are compile-time call syntax: `affine(Session, close)`
 invokes a built-in type generator while checking and produces a transparent
-type. It does not call `closeSession` or construct a runtime wrapper.
+type. It does not call `close` or construct a runtime wrapper.
 
 ## `own.Closeable` resources
 
@@ -99,9 +99,9 @@ An owner is destroyed automatically at its lexical boundary. You can consume it
 earlier with `own.drop`:
 
 ```nupp:fragment
-local file = openFile()
+local file = open()
 own.drop(file)
-local another = openFile()
+local another = open()
 own.drop(another)
 ```
 
@@ -114,7 +114,7 @@ Use an ordinary `do` block to end an owner before the surrounding scope:
 
 ```nupp:fragment
 do
-    local session = openSession(1)
+    local session = open(1)
     inspect(session)
 end
 ```
@@ -137,7 +137,7 @@ local function inspect(borrows session: Session): nil
     print(session.id)
 end
 
-local session = openSession(1)
+local session = open(1)
 inspect(session)
 own.drop(session)
 ```
@@ -154,13 +154,13 @@ destroys still-live fields in reverse declaration order:
 
 ```nupp:fragment
 local record Bundle
-    first: affine(Session, closeSession)
-    second: affine(Session, closeSession)
+    first: affine(Session, close)
+    second: affine(Session, close)
 end
 
 local bundle = Bundle(
-    first = openSession(1),
-    second = openSession(2)
+    first = open(1),
+    second = open(2)
 )
 own.drop(bundle)
 ```

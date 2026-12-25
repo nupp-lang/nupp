@@ -444,7 +444,7 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         -- its entire reservation. This path always produces exactly one value.
         local value = slots.readValue(frame, regs, src)
         if ops.result(ctx, frame, pc, value) ~= 1ULL then
-            ops.fail(ctx, frame, pc, ops.INVALID)
+            ops.refuseResult(ctx, frame, pc, value)
             return native.fail()
         end
         local s = native.pointer(ops.state(ctx))
@@ -1998,7 +1998,7 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             value = slots.readValue(frame, regs, src)
         end
         if ops.result(ctx, frame, pc, value) ~= 1ULL then
-            ops.fail(ctx, frame, pc, ops.INVALID)
+            ops.refuseResult(ctx, frame, pc, value)
             return native.fail()
         end
         local s = native.pointer(ops.state(ctx))
@@ -2370,7 +2370,7 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                 first = tables.get(pack, values.TAG_INTEGER | 1ULL)
             end
             if ops.result(ctx, frame, pc, first) ~= 1ULL then
-                ops.fail(ctx, frame, pc, ops.INVALID)
+                ops.refuseResult(ctx, frame, pc, first)
                 return native.fail()
             end
             local packed: uint64 = 0ULL
@@ -2421,7 +2421,7 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             value = slots.readValue(frame, regs, src)
         end
         if ops.result(ctx, frame, pc, value) ~= 1ULL then
-            ops.fail(ctx, frame, pc, ops.INVALID)
+            ops.refuseResult(ctx, frame, pc, value)
             return native.fail()
         end
         local s = native.pointer(ops.state(ctx))

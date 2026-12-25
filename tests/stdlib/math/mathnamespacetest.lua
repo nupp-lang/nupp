@@ -73,9 +73,8 @@ local LIBRARY_MATH = {
 
 -- One fragment per function: `form` is the expression under test, with
 -- `NAME` for the function name and `ARGS` for its arguments, compared with
--- the direct call on plain operands. `aot` runs the form inside an `@aot`
--- function.
-local function libraryForm(form, aot)
+-- the direct call on plain operands.
+local function libraryForm(form)
     for _, case in ipairs(LIBRARY_MATH) do
         local params, passed = {}, {}
         for index = 1, select(2, case.args:gsub(",", ",")) + 1 do
@@ -91,23 +90,15 @@ local function same(x: number): number
     return x
 end
 local alias = math.%s
-%slocal function probe(%s): number
+local function probe(%s): number
     return %s
 end
 return probe(%s), math.%s(%s)
 ]]
-        ):format(
-            case.name,
-            aot and "@aot\n" or "",
-            table.concat(params, ", "),
-            expression,
-            case.args,
-            case.name,
-            case.args
-        )
+        ):format(case.name, table.concat(params, ", "), expression, case.args, case.name, case.args)
         local _, code = compile(source)
         local got, want = code()
-        test.eq(got, want, form .. " for math." .. case.name .. (aot and " in @aot" or ""))
+        test.eq(got, want, form .. " for math." .. case.name)
     end
 end
 
@@ -121,22 +112,18 @@ function M.libraryMathFunctionsAreValues()
 end
 
 function M.libraryMathFunctionsCallThroughALocalAlias()
-    libraryForm("alias(PLAIN)", false)
-    libraryForm("alias(PLAIN)", true)
+    libraryForm("alias(PLAIN)")
 end
 
 function M.libraryMathFunctionsTakeACallArgument()
-    libraryForm("math.NAME(CALLED)", false)
-    libraryForm("math.NAME(CALLED)", true)
+    libraryForm("math.NAME(CALLED)")
 end
 
 -- A table entry calls the function value even when the compiler would
 -- replace a local alias with the direct core operation.
 function M.atanKeepsTheQuadrantThroughAFunctionValue()
-    for _, prefix in ipairs({"", "@aot\n"}) do
-        local _, code = compile(
-            prefix
-            .. [[
+    local _, code = compile(
+        [[
 local function verify(y: number, x: number, expected: number): nil
     local ops = {angle = math.atan}
     local direct: float = math.atan(y, x)
@@ -185,16 +172,13 @@ assert(math.vec2.anglebetween(0, 0, 1, 2) == 0)
 assert(math.vec2.signedanglebetween(1, 2, 0, 0) == 0)
 return true
 ]]
-        )
-        test.eq(code(), true)
-    end
+    )
+    test.eq(code(), true)
 end
 
 local function runNumericForms(source)
-    for _, prefix in ipairs({"", "@aot\n"}) do
-        local _, code = compile(prefix .. source)
-        test.eq(code(), true)
-    end
+    local _, code = compile(source)
+    test.eq(code(), true)
 end
 
 -- base-passes: math.f32 already rounds fma once and mul and add separately.
@@ -266,10 +250,8 @@ end
 
 -- base-passes: ^ already converts both operands to float.
 function M.powerConvertsBothOperandsToFloat()
-    for _, prefix in ipairs({"", "@aot\n"}) do
-        local _, code = compile(
-            prefix
-            .. [[
+    local _, code = compile(
+        [[
 local function power(base: number, exponent: number): float
     return base ^ exponent
 end
@@ -281,9 +263,8 @@ assert(power(-1, 9007199254740993) == 1)
 local nan = power(-1, 0.5)
 return nan ~= nan
 ]]
-        )
-        test.eq(code(), true)
-    end
+    )
+    test.eq(code(), true)
 end
 
 function M.shadowedMathCallsRemainOrdinaryCalls()

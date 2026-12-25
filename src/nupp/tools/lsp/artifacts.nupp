@@ -199,7 +199,7 @@ function artifacts.install(s: artifacts.Session): artifacts.Api
         local selected, from, to = tree.functionAt(functions, offset)
         local aotSymbol: string? = nil
         local aotSource: string? = nil
-        if selected ~= nil and selected.body ~= nil and selected.body.aotRequired == true then
+        if selected ~= nil and selected.body ~= nil and selected.body.gpuKernel == true then
             local fs = require("nupp.compiler.fs")
             local path = uriToPath(uri as string)
             local root = fs.absolute(s.useRoot(path))

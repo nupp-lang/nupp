@@ -33,11 +33,7 @@ page. `http.capabilities()` reports whether it supports streaming requests,
 streaming responses, transport policy, connection policy, and protocol-version
 reporting. Check those guarantees before depending on a host-specific facility.
 
-The native provider supports all five. Browser Fetch accepts byte-string uploads
-and buffers the response before returning it. The browser controls connections,
-redirects, proxies, certificate policy, and decompression; options that try to
-configure those policies are rejected. Browser responses report `version = nil`
-because Fetch does not expose the negotiated protocol version.
+The native provider supports all five.
 
 ## Requests that go out together
 
