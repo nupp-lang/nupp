@@ -1,12 +1,11 @@
-local fixture = require("helpers.derive")
-local testAssert = fixture.testAssert
-local run = fixture.run
-
-local program = require("helpers.derive").program
+local loader: any = require
+local fixture: any = loader("helpers.derive")
+local testAssert: any = fixture.testAssert
+local run: any = fixture.run
 
 local M = {}
 
-function M.constructsFreshMutableDefaults()
+function M.constructsFreshMutableDefaults(): nil
     local result = run(
         "derivetest.constructsFreshMutableDefaults",
         [[
@@ -35,7 +34,7 @@ return {
     testAssert.eq(result.distinct, true)
 end
 
-function M.supportsNestedAndBoundedGenericDebugRecords()
+function M.supportsNestedAndBoundedGenericDebugRecords(): nil
     local result = run(
         "derivetest.supportsNestedAndBoundedGenericDebugRecords",
         [[
@@ -65,7 +64,7 @@ return {box = boxed:debug(), inner = inner:debug()}
     testAssert.eq(result.inner, "Inner { count = 0LL }")
 end
 
-function M.debugsDerivedStructsAndRecordsHoldingThem()
+function M.debugsDerivedStructsAndRecordsHoldingThem(): nil
     -- A struct's derived debug is the renderer itself; reading it as a custom
     -- method made the renderer call itself until the stack ran out.
     local result = run(

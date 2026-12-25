@@ -8,15 +8,16 @@
 --
 -- Each build is a core binary, minutes apiece. Set NUPP_BUILTIN_CLOSURE_RECORD
 -- to a path prefix to keep each run's package sizes.
-local closure = require("tools.packaging.builtinclosure")
+local loader: any = require
+local closure: any = loader("tools.packaging.builtinclosure")
 
-local FIXTURES = require("helpers.paths").absoluteTests .. "/tools/packaging/fixtures"
+local FIXTURES: any = loader("helpers.paths").absoluteTests .. "/tools/packaging/fixtures"
 
 local M = {}
 
 local CHAIN = {"src/main.nupp", "src/app/config.nupp"}
 
-function M.yamlIsCarriedOnlyWhereItIsReached()
+function M.yamlIsCarriedOnlyWhereItIsReached(): nil
     local why = closure.unavailable()
     if why then
         return require("assert").suite.skip(why)
@@ -53,12 +54,12 @@ function M.yamlIsCarriedOnlyWhereItIsReached()
     end
 end
 
-function M.aBrowserHostCannotProvideIt()
+function M.aBrowserHostCannotProvideIt(): nil
     local why = closure.unavailable()
     if why then
         return require("assert").suite.skip(why)
     end
-    local scratchdir = require("helpers.scratchdir")
+    local scratchdir = loader("helpers.scratchdir")
     local directory = os.tmpname()
     os.remove(directory)
     scratchdir.copyTree(FIXTURES .. "/builtinyaml/uses", directory)

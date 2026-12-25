@@ -3,13 +3,14 @@
 -- of its own lands. Each library spec runs the same harness for its own entry.
 --
 -- Set NUPP_BUILTIN_CLOSURE_RECORD to a path to keep the run's package sizes.
-local closure = require("tools.packaging.builtinclosure")
+local loader: any = require
+local closure: any = loader("tools.packaging.builtinclosure")
 
-local FIXTURES = require("helpers.paths").absoluteTests .. "/tools/packaging/fixtures/builtinclosure"
+local FIXTURES: any = loader("helpers.paths").absoluteTests .. "/tools/packaging/fixtures/builtinclosure"
 
 local M = {}
 
-function M.aFixtureBuiltinIsCarriedOnlyWhereItIsReached()
+function M.aFixtureBuiltinIsCarriedOnlyWhereItIsReached(): nil
     local why = closure.unavailable()
     if why then
         return require("assert").suite.skip(why)
@@ -42,7 +43,7 @@ end
 -- serde.xml is a builtin with no C library: a program that does not reach it,
 -- serde.json's included, carries none of its modules, and one that does carries
 -- them and is refused when built --without xml.
-function M.xmlIsCarriedOnlyWhereItIsReached()
+function M.xmlIsCarriedOnlyWhereItIsReached(): nil
     local why = closure.unavailable()
     if why then
         return require("assert").suite.skip(why)

@@ -45,7 +45,7 @@ allowtest                     | port        | -                     | the checke
 analysisquerytest             | port        | -                     | the project model: its cases
 annotationtest                | port        | -                     | the parser: policy annotations compose across types declarations members and regions; type qualifiers preserve borrowed function results
 apiidentitytest               | port        | -                     | the checker: canonicalizes only registered public identities; preserves one nominal and one evaluator library; drop the process starts a direct call can replace
-apishortnamestest             | port        | -                     | the checker: short math names keep the existing functions and contracts; soa alloc keeps the existing allocation operation
+apishortnamestest             | keep        | -                     | the checker: short math names keep the existing functions and contracts; soa alloc keeps the existing allocation operation
 argumentplucktest             | port        | -                     | the checker: a final function literal binds an explicit constructor callback; a final function literal fills the final parameter after named arguments
 asserttest                    | port        | -                     | the standard library: public helpers use final names without compatibility keys; describes different values
 associatedcompletetest        | keep        | -                     | the checker: runtime completion never offers an associated name; members through an opaque projection keep the projection as receiver
@@ -72,20 +72,20 @@ bitsettest                    | port        | -                     | the standa
 bootstraptest                 | port        | -                     | the tools: The repository must remain runnable when the ignored build tree is absent; keeps the process starts that test exit codes
 boundedcachetest              | keep        | -                     | the standard library: promotion and replacement preserve the eviction order; independent caches do not share keys or evictions
 bufferapitest                 | port        | -                     | the standard library: lua consumers see unread length and text; buffer readers consume without taking the buffer
-buildprogressclitest          | port        | -                     | the tools: a build is quiet when nobody is watching; progress always reports to standard error; keeps the process starts that test stdout and stderr
+buildprogressclitest          | keep        | -                     | the tools: a build is quiet when nobody is watching; progress always reports to standard error; keeps the process starts that test stdout and stderr
 buildprogresstest             | port        | -                     | the tools: the host wall clock reports epoch milliseconds; durations read as milliseconds then seconds
 buildtest                     | port        | -                     | the tools: bundle resources preserve every byte; build emits the dependency closure; drop the process starts a direct call can replace
-builtinclosuretest            | port        | -                     | the tools: The builtin closure harness (`builtinclosure.lua`) over a fixture builtin on the pinned ISA-L CRC library, so the mechanism is proven before a C-backed builtin of its own lands
+builtinclosuretest            | keep        | -                     | the tools: The builtin closure harness (`builtinclosure.lua`) over a fixture builtin on the pinned ISA-L CRC library, so the mechanism is proven before a C-backed builtin of its own lands
 builtinpackagetest            | port        | -                     | the tools: What a core binary's package stages of the C libraries its bundle binds; drop the process starts a direct call can replace
 builtinregistrytest           | port        | -                     | the tools: The builtin registry (`nupp.compiler.project.builtins`) against the lists a builtin's modules and libraries have to be in, and against the rest of `src/`
 builtinwithouttest            | port        | -                     | the tools: `nupp build --without NAME` and a target's `without = {...}`; drop the process starts a direct call can replace
-builtinyamltest               | port        | -                     | the tools: The yaml builtin's closure (`builtinclosure.lua` over the registered entry): a program that requires serde.yaml carries its modules, nupp_yaml and the libyaml notice; programs that do not -- one printing, one using serde.json, whose serde does not require serde.yaml -- carry no YAML module, reference, library, notice or yaml_ symbol; `--without yaml` refuses the chain that reaches it; and a build ; drop the process starts a direct call can replace
+builtinyamltest               | keep        | -                     | the tools: The yaml builtin's closure (`builtinclosure.lua` over the registered entry): a program that requires serde.yaml carries its modules, nupp_yaml and the libyaml notice; programs that do not -- one printing, one using serde.json, whose serde does not require serde.yaml -- carry no YAML module, reference, library, notice or yaml_ symbol; `--without yaml` refuses the chain that reaches it; and a build
 bundlebuffertest              | keep        | -                     | the tools: buffer freeze selects the engine and feeds readers
 bundlechanneltest             | port        | -                     | the tools: a stamped binary parks channel waits without blocking sibling tasks; drop the process starts a direct call can replace
 bundleddeclstest              | port        | -                     | the project model: only implemented inspection and library calls are declared; ffi imports expose only the remaining host operations; drop the process starts a direct call can replace
 bundlededicatedtest           | port        | -                     | the tools: a stamped dedicated worker exchanges channels before returning; a coordinated checkpoint restores dedicated workers; drop the process starts a direct call can replace
 bundleforktest                | keep        | -                     | the tools: a spawned child forking on a full scope does not deadlock
-bundlelifetimetest            | port        | -                     | the tools: a long lived scope lists only the worker tasks it still owes; drop the process starts a direct call can replace
+bundlelifetimetest            | keep        | -                     | the tools: a long lived scope lists only the worker tasks it still owes
 bundleprovidertest            | keep        | -                     | the tools: a binary selects one provider for its mixed native closure
 bundleschedulertest           | port        | -                     | the tools: a stamped binary runs structured tasks on the shared scheduler; parked tasks resume from core checkpoints; drop the process starts a direct call can replace
 bundlescopetest               | port        | -                     | the tools: task scopes own and cancel worker tasks; drop the process starts a direct call can replace
@@ -154,7 +154,7 @@ derivematerializetest         | port        | -                     | comptime a
 deriveprovidertest            | keep        | -                     | comptime and derive: runs the public comptime forwarding recipe end to end
 derivepublicprovidertest      | keep        | -                     | comptime and derive: runs a provider that declares its own member; a package reads its derive data through reflection
 derivetecstest                | keep        | -                     | comptime and derive: runs the external tecs mcp request corpus
-derivetest                    | port        | -                     | comptime and derive: constructs fresh mutable defaults; supports nested and bounded generic debug records
+derivetest                    | keep        | -                     | comptime and derive: constructs fresh mutable defaults; supports nested and bounded generic debug records
 diagnosticgoldentest          | port        | -                     | the tools: Curated diagnostic messages are reviewed as one artifact; drop the process starts a direct call can replace
 digestboundarytest            | keep        | -                     | independent boundary vectors
 digestprovidertest            | port        | -                     | the standard library: bytes root does not initialize storage or algorithm families; bytes context names use canonical keys only
@@ -192,9 +192,9 @@ fmtclitest                    | port        | -                     | the tools:
 fmtcorpustest                 | port        | -                     | the tools: The formatter's golden corpus; drop the process starts a direct call can replace
 fmtfuzztest                   | port        | -                     | the tools: Idempotency fuzz for the formatter
 fmtlayouttest                 | port        | -                     | the tools: unary vs binary; short functions and istrings
-fmtoptionclitest              | port        | -                     | the tools: method call parens are on by default and the flag turns them off; manifest can turn method parens off project wide; keeps the process starts that test argument parsing
+fmtoptionclitest              | keep        | -                     | the tools: method call parens are on by default and the flag turns them off; manifest can turn method parens off project wide; keeps the process starts that test argument parsing
 fmttest                       | port        | -                     | the tools: protocols after results remain refused by formatting; switch expression indentation
-fmttreetest                   | port        | -                     | the tools: every source is formatted, in four parts
+fmttreetest                   | keep        | -                     | the tools: every source is formatted, in four parts
 fmttypetest                   | port        | -                     | the tools: supertypes stay on the declaration line; several supertypes still fit on one line
 fmtwidthtest                  | port        | -                     | the tools: internal inner annotation stays tight and at file scope; indent is four spaces
 functioncleanuptest           | port        | -                     | the compiler: Owners released by `affine` cleanups, as a program runs: each case notes the calls it makes, so the order owners are released in is what is held
@@ -275,7 +275,7 @@ nettest                       | port        | -                     | the standa
 neutralpolicytest             | keep        | -                     | lowering: every audited boundary has an explicit neutral policy
 nominaleffectpublicationtest  | port        | -                     | the checker: fresh pool applications keep finalized effects; restored pool effects match fresh source without replacing members
 normalizetest                 | port        | -                     | the type system: one hop reduces; many hops reduce to a fixed point
-nosuspendlooptest             | port        | -                     | the checker: numeric header and body; generic iterator step
+nosuspendlooptest             | keep        | -                     | the checker: numeric header and body; generic iterator step
 nosuspendtest                 | port        | -                     | the checker: refuses a call that suspends; direct suspend is refused in a nonsuspending region
 nuppsuitetest                 | keep        | -                     | A real Nupp suite keeps the runner's Nupp discovery, compilation, and runtime-loading paths covered by the normal test run
 operatortest                  | port        | -                     | the type system: bare literal bit operations use lua integers; integral remainder and floor quotient stay integral

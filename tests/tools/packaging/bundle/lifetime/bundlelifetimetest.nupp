@@ -1,12 +1,10 @@
-local fixture = require("helpers.bundlefixture")
-local NUPP = fixture.NUPP
-local tempProject = fixture.tempProject
-local run = fixture.run
-local stampRustHost = fixture.stampRustHost
+local loader: any = require
+local fixture: any = loader("helpers.bundlefixture")
+local NUPP: any = fixture.NUPP
+local tempProject: any = fixture.tempProject
+local run: any = fixture.run
 
-local test = require("helpers.bundlefixture").test
-local EXECUTABLE = require("helpers.bundlefixture").EXECUTABLE
-local BUILT = require("helpers.bundlefixture").BUILT
+local EXECUTABLE: any = loader("helpers.bundlefixture").EXECUTABLE
 
 local M = {}
 
@@ -14,7 +12,7 @@ local M = {}
 -- it however long the scope lives, a handle still answers after its task has left,
 -- and a result holding a moved allocation nothing consumed stays listed so close can
 -- free it.
-function M.aLongLivedScopeListsOnlyTheWorkerTasksItStillOwes()
+function M.aLongLivedScopeListsOnlyTheWorkerTasksItStillOwes(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -90,7 +88,7 @@ print(owing)
         ranOk and output == "true\ttrue\n" .. owed .. "\n",
         "settled worker tasks left the scope and the unconsumed moved result stayed: " .. output
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 return M

@@ -1,19 +1,20 @@
-local fixture = require("helpers.buildprogressfixture")
-local testAssert = fixture.testAssert
-local tempProject = fixture.tempProject
-local run = fixture.run
+local loader: any = require
+local fixture: any = loader("helpers.buildprogressfixture")
+local testAssert: any = fixture.testAssert
+local tempProject: any = fixture.tempProject
+local run: any = fixture.run
 
 local M = {}
 
-function M.aBuildIsQuietWhenNobodyIsWatching()
+function M.aBuildIsQuietWhenNobodyIsWatching(): nil
     local dir = tempProject()
     local out, err = run(dir, "build")
     testAssert.eq(out, "", "nothing on standard output: " .. out)
     testAssert.eq(err, "", "and nothing on standard error: " .. err)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.progressAlwaysReportsToStandardError()
+function M.progressAlwaysReportsToStandardError(): nil
     local dir = tempProject()
     local _, err = run(dir, "build --progress=always")
     assert(err:match("built app in %d"), "the summary is on stderr: " .. err)
@@ -21,19 +22,19 @@ function M.progressAlwaysReportsToStandardError()
     local out, second = run(dir, "build --progress=always")
     testAssert.eq(out, "", "standard output stays clear")
     assert(second:match("modules reused"), "a second build reports reuse: " .. second)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.theEnvironmentSaysTheSameThingAndTheFlagOverrulesIt()
+function M.theEnvironmentSaysTheSameThingAndTheFlagOverrulesIt(): nil
     local dir = tempProject()
     local _, viaEnv = run(dir, "build", "NUPP_PROGRESS=always ")
     assert(viaEnv:match("built app in %d"), "NUPP_PROGRESS=always: " .. viaEnv)
     local _, refused = run(dir, "build -q", "NUPP_PROGRESS=always ")
     testAssert.eq(refused, "", "the flag overrules the environment: " .. refused)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.aCheckNarratesOnTheSameTermsABuildDoes()
+function M.aCheckNarratesOnTheSameTermsABuildDoes(): nil
     -- A cold check of a real project is the better part of a minute of work that
     -- used to look exactly like a hang. It reports on the terms a build does --
     -- only to a terminal -- and says "checked" rather than "built", because what
@@ -50,10 +51,10 @@ function M.aCheckNarratesOnTheSameTermsABuildDoes()
     assert(reused:match("modules reused"), "a second check reports reuse: " .. reused)
     local _, refused = run(dir, "check -q", "NUPP_PROGRESS=always ")
     testAssert.eq(refused, "", "the flag overrules the environment: " .. refused)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.aCheckIsNotNarratedAtInJsonUnlessAsked()
+function M.aCheckIsNotNarratedAtInJsonUnlessAsked(): nil
     local dir = tempProject()
     local out, err = run(dir, "check --json")
     testAssert.eq(err, "", "a machine reader is not narrated at: " .. err)
@@ -62,10 +63,10 @@ function M.aCheckIsNotNarratedAtInJsonUnlessAsked()
     assert(decoded.timing.totalMs > 0, "and carries the numbers in the document instead")
     local _, narrated = run(dir, "check --json --progress=always")
     assert(narrated:match("checked app in %d"), "--progress overrules the silence --json implies: " .. narrated)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.jsonCarriesTheTimingAndStaysADocument()
+function M.jsonCarriesTheTimingAndStaysADocument(): nil
     local dir = tempProject()
     local out, err = run(dir, "build --json")
     testAssert.eq(err, "", "a machine reader is not narrated at: " .. err)
@@ -82,7 +83,7 @@ function M.jsonCarriesTheTimingAndStaysADocument()
     assert(charged <= timing.totalMs + 1, "the activities cannot add up to more than the whole")
     local _, narrated = run(dir, "build --json --progress=always")
     assert(narrated:match("built app in %d"), "--progress overrules the silence --json implies: " .. narrated)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 return M

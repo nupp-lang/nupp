@@ -1,12 +1,13 @@
-local parser = require("nupp.compiler.syntax.parser")
-local program = require("program")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local program: any = loader("program")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local here = require("helpers.paths").tests
+local here: any = loader("helpers.paths").tests
 local sharedEnv = envMod.new(here)
 
-local function diagnose(source)
+local function diagnose(source: any): (any, any)
     local result = parser.parse(source, "test.nupp")
     assert(#result.errors == 0, "loop annotation did not parse")
     local refusals = {}
@@ -21,7 +22,7 @@ end
 
 local M = {}
 
-function M.numericHeaderAndBody()
+function M.numericHeaderAndBody(): nil
     local number = "local function number(): number\n" .. "    coroutine.yield()\n    return 1\nend\n"
     assert(#diagnose(number .. "@nosuspend\nfor i = number(), 2 do\nend") == 1)
 
@@ -30,20 +31,20 @@ function M.numericHeaderAndBody()
     assert(#refusals == 1, "the region covers the body and ends with the loop")
 end
 
-function M.genericIteratorStep()
+function M.genericIteratorStep(): nil
     local iterator = "local function iter(): function(): integer?\n"
         .. "    return function(): integer?\n        coroutine.yield()\n        return nil\n    end\nend\n"
     local refusals = diagnose(iterator .. "@nosuspend\nfor value in iter() do\n    print(value)\nend")
     assert(#refusals == 1 and refusals[1].msg:find("iterator", 1, true), "the implicit iterator step is covered")
 end
 
-function M.whileAndRepeatConditions()
+function M.whileAndRepeatConditions(): nil
     local condition = "local function condition(): boolean\n" .. "    coroutine.yield()\n    return false\nend\n"
     assert(#diagnose(condition .. "@nosuspend\nwhile condition() do\nend") == 1)
     assert(#diagnose(condition .. "@nosuspend\nrepeat\nuntil condition()") == 1)
 end
 
-function M.loopBodyCleanup()
+function M.loopBodyCleanup(): nil
     local resource = table.concat(
         {
             "local record Resource value: integer end",
@@ -62,7 +63,7 @@ function M.loopBodyCleanup()
     )
 end
 
-function M.annotationErases()
+function M.annotationErases(): nil
     local source = "local total = 0\n@nosuspend\nfor index = 1, 3 do\n    total += index\nend\nreturn total\n"
     local refusals, result = diagnose(source)
     assert(#refusals == 0)
@@ -72,7 +73,7 @@ function M.annotationErases()
     )
 end
 
-function M.cCallbackCallIsReportedOnce()
+function M.cCallbackCallIsReportedOnce(): nil
     local source = [[
 local function park(): boolean
     coroutine.yield()

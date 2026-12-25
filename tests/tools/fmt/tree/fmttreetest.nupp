@@ -16,52 +16,53 @@
 -- spread a suite across shards case by case. One case asking about the whole tree was
 -- the floor of the whole test run whenever the formatter changed; four cases each ask
 -- about their quarter and can run at once. Every file is in exactly one part.
-local envMod = require("nupp.compiler.project.env")
+local test = require("assert")
+local loader: any = require
+local envMod: any = loader("nupp.compiler.project.env")
+local incli: any = loader("helpers.incli")
 
-local HERE = require("helpers.paths").absoluteTests
+local HERE = tostring(loader("helpers.paths").absoluteTests)
 -- The parent named outright rather than `HERE .. "/.."`, which lists nothing: the
 -- source listing takes the include roots as spelled, and a path with a `..` in the
 -- middle of it does not match what is under them.
-local ROOT = assert(HERE:match("^(.*)/[^/]+$"), "tests directory has no parent")
-local PARTS = 4
+local ROOT = HERE:match("^(.*)/[^/]+$") or error("tests directory has no parent")
+const PARTS = 4
 
 --- The project's sources, as `nupp fmt` with nothing named would find them.
 ---
 --- Asked of the compiler rather than of `find`, so a part cannot quietly stop covering
 --- a directory this suite has not heard of.
-local sources = nil
+local sources: {string}? = nil
 
-local function sourceFiles()
-    if not sources then
-        sources = envMod.listSourceFiles(envMod.new(ROOT))
-        table.sort(sources)
-        assert(
-            #sources > 100,
-            ("the project has %d source files, which is too few to be the whole tree"):format(#sources)
-        )
+local function sourceFiles(): {string}
+    if sources == nil then
+        local listed: {string} = envMod.listSourceFiles(envMod.new(ROOT))
+        table.sort(listed)
+        test(#listed > 100, ("the project has %d source files, which is too few to be the whole tree"):format(#listed))
+        sources = listed
     end
 
-    return sources
+    return sources as {string}
 end
 
-local function checkPart(part)
+local function checkPart(part: integer): nil
     local files = sourceFiles()
-    local argv = {"fmt", "--check"}
+    local argv: {string} = {"fmt", "--check"}
     for index = part, #files, PARTS do
         argv[#argv + 1] = files[index]
     end
-    assert(#argv > 2, "a part with no files in it is a part that proves nothing")
+    test(#argv > 2, "a part with no files in it is a part that proves nothing")
     -- One store per part, named for the part rather than for whatever shard it landed
     -- in, so a run reuses what the last run worked out however the two were packed.
     local cache = ("%s/build/.nupp-test-cache/fmt-%d"):format(ROOT, part)
-    local status, _, _, out = require("helpers.incli").run(argv, {cwd = ROOT, env = {NUPP_CACHE_DIR = cache}})
-    assert(status == 0, ("this tree is not formatted; run `nupp fmt --write`:\n%s"):format(out))
+    local status, _, _, out = incli.run(argv, {cwd = ROOT, env = {NUPP_CACHE_DIR = cache}})
+    test.eq(status, 0, ("this tree is not formatted; run `nupp fmt --write`:\n%s"):format(tostring(out)))
 end
 
-local M = {}
+local M: {[string]: function(): nil} = {}
 
 for part = 1, PARTS do
-    M["everySourceIsFormattedPart" .. part] = function()
+    M["everySourceIsFormattedPart" .. part] = function(): nil
         checkPart(part)
     end
 end
