@@ -256,7 +256,7 @@ emits a shader, native `io.gpu.open()` raises
 (`src/nupp/runtime/provider/nativegpu.nupp`), and the generated-kernel path
 returns with the compiler plan's `gpu-map-kernels` task. Until that task
 lands, the gate is that the provider-level compute tests
-(`tests/stdlib/io/gpu/gpudevicetest.lua`) and the `gpu-conformance` jobs
+(`tests/stdlib/io/gpu/gpudevicetest.nupp` and `gpuspirvtest.nupp`) and the `gpu-conformance` jobs
 stay green, and that a compute-only program loads no graphics module. Once
 `gpu-map-kernels` lands, the gate is the benchmark comparison as written.
 

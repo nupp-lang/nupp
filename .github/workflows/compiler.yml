@@ -2488,7 +2488,7 @@ jobs:
             hashFiles('src/nupp/runtime/provider/wgpu*.nupp',
             'src/nupp/runtime/provider/gpudevice.nupp',
             'src/nupp/runtime/provider/gpucosts.nupp',
-            'tests/stdlib/io/gpu/gpudevicetest.lua') }}
+            'tests/stdlib/io/gpu/*.nupp') }}
           restore-keys: |
             nupp-wgpu-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins') }}-
 
@@ -2533,7 +2533,7 @@ jobs:
             hashFiles('src/nupp/runtime/provider/wgpu*.nupp',
             'src/nupp/runtime/provider/gpudevice.nupp',
             'src/nupp/runtime/provider/gpucosts.nupp',
-            'tests/stdlib/io/gpu/gpudevicetest.lua') }}
+            'tests/stdlib/io/gpu/*.nupp') }}
           restore-keys: |
             nupp-wgpu-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.pins') }}-
 

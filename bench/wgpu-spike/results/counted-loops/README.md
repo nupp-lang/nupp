@@ -36,8 +36,8 @@ cargo run --locked -p nupp-native-gpu --example counted_wgsl -- \
 ```
 
 Current Linux/Vulkan and Windows/DX12 conformance runs use the pinned
-wgpu-native C provider and `tests/stdlib/io/gpu/gpudevicetest.lua`. They no
-longer run the removed Cargo example.
+wgpu-native C provider and `tests/stdlib/io/gpu/gpudevicetest.nupp` with
+`gpuspirvtest.nupp`. They no longer run the removed Cargo example.
 
 ## Continuing-expression translation finding
 
