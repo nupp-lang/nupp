@@ -1,16 +1,17 @@
-local fixture = require("helpers.derive")
-local testAssert = fixture.testAssert
-local parser = fixture.parser
-local HERE = fixture.HERE
-local check = fixture.check
-local env = fixture.env
-local compileAt = fixture.compileAt
-local compile = fixture.compile
-local firstDeclaration = fixture.firstDeclaration
+local loader: any = require
+local fixture: any = loader("helpers.derive")
+local testAssert: any = fixture.testAssert
+local parser: any = fixture.parser
+local HERE: any = fixture.HERE
+local check: any = fixture.check
+local env: any = fixture.env
+local compileAt: any = fixture.compileAt
+local compile: any = fixture.compile
+local firstDeclaration: any = fixture.firstDeclaration
 
 local M = {}
 
-function M.recheckingADerivedDeclarationIsIdempotent()
+function M.recheckingADerivedDeclarationIsIdempotent(): nil
     local source = [[
 local editor = require("tests.fixtures.deriveeditor")
 @derive(types.debug, editor.derive)
@@ -31,8 +32,8 @@ return Stable()
     end
 end
 
-function M.fingerprintsDebugAnnotationChanges()
-    local function fingerprint(redacted)
+function M.fingerprintsDebugAnnotationChanges(): nil
+    local function fingerprint(redacted: any): any
         local source = "@derive(types.debug)\nlocal record Fingerprinted\n" .. (
             redacted and "@debug(redact = true)\n" or ""
         ) .. "value: string\nend"
@@ -45,7 +46,7 @@ function M.fingerprintsDebugAnnotationChanges()
     assert(fingerprint(false) ~= fingerprint(true), "a rendering policy edit kept its recipe fingerprint")
 end
 
-function M.givesEveryGeneratedMemberADistinctSemanticIdentity()
+function M.givesEveryGeneratedMemberADistinctSemanticIdentity(): nil
     local _, diagnostics, parsed = compile(
         [[
 local editor = require("tests.fixtures.deriveeditor")
@@ -72,7 +73,7 @@ local record Identified value: integer end
     )
 end
 
-function M.fingerprintsNestedDebugMapKeysAndIgnoresPathSpelling()
+function M.fingerprintsNestedDebugMapKeysAndIgnoresPathSpelling(): nil
     local _, stringDiagnostics, stringParsed = compileAt(
         [[
 @derive(types.debug)
@@ -106,7 +107,7 @@ local record Mapped entries: {[string]: string} end
     -- What a derived record's runtime is keyed by, read off the two checked
     -- trees: the recipe, the declaration's keys and each generated member's
     -- identity. None may hold the path the file was checked at.
-    local function identities(parsed)
+    local function identities(parsed: any): any
         local declaration = firstDeclaration(parsed)
         local nominal = assert(declaration.hoistedType)
         local found = {

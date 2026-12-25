@@ -915,7 +915,6 @@ local processes = {
         projectclinktest = "exit codes",
         projectctest = "exit codes",
         projectfixpointtest = "exit codes",
-        projectlayoutcachetest = "exit codes",
         projectmaterializationtest = "exit codes",
         projectnativetest = "exit codes",
         -- A fresh process is the subject: a cold cache, capability lookup or module

@@ -3133,7 +3133,6 @@ local SHELLING = {
     projectbundlelayouttest = true,
     projectcrossrefusaltest = true,
     projectaotlinktest = true,
-    projectlayoutcachetest = true,
     projectprocessbinarytest = true,
     buildprogresstest = true,
     buildprogressspecializationtest = true,

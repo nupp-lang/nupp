@@ -120,7 +120,7 @@ conformancehandlerstest       | keep        | -                     | the handle
 conformanceincrementaltest    | keep        | -                     | the incremental compiler contract, a case or more for each of its sections
 conformancelanguagetest       | keep        | -                     | the language core contract, a case or more for each of its sections
 conformanceplacementtest      | keep        | -                     | the placement and collector contract, a case or more for each of its sections
-conststrtest                  | port        | -                     | comptime and derive: a constant type string is read; field types come from the declaration
+conststrtest                  | keep        | -                     | comptime and derive: a constant type string is read; field types come from the declaration
 contractprojecttest           | keep        | -                     | the tools: absolute and relative checks keep diagnostic ranges; captured execution restores print after success and failure
 corebuildoutputtest           | port        | -                     | the tools: accepts the complete report with expected progress and marks; accepts the actual build reporter without running a build
 coregraphbudgettest           | retire-with | stencil-tier          | budgets the current core's graph image, which stencil-tier deletes
@@ -134,7 +134,7 @@ coreopcodeidstest             | retire-with | stencil-tier          | holds the 
 corepiecetest                 | retire-with | stencil-tier          | builds the current core's module pieces of untyped bytecode, which stencil-tier deletes
 coretaskownershiptest         | retire-with | optimizing-tier       | checks task-owned cleanups through the old route's graph and tagged profile, which optimizing-tier deletes
 corewarnlogtest               | retire-with | collector-and-barrier | routes the current core's `__gc` finalizer warnings, which collector-and-barrier deletes
-coveragereporttest            | port        | -                     | the tools: What the coverage report says about a run, from the two files a run leaves; drop the process starts a direct call can replace
+coveragereporttest            | keep        | -                     | the tools: What the coverage report says about a run, from the two files a run leaves
 coveragetest                  | port        | -                     | the tools: The report is deliberately static: exercise it as a user does, through the public command, and inspect the artifacts rather than reaching into its implementation; drop the process starts a direct call can replace
 declarationstest              | keep        | -                     | the typed core's generator: numbering, refusals, binding times and the checked-in opcode table
 declarationwitnessestest      | keep        | -                     | the checker: interface witnesses preserve nominal capabilities; annotation sources normalize equivalent paths
@@ -146,16 +146,16 @@ derivediagnostictest          | keep        | -                     | comptime a
 deriveemissiontest            | keep        | -                     | comptime and derive: records the exact runtime feature manifest; delimits the runtime from an emitted first line
 deriveexportprovidertest      | keep        | -                     | comptime and derive: attaches a derive through an export wrapper; publishes an exported record as its witness
 deriveexternalprovidertest    | keep        | -                     | comptime and derive: runs a provider naming its own module from outside the project
-deriveidentitytest            | port        | -                     | comptime and derive: rechecking a derived declaration is idempotent; fingerprints debug annotation changes
+deriveidentitytest            | keep        | -                     | comptime and derive: rechecking a derived declaration is idempotent; fingerprints debug annotation changes
 deriveinternalprovidertest    | keep        | -                     | comptime and derive: declared providers preserve names columns and witness capabilities
-derivelimittest               | port        | -                     | comptime and derive: bounds fields and semantic recipe nodes at their exact limits; cancels without publishing a partial recipe and recovers
+derivelimittest               | keep        | -                     | comptime and derive: bounds fields and semantic recipe nodes at their exact limits; cancels without publishing a partial recipe and recovers
 derivemanifesttest            | keep        | -                     | comptime and derive: matches manifest and build cache json corpora
 derivematerializetest         | port        | -                     | comptime and derive: rejects sparse recipe arrays; orders boolean view keys deterministically
 deriveprovidertest            | keep        | -                     | comptime and derive: runs the public comptime forwarding recipe end to end
 derivepublicprovidertest      | keep        | -                     | comptime and derive: runs a provider that declares its own member; a package reads its derive data through reflection
 derivetecstest                | keep        | -                     | comptime and derive: runs the external tecs mcp request corpus
 derivetest                    | keep        | -                     | comptime and derive: constructs fresh mutable defaults; supports nested and bounded generic debug records
-diagnosticgoldentest          | port        | -                     | the tools: Curated diagnostic messages are reviewed as one artifact; drop the process starts a direct call can replace
+diagnosticgoldentest          | keep        | -                     | the tools: Curated diagnostic messages are reviewed as one artifact
 digestboundarytest            | keep        | -                     | independent boundary vectors
 digestprovidertest            | port        | -                     | the standard library: bytes root does not initialize storage or algorithm families; bytes context names use canonical keys only
 digesttest                    | keep        | -                     | the standard library: Behavioral tests for the compiler's private one-shot SHA-256 implementation
@@ -187,11 +187,11 @@ filecomponenttest             | port        | -                     | the standa
 filestest                     | port        | -                     | the standard library: directories are created with their parents; stat rejects non boolean link flags; drop the process starts a direct call can replace
 fileviewstest                 | port        | -                     | the standard library: native handles keep lua methods and one cursor across views; span and buffer reads share the native cursor and preserve other bytes
 fixedwidthtest                | port        | -                     | the type system: surface has fixed static results; value refinements require establishment; drop the process starts a direct call can replace
-fmtcacheclitest               | port        | -                     | the tools: the project answer is the same warm as cold; write still rewrites a file already known to be unformatted; keeps the process starts that test exit codes
+fmtcacheclitest               | keep        | -                     | the tools: the project answer is the same warm as cold; write still rewrites a file already known to be unformatted; keeps the process starts that test exit codes
 fmtclitest                    | port        | -                     | the tools: reports the project files that are not formatted; writes the project and says what it changed; keeps the process starts that test argument parsing
 fmtcorpustest                 | port        | -                     | the tools: The formatter's golden corpus; drop the process starts a direct call can replace
 fmtfuzztest                   | port        | -                     | the tools: Idempotency fuzz for the formatter
-fmtlayouttest                 | port        | -                     | the tools: unary vs binary; short functions and istrings
+fmtlayouttest                 | keep        | -                     | the tools: unary vs binary; short functions and istrings
 fmtoptionclitest              | keep        | -                     | the tools: method call parens are on by default and the flag turns them off; manifest can turn method parens off project wide; keeps the process starts that test argument parsing
 fmttest                       | port        | -                     | the tools: protocols after results remain refused by formatting; switch expression indentation
 fmttreetest                   | keep        | -                     | the tools: every source is formatted, in four parts
@@ -273,7 +273,7 @@ nativevoidleaftest            | retire-with | optimizing-tier       | checks the
 netnativetest                 | port        | -                     | the standard library: the module example connects its own peer; a half close is the end in one direction only; drop the process starts a direct call can replace
 nettest                       | port        | -                     | the standard library: public network import does not initialize tls; a quiet connection is not the end
 neutralpolicytest             | keep        | -                     | lowering: every audited boundary has an explicit neutral policy
-nominaleffectpublicationtest  | port        | -                     | the checker: fresh pool applications keep finalized effects; restored pool effects match fresh source without replacing members
+nominaleffectpublicationtest  | keep        | -                     | the checker: fresh pool applications keep finalized effects; restored pool effects match fresh source without replacing members
 normalizetest                 | port        | -                     | the type system: one hop reduces; many hops reduce to a fixed point
 nosuspendlooptest             | keep        | -                     | the checker: numeric header and body; generic iterator step
 nosuspendtest                 | port        | -                     | the checker: refuses a call that suspends; direct suspend is refused in a nonsuspending region
@@ -348,9 +348,9 @@ projectexportedlayouttest     | keep        | -                     | the projec
 projectfilesystemtest         | port        | -                     | the project model: project fixtures write nested paths literally; canonical paths follow links and keep missing ones observable; drop the process starts a direct call can replace
 projectfixpointtest           | port        | -                     | the project model: binary fixpoint reads the platform named host output; core fixpoint agrees over every stage artifact; drop the process starts a direct call can replace
 projectgeneratortest          | port        | -                     | the project model: compile dependencies opt in without changing old type manifests; a failing generator reports what it printed; drop the process starts a direct call can replace
-projecthashtest               | port        | -                     | the project model: hashes missing files with their paths; sha256 known vectors; drop the process starts a direct call can replace
+projecthashtest               | keep        | -                     | the project model: hashes missing files with their paths; sha256 known vectors
 projectinvalidationtest       | port        | -                     | the project model: exported comptime type functions invalidate and persist safely; check survives a damaged cache; drop the process starts a direct call can replace
-projectlayoutcachetest        | port        | -                     | the project model: annotation changes invalidate reflected materializations; layout targets separate persistent comptime results; drop the process starts a direct call can replace
+projectlayoutcachetest        | keep        | -                     | the project model: annotation changes invalidate reflected materializations; layout targets separate persistent comptime results
 projectlinktest               | port        | -                     | the project model: qualified alias leaves the defining interface unchanged; foreign methods keep their declared contract; drop the process starts a direct call can replace
 projectmanifesttest           | port        | -                     | the project model: project dependencies resolve once in dependency order; project dependency errors name the declaring manifest; drop the process starts a direct call can replace
 projectmaterializationtest    | port        | -                     | the project model: persists versioned materialization products and observations; carried runtime artifacts require current source and emitted bytes; drop the process starts a direct call can replace
@@ -359,7 +359,7 @@ projectnativetest             | port        | -                     | the projec
 projectpathtest               | keep        | -                     | the project model: windows mkdir uses native path and is idempotent; windows absolute paths are not modules under the current root
 projectprocesstest            | keep        | -                     | the project model: isolated process stops at its wall clock deadline; isolated process captures a completed response
 projectsyntaxtest             | keep        | -                     | the project model: pkg config flags use shell word quoting without running a shell; shell words reject incomplete quoting and escapes
-projecttasktest               | port        | -                     | the project model: named task runs its argv without building by default; named task runs from its configured working directory; drop the process starts a direct call can replace
+projecttasktest               | keep        | -                     | the project model: named task runs its argv without building by default; named task runs from its configured working directory
 projecttest                   | port        | -                     | the project model: a docs task reports where the generator will write; docs task reports its privacy setting; drop the process starts a direct call can replace
 projecttestcommandtest        | port        | -                     | the project model: test command builds then runs argv; test command defaults to bundled runner; keeps the process starts that test exit codes
 providerconformancetest       | port        | -                     | integration: scalar bitops match signed word vectors; json preserves markers and generic arrays
@@ -432,8 +432,8 @@ sustest                       | port        | -                     | the standa
 switchtest                    | port        | -                     | the parser: an any selector needs its else; static cases are exhaustive and run
 tableintrinsictest            | port        | -                     | lowering: table move preserves overlap and destination identity; table move keeps empty missing and nonpositive key ranges
 taggedtransporttest           | retire-with | optimizing-tier       | checks tagged transport in the old route's graph, which optimizing-tier deletes
-targetmanifesttest            | port        | -                     | the tools: capability descriptors reject unknown and duplicate entries; named manifest targets carry the selected host and vm
-targetvectorlayouttest        | port        | -                     | C interop: The storage contract for a `Fixed<N>` vector field, per target: payload, alignment, padding and size, as `nupp.compiler.targetlayout` states them, and the layout of a struct holding such fields, which the generated C declaration, the native emitter and the load-time check are all held to
+targetmanifesttest            | keep        | -                     | the tools: capability descriptors reject unknown and duplicate entries; named manifest targets carry the selected host and vm
+targetvectorlayouttest        | keep        | -                     | C interop: The storage contract for a `Fixed<N>` vector field, per target: payload, alignment, padding and size, as `nupp.compiler.targetlayout` states them, and the layout of a struct holding such fields, which the generated C declaration, the native emitter and the load-time check are all held to
 taskfailuretest               | port        | -                     | the standard library: close retains every sibling cleanup failure; run retains failures collected after the body learns of failure; drop the process starts a direct call can replace
 taskstest                     | port        | -                     | the standard library: inspection copies a live wait and keeps the final outcome; inspection includes nested scopes without retaining settled children; drop the process starts a direct call can replace
 templategametest              | port        | -                     | the project templates: a game shaped manifest needs no fields the build does not have
@@ -461,7 +461,7 @@ typedruntest                  | port        | -                     | the typed 
 typedtest                     | port        | -                     | the parser: local annotations; type expressions
 typefactoriestest             | port        | -                     | the standard library: layout only loading does not initialize workgroups or providers; factories remain callable through stored references
 typeleveltest                 | port        | -                     | the type system: integer literal identities preserve the whole signed domain; arithmetic requires a concrete float operand to infer float; drop the process starts a direct call can replace
-typeprovidertest              | port        | -                     | comptime and derive: rejects malformed imported type descriptors; canonical type names keep private blueprints and retire preceding keys
+typeprovidertest              | keep        | -                     | comptime and derive: rejects malformed imported type descriptors; canonical type names keep private blueprints and retire preceding keys
 unsignedtexttest              | keep        | -                     | A checked uint64 writes its unsigned decimal wherever text is made of it: tostring and `..` on either side
 unusedtest                    | port        | -                     | the checker: flags a local nothing reads; a require nothing uses names its module
 uritest                       | port        | -                     | the standard library: `io.URI` through the real provider; drop the process starts a direct call can replace

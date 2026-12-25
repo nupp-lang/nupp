@@ -1,16 +1,14 @@
-local fixture = require("helpers.projectfixture")
-local testAssert = fixture.testAssert
-local hash = fixture.hash
-local remove = fixture.remove
-
-local hostSystem = require("helpers.projectfixture").hostSystem
-local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
+local loader: any = require
+local fixture: any = loader("helpers.projectfixture")
+local testAssert: any = fixture.testAssert
+local hash: any = fixture.hash
+local remove: any = fixture.remove
 
 local M = {}
 
-function M.hashesMissingFilesWithTheirPaths()
-    local fingerprint = require("nupp.compiler.project.fingerprint")
-    local hash = require("nupp.compiler.hash")
+function M.hashesMissingFilesWithTheirPaths(): nil
+    local fingerprint = loader("nupp.compiler.project.fingerprint")
+    local hash = loader("nupp.compiler.hash")
     local missing = os.tmpname()
     os.remove(missing)
     testAssert.eq(fingerprint.hashFile(missing), nil)
@@ -18,7 +16,7 @@ function M.hashesMissingFilesWithTheirPaths()
     testAssert.eq(fingerprint.hashFiles({}), hash.digest(""))
 end
 
-function M.sha256KnownVectors()
+function M.sha256KnownVectors(): nil
     testAssert.eq(hash.sha256(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
     testAssert.eq(hash.sha256("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
 end
@@ -27,8 +25,8 @@ end
 -- nothing forces the digest to be a particular function -- but a hand-rolled
 -- one that is subtly wrong is a hand-rolled one nobody notices is wrong, and
 -- these vectors are how a rewrite gets caught.
-function M.xxh64KnownVectors()
-    local function xxh(input, seed)
+function M.xxh64KnownVectors(): nil
+    local function xxh(input: any, seed: any): any
         -- `xxh64` carries its seed as two `uint32` halves, high then low, the
         -- same as everywhere else in this file; every seed below fits the low
         -- half.
@@ -48,8 +46,8 @@ end
 -- fast path must keep every durable cache key compatible with the portable
 -- implementation. Exercise the stripe boundary, all tail branches, binary
 -- bytes, and enough input for the performance-sensitive path.
-function M.theNativeContentDigestMatchesThePortableOne()
-    local nativeHash = require("nupp.compiler.hostservices").hash
+function M.theNativeContentDigestMatchesThePortableOne(): nil
+    local nativeHash = loader("nupp.compiler.hostservices").hash
     local inputs = {
         "",
         "a",
@@ -79,8 +77,8 @@ end
 -- field is little-endian so that a binary stamped on one machine verifies on
 -- another, and a digest written the other way round would still be eight bytes
 -- and still be wrong.
-function M.theTrailerDigestIsLittleEndianXxh64()
-    local function trailer(input)
+function M.theTrailerDigestIsLittleEndianXxh64(): nil
+    local function trailer(input: any): any
         local bytes = hash.trailerDigest(input)
         local out = {}
         for index = 1, 8 do
@@ -107,7 +105,7 @@ end
 -- Every tail branch and the stripe loop, at every length that reaches them.
 -- The interesting failures here are off-by-one, not wrong constants: a digest
 -- that ignores the last byte agrees with itself forever.
-function M.digestSeparatesEveryLength()
+function M.digestSeparatesEveryLength(): nil
     local seen = {}
     for n = 0, 200 do
         local input = ("abcdefgh"):rep(30):sub(1, n)

@@ -1,20 +1,17 @@
-local fixture = require("helpers.projectfixture")
-local testAssert = fixture.testAssert
-local project = fixture.project
-local hash = fixture.hash
-local json = fixture.json
-local write = fixture.write
-local read = fixture.read
-local tempProject = fixture.tempProject
-local remove = fixture.remove
-local answerFrom = require("helpers.projectanswer").answerFrom
+local loader: any = require
+local fixture: any = loader("helpers.projectfixture")
+local testAssert: any = fixture.testAssert
+local project: any = fixture.project
+local write: any = fixture.write
+local read: any = fixture.read
+local tempProject: any = fixture.tempProject
+local remove: any = fixture.remove
 
-local hostSystem = require("helpers.projectfixture").hostSystem
-local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
+local compiledRuntimeSources: any = loader("helpers.projectfixture").compiledRuntimeSources
 
 local M = {}
 
-function M.annotationChangesInvalidateReflectedMaterializations()
+function M.annotationChangesInvalidateReflectedMaterializations(): nil
     local dir = tempProject({
         ["nupp.lua"] = [[
 return {include = {"src"}, build = {outDir = "out", entries = {"main"}}}
@@ -65,8 +62,8 @@ return models
     remove(dir)
 end
 
-function M.layoutTargetsSeparatePersistentComptimeResults()
-    local function manifest(target)
+function M.layoutTargetsSeparatePersistentComptimeResults(): nil
+    local function manifest(target: any): any
         return (
             [=[
 return {include = {"src"}, build = {outDir = "out", entries = {"main"},

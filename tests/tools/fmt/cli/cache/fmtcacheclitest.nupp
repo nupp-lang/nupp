@@ -1,10 +1,11 @@
-local fixture = require("helpers.formatcli")
-local tempProject = fixture.tempProject
-local readFile = fixture.readFile
-local run = fixture.run
-local lines = fixture.lines
-local UNFORMATTED = fixture.UNFORMATTED
-local FORMATTED = fixture.FORMATTED
+local loader: any = require
+local fixture: any = loader("helpers.formatcli")
+local tempProject: any = fixture.tempProject
+local readFile: any = fixture.readFile
+local run: any = fixture.run
+local lines: any = fixture.lines
+local UNFORMATTED: any = fixture.UNFORMATTED
+local FORMATTED: any = fixture.FORMATTED
 
 local M = {}
 
@@ -13,7 +14,7 @@ local M = {}
 -- kept between runs. Both answers are kept, which is the half worth testing --
 -- a project that is unformatted is the normal case for a gate, and the run
 -- that says so must go on saying so.
-function M.theProjectAnswerIsTheSameWarmAsCold()
+function M.theProjectAnswerIsTheSameWarmAsCold(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = { "src" } }\n',
         ["src/messy.nupp"] = UNFORMATTED,
@@ -55,12 +56,12 @@ function M.theProjectAnswerIsTheSameWarmAsCold()
         "a damaged store gives the same answer: " .. lines(corrupt)
     )
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- `--write` cannot act on a stored "not formatted": it needs the formatted
 -- bytes, which a verdict is not. It has to format the file anyway.
-function M.writeStillRewritesAFileAlreadyKnownToBeUnformatted()
+function M.writeStillRewritesAFileAlreadyKnownToBeUnformatted(): nil
     local dir = tempProject({["nupp.lua"] = 'return { include = { "src" } }\n', ["src/messy.nupp"] = UNFORMATTED,})
     local _, reportedOk = run(dir, "fmt")
     assert(not reportedOk, "the verdict is recorded by the reporting run")
@@ -70,12 +71,12 @@ function M.writeStillRewritesAFileAlreadyKnownToBeUnformatted()
         readFile(dir .. "/src/messy.nupp") == FORMATTED,
         "and the file is actually rewritten, not merely known to be wrong"
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- Formatting lays a file out and checks nothing, so it leaves a module path as
 -- written: spelling one as an import is the `inline-module-path` lint's fix.
-function M.leavesModulePathsToTheChecker()
+function M.leavesModulePathsToTheChecker(): nil
     local source = "module app\n\nexport function count(): lib.tools.Count\n    return lib.tools.count()\nend\n"
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = {"src"} }\n',
@@ -90,25 +91,25 @@ function M.leavesModulePathsToTheChecker()
     local checked, valid = run(dir, "check src/app.nupp")
     assert(valid, checked)
     assert(checked:find("NUPP2520 inline-module-path", 1, true), checked)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A verdict is a function of the file's bytes, so a module appearing elsewhere in
 -- the project changes no answer about a file that did not change.
-function M.verdictsSurviveAProjectAddingAModule()
+function M.verdictsSurviveAProjectAddingAModule(): nil
     local dir = tempProject({
         ["nupp.lua"] = 'return { include = {"src"} }\n',
         ["src/app.nupp"] = 'return library.tools.count()\n',
     })
     local first, initiallyFormatted = run(dir, "fmt --check src/app.nupp")
     assert(initiallyFormatted, first)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/src/library"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/src/library"))
     local module = assert(io.open(dir .. "/src/library/tools.nupp", "wb"))
     module:write("module library.tools\n\nexport function count(): integer\n    return 1\nend\n")
     module:close()
     local after, stillFormatted = run(dir, "fmt --check src/app.nupp")
     assert(stillFormatted and after == "", after)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 return M

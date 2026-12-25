@@ -1,10 +1,11 @@
+local loader: any = require
 local testAssert = require("assert")
-local providers = require("nupp.compiler.comptime.materialize.providers")
-local reflection = require("nupp.compiler.reflection")
+local providers: any = loader("nupp.compiler.comptime.materialize.providers")
+local reflection: any = loader("nupp.compiler.reflection")
 
 local M = {}
 
-function M.rejectsMalformedImportedTypeDescriptors()
+function M.rejectsMalformedImportedTypeDescriptors(): nil
     local state = {}
     providers.installEvaluator(state, {})
 
@@ -35,11 +36,11 @@ function M.rejectsMalformedImportedTypeDescriptors()
     testAssert.eq(packFailure.code, "NUPP2415", "a malformed pack uses the provider diagnostic")
 end
 
-local function invoke(state, intrinsic, ...)
+local function invoke(state: any, intrinsic: any, ...): (any, any)
     return state.intrinsics[intrinsic](nil, {n = select("#", ...), ...})
 end
 
-function M.canonicalTypeNamesKeepPrivateBlueprintsAndRetirePrecedingKeys()
+function M.canonicalTypeNamesKeepPrivateBlueprintsAndRetirePrecedingKeys(): nil
     local state, values = {}, {}
     providers.installEvaluator(state, values)
     local library = values.types
@@ -69,7 +70,7 @@ function M.canonicalTypeNamesKeepPrivateBlueprintsAndRetirePrecedingKeys()
     testAssert.eq(failure.code, "NUPP2420")
 end
 
-function M.canonicalDescribeKeysPreservePrivateGraphKeys()
+function M.canonicalDescribeKeysPreservePrivateGraphKeys(): nil
     local state, values = {}, {}
     providers.installEvaluator(state, values)
     local library = values.types

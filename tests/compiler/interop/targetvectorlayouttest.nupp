@@ -2,19 +2,20 @@
 -- alignment, padding and size, as `nupp.compiler.targetlayout` states them,
 -- and the layout of a struct holding such fields, which the generated C
 -- declaration, the native emitter and the load-time check are all held to.
+local loader: any = require
 local test = require("assert")
-local targetLayout = require("nupp.compiler.targetlayout")
+local targetLayout: any = loader("nupp.compiler.targetlayout")
 
 local M = {}
 
-local function vector(key, elementBytes, lanes)
+local function vector(key: any, elementBytes: any, lanes: any): any
     local layout, why = targetLayout.vector(key, elementBytes, lanes)
     assert(layout, tostring(why))
     return layout
 end
 
 -- A register-sized vector aligns to its size on every 64-bit target and Wasm.
-function M.aRegisterSizedVectorAlignsToItsSize()
+function M.aRegisterSizedVectorAlignsToItsSize(): nil
     for _, key in ipairs({
         "aarch64-apple-darwin",
         "x86_64-unknown-linux-gnu",
@@ -31,7 +32,7 @@ end
 
 -- Fixed<3> of float has twelve payload bytes, aligns to the next power of two,
 -- and pads to it: sixteen bytes occupied and a sixteen-byte array stride.
-function M.aNonPowerOfTwoLaneCountPadsToItsAlignment()
+function M.aNonPowerOfTwoLaneCountPadsToItsAlignment(): nil
     local three = vector("aarch64-apple-darwin", 4, 3)
     test.eq(three.payload, 12)
     test.eq(three.alignment, 16)
@@ -44,7 +45,7 @@ end
 
 -- A vector wider than the target's cap aligns to the cap and pads to a
 -- multiple of it; on a 32-bit target the cap is what its allocator gives.
-function M.aWiderThanRegisterVectorAlignsToTheCap()
+function M.aWiderThanRegisterVectorAlignsToTheCap(): nil
     local wide = vector("x86_64-unknown-linux-gnu", 4, 8)
     test.eq(wide.payload, 32)
     test.eq(wide.alignment, 16)
@@ -60,7 +61,7 @@ end
 
 -- An element never aligns below its own width, and an unknown target or a
 -- malformed shape is a reason rather than a layout.
-function M.theContractRefusesWhatItCannotLayOut()
+function M.theContractRefusesWhatItCannotLayOut(): nil
     local two = vector("aarch64-apple-darwin", 8, 1)
     test.eq(two.alignment, 8)
     local none, why = targetLayout.vector("m68k-unknown-none", 4, 4)
@@ -69,7 +70,7 @@ function M.theContractRefusesWhatItCannotLayOut()
     assert(bad == nil and badWhy, tostring(badWhy))
 end
 
-local function vectorType(elementTag, lanes)
+local function vectorType(elementTag: any, lanes: any): any
     return {
         tag = "nominal",
         origin = {moduleName = "simd", name = "Vector"},
@@ -84,7 +85,7 @@ local function vectorType(elementTag, lanes)
     }
 end
 
-local function struct(fields)
+local function struct(fields: any): any
     local order, byname = {}, {}
     for _, field in ipairs(fields) do
         order[#order + 1] = field[1]
@@ -97,7 +98,7 @@ end
 -- A struct holding vectors is laid out by the vector contract: each vector
 -- field at its alignment, occupying its padded size, and the struct aligned
 -- to the largest field and sized to a multiple of it.
-function M.aStructHoldingVectorsIsLaidOutByTheModel()
+function M.aStructHoldingVectorsIsLaidOutByTheModel(): nil
     local particle = struct{
         {"mass", {tag = "float32"}},
         {"velocity", vectorType("float32", 4)},
@@ -120,7 +121,7 @@ function M.aStructHoldingVectorsIsLaidOutByTheModel()
 end
 
 -- A mask and a preferred-species vector have no layout a struct could hold.
-function M.tierDependentFieldsHaveNoLayout()
+function M.tierDependentFieldsHaveNoLayout(): nil
     local mask = {tag = "nominal", origin = {moduleName = "simd", name = "Mask"}, typeArgs = {{tag = "float32"}}}
     local _, why = targetLayout.of(struct{{"hit", mask}}, "aarch64-apple-darwin")
     assert(why and why:find("a mask has no storage layout", 1, true), tostring(why))

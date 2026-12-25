@@ -1,22 +1,23 @@
 -- Curated diagnostic messages are reviewed as one artifact. Codes alone catch
 -- behavior; this corpus catches wording, spans, help, and fix titles.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local ROOT = HERE .. "/.."
 local FIXTURES = HERE .. "/fixtures/diagnostics"
 local env = envMod.new(ROOT)
 
-local function readFile(path)
+local function readFile(path: any): any
     local file = assert(io.open(path, "rb"))
     local text = file:read("*a")
     file:close()
     return text
 end
 
-local function diagnostics(name, strict)
+local function diagnostics(name: any, strict: any): any
     local path = FIXTURES .. "/" .. name .. ".nupp"
     local parsed = parser.parse(readFile(path), path)
     if #parsed.errors > 0 then
@@ -29,7 +30,7 @@ end
 -- What a build of a lowering target refuses, as the check of that target says it.
 -- Lowering stops at a file's first refusal, as a build does, so the second function
 -- here is reported only once the first is fixed.
-local function render(name, values)
+local function render(name: any, values: any): any
     local out = {"[" .. name .. "]"}
     for _, diagnostic in ipairs(values) do
         out[
@@ -89,9 +90,9 @@ fix: change the type to `number`]]
 -- string. Four messages shipped reading "owned call c.result is ignored" after
 -- one ran through the literals. Reading the sources catches the next one whether
 -- or not a test happens to exercise that diagnostic.
-local function stringLiteralsMentioningContext()
+local function stringLiteralsMentioningContext(): any
     local found = {}
-    for _, path in ipairs(require("nupp.compiler.fs").listFiles(ROOT .. "/src/nupp/compiler")) do
+    for _, path in ipairs(loader("nupp.compiler.fs").listFiles(ROOT .. "/src/nupp/compiler")) do
         if path:match("%.nupp$") then
             local line = 0
             for text in io.lines(path) do
@@ -110,14 +111,14 @@ end
 
 local M = {}
 
-function M.noDiagnosticMessageQuotesTheCheckerContext()
+function M.noDiagnosticMessageQuotesTheCheckerContext(): nil
     local found = stringLiteralsMentioningContext()
     if #found > 0 then
         error("a checker context expression leaked into a string literal:\n  " .. table.concat(found, "\n  "), 2)
     end
 end
 
-function M.curatedBadCodeMessagesStayUseful()
+function M.curatedBadCodeMessagesStayUseful(): nil
     local actual = table.concat(
         {
             render("syntax", diagnostics("syntax")),

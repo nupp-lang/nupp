@@ -1,13 +1,14 @@
+local loader: any = require
 local testAssert = require("assert")
-local project = require("nupp.tools.build.project")
-local fs = require("nupp.compiler.fs")
+local project: any = loader("nupp.tools.build.project")
+local fs: any = loader("nupp.compiler.fs")
 local M = {}
 
-local function write(path, text)
+local function write(path: any, text: any): any
     assert(fs.writeFile(path, text))
 end
 
-local function tempProject(files)
+local function tempProject(files: any): any
     local dir = os.tmpname()
     os.remove(dir)
     assert(fs.mkdir(dir))
@@ -18,12 +19,12 @@ local function tempProject(files)
     return dir
 end
 
-local function remove(dir)
+local function remove(dir: any): any
     assert(os.remove(dir, true))
 end
 
-function M.capabilityDescriptorsRejectUnknownAndDuplicateEntries()
-    local capabilities = require("nupp.tools.build.capabilities")
+function M.capabilityDescriptorsRejectUnknownAndDuplicateEntries(): nil
+    local capabilities = loader("nupp.tools.build.capabilities")
     local dir = tempProject({
         [
             "capabilities.json"
@@ -54,7 +55,7 @@ function M.capabilityDescriptorsRejectUnknownAndDuplicateEntries()
     remove(dir)
 end
 
-function M.namedManifestTargetsCarryTheSelectedHostAndVm()
+function M.namedManifestTargetsCarryTheSelectedHostAndVm(): nil
     local source = [[
 local time = require("coroutine")
 local array = table.Array
@@ -76,11 +77,11 @@ return {newBuffer = newBuffer, now = os.monotonic, bytes = bytes}
     })
     local ok, why = pcall(function()
         -- An editor opens the manifest directly, without build's private _target.
-        local environment = require("nupp.compiler.project.env").new(dir, {cache = false})
+        local environment = loader("nupp.compiler.project.env").new(dir, {cache = false})
         local path = dir .. "/src/main.nupp"
-        local parsed = require("nupp.compiler.syntax.parser").parse(source, path)
+        local parsed = loader("nupp.compiler.syntax.parser").parse(source, path)
         assert(#parsed.errors == 0)
-        local diagnostics = require("helpers.fragment").check(parsed, path, environment)
+        local diagnostics = loader("helpers.fragment").check(parsed, path, environment)
         for _, diagnostic in ipairs(diagnostics) do
             assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
         end
@@ -95,7 +96,7 @@ end
 -- bundle the build compiled. A build that names no core runtime has nothing to
 -- package the program with, and says so rather than writing another kind of
 -- binary.
-function M.aBinaryBuildWithoutACoreRuntimeIsRefused()
+function M.aBinaryBuildWithoutACoreRuntimeIsRefused(): nil
     local calls = rawget(_G, "__NUPP_TEST_HOST_CALLS")
     if not (calls and calls.setenv and calls.unsetenv) then
         testAssert.suite.skip("this host cannot change its environment")

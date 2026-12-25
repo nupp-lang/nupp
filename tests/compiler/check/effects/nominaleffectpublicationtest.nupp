@@ -1,22 +1,23 @@
+local loader: any = require
 local testAssert = require("assert")
-local envMod = require("nupp.compiler.project.env")
-local interfaceimage = require("nupp.compiler.project.interfaceimage")
-local reflection = require("nupp.compiler.reflection")
-local generics = require("nupp.compiler.types.generics")
-local stable = require("nupp.compiler.stable")
-local fs = require("nupp.compiler.fs")
+local envMod: any = loader("nupp.compiler.project.env")
+local interfaceimage: any = loader("nupp.compiler.project.interfaceimage")
+local reflection: any = loader("nupp.compiler.reflection")
+local generics: any = loader("nupp.compiler.types.generics")
+local stable: any = loader("nupp.compiler.stable")
+local fs: any = loader("nupp.compiler.fs")
 
-local ROOT = fs.absolute(require("helpers.paths").tests .. "/..")
+local ROOT = fs.absolute(loader("helpers.paths").tests .. "/..")
 local QUIET_POOL_METHODS = {"free", "live", "pages", "reset", "used"}
 local M = {}
 
-local function checkedPool()
+local function checkedPool(): (any, any)
     local env = envMod.new(ROOT, {cache = false})
     local exports = assert(envMod.resolveModuleExports(env, "nupp.util.internal.pool"))
     return assert(exports.types.Pool), exports
 end
 
-local function effects(nominal, expected)
+local function effects(nominal: any, expected: any): any
     local descriptor = reflection.describe(nominal, nominal.name, true)
     local answer = {}
     for index, node in ipairs(descriptor.types) do
@@ -43,7 +44,7 @@ local function effects(nominal, expected)
     return answer
 end
 
-function M.freshPoolApplicationsKeepFinalizedEffects()
+function M.freshPoolApplicationsKeepFinalizedEffects(): nil
     local pool = checkedPool()
     local expected = {}
     for _, name in ipairs(QUIET_POOL_METHODS) do
@@ -52,7 +53,7 @@ function M.freshPoolApplicationsKeepFinalizedEffects()
     effects(pool, expected)
 end
 
-function M.restoredPoolEffectsMatchFreshSourceWithoutReplacingMembers()
+function M.restoredPoolEffectsMatchFreshSourceWithoutReplacingMembers(): nil
     local pool, exports = checkedPool()
     local expected, members = {}, {}
     for _, name in ipairs(QUIET_POOL_METHODS) do
@@ -73,7 +74,7 @@ function M.restoredPoolEffectsMatchFreshSourceWithoutReplacingMembers()
     end
 end
 
-function M.genericApplicationsKeepDistinctDeclaredEffects()
+function M.genericApplicationsKeepDistinctDeclaredEffects(): nil
     local env = envMod.new(ROOT, {cache = false})
     local _, diagnostics, _, exports = envMod.checkModuleSource(
         env,

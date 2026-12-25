@@ -1,18 +1,17 @@
-local fixture = require("helpers.derive")
-local testAssert = fixture.testAssert
-local parser = fixture.parser
-local check = fixture.check
-local derive = fixture.derive
-local recipeCodec = fixture.recipeCodec
-local env = fixture.env
-local compileAt = fixture.compileAt
-local firstDeclaration = fixture.firstDeclaration
-
-local program = require("helpers.derive").program
+local loader: any = require
+local fixture: any = loader("helpers.derive")
+local testAssert: any = fixture.testAssert
+local parser: any = fixture.parser
+local check: any = fixture.check
+local derive: any = fixture.derive
+local recipeCodec: any = fixture.recipeCodec
+local env: any = fixture.env
+local compileAt: any = fixture.compileAt
+local firstDeclaration: any = fixture.firstDeclaration
 
 local M = {}
 
-function M.boundsFieldsAndSemanticRecipeNodesAtTheirExactLimits()
+function M.boundsFieldsAndSemanticRecipeNodesAtTheirExactLimits(): nil
     testAssert.eq(derive.MAX_FIELDS, 2048, "production field limit")
     testAssert.eq(derive.MAX_RECIPE_NODES, 16384, "production semantic-node limit")
     testAssert.eq(derive.MAX_GENERATED_MEMBERS, 6, "production generated-member limit")
@@ -21,7 +20,7 @@ function M.boundsFieldsAndSemanticRecipeNodesAtTheirExactLimits()
 
     local limits = {fields = 8, nodes = 64}
 
-    local function fixture(fields, deepLast)
+    local function fixture(fields: any, deepLast: any): any
         local lines = {"@derive(types.debug)", "local record Bounded"}
         for index = 1, fields do
             local depth = index == fields and deepLast or 7
@@ -56,7 +55,7 @@ function M.boundsFieldsAndSemanticRecipeNodesAtTheirExactLimits()
     assert(fieldLimited, "the field boundary has no direct NUPP2808 fixture")
 end
 
-function M.cancelsWithoutPublishingAPartialRecipeAndRecovers()
+function M.cancelsWithoutPublishingAPartialRecipeAndRecovers(): nil
     local source = [[
 local editor = require("tests.fixtures.deriveeditor")
 @derive(types.debug, editor.derive)
@@ -101,7 +100,7 @@ end
     testAssert.eq(#check.check(budgetParsed, "budget.nupp", env), 0, "budget exhaustion poisoned the retry")
 end
 
-function M.boundsRenderedRecipesAndReportsColdAndWarmObservations()
+function M.boundsRenderedRecipesAndReportsColdAndWarmObservations(): nil
     local source = [[
 local editor = require("tests.fixtures.deriveeditor")
 @derive(types.debug, editor.derive)
