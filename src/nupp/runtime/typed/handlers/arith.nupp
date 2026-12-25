@@ -1,0 +1,340 @@
+module nupp.runtime.typed.handlers.arith
+
+-- Integer and float arithmetic. An integer form traps on overflow. A
+-- handler raises where it fails, as nupp.runtime.core.gueststep does: a
+-- helper would be a leaf, which may not reach the frame.
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const ops = require("nupp.runtime.core.guestops")
+const context = require("nupp.runtime.core.context")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const guestscope = require("nupp.runtime.core.guestscope")
+const values = require("nupp.runtime.vm.values")
+local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+
+--- `a = b op c`, by the operands' type: an integer form traps on overflow.
+export const ADD = declare.family({
+    name = "ADD",
+    types = {"I64", "F64"},
+    operands = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `a = b + c` over integers, wrapping at 64 bits: a sum its own check
+--- compares (nupp.compiler.vm.coretyping.wrapChecked).
+export const WADD = declare.family({
+    name = "WADD",
+    types = {"I64"},
+    operands = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+export const SUB = declare.family({
+    name = "SUB",
+    types = {"I64", "F64"},
+    operands = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+export const MUL = declare.family({
+    name = "MUL",
+    types = {"I64", "F64"},
+    operands = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `a = b / c` over floats.
+export const DIV = declare.family({
+    name = "DIV",
+    types = {"F64"},
+    operands = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `a = b % c` over integers, the remainder taking the divisor's sign.
+export const MOD = declare.family({
+    name = "MOD",
+    types = {"I64"},
+    operands = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `a = b // c` over integers, rounding toward negative infinity.
+export const IDIV = declare.family({
+    name = "IDIV",
+    types = {"I64"},
+    operands = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `a = -b`.
+export const NEG = declare.family({
+    name = "NEG",
+    types = {"I64", "F64"},
+    operands = {a = "out t", b = "t"},
+    allocates = false,
+    suspends = false
+})
+
+export function addI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local left = slots.readIntegerBits(frame, ints, fieldB(pc))
+    local right = slots.readIntegerBits(frame, ints, fieldC(pc))
+    local sum = left + right
+    -- Signed overflow: both operands' signs differ from the sum's.
+    if ((left ~ sum) & (right ~ sum)) >> 63ULL ~= 0ULL then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    slots.writeIntegerBits(frame, ints, fieldA(pc), sum)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function waddI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local sum = slots.readIntegerBits(frame, ints, fieldB(pc)) + slots.readIntegerBits(frame, ints, fieldC(pc))
+    slots.writeIntegerBits(frame, ints, fieldA(pc), sum)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function subI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local left = slots.readIntegerBits(frame, ints, fieldB(pc))
+    local right = slots.readIntegerBits(frame, ints, fieldC(pc))
+    local difference = left - right
+    -- Signed overflow: the operands' signs differ and the result's is the right's.
+    if ((left ~ right) & (left ~ difference)) >> 63ULL ~= 0ULL then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    slots.writeIntegerBits(frame, ints, fieldA(pc), difference)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function mulI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local left = slots.readInteger(frame, ints, fieldB(pc))
+    local right = slots.readInteger(frame, ints, fieldC(pc))
+    local low = native.word(left) * native.word(right)
+    -- The wrapped product divides back to the right operand only when it fit;
+    -- -1 times the least integer is the one case the division cannot test.
+    if left == -1 then
+        if native.word(right) == 0x8000000000000000ULL then
+            guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+            return native.fail()
+        end
+    elseif left ~= 0 and native.index(low) // left ~= right then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    slots.writeIntegerBits(frame, ints, fieldA(pc), low)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function addF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeFloat(
+        frame,
+        floats,
+        fieldA(pc),
+        slots.readFloat(frame, floats, fieldB(pc)) + slots.readFloat(frame, floats, fieldC(pc))
+    )
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function subF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeFloat(
+        frame,
+        floats,
+        fieldA(pc),
+        slots.readFloat(frame, floats, fieldB(pc)) - slots.readFloat(frame, floats, fieldC(pc))
+    )
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function mulF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeFloat(
+        frame,
+        floats,
+        fieldA(pc),
+        slots.readFloat(frame, floats, fieldB(pc)) * slots.readFloat(frame, floats, fieldC(pc))
+    )
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function divF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeFloat(
+        frame,
+        floats,
+        fieldA(pc),
+        slots.readFloat(frame, floats, fieldB(pc)) / slots.readFloat(frame, floats, fieldC(pc))
+    )
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function modI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local left = slots.readInteger(frame, ints, fieldB(pc))
+    local right = slots.readInteger(frame, ints, fieldC(pc))
+    if right == 0 then
+        guesterrors.fault(ctx, guestscope.FAULT_MODZERO, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    -- The smallest integer by -1 overflows the machine's remainder; it is 0.
+    local remainder: int64 = 0
+    if right ~= -1 then
+        remainder = left % right
+    end
+    slots.writeInteger(frame, ints, fieldA(pc), remainder)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function idivI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local left = slots.readInteger(frame, ints, fieldB(pc))
+    local right = slots.readInteger(frame, ints, fieldC(pc))
+    if right == 0 then
+        guesterrors.fault(ctx, guestscope.FAULT_IDIVZERO, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    if right == -1 then
+        if native.word(left) == 0x8000000000000000ULL then
+            guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+            return native.fail()
+        end
+        slots.writeInteger(frame, ints, fieldA(pc), -left)
+
+        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    end
+    slots.writeInteger(frame, ints, fieldA(pc), left // right)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function negI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local operand = slots.readIntegerBits(frame, ints, fieldB(pc))
+    if operand == 0x8000000000000000ULL then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    slots.writeIntegerBits(frame, ints, fieldA(pc), 0ULL - operand)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function negF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeFloat(frame, floats, fieldA(pc), -slots.readFloat(frame, floats, fieldB(pc)))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end

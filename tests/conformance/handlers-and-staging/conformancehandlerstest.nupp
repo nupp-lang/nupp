@@ -115,8 +115,7 @@ conformance.case(
     function(): nil
         conformance.present("src/nupp/runtime/typed/handlers/opcodes.list")
         conformance.present("src/nupp/build/declarations/*.nupp")
-    end,
-    INTERPRETER
+    end
 )
 
 conformance.case(

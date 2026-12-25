@@ -879,7 +879,10 @@ local function cacheStamp(target: coretarget.Snapshot): string?
     end
     local digest = cache().edges.contentDigest
 
-    return digest((stampMemo as string) .. "\0" .. coretarget.cacheInput(digest, target))
+    -- A chunk built for the typed interpreter is kept apart from one that is not.
+    local typed = executable.typedRequested() and "\0typed" or ""
+
+    return digest((stampMemo as string) .. "\0" .. coretarget.cacheInput(digest, target) .. typed)
 end
 
 -- The per-user key, made on first use, or nil where it cannot be read or made.

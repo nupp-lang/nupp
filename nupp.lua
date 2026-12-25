@@ -704,6 +704,7 @@ for _, tree in ipairs({
     "src/types",
     "src/nupp/array",
     "src/nupp/bench",
+    "src/nupp/build",
     "src/nupp/checksum",
     "src/nupp/cli",
     "src/nupp/codec",

@@ -226,6 +226,14 @@ static inline uint64_t program_readWord (const void *code, int64_t offset) {
   return native_load64(code, offset);
 }
 
+static inline int64_t program_readInteger (const void *code, int64_t offset) {
+  return (int64_t)native_load64(code, offset);
+}
+
+static inline double program_readFloat (const void *code, int64_t offset) {
+  return native_loadFloat(code, offset);
+}
+
 /* A frame's register windows, by slot. */
 static inline uint64_t slots_readValue (void *frame, void *window,
                                         int64_t slot) {
@@ -238,6 +246,44 @@ static inline void slots_writeValue (void *frame, void *window, int64_t slot,
                                      uint64_t value) {
   (void)frame;
   native_store64(window, slot * 8, value);
+}
+
+static inline uint64_t slots_readIntegerBits (void *frame, void *window,
+                                              int64_t slot) {
+  (void)frame;
+
+  return native_load64(window, slot * 8);
+}
+
+static inline void slots_writeIntegerBits (void *frame, void *window,
+                                           int64_t slot, uint64_t value) {
+  (void)frame;
+  native_store64(window, slot * 8, value);
+}
+
+static inline int64_t slots_readInteger (void *frame, void *window,
+                                         int64_t slot) {
+  (void)frame;
+
+  return (int64_t)native_load64(window, slot * 8);
+}
+
+static inline void slots_writeInteger (void *frame, void *window, int64_t slot,
+                                       int64_t value) {
+  (void)frame;
+  native_store64(window, slot * 8, (uint64_t)value);
+}
+
+static inline double slots_readFloat (void *frame, void *window, int64_t slot) {
+  (void)frame;
+
+  return native_loadFloat(window, slot * 8);
+}
+
+static inline void slots_writeFloat (void *frame, void *window, int64_t slot,
+                                     double value) {
+  (void)frame;
+  native_storeFloat(window, slot * 8, value);
 }
 
 /* The next instruction's handler, through the context's dispatch table. */

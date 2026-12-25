@@ -1,0 +1,168 @@
+module nupp.runtime.typed.handlers.control
+
+-- The frame's counts, moves, constants and jumps.
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+local {
+    fieldA,
+    fieldB,
+    fieldD,
+    fieldWInteger,
+    fieldWFloat,
+    nextInstruction,
+    jumpTarget
+} = require("nupp.runtime.typed.handlers.fields")
+
+--- The first instruction of a typed function: how many integer (`a`),
+--- float (`b`) and vector (`c`) slots its frame holds. Admission and the
+--- catalog read it; running it does nothing.
+export const ENTER = declare.family({
+    name = "ENTER",
+    operands = {a = "n", b = "n", c = "n"},
+    allocates = false,
+    suspends = false
+})
+
+--- A copy between two slots of one kind: `I` integer, `F` float, `V` value.
+export const MOV = declare.family({
+    name = "MOV",
+    types = {"I", "F", "V"},
+    operands = {a = "out t", b = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- The signed 32 bits of `d` into integer slot `a`.
+export const KINT = declare.family({
+    name = "KINT",
+    operands = {a = "out i", d = "n"},
+    allocates = false,
+    suspends = false
+})
+
+--- The 64 bits of `w` into integer slot `a`.
+export const KI64 = declare.family({
+    name = "KI64",
+    operands = {a = "out i", w = "n"},
+    allocates = false,
+    suspends = false
+})
+
+--- The float whose bits are `w` into float slot `a`.
+export const KF64 = declare.family({
+    name = "KF64",
+    operands = {a = "out f", w = "n"},
+    allocates = false,
+    suspends = false
+})
+
+--- An unconditional jump by `d` instructions.
+export const JMP = declare.family({
+    name = "JMP",
+    operands = {d = "j"},
+    flow = "jump",
+    allocates = false,
+    suspends = false
+})
+
+export function enter(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function movI(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeInteger(frame, ints, fieldA(pc), slots.readInteger(frame, ints, fieldB(pc)))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function movF(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeFloat(frame, floats, fieldA(pc), slots.readFloat(frame, floats, fieldB(pc)))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function movV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeValue(frame, regs, fieldA(pc), slots.readValue(frame, regs, fieldB(pc)))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function kint(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeInteger(frame, ints, fieldA(pc), fieldD(pc))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function ki64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeInteger(frame, ints, fieldA(pc), fieldWInteger(pc))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function kf64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeFloat(frame, floats, fieldA(pc), fieldWFloat(pc))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function jmp(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+end

@@ -1,0 +1,359 @@
+-- The typed image format (nupp.core.bytecode): every instruction form, `EXT`
+-- and `WIDE`, constant pools and frame layout tables through their encoders
+-- and decoders.
+local test = require("assert")
+
+-- The format is internal to the `nupp` namespace, so the suite reaches it by
+-- name when it runs.
+local loader: any = require
+local words: any = loader("nupp.core.bytecode.words")
+local pool: any = loader("nupp.core.bytecode.pool")
+local layout: any = loader("nupp.core.bytecode.layout")
+local opcodes: any = loader("nupp.core.bytecode.opcodes")
+
+local M = {}
+
+-- What `f` raises, or "" when it returns.
+local function refusal(f: function(): any): string
+    local ok, problem = pcall(f)
+    if ok then
+        return ""
+    end
+
+    return tostring(problem)
+end
+
+-- Instruction `instruction` encoded alone under `codes`, and decoded back.
+local function roundTrip(codes: any, instruction: {any}): ({integer}, {any})
+    local out: {integer} = {}
+    words.encode(codes, instruction, out)
+    local back, after = words.decode(codes, out, 1)
+    test.eq(after, #out + 1)
+
+    return out, back
+end
+
+-- Operands for each field of `opcode`: `small` ones that fit its head, or
+-- ones that need every bit it can hold.
+local function operands(opcode: any, small: boolean): {any}
+    local instruction: {any} = {opcode.name}
+    for index, field in ipairs(opcode.fields) do
+        local value = 0
+        if field.bytes == 1 then
+            value = small and index + 1 or 0xffff - index
+        elseif field.bytes == 4 then
+            value = small and -(index + 2) or -0x80000000 + index
+        else
+            value = small and 7 or math.mininteger + index
+        end
+        instruction[index + 1] = value
+    end
+
+    return instruction
+end
+
+function M.everyOpcodeRoundTripsSmallAndWide(): nil
+    local codes = words.opcodeTable()
+    test(#opcodes.LIST > 0)
+    for _, opcode in ipairs(opcodes.LIST) do
+        for _, small in ipairs({true, false}) do
+            local instruction = operands(opcode, small)
+            local out, back = roundTrip(codes, instruction)
+            test.eq(#back, #instruction, opcode.name)
+            for index = 1, #instruction do
+                test.eq(back[index], instruction[index], ("%s operand %d"):format(opcode.name, index - 1))
+            end
+            for _, word in ipairs(out) do
+                test(word >= 0 and word <= 0xffffffff, opcode.name)
+            end
+            local prefixed = out[1] & 0xff == words.WIDE
+            -- Every operand needing all its bits needs the prefix.
+            test.eq(prefixed, not small and #opcode.fields > 0, opcode.name)
+        end
+    end
+end
+
+function M.formsFollowTheFields(): nil
+    local byName = opcodes.BY_NAME
+    test.eq(words.form(byName["ADD.I64"]), "ABC")
+    test.eq(words.form(byName["KINT"]), "AsBx")
+    test.eq(words.form(byName["JMP"]), "sJ")
+    test.eq(words.form(byName["KI64"]), "extended")
+    test.eq(words.form(byName["JLT.I64"]), "extended")
+
+    local codes = words.opcodeTable()
+    -- A head holds what fits: one word for ABC, AsBx and sJ, a word for `d`
+    -- beside two registers and two for `w`.
+    test.eq(#roundTrip(codes, {"ADD.I64", 1, 2, 3}), 1)
+    test.eq(#roundTrip(codes, {"KINT", 4, -32768}), 1)
+    test.eq(#roundTrip(codes, {"JMP", -8388608}), 1)
+    test.eq(#roundTrip(codes, {"JLT.I64", 1, 2, -5}), 2)
+    test.eq(#roundTrip(codes, {"KI64", 9, 1 << 40}), 3)
+    local add = roundTrip(codes, {"ADD.I64", 1, 2, 3})
+    test.eq(add[1], byName["ADD.I64"].number | (1 << 8) | (2 << 16) | (3 << 24))
+end
+
+function M.wideGivesSlotsSixteenBitsAndDisplacementsThirtyTwo(): nil
+    local codes = words.opcodeTable()
+    local out, back = roundTrip(codes, {"ADD.I64", 300, 2, 0xffff})
+    test.eq(#out, 2)
+    test.eq(out[1], words.WIDE | (1 << 8) | (0xff << 24))
+    test.eq(back[2], 300)
+    test.eq(back[4], 0xffff)
+    -- A short displacement keeps its sign when a slot alone needed the prefix.
+    local _, kint = roundTrip(codes, {"KINT", 256, -1})
+    test.eq(kint[2], 256)
+    test.eq(kint[3], -1)
+    local _, far = roundTrip(codes, {"KINT", 1, 100000})
+    test.eq(far[3], 100000)
+    local _, jump = roundTrip(codes, {"JMP", -9000000})
+    test.eq(jump[2], -9000000)
+    test(
+        refusal(function(): any
+            return (roundTrip(codes, {"ADD.I64", 0x10000, 0, 0}))
+        end):find("does not fit 16 bits", 1, true) ~= nil
+    )
+    test(
+        refusal(function(): any
+            return (roundTrip(codes, {"JMP", 0x80000000}))
+        end):find("does not fit 32 signed bits", 1, true) ~= nil
+    )
+end
+
+function M.extPutsAnExtendedOpcodeAheadOfItsOperands(): nil
+    local codes = words.opcodeTable({
+        {
+            name = "SAT.ADD.I8",
+            constant = "SAT_ADD_I8",
+            number = 3,
+            extended = true,
+            flow = "next",
+            fields = {
+                {class = "i", mode = "def", offset = 1, bytes = 1},
+                {class = "i", mode = "use", offset = 2, bytes = 1},
+                {class = "i", mode = "use", offset = 3, bytes = 1}
+            },
+            allocates = false,
+            suspends = false
+        },
+        {
+            name = "SPLAT.I64",
+            constant = "SPLAT_I64",
+            number = 255,
+            extended = true,
+            flow = "next",
+            fields = {
+                {class = "v", mode = "def", offset = 1, bytes = 1},
+                {class = "n", mode = "use", offset = 8, bytes = 8}
+            },
+            allocates = false,
+            suspends = false
+        },
+        opcodes.BY_NAME["ADD.I64"]
+    })
+    local out, back = roundTrip(codes, {"SAT.ADD.I8", 1, 2, 3})
+    test.eq(#out, 2)
+    test.eq(out[1], words.EXT | (3 << 8))
+    test.eq(out[2], (1 << 8) | (2 << 16) | (3 << 24))
+    test.eq(back[1], "SAT.ADD.I8")
+    local wide, wideBack = roundTrip(codes, {"SAT.ADD.I8", 1, 511, 3})
+    test.eq(wide[1] & 0xff, words.WIDE)
+    test.eq(wide[2], words.EXT | (3 << 8))
+    test.eq(wideBack[3], 511)
+    local _, splat = roundTrip(codes, {"SPLAT.I64", 4, -2})
+    test.eq(splat[3], -2)
+
+    -- A stream of both spaces decodes in order.
+    local stream = {
+        {"ADD.I64", 1, 2, 3},
+        {"SAT.ADD.I8", 4, 5, 6},
+        {"SPLAT.I64", 7, math.maxinteger},
+        {"ADD.I64", 300, 1, 1}
+    }
+    local decoded = words.decodeAll(codes, words.encodeAll(codes, stream))
+    test.eq(#decoded, #stream)
+    for index, instruction in ipairs(stream) do
+        for at = 1, #instruction do
+            test.eq(decoded[index][at], instruction[at])
+        end
+    end
+end
+
+function M.malformedStreamsAreRefused(): nil
+    local codes = words.opcodeTable()
+    test(
+        refusal(function(): any
+            return words.decode(codes, {0}, 1)
+        end):find("no opcode is numbered 0", 1, true) ~= nil
+    )
+    test(
+        refusal(function(): any
+            return words.decode(codes, {opcodes.BY_NAME["JLT.I64"].number}, 1)
+        end):find("cut short", 1, true) ~= nil
+    )
+    test(
+        refusal(function(): any
+            return words.decode(codes, {words.EXT | (1 << 8), 5}, 1)
+        end) ~= ""
+    )
+    test(
+        refusal(function(): any
+            return words.opcodeTable({
+                {name = "X", constant = "X", number = 255, extended = false, flow = "next", fields = {}}
+            })
+        end):find("which the format keeps", 1, true) ~= nil
+    )
+    test(
+        refusal(function(): any
+            return words.encode(codes, {"ADD.I64", 1, 2}, {})
+        end):find("takes 3 operands", 1, true) ~= nil
+    )
+end
+
+function M.poolEntriesKeepTheirKindAndBits(): nil
+    local entries = {
+        {kind = "i64", value = math.mininteger},
+        {kind = "i64", value = math.maxinteger},
+        -- Negative zero and a NaN with a payload, as their bits.
+        {kind = "f64", value = math.mininteger},
+        {kind = "f64", value = 0x7ff8000000000001},
+        {kind = "string", value = 0},
+        {kind = "type", value = 0xffffffff},
+        {kind = "function", value = 12},
+        {kind = "csig", value = 3}
+    }
+    local out: {integer} = {99}
+    pool.encode(entries, out)
+    test.eq(#out, 1 + 1 + 3 * #entries)
+    local back, after = pool.decode(out, 2)
+    test.eq(after, #out + 1)
+    test.eq(#back, #entries)
+    for index, entry in ipairs(entries) do
+        test.eq(back[index].kind, entry.kind)
+        test.eq(back[index].value, entry.value)
+    end
+    test(
+        refusal(function(): any
+            return pool.encode({{kind = "type", value = -1}}, {})
+        end):find("id past 32 bits", 1, true) ~= nil
+    )
+    test(
+        refusal(function(): any
+            return pool.encode({{kind = "table", value = 1}}, {})
+        end):find("no kind table", 1, true) ~= nil
+    )
+    test(
+        refusal(function(): any
+            return pool.decode({1, 9, 0, 0}, 1)
+        end):find("no kind numbered 9", 1, true) ~= nil
+    )
+end
+
+function M.frameLayoutTablesRoundTrip(): nil
+    local kinds = {}
+    for index = 1, 40 do
+        kinds[index] = layout.KINDS[(index - 1) % #layout.KINDS + 1]
+    end
+    local frame = {
+        kinds = kinds,
+        structs = {{first = 2, count = 3, layout = 17}, {first = 30, count = 10, layout = 4}},
+        safepoints = {
+            {position = 0, live = {}},
+            {position = 5, live = {2, 6, 37}},
+            {position = 9, live = {3, 4, 5, 33, 34}}
+        },
+        cleanups = {{slot = 5, kind = "affine"}, {slot = 1, kind = "defer"}},
+        suspends = true
+    }
+    local out: {integer} = {}
+    layout.encode(frame, out)
+    local back, after = layout.decode(out, 1)
+    test.eq(after, #out + 1)
+    test.eq(#back.kinds, #kinds)
+    for index, kind in ipairs(kinds) do
+        test.eq(back.kinds[index], kind)
+    end
+    test.eq(#back.structs, 2)
+    test.eq(back.structs[2].first, 30)
+    test.eq(back.structs[2].count, 10)
+    test.eq(back.structs[2].layout, 4)
+    test.eq(#back.safepoints, 3)
+    for index, point in ipairs(frame.safepoints) do
+        test.eq(back.safepoints[index].position, point.position)
+        test.eq(table.concat(back.safepoints[index].live, ","), table.concat(point.live, ","))
+    end
+    test.eq(back.cleanups[1].kind, "affine")
+    test.eq(back.cleanups[2].slot, 1)
+    test.eq(back.suspends, true)
+
+    -- An empty frame that does not suspend.
+    local empty: {integer} = {}
+    layout.encode({kinds = {}, structs = {}, safepoints = {}, cleanups = {}, suspends = false}, empty)
+    local none = layout.decode(empty, 1)
+    test.eq(#none.kinds, 0)
+    test.eq(none.suspends, false)
+end
+
+function M.layoutsNameOnlyTracedSlotsInFrame(): nil
+    local frame = {
+        kinds = {"raw", "ref.gc"},
+        structs = {},
+        safepoints = {{position = 1, live = {0}}},
+        cleanups = {},
+        suspends = false
+    }
+    test(
+        refusal(function(): any
+            return layout.encode(frame, {})
+        end):find("names slot 0, a raw slot", 1, true) ~= nil
+    )
+    frame.safepoints = {{position = 1, live = {2}}}
+    test(
+        refusal(function(): any
+            return layout.encode(frame, {})
+        end):find("names slot 2 of a frame of 2", 1, true) ~= nil
+    )
+    frame.safepoints = {{position = 4, live = {1}}, {position = 4, live = {1}}}
+    test(
+        refusal(function(): any
+            return layout.encode(frame, {})
+        end):find("does not follow", 1, true) ~= nil
+    )
+    frame.safepoints = {}
+    frame.structs = {{first = 1, count = 2, layout = 0}}
+    test(
+        refusal(function(): any
+            return layout.encode(frame, {})
+        end):find("a struct range names slot 2", 1, true) ~= nil
+    )
+end
+
+function M.aFunctionsSectionsReadBackInOrder(): nil
+    local codes = words.opcodeTable()
+    local out = words.encodeAll(codes, {{"KINT", 0, 41}, {"ADD.I64", 0, 0, 0}})
+    local code = #out
+    pool.encode({{kind = "f64", value = 0x3ff0000000000000}}, out)
+    local poolEnd = #out
+    layout.encode(
+        {
+            kinds = {"raw", "box"},
+            structs = {},
+            safepoints = {{position = 1, live = {1}}},
+            cleanups = {},
+            suspends = false
+        },
+        out
+    )
+    local code1, after1 = words.decode(codes, out, 1)
+    test.eq(code1[3], 41)
+    local _, after2 = words.decode(codes, out, after1)
+    test.eq(after2, code + 1)
+    local entries, afterPool = pool.decode(out, after2)
+    test.eq(entries[1].value, 0x3ff0000000000000)
+    test.eq(afterPool, poolEnd + 1)
+    local frame, afterLayout = layout.decode(out, afterPool)
+    test.eq(frame.kinds[2], "box")
+    test.eq(afterLayout, #out + 1)
+end
+
+return M
