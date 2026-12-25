@@ -352,6 +352,7 @@ graph TD
     opt_perf["opt-perf Publish compiled code to perf and deoptimize for the debugger (R9)"]
   end
   subgraph phase_opt_scalar_passes["opt-scalar-passes Number values, hoist and remove range checks"]
+    opt_pass_check["opt-pass-check Check each pass on random graphs (R4)"]
     opt_gvn["opt-gvn Number values globally and move code (R4)"]
     opt_licm["opt-licm Hoist loop-invariant code (R4)"]
     opt_rce["opt-rce Eliminate the range checks refinements leave (R4)"]
@@ -400,9 +401,11 @@ graph TD
   opt_result_destinations --> opt_background_compile
   opt_background_compile --> opt_osr
   opt_osr --> opt_perf
+  opt_perf --> opt_pass_check
   opt_perf --> opt_gvn
   opt_perf --> opt_licm
   opt_perf --> opt_rce
+  opt_pass_check --> opt_checkpoint_measured
   opt_gvn --> opt_checkpoint_measured
   opt_licm --> opt_checkpoint_measured
   opt_rce --> opt_checkpoint_measured
@@ -476,6 +479,10 @@ graph TD
     - With `NUPP_PERF=map` each published function appears in the perf map with its address and size, and with `NUPP_PERF=jitdump` in a jitdump file with its line table, each read back by an in-process test.
     - A breakpoint set in a function running in tier 2 deoptimizes its frame to tier 1 before stopping, and stepping from there follows tier 1's bytecode map.
 - [ ] `opt-scalar-passes` Number values, hoist and remove range checks (**PHASE**) (**PARALLEL**)
+  - [ ] `opt-pass-check` Check each pass on random graphs (R4)
+    - The check makes small random tier 2 graphs, including blocks that branch to themselves, a store after a load a pass carries and words with bits set above a mask, and runs each before and after every pass tier 2 runs, applied alone, and after each backend's lowering, comparing the answer and the memory.
+    - A pass added later joins the check through its registration, with no edit to the check, and seeds work as `interp-random-programs`' do, with a fixed range of their own in the merge queue.
+    - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
   - [ ] `opt-gvn` Number values globally and move code (R4)
     - An in-process test reads one load and one arithmetic value where the graph had two equal ones with no store between, and the conformance suite agrees with the interpreter with the pass on and off.
   - [ ] `opt-licm` Hoist loop-invariant code (R4)
