@@ -262,6 +262,8 @@ const PHRASE_READONLY: uint64 = 23ULL
 const PHRASE_OVERFLOW: uint64 = 24ULL
 const PHRASE_IDIVZERO: uint64 = 25ULL
 const PHRASE_NARROW: uint64 = 26ULL
+const PHRASE_BOUNDS: uint64 = 27ULL
+const PHRASE_STORAGE: uint64 = 28ULL
 
 -- Appends phrase `id`; answers 1 when backing is refused.
 local function appendPhrase(h: heap.Heap*, borrows b: strings.Builder*, id: uint64): uint64
@@ -335,6 +337,16 @@ local function appendPhrase(h: heap.Heap*, borrows b: strings.Builder*, id: uint
         return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
             | strings.appendWord(h, b, 0x6f7272616e206f74ULL, 8ULL)
             | strings.appendWord(h, b, 0x20612077ULL, 4ULL)
+    elseif id == PHRASE_BOUNDS then
+        -- "index out of bounds"
+        return strings.appendWord(h, b, 0x756f207865646e69ULL, 8ULL)
+            | strings.appendWord(h, b, 0x756f6220666f2074ULL, 8ULL)
+            | strings.appendWord(h, b, 0x73646eULL, 3ULL)
+    elseif id == PHRASE_STORAGE then
+        -- "not enough memory"
+        return strings.appendWord(h, b, 0x756f6e6520746f6eULL, 8ULL)
+            | strings.appendWord(h, b, 0x726f6d656d206867ULL, 8ULL)
+            | strings.appendWord(h, b, 0x79ULL, 1ULL)
     elseif id == PHRASE_OVERFLOW then
         -- "integer overflow"
         return strings.appendWord(h, b, 0x2072656765746e69ULL, 8ULL)
@@ -492,6 +504,10 @@ export function runtimeError(ctx: voidptr): uint64
             refused = appendPhrase(h, builder, PHRASE_OVERFLOW)
         elseif kind == guestscope.FAULT_IDIVZERO then
             refused = appendPhrase(h, builder, PHRASE_IDIVZERO)
+        elseif kind == guestscope.FAULT_BOUNDS then
+            refused = appendPhrase(h, builder, PHRASE_BOUNDS)
+        elseif kind == guestscope.FAULT_STORAGE then
+            refused = appendPhrase(h, builder, PHRASE_STORAGE)
         elseif kind == guestscope.FAULT_NARROW then
             refused = appendPhrase(h, builder, PHRASE_NARROW)
                 | appendPhrase(h, builder, typePhrase(culprit))
