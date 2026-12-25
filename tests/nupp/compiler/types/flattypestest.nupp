@@ -1,0 +1,101 @@
+-- Flat types (specs/todo/compiler/incremental-core.md, task incr-types): every
+-- type has a 32-bit ID indexing its tag and operands, two tables for one
+-- interned type share it, and the subtyping relation caches by the pair of IDs.
+module nupp.compiler.types.flattypestest
+
+local test = require("assert")
+local types = require("nupp.compiler.types")
+local flat = require("nupp.compiler.types.flat")
+local relations = require("nupp.compiler.types.relations")
+
+-- A second table for `ty`, the way loading a module summary materializes one.
+local function materialized(ty: types.Type): types.Type
+    local copy: {[any]: any} = {}
+    for key, value in pairs(ty as {[any]: any}) do
+        copy[key] = value
+    end
+
+    return setmetatable(copy, getmetatable(ty as any)) as types.Type
+end
+
+export function equalTypesShareAnId(): nil
+    local t = flat.new()
+    local ints = flat.id(t, types.array(types.integer))
+    test.eq(flat.id(t, types.array(types.integer)), ints)
+    test.truthy(flat.id(t, types.array(types.string)) ~= ints)
+    test.truthy(flat.same(t, types.map(types.string, types.integer), types.map(types.string, types.integer)))
+    test.eq(flat.same(t, types.map(types.string, types.integer), types.map(types.integer, types.string)), false)
+    test.eq(flat.tag(t, ints), "array")
+    test.eq(flat.tag(t, flat.id(t, types.string)), "string")
+end
+
+export function aSecondTableForATypeHasItsId(): nil
+    local t = flat.new()
+    local union = types.union({types.string, types.integer})
+    local copy = materialized(union)
+    test.truthy(copy ~= union)
+    test.eq(flat.id(t, copy), flat.id(t, union))
+    test.eq(flat.pairKey(t, copy, types.string), flat.pairKey(t, union, types.string))
+end
+
+export function operandsAreTheTypesATypeIsBuiltFrom(): nil
+    local t = flat.new()
+    local strings = flat.id(t, types.string)
+    local ints = flat.id(t, types.integer)
+    test.eq(table.concat(flat.operandsOf(t, flat.id(t, types.array(types.integer))), ","), tostring(ints))
+    local tuple = flat.operandsOf(t, flat.id(t, types.tuple({types.string, types.integer})))
+    test.truthy(table.concat(tuple, ","):find(strings .. "," .. ints, 1, true) ~= nil, table.concat(tuple, ","))
+    local optional = flat.operandsOf(t, flat.id(t, types.optional(types.string)))
+    local holds = false
+    for _, operand in ipairs(optional) do
+        holds = holds or operand == strings
+    end
+    test.truthy(holds, "an optional string is built from string")
+    local record = types.nominal("FlatPoint", "record")
+    test.eq(#flat.operandsOf(t, flat.id(t, record)), 0, "a nominal type is its declaration")
+    test.eq(flat.tag(t, flat.id(t, record)), "nominal")
+    test.eq(flat.operandsOf(t, ints)[1], nil)
+end
+
+export function theRelationAnswersTheSameForEitherTable(): nil
+    local values = {
+        types.integer,
+        types.number,
+        types.string,
+        types.optional(types.integer),
+        types.array(types.integer)
+    }
+    local answers: {string} = {}
+    for _, a in ipairs(values) do
+        for _, b in ipairs(values) do
+            local direct = relations.isA(a, b)
+            test.eq(relations.isA(a, b), direct, "a cached answer is the answer")
+            test.eq(relations.isA(materialized(a), b), direct, "a second table reads the same answer")
+            answers[#answers + 1] = direct and "1" or "0"
+        end
+    end
+    test.eq(relations.isA(types.integer, types.number), true)
+    test.eq(relations.isA(types.number, types.integer), false)
+    test.eq(relations.isA(types.integer, types.optional(types.integer)), true)
+    test.eq(#answers, 25)
+end
+
+export function aPairKeyIsUniqueToItsPair(): nil
+    local t = flat.new()
+    local seen: {[integer]: string} = {}
+    local values = {types.integer, types.number, types.string, types.boolean, types.array(types.string)}
+    for i, a in ipairs(values) do
+        for j, b in ipairs(values) do
+            local key = flat.pairKey(t, a, b)
+            test.eq(seen[key], nil, "pair " .. i .. "," .. j .. " has a key of its own")
+            seen[key] = i .. "," .. j
+        end
+    end
+end
+
+export function aTypeWithNoIdYetIsRefused(): nil
+    local t = flat.new()
+    local ok, message = pcall(flat.id, t, types.Prim(tag = "string"))
+    test.eq(ok, false)
+    test.truthy(tostring(message):find("no flat ID", 1, true), tostring(message))
+end

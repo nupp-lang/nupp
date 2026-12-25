@@ -167,7 +167,7 @@ asserttest base64test bitsettest bufferapitest compressiondifferentialtest compr
 digestprovidertest digesttest sustest taskfailuretest taskstest
 workerstartuptest workersupporttest boundedcachetest portablefiletest
 processfiletest processprovidertest processtest scalaradapterstest jsonfuseddifferentialtest
-jsonpolicytest valuebuildertest standardtabletest typefactoriestest interntest
+jsonpolicytest valuebuildertest standardtabletest typefactoriestest interntest flattypestest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "unit"
@@ -878,6 +878,7 @@ enable("repository", [[
 nupp/compiler/intern
 nupp/compiler/queries
 nupp/compiler/s0
+nupp/compiler/types
 nupp/test
 ]])
 packages["."] = {cache = false, reason = "Native compiler, core ABI and external C oracle inputs share this package."}

@@ -1,0 +1,248 @@
+--[[
+Types as flat arrays (specs/todo/compiler/incremental-core.md, "Flat data").
+
+Every type the session meets is given a 32-bit ID, and the ID indexes arrays of
+its tag code and its operand range: the IDs of the types it is built from, in
+`operands` from `firsts[id]` for `counts[id]` entries, worked out the first time
+a reader asks for them. Two types have the same
+ID exactly when they have the same `id`, so type equality is an integer
+comparison, and it holds across two tables that materialize one interned type,
+which object identity does not.
+
+The record types are still what the checker reads. This table is the layer it
+moves onto: the subtyping relation caches its answers by the pair of IDs
+(`relations.isA`), and a reader that holds an ID gets the record back from
+`records`.
+
+A nominal type is its declaration, so it has no operands: its ID is its
+identity. A structural type's operands are the types its fields hold, directly
+or one record deep, such as a shape's field types, in the order of the field
+names, so they are the same in every session. IDs themselves depend on the order
+types were met in and are never written out.
+]]
+module nupp.compiler.types.flat
+
+local types = require("nupp.compiler.types")
+
+-- The largest ID a table hands out.
+const MAX_ID = 4294967295
+
+--- Every tag a type can carry, by its code.
+export const TAGS: {
+    string
+} = {
+    "any",
+    "unknown",
+    "never",
+    "open",
+    "nil",
+    "boolean",
+    "string",
+    "number",
+    "integer",
+    "table",
+    "thread",
+    "userdata",
+    "float32",
+    "float64",
+    "cdata",
+    "cstring",
+    "voidptr",
+    "int8",
+    "int16",
+    "int32",
+    "int64",
+    "uint8",
+    "uint16",
+    "uint32",
+    "uint64",
+    "type",
+    "typepack",
+    "functionconst",
+    "array",
+    "map",
+    "tuple",
+    "shape",
+    "union",
+    "intersection",
+    "ptr",
+    "carray",
+    "constLiteral",
+    "constVar",
+    "constOp",
+    "affine",
+    "borrowed",
+    "selfcontained",
+    "pinned",
+    "const",
+    "ctype",
+    "packvar",
+    "pack",
+    "protocolThread",
+    "genericAlias",
+    "func",
+    "literal",
+    "constrained",
+    "typevar",
+    "typeHandle",
+    "packResult",
+    "neutral",
+    "metatable",
+    "typeobject",
+    "projection",
+    "nominal"
+}
+
+local TAG_CODES: {[string]: integer} = {}
+for code, name in ipairs(TAGS) do
+    TAG_CODES[name] = code
+end
+
+--- A session's flat types.
+export type Table = {
+    --- The ID of each type `id` met so far.
+    ids: {[string]: integer},
+
+    tags: {integer},
+    firsts: {integer},
+    counts: {integer},
+    operands: {integer},
+
+    --- The record each ID was first met as.
+    records: {types.Type},
+
+    count: integer
+}
+
+--- An empty table.
+export function new(): Table
+    return {ids = {}, tags = {}, firsts = {}, counts = {}, operands = {}, records = {}, count = 0}
+end
+
+-- Whether `value` is a type record rather than a plain table a type holds.
+local function isType(value: any): boolean
+    return type(value) == "table" and type(value.tag) == "string" and type(value.id) == "string"
+end
+
+local idOf: function(flat: Table, ty: types.Type): integer
+
+-- The keys of `record` other than its identity and tag, in order, so operands come
+-- out the same whatever order the table was filled in: its array part first, then
+-- its named fields by name.
+local function keysOf(record: any): {any}
+    local keys: {any} = {}
+    for index = 1, #record do
+        keys[index] = index
+    end
+    local names: {string} = {}
+    for key in pairs(record) do
+        if type(key) == "string" and key ~= "id" and key ~= "tag" then
+            names[#names + 1] = key
+        end
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        keys[#keys + 1] = name
+    end
+
+    return keys
+end
+
+-- Appends to `out` the IDs of the types `value` holds: itself when it is a type,
+-- otherwise those in its fields, `depth` records deep.
+local function collect(flat: Table, value: any, depth: integer, out: {integer})
+    if isType(value) then
+        out[#out + 1] = idOf(flat, value as types.Type)
+        return
+    end
+    if type(value) ~= "table" or depth == 0 then
+        return
+    end
+    for _, key in ipairs(keysOf(value)) do
+        collect(flat, value[key], depth - 1, out)
+    end
+end
+
+--- The ID of `ty`, giving it one, with its tag, the first time.
+---
+--- @raises string when the table already holds 2^32 - 1 types, or `ty` has an empty
+--- `id`, which only a type the factory has not published yet carries
+idOf = function(flat: Table, ty: types.Type): integer
+    local key = ty.id
+    local found = flat.ids[key]
+    if found then
+        return found
+    end
+    if key == "" then
+        error("types.flat: a type with no id yet has no flat ID", 2)
+    end
+    if flat.count >= MAX_ID then
+        error("types.flat: more types than 32-bit IDs", 2)
+    end
+    const id = flat.count + 1
+    flat.count = id
+    flat.ids[key] = id
+    flat.records[id] = ty
+    flat.tags[id] = TAG_CODES[ty.tag] or 0
+
+    return id
+end
+
+--- The ID of `ty`: see `idOf`.
+export function id(flat: Table, ty: types.Type): integer
+    return idOf(flat, ty)
+end
+
+--- Whether `a` and `b` are the same type: a comparison of their IDs.
+export function same(flat: Table, a: types.Type, b: types.Type): boolean
+    return idOf(flat, a) == idOf(flat, b)
+end
+
+--- The tag of type `typeId`.
+export function tag(flat: Table, typeId: integer): string
+    return TAGS[flat.tags[typeId]] or "?"
+end
+
+--- The operand IDs of type `typeId`, in order.
+---
+--- They are worked out the first time they are asked for and kept, so giving a
+--- type its ID costs two writes and the relation's cache never pays for operands
+--- it does not read.
+export function operandsOf(flat: Table, typeId: integer): {integer}
+    if flat.firsts[typeId] == nil then
+        const record = flat.records[typeId]
+        local children: {integer} = {}
+        if record.tag ~= "nominal" then
+            for _, field in ipairs(keysOf(record)) do
+                collect(flat, (record as any)[field], 2, children)
+            end
+        end
+        const operands = flat.operands
+        const first = #operands + 1
+        for index, child in ipairs(children) do
+            operands[first + index - 1] = child
+        end
+        flat.firsts[typeId] = first
+        flat.counts[typeId] = #children
+    end
+    local out: {integer} = {}
+    const first = flat.firsts[typeId]
+    for index = 0, flat.counts[typeId] - 1 do
+        out[#out + 1] = flat.operands[first + index]
+    end
+
+    return out
+end
+
+--- The key a pair of types is cached under: `a`'s ID above `b`'s.
+export function pairKey(flat: Table, a: types.Type, b: types.Type): integer
+    return idOf(flat, a) * 4294967296 + idOf(flat, b)
+end
+
+-- The process's table, the one the relation shares with every pass.
+local current = new()
+
+--- The process's flat types.
+export function session(): Table
+    return current
+end
