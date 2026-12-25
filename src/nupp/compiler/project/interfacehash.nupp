@@ -459,6 +459,95 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
     return value
 end
 
+--- Walks everything a declaration of a nominal says that a reader's check can turn
+--- on: `member` for each part that is a type, `fact` for each that is plain text.
+--- The order parts arrive in is not fixed; a caller sorts what it makes of them.
+local function nominalParts(
+    nominal: any,
+    member: function(label: string, t: any): nil,
+    fact: function(text: string): nil
+): nil
+    for _, field in ipairs({
+        "byname",
+        "writeByname",
+        "staticByname",
+        "staticWriteByname",
+        "metamethods",
+        "nestedTypes",
+    }) do
+        for name, value in pairs(nominal[field] or {}) do
+            member(field .. "." .. name, value)
+        end
+    end
+    for _, field in ipairs({
+        "indexReadKey",
+        "indexReadValue",
+        "indexWriteKey",
+        "indexWriteValue",
+        "arrayOf",
+        "selfType",
+    }) do
+        if nominal[field] then
+            member(field, nominal[field])
+        end
+    end
+    for _, field in ipairs({"supertypes", "constructors", "typeBounds"}) do
+        for at, value in ipairs(nominal[field] or {}) do
+            member(field .. "." .. at, value)
+        end
+    end
+    for name, answer in pairs(nominal.associatedAnswers or {}) do
+        member("associated." .. name .. "." .. tostring(answer.kind), answer.type)
+    end
+    for at, requirement in ipairs(nominal.associatedRequirements or {}) do
+        fact("requires." .. at .. "." .. requirement.name)
+        if requirement.bound then
+            member("requires." .. at, requirement.bound)
+        end
+    end
+    -- A constructor called by position, a layout and a walk of the fields all follow
+    -- the order they are written in.
+    fact("order:" .. table.concat(nominal.fieldOrder or {}, ","))
+    for _, field in ipairs({
+        "defaults",
+        "inheritedDefaults",
+        "privateFields",
+        "borrowedRootFields",
+        "fieldBorrowSources",
+        "overloadedMethods",
+        "overloadedStatics",
+    }) do
+        for name, value in pairs(nominal[field] or {}) do
+            fact(
+                field .. "." .. name .. "=" .. (type(value) == "table" and nominalDeclaration(value) or tostring(value))
+            )
+        end
+    end
+    for at, name in ipairs(nominal.affineFields or {}) do
+        fact("affine." .. at .. "=" .. name)
+    end
+    for _, field in ipairs({
+        "nativeOnly",
+        "sealedModule",
+        "intrinsicAffine",
+        "intrinsicCopyable",
+        "terminalMethod",
+        "managedCell",
+        "managedAlias",
+        "cdefName",
+        "cdefKind",
+        "cdefIdentity",
+        "deriveKey",
+    }) do
+        if nominal[field] then
+            fact(field .. "=" .. tostring(nominal[field]))
+        end
+    end
+    if nominal.inherentCleanup then
+        fact("cleanup=" .. tostring(nominal.inherentCleanup.id))
+    end
+end
+
 --- The members of each nominal an interface reaches that its own module declares, at
 --- any depth, and the modules that declare the rest.
 ---
@@ -498,19 +587,9 @@ local function nominalMembersFingerprint(nominals: {any}, moduleName: string?): 
                 members[#members + 1] = label .. ":" .. typeFingerprint(member, nil, binders)
             end
 
-            for _, field in ipairs({"byname", "writeByname", "staticByname", "staticWriteByname", "metamethods"}) do
-                for name, member in pairs(nominal[field] or {}) do
-                    add(field .. "." .. name, member)
-                end
-            end
-            for _, field in ipairs({"indexReadKey", "indexReadValue", "indexWriteKey", "indexWriteValue"}) do
-                if nominal[field] then
-                    add(field, nominal[field])
-                end
-            end
-            for j, supertype in ipairs(nominal.supertypes or {}) do
-                add("is." .. j, supertype)
-            end
+            nominalParts(nominal, add, function(text)
+                members[#members + 1] = text
+            end)
             table.sort(members)
             items[#items + 1] = nominalDeclaration(nominal) .. "{" .. table.concat(members, ",") .. "}"
         end
@@ -623,9 +702,11 @@ export type Declaration = {
     signature: string,
     facts: string,
 
-    --- The nominals the signature names, as `nominals` keys them, sorted. A reader
-    --- that looks inside one depends on that declaration too.
-    names: {string}
+    --- The nominals the signature names, as `nominals` keys them, sorted, and the
+    --- module that declares each (false for one no module claims). A reader that
+    --- looks inside one depends on that declaration too.
+    names: {string},
+    owners: {string | boolean}
 }
 
 --- What a module declares to its readers, one entry a declaration.
@@ -673,17 +754,21 @@ export function declarations(moduleType: Type?, exports: any, moduleName: string
     local pending: {any} = {}
 
     local function declare(parts: {string}, facts: {string}, named: {any}): Declaration
-        local names: {string}, seen: {[string]: boolean} = {}, {}
+        local names: {string}, owners: {[string]: string | boolean} = {}, {}
         for _, nominal in ipairs(named) do
             local declaration = nominal.origin or nominal
             local name = nominalDeclaration(declaration)
-            if not seen[name] then
-                seen[name] = true
+            if owners[name] == nil then
+                owners[name] = declaration.moduleName or declaration.hoistedModule or false
                 names[#names + 1] = name
                 pending[#pending + 1] = declaration
             end
         end
         table.sort(names)
+        local declaring: {string | boolean} = {}
+        for at, name in ipairs(names) do
+            declaring[at] = owners[name] as string | boolean
+        end
         table.sort(parts)
         table.sort(facts)
 
@@ -691,6 +776,7 @@ export function declarations(moduleType: Type?, exports: any, moduleName: string
             signature = hash.digest(table.concat(parts, "\0")),
             facts = #facts > 0 and hash.digest(table.concat(facts, "\0")) or "",
             names = names,
+            owners = declaring,
         }
     end
 
@@ -702,15 +788,27 @@ export function declarations(moduleType: Type?, exports: any, moduleName: string
         end
     end
 
-    local function one(label: string, t: any): Declaration
+    -- What a definition says of how its name may be used.
+    local function used(parts: {string}, definition: any): nil
+        local deprecated = definition and definition.deprecated
+        if deprecated then
+            parts[#parts + 1] = "deprecated:" .. stable(deprecated.reason) .. ":" .. stable(deprecated.replacement)
+        end
+        if definition and definition.comptimeOnly then
+            parts[#parts + 1] = "comptime"
+        end
+    end
+
+    local function one(label: string, t: any, definition: any?): Declaration
         local parts, facts, named = {}, {}, {}
         member(parts, facts, named, label, t)
+        used(parts, definition)
 
         return declare(parts, facts, named)
     end
 
     for name, t in pairs(exports and exports.types or {}) do
-        out.types[name] = one("type", t)
+        out.types[name] = one("type", t, exports.typeDefs and exports.typeDefs[name])
     end
     local surface: any = moduleType
     if surface and surface.tag == "shape" then
@@ -722,6 +820,7 @@ export function declarations(moduleType: Type?, exports: any, moduleName: string
             if field.write then
                 member(parts, facts, named, "write", field.write)
             end
+            used(parts, exports and exports.valueDefs and exports.valueDefs[field.name])
             out.values[field.name] = declare(parts, facts, named)
         end
     elseif surface then
@@ -734,21 +833,15 @@ export function declarations(moduleType: Type?, exports: any, moduleName: string
         local owner = nominal.moduleName or nominal.hoistedModule
         if out.nominals[name] == nil and (owner == nil or owner == moduleName) then
             local parts, facts, named = {}, {}, {}
-            for _, field in ipairs({"byname", "writeByname", "staticByname", "staticWriteByname", "metamethods"}) do
-                for at, value in pairs(nominal[field] or {}) do
-                    member(parts, facts, named, field .. "." .. at, value)
+            nominalParts(
+                nominal,
+                function(label, t)
+                    member(parts, facts, named, label, t)
+                end,
+                function(text)
+                    parts[#parts + 1] = text
                 end
-            end
-            for _, field in ipairs({"indexReadKey", "indexReadValue", "indexWriteKey", "indexWriteValue"}) do
-                if nominal[field] then
-                    member(parts, facts, named, field, nominal[field])
-                end
-            end
-            for at, supertype in ipairs(nominal.supertypes or {}) do
-                member(parts, facts, named, "is." .. at, supertype)
-            end
-            -- The order fields are written in is a layout a reader can depend on.
-            parts[#parts + 1] = "order:" .. table.concat(nominal.fieldOrder or {}, ",")
+            )
             out.nominals[name] = declare(parts, facts, named)
         end
     end

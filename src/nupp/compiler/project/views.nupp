@@ -1,0 +1,168 @@
+--[[
+What one module's text can see of another, so a change it cannot see does not
+check it again.
+
+A check reads another module through its whole interface, but it can only act on
+what its own text names: a member it spells, and whatever the types of those
+members lead to. `of` says which modules a text reads that way, and `digest`
+what one such module looks like through the names in it.
+
+A name counts wherever it is spelled, in code or in a string, whatever it means
+there. That is wider than what is read and never narrower. A module used as a
+value, handed on or walked, is read whole.
+]]
+module nupp.compiler.project.views
+
+local interfacehash = require("nupp.compiler.project.interfacehash")
+
+--- What a text names, and the modules it reads only by member.
+export record Names
+    --- Every identifier the text spells, inside strings too.
+    spelled: {[string]: boolean}
+
+    --- The modules required to a name that is only ever indexed by member.
+    byMember: {[string]: boolean}
+end
+
+-- The module `require("name")` names at `at`, and the token after it.
+local function required(tokens: {any}, at: integer): (string?, integer)
+    local call, open, name, close = tokens[at], tokens[at + 1], tokens[at + 2], tokens[at + 3]
+    if call
+        and call.kind == "name"
+        and call.text == "require"
+        and open
+        and open.kind == "("
+        and name
+        and name.kind == "string"
+        and close
+        and close.kind == ")"
+    then
+        return name.text:match("^[\"'](.*)[\"']$"), at + 4
+    end
+
+    return nil, at
+end
+
+--- What a parsed text names.
+---
+--- @param tokens the text's tokens
+export function of(tokens: {any}): Names
+    local spelled: {[string]: boolean} = {}
+    local bound: {[string]: string} = {}
+    local boundAt: {[integer]: boolean} = {}
+    local whole: {[string]: boolean} = {}
+    local seen: {[string]: boolean} = {}
+
+    for at, token in ipairs(tokens) do
+        if token.kind == "name" then
+            spelled[token.text] = true
+        elseif #token.text > 1 then
+            -- A string, of whatever kind, may spell a member too.
+            for word in token.text:gmatch("[%a_][%w_]*") do
+                spelled[word] = true
+            end
+        end
+        local module, after = required(tokens, at as integer)
+        if module then
+            seen[module] = true
+            local before = tokens[at - 1]
+            local name = tokens[at - 2]
+            local keyword = tokens[at - 3]
+            local following = tokens[after]
+            local kind = following and following.kind or ""
+            local plain = before
+                and before.kind == "="
+                and kind ~= "."
+                and kind ~= ":"
+                and kind ~= "["
+                and kind ~= "("
+                and kind ~= ","
+            local binds = keyword and (keyword.text == "local" or keyword.text == "const")
+            if plain and binds and name and name.kind == "name" and bound[name.text] == nil then
+                bound[name.text] = module
+                boundAt[at - 2] = true
+            elseif not (plain and name and name.kind == "}") then
+                -- A pattern names each member it takes; anything else is a value.
+                whole[module] = true
+            end
+        end
+    end
+    for at, token in ipairs(tokens) do
+        local module = token.kind == "name" and bound[token.text] or nil
+        if module and not boundAt[at as integer] then
+            local before, after = tokens[at - 1], tokens[at + 1]
+            local member = before and (before.kind == "." or before.kind == ":")
+            local indexed = after and after.kind == "." and tokens[at + 2] and tokens[at + 2].kind == "name"
+            if not member and not indexed then
+                whole[module] = true
+            end
+        end
+    end
+    local byMember: {[string]: boolean} = {}
+    for module in pairs(seen) do
+        if not whole[module] then
+            byMember[module] = true
+        end
+    end
+
+    return Names(spelled = spelled, byMember = byMember)
+end
+
+--- What `module` looks like through `names`: the digests of each declaration the
+--- text spells, and of every nominal those lead to, in whatever module declares it.
+---
+--- @param module the module read
+--- @param names what the reader's text names
+--- @param declarations answers a module's declarations, or nil for one unknown
+--- @return a text equal to another exactly when the reader sees the same
+export function digest(
+    module: string,
+    names: Names,
+    declarations: function(module: string): interfacehash.Declarations?
+): string
+    local parts: {string} = {}
+    local reached: {[string]: boolean} = {}
+    local pending: {{string}} = {}
+
+    local function see(label: string, declaration: interfacehash.Declaration, home: string): nil
+        parts[#parts + 1] = label .. "=" .. declaration.signature .. ":" .. declaration.facts
+        for at, name in ipairs(declaration.names) do
+            local declared = declaration.owners[at]
+            local owner = type(declared) == "string" and declared as string or home
+            local key = owner .. "\0" .. name
+            if not reached[key] then
+                reached[key] = true
+                pending[#pending + 1] = {owner, name}
+            end
+        end
+    end
+
+    local own = declarations(module)
+    if own == nil then
+        return "absent"
+    end
+    for name, declaration in pairs(own.values) do
+        if name == "" or names.spelled[name] then
+            see("value." .. name, declaration, module)
+        end
+    end
+    for name, declaration in pairs(own.types) do
+        if names.spelled[name] then
+            see("type." .. name, declaration, module)
+        end
+    end
+    while #pending > 0 do
+        local next_ = assert(table.remove(pending))
+        local owner, name = assert(next_[1]), assert(next_[2])
+        local home = declarations(owner)
+        local declaration = home and home.nominals[name] or nil
+        if declaration then
+            see("nominal." .. owner .. "." .. name, declaration, owner)
+        else
+            parts[#parts + 1] = "nominal." .. owner .. "." .. name
+        end
+    end
+    table.sort(parts)
+
+    return table.concat(parts, "\0")
+end

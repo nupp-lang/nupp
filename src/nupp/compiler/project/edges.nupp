@@ -90,6 +90,11 @@ export function recordOf(inc: any, path: string, source: string, deps: {any}): (
         local name, key = dep.name, dep.key
         if MODULE_READS[name] and type(key) == "string" then
             module(key as string)
+        elseif name == "moduleView" and type(key) == "string" then
+            -- What this module sees of another; the record keeps the module.
+            module((key as string):match("%z(.+)$") as string)
+        elseif name == "moduleNames" then
+            -- This module's own text, which the record's digest covers.
         elseif MODULE_FACTS[name] and type(key) == "string" then
             local named = (key as string):match("^([^%z]+)")
             if named == nil then

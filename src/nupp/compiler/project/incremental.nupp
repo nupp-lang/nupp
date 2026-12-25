@@ -24,6 +24,7 @@ local envMod = require("nupp.compiler.project.env")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local storeMod = require("nupp.compiler.project.store")
 local T = require("nupp.compiler.types")
+local views = require("nupp.compiler.project.views")
 local interfacehash = require("nupp.compiler.project.interfacehash")
 
 -- A compiler session needs its host services; loading the query graph alone
@@ -82,6 +83,9 @@ export type CheckResult = {
 
     --- Compile-time types and runtime declarations the module publishes.
     exports: any,
+
+    --- The modules the check read, by the query it read them through.
+    reads: {[string]: {[string]: boolean}}?,
 
     --- Set when the file did not parse.
     syntax: boolean?,
@@ -807,7 +811,42 @@ export function new(rootDir: string, opts: table?): Inc
         -- alone, and reading the interface there would make a hot session restart
         -- for exported types it never used. Follow them from the exports when a
         -- type-only reader of another module's record must see its fields change.
-        local function readReached(iface: any): nil
+        -- What this check read of other modules, by query and module name. Each is
+        -- read unrecorded and stood for afterwards by what this text can see of the
+        -- module, so a change it cannot see leaves the result standing.
+        local reads: {[string]: {[string]: boolean}} = {moduleInterface = {}, moduleExports = {}}
+        local whole: {[string]: boolean} = {}
+        -- The modules only another module's types led to, with the ones that led there.
+        local reachedFrom: {[string]: {[string]: boolean}} = {}
+        local asked: {[string]: boolean} = {}
+
+        local function readModule(kind: string, name: string, from: string?): any
+            local value = self:unrecorded(kind, name)
+            assert(reads[kind])[name] = true
+            if from == nil then
+                asked[name] = true
+            else
+                local sources = reachedFrom[name] or {}
+                reachedFrom[name] = sources
+                sources[from as string] = true
+            end
+            local target = modulePath(self, name)
+            local held = target and self.memo.checkModule and self.memo.checkModule[target]
+            if target == nil
+                or activeModules[target] ~= nil
+                or held == nil
+                or held.value == nil
+                or held.value.partial ~= nil
+            then
+                -- Nothing in the project answers it, or a cycle through it is open
+                -- and it has not finished saying what it declares.
+                whole[name] = true
+            end
+
+            return value
+        end
+
+        local function readReached(iface: any, from: string): nil
             local pending: {string} = {}
             for _, owner in ipairs(iface and iface.reaches or {}) do
                 pending[#pending + 1] = owner
@@ -837,7 +876,7 @@ export function new(rootDir: string, opts: table?): Inc
                     and ((checks ~= nil and checks[target] ~= nil) or self:get("importedModule", owner) ~= nil)
                     and envMod.moduleNameForPath(env, target) == owner
                 then
-                    local reached = self:get("moduleInterface", owner)
+                    local reached = readModule("moduleInterface", owner, from)
                     for _, further in ipairs(reached and reached.reaches or {}) do
                         pending[#pending + 1] = further
                     end
@@ -850,8 +889,8 @@ export function new(rootDir: string, opts: table?): Inc
         local qenv = setmetatable(
             {
                 resolveModule = function(_, name)
-                    local iface = self:get("moduleInterface", name)
-                    readReached(iface)
+                    local iface = readModule("moduleInterface", name)
+                    readReached(iface, name)
                     local target = modulePath(self, name)
                     observeModule(target)
                     local active = target and activeModules[target]
@@ -862,7 +901,7 @@ export function new(rootDir: string, opts: table?): Inc
                     return iface and iface.type or nil
                 end,
                 resolveModuleExports = function(_, name)
-                    local exports = self:get("moduleExports", name)
+                    local exports = readModule("moduleExports", name)
                     local target = modulePath(self, name)
                     observeModule(target)
                     local active = target and activeModules[target]
@@ -942,6 +981,38 @@ export function new(rootDir: string, opts: table?): Inc
             initialExports = seeded,
         })
 
+        -- A module this text requires for its members is stood for by its view, which
+        -- follows their types into the modules those lead to. One the checker read of
+        -- its own accord, or the text uses as a value, is depended on whole, and so
+        -- is whatever only its types led to.
+        local names = self:get("moduleNames", path)
+
+        local function viewed(name: string): boolean
+            return frame.partial == nil and not whole[name] and names.byMember[name] == true
+        end
+
+        for _, kind in ipairs({"moduleInterface", "moduleExports"}) do
+            local modules: {string} = {}
+            for name in pairs(assert(reads[kind])) do
+                modules[#modules + 1] = name
+            end
+            table.sort(modules)
+            for _, name in ipairs(modules) do
+                local covered = viewed(name)
+                if covered then
+                    self:get("moduleView", path .. "\0" .. name)
+                elseif not asked[name] and not whole[name] and frame.partial == nil then
+                    covered = true
+                    for from in pairs(reachedFrom[name] or {}) do
+                        covered = covered and viewed(from)
+                    end
+                end
+                if not covered then
+                    self:get(kind, name)
+                end
+            end
+        end
+
         activeModules[path] = nil
         innermostCheck = frame.parent
         if not checked then
@@ -968,7 +1039,14 @@ export function new(rootDir: string, opts: table?): Inc
             }
         end
 
-        return {diags = diags, moduleType = moduleType, exports = exports, result = result, partial = frame.partial,}
+        return {
+            diags = diags,
+            moduleType = moduleType,
+            exports = exports,
+            result = result,
+            partial = frame.partial,
+            reads = reads,
+        }
     end
 
     local checkModule = function(self: any, path: any): CheckResult
@@ -1146,6 +1224,49 @@ export function new(rootDir: string, opts: table?): Inc
         end,
         sameExports
     )
+
+    q:define("moduleNames", function(self, path)
+        local parsed = self:get("parse", path)
+
+        return views.of(parsed and parsed.tokens or {})
+    end)
+
+    q:define("moduleDeclarations", function(self, name)
+        local iface = self:get("moduleInterface", name)
+        if iface == nil then
+            return nil
+        end
+
+        return interfacehash.declarations(iface.type, self:get("moduleExports", name), name)
+    end)
+
+    -- What the module at one path sees of another. The two module-wide fingerprints
+    -- are of recipes and comptime code a reader runs rather than names.
+    q:define("moduleView", function(self, key)
+        local path, name = (key as string):match("^(.-)%z(.+)$")
+        local exports = self:get("moduleExports", name)
+        local seen = views.digest(name as string, self:get("moduleNames", path), function(module)
+            return self:get("moduleDeclarations", module)
+        end)
+
+        -- What a construction leaves out is filled in from the declaration.
+        local defaults: {string} = {}
+        for part in ((exports and exports.nominalEffectFingerprint or "") as string):gmatch("[^%z]+") do
+            if part:find(":default:", 1, true) then
+                defaults[#defaults + 1] = part
+            end
+        end
+
+        return table.concat(
+            {
+                seen,
+                table.concat(defaults, "\0"),
+                exports and exports.deriveInterfaceFingerprint or "",
+                exports and exports.comptimeFunctionFingerprint or "",
+            },
+            "\0\0"
+        )
+    end)
 
     -- Sidecar queries deliberately cut off below `moduleExports`. A caller which never
     -- asks one of these does not observe a body-only guarantee change.
@@ -1560,10 +1681,26 @@ export function new(rootDir: string, opts: table?): Inc
         local memo = byPath and byPath[path]
         local names: {string} = {}
         local seen: {[any]: boolean} = {}
+
+        local function add(name: any): nil
+            if not seen[name] then
+                seen[name] = true
+                names[#names + 1] = name
+            end
+        end
+
         for _, dep in ipairs(memo and memo.deps or {}) do
-            if kinds[dep.name] and not seen[dep.key] then
-                seen[dep.key] = true
-                names[#names + 1] = dep.key
+            if kinds[dep.name] then
+                add(dep.key)
+            end
+        end
+        -- What it depends on by the members it names, it read as a module.
+        local checked: any = memo and memo.value or nil
+        for kind, modules in pairs(checked and checked.reads or {}) do
+            if kinds[kind] then
+                for name in pairs(modules) do
+                    add(name)
+                end
             end
         end
         table.sort(names)
