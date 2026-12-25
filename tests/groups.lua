@@ -60,7 +60,7 @@ local groups = {
     conformance = {"conformance*test"},
 
     ["fmt"] = {"fmt*test"},
-    ["tree-format"] = {"fmttreetest", "fmttree2test", "fmttree3test", "fmttree4test"},
+    ["tree-format"] = {"fmttreetest"},
 
     -- Browser delivery: the worker seam and generated browser templates.
     [
@@ -432,9 +432,6 @@ scopes.fmtoptionclitest = "integration"
 scopes.fmtcacheclitest = "integration"
 
 -- Independent packages retain the original suite obligations.
-scopes.fmttree2test = "integration"
-scopes.fmttree3test = "integration"
-scopes.fmttree4test = "integration"
 
 -- Independent packages retain the original suite obligations.
 scopes.buildprogressspecializationtest = "integration"
@@ -722,10 +719,7 @@ tools/fmt/cli/project
 tools/fmt/contracts/layout
 tools/fmt/contracts/syntax
 tools/fmt/contracts/types
-tools/fmt/tree/1
-tools/fmt/tree/2
-tools/fmt/tree/3
-tools/fmt/tree/4
+tools/fmt/tree
 ]]
 )
 enable("documentation", [[

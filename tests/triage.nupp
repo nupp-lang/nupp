@@ -201,10 +201,7 @@ fmtfuzztest                   | port        | -                     | the tools:
 fmtlayouttest                 | port        | -                     | the tools: unary vs binary; short functions and istrings
 fmtoptionclitest              | port        | -                     | the tools: method call parens are on by default and the flag turns them off; manifest can turn method parens off project wide; keeps the process starts that test argument parsing
 fmttest                       | port        | -                     | the tools: protocols after results remain refused by formatting; switch expression indentation
-fmttree2test                  | merge       | fmttreetest           | a shard of the formatter tree check, whose budget is the sum of its shards
-fmttree3test                  | merge       | fmttreetest           | a shard of the formatter tree check, whose budget is the sum of its shards
-fmttree4test                  | merge       | fmttreetest           | a shard of the formatter tree check, whose budget is the sum of its shards
-fmttreetest                   | port        | -                     | the tools: every source is formatted part1
+fmttreetest                   | port        | -                     | the tools: every source is formatted, in four parts
 fmttypetest                   | port        | -                     | the tools: supertypes stay on the declaration line; several supertypes still fit on one line
 fmtwidthtest                  | port        | -                     | the tools: internal inner annotation stays tight and at file scope; indent is four spaces
 functioncleanuptest           | port        | -                     | the compiler: Owners released by `affine` cleanups, as a program runs: each case notes the calls it makes, so the order owners are released in is what is held

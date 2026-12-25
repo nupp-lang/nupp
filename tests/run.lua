@@ -3144,9 +3144,6 @@ local SHELLING = {
     buildprogressclitest = true,
 
     fmttreetest = true,
-    fmttree2test = true,
-    fmttree3test = true,
-    fmttree4test = true,
 
     fmtclitest = true,
     fmtoptionclitest = true,
@@ -3242,7 +3239,6 @@ local inProcessCommands = {
     "helpers.incli",
     "helpers.inlsp",
     "helpers.formatcli",
-    "helpers.formattree",
     "helpers.templatefixture",
     "helpers.buildprogressfixture",
     "helpers.bundlefixture",

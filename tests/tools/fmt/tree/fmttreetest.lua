@@ -14,8 +14,8 @@
 --
 -- In parts, because a cold run is that minute and a half and the runner can only
 -- spread a suite across shards case by case. One case asking about the whole tree was
--- the floor of the whole test run whenever the formatter changed; four each ask about
--- their quarter and can run at once. Every file is in exactly one part.
+-- the floor of the whole test run whenever the formatter changed; four cases each ask
+-- about their quarter and can run at once. Every file is in exactly one part.
 local envMod = require("nupp.compiler.project.env")
 
 local HERE = require("helpers.paths").absoluteTests
@@ -23,7 +23,6 @@ local HERE = require("helpers.paths").absoluteTests
 -- source listing takes the include roots as spelled, and a path with a `..` in the
 -- middle of it does not match what is under them.
 local ROOT = assert(HERE:match("^(.*)/[^/]+$"), "tests directory has no parent")
-local NUPP = ROOT .. "/bin/nupp"
 local PARTS = 4
 
 --- The project's sources, as `nupp fmt` with nothing named would find them.
@@ -59,13 +58,12 @@ local function checkPart(part)
     assert(status == 0, ("this tree is not formatted; run `nupp fmt --write`:\n%s"):format(out))
 end
 
-return {
-    envMod = envMod,
-    HERE = HERE,
-    ROOT = ROOT,
-    NUPP = NUPP,
-    PARTS = PARTS,
-    sources = sources,
-    sourceFiles = sourceFiles,
-    checkPart = checkPart,
-}
+local M = {}
+
+for part = 1, PARTS do
+    M["everySourceIsFormattedPart" .. part] = function()
+        checkPart(part)
+    end
+end
+
+return M
