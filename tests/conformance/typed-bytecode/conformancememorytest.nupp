@@ -16,14 +16,14 @@ local INTERPRETER = {pending = "core-interpreter"}
 -- `expected`. The opcode is read first, so a program today's route cannot
 -- run is never run before its lowering is the typed one.
 local function lowersTo(op: string, source: string, expected: any): nil
-    test((conformance.opcodes(source)[op] or 0) > 0, source .. " lowers to " .. op)
+    test((conformance.opcodes(source, true)[op] or 0) > 0, source .. " lowers to " .. op)
     test.eq(conformance.run(source), expected)
 end
 
 -- Raises unless the lowering of `source` holds `op` and it traps with
 -- `needle`.
 local function trapsIn(op: string, source: string, needle: string): nil
-    test((conformance.opcodes(source)[op] or 0) > 0, source .. " lowers to " .. op)
+    test((conformance.opcodes(source, true)[op] or 0) > 0, source .. " lowers to " .. op)
     conformance.traps(source, needle)
 end
 
@@ -92,6 +92,57 @@ local function total(values: {int64}): int64
 end
 return total({1, 2, 3, 4})
 ]]
+
+-- A record a loop updates, which only its fields are read and written
+-- through: built in its frame, today's lowering keeps it a table.
+local COUNTED = [[
+local record Counter
+    count: int64
+end
+local function total(n: int64): int64
+    local counter = Counter(count = 0)
+    for i = 1, n do
+        counter.count = counter.count + i
+    end
+    return counter.count
+end
+return total(10)
+]]
+
+-- A record with an integer, a float and a string field one branch updates.
+local BRANCHED = [[
+local record Entry
+    count: int64
+    weight: float64
+    label: string
+end
+local function pick(n: int64): string
+    local entry = Entry(count = n, weight = 1.5, label = "e")
+    if n > 2 then
+        entry.count = entry.count * 2
+        entry.weight = entry.weight + 1.0
+        entry.label = entry.label .. "!"
+    end
+    return entry.label .. tostring(entry.count) .. tostring(entry.weight)
+end
+return pick(3)
+]]
+
+conformance.case(
+    "placement-and-collector#storage-classes",
+    "NEW.FRAME a record only its fields see lives in its frame",
+    function(): nil
+        lowersTo("NEW.FRAME", COUNTED, 55)
+        lowersTo("STOREF.I64.FRAME", COUNTED, 55)
+        lowersTo("LOADF.I64", COUNTED, 55)
+    end
+)
+
+conformance.case("typed-bytecode#typed-opcodes", "LOADF and STOREF.FRAME each word of a frame record", function(): nil
+    for _, op in ipairs({"STOREF.F64.FRAME", "LOADF.F64", "STOREF.V.FRAME", "LOADF.V"}) do
+        lowersTo(op, BRANCHED, "e!62.5")
+    end
+end)
 
 conformance.case(
     "placement-and-collector#storage-classes",

@@ -296,10 +296,10 @@ export function traps(source: string, needle: string?): nil
 end
 
 --- The listing the core lowering gives `source`: its functions, each with
---- its instructions.
+--- its instructions, in the typed interpreter's form when `typed` is set.
 ---
 --- @raises string when the source does not lower
-local function listing(source: string): any
+local function listing(source: string, typed: boolean?): any
     local path = display()
     local catalog, problem = carried(
         "nupp.compiler.vm.corechunk"
@@ -307,7 +307,7 @@ local function listing(source: string): any
     if catalog == nil then
         error("does not lower: " .. tostring(problem), 0)
     end
-    local listed, refused = carried("nupp.compiler.vm.coreinspect").list(catalog, path)
+    local listed, refused = carried("nupp.compiler.vm.coreinspect").list(catalog, path, typed)
     if listed == nil then
         error("does not lower: " .. tostring(refused and refused.message), 0)
     end
@@ -316,12 +316,13 @@ local function listing(source: string): any
 end
 
 --- The opcodes the core lowering gives `source`, by name, with how many of
---- each it holds across every function.
+--- each it holds across every function: in the typed interpreter's form
+--- when `typed` is set.
 ---
 --- @raises string when the source does not lower
-export function opcodes(source: string): {[string]: integer}
+export function opcodes(source: string, typed: boolean?): {[string]: integer}
     local counts: {[string]: integer} = {}
-    for _, fn in ipairs(listing(source).functions) do
+    for _, fn in ipairs(listing(source, typed).functions) do
         for _, instruction in ipairs(fn.instructions) do
             local op = tostring(instruction.op)
             counts[op] = (counts[op] or 0) + 1
