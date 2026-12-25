@@ -1,15 +1,16 @@
+local loader: any = require
 local testAssert = require("assert")
-local assertions = require("helpers.assertions")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local T = require("nupp.compiler.types")
-local relations = require("nupp.compiler.types.relations")
+local assertions: any = loader("helpers.assertions")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local T: any = loader("nupp.compiler.types")
+local relations: any = loader("nupp.compiler.types.relations")
 
 -- Runs the checker; returns the list of "CODE:line" strings. The snippets are
 -- checked with no environment, so even the builtins they call are unknown names;
 -- they are checked without the strict rules a project file is held to, which
 -- would otherwise report every `print` and every typed local left unassigned.
-local function checkedDiags(src, env)
+local function checkedDiags(src: any, env: any): (any, any)
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(
         #result.errors,
@@ -25,7 +26,7 @@ local function checkedDiags(src, env)
     return table.concat(out, " "), diags
 end
 
-local function diagsOf(src)
+local function diagsOf(src: any): ...any
     return checkedDiags(src)
 end
 
@@ -33,7 +34,7 @@ local assertClean = assertions.check(diagsOf, function(src)
     return "expected clean check for:\n" .. src
 end)
 
-local function applyFix(source, fix)
+local function applyFix(source: any, fix: any): any
     local edits = {}
     for _, edit in ipairs(fix.edits or {}) do
         edits[#edits + 1] = edit
@@ -54,7 +55,7 @@ local M = {}
 -- types.lua interning
 ---------------------------------------------------------------------------
 
-function M.interningIdentity()
+function M.interningIdentity(): nil
     assert(T.array(T.number) == T.array(T.number), "arrays interned")
     assert(T.optional(T.string) == T.union({T.nil_, T.string}), "optional is canonical union")
     assert(T.union({T.number, T.string}) == T.union({T.string, T.number}), "unions canonicalized by order")
@@ -85,7 +86,7 @@ function M.interningIdentity()
     assert(T.nominal("A", "record") ~= T.nominal("A", "record"), "nominals get fresh identity")
 end
 
-function M.functionInterningDerivesVarargFromItsPack()
+function M.functionInterningDerivesVarargFromItsPack(): nil
     local base = T.func({T.any}, {T.nil_}, false)
     local sharedPack = T.pack({T.any}, {kind = "unknown", type = T.any})
     local unsaid = T.funcWith(base, {paramPack = sharedPack})
@@ -115,14 +116,14 @@ function M.functionInterningDerivesVarargFromItsPack()
         })
     )
     assert(callback.vararg, "a pack binder tail is variadic")
-    local generics = require("nupp.compiler.types.generics")
+    local generics = loader("nupp.compiler.types.generics")
     local bound = generics.materialize(callback, {[packVar] = T.pack({T.integer, T.string})})
     local written = T.funcWith(T.func({T.integer, T.string}, {T.nil_}, false), {})
     assert(bound == written, T.tostring(bound) .. " is not the written " .. T.tostring(written))
     assert(not bound.vararg, "the bound function is fixed")
 end
 
-function M.typeTostring()
+function M.typeTostring(): nil
     testAssert.eq(T.tostring(T.optional(T.number)), "number?")
     testAssert.eq(T.tostring(T.map(T.string, T.array(T.integer))), "{[string]: {integer}}")
     testAssert.eq(T.tostring(T.func({T.number}, {T.boolean}, false)), "function(number): boolean")
@@ -152,7 +153,7 @@ function M.typeTostring()
     testAssert.eq(T.tostring(T.array(T.string)), "{string}")
 end
 
-function M.functionTypeTostringPreservesMixedGenericBinderOrder()
+function M.functionTypeTostringPreservesMixedGenericBinderOrder(): nil
     local element = T.typevar("Element", "checktest:mixed-generic:type")
     local size = T.constvar("Size", "integer", "checktest:mixed-generic:const")
     local fn = T.funcWith(T.func({}, {}, false), {
@@ -165,7 +166,7 @@ function M.functionTypeTostringPreservesMixedGenericBinderOrder()
     assert(fn ~= reversed, "binder order participates in function identity")
 end
 
-function M.reinternedGenericAliasRefreshesDeclarationMetadata()
+function M.reinternedGenericAliasRefreshesDeclarationMetadata(): nil
     local element = T.typevar("Element", "checktest:alias-refresh")
     local firstDefault = {kind = "tname", value = "string"}
     local alias = T.genericAlias("Refreshable", element, {element}, {T.string}, nil, nil, {"type"}, {firstDefault})
@@ -176,7 +177,7 @@ function M.reinternedGenericAliasRefreshesDeclarationMetadata()
     assert(refreshed.paramDefaults[1] == secondDefault, "the recheck refreshes defaults")
 end
 
-function M.cNamesOnlyTreatPointerShapedOptionalsAsNullableCValues()
+function M.cNamesOnlyTreatPointerShapedOptionalsAsNullableCValues(): nil
     testAssert.eq(T.cName(T.optional(T.number)), nil)
     testAssert.eq(T.cName(T.optional(T.ptr(T.int32))), "int32_t *")
     testAssert.eq(T.cName(T.optional(T.cstring)), "const char *")
@@ -187,7 +188,7 @@ end
 -- initializer below are the same type because they are the same one byte. A type
 -- is also printed -- into a diagnostic, into --json, into a hover -- so it is
 -- rendered back as a spelling that stays on one line and in ASCII.
-function M.aStringLiteralTypeIsTheBytesItDenotes()
+function M.aStringLiteralTypeIsTheBytesItDenotes(): nil
     assertClean([[local a: "\65" = "A"]] .. "\nprint(a)")
     assertClean([[local b: "A" = "\65"]] .. "\nprint(b)")
     testAssert.eq(
@@ -205,7 +206,7 @@ end
 
 -- A literal is interned under its base's identity, not its base's tag: two nominals
 -- share a tag, and a blueprint may hand either one in as the base.
-function M.aLiteralIsInternedByItsBaseNotItsBaseTag()
+function M.aLiteralIsInternedByItsBaseNotItsBaseTag(): nil
     local first = T.nominal("First", "record")
     local second = T.nominal("Second", "record")
     testAssert.eq(T.literal("a", first), T.literal("a", first))
@@ -217,7 +218,7 @@ end
 -- relations.lua
 ---------------------------------------------------------------------------
 
-function M.subtypingRules()
+function M.subtypingRules(): nil
     local isA = relations.isA
     assert(isA(T.integer, T.number))
     assert(T.integer == T.int64 and isA(T.int64, T.integer))
@@ -257,7 +258,7 @@ end
 -- An owner answers the methods of the type it owns, so a method the type does not
 -- have is reported the way a field it does not have is, rather than checking clean
 -- and calling nil. The terminal is reached through the owner and still resolves.
-function M.anOwnerResolvesMethodsThroughItsUnderlyingType()
+function M.anOwnerResolvesMethodsThroughItsUnderlyingType(): nil
     local owner = table.concat(
         {
             "local record Buffer",
@@ -279,7 +280,7 @@ end
 -- An exported function is in scope from the top of its module, so one declared after
 -- a binding of the same name would overwrite that binding rather than stand beside it:
 -- the local read by the code between them became the function at run time.
-function M.anExportedFunctionMayNotRedeclareAnEarlierName()
+function M.anExportedFunctionMayNotRedeclareAnEarlierName(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -346,7 +347,7 @@ end
 -- it: a fresh literal, a record or a struct, or a read indexer whose value fits. An
 -- open shape may be a widened view of a value holding the member under another type,
 -- so reading it through `{name: string?}` would hand back a number (CHECKER-04).
-function M.absentOptionalMemberNeedsAClosedSource()
+function M.absentOptionalMemberNeedsAClosedSource(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -445,7 +446,7 @@ end
 -- The extra parameters of a callable stand where the target's extra arguments
 -- arrive, so they compare against its vararg element type and mode the way any
 -- parameter position does; an untyped `...` promises nothing about them.
-function M.extraParametersCompareAgainstTheTargetsVararg()
+function M.extraParametersCompareAgainstTheTargetsVararg(): nil
     local takesTwo = "local function takesTwo(x: string, n: integer): string return x .. n end"
     testAssert.eq(
         diagsOf(
@@ -466,7 +467,7 @@ end
 -- a slot typed `any` or left untyped, so against such a tail the mode is moot:
 -- `@sendable function(...: any): any` stands for any callable a worker may run,
 -- taking parameters included.
-function M.anExtraParametersModeIsMootAgainstAnAnyTail()
+function M.anExtraParametersModeIsMootAgainstAnAnyTail(): nil
     local consume = table.concat(
         {
             "local record R",
@@ -486,7 +487,7 @@ end
 -- A recursive local function's name is typed by its declared signature inside
 -- its own body, a plain `...` and several results included, so a call it
 -- makes to itself is checked as any other call is.
-function M.aRecursiveLocalFunctionCallsItselfThroughItsSignature()
+function M.aRecursiveLocalFunctionCallsItselfThroughItsSignature(): nil
     local spread = {
         "local function spread(n: integer, ...: integer): (integer, integer)",
         "    if n == 0 then",
@@ -494,7 +495,7 @@ function M.aRecursiveLocalFunctionCallsItselfThroughItsSignature()
         "    end",
     }
 
-    local function body(lines)
+    local function body(lines: any): ...any
         local source = {}
         for _, line in ipairs(spread) do
             source[#source + 1] = line
@@ -535,7 +536,7 @@ end
 -- An argument nobody passes reads nil, which is what an optional parameter's
 -- type already says, so a trailing parameter that admits nil may be left
 -- unsupplied by the target; one that does not still may not.
-function M.anOmittedTrailingParameterMustAdmitNil()
+function M.anOmittedTrailingParameterMustAdmitNil(): nil
     assertClean(
         table.concat(
             {
@@ -564,7 +565,7 @@ end
 -- A positional literal is a tuple of what it was written with wherever it is
 -- checked in place: a return, an argument, a field, an element, an assignment.
 -- Bound to a name it is the array it always was.
-function M.aPositionalLiteralIsATupleWhereOneIsExpected()
+function M.aPositionalLiteralIsATupleWhereOneIsExpected(): nil
     assertClean(
         table.concat(
             {
@@ -623,7 +624,7 @@ end
 -- Through a mutable view a tuple's positions are held exactly: a wider view could
 -- write what the narrower one's readers do not admit. A const view cannot write,
 -- so it reads covariantly. A mutable array must preserve every position's writes.
-function M.tuplesAreInvariantThroughAMutableView()
+function M.tuplesAreInvariantThroughAMutableView(): nil
     testAssert.eq(
         diagsOf(
             table.concat({"local t: {integer, string} = {1, 'a'}", "local u: {number, string} = t", "return u",}, "\n")
@@ -646,12 +647,12 @@ function M.tuplesAreInvariantThroughAMutableView()
     )
 end
 
-function M.mutableArraysPreserveTheirElementType()
+function M.mutableArraysPreserveTheirElementType(): nil
     local decl = "local ints: {integer} = {1, 2}\n"
     testAssert.eq(diagsOf(decl .. "local nums: {number} = ints\nnums[1] = 1.5"), "NUPP2001:2")
     testAssert.eq(diagsOf(decl .. "local function fill(xs: {number}): nil xs[1] = 1.5 end\nfill(ints)"), "NUPP2006:3")
-    local here = require("helpers.paths").tests
-    local env = require("nupp.compiler.project.env").new(here .. "/..")
+    local here = loader("helpers.paths").tests
+    local env = loader("nupp.compiler.project.env").new(here .. "/..")
     testAssert.eq(checkedDiags(decl .. "table.insert(ints, 1.5)", env), "NUPP2125:2")
     testAssert.eq(checkedDiags(decl .. "table.insert(ints, 1, 1.5)", env), "NUPP2125:2")
     testAssert.eq(checkedDiags(decl .. "table.insert(ints, 3)\ntable.insert(ints, 1, 4)", env), "")
@@ -680,9 +681,9 @@ function M.mutableArraysPreserveTheirElementType()
     )
 end
 
-function M.tableMovePreservesElementAndDestinationMutabilityContracts()
-    local here = require("helpers.paths").tests
-    local env = require("nupp.compiler.project.env").new(here .. "/..")
+function M.tableMovePreservesElementAndDestinationMutabilityContracts(): nil
+    local here = loader("helpers.paths").tests
+    local env = loader("nupp.compiler.project.env").new(here .. "/..")
     local source = [[
 local source: {integer} = {1, 2, 3}
 local destination: {integer} = {}
@@ -704,7 +705,7 @@ return first, second, third
     end
 end
 
-function M.directRecordConstructionRequiresFields()
+function M.directRecordConstructionRequiresFields(): nil
     local decl = "local record Item\nname: string\ncount: integer = 0\nnote: string?\nend\n"
     testAssert.eq(diagsOf(decl .. "local item = Item()\nreturn item"), "NUPP2208:6")
     assertClean(decl .. "local item = Item(name = 'ready')\nreturn item")
@@ -749,7 +750,7 @@ end
 -- Through a writable map every field is a key somebody may write, so a field the
 -- shape does not let anyone write, or lets them write only a narrower type, keeps
 -- the shape out of the map. A read-only map asks nothing of the writes.
-function M.aShapeFitsAWritableMapOnlyThroughWritableFields()
+function M.aShapeFitsAWritableMapOnlyThroughWritableFields(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -786,7 +787,7 @@ end
 -- An array is a map from integer to its element: read covariantly, and written
 -- exactly, since what the map writes is what the array's readers find. A tuple
 -- reads as a map to any of its positions and is written through no map.
-function M.anArrayIsAnIntegerKeyedMap()
+function M.anArrayIsAnIntegerKeyedMap(): nil
     assertClean(
         table.concat(
             {
@@ -821,7 +822,7 @@ end
 
 -- A dotted name is a string literal key, so an indexer keyed by literals admits
 -- the names it lists and no other, the same as the bracketed spelling.
-function M.aDottedNameIsALiteralKeyOfAnIndexer()
+function M.aDottedNameIsALiteralKeyOfAnIndexer(): nil
     assertClean(
         table.concat(
             {
@@ -843,7 +844,7 @@ function M.aDottedNameIsALiteralKeyOfAnIndexer()
     )
 end
 
-function M.arrayCovarianceCannotLaunderFunctionEffects()
+function M.arrayCovarianceCannotLaunderFunctionEffects(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -859,7 +860,7 @@ function M.arrayCovarianceCannotLaunderFunctionEffects()
     )
 end
 
-function M.unboundGenericParametersAreNotGradual()
+function M.unboundGenericParametersAreNotGradual(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -894,7 +895,7 @@ function M.unboundGenericParametersAreNotGradual()
     )
 end
 
-function M.logicalOperatorsKeepTheSelectedFalsyValue()
+function M.logicalOperatorsKeepTheSelectedFalsyValue(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -906,10 +907,10 @@ function M.logicalOperatorsKeepTheSelectedFalsyValue()
     )
 end
 
-function M.assertRemovesFalseFromItsResult()
+function M.assertRemovesFalseFromItsResult(): nil
     -- the prelude's assert, which is the one that narrows
-    local envMod = require("nupp.compiler.project.env")
-    local here = require("helpers.paths").tests
+    local envMod = loader("nupp.compiler.project.env")
+    local here = loader("helpers.paths").tests
     local result = parser.parse(
         table.concat({"local impossible: never = assert(false)", "return impossible",}, "\n"),
         "test.nupp"
@@ -918,7 +919,7 @@ function M.assertRemovesFalseFromItsResult()
     testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
 end
 
-function M.callsInvalidateNarrowingThroughMutationAndCapture()
+function M.callsInvalidateNarrowingThroughMutationAndCapture(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -998,7 +999,7 @@ function M.callsInvalidateNarrowingThroughMutationAndCapture()
     )
 end
 
-function M.aliasWritesInvalidateFieldNarrowing()
+function M.aliasWritesInvalidateFieldNarrowing(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -1021,7 +1022,7 @@ function M.aliasWritesInvalidateFieldNarrowing()
     )
 end
 
-function M.unreifiedInterfaceTestsFailDuringCheck()
+function M.unreifiedInterfaceTestsFailDuringCheck(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -1039,7 +1040,7 @@ function M.unreifiedInterfaceTestsFailDuringCheck()
     )
 end
 
-function M.erasedGenericTypeTestsFailDuringCheck()
+function M.erasedGenericTypeTestsFailDuringCheck(): nil
     local codes, diagnostics = diagsOf(
         table.concat(
             {
@@ -1057,13 +1058,13 @@ function M.erasedGenericTypeTestsFailDuringCheck()
     testAssert.eq(diagnostics[1].msg, "a generic type parameter has no runtime identity to test")
 end
 
-function M.builtinTypeNamesCannotBindGenericParameters()
+function M.builtinTypeNamesCannotBindGenericParameters(): nil
     local codes, diagnostics = diagsOf(table.concat({"local record Box<string>", "   value: string", "end",}, "\n"))
     testAssert.eq(codes, "NUPP2145:1")
     testAssert.eq(diagnostics[1].msg, 'type parameter "string" conflicts with the builtin type of the same name')
 end
 
-function M.constArraysRemainReadableViews()
+function M.constArraysRemainReadableViews(): nil
     assertClean(
         table.concat(
             {
@@ -1091,7 +1092,7 @@ function M.constArraysRemainReadableViews()
     )
 end
 
-function M.propertyCapabilities()
+function M.propertyCapabilities(): nil
     assertClean(
         table.concat(
             {
@@ -1192,7 +1193,7 @@ function M.propertyCapabilities()
     )
 end
 
-function M.propertyAnnotationsAreStableAcrossRepeatedChecks()
+function M.propertyAnnotationsAreStableAcrossRepeatedChecks(): nil
     local result = parser.parse(
         table.concat(
             {"local interface Surface", "   @readonly value: string", "   @writeonly [string]: number", "end",},
@@ -1207,7 +1208,7 @@ function M.propertyAnnotationsAreStableAcrossRepeatedChecks()
     end
 end
 
-function M.constTableFieldsAreReadOnly()
+function M.constTableFieldsAreReadOnly(): nil
     assertClean(
         table.concat(
             {
@@ -1262,7 +1263,7 @@ end
 -- `unknown` is the top type: everything fits into it, but -- unlike `any` --
 -- it does not fit anywhere else on its own. It is not gradual in `any`'s
 -- sense; only the one direction is free.
-function M.unknownIsTheTopType()
+function M.unknownIsTheTopType(): nil
     local isA = relations.isA
     assert(isA(T.integer, T.unknown))
     assert(isA(T.string, T.unknown))
@@ -1278,7 +1279,7 @@ end
 
 -- `never` is the bottom type: uninhabited, so it fits anywhere any type is
 -- wanted, and nothing but itself fits into it.
-function M.neverIsTheBottomType()
+function M.neverIsTheBottomType(): nil
     local isA = relations.isA
     assert(isA(T.never, T.integer))
     assert(isA(T.never, T.string))
@@ -1305,7 +1306,7 @@ end
 -- checker
 ---------------------------------------------------------------------------
 
-function M.andOrIdioms()
+function M.andOrIdioms(): nil
     assertClean("local flag: boolean\nlocal n: number = flag and 1 or 2")
     assertClean("local m: number?\nlocal n: number = m or 0")
     -- NOTE: "s and s .. '!' or 'none'" with s: string? needs narrowing to
@@ -1316,7 +1317,7 @@ end
 -- and says nothing about the entries standing after it. Those used to go
 -- unvisited, so anything wrong in one went unreported and anything the generator
 -- needed the checker to resolve was never resolved.
-function M.entriesAfterAComputedKeyAreStillChecked()
+function M.entriesAfterAComputedKeyAreStillChecked(): nil
     testAssert.eq((diagsOf("local t = {['a'] = 1, ['b'] = 'no' + 1}")), "NUPP2003:1")
     testAssert.eq((diagsOf("local t = {['a'] = 1, b = 'no' + 1}")), "NUPP2003:1")
     testAssert.eq((diagsOf("local t = {['a'] = 1, 'no' + 1}")), "NUPP2003:1")
@@ -1325,7 +1326,7 @@ function M.entriesAfterAComputedKeyAreStillChecked()
     assertClean("local t = {['a'] = 1, ['b'] = 2}")
 end
 
-function M.cleanPrograms()
+function M.cleanPrograms(): nil
     assertClean("local x: number = 1 + 2")
     assertClean("local s: string = 'a' .. 1")
     assertClean("local n: integer = 7 // 2")
@@ -1340,7 +1341,7 @@ function M.cleanPrograms()
     assertClean("local big: int64 = 10LL\nlocal same: int64 = big")
 end
 
-function M.inheritedContractsBoundsAndSelf()
+function M.inheritedContractsBoundsAndSelf(): nil
     local src = table.concat(
         {
             "local interface Component",
@@ -1371,7 +1372,7 @@ function M.inheritedContractsBoundsAndSelf()
     )
 end
 
-function M.interfaceInheritanceRejectsCycles()
+function M.interfaceInheritanceRejectsCycles(): nil
     testAssert.eq(diagsOf("local interface Self is Self\nend"), "NUPP2117:1")
     testAssert.eq(
         diagsOf(table.concat({"local interface A is B", "end", "local interface B is A", "end",}, "\n")),
@@ -1389,7 +1390,7 @@ function M.interfaceInheritanceRejectsCycles()
     testAssert.eq(diagsOf("local interface Recursive<T> is Recursive<{T}>\nend"), "NUPP2117:1")
 end
 
-function M.genericIndexContracts()
+function M.genericIndexContracts(): nil
     assertClean(
         table.concat(
             {
@@ -1408,8 +1409,8 @@ function M.genericIndexContracts()
     )
 end
 
-function M.operatorContracts()
-    local function binaryContract(metamethod, operator)
+function M.operatorContracts(): nil
+    local function binaryContract(metamethod: any, operator: any): any
         assertClean(
             table.concat(
                 {
@@ -1464,7 +1465,7 @@ function M.operatorContracts()
         )
     )
 
-    local function comparisonContract(metamethod, operator, contractOnRight)
+    local function comparisonContract(metamethod: any, operator: any, contractOnRight: any): any
         local contract = (
             "   metamethod %s: function(left: %s, right: %s): boolean"
         ):format(metamethod, contractOnRight and "Right" or "Left", contractOnRight and "Left" or "Right")
@@ -1501,7 +1502,7 @@ function M.operatorContracts()
     )
 end
 
-function M.metatableTypeIsACompilerKnownPhantom()
+function M.metatableTypeIsACompilerKnownPhantom(): nil
     assertClean(
         table.concat(
             {
@@ -1516,7 +1517,7 @@ function M.metatableTypeIsACompilerKnownPhantom()
     )
 end
 
-function M.inlineMethodsAreHoistedAndNestedAliasesAreQualified()
+function M.inlineMethodsAreHoistedAndNestedAliasesAreQualified(): nil
     assertClean(
         table.concat(
             {
@@ -1548,7 +1549,7 @@ end
 -- not read a field written below it, construct a nested record written after it
 -- (NUPP2202, "no field"), or construct a table-qualified record declared after its
 -- own (NUPP2006) -- although each is there by the time the method can run.
-function M.inlineMethodsSeeDeclarationsWrittenAfterThem()
+function M.inlineMethodsSeeDeclarationsWrittenAfterThem(): nil
     assertClean(
         table.concat(
             {
@@ -1580,7 +1581,7 @@ end
 -- A later `local record` is still not in scope in an earlier record's methods: Lua
 -- has not reached that local where the method is written, so the name would read a
 -- global. Deferring the bodies does not change what they can see.
-function M.aLaterLocalRecordStaysOutOfAnEarlierMethodsScope()
+function M.aLaterLocalRecordStaysOutOfAnEarlierMethodsScope(): nil
     local got = diagsOf(
         table.concat(
             {
@@ -1602,7 +1603,7 @@ function M.aLaterLocalRecordStaysOutOfAnEarlierMethodsScope()
     assert(not got:find(":6", 1, true), "B names itself in its own method: " .. got)
 end
 
-function M.recordsWorkWithPairs()
+function M.recordsWorkWithPairs(): nil
     assertClean(
         table.concat(
             {
@@ -1619,7 +1620,7 @@ end
 
 -- The customary-operator fix writes a word, and a word written flush against a
 -- name fuses with it: `!ready` has to become `not ready`, not `notready`.
-function M.aCustomaryOperatorFixKeepsItsOperandsApart()
+function M.aCustomaryOperatorFixKeepsItsOperandsApart(): nil
     for _, case in ipairs({
         {"local ready = true\nlocal pending = !ready\nreturn pending", "local pending = not ready"},
         {"local a, b = true, false\nlocal c = a&&b\nreturn c", "local c = a and b"},
@@ -1629,7 +1630,7 @@ function M.aCustomaryOperatorFixKeepsItsOperandsApart()
         local source = case[1]
         for _ = 1, 2 do
             local _, found = diagsOf(source)
-            local fix = nil
+            local fix: any = nil
             for _, diag in ipairs(found) do
                 if diag.code == "NUPP2504" and diag.fixes then
                     fix = diag.fixes[1]
@@ -1648,7 +1649,7 @@ end
 
 -- A module that returns the declaration itself has no table to attach it to, so
 -- the NUPP2119 fix does not offer `record Loose.Loose`.
-function M.aDeclarationIsNotAttachedToItself()
+function M.aDeclarationIsNotAttachedToItself(): nil
     local _, found = diagsOf("record Loose\n    x: number\nend\nreturn Loose")
     testAssert.eq(found[1] and found[1].code, "NUPP2119")
     assert(not found[1].msg:find("Loose.Loose", 1, true), found[1].msg)
@@ -1662,7 +1663,7 @@ function M.aDeclarationIsNotAttachedToItself()
     assertClean(applyFix(module, attached[1].fixes[1]))
 end
 
-function M.metamethodTyposCarrySafeFixes()
+function M.metamethodTyposCarrySafeFixes(): nil
     local literal = table.concat(
         {"local record R end", "local r: R = R()", "setmetatable(r, {__cal = function() end})",},
         "\n"
@@ -1698,7 +1699,7 @@ function M.metamethodTyposCarrySafeFixes()
     assert(not unsupported[1].fixes, "a valid runtime-only key is unsupported, not misspelled")
 end
 
-function M.unsupportedAndDuplicateContractsAreRejected()
+function M.unsupportedAndDuplicateContractsAreRejected(): nil
     testAssert.eq(
         (
             diagsOf(
@@ -1723,14 +1724,14 @@ function M.unsupportedAndDuplicateContractsAreRejected()
     )
 end
 
-function M.mismatchDiagnostics()
+function M.mismatchDiagnostics(): nil
     testAssert.eq((diagsOf("local x: number = 'oops'")), "NUPP2001:1")
     testAssert.eq((diagsOf("local x: string\nx = 42")), "NUPP2001:2")
     testAssert.eq((diagsOf("local x: integer = 1.5")), "NUPP2001:1")
     testAssert.eq((diagsOf("local o: number? = 'no'")), "NUPP2001:1")
 end
 
-function M.constBindings()
+function M.constBindings(): nil
     assertClean("const x: number = 1\nlocal y: number = x")
     assertClean("const t = {}\nt.value = 1")
     assertClean("local x = 1\ndo const x = 2 end")
@@ -1752,7 +1753,7 @@ end
 -- follow the literal into a name: a stored view of a binding would then write
 -- what the binding's own reads do not admit. A literal with a const field is the
 -- one that keeps its shape when bound (the others widen to `table`).
-function M.aBoundLiteralIsNoLongerFresh()
+function M.aBoundLiteralIsNoLongerFresh(): nil
     local animals = table.concat(
         {
             "local interface Animal",
@@ -1819,7 +1820,7 @@ end
 -- `const T` reaches the whole value: a table-shaped member read through a const
 -- view is itself a const view, and a method may only be called on one when it
 -- asked for a read-only receiver.
-function M.constReachesTheWholeValue()
+function M.constReachesTheWholeValue(): nil
     local decls = table.concat(
         {
             "local record Inner",
@@ -1895,21 +1896,21 @@ function M.constReachesTheWholeValue()
     )
 end
 
-function M.namedVarargsAreConst()
+function M.namedVarargsAreConst(): nil
     assertClean("local function f(...args) return args.n, args[1], ... end")
     assertClean("local f = |...args| -> args.n")
     testAssert.eq((diagsOf("local function f(...args) args = {} end")), "NUPP2008:1")
     testAssert.eq((diagsOf("local f = |...args| -> do\nlocal args = {}\nend")), "NUPP2008:2")
 end
 
-function M.operatorDiagnostics()
+function M.operatorDiagnostics(): nil
     testAssert.eq((diagsOf("local x = 'a' + 1")), "NUPP2003:1")
     testAssert.eq((diagsOf("local x = {} .. 'b'")), "NUPP2003:1")
     -- Lua would coerce '1' + 1 at runtime; the checker still flags it
     testAssert.eq((diagsOf("local x = '1' + 1")), "NUPP2003:1")
 end
 
-function M.returnChecking()
+function M.returnChecking(): nil
     testAssert.eq((diagsOf("local function f(): number return 'no' end")), "NUPP2002:1")
     testAssert.eq((diagsOf("local function f(): number return 1, 2 end")), "NUPP2002:1")
     assertClean("local function f(): number, string return 1, 'ok' end")
@@ -1917,7 +1918,7 @@ function M.returnChecking()
     testAssert.eq((diagsOf("local function f(): number return end")), "NUPP2002:1")
 end
 
-function M.callChecking()
+function M.callChecking(): nil
     local callSource = "local f = function(n: number) end\nf('x')"
     local code, callDiags = diagsOf(callSource)
     testAssert.eq(code, "NUPP2006:2")
@@ -1928,7 +1929,7 @@ function M.callChecking()
     assertClean("local f = function(...: number): number return 0 end\nf(1, 2, 3)")
 end
 
-function M.omittedArgumentMustAcceptNil()
+function M.omittedArgumentMustAcceptNil(): nil
     -- An argument left off a call arrives as nil, so the parameter has to admit
     -- it whether or not the callable has a computed tail.
     local code, diags = diagsOf("local function f(x: string): string return x end\nlocal s: string = f()")
@@ -1943,7 +1944,7 @@ function M.omittedArgumentMustAcceptNil()
     assertClean("local xs = {3, 1}\ntable.sort(xs)")
 end
 
-function M.fallingOffTheEndNeedsAnOptionalResult()
+function M.fallingOffTheEndNeedsAnOptionalResult(): nil
     -- Running off the end returns nothing, so a declared result has to admit nil.
     local code, diags = diagsOf(
         table.concat(
@@ -2018,14 +2019,14 @@ function M.fallingOffTheEndNeedsAnOptionalResult()
     )
 end
 
-function M.fieldChecking()
+function M.fieldChecking(): nil
     testAssert.eq((diagsOf("local p: {x: number} = {x = 1}\nlocal y = p.nope")), "NUPP2004:2")
     assertClean("local p: {x: number} = {x = 1}\nlocal y: number = p.x")
     assertClean("local m: {[string]: number} = {}\nlocal v: number? = m['k']")
     testAssert.eq((diagsOf("local a: {number} = {}\nlocal v = a['k']")), "NUPP2004:2")
 end
 
-function M.identifierTyposCarryUnambiguousFixes()
+function M.identifierTyposCarryUnambiguousFixes(): nil
     local fieldSource = table.concat(
         {"local p: {horizontal: number} = {horizontal = 1}", "local value = p.horizonal",},
         "\n"
@@ -2045,7 +2046,7 @@ function M.identifierTyposCarryUnambiguousFixes()
     assertClean(applyFix(typeSource, typeFix))
 end
 
-function M.safeIndexesAcceptAnOptionalReceiver()
+function M.safeIndexesAcceptAnOptionalReceiver(): nil
     assertClean(
         table.concat(
             {
@@ -2058,7 +2059,7 @@ function M.safeIndexesAcceptAnOptionalReceiver()
     )
 end
 
-function M.nominalProvenance()
+function M.nominalProvenance(): nil
     -- same shape, different declarations: not interchangeable
     testAssert.eq(
         (
@@ -2089,16 +2090,16 @@ function M.nominalProvenance()
     )
 end
 
-function M.typeAliasAndLiteralUnionCheck()
+function M.typeAliasAndLiteralUnionCheck(): nil
     assertClean("local type Id = uint32\nlocal i: Id = 7\nlocal n: number = i")
     assertClean("local type Color = 'red' | 'green'\nlocal c: Color\nlocal s: string = c")
 end
 
-function M.unknownTypeNames()
+function M.unknownTypeNames(): nil
     testAssert.eq((diagsOf("local x: Wat = 1")), "NUPP2101:1")
 end
 
-function M.shortFunctionsTyped()
+function M.shortFunctionsTyped(): nil
     assertClean("local dbl = |x: number| -> x * 2\nlocal n: number = dbl(3)")
     testAssert.eq((diagsOf("local dbl = |x: number| -> x * 2\ndbl('a')")), "NUPP2006:2")
     assertClean("local always = || -> true\nlocal b: boolean = always()")
@@ -2107,7 +2108,7 @@ function M.shortFunctionsTyped()
     assertClean("local neg = n -> -n\nneg(5)")
 end
 
-function M.shortFunctionsInferCallbackParameters()
+function M.shortFunctionsInferCallbackParameters(): nil
     local src = table.concat(
         {
             "local type Event = {name: string}",
@@ -2121,13 +2122,13 @@ function M.shortFunctionsInferCallbackParameters()
         "\n"
     )
     assertClean(src)
-    testAssert.eq((diagsOf(src:gsub("e.name", "e.missing"))), "NUPP2004:6")
+    testAssert.eq((diagsOf((src:gsub("e.name", "e.missing")))), "NUPP2004:6")
     local longSrc = src:gsub("e %-%> do", "function(e)")
     assertClean(longSrc)
-    testAssert.eq((diagsOf(longSrc:gsub("e.name", "e.missing"))), "NUPP2004:6")
+    testAssert.eq((diagsOf((longSrc:gsub("e.name", "e.missing")))), "NUPP2004:6")
 end
 
-function M.numberIsExactlyTheClosedIntegerAndFloat64Domain()
+function M.numberIsExactlyTheClosedIntegerAndFloat64Domain(): nil
     local closed = T.union({T.integer, T.float64})
     testAssert.eq(relations.isA(T.number, closed), true)
     testAssert.eq(relations.isA(closed, T.number), true)
@@ -2140,7 +2141,7 @@ function M.numberIsExactlyTheClosedIntegerAndFloat64Domain()
     testAssert.eq(relations.isA(T.array(T.number), T.array(T.integer)), false)
 end
 
-function M.shortFunctionReturnsCompleteGenericInference()
+function M.shortFunctionReturnsCompleteGenericInference(): nil
     local prefix = table.concat(
         {"local function map<T, U>(xs: {T}, f: function(T): U): {U}", "   error('not run')", "end",},
         "\n"
@@ -2150,14 +2151,14 @@ function M.shortFunctionReturnsCompleteGenericInference()
     testAssert.eq(diagsOf(prefix .. "\nlocal values: {string} = map({1, 2}, |x| -> x + 1)"), "NUPP2001:4")
 end
 
-function M.interpolatedStringsTyped()
+function M.interpolatedStringsTyped(): nil
     assertClean("local n = 3\nlocal s: string = `n is ${n}, twice is ${n * 2}`")
     testAssert.eq((diagsOf("local x: number = `just text ${1}`")), "NUPP2001:1")
     -- errors inside interpolations are still found
     testAssert.eq((diagsOf("local s = `bad: ${'a' + 1}`")), "NUPP2003:1")
 end
 
-function M.castsAreTrusted()
+function M.castsAreTrusted(): nil
     assertClean("local a: any\nlocal n: number = a as number")
     assertClean("local x: number = ('5' as any) as number")
 end
@@ -2165,11 +2166,11 @@ end
 -- `table` is gradual toward table structures, so a call takes it as evidence the
 -- way it takes `any`: the binders a `table` argument meets read as `any` rather
 -- than reporting NUPP2148 for parameters nothing bound.
-function M.tableArgumentIsGradualEvidence()
-    local here = require("helpers.paths").tests
-    local env = require("nupp.compiler.project.env").new(here .. "/..")
+function M.tableArgumentIsGradualEvidence(): nil
+    local here = loader("helpers.paths").tests
+    local env = loader("nupp.compiler.project.env").new(here .. "/..")
 
-    local function strictDiags(source)
+    local function strictDiags(source: any): ...any
         local result = parser.parse(source, "walk.nupp")
         testAssert.eq(#result.errors, 0, "syntax errors")
         local out = {}
@@ -2216,7 +2217,7 @@ function M.tableArgumentIsGradualEvidence()
     )
 end
 
-function M.inferenceDefaults()
+function M.inferenceDefaults(): nil
     -- a .nupp file reports a name nothing declares, however it is used
     local result = parser.parse("local x = some_global\nx = 5", "test.nupp")
     local codes = {}
@@ -2240,7 +2241,7 @@ end
 -- A callee that borrows its extra arguments keeps none of them, and nothing owned
 -- reaches a plain `...: any`, so it fits one. A slot that lends its extra
 -- arguments still refuses a callee free to keep them.
-function M.aBorrowingVarargTailFitsAPlainOne()
+function M.aBorrowingVarargTailFitsAPlainOne(): nil
     assertClean(
         table.concat(
             {
@@ -2259,7 +2260,7 @@ function M.aBorrowingVarargTailFitsAPlainOne()
 end
 
 -- A call whose callee is a dotted path reports what is wrong with the path once.
-function M.aBrokenCalleePathIsReportedOnce()
+function M.aBrokenCalleePathIsReportedOnce(): nil
     local R = "local record R\n    v: integer\nend\nlocal r = R(v = 1)\n"
     testAssert.eq((diagsOf(R .. "r.nope.goes()")), "NUPP2004:5")
     testAssert.eq((diagsOf(R .. "local y = r.nope.goes(1)\nprint(y)")), "NUPP2004:5")
@@ -2268,9 +2269,9 @@ end
 -- A local bound to a namespace path stands for the path: its exported types
 -- resolve through it, and a scalar intrinsic read through it keeps the identity
 -- the full spelling has, which is what native lowering admits.
-function M.aNamespaceAliasKeepsTypesAndIntrinsics()
-    local here = require("helpers.paths").tests
-    local env = require("nupp.compiler.project.env").new(here .. "/..")
+function M.aNamespaceAliasKeepsTypesAndIntrinsics(): nil
+    local here = loader("helpers.paths").tests
+    local env = loader("nupp.compiler.project.env").new(here .. "/..")
     local spanSource = table.concat(
         {
             "local span = bytes.span",
@@ -2298,7 +2299,7 @@ function M.aNamespaceAliasKeepsTypesAndIntrinsics()
     testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
     local identities = {}
 
-    local function walk(node)
+    local function walk(node: any): any
         if type(node) ~= "table" or node.kind == nil then
             return
         end
@@ -2316,7 +2317,7 @@ end
 
 -- A union of functions is called member-wise: every member has to accept the
 -- arguments, and the result is what any of them may answer.
-function M.aUnionOfFunctionsIsCallableWhenEveryMemberAccepts()
+function M.aUnionOfFunctionsIsCallableWhenEveryMemberAccepts(): nil
     local defs = table.concat(
         {
             "local function a(): nil print('a') end",
@@ -2367,8 +2368,8 @@ end
 -- A `.lua` file is run by LuaJIT unchanged, so the typed layer is refused there
 -- exactly where LuaJIT would refuse it: the ternary is its own syntax, while floor
 -- division, `??=` and interpolated strings are not.
-function M.plainLuaRefusesWhatLuaJITDoesNotRun()
-    local function plain(source)
+function M.plainLuaRefusesWhatLuaJITDoesNotRun(): nil
+    local function plain(source: any): ...any
         local tree = parser.parse(source, "plain.lua")
         testAssert.eq(#tree.errors, 0, "syntax: " .. (tree.errors[1] and tree.errors[1].msg or ""))
         local out = {}
@@ -2390,7 +2391,7 @@ end
 
 -- `never` has no values, so it adds nothing to a union, and `x or error(...)` is
 -- the type of `x`. Keeping it as a member made every field read fail.
-function M.neverAddsNothingToAUnion()
+function M.neverAddsNothingToAUnion(): nil
     testAssert.eq(T.union({T.never, T.string}), T.string)
     testAssert.eq(T.union({T.never}), T.never)
     testAssert.eq(T.union({}), T.never)
@@ -2422,9 +2423,11 @@ end
 -- be nil, a union whose alternatives disagree, `unknown`, an unbounded type
 -- parameter, an array and a function all lack a method until narrowed. Each of
 -- these used to type the call as `any` and say nothing.
-function M.aColonCallNeedsTheMethodOnEveryAlternative()
+function M.aColonCallNeedsTheMethodOnEveryAlternative(): nil
     local R = "local record R\n    v: integer\n    function get(self): integer\n        return self.v\n    end\nend\n"
-    local cases = {
+    local cases: {
+        any
+    } = {
         {"local function f(s: string?): string return s:upper() end", "NUPP2004:1"},
         {"local function f(n: integer): string return n:upper() end", "NUPP2004:1"},
         {"local function f(r: R?): integer return r:get() end", "NUPP2004:7", R},
@@ -2450,7 +2453,7 @@ end
 -- first is an ordinary type error -- the same one any other mismatched type
 -- would get, since nothing in the checker gives `unknown` a pass the way it
 -- does `any`.
-function M.unknownNeedsNarrowingOrACast()
+function M.unknownNeedsNarrowingOrACast(): nil
     assertClean("local a: unknown = 5")
     assertClean("local b: unknown = 'text'")
     testAssert.eq((diagsOf("local a: unknown = 5\nlocal s: string = a")), "NUPP2001:2")
@@ -2468,7 +2471,7 @@ end
 -- `never` is what a function that always raises returns; declaring it lets
 -- the checker catch a path that returns after all, the same way any other
 -- return-type mismatch is caught.
-function M.neverAsAReturnType()
+function M.neverAsAReturnType(): nil
     assertClean(table.concat({"local function bail(msg: string): never", "   error(msg)", "end", "print(bail)",}, "\n"))
     testAssert.eq(
         (
@@ -2512,7 +2515,7 @@ end
 -- these. An interface has no table to stamp, so it is the only identity one can
 -- have; a record and a struct already answer `is` exactly, so they may not
 -- carry one.
-function M.refinementsAreEnforced()
+function M.refinementsAreEnforced(): nil
     assertClean(
         table.concat(
             {
@@ -2552,8 +2555,8 @@ end
 
 -- A bare field is a truthiness test, as the refinements page says, so it lowers
 -- to the access itself: `false` fails it, where `~= nil` would have let it through.
-function M.aBareFieldRefinementIsATruthinessTest()
-    local predicate = require("nupp.compiler.types.predicate")
+function M.aBareFieldRefinementIsATruthinessTest(): nil
+    local predicate = loader("nupp.compiler.types.predicate")
     testAssert.eq(predicate.render({op = "truthy", path = {"enabled"}}, "v"), "v.enabled")
     testAssert.eq(predicate.render({op = "truthy", path = {"a", "b"}}, "v"), "v.a?.b")
     testAssert.eq(predicate.render({op = "not", a = {op = "truthy", path = {"off"}}}, "v"), "not (v.off)")
@@ -2562,8 +2565,8 @@ end
 -- `#` is the one accessor the refinement subset admits: it reads one value, answers
 -- an integer, allocates nothing and calls nothing, so it keeps the properties that
 -- let `is` be written anywhere. It reads the same either way round.
-function M.aLengthRefinementIsAdmittedAndNormalised()
-    local predicate = require("nupp.compiler.types.predicate")
+function M.aLengthRefinementIsAdmittedAndNormalised(): nil
+    local predicate = loader("nupp.compiler.types.predicate")
     assertClean(
         table.concat(
             {
@@ -2589,7 +2592,7 @@ function M.aLengthRefinementIsAdmittedAndNormalised()
     testAssert.eq(predicate.satisfiedByValue(bare, "a"), false)
 end
 
-function M.refinementsAcceptOrdinaryNumericLiteralForms()
+function M.refinementsAcceptOrdinaryNumericLiteralForms(): nil
     assertClean(
         table.concat(
             {
@@ -2605,8 +2608,8 @@ end
 
 -- Three-valued against a value, the way `satisfiedBy` is against declared fields:
 -- proved, refuted, or undecided because the refinement reads what is not there.
-function M.satisfiedByValueAnswersThreeWays()
-    local predicate = require("nupp.compiler.types.predicate")
+function M.satisfiedByValueAnswersThreeWays(): nil
+    local predicate = loader("nupp.compiler.types.predicate")
     local inRange = {
         op = "and",
         a = {op = "cmp", cmp = ">=", path = {}, literal = "0", constant = 0},
@@ -2625,7 +2628,7 @@ end
 -- its own fields settle the answer: a field typed `false` fails a truthiness test,
 -- and a `string` field fails `type() == "number"`. A `boolean` field settles
 -- nothing and stays silent.
-function M.aRefinementIsProvedAgainstDeclaredFields()
+function M.aRefinementIsProvedAgainstDeclaredFields(): nil
     local enabled = table.concat(
         {"local interface Enabled", "   enabled: boolean", "   satisfies |self| -> self.enabled", "end",},
         "\n"
@@ -2649,7 +2652,7 @@ end
 -- A constrained type is its base narrowed: it goes wherever the base goes, a
 -- narrower one goes where a wider one is wanted, and nothing enters it that is not
 -- already narrowed at least as far. A literal is decided rather than admitted.
-function M.constrainedTypesNarrowTheirBase()
+function M.constrainedTypesNarrowTheirBase(): nil
     local aliases = table.concat(
         {
             "local type Percent = types.range(integer, 0, 100)",
@@ -2679,7 +2682,7 @@ end
 
 -- An alias is not a brand: one constraint over one base is one type however many
 -- names reach it, and however the bounds were written.
-function M.constrainedTypesAreStructural()
+function M.constrainedTypesAreStructural(): nil
     assertClean(
         table.concat(
             {
@@ -2697,7 +2700,7 @@ end
 
 -- The bounds are checked where they are written, so a declaration that admits
 -- nothing is reported rather than compiled into a test no value passes.
-function M.constrainedDeclarationsAreValidated()
+function M.constrainedDeclarationsAreValidated(): nil
     testAssert.eq((diagsOf("local type E = types.range(integer, 10, 0)\nreturn E")), "NUPP2422:1")
     testAssert.eq((diagsOf("local type E = types.len(integer, 0, 4)\nreturn E")), "NUPP2422:1")
     testAssert.eq((diagsOf("local type E = types.range(string, 0, 4)\nreturn E")), "NUPP2422:1")
@@ -2724,7 +2727,7 @@ end
 -- ctype. A refinement beside either would be a second answer to a settled
 -- question, and which answer `is R` gave would depend on whether a body
 -- happened to carry one.
-function M.onlyAnInterfaceCarriesARefinement()
+function M.onlyAnInterfaceCarriesARefinement(): nil
     testAssert.eq(
         (
             diagsOf(
@@ -2771,7 +2774,7 @@ end
 -- `record C is Shape` is a claim the checker proves, and Shape's refinement is
 -- what `is Shape` runs. When C's own fields make that test fail, the two
 -- disagree about the same value and nothing at either site shows it.
-function M.aDeclarationIsHeldToTheRefinementsItInherits()
+function M.aDeclarationIsHeldToTheRefinementsItInherits(): nil
     testAssert.eq(
         (
             diagsOf(
@@ -2811,8 +2814,8 @@ function M.aDeclarationIsHeldToTheRefinementsItInherits()
     -- aRefinementIsProvedAgainstDeclaredFields
 end
 
-function M.refinementsRejectWhatCannotBeEnforced()
-    local function refuses(test)
+function M.refinementsRejectWhatCannotBeEnforced(): nil
+    local function refuses(test: any): any
         return (
             diagsOf(
                 table.concat(
@@ -2852,7 +2855,7 @@ end
 
 -- An untyped function's results are any number of `any`, and print as such: a
 -- written `...unknown` is a different tail whose values fit nowhere unnarrowed.
-function M.anUndeclaredResultTailRendersAsAny()
+function M.anUndeclaredResultTailRendersAsAny(): nil
     local tail = T.pack({}, {kind = "unknown", type = T.any})
     testAssert.eq(T.tostringPack(tail), "(...any)")
     testAssert.eq(T.tostringPack(T.pack({}, {kind = "homogeneous", type = T.unknown})), "(...unknown)")
@@ -2864,7 +2867,7 @@ end
 
 -- Exports of a declared module must be typed, so a `.nupp` file leaving a
 -- parameter and a result unannotated reports both.
-function M.untypedExportsAreReported()
+function M.untypedExportsAreReported(): nil
     local source = table.concat({"module models", "", "export function double(n)", "    return n * 2", "end",}, "\n")
     local result = parser.parse(source, "models.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors")
@@ -2875,7 +2878,7 @@ function M.untypedExportsAreReported()
     testAssert.eq(table.concat(codes, " "), "NUPP2106:3 NUPP2106:3", "a .nupp file reports both")
 end
 
-function M.constructionWidensAnInferredLiteral()
+function M.constructionWidensAnInferredLiteral(): nil
     -- A field is a slot the value can be replaced in, so the type argument
     -- construction infers from a literal is the literal's type: `Box<integer>`,
     -- not `Box<1>`, the way `{1}` is an `{integer}`.
@@ -2911,7 +2914,7 @@ end
 
 -- An unannotated local a number literal initializes is a `number`, so a
 -- compound assignment may store a float in it, as `x = x + f` may.
-function M.compoundAssignmentWidensAnIntegerInitializedLocal()
+function M.compoundAssignmentWidensAnIntegerInitializedLocal(): nil
     assertClean("local stored = 0\nstored += 0.5\nlocal total: number = stored\nreturn total")
     assertClean("local stored = 0\nfor _ = 1, 3 do stored += os.clock() end\nreturn stored")
     testAssert.eq(

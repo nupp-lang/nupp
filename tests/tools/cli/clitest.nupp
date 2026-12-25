@@ -1,18 +1,21 @@
 -- The derived command registry and shared terminal policy.
-const terminal = require("io.cli")
+local loader: any = require
+-- Files as Lua handles them: this suite opens, swaps and closes them freely.
+local io: any = io
+const terminal = loader("io.cli")
 
-local ansi = require("io.cli")
-local cli = require("nupp.tools.cli")
-local json = require("testjson")
+local ansi: any = loader("io.cli")
+local cli: any = loader("nupp.tools.cli")
+local json: any = loader("testjson")
 
-local HERE = require("helpers.paths").absoluteTests
+local HERE: any = loader("helpers.paths").absoluteTests
 local NUPP = HERE .. "/../bin/nupp"
-local incli = require("helpers.incli")
-local scratchdir = require("helpers.scratchdir")
+local incli: any = loader("helpers.incli")
+local scratchdir: any = loader("helpers.scratchdir")
 
 local M = {}
 
-function M.everyRegisteredCommandHasAGrammarAndHelp()
+function M.everyRegisteredCommandHasAGrammarAndHelp(): nil
     local names = cli.names()
     assert(#names >= 14, "every command is registered: " .. #names)
     assert(table.concat(names, ","):find("bench", 1, true), "bench is a registered command")
@@ -23,7 +26,7 @@ function M.everyRegisteredCommandHasAGrammarAndHelp()
     end
 end
 
-function M.completionsAskTheProgramWhereTheCursorIs()
+function M.completionsAskTheProgramWhereTheCursorIs(): nil
     local bash = cli.completion("bash")
     assert(bash:find("__complete bash", 1, true), "Bash asks nupp for the candidates at the cursor")
     assert(bash:find("compgen -f", 1, true), "and hands a path slot to Bash's own file completion")
@@ -41,7 +44,7 @@ function M.completionsAskTheProgramWhereTheCursorIs()
 end
 
 -- What `nupp __complete bash CWORD WORDS...` answers, one candidate per line.
-local function completeAt(dir, cursor, words)
+local function completeAt(dir: any, cursor: any, words: any): any
     local quoted = {}
     for index, word in ipairs(words) do
         quoted[index] = "'" .. word .. "'"
@@ -59,7 +62,7 @@ local function completeAt(dir, cursor, words)
     return lines
 end
 
-function M.completionOffersOnlyWhatTheCommandAtTheCursorTakes()
+function M.completionOffersOnlyWhatTheCommandAtTheCursorTakes(): nil
     local here = HERE .. "/.."
     local json = table.concat(completeAt(here, 2, {"check", "--js"}), " ")
     assert(json == "--json", "check --js completes check's own --json and not ast's --json-pretty: " .. json)
@@ -71,10 +74,10 @@ function M.completionOffersOnlyWhatTheCommandAtTheCursorTakes()
     assert(root[1] == ":dirs", "build --output DIR is a directory: " .. table.concat(root, " "))
 end
 
-function M.bashCompletesAProgramPathFromTheFilesystem()
+function M.bashCompletesAProgramPathFromTheFilesystem(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/src"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/src"))
     assert(io.open(dir .. "/src/main.nupp", "wb")):close()
     assert(io.open(dir .. "/src/other.nupp", "wb")):close()
     local bin = NUPP:match("^(.*)/nupp$")
@@ -93,11 +96,11 @@ function M.bashCompletesAProgramPathFromTheFilesystem()
     local pipe = assert(io.popen(("cd '%s' && PATH='%s':\"$PATH\" bash -c '%s' 2>&1"):format(dir, bin, script)))
     local out = pipe:read("*a")
     pipe:close()
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     assert(out == "src/main.nupp\n", "run src/ma<TAB> completes the file: " .. out)
 end
 
-function M.colourIsDecidedOncePerStreamAndOverriddenByMode()
+function M.colourIsDecidedOncePerStreamAndOverriddenByMode(): nil
     terminal.setcolormode("never")
     local plain = terminal.style(io.stdout)
     assert(plain.strong("x") == "x", "never means the text is returned unchanged")
@@ -133,7 +136,7 @@ function M.colourIsDecidedOncePerStreamAndOverriddenByMode()
     terminal.setcolormode("auto")
 end
 
-function M.aTableAlignsOnMeasuredTextAndPaintsAfterPadding()
+function M.aTableAlignsOnMeasuredTextAndPaintsAfterPadding(): nil
     terminal.setcolormode("never")
     local plain = terminal.style(io.stdout)
     local rendered = terminal.table()
@@ -201,7 +204,7 @@ function M.aTableAlignsOnMeasuredTextAndPaintsAfterPadding()
         :cell("y")
         :tostring()
     assert(mixed:find("\27%[2ma\27%[0m\27%[2m %(extra%)\27%[0m", 1, false), "a cell overrides its column's paint")
-    local noted, plainRow
+    local noted: any, plainRow: any
     for line in mixed:gmatch("[^\n]+") do
         if line:find("extra", 1, true) then
             noted = line
@@ -210,7 +213,7 @@ function M.aTableAlignsOnMeasuredTextAndPaintsAfterPadding()
         end
     end
 
-    local function columnAt(line)
+    local function columnAt(line: any): any
         return #(line:gsub("\27%[[0-9;]*m", "")):match("^(.-)%s%s%S")
     end
 
@@ -240,13 +243,13 @@ function M.aTableAlignsOnMeasuredTextAndPaintsAfterPadding()
     terminal.setcolormode("auto")
 end
 
-function M.aTableCutsTheLastColumnToFitRatherThanLettingItWrap()
+function M.aTableCutsTheLastColumnToFitRatherThanLettingItWrap(): nil
     local long = "a description far longer than the window it is being printed into"
 
     -- The style decides whether a cut can be shown by dimming, so it is passed here
     -- rather than read from the process: a caller printing unpainted gets the marker
     -- whatever the mode says.
-    local function build(width)
+    local function build(width: any): ...any
         return terminal.table()
             :style(terminal.style(io.stdout))
             :width(width)
@@ -284,7 +287,7 @@ function M.aTableCutsTheLastColumnToFitRatherThanLettingItWrap()
 
     terminal.setcolormode("always")
     local painted = build(40):tostring()
-    local cut
+    local cut: any
     for line in painted:gmatch("[^\n]+") do
         if line:find("alpha", 1, true) then
             cut = line
@@ -321,14 +324,14 @@ function M.aTableCutsTheLastColumnToFitRatherThanLettingItWrap()
     terminal.setcolormode("auto")
 end
 
-function M.tableBuilderRejectsIncompleteRowsBeforeWritingAndCanBeReused()
+function M.tableBuilderRejectsIncompleteRowsBeforeWritingAndCanBeReused(): nil
     terminal.setcolormode("never")
     -- A named file read back by its name: the VM's file handles have neither
     -- io.tmpfile nor seek.
     local path = os.tmpname()
     local file = assert(io.open(path, "wb"))
 
-    local function written()
+    local function written(): any
         file:flush()
         local reader = assert(io.open(path, "rb"))
         local text = reader:read("*a")
@@ -339,7 +342,7 @@ function M.tableBuilderRejectsIncompleteRowsBeforeWritingAndCanBeReused()
 
     local output = terminal.table(file)
 
-    local function refused(body, message)
+    local function refused(body: any, message: any): any
         local ok, reason = pcall(body)
         assert(not ok and tostring(reason):find(message, 1, true), tostring(reason))
     end
@@ -400,10 +403,10 @@ function M.tableBuilderRejectsIncompleteRowsBeforeWritingAndCanBeReused()
     terminal.setcolormode("auto")
 end
 
-function M.tableBuilderReusesCellStorageAfterWarmup()
+function M.tableBuilderReusesCellStorageAfterWarmup(): nil
     local output = terminal.table():column("value")
 
-    local function fill()
+    local function fill(): any
         for index = 1, 4096 do
             output:row():cell("value")
         end
@@ -427,18 +430,18 @@ end
 -- that launched the suite put in its environment.
 local PLAIN = {NO_COLOR = "", CLICOLOR_FORCE = ""}
 
-local function run(directory, argv)
+local function run(directory: any, argv: any): ...any
     return incli.run(incli.words(argv), {cwd = directory, env = PLAIN})
 end
 
-function M.projectCommandsFindTheNearestManifestAndKeepFileArgumentsRelative()
-    local fs = require("nupp.compiler.fs")
+function M.projectCommandsFindTheNearestManifestAndKeepFileArgumentsRelative(): nil
+    local fs = loader("nupp.compiler.fs")
     local temp = scratchdir.make()
     local repository = fs.join(temp, "repository")
     local member = fs.join(repository, "member")
     local source = fs.join(member, "src")
 
-    local function manifest(root, name)
+    local function manifest(root: any, name: any): any
         assert(fs.mkdir(root))
         assert(
             fs.writeFile(
@@ -469,7 +472,7 @@ function M.projectCommandsFindTheNearestManifestAndKeepFileArgumentsRelative()
     assert(ok, problem)
 end
 
-local function capture(argv)
+local function capture(argv: any): any
     local _, _, _, both = run(nil, argv)
     return both
 end
@@ -478,31 +481,31 @@ end
 -- it. The launcher writes "building the compiler" there when the cache is cold,
 -- which is invisible in a warm single-suite run and lands in front of the
 -- payload under a full parallel one.
-local function captureJson(argv)
+local function captureJson(argv: any): any
     local _, out = run(nil, argv)
     return out
 end
 
-local function captureAt(directory, argv)
+local function captureAt(directory: any, argv: any): (any, any)
     local code, _, _, both = run(directory, argv)
     return both, code == 0
 end
 
-local function captureJsonAt(directory, argv)
+local function captureJsonAt(directory: any, argv: any): (any, any)
     local code, out = run(directory, argv)
     return out, code == 0
 end
 
-local function captureStatusAt(directory, argv)
+local function captureStatusAt(directory: any, argv: any): (any, any)
     local code, _, _, both = run(directory, argv)
     return both, code
 end
 
-function M.everyPublicCommandHelpHasExamples()
-    local root = require("nupp.tools.cli.root").Root
+function M.everyPublicCommandHelpHasExamples(): nil
+    local root = loader("nupp.tools.cli.root").Root
     local grammar = ansi.application(root, {name = "nupp"})
 
-    local function requireExamples(argv, label)
+    local function requireExamples(argv: any, label: any): any
         local help = capture(argv)
         assert(help:find("\nExamples:\n\n    nupp ", 1, true), label .. " help has no command example:\n" .. help)
         local found = 0
@@ -534,7 +537,7 @@ function M.everyPublicCommandHelpHasExamples()
 
     requireExamples("--help", "nupp")
 
-    local function visit(subject, prefix)
+    local function visit(subject: any, prefix: any): any
         for _, child in ipairs(subject.subcommands and subject.subcommands() or {}) do
             local path = prefix == "" and child.cliname() or prefix .. " " .. child.cliname()
             requireExamples(path .. " --help", "nupp " .. path)
@@ -545,10 +548,10 @@ function M.everyPublicCommandHelpHasExamples()
     visit(root, "")
 end
 
-function M.migrateChecksThenAtomicallyRenamesAnnotatedLua()
+function M.migrateChecksThenAtomicallyRenamesAnnotatedLua(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local path = dir .. "/legacy.lua"
     local source = assert(io.open(path, "wb"))
     source:write(
@@ -556,7 +559,7 @@ function M.migrateChecksThenAtomicallyRenamesAnnotatedLua()
     )
     source:close()
 
-    local function exists(name)
+    local function exists(name: any): any
         local file = io.open(name, "rb")
         if not file then
             return false
@@ -582,22 +585,22 @@ function M.migrateChecksThenAtomicallyRenamesAnnotatedLua()
         result:find("local function keep(value: integer): integer", 1, true),
         "the written destination carries imported types"
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.serializationMigrationChecksBeforeReplacingTheSource()
+function M.serializationMigrationChecksBeforeReplacingTheSource(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local path = dir .. "/legacy.nupp"
 
-    local function write(source)
+    local function write(source: any): any
         local file = assert(io.open(path, "wb"))
         file:write(source)
         file:close()
     end
 
-    local function read()
+    local function read(): any
         local file = assert(io.open(path, "rb"))
         local source = file:read("*a")
         file:close()
@@ -622,13 +625,13 @@ return serde.of(Value)
     assert(migrated, output)
     local result = read()
     assert(result:find(".binding(Value)", 1, true) and not result:find("derive.Serde", 1, true), result)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.migrateDoesNotClaimFilesItNeverTouched()
+function M.migrateDoesNotClaimFilesItNeverTouched(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local annotated = "---@param value integer\n---@return integer\n"
         .. "local function keep(value) return value end\nreturn keep\n"
     for _, name in ipairs({"blocked.lua", "waiting.lua"}) do
@@ -650,13 +653,13 @@ function M.migrateDoesNotClaimFilesItNeverTouched()
     local untouched = io.open(dir .. "/waiting.lua", "rb")
     assert(untouched, "the later source remains where it was")
     untouched:close()
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.migrateJsonListsEveryPlanAfterAFailure()
+function M.migrateJsonListsEveryPlanAfterAFailure(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local bad = assert(io.open(dir .. "/bad.lua", "wb"))
     bad:write(
         "---@param value integer\n---@return string\n" .. "local function bad(value) return value end\nreturn bad\n"
@@ -682,13 +685,13 @@ function M.migrateJsonListsEveryPlanAfterAFailure()
         report.migrations[2].source == "waiting.lua" and report.migrations[2].written == false,
         "the untouched plan is reported as not written"
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-local function exportProject(source)
+local function exportProject(source: any): any
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/src"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/src"))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write([[return {
    include = {"src"},
@@ -703,7 +706,7 @@ local function exportProject(source)
     return dir
 end
 
-function M.exportCRefusesAStructItCannotLayOut()
+function M.exportCRefusesAStructItCannotLayOut(): nil
     -- The layout model gives every field its own storage, so a bitfield would be
     -- published, and statically asserted, at an offset C does not give it.
     local dir = exportProject(
@@ -731,10 +734,10 @@ return game
     assert(not io.open(dir .. "/game.h", "rb"), "no header is written")
     local nested, nestedCode = captureStatusAt(dir, "export-c -o game.h src/game.nupp game.Grid")
     assert(nestedCode ~= 0 and nested:find('field "cells" is a nested array', 1, true), nested)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.exportCDerivesAValidGuardFromAnyPath()
+function M.exportCDerivesAValidGuardFromAnyPath(): nil
     local dir = exportProject([[
 local game = {}
 struct game.Position
@@ -751,13 +754,13 @@ return game
         os.execute(("cd '%s' && cc -std=c11 -fsyntax-only 3d-game.h"):format(dir)) == 0,
         "the guard is a C identifier"
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.exportCEmitsTheCanonicalTypedHeader()
+function M.exportCEmitsTheCanonicalTypedHeader(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/src"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/src"))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write(
         [[return {
@@ -813,13 +816,13 @@ return game
         "an independent C++ compiler accepts the exported header"
     )
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.theBinaryHonoursColourFlagsOnRealDiagnostics()
+function M.theBinaryHonoursColourFlagsOnRealDiagnostics(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write('return {include = {"."}}\n')
     manifest:close()
@@ -845,15 +848,15 @@ function M.theBinaryHonoursColourFlagsOnRealDiagnostics()
         "asking for colour and refusing it is a contradiction: " .. both
     )
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A name checked against a set compiled into the binary, or against the argument
 -- alone, is decidable from argv and so a usage error.
-function M.namesDecidableFromTheArgumentsAreUsageErrors()
+function M.namesDecidableFromTheArgumentsAreUsageErrors(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local file = assert(io.open(dir .. "/main.nupp", "wb"))
     file:write("local first = 1\nreturn first\n")
     file:close()
@@ -867,14 +870,14 @@ function M.namesDecidableFromTheArgumentsAreUsageErrors()
     end
     local _, validCode = captureStatusAt(dir, "lsp rename main.nupp 1 7 second")
     assert(validCode == 0, "a valid identifier previews the rename")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- `--version` is a spelling of the command rather than a second answer beside
 -- it, so the two cannot disagree, and what they print is one line: an install
 -- script and a packaging recipe both read it as one.
-function M.theVersionFlagAndTheCommandPrintOneAgreedLine()
-    local version = require("nupp.tools.version")
+function M.theVersionFlagAndTheCommandPrintOneAgreedLine(): nil
+    local version = loader("nupp.tools.version")
     local expected = "nupp " .. version.VERSION .. "\n"
     assert(capture("version") == expected, "the command prints the version: " .. capture("version"))
     assert(capture("--version") == expected, "and the flag prints the same: " .. capture("--version"))
@@ -884,10 +887,10 @@ function M.theVersionFlagAndTheCommandPrintOneAgreedLine()
     assert(decoded.runtime and decoded.runtime ~= "", "which names the interpreter underneath")
 end
 
-function M.schemaStopsAtTheProgramBoundary()
+function M.schemaStopsAtTheProgramBoundary(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write('return {include = {"."}}\n')
     manifest:close()
@@ -897,27 +900,27 @@ function M.schemaStopsAtTheProgramBoundary()
 
     local output, ok = captureAt(dir, "run main.nupp --schema")
     assert(ok and output == "--schema\n", "a program argument named --schema is preserved: " .. output)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A diagnostic may quote a byte that is not UTF-8, and JSON text is Unicode. The
 -- report replaces it rather than raising, which lost every diagnostic in the run,
 -- including the one about that byte.
-function M.jsonReportsSurviveASourceByteThatIsNotUtf8()
+function M.jsonReportsSurviveASourceByteThatIsNotUtf8(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local file = assert(io.open(dir .. "/bad.nupp", "wb"))
     file:write("local s = 1 \255\n")
     file:close()
     local output = captureJsonAt(dir, "check --json bad.nupp")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     local decoded = json.decode(output)
     assert(decoded and decoded.ok == false, "the report is JSON: " .. output)
     assert(#decoded.diagnostics > 0, "and carries the diagnostic: " .. output)
     assert(not output:find("\255", 1, true), "with the byte replaced")
 
-    local report = require("nupp.tools.cli.report")
+    local report = loader("nupp.tools.cli.report")
     local encoded = report.encode("a\255b\237\160\128c\240\159\152\128")
     assert(
         encoded == '"a\239\191\189b\239\191\189\239\191\189\239\191\189c\240\159\152\128"',
@@ -930,10 +933,10 @@ end
 -- argument, not the compiler's own command line. A module the program requires is
 -- still compiled while it runs, and that compile, comptime worker included, keeps
 -- seeing the compiler's.
-function M.runGivesTheProgramItsOwnArgTable()
+function M.runGivesTheProgramItsOwnArgTable(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local files = {
         ["nupp.lua"] = 'return {include = {"."}}\n',
         [
@@ -959,15 +962,15 @@ function M.runGivesTheProgramItsOwnArgTable()
     assert(ok and output == "s.lua\tinput.txt\t-v\t2\t2\n", "a Lua program's arg: " .. output)
     output, ok = captureAt(dir, "run v.nupp input.txt -v")
     assert(ok and output == "v.nupp\tinput.txt\t-v\t2\t42\n", "a Nupp program's arg: " .. output)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A library error already names the tool, raised bare as `nupp: ...` or with a position
 -- as `file:line: nupp: ...`; run puts `nupp:` only in front of a message that lacks it.
-function M.runPrefixesAnErrorOnlyWhenItDoesNotNameNupp()
+function M.runPrefixesAnErrorOnlyWhenItDoesNotNameNupp(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local files = {
         ["bare.lua"] = 'error("nupp: already named", 0)\n',
         ["placed.lua"] = 'error("nupp: already named")\n',
@@ -985,24 +988,24 @@ function M.runPrefixesAnErrorOnlyWhenItDoesNotNameNupp()
     assert(code == 1 and output == "placed.lua:1: nupp: already named\n", output)
     output, code = captureStatusAt(dir, "run plain.lua")
     assert(code == 1 and output == "nupp: plain failure\n", output)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.lintsUsesDefaultsOutsideAConfiguredProject()
+function M.lintsUsesDefaultsOutsideAConfiguredProject(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local output, ok = captureAt(dir, "lints")
     assert(ok, "the default lint catalogue needs no nupp.lua: " .. output)
     assert(output:find("unused-binding", 1, true), "the default catalogue is printed: " .. output)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A probe run as a program in a child process, with every compiler module the
 -- launcher itself loaded forgotten first, so what the probe requires is all that
 -- is loaded. The runtime's own native providers stay: they are not the
 -- launcher's, and their bindings read them from `package.loaded` directly.
-local function probeOutput(probe)
+local function probeOutput(probe: any): any
     local script = os.tmpname() .. ".lua"
     local file = assert(io.open(script, "wb"))
     -- Only Lua children inherit the generated module path of the test harness.
@@ -1026,7 +1029,7 @@ end
 -- The registry's contract is that naming a command loads its grammar and nothing
 -- heavier; the compiler it needs is required inside `run`. Checked in a fresh
 -- process, since this one has long since loaded everything.
-function M.aCommandModuleDoesNotLoadTheCompilerItRuns()
+function M.aCommandModuleDoesNotLoadTheCompilerItRuns(): nil
     local probe = [[
 for _, name in ipairs({"lsp", "bc", "ast"}) do
    require("nupp.tools.cli." .. name)
@@ -1060,12 +1063,12 @@ local BC_SOURCE = table.concat(
     "\n"
 ) .. "\n"
 
-local function bcProject(files)
+local function bcProject(files: any): ...any
     files["nupp.lua"] = 'return {include = {"."}}\n'
     return scratchdir.holding(files)
 end
 
-function M.bcListsTheInstructionsBesideTheSourceLines()
+function M.bcListsTheInstructionsBesideTheSourceLines(): nil
     local dir = bcProject({["sample.nupp"] = BC_SOURCE})
     local output, code = captureStatusAt(dir, "bc --width 120 sample.nupp")
     scratchdir.remove(dir)
@@ -1081,7 +1084,7 @@ function M.bcListsTheInstructionsBesideTheSourceLines()
     assert(output:match("\n *6 |\n"), "a blank line compiled to nothing:\n" .. output)
 end
 
-function M.bcJsonReportsTheCoreBackendByFunction()
+function M.bcJsonReportsTheCoreBackendByFunction(): nil
     local dir = bcProject({["sample.nupp"] = BC_SOURCE})
     local output, ok = captureJsonAt(dir, "bc --json sample.nupp")
     scratchdir.remove(dir)
@@ -1090,7 +1093,7 @@ function M.bcJsonReportsTheCoreBackendByFunction()
     assert(report.ok == true and report.file == "sample.nupp", output)
     assert(report.backend == "core", "the core lowered it: " .. tostring(report.backend))
     assert(#report.diagnostics == 0, output)
-    local scale = nil
+    local scale: any = nil
     for _, fn in ipairs(report.functions) do
         if fn.name == "scale" then
             scale = fn
@@ -1108,7 +1111,7 @@ function M.bcJsonReportsTheCoreBackendByFunction()
     assert(onBody, "the multiplication is on the loop body's line")
 end
 
-function M.bcRefusesAFileThatDoesNotCheck()
+function M.bcRefusesAFileThatDoesNotCheck(): nil
     local dir = bcProject({["broken.nupp"] = "local value: integer = \n"})
     local text, code = captureStatusAt(dir, "bc broken.nupp")
     local output, ok = captureJsonAt(dir, "bc --json broken.nupp")
@@ -1123,14 +1126,14 @@ function M.bcRefusesAFileThatDoesNotCheck()
     assert(missing == 1, "a file that is not there is a failed attempt")
 end
 
-function M.bcPublishesItsSchema()
+function M.bcPublishesItsSchema(): nil
     local schema = json.decode(captureJson("bc --schema"))
     assert(schema.properties.backend.enum[1] == "core", "the backend it reports is the core")
     local fn = schema.properties.functions.items.properties
     assert(fn.name and fn.what and fn.instructions.items.properties.line, "a function names itself and its lines")
 end
 
-function M.projectLoadingDoesNotLoadCodeGeneration()
+function M.projectLoadingDoesNotLoadCodeGeneration(): nil
     local probe = [[
 require("nupp.tools.build.project")
 for _, name in ipairs({"nupp.tools.hotsession", "nupp.tools.doc", "nupp.tools.build.package"}) do
@@ -1142,9 +1145,9 @@ print("done")
     assert(out == "done\n", "project checking loads code generation:\n" .. out)
 end
 
-function M.textAndJsonResolveByteOffsetsInEachSource()
-    local report = require("nupp.tools.cli.report")
-    local diagnostics = require("nupp.compiler.diagnostics")
+function M.textAndJsonResolveByteOffsetsInEachSource(): nil
+    local report = loader("nupp.tools.cli.report")
+    local diagnostics = loader("nupp.compiler.diagnostics")
     local dir = scratchdir.holding({["first.nupp"] = "one\r\nπ = x\r\n", ["other.nupp"] = "a\n\tdef"})
     local first, other = dir .. "/first.nupp", dir .. "/other.nupp"
     local note = {
@@ -1157,7 +1160,7 @@ function M.textAndJsonResolveByteOffsetsInEachSource()
         severity = "note",
         related = {{filename = other, offset = 4, length = 3, message = "defined here"}}
     }
-    local text, failed
+    local text: any, failed: any
     terminal.withcolormode("never", function()
         text, failed = diagnostics.render({note}, terminal.style(io.stderr))
     end)
@@ -1176,11 +1179,11 @@ function M.textAndJsonResolveByteOffsetsInEachSource()
     assert(note.line == nil and note.related[1].line == nil)
 end
 
-function M.rangelessDiagnosticsKeepTheErrorWithoutInventingALocation()
-    local report = require("nupp.tools.cli.report")
-    local diagnostics = require("nupp.compiler.diagnostics")
+function M.rangelessDiagnosticsKeepTheErrorWithoutInventingALocation(): nil
+    local report = loader("nupp.tools.cli.report")
+    local diagnostics = loader("nupp.compiler.diagnostics")
     local errors = {{offset = 0, msg = "no input"}}
-    local text, failed
+    local text: any, failed: any
     terminal.withcolormode("never", function()
         text, failed = diagnostics.render(errors, terminal.style(io.stderr))
     end)
@@ -1191,14 +1194,14 @@ end
 -- `--json` positions come from an index of where each line starts; a diagnostic
 -- on the last line of a file, and one on the first, both have to land where the
 -- text form would put them.
-function M.jsonPositionsAreResolvedThroughALineIndex()
-    local report = require("nupp.tools.cli.report")
+function M.jsonPositionsAreResolvedThroughALineIndex(): nil
+    local report = loader("nupp.tools.cli.report")
     local path = os.tmpname()
     local file = assert(io.open(path, "wb"))
     file:write("first\nsecond line\n\nfourth\n")
     file:close()
 
-    local function at(offset, length)
+    local function at(offset: any, length: any): any
         local values = report.diagnosticValues({
             {filename = path, offset = offset, length = length, code = "NUPP0001", msg = "x", severity = "error"}
         })
@@ -1228,18 +1231,18 @@ end
 -- Every `.nupp` file is checked strictly, so an unknown name is reported whether
 -- the file is named or found through the manifest; a `.lua` file is plain Lua
 -- and is not. There is no flag that changes either.
-function M.checkHoldsNuppFilesButNotLuaToTheStrictRules()
+function M.checkHoldsNuppFilesButNotLuaToTheStrictRules(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
 
-    local function write(name, text)
+    local function write(name: any, text: any): any
         local file = assert(io.open(dir .. "/" .. name, "wb"))
         file:write(text)
         file:close()
     end
 
-    local function unknown(command, expected)
+    local function unknown(command: any, expected: any): any
         local output = captureJsonAt(dir, command)
         local report = json.decode(output)
         assert(report.timing and report.timing.totalMs >= 0, "every check form reports timing: " .. output)
@@ -1270,13 +1273,13 @@ function M.checkHoldsNuppFilesButNotLuaToTheStrictRules()
     local output, code = captureStatusAt(dir, "check --strict probe.nupp")
     assert(code == 2, "--strict is gone: " .. output)
     assert(output:find("unknown option --strict", 1, true), output)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.checkRefusesAManifestItCannotLoad()
+function M.checkRefusesAManifestItCannotLoad(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write("return {\n")
     manifest:close()
@@ -1294,18 +1297,18 @@ function M.checkRefusesAManifestItCannotLoad()
     os.remove(dir .. "/nupp.lua")
     local _, standalone = captureStatusAt(dir, "check m.nupp")
     assert(standalone == 0, "and without a manifest the file is checked on its own")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- `--deny` refuses a lint for one run without moving the project's level, so one
 -- project passes an ordinary check and fails a denying one, whether the project or
 -- a file is asked about. A name that is no lint is a usage error, not a no-op.
-function M.checkDenyRaisesALintForOneRun()
+function M.checkDenyRaisesALintForOneRun(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/src"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/src"))
 
-    local function write(name, text)
+    local function write(name: any, text: any): any
         local file = assert(io.open(dir .. "/" .. name, "wb"))
         file:write(text)
         file:close()
@@ -1335,10 +1338,10 @@ function M.checkDenyRaisesALintForOneRun()
     local unknown, code = captureStatusAt(dir, "check --deny no-such-lint")
     assert(code == 2, "an unknown lint is a usage error: " .. unknown)
     assert(unknown:find("no-such-lint names no lint or category", 1, true), unknown)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.initListsItsTemplatesAsJson()
+function M.initListsItsTemplatesAsJson(): nil
     local output, ok = captureJsonAt(HERE, "init --list --json")
     assert(ok, "--list --json succeeds: " .. output)
     local report = json.decode(output)
@@ -1347,12 +1350,12 @@ function M.initListsItsTemplatesAsJson()
 end
 
 -- base-passes: this verifies the native launcher's existing doc JSON contract.
-function M.docJsonNamesTheGeneratedMarkdown()
+function M.docJsonNamesTheGeneratedMarkdown(): nil
     local dir = scratchdir.holding({
         ["sample.nupp"] = "module sample\n--- A documented answer.\nexport const answer = 42\n",
     })
     local output, ok = captureJsonAt(dir, "doc --kind markdown -o api.md --json sample.nupp")
-    local api = require("nupp.compiler.fs").readFile(dir .. "/api.md")
+    local api = loader("nupp.compiler.fs").readFile(dir .. "/api.md")
     scratchdir.remove(dir)
 
     assert(ok, "documenting a source file succeeds: " .. output)
@@ -1363,7 +1366,7 @@ function M.docJsonNamesTheGeneratedMarkdown()
     assert(api and api:find("A documented answer.", 1, true), "the report names the generated API page")
 end
 
-function M.docJsonReportsEarlyConfigurationFailures()
+function M.docJsonReportsEarlyConfigurationFailures(): nil
     local output, code = captureStatusAt(HERE .. "/..", "doc --json --target definitely-missing")
     assert(code == 1, "an unknown documentation target must fail: " .. output)
     local report = json.decode(assert(output:match("({[^\n]+})"), "the JSON report is missing: " .. output))
@@ -1373,10 +1376,10 @@ function M.docJsonReportsEarlyConfigurationFailures()
     assert(not output:find("nupp: unknown", 1, true), "with nothing said twice on stderr: " .. output)
 end
 
-function M.ownershipAuditEnumeratesForeignContractsAndUnsafeSites()
+function M.ownershipAuditEnumeratesForeignContractsAndUnsafeSites(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local source = assert(io.open(dir .. "/surface.nupp", "wb"))
     source:write(
         table.concat(
@@ -1450,13 +1453,13 @@ function M.ownershipAuditEnumeratesForeignContractsAndUnsafeSites()
         schema.properties.foreign and schema.properties.unsafe and schema.properties.regions,
         "the machine report has a discoverable schema"
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.ownershipAuditFindsInlineAssertionsAndAffineCResults()
+function M.ownershipAuditFindsInlineAssertionsAndAffineCResults(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local source = assert(io.open(dir .. "/inline.nupp", "wb"))
     source:write(
         table.concat(
@@ -1492,13 +1495,13 @@ function M.ownershipAuditFindsInlineAssertionsAndAffineCResults()
     )
     assert(report.unsafe[3].kind == "unchecked C memory indexing", "expression permission includes the read")
     assert(report.unsafe[4].kind == "unsafe assertion expression", "expression markers are enumerable")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.ownershipAuditReportsFilesItCannotAnalyze()
+function M.ownershipAuditReportsFilesItCannotAnalyze(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local broken = assert(io.open(dir .. "/broken.nupp", "wb"))
     broken:write("local =\n")
     broken:close()
@@ -1510,25 +1513,25 @@ function M.ownershipAuditReportsFilesItCannotAnalyze()
     local missing, missingCode = captureStatusAt(dir, "ownership-audit absent.nupp")
     assert(missingCode ~= 0, "unreadable input fails the audit")
     assert(missing:find("cannot read absent.nupp", 1, true), "the read failure is reported: " .. missing)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- The cli module's header example, checked from a directory outside the repository.
 -- There io.cli comes from the sources the compiler carries rather than from
 -- src/, and one module it imports was not carried, so loading it failed, every export
 -- was dropped, and `@derive(cli.Arguments)` named no provider (ER-010).
-function M.theCliHeaderExampleChecksOutsideTheRepository()
+function M.theCliHeaderExampleChecksOutsideTheRepository(): nil
     local header = assert(io.open(HERE .. "/../src/io/cli.nupp", "rb")):read("*a")
     local example = assert(header:match("```nupp\n(.-)```"), "the module header carries an example")
     assert(example:find("@derive(cli.arguments)", 1, true), "the example derives through its direct CLI alias")
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local file = assert(io.open(dir .. "/main.nupp", "wb"))
     file:write(example)
     file:close()
     local output, code = captureStatusAt(dir, "check main.nupp")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     assert(code == 0, "the example checks outside the repository:\n" .. output)
 end
 
@@ -1537,12 +1540,12 @@ end
 -- A child body may borrow the scope that starts it (D-16), and the module is read
 -- twice -- once as the entry's dependency, once as itself -- which must not carry
 -- the first reading's captures into the second.
-function M.aChildForkingOnItsOwnScopeChecksInAProject()
+function M.aChildForkingOnItsOwnScopeChecksInAProject(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/src"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/src"))
 
-    local function write(name, text)
+    local function write(name: any, text: any): any
         local file = assert(io.open(dir .. "/" .. name, "wb"))
         file:write(text)
         file:close()
@@ -1624,7 +1627,7 @@ function M.aChildForkingOnItsOwnScopeChecksInAProject()
         )
     )
     local output, code = captureStatusAt(dir, "check")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     assert(code == 0, "both patterns check in a project:\n" .. output)
 end
 

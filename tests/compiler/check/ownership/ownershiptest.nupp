@@ -1,21 +1,22 @@
+local loader: any = require
 local testAssert = require("assert")
-local assertions = require("helpers.assertions")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local program = require("program")
-local envMod = require("nupp.compiler.project.env")
+local assertions: any = loader("helpers.assertions")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local program: any = loader("program")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function checked(source, opts)
+local function checked(source: any, opts: any): (any, any)
     local result = parser.parse(source, "ownership-test.nupp")
     testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
     local diags = check.check(result, "ownership-test.nupp", env, opts)
     return result, diags
 end
 
-local function codes(source)
+local function codes(source: any): ...any
     local _, diags = checked(source)
     local out = {}
     for _, diag in ipairs(diags) do
@@ -25,14 +26,14 @@ local function codes(source)
     return table.concat(out, " ")
 end
 
-local function diagnosticsOf(source)
+local function diagnosticsOf(source: any): any
     local _, diags = checked(source)
     return diags
 end
 
 local assertClean = assertions.check(diagnosticsOf)
 
-local function runGenerated(source, label)
+local function runGenerated(source: any, label: any): ...any
     local result, diags = checked(source)
     testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
 
@@ -55,7 +56,7 @@ local RESOURCE = table.concat(
 
 local M = {}
 
-function M.aCloseableBoundDestroysFactoryResultsOnEveryExit()
+function M.aCloseableBoundDestroysFactoryResultsOnEveryExit(): nil
     runGenerated(
         [[
 local closed = 0
@@ -94,7 +95,7 @@ assert(closed == 3)
     )
 end
 
-function M.aCallableBoundRetainsTheActualOwningResult()
+function M.aCallableBoundRetainsTheActualOwningResult(): nil
     runGenerated(
         [[
 local closed = 0
@@ -120,7 +121,7 @@ assert(closed == 1)
     )
 end
 
-function M.copyableBoundsRejectOwnedInitializersBeforeErasure()
+function M.copyableBoundsRejectOwnedInitializersBeforeErasure(): nil
     assertClean(
         [[
 local function cache<V is own.Copyable>(build: function(): V): V
@@ -158,7 +159,7 @@ end)
     end
 end
 
-function M.callableResultsCannotForgetAnOwnershipObligation()
+function M.callableResultsCannotForgetAnOwnershipObligation(): nil
     local problem = codes(
         [[
 local function release(takes value: integer): nil end
@@ -170,7 +171,7 @@ return factory
     assert(problem:find("NUPP2001", 1, true), problem)
 end
 
-function M.copyabilityCannotBeHiddenByAnInheritedBoundOrBorrow()
+function M.copyabilityCannotBeHiddenByAnInheritedBoundOrBorrow(): nil
     local source = [[
 local record Resource is own.Closeable
     function close(takes self): nil end
@@ -196,7 +197,7 @@ inherited(owner)
     testAssert.eq(count, 3)
 end
 
-function M.genericCallableResultsKeepTheirOwnership()
+function M.genericCallableResultsKeepTheirOwnership(): nil
     runGenerated(
         [[
 local record Resource is own.Closeable
@@ -212,7 +213,7 @@ value:close()
     )
 end
 
-function M.optionalCallableResultsKeepTheirOwnership()
+function M.optionalCallableResultsKeepTheirOwnership(): nil
     runGenerated(
         [[
 local record Resource is own.Closeable
@@ -228,7 +229,7 @@ if value ~= nil then value:close() end
     )
 end
 
-function M.genericFactoriesRetainAnExplicitResultOwner()
+function M.genericFactoriesRetainAnExplicitResultOwner(): nil
     runGenerated(
         [[
 local record Host
@@ -267,7 +268,7 @@ owner:close()
     )
 end
 
-function M.genericBorrowingCallbacksCanReborrowAnOwningTypeArgument()
+function M.genericBorrowingCallbacksCanReborrowAnOwningTypeArgument(): nil
     assertClean(
         [[
 local record Resource is own.Closeable
@@ -296,7 +297,7 @@ end
 -- discharged on its sibling. A narrowed binding shares its declaration's ownership
 -- state, which used to make the first arm's move visible in the second and report
 -- the second as a use after move.
-function M.everyArmOfABranchDischargesIndependently()
+function M.everyArmOfABranchDischargesIndependently(): nil
     assertClean(
         table.concat(
             {
@@ -336,7 +337,7 @@ end
 
 -- The independence is per arm, not a licence to discharge twice: a second move on
 -- the same path, and a use after the statement, both still report.
-function M.branchIndependenceStillCatchesADoubleMove()
+function M.branchIndependenceStillCatchesADoubleMove(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -380,7 +381,7 @@ function M.branchIndependenceStillCatchesADoubleMove()
     )
 end
 
-function M.scalarGenericPreservationMovesItsInputExactlyOnce()
+function M.scalarGenericPreservationMovesItsInputExactlyOnce(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -401,7 +402,7 @@ function M.scalarGenericPreservationMovesItsInputExactlyOnce()
     )
 end
 
-function M.genericPreservationAgreesAcrossBranchSpecificReturns()
+function M.genericPreservationAgreesAcrossBranchSpecificReturns(): nil
     assertClean(
         table.concat(
             {
@@ -422,7 +423,7 @@ function M.genericPreservationAgreesAcrossBranchSpecificReturns()
     )
 end
 
-function M.fixedPackPreservationCarriesTheExactResultSlot()
+function M.fixedPackPreservationCarriesTheExactResultSlot(): nil
     assertClean(
         table.concat(
             {
@@ -439,7 +440,7 @@ function M.fixedPackPreservationCarriesTheExactResultSlot()
     )
 end
 
-function M.genericPreservationMovesCapabilitiesIntoAggregateResults()
+function M.genericPreservationMovesCapabilitiesIntoAggregateResults(): nil
     assertClean(
         table.concat(
             {
@@ -477,7 +478,7 @@ function M.genericPreservationMovesCapabilitiesIntoAggregateResults()
     )
 end
 
-function M.genericPreservationReducesIdentityMappedResults()
+function M.genericPreservationReducesIdentityMappedResults(): nil
     assertClean(
         table.concat(
             {
@@ -497,7 +498,7 @@ function M.genericPreservationReducesIdentityMappedResults()
     )
 end
 
-function M.callableAssignmentCannotEraseAPreservationRelation()
+function M.callableAssignmentCannotEraseAPreservationRelation(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -534,7 +535,7 @@ end
 -- literal written into a slot takes its relations from the slot, as it does its
 -- parameter types. Inferred apart, an identity literal fitted no slot that did not
 -- spell `preserves`.
-function M.aLiteralTakesItsInferredRelationsFromItsSlot()
+function M.aLiteralTakesItsInferredRelationsFromItsSlot(): nil
     assertClean(
         table.concat(
             {
@@ -551,7 +552,7 @@ function M.aLiteralTakesItsInferredRelationsFromItsSlot()
     )
 end
 
-function M.assertForwardsOwnersInItsCompleteResultPack()
+function M.assertForwardsOwnersInItsCompleteResultPack(): nil
     local declaration = table.concat({RESOURCE, "local function through<A...>(...: A...): A... return ... end",}, "\n")
     assertClean(
         table.concat(
@@ -606,7 +607,7 @@ function M.assertForwardsOwnersInItsCompleteResultPack()
     )
 end
 
-function M.optionalAliasesKeepExplicitCleanupOwnership()
+function M.optionalAliasesKeepExplicitCleanupOwnership(): nil
     assertClean(
         table.concat(
             {
@@ -628,7 +629,7 @@ function M.optionalAliasesKeepExplicitCleanupOwnership()
     )
 end
 
-function M.expressionSelectionCannotDuplicateAnOwner()
+function M.expressionSelectionCannotDuplicateAnOwner(): nil
     assertClean(
         RESOURCE .. table.concat(
             {"", "local value = resource_new()", "local moved = (value)", "own.drop(moved)",},
@@ -647,7 +648,7 @@ function M.expressionSelectionCannotDuplicateAnOwner()
     )
 end
 
-function M.ownersCannotBeStoredInPlainConstructorFields()
+function M.ownersCannotBeStoredInPlainConstructorFields(): nil
     testAssert.eq(
         codes(
             RESOURCE .. table.concat(
@@ -667,7 +668,7 @@ function M.ownersCannotBeStoredInPlainConstructorFields()
     )
 end
 
-function M.localFunctionDeclarationsBorrowCapturedOwners()
+function M.localFunctionDeclarationsBorrowCapturedOwners(): nil
     testAssert.eq(
         codes(
             RESOURCE .. table.concat(
@@ -688,7 +689,7 @@ function M.localFunctionDeclarationsBorrowCapturedOwners()
     )
 end
 
-function M.backwardGotosAreOwnershipLoopEdges()
+function M.backwardGotosAreOwnershipLoopEdges(): nil
     testAssert.eq(
         codes(
             RESOURCE .. table.concat(
@@ -704,12 +705,12 @@ end
 -- the loop for `break`, at the header for `continue`, at the label for a forward
 -- `goto`. Each of these used to drop the move with the `if` arm that made it, which
 -- accepted a double free.
-local function exitEdge(lines)
+local function exitEdge(lines: any): ...any
     return codes(RESOURCE .. "\n" .. table.concat(lines, "\n"))
 end
 
-function M.aMoveBeforeAnExitEdgeReachesWhereTheEdgeLands()
-    local function run(body)
+function M.aMoveBeforeAnExitEdgeReachesWhereTheEdgeLands(): nil
+    local function run(body: any): ...any
         local lines = {"local function run(flag: boolean): nil", "   local value = resource_new()"}
         for _, line in ipairs(body) do
             lines[#lines + 1] = "   " .. line
@@ -810,7 +811,7 @@ function M.aMoveBeforeAnExitEdgeReachesWhereTheEdgeLands()
     testAssert.eq(run({"for i = 1, 2 do", "   own.drop(value)", "   return", "end", "own.drop(value)"}), "")
 end
 
-function M.aConsumingParameterMustBeDischargedOnEveryExitEdge()
+function M.aConsumingParameterMustBeDischargedOnEveryExitEdge(): nil
     testAssert.eq(
         exitEdge({
             "local function run(takes value: affine(resource*, resource_free), n: integer): nil",
@@ -835,7 +836,7 @@ function M.aConsumingParameterMustBeDischargedOnEveryExitEdge()
     )
 end
 
-function M.sharedAndExclusiveArgumentsCannotAlias()
+function M.sharedAndExclusiveArgumentsCannotAlias(): nil
     testAssert.eq(
         codes(
             RESOURCE .. table.concat(
@@ -853,7 +854,7 @@ function M.sharedAndExclusiveArgumentsCannotAlias()
     )
 end
 
-function M.untypedVarargsCannotEraseOwners()
+function M.untypedVarargsCannotEraseOwners(): nil
     testAssert.eq(
         codes(
             RESOURCE .. table.concat(
@@ -871,7 +872,7 @@ function M.untypedVarargsCannotEraseOwners()
     )
 end
 
-function M.earlyExitMovesDoNotPoisonFallthrough()
+function M.earlyExitMovesDoNotPoisonFallthrough(): nil
     assertClean(
         RESOURCE .. table.concat(
             {
@@ -955,7 +956,7 @@ function M.earlyExitMovesDoNotPoisonFallthrough()
     )
 end
 
-function M.assertPreservesAndNarrowsAnOptionalOwner()
+function M.assertPreservesAndNarrowsAnOptionalOwner(): nil
     local declaration = table.concat(
         {
             RESOURCE,
@@ -982,7 +983,7 @@ function M.assertPreservesAndNarrowsAnOptionalOwner()
     testAssert.eq(codes(declaration .. "\nassert(maybe_resource())"), "NUPP2605")
 end
 
-function M.aPreservesBodyMustReturnTheNamedParameter()
+function M.aPreservesBodyMustReturnTheNamedParameter(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -994,11 +995,11 @@ function M.aPreservesBodyMustReturnTheNamedParameter()
     )
 end
 
-function M.stringPointerProvenanceRejectsAnUnanchoredExpression()
+function M.stringPointerProvenanceRejectsAnUnanchoredExpression(): nil
     testAssert.eq(codes(table.concat({"local pointer = ffi.cast<cstring>('a' .. 'b')",}, "\n")), "NUPP2501")
 end
 
-function M.stringPointerProvenanceFollowsBindingsAndPreservation()
+function M.stringPointerProvenanceFollowsBindingsAndPreservation(): nil
     assertClean(
         table.concat(
             {
@@ -1015,7 +1016,7 @@ function M.stringPointerProvenanceFollowsBindingsAndPreservation()
     )
 end
 
-function M.preservingACopyableValueDoesNotBorrowTheLocalBinding()
+function M.preservingACopyableValueDoesNotBorrowTheLocalBinding(): nil
     assertClean(
         [[
 local record Box<T>
@@ -1033,7 +1034,7 @@ print(#make().value)
     )
 end
 
-function M.pairsBorrowsItsMapAndKeepsTheIteratorScoped()
+function M.pairsBorrowsItsMapAndKeepsTheIteratorScoped(): nil
     assertClean(
         [[
 local function count(borrows values: {[string]: integer}): integer
@@ -1058,7 +1059,7 @@ end
     )
 end
 
-function M.ffiGcCannotAttachASecondCleanupToAnOwner()
+function M.ffiGcCannotAttachASecondCleanupToAnOwner(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -1070,7 +1071,7 @@ function M.ffiGcCannotAttachASecondCleanupToAnOwner()
     )
 end
 
-function M.anAliasedCFunctionKeepsItsForeignBoundary()
+function M.anAliasedCFunctionKeepsItsForeignBoundary(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -1087,7 +1088,7 @@ function M.anAliasedCFunctionKeepsItsForeignBoundary()
     )
 end
 
-function M.nominalRecordsCanRetainDeclaredBorrowedFields()
+function M.nominalRecordsCanRetainDeclaredBorrowedFields(): nil
     assertClean(
         table.concat(
             {
@@ -1117,7 +1118,7 @@ function M.nominalRecordsCanRetainDeclaredBorrowedFields()
     )
 end
 
-function M.aBorrowedFieldMustMatchItsDeclaredSiblingRoot()
+function M.aBorrowedFieldMustMatchItsDeclaredSiblingRoot(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -1143,7 +1144,7 @@ function M.aBorrowedFieldMustMatchItsDeclaredSiblingRoot()
     )
 end
 
-function M.aRecordCanOwnTheRootOfItsBorrowedField()
+function M.aRecordCanOwnTheRootOfItsBorrowedField(): nil
     assertClean(
         table.concat(
             {
@@ -1162,7 +1163,7 @@ function M.aRecordCanOwnTheRootOfItsBorrowedField()
     )
 end
 
-function M.anInternallyBorrowedRootFieldCannotMoveAlone()
+function M.anInternallyBorrowedRootFieldCannotMoveAlone(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -1185,7 +1186,7 @@ function M.anInternallyBorrowedRootFieldCannotMoveAlone()
     )
 end
 
-function M.scopedCallbacksMayCaptureABorrow()
+function M.scopedCallbacksMayCaptureABorrow(): nil
     assertClean(
         table.concat(
             {
@@ -1202,7 +1203,7 @@ function M.scopedCallbacksMayCaptureABorrow()
     )
 end
 
-function M.callbackCapturesBorrowOwnersByDefault()
+function M.callbackCapturesBorrowOwnersByDefault(): nil
     assertClean(
         table.concat(
             {RESOURCE, "local value = resource_new()", "pcall(function() print(value.value) end)", "own.drop(value)",},
@@ -1211,7 +1212,7 @@ function M.callbackCapturesBorrowOwnersByDefault()
     )
 end
 
-function M.coroutineChildrenCannotCaptureAParentBorrow()
+function M.coroutineChildrenCannotCaptureAParentBorrow(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -1236,7 +1237,7 @@ end
 -- receiver stays a borrow throughout: shifting the modes the other way would
 -- consume `self` instead. The undischarged case is
 -- takesParameterLeftLiveAtTheBodyEndIsReported.
-function M.anInlineMethodDischargesWhatItTakes()
+function M.anInlineMethodDischargesWhatItTakes(): nil
     assertClean(
         table.concat(
             {
@@ -1255,7 +1256,7 @@ function M.anInlineMethodDischargesWhatItTakes()
 end
 
 -- A qualified method reads its modes from the same source positions, and always did.
-function M.aQualifiedMethodOwnsTheParameterItTakes()
+function M.aQualifiedMethodOwnsTheParameterItTakes(): nil
     assertClean(
         table.concat(
             {
@@ -1272,7 +1273,7 @@ function M.aQualifiedMethodOwnsTheParameterItTakes()
     )
 end
 
-function M.managedCellsCarryExactCleanupPoliciesBehindAliases()
+function M.managedCellsCarryExactCleanupPoliciesBehindAliases(): nil
     local source = table.concat(
         {
             RESOURCE,
@@ -1291,7 +1292,7 @@ function M.managedCellsCarryExactCleanupPoliciesBehindAliases()
     program.image(result, "ownership-test")
 end
 
-function M.managedCellsEnforceCustodyAtRuntime()
+function M.managedCellsEnforceCustodyAtRuntime(): nil
     local source = table.concat(
         {
             "local cleaned = 0",
@@ -1332,7 +1333,7 @@ function M.managedCellsEnforceCustodyAtRuntime()
     testAssert.eq(staleCode, "NUPP2614", "taking a cell tombstones every copied alias")
 end
 
-function M.managedCellsRejectCapabilitiesTheyCannotDischarge()
+function M.managedCellsRejectCapabilitiesTheyCannotDischarge(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -1348,7 +1349,7 @@ function M.managedCellsRejectCapabilitiesTheyCannotDischarge()
     )
 end
 
-function M.managedCellsRejectBorrowedWriters()
+function M.managedCellsRejectBorrowedWriters(): nil
     for _, expression in ipairs({"buffer:writer()", "debug.log.writersink(buffer:writer())",}) do
         local source = "local function install(): nil\n"
             .. "    local buffer = bytes.Buffer.create()\n"
@@ -1362,11 +1363,11 @@ function M.managedCellsRejectBorrowedWriters()
 end
 
 -- The borrow escape is borrowedValuesCannotEscape.
-function M.dynamicErasureHasADedicatedDiagnostic()
+function M.dynamicErasureHasADedicatedDiagnostic(): nil
     testAssert.eq(codes(table.concat({RESOURCE, "local value: any = resource_new()",}, "\n")), "NUPP2611")
 end
 
-function M.loopBackEdgesCannotConsumeAnOuterCapabilityConditionally()
+function M.loopBackEdgesCannotConsumeAnOuterCapabilityConditionally(): nil
     local _, diags = checked(
         table.concat(
             {
@@ -1385,7 +1386,7 @@ function M.loopBackEdgesCannotConsumeAnOuterCapabilityConditionally()
     testAssert.eq(#(diags[1].related or {}), 1, "loop diagnostic names its back edge")
 end
 
-function M.generalRegionsDistinguishSiblingFieldsAndExactIndexes()
+function M.generalRegionsDistinguishSiblingFieldsAndExactIndexes(): nil
     local prelude = table.concat(
         {
             "local record Pair",
@@ -1413,7 +1414,7 @@ function M.generalRegionsDistinguishSiblingFieldsAndExactIndexes()
     testAssert.eq(codes(indexed .. "\nlocal value = {}\ntogether(value, value)"), "NUPP2607")
 end
 
-function M.checkedRegionIntervalsProveOnlyActualDisjointness()
+function M.checkedRegionIntervalsProveOnlyActualDisjointness(): nil
     local prelude = table.concat(
         {
             "local function together(exclusive left: int32[?], exclusive right: int32[?]): nil end",
@@ -1451,7 +1452,7 @@ function M.checkedRegionIntervalsProveOnlyActualDisjointness()
     testAssert.eq(#(diags[1].related or {}), 1, "overlap names the earlier checked region")
 end
 
-function M.publicContractsAreExplicitOnlyForCapabilityBearingParameters()
+function M.publicContractsAreExplicitOnlyForCapabilityBearingParameters(): nil
     assertClean(
         table.concat({"local m = {}", "function m.length(value: string): integer return #value end", "return m",}, "\n")
     )
@@ -1476,7 +1477,7 @@ function M.publicContractsAreExplicitOnlyForCapabilityBearingParameters()
     )
 end
 
-function M.aliasRecoveryChecksTheStoredCapabilityPolicy()
+function M.aliasRecoveryChecksTheStoredCapabilityPolicy(): nil
     local source = table.concat(
         {
             "local record File is own.Closeable",
@@ -1507,7 +1508,7 @@ function M.aliasRecoveryChecksTheStoredCapabilityPolicy()
     testAssert.eq(mismatchCode, "NUPP2613")
 end
 
-function M.managedCallbackBorrowsReleaseOnErrorsAndRejectConflicts()
+function M.managedCallbackBorrowsReleaseOnErrorsAndRejectConflicts(): nil
     local source = table.concat(
         {
             "local record Client is own.Closeable",
@@ -1546,7 +1547,7 @@ function M.managedCallbackBorrowsReleaseOnErrorsAndRejectConflicts()
     testAssert.eq(finalProblem, nil)
 end
 
-function M.spansCarryBoundsRootsAndAnAffineWriteExtent()
+function M.spansCarryBoundsRootsAndAnAffineWriteExtent(): nil
     assertClean(
         table.concat(
             {
@@ -1568,7 +1569,7 @@ function M.spansCarryBoundsRootsAndAnAffineWriteExtent()
     )
 end
 
-function M.spansPreserveTheCArrayElementType()
+function M.spansPreserveTheCArrayElementType(): nil
     assertClean(
         table.concat(
             {
@@ -1587,7 +1588,7 @@ function M.spansPreserveTheCArrayElementType()
     )
 end
 
-function M.spansExportANameableGenericWithoutTheirRepresentation()
+function M.spansExportANameableGenericWithoutTheirRepresentation(): nil
     assertClean(
         table.concat(
             {
@@ -1629,7 +1630,7 @@ function M.spansExportANameableGenericWithoutTheirRepresentation()
     )
 end
 
-function M.fixedSpansRefineDynamicSpansWithoutLengthChecks()
+function M.fixedSpansRefineDynamicSpansWithoutLengthChecks(): nil
     assertClean(
         table.concat(
             {
@@ -1685,7 +1686,7 @@ function M.fixedSpansRefineDynamicSpansWithoutLengthChecks()
     )
 end
 
-function M.spanRefsExposeOnlyTheCapabilityTheirViewOwns()
+function M.spanRefsExposeOnlyTheCapabilityTheirViewOwns(): nil
     local cdecls = table.concat(
         {
             "cdef function read_values(borrows values: const int32*, count: integer)",
@@ -1737,7 +1738,7 @@ function M.spanRefsExposeOnlyTheCapabilityTheirViewOwns()
     )
 end
 
-function M.writeSpanDowngradesAndRefsHoldItsExclusiveBarrier()
+function M.writeSpanDowngradesAndRefsHoldItsExclusiveBarrier(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -1776,7 +1777,7 @@ function M.writeSpanDowngradesAndRefsHoldItsExclusiveBarrier()
     )
 end
 
-function M.writableSlicesAreAffineChildrenOfTheirWriter()
+function M.writableSlicesAreAffineChildrenOfTheirWriter(): nil
     assertClean(
         table.concat(
             {
@@ -1837,7 +1838,7 @@ function M.writableSlicesAreAffineChildrenOfTheirWriter()
     )
 end
 
-function M.commonSpanRangesBorrowEveryInputWithoutBoxingOrConsumption()
+function M.commonSpanRangesBorrowEveryInputWithoutBoxingOrConsumption(): nil
     assertClean(
         table.concat(
             {
@@ -1888,7 +1889,7 @@ function M.commonSpanRangesBorrowEveryInputWithoutBoxingOrConsumption()
     )
 end
 
-function M.heapArraysAreOwnedAndBecomeCheckedSpans()
+function M.heapArraysAreOwnedAndBecomeCheckedSpans(): nil
     assertClean(
         table.concat(
             {
@@ -1959,7 +1960,7 @@ function M.heapArraysAreOwnedAndBecomeCheckedSpans()
     )
 end
 
-function M.heapArraysPreserveCountsAndCleanUpAtRuntime()
+function M.heapArraysPreserveCountsAndCleanUpAtRuntime(): nil
     local source = table.concat(
         {
             "local heap = table.Array",
@@ -2013,7 +2014,7 @@ function M.heapArraysPreserveCountsAndCleanUpAtRuntime()
     testAssert.eq(unwound, false, "error unwinding discharges writer before array")
 end
 
-function M.writeSpansProveSiblingPartitionsAndRejectOverlap()
+function M.writeSpansProveSiblingPartitionsAndRejectOverlap(): nil
     local prelude = table.concat(
         {
             "local spans = require(\"bytes.span\")",
@@ -2074,7 +2075,7 @@ function M.writeSpansProveSiblingPartitionsAndRejectOverlap()
     )
 end
 
-function M.exclusiveParametersCanBeForwardedWithoutAStoredBorrow()
+function M.exclusiveParametersCanBeForwardedWithoutAStoredBorrow(): nil
     local prelude = table.concat(
         {
             "local spans = require(\"bytes.span\")",
@@ -2118,7 +2119,7 @@ function M.exclusiveParametersCanBeForwardedWithoutAStoredBorrow()
     )
 end
 
-function M.writeSpanPartitionsKeepCountsOffsetsAndBoundsAtRuntime()
+function M.writeSpanPartitionsKeepCountsOffsetsAndBoundsAtRuntime(): nil
     local source = table.concat(
         {
             "local heap = table.Array",
@@ -2173,7 +2174,7 @@ function M.writeSpanPartitionsKeepCountsOffsetsAndBoundsAtRuntime()
     testAssert.eq(high, false, "split points beyond count raise")
 end
 
-function M.tecsShapedColumnsPartitionIntoCheckedNativeKernelInputs()
+function M.tecsShapedColumnsPartitionIntoCheckedNativeKernelInputs(): nil
     assertClean(
         table.concat(
             {
@@ -2208,7 +2209,7 @@ function M.tecsShapedColumnsPartitionIntoCheckedNativeKernelInputs()
     )
 end
 
-function M.borrowedCArrayIndexingStillNeedsABound()
+function M.borrowedCArrayIndexingStillNeedsABound(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -2220,7 +2221,7 @@ function M.borrowedCArrayIndexingStillNeedsABound()
     )
 end
 
-function M.aFixedCArrayAdmitsOnlyAStaticallyInBoundsIndex()
+function M.aFixedCArrayAdmitsOnlyAStaticallyInBoundsIndex(): nil
     assertClean(table.concat({"local bytes = ffi.new<uint8[4]>()", "bytes[3] = 1",}, "\n"))
     testAssert.eq(codes(table.concat({"local bytes = ffi.new<uint8[4]>()", "bytes[4] = 1",}, "\n")), "NUPP2604")
 end
@@ -2273,7 +2274,7 @@ local ITERATOR_BORROWS = table.concat(
     "\n"
 )
 
-function M.genericForBorrowsItsIteratorForEachBody()
+function M.genericForBorrowsItsIteratorForEachBody(): nil
     testAssert.eq(
         codes(
             ITERATOR_BORROWS .. table.concat(
@@ -2292,7 +2293,7 @@ function M.genericForBorrowsItsIteratorForEachBody()
     )
 end
 
-function M.genericForReleasesIterationBorrowsOnEveryExit()
+function M.genericForReleasesIterationBorrowsOnEveryExit(): nil
     assertClean(
         ITERATOR_BORROWS .. table.concat(
             {
@@ -2311,7 +2312,7 @@ function M.genericForReleasesIterationBorrowsOnEveryExit()
     )
 end
 
-function M.exclusiveIteratorResultsBlockSharedUseOfTheirRoot()
+function M.exclusiveIteratorResultsBlockSharedUseOfTheirRoot(): nil
     testAssert.eq(
         codes(
             ITERATOR_BORROWS .. table.concat(
@@ -2330,7 +2331,7 @@ function M.exclusiveIteratorResultsBlockSharedUseOfTheirRoot()
     )
 end
 
-function M.aBorrowedResultBlocksReleasingItsSource()
+function M.aBorrowedResultBlocksReleasingItsSource(): nil
     testAssert.eq(
         codes(
             POOL .. table.concat(
@@ -2342,7 +2343,7 @@ function M.aBorrowedResultBlocksReleasingItsSource()
     )
 end
 
-function M.aMethodResultCanBorrowTheReceiver()
+function M.aMethodResultCanBorrowTheReceiver(): nil
     testAssert.eq(
         codes(
             POOL .. table.concat(
@@ -2354,7 +2355,7 @@ function M.aMethodResultCanBorrowTheReceiver()
     )
 end
 
-function M.aBorrowedResultIsReleasedWithItsScope()
+function M.aBorrowedResultIsReleasedWithItsScope(): nil
     assertClean(
         POOL .. table.concat(
             {
@@ -2371,7 +2372,7 @@ function M.aBorrowedResultIsReleasedWithItsScope()
     )
 end
 
-function M.anElementCanBeBorrowedThroughAnAutomaticOwner()
+function M.anElementCanBeBorrowedThroughAnAutomaticOwner(): nil
     assertClean(
         POOL .. table.concat(
             {
@@ -2389,7 +2390,7 @@ function M.anElementCanBeBorrowedThroughAnAutomaticOwner()
     )
 end
 
-function M.aBorrowedResultCannotOutliveItsSource()
+function M.aBorrowedResultCannotOutliveItsSource(): nil
     testAssert.eq(
         codes(
             POOL .. table.concat(
@@ -2409,7 +2410,7 @@ function M.aBorrowedResultCannotOutliveItsSource()
     )
 end
 
-function M.borrowingAConsumedParameterIsRejected()
+function M.borrowingAConsumedParameterIsRejected(): nil
     testAssert.eq(
         codes(
             POOL .. table.concat(
@@ -2421,7 +2422,7 @@ function M.borrowingAConsumedParameterIsRejected()
     )
 end
 
-function M.borrowingSomethingThatIsNotAParameterIsRejected()
+function M.borrowingSomethingThatIsNotAParameterIsRejected(): nil
     testAssert.eq(
         codes(
             POOL .. table.concat(
@@ -2436,7 +2437,7 @@ end
 -- A borrow relation is linear flow information the way a preservation relation
 -- is: a callable that forgets one lets its caller lose the root and read what the
 -- source freed. Callable assignment therefore keeps the relation exactly.
-function M.aCallableSlotCannotForgetABorrowRelation()
+function M.aCallableSlotCannotForgetABorrowRelation(): nil
     testAssert.eq(
         codes(
             POOL .. table.concat(
@@ -2528,7 +2529,7 @@ local LAYERED = table.concat(
     "\n"
 )
 
-function M.anOwningResultCanRetainAnInputBorrow()
+function M.anOwningResultCanRetainAnInputBorrow(): nil
     assertClean(
         LAYERED .. table.concat(
             {"", "local sock = open_socket()", "local tls = open_tls(sock)", "own.drop(tls)", "own.drop(sock)",},
@@ -2537,7 +2538,7 @@ function M.anOwningResultCanRetainAnInputBorrow()
     )
 end
 
-function M.theHeldSourceCannotBeReleasedFirst()
+function M.theHeldSourceCannotBeReleasedFirst(): nil
     testAssert.eq(
         codes(
             LAYERED .. table.concat(
@@ -2551,7 +2552,7 @@ end
 
 -- Reverse automatic cleanup releases the session before the socket, which is exactly
 -- the order the borrow requires.
-function M.layeredResourcesHoldTogetherInAScope()
+function M.layeredResourcesHoldTogetherInAScope(): nil
     assertClean(
         LAYERED .. table.concat(
             {
@@ -2574,7 +2575,7 @@ end
 -- The relation used to be readable on the first result alone: a clause anywhere else
 -- was parsed and dropped, and the return then reported NUPP2608 with help naming the
 -- clause that was already written.
-function M.aBorrowedResultMayBeAnyResult()
+function M.aBorrowedResultMayBeAnyResult(): nil
     assertClean(
         POOL .. table.concat(
             {
@@ -2596,7 +2597,7 @@ function M.aBorrowedResultMayBeAnyResult()
 end
 
 -- The relation states one position, so it holds that position and no other.
-function M.aBorrowedResultHoldsOnlyItsOwnSlot()
+function M.aBorrowedResultHoldsOnlyItsOwnSlot(): nil
     testAssert.eq(
         codes(
             POOL .. table.concat(
@@ -2615,7 +2616,7 @@ function M.aBorrowedResultHoldsOnlyItsOwnSlot()
 end
 
 -- Results with different source sets are refused rather than losing a relation.
-function M.fixedResultsMayShareABorrowSource()
+function M.fixedResultsMayShareABorrowSource(): nil
     assertClean(
         POOL
         .. "\n"
@@ -2633,7 +2634,7 @@ print(left.items, right.items)
     )
 end
 
-function M.eachSharedBorrowedResultRetainsItsSource()
+function M.eachSharedBorrowedResultRetainsItsSource(): nil
     for _, used in ipairs({"left", "right"}) do
         testAssert.eq(
             codes(
@@ -2656,7 +2657,7 @@ print(]]
     end
 end
 
-function M.aSharedBorrowContractChecksEveryReturnedSource()
+function M.aSharedBorrowContractChecksEveryReturnedSource(): nil
     testAssert.eq(
         codes(
             POOL
@@ -2672,7 +2673,7 @@ print(pair)
     )
 end
 
-function M.aCallableCannotForgetOneOfItsSharedBorrowedResults()
+function M.aCallableCannotForgetOneOfItsSharedBorrowedResults(): nil
     testAssert.eq(
         codes(
             POOL
@@ -2689,7 +2690,7 @@ print(one)
     )
 end
 
-function M.sharedBorrowedSourcesAreASet()
+function M.sharedBorrowedSourcesAreASet(): nil
     assertClean(
         POOL
         .. "\n"
@@ -2702,7 +2703,7 @@ print(pair)
     )
 end
 
-function M.sharedBorrowedOwnersKeepTheirCleanupObligations()
+function M.sharedBorrowedOwnersKeepTheirCleanupObligations(): nil
     local source = POOL
         .. "\n"
         .. [[
@@ -2724,7 +2725,7 @@ left:close()
     testAssert.eq(codes(source .. "own.drop(owner)\nright:close()"), "NUPP2602")
 end
 
-function M.sharedBorrowedMethodsKeepBothResultLifetimes()
+function M.sharedBorrowedMethodsKeepBothResultLifetimes(): nil
     testAssert.eq(
         codes(
             POOL
@@ -2743,7 +2744,7 @@ print(right.items)
     )
 end
 
-function M.aSharedBorrowedFunctionTypePreservesBothLifetimes()
+function M.aSharedBorrowedFunctionTypePreservesBothLifetimes(): nil
     testAssert.eq(
         codes(
             POOL
@@ -2763,7 +2764,7 @@ print(right.items)
     )
 end
 
-function M.borrowedResultsCannotDeclareDifferentSources()
+function M.borrowedResultsCannotDeclareDifferentSources(): nil
     testAssert.eq(
         codes(
             POOL .. table.concat(
@@ -2783,7 +2784,7 @@ end
 
 -- A borrow in a later slot is still tied to its owner at the call site, so binding it
 -- and dropping the owner underneath it is caught where a first-slot borrow would be.
-function M.aLaterBorrowedResultStillOutlivesNothing()
+function M.aLaterBorrowedResultStillOutlivesNothing(): nil
     testAssert.eq(
         codes(
             POOL .. table.concat(
@@ -2809,7 +2810,7 @@ end
 -- result kept its qualifier and lost its source, so a call had nothing to tie the value
 -- to and handed back the raw one, which reported at the first dereference instead of at
 -- the method.
-function M.anInlineMethodsBorrowedResultKeepsItsSource()
+function M.anInlineMethodsBorrowedResultKeepsItsSource(): nil
     testAssert.eq(
         codes(
             POOL .. table.concat(
@@ -2837,7 +2838,7 @@ end
 
 -- The same method declared and defined apart, which always carried its source. Both
 -- spellings have to agree, since the difference is where the body is written.
-function M.aDeclaredMethodsBorrowedResultKeepsItsSource()
+function M.aDeclaredMethodsBorrowedResultKeepsItsSource(): nil
     testAssert.eq(
         codes(
             POOL .. table.concat(
@@ -2864,7 +2865,7 @@ function M.aDeclaredMethodsBorrowedResultKeepsItsSource()
     )
 end
 
-function M.aMethodReturningAPlainValueDoesNotBorrow()
+function M.aMethodReturningAPlainValueDoesNotBorrow(): nil
     assertClean(
         POOL .. table.concat(
             {
@@ -2882,7 +2883,7 @@ function M.aMethodReturningAPlainValueDoesNotBorrow()
     )
 end
 
-function M.anExplicitSourceStillWinsOverElision()
+function M.anExplicitSourceStillWinsOverElision(): nil
     testAssert.eq(
         codes(
             POOL .. table.concat(
@@ -2894,7 +2895,7 @@ function M.anExplicitSourceStillWinsOverElision()
     )
 end
 
-function M.aChainOfBorrowsStillHoldsTheRoot()
+function M.aChainOfBorrowsStillHoldsTheRoot(): nil
     testAssert.eq(
         codes(
             POOL .. table.concat(
@@ -2913,7 +2914,7 @@ function M.aChainOfBorrowsStillHoldsTheRoot()
     )
 end
 
-function M.aDerivedBorrowCannotOutliveItsIntermediate()
+function M.aDerivedBorrowCannotOutliveItsIntermediate(): nil
     testAssert.eq(
         codes(
             POOL .. table.concat(
@@ -2936,7 +2937,7 @@ function M.aDerivedBorrowCannotOutliveItsIntermediate()
     )
 end
 
-function M.aDerivedBorrowCannotBeStored()
+function M.aDerivedBorrowCannotBeStored(): nil
     testAssert.eq(
         codes(
             POOL .. table.concat(
@@ -2958,7 +2959,7 @@ end
 -- The declaration is the contract: a result declared `borrows p` may be
 -- derived through any number of intermediates, and the checker takes the
 -- annotation's word for what it roots at, exactly as it does for an owning result.
-function M.aBorrowMayBeDerivedThroughAnIntermediate()
+function M.aBorrowMayBeDerivedThroughAnIntermediate(): nil
     assertClean(
         POOL .. table.concat(
             {
@@ -2973,12 +2974,12 @@ function M.aBorrowMayBeDerivedThroughAnIntermediate()
     )
 end
 
-function M.liveDroppableOwnersAreDestroyedAutomatically()
+function M.liveDroppableOwnersAreDestroyedAutomatically(): nil
     testAssert.eq(codes(RESOURCE .. "\nlocal value = resource_new()"), "")
     testAssert.eq(codes(RESOURCE .. "\nresource_new()"), "NUPP2605")
 end
 
-function M.opaqueOwnersAreTransferOnly()
+function M.opaqueOwnersAreTransferOnly(): nil
     local opaque = table.concat(
         {
             "cdef function resource_new_c(): voidptr",
@@ -2993,7 +2994,7 @@ function M.opaqueOwnersAreTransferOnly()
     testAssert.eq(codes(opaque .. "\nlocal value = resource_new()\nown.drop(value)"), "NUPP2602")
 end
 
-function M.affineUsesItsExactCleanupFunction()
+function M.affineUsesItsExactCleanupFunction(): nil
     local source = table.concat(
         {
             "local calls = ''",
@@ -3025,7 +3026,7 @@ function M.affineUsesItsExactCleanupFunction()
     testAssert.eq(chunk(), "close", "default drop operation runs")
 end
 
-function M.anExplicitDropAfterACallIsASeparateStatement()
+function M.anExplicitDropAfterACallIsASeparateStatement(): nil
     local source = table.concat(
         {
             "local calls = ''",
@@ -3048,7 +3049,7 @@ function M.anExplicitDropAfterACallIsASeparateStatement()
     testAssert.eq(chunk(), "stop", "the terminal call runs once after another call statement")
 end
 
-function M.aCleanupFunctionCanBeConstrainedByAnInterface()
+function M.aCleanupFunctionCanBeConstrainedByAnInterface(): nil
     assertClean(
         table.concat(
             {
@@ -3070,7 +3071,7 @@ function M.aCleanupFunctionCanBeConstrainedByAnInterface()
     )
 end
 
-function M.ownedFieldsApplyToEveryOverload()
+function M.ownedFieldsApplyToEveryOverload(): nil
     assertClean(
         table.concat(
             {
@@ -3094,7 +3095,7 @@ end
 -- a misspelled method on an owned structural handle reported nothing at all. The
 -- terminal is still reached through the qualifier rather than found on the shape,
 -- which is why the cleanup's own name stays exempt.
-function M.aMisspelledMethodOnAnOwnedShapeIsReported()
+function M.aMisspelledMethodOnAnOwnedShapeIsReported(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -3132,7 +3133,7 @@ end
 -- A borrowed nominal took the owned-nominal exemption, so any method name on a
 -- `borrows` parameter checked clean and answered `any`. A borrow owns nothing and
 -- has no terminal to reach, so it answers only the record's own methods.
-function M.aMisspelledMethodOnABorrowedRecordIsReported()
+function M.aMisspelledMethodOnABorrowedRecordIsReported(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -3169,7 +3170,7 @@ function M.aMisspelledMethodOnABorrowedRecordIsReported()
 end
 
 -- A missing cleanup is anAffineResultNeedsOneCleanupOrExplicitTransferOnlyPolicy.
-function M.affineRejectsAnInexactCleanupFunction()
+function M.affineRejectsAnInexactCleanupFunction(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -3187,7 +3188,7 @@ function M.affineRejectsAnInexactCleanupFunction()
     )
 end
 
-function M.anAffineCleanupBindingMayNotBeReassigned()
+function M.anAffineCleanupBindingMayNotBeReassigned(): nil
     -- The terminal is part of the type's identity, so the name has to be that
     -- function wherever an owner is discharged. Reassigning it anywhere in the file
     -- would hijack every later cleanup, however the name read where the type was
@@ -3219,7 +3220,7 @@ function M.anAffineCleanupBindingMayNotBeReassigned()
     )
 end
 
-function M.aCallbackOnlyInvokedIsInferredScoped()
+function M.aCallbackOnlyInvokedIsInferredScoped(): nil
     -- A visible body that only ever calls its callback promises what `scoped` spells,
     -- and the promise reaches the call: a closure borrowing an owner may be handed
     -- to it, because the callback cannot outlive the call.
@@ -3275,7 +3276,7 @@ end
 -- A declared scoped callback was counted as invoked directly when the invocation
 -- sat inside a nested closure, which may be stored and run after the call has
 -- returned, so the borrow the callback carried outlived its owner.
-function M.aDeclaredScopedCallbackCannotEscapeThroughANestedClosure()
+function M.aDeclaredScopedCallbackCannotEscapeThroughANestedClosure(): nil
     local resource = table.concat(
         {
             "local record Res name: string end",
@@ -3340,7 +3341,7 @@ function M.aDeclaredScopedCallbackCannotEscapeThroughANestedClosure()
     )
 end
 
-function M.affineTerminalsMustTakeTheirResource()
+function M.affineTerminalsMustTakeTheirResource(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -3356,7 +3357,7 @@ function M.affineTerminalsMustTakeTheirResource()
     )
 end
 
-function M.ownershipQualifiersAndParameterModesAreTyped()
+function M.ownershipQualifiersAndParameterModesAreTyped(): nil
     assertClean(
         RESOURCE .. table.concat(
             {
@@ -3373,7 +3374,7 @@ function M.ownershipQualifiersAndParameterModesAreTyped()
     )
 end
 
-function M.readOnlyHelpersInferBorrowContracts()
+function M.readOnlyHelpersInferBorrowContracts(): nil
     assertClean(
         RESOURCE .. table.concat(
             {
@@ -3393,7 +3394,7 @@ function M.readOnlyHelpersInferBorrowContracts()
     )
 end
 
-function M.escapingHelpersCannotLaunderBorrows()
+function M.escapingHelpersCannotLaunderBorrows(): nil
     testAssert.eq(
         codes(
             RESOURCE .. table.concat(
@@ -3417,7 +3418,7 @@ function M.escapingHelpersCannotLaunderBorrows()
     )
 end
 
-function M.explicitBorrowContractsPinEscapeErrorsToTheBody()
+function M.explicitBorrowContractsPinEscapeErrorsToTheBody(): nil
     testAssert.eq(
         codes(
             RESOURCE .. table.concat(
@@ -3435,7 +3436,7 @@ function M.explicitBorrowContractsPinEscapeErrorsToTheBody()
     )
 end
 
-function M.sharedBorrowsPermitStableMutation()
+function M.sharedBorrowsPermitStableMutation(): nil
     assertClean(
         RESOURCE .. table.concat(
             {"", "local function rename(borrows value: resource*)", "   value.value = 1", "end",},
@@ -3444,7 +3445,7 @@ function M.sharedBorrowsPermitStableMutation()
     )
 end
 
-function M.exclusiveRequiresCallDurationExclusivity()
+function M.exclusiveRequiresCallDurationExclusivity(): nil
     testAssert.eq(
         codes(
             RESOURCE .. table.concat(
@@ -3509,7 +3510,7 @@ function M.exclusiveRequiresCallDurationExclusivity()
     )
 end
 
-function M.consumeMovesAndRejectsLaterUse()
+function M.consumeMovesAndRejectsLaterUse(): nil
     local source = RESOURCE .. table.concat(
         {"", "local value = resource_new()", "resource_free(value)", "print(value)",},
         "\n"
@@ -3521,7 +3522,7 @@ function M.consumeMovesAndRejectsLaterUse()
     assert(diags[1].help and diags[1].help:find("borrow", 1, true), "move diagnostic explains the alternative")
 end
 
-function M.movesInsideNarrowedBranchesReachTheOuterOwner()
+function M.movesInsideNarrowedBranchesReachTheOuterOwner(): nil
     testAssert.eq(
         codes(
             RESOURCE .. table.concat(
@@ -3540,7 +3541,7 @@ function M.movesInsideNarrowedBranchesReachTheOuterOwner()
     )
 end
 
-function M.nullableOwnersNarrowWithoutLosingOwnership()
+function M.nullableOwnersNarrowWithoutLosingOwnership(): nil
     assertClean(
         table.concat(
             {
@@ -3563,7 +3564,7 @@ function M.nullableOwnersNarrowWithoutLosingOwnership()
     )
 end
 
-function M.assignmentMovesAndProtectsLiveOwners()
+function M.assignmentMovesAndProtectsLiveOwners(): nil
     testAssert.eq(
         codes(
             RESOURCE .. table.concat(
@@ -3590,7 +3591,7 @@ function M.assignmentMovesAndProtectsLiveOwners()
     )
 end
 
-function M.ownershipCannotDisappearIntoRawAnnotations()
+function M.ownershipCannotDisappearIntoRawAnnotations(): nil
     testAssert.eq(
         codes(
             RESOURCE .. table.concat(
@@ -3602,7 +3603,7 @@ function M.ownershipCannotDisappearIntoRawAnnotations()
     )
 end
 
-function M.ownershipQualifiersSupportManagedValuesButPinsRequirePointers()
+function M.ownershipQualifiersSupportManagedValuesButPinsRequirePointers(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -3617,7 +3618,7 @@ function M.ownershipQualifiersSupportManagedValuesButPinsRequirePointers()
     testAssert.eq(codes("local value: pinned(boolean)"), "NUPP2602")
 end
 
-function M.liveBorrowPreventsMoveUntilScopeEnds()
+function M.liveBorrowPreventsMoveUntilScopeEnds(): nil
     testAssert.eq(
         codes(
             RESOURCE .. table.concat(
@@ -3651,7 +3652,7 @@ function M.liveBorrowPreventsMoveUntilScopeEnds()
     )
 end
 
-function M.borrowedValuesCannotEscape()
+function M.borrowedValuesCannotEscape(): nil
     local returned = RESOURCE .. table.concat(
         {"", "local function bad(borrows value: resource*): resource*", "   return value", "end",},
         "\n"
@@ -3673,7 +3674,7 @@ function M.borrowedValuesCannotEscape()
     testAssert.eq(codes(stored), "NUPP2603")
 end
 
-function M.aBorrowingClosureCannotEraseProvenanceOnReturn()
+function M.aBorrowingClosureCannotEraseProvenanceOnReturn(): nil
     local got = codes(
         RESOURCE .. table.concat(
             {
@@ -3690,7 +3691,7 @@ function M.aBorrowingClosureCannotEraseProvenanceOnReturn()
     testAssert.eq(got, "NUPP2608")
 end
 
-function M.rawReconstructionRequiresUnsafe()
+function M.rawReconstructionRequiresUnsafe(): nil
     testAssert.eq(
         codes(
             RESOURCE
@@ -3729,7 +3730,7 @@ function M.rawReconstructionRequiresUnsafe()
     )
 end
 
-function M.unsafeDoesNotSuppressOwnershipObligations()
+function M.unsafeDoesNotSuppressOwnershipObligations(): nil
     testAssert.eq(
         codes(
             RESOURCE .. table.concat(
@@ -3765,7 +3766,7 @@ function M.unsafeDoesNotSuppressOwnershipObligations()
     )
 end
 
-function M.bodyfulBorrowContractsNeedProvenanceProof()
+function M.bodyfulBorrowContractsNeedProvenanceProof(): nil
     testAssert.eq(
         codes(
             RESOURCE .. table.concat(
@@ -3782,7 +3783,7 @@ function M.bodyfulBorrowContractsNeedProvenanceProof()
     )
 end
 
-function M.borrowFromRestoresOpaqueProvenanceExplicitly()
+function M.borrowFromRestoresOpaqueProvenanceExplicitly(): nil
     assertClean(
         RESOURCE .. table.concat(
             {
@@ -3812,7 +3813,7 @@ function M.borrowFromRestoresOpaqueProvenanceExplicitly()
     )
 end
 
-function M.borrowedResultsCanNameMultipleSources()
+function M.borrowedResultsCanNameMultipleSources(): nil
     local source = RESOURCE .. table.concat(
         {
             "",
@@ -3861,7 +3862,7 @@ function M.borrowedResultsCanNameMultipleSources()
     )
 end
 
-function M.affineRecordsDropOwnedFieldsInReverseOrder()
+function M.affineRecordsDropOwnedFieldsInReverseOrder(): nil
     local source = table.concat(
         {
             "local calls = ''",
@@ -3891,7 +3892,7 @@ function M.affineRecordsDropOwnedFieldsInReverseOrder()
     testAssert.eq(chunk(), "ba", "fields close in reverse declaration order")
 end
 
-function M.affineRecordsTrackPartialFieldMoves()
+function M.affineRecordsTrackPartialFieldMoves(): nil
     assertClean(
         table.concat(
             {
@@ -3932,7 +3933,7 @@ function M.affineRecordsTrackPartialFieldMoves()
     )
 end
 
-function M.customDropOperationsMustDischargeEveryOwnedField()
+function M.customDropOperationsMustDischargeEveryOwnedField(): nil
     local prefix = table.concat(
         {
             "local record Res end",
@@ -3977,7 +3978,7 @@ function M.customDropOperationsMustDischargeEveryOwnedField()
     )
 end
 
-function M.contextualCleanupUsesExplicitOwnerFields()
+function M.contextualCleanupUsesExplicitOwnerFields(): nil
     local source = table.concat(
         {
             "local released = ''",
@@ -4012,7 +4013,7 @@ function M.contextualCleanupUsesExplicitOwnerFields()
     testAssert.eq(chunk(), "frame:buffer", "the drop operation reads its explicit context")
 end
 
-function M.rawCoroutinesCannotSuspendTemporalObligations()
+function M.rawCoroutinesCannotSuspendTemporalObligations(): nil
     testAssert.eq(
         codes(
             RESOURCE .. table.concat(
@@ -4047,7 +4048,7 @@ function M.rawCoroutinesCannotSuspendTemporalObligations()
     assertClean(table.concat({"local function pause()", "   coroutine.yield()", "end",}, "\n"))
 end
 
-function M.aRawYieldThroughAChainOfAliasesIsRefused()
+function M.aRawYieldThroughAChainOfAliasesIsRefused(): nil
     testAssert.eq(
         codes(
             RESOURCE .. table.concat(
@@ -4068,7 +4069,7 @@ function M.aRawYieldThroughAChainOfAliasesIsRefused()
     )
 end
 
-function M.aRawYieldThroughAHelperIsRefused()
+function M.aRawYieldThroughAHelperIsRefused(): nil
     -- The helper is where the yield is written; the obligation is live at its
     -- caller. Nobody is responsible for the abandoned continuation either way, so
     -- the helper's summary answers for the call, one hop or several away.
@@ -4103,7 +4104,7 @@ function M.aRawYieldThroughAHelperIsRefused()
     )
 end
 
-function M.aHandledSuspensionThroughAHelperIsAllowed()
+function M.aHandledSuspensionThroughAHelperIsAllowed(): nil
     -- A handler took the resume and the cancellation, so a helper that parks the
     -- handled way is not a raw yield however far away it is.
     assertClean(
@@ -4128,7 +4129,7 @@ function M.aHandledSuspensionThroughAHelperIsAllowed()
     )
 end
 
-function M.aYieldWrittenUnderUnsafeIsTheAuthorsToAnswerFor()
+function M.aYieldWrittenUnderUnsafeIsTheAuthorsToAnswerFor(): nil
     -- `@unsafe do` is where the author takes over a guarantee the checker cannot
     -- see: a driver that forwards a nested thread's park to whoever resumes it
     -- yields raw because that is what forwarding is, and its callers keep their
@@ -4156,7 +4157,7 @@ function M.aYieldWrittenUnderUnsafeIsTheAuthorsToAnswerFor()
     )
 end
 
-function M.aRawYieldThroughABoundFunctionIsRefused()
+function M.aRawYieldThroughABoundFunctionIsRefused(): nil
     -- `local y = coroutine.yield` binds the function rather than the table, and a
     -- call through that name, or a name bound to it in turn, is the same raw yield.
     testAssert.eq(
@@ -4213,7 +4214,7 @@ function M.aRawYieldThroughABoundFunctionIsRefused()
     )
 end
 
-function M.rebindingTheNameToItselfIsStillTheLibrary()
+function M.rebindingTheNameToItselfIsStillTheLibrary(): nil
     -- `local coroutine = coroutine` reads the outer binding and rebinds the name, so
     -- resolving that name afterwards can answer with the binding being made. The
     -- initializer's own token still points at what it read, which is what tells them
@@ -4241,7 +4242,7 @@ end
 -- `out` parameter writes, and `Success<T, N>` on the return saying which status
 -- means those slots hold values. The ABI is unchanged -- the wrapper says who
 -- discharges the value, not how it is passed.
-function M.cdefOwnedOutputsBecomeLuaReturns()
+function M.cdefOwnedOutputsBecomeLuaReturns(): nil
     local source = table.concat(
         {
             "cdef function free(takes value: voidptr)",
@@ -4271,7 +4272,7 @@ function M.cdefOwnedOutputsBecomeLuaReturns()
     testAssert.eq(failed, true, "failed output is nil")
 end
 
-function M.ignoredOwnedOutputsAreRejected()
+function M.ignoredOwnedOutputsAreRejected(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -4291,7 +4292,7 @@ end
 -- `Failure<T, N>` is the other direction: every status but N means the outputs
 -- hold values. One statement on the return covers both of them, where two
 -- contracts could disagree about the same call.
-function M.multipleOwnedOutputsPreserveCAndLuaOrder()
+function M.multipleOwnedOutputsPreserveCAndLuaOrder(): nil
     local source = table.concat(
         {
             "cdef function free(takes value: voidptr)",
@@ -4310,7 +4311,7 @@ end
 
 -- An owning C return is the same statement in the same place: the wrapper is on
 -- the result type, so a caller's obligation begins where the pointer arrives.
-function M.cdefReturnsMayOwnTheirResult()
+function M.cdefReturnsMayOwnTheirResult(): nil
     assertClean(
         table.concat(
             {
@@ -4338,7 +4339,7 @@ function M.cdefReturnsMayOwnTheirResult()
 end
 
 -- A status wrapper is about a C call's outputs, so it says nothing anywhere else.
-function M.statusWrappersBelongOnACdefReturn()
+function M.statusWrappersBelongOnACdefReturn(): nil
     testAssert.eq(
         codes(table.concat({"local function make(): Success<integer, 0>", "   return 0", "end", "return make",}, "\n")),
         "NUPP2602"
@@ -4349,7 +4350,7 @@ end
 -- raises, which is right for one and wrong for a list: the steps after the
 -- failure are obligations of their own. This is the contract automatic
 -- destruction and resource sets already keep, reached from a terminal.
-function M.attemptAllRunsEveryStepAfterAFailure()
+function M.attemptAllRunsEveryStepAfterAFailure(): nil
     local invocations = {"   own.attemptall(value, stop, release)"}
     for index, invocation in ipairs(invocations) do
         local source = table.concat(
@@ -4389,7 +4390,7 @@ end
 
 -- A step that consumes the value leaves every later one running on something
 -- already released, so only the last may take it.
-function M.onlyTheFinalAttemptAllOperationMayTakeTheValue()
+function M.onlyTheFinalAttemptAllOperationMayTakeTheValue(): nil
     local declaration = table.concat(
         {
             "local record Resource id: integer end",
@@ -4423,7 +4424,7 @@ function M.onlyTheFinalAttemptAllOperationMayTakeTheValue()
     )
 end
 
-function M.cdefBorrowedOutputsTrackTheirInputOwner()
+function M.cdefBorrowedOutputsTrackTheirInputOwner(): nil
     local declarations = table.concat(
         {
             "cdef function free(takes value: voidptr)",
@@ -4453,7 +4454,7 @@ function M.cdefBorrowedOutputsTrackTheirInputOwner()
     )
 end
 
-function M.cdefBorrowedOutputSourcesMustBeSharedInputs()
+function M.cdefBorrowedOutputSourcesMustBeSharedInputs(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -4465,14 +4466,14 @@ function M.cdefBorrowedOutputSourcesMustBeSharedInputs()
     )
 end
 
-function M.cdefBorrowRelationsBelongOnOutputs()
+function M.cdefBorrowRelationsBelongOnOutputs(): nil
     testAssert.eq(
         codes(table.concat({"cdef function get_view(borrows owner: voidptr borrows (owner)): int32",}, "\n")),
         "NUPP2602"
     )
 end
 
-function M.cdefBorrowedOutputsMayNameSeveralSharedInputs()
+function M.cdefBorrowedOutputsMayNameSeveralSharedInputs(): nil
     local declarations = table.concat(
         {
             "cdef function free(takes value: voidptr)",
@@ -4515,7 +4516,7 @@ function M.cdefBorrowedOutputsMayNameSeveralSharedInputs()
     )
 end
 
-function M.stringDerivedPointersCannotEscape()
+function M.stringDerivedPointersCannotEscape(): nil
     testAssert.eq(
         codes(
             table.concat({"local text = 'hello'", "local pointer = ffi.cast<cstring>(text)", "return pointer",}, "\n")
@@ -4541,7 +4542,7 @@ function M.stringDerivedPointersCannotEscape()
     )
 end
 
-function M.callbackPointersRequireUnsafe()
+function M.callbackPointersRequireUnsafe(): nil
     testAssert.eq(codes("local cb = ffi.cast<voidptr>(function() end)"), "NUPP2604")
     -- Inside `unsafe` the cast is permitted.
     local permitted = table.concat(
@@ -4557,7 +4558,7 @@ function M.callbackPointersRequireUnsafe()
     assertClean(permitted)
 end
 
-function M.rawPointerAccessRequiresUnsafe()
+function M.rawPointerAccessRequiresUnsafe(): nil
     local declarations = table.concat(
         {"cdef struct RawBox", "   value: int32", "end", "local pointer = ffi.cast<RawBox*>(1)",},
         "\n"
@@ -4566,7 +4567,7 @@ function M.rawPointerAccessRequiresUnsafe()
     assertClean(declarations .. table.concat({"", "@unsafe do", "   print(pointer.value)", "end",}, "\n"))
 end
 
-function M.rawPointerCallsRequireUnsafeOrAContract()
+function M.rawPointerCallsRequireUnsafeOrAContract(): nil
     local source = table.concat(
         {"cdef function opaque_use(value: voidptr)", "local pointer = ffi.cast<voidptr>(1)",},
         "\n"
@@ -4586,7 +4587,7 @@ function M.rawPointerCallsRequireUnsafeOrAContract()
     )
 end
 
-function M.inferredBorrowsPermitSharedMutation()
+function M.inferredBorrowsPermitSharedMutation(): nil
     assertClean(
         table.concat(
             {
@@ -4602,7 +4603,7 @@ function M.inferredBorrowsPermitSharedMutation()
     )
 end
 
-function M.pinsProveAndAnchorManagedPointers()
+function M.pinsProveAndAnchorManagedPointers(): nil
     local result, diags = checked(
         table.concat(
             {
@@ -4722,7 +4723,7 @@ function M.pinsProveAndAnchorManagedPointers()
     )
 end
 
-function M.retainedPinsMustFollowReleaseContracts()
+function M.retainedPinsMustFollowReleaseContracts(): nil
     local prelude = table.concat(
         {
             "cdef function remember(retains value: cstring)",
@@ -4755,7 +4756,7 @@ function M.retainedPinsMustFollowReleaseContracts()
     )
 end
 
-function M.rawTransferAndDropAreStaticAndDeterministic()
+function M.rawTransferAndDropAreStaticAndDeterministic(): nil
     local source = table.concat(
         {
             "cdef function free(takes value: voidptr)",
@@ -4781,7 +4782,7 @@ function M.rawTransferAndDropAreStaticAndDeterministic()
     testAssert.eq(chunk(), true, "raw transfer runs without a double free")
 end
 
-function M.sameSpelledCleanupBindingsKeepDistinctReferences()
+function M.sameSpelledCleanupBindingsKeepDistinctReferences(): nil
     local source = table.concat(
         {
             "local calls = ''",
@@ -4809,7 +4810,7 @@ function M.sameSpelledCleanupBindingsKeepDistinctReferences()
     testAssert.eq(chunk(), "ab", "each contract kept its resolved binding")
 end
 
-function M.consumingCFunctionsNeedNoRuntimeDetachment()
+function M.consumingCFunctionsNeedNoRuntimeDetachment(): nil
     local source = table.concat(
         {
             "cdef function free(takes value: voidptr)",
@@ -4835,7 +4836,7 @@ end
 -- resolved through an open table as `any`, and every annotation on it was
 -- accepted and then meant nothing. An owning result is how that was noticed: the
 -- obligation simply never existed.
-function M.aQualifiedFunctionCarriesAnAutomaticallyDischargedOwnedContract()
+function M.aQualifiedFunctionCarriesAnAutomaticallyDischargedOwnedContract(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -4858,7 +4859,7 @@ function M.aQualifiedFunctionCarriesAnAutomaticallyDischargedOwnedContract()
     )
 end
 
-function M.aFunctionValuedFieldCanDeclareAnOwningProducer()
+function M.aFunctionValuedFieldCanDeclareAnOwningProducer(): nil
     assertClean(
         table.concat(
             {
@@ -4887,7 +4888,7 @@ local MIGRATABLE_SESSION = table.concat(
     },
     "\n"
 )
-function M.ownedBorrowingCallableFieldKeepsItsDischargeObligation()
+function M.ownedBorrowingCallableFieldKeepsItsDischargeObligation(): nil
     assertClean(
         table.concat(
             {
@@ -4906,7 +4907,7 @@ end
 
 -- The same fix without the ownership: a qualified function is a typed function,
 -- so its argument and its result are checked at the call.
-function M.aQualifiedFunctionIsTypedAtItsCallSite()
+function M.aQualifiedFunctionIsTypedAtItsCallSite(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -4925,7 +4926,7 @@ function M.aQualifiedFunctionIsTypedAtItsCallSite()
     )
 end
 
-function M.aQualifiedFunctionAcquiresIntoAnAutomaticLocal()
+function M.aQualifiedFunctionAcquiresIntoAnAutomaticLocal(): nil
     assertClean(
         table.concat(
             {
@@ -4952,7 +4953,7 @@ end
 -- Every intrinsic is spelled bare or qualified with `nupp.`, and the two mean
 -- the same thing: same diagnostics, same lowering.
 
-function M.remainingOwnershipHelpersAnswerToTheirQualifiedSpelling()
+function M.remainingOwnershipHelpersAnswerToTheirQualifiedSpelling(): nil
     assertClean(
         table.concat(
             {
@@ -4989,7 +4990,7 @@ function M.remainingOwnershipHelpersAnswerToTheirQualifiedSpelling()
     )
 end
 
-function M.aBindingNamedOwnShadowsTheQualifiedSpelling()
+function M.aBindingNamedOwnShadowsTheQualifiedSpelling(): nil
     -- The intrinsic is reached through the compiler's `own` root, so a local of
     -- that name means what the program says it means, as any other name would.
     assertClean(
@@ -5009,7 +5010,7 @@ function M.aBindingNamedOwnShadowsTheQualifiedSpelling()
     )
 end
 
-function M.aDropInABodyGivesItsParameterTheTakesMode()
+function M.aDropInABodyGivesItsParameterTheTakesMode(): nil
     -- Parameter modes are read out of a body before the names in it resolve, so
     -- `own.drop` has to be recognized by its spelling alone. Without that the
     -- helper below infers a plain parameter and the double release goes
@@ -5047,7 +5048,7 @@ local CLOSURE_RESOURCE = table.concat(
     "\n"
 )
 
-function M.aTakingClosureMovesItsCaptureAndIsSingleShot()
+function M.aTakingClosureMovesItsCaptureAndIsSingleShot(): nil
     testAssert.eq(
         codes(
             CLOSURE_RESOURCE .. table.concat(
@@ -5069,7 +5070,7 @@ function M.aTakingClosureMovesItsCaptureAndIsSingleShot()
     )
 end
 
-function M.aCalledTakingClosureCleansItsCapture()
+function M.aCalledTakingClosureCleansItsCapture(): nil
     local source = CLOSURE_RESOURCE .. table.concat(
         {
             "",
@@ -5091,7 +5092,7 @@ function M.aCalledTakingClosureCleansItsCapture()
     testAssert.eq(calls, 1, "a called closure releases its capture once")
 end
 
-function M.aTakingClosureOverAnOwnedParameterGenerates()
+function M.aTakingClosureOverAnOwnedParameterGenerates(): nil
     -- The parameter's move is recorded before the body's cleanup planning replaces
     -- the local, so the capture's move can name an owner no region tracks. That
     -- lookup once fell back to the region itself and wrote the table into the code.
@@ -5117,7 +5118,7 @@ function M.aTakingClosureOverAnOwnedParameterGenerates()
     testAssert.eq(calls, 1, "the closure releases the parameter it took once")
 end
 
-function M.anUncalledTakingClosureCleansItsCapture()
+function M.anUncalledTakingClosureCleansItsCapture(): nil
     local source = CLOSURE_RESOURCE .. table.concat(
         {
             "",
@@ -5138,7 +5139,7 @@ function M.anUncalledTakingClosureCleansItsCapture()
     testAssert.eq(chunk(), 1, "an uncalled closure releases its capture once")
 end
 
-function M.aBorrowingClosureKeepsItsSourceLive()
+function M.aBorrowingClosureKeepsItsSourceLive(): nil
     testAssert.eq(
         codes(
             CLOSURE_RESOURCE .. table.concat(
@@ -5159,7 +5160,7 @@ function M.aBorrowingClosureKeepsItsSourceLive()
     )
 end
 
-function M.aBorrowingClosureEndsItsBorrowWithItsScope()
+function M.aBorrowingClosureEndsItsBorrowWithItsScope(): nil
     assertClean(
         CLOSURE_RESOURCE .. table.concat(
             {
@@ -5178,7 +5179,7 @@ function M.aBorrowingClosureEndsItsBorrowWithItsScope()
     )
 end
 
-function M.borrowedClosureTypesNameTheirSiblingSource()
+function M.borrowedClosureTypesNameTheirSiblingSource(): nil
     assertClean(
         CLOSURE_RESOURCE .. table.concat(
             {
@@ -5193,7 +5194,7 @@ function M.borrowedClosureTypesNameTheirSiblingSource()
     )
 end
 
-function M.aResultAnnotatedClosureInfersItsBorrowCapture()
+function M.aResultAnnotatedClosureInfersItsBorrowCapture(): nil
     assertClean(
         CLOSURE_RESOURCE .. table.concat(
             {
@@ -5212,7 +5213,7 @@ function M.aResultAnnotatedClosureInfersItsBorrowCapture()
     )
 end
 
-function M.resultAnnotatedClosuresComposeTakingAndBorrowedCaptures()
+function M.resultAnnotatedClosuresComposeTakingAndBorrowedCaptures(): nil
     assertClean(
         CLOSURE_RESOURCE .. table.concat(
             {
@@ -5230,7 +5231,7 @@ function M.resultAnnotatedClosuresComposeTakingAndBorrowedCaptures()
     )
 end
 
-function M.aTakingClosureReturnNeedsANameableAffineAnnotation()
+function M.aTakingClosureReturnNeedsANameableAffineAnnotation(): nil
     testAssert.eq(
         codes(
             CLOSURE_RESOURCE .. table.concat(
@@ -5252,7 +5253,7 @@ function M.aTakingClosureReturnNeedsANameableAffineAnnotation()
     )
 end
 
-function M.aTakesCallbackCannotEraseBorrowedClosureProvenance()
+function M.aTakesCallbackCannotEraseBorrowedClosureProvenance(): nil
     testAssert.eq(
         codes(
             CLOSURE_RESOURCE .. table.concat(
@@ -5276,7 +5277,7 @@ function M.aTakesCallbackCannotEraseBorrowedClosureProvenance()
     )
 end
 
-function M.pcallConsumesATakingClosure()
+function M.pcallConsumesATakingClosure(): nil
     local source = CLOSURE_RESOURCE .. table.concat(
         {
             "",
@@ -5298,7 +5299,7 @@ function M.pcallConsumesATakingClosure()
     testAssert.eq(calls, 1, "pcall's invoked closure releases its capture")
 end
 
-function M.aRepeatableParameterCannotReceiveATakingClosure()
+function M.aRepeatableParameterCannotReceiveATakingClosure(): nil
     local declarations = CLOSURE_RESOURCE .. table.concat(
         {
             "",
@@ -5365,7 +5366,7 @@ end
 -- A closure captured from an enclosing function is seen through a borrow, and the
 -- call path let a borrowed function through, so a nested closure invoked a taking
 -- closure as often as it was itself invoked while the owner still held it.
-function M.aCapturedTakingClosureCannotBeInvokedThroughABorrow()
+function M.aCapturedTakingClosureCannotBeInvokedThroughABorrow(): nil
     local taking = CLOSURE_RESOURCE .. table.concat(
         {
             "",
@@ -5438,7 +5439,7 @@ function M.aCapturedTakingClosureCannotBeInvokedThroughABorrow()
     )
 end
 
-function M.raceDropsATakingLoserThatWasNeverEntered()
+function M.raceDropsATakingLoserThatWasNeverEntered(): nil
     local source = CLOSURE_RESOURCE .. table.concat(
         {
             "",
@@ -5470,7 +5471,7 @@ function M.raceDropsATakingLoserThatWasNeverEntered()
     testAssert.eq(calls, 2, "race cleaned both the winner and unentered loser")
 end
 
-function M.raceAcceptsBorrowedClosuresWithoutRetainingThem()
+function M.raceAcceptsBorrowedClosuresWithoutRetainingThem(): nil
     assertClean(
         CLOSURE_RESOURCE .. table.concat(
             {
@@ -5493,7 +5494,7 @@ end
 -- A task scope is a Closeable: its block closes it on the way out, and `own.drop`
 -- closes one held in an ordinary local early, settling its children there rather
 -- than where the block ends.
-function M.aTaskScopeClosesThroughItsScopeAndThroughDrop()
+function M.aTaskScopeClosesThroughItsScopeAndThroughDrop(): nil
     local order = runGenerated(
         table.concat(
             {
@@ -5520,7 +5521,7 @@ end
 
 -- A scope's bound is a duration, named with its unit like every other one in the
 -- runtime; `tasks.deadline()` is the absolute instant it becomes.
-function M.aTaskScopeTakesItsTimeoutInMilliseconds()
+function M.aTaskScopeTakesItsTimeoutInMilliseconds(): nil
     assertClean(
         "local tasks = require(\"coroutine\")\ndo local scope = tasks.scope(limit = 2, timeoutms = 5) ;\n   print(scope)\nend"
     )
@@ -5532,7 +5533,7 @@ end
 
 -- `gather` takes the same two contracts `race` does: a borrowed family runs and is
 -- left with its owner, and an owned family is called or dropped exactly once.
-function M.gatherCallsEveryTakingBranchOnce()
+function M.gatherCallsEveryTakingBranchOnce(): nil
     local source = CLOSURE_RESOURCE .. table.concat(
         {
             "",
@@ -5561,7 +5562,7 @@ function M.gatherCallsEveryTakingBranchOnce()
     testAssert.eq(calls, 2, "gather cleaned both taking branches")
 end
 
-function M.gatherAcceptsBorrowedClosuresWithoutRetainingThem()
+function M.gatherAcceptsBorrowedClosuresWithoutRetainingThem(): nil
     assertClean(
         CLOSURE_RESOURCE .. table.concat(
             {
@@ -5600,7 +5601,7 @@ local DROPPING_RECORD = table.concat(
     "\n"
 )
 
-function M.anOwnedResultUsesTheTypesStructuralDropOperation()
+function M.anOwnedResultUsesTheTypesStructuralDropOperation(): nil
     assertClean(
         DROPPING_RECORD .. table.concat(
             {
@@ -5618,7 +5619,7 @@ function M.anOwnedResultUsesTheTypesStructuralDropOperation()
     )
 end
 
-function M.anOwnedResultUsesALaterQualifiedStructuralDropOperation()
+function M.anOwnedResultUsesALaterQualifiedStructuralDropOperation(): nil
     local source = table.concat(
         {
             "local m = {}",
@@ -5649,7 +5650,7 @@ function M.anOwnedResultUsesALaterQualifiedStructuralDropOperation()
     )
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/src"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/src"))
     local path = dir .. "/src/main.nupp"
     local file = assert(io.open(path, "wb"))
     file:write(source)
@@ -5657,14 +5658,14 @@ function M.anOwnedResultUsesALaterQualifiedStructuralDropOperation()
     local project = envMod.new(dir, {config = {include = {"src"}}})
     local result = parser.parse(source, path)
     local diags = check.check(result, path, project)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
     local chunk, loadErr = program.load(result, "ownership-qualified-order")
     assert(chunk, tostring(loadErr))
     assert(chunk())
 end
 
-function M.anOwnedResultCanNameAQualifiedFreeTerminal()
+function M.anOwnedResultCanNameAQualifiedFreeTerminal(): nil
     local source = table.concat(
         {
             "local m = {}",
@@ -5699,7 +5700,7 @@ function M.anOwnedResultCanNameAQualifiedFreeTerminal()
     testAssert.eq(module.closed, 1, "the qualified terminal is registered and runs")
 end
 
-function M.aTransferFieldDoesNotInvokeItsValuesStructuralDropOperation()
+function M.aTransferFieldDoesNotInvokeItsValuesStructuralDropOperation(): nil
     assertClean(
         table.concat(
             {
@@ -5727,7 +5728,7 @@ function M.aTransferFieldDoesNotInvokeItsValuesStructuralDropOperation()
     )
 end
 
-function M.anAffineResultNeedsOneCleanupOrExplicitTransferOnlyPolicy()
+function M.anAffineResultNeedsOneCleanupOrExplicitTransferOnlyPolicy(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -5755,7 +5756,7 @@ function M.anAffineResultNeedsOneCleanupOrExplicitTransferOnlyPolicy()
     )
 end
 
-function M.anOwnedResultCannotSilentlyDiscardExtraTerminals()
+function M.anOwnedResultCannotSilentlyDiscardExtraTerminals(): nil
     local _, diagnostics = checked(
         table.concat(
             {
@@ -5770,7 +5771,7 @@ function M.anOwnedResultCannotSilentlyDiscardExtraTerminals()
     testAssert.eq(diagnostics[1].code, "NUPP2421")
 end
 
-function M.anOwnedNonFirstResultIsDestroyedAtItsScope()
+function M.anOwnedNonFirstResultIsDestroyedAtItsScope(): nil
     local source = DROPPING_RECORD .. table.concat(
         {
             "",
@@ -5801,7 +5802,7 @@ end
 -- interned identity of every owned type discharged by it. Deriving it from a byte
 -- offset moved it whenever unrelated text above the declaration moved, so a type
 -- built after an edit stopped matching the same type read from the cache.
-function M.aCleanupKeyDoesNotMoveWithTextAboveIt()
+function M.aCleanupKeyDoesNotMoveWithTextAboveIt(): nil
     local body = table.concat(
         {
             "local function use(): integer",
@@ -5815,12 +5816,12 @@ function M.aCleanupKeyDoesNotMoveWithTextAboveIt()
         "\n"
     )
 
-    local function keysOf(source)
+    local function keysOf(source: any): ...any
         local result, diags = checked(source)
         testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
         local found, seen = {}, {}
 
-        local function walk(node)
+        local function walk(node: any): any
             if type(node) ~= "table" or seen[node] then
                 return
             end
@@ -5849,7 +5850,7 @@ end
 
 -- A terminal named only in a type still has to publish the function before a
 -- top-level owner can leave the module scope and ask the lazy resolver for it.
-function M.cleanupForwardsArgumentsWithProtectedCalls()
+function M.cleanupForwardsArgumentsWithProtectedCalls(): nil
     local result, diagnostics = checked(
         [[
 local record Resource
@@ -5875,7 +5876,7 @@ return run()
     testAssert.eq(program.run(result, "portablecleanup"), 7)
 end
 
-function M.inlineTerminalsRegisterTheirRuntimeOwner()
+function M.inlineTerminalsRegisterTheirRuntimeOwner(): nil
     local result, diagnostics = checked(
         [[
 local closed = 0
@@ -5898,7 +5899,7 @@ return closed
     testAssert.eq(program.run(result, "inlinecleanup"), 1)
 end
 
-function M.importedTerminalsRegisterTheirDeclaringModulesLocalName()
+function M.importedTerminalsRegisterTheirDeclaringModulesLocalName(): nil
     local environment = envMod.new(os.tmpname(), {cache = false})
     local declarationPath = "cleanupcontract.nupp"
     local declaration = parser.parse(
@@ -5945,7 +5946,7 @@ return true
     assert(ok, problem)
 end
 
-function M.aTerminalNamedInATypeIsRegisteredAtItsDeclaration()
+function M.aTerminalNamedInATypeIsRegisteredAtItsDeclaration(): nil
     local source = table.concat(
         {
             "cdef function malloc(size: uint64): voidptr",
@@ -5965,7 +5966,7 @@ function M.aTerminalNamedInATypeIsRegisteredAtItsDeclaration()
     testAssert.eq(answer, true, "the top-level owner was not discharged")
 end
 
-function M.closeableTypesCarryAnInherentCloseObligation()
+function M.closeableTypesCarryAnInherentCloseObligation(): nil
     assertClean(
         table.concat(
             {
@@ -5981,7 +5982,7 @@ function M.closeableTypesCarryAnInherentCloseObligation()
     )
 end
 
-function M.affineOfAnAffineInterfaceSelectsItsInherentTerminal()
+function M.affineOfAnAffineInterfaceSelectsItsInherentTerminal(): nil
     assertClean(
         table.concat(
             {
@@ -6004,7 +6005,7 @@ function M.affineOfAnAffineInterfaceSelectsItsInherentTerminal()
     )
 end
 
-function M.constructorsMayInitializeCloseableFields()
+function M.constructorsMayInitializeCloseableFields(): nil
     assertClean(
         table.concat(
             {
@@ -6026,7 +6027,7 @@ function M.constructorsMayInitializeCloseableFields()
     )
 end
 
-function M.consumingAggregatesMayForwardTheWholeOwner()
+function M.consumingAggregatesMayForwardTheWholeOwner(): nil
     assertClean(
         table.concat(
             {
@@ -6050,7 +6051,7 @@ function M.consumingAggregatesMayForwardTheWholeOwner()
     )
 end
 
-function M.aggregatesOwnTheAffineMemberActuallyStoredInAUnionField()
+function M.aggregatesOwnTheAffineMemberActuallyStoredInAUnionField(): nil
     local source = table.concat(
         {
             "local calls = ''",
@@ -6081,7 +6082,7 @@ function M.aggregatesOwnTheAffineMemberActuallyStoredInAUnionField()
     testAssert.eq(chunk(), "r", "only the affine union member is closed")
 end
 
-function M.affineInterfacesRequireOneValidTerminal()
+function M.affineInterfacesRequireOneValidTerminal(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -6113,7 +6114,7 @@ function M.affineInterfacesRequireOneValidTerminal()
     assert(conflicts:find("NUPP2615", 1, true), conflicts)
 end
 
-function M.taskHandlesRemainRootedInTheirScope()
+function M.taskHandlesRemainRootedInTheirScope(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -6131,7 +6132,7 @@ function M.taskHandlesRemainRootedInTheirScope()
     )
 end
 
-function M.taskHandleAggregatesCarryTheirScopeProvenance()
+function M.taskHandleAggregatesCarryTheirScopeProvenance(): nil
     assertClean(
         table.concat(
             {
@@ -6160,7 +6161,7 @@ function M.taskHandleAggregatesCarryTheirScopeProvenance()
     assert(got:find("NUPP2608", 1, true), got)
 end
 
-function M.returningTaskSpawnsRefuseBorrowedAffineCaptures()
+function M.returningTaskSpawnsRefuseBorrowedAffineCaptures(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -6187,7 +6188,7 @@ end
 -- A scope joins every child before it settles, so a child body may borrow the scope it
 -- is started on: the borrow cannot outlive what it borrows (D-16). It may borrow
 -- nothing else, and a scope another scope settles first is something else.
-function M.aChildBodyMayBorrowTheScopeThatStartsIt()
+function M.aChildBodyMayBorrowTheScopeThatStartsIt(): nil
     assertClean(
         table.concat(
             {
@@ -6253,7 +6254,7 @@ end
 -- An owner moved into a record field is the record's to close: the region that held
 -- it no longer runs its cleanup, wherever the construction stands -- a binding, an
 -- argument, a statement or a return. Before, every one of these closed it twice.
-function M.anOwnerMovedIntoAFieldIsClosedOnce()
+function M.anOwnerMovedIntoAFieldIsClosedOnce(): nil
     local source = table.concat(
         {
             "local closed: integer = 0",
@@ -6306,7 +6307,7 @@ end
 -- T's `is` claim was read, and settled on a transfer-only owner with no terminal, so
 -- ordinary local ownership refused it (NUPP2615). The claim may come straight from the
 -- prelude, through an interface declared further down, or onto a generic declaration.
-function M.aClaimDeclaredBelowItsFirstUseStillGivesATerminal()
+function M.aClaimDeclaredBelowItsFirstUseStillGivesATerminal(): nil
     local source = table.concat(
         {
             "local closed: integer = 0",
@@ -6346,7 +6347,7 @@ end
 -- The same inside one record's body: a nested declaration named above the nested
 -- one that claims Closeable. Its claim is read with its siblings' names in scope, so
 -- an outer interface of the same name as a nested one lends it nothing.
-function M.aNestedClaimDeclaredBelowItsFirstUseStillGivesATerminal()
+function M.aNestedClaimDeclaredBelowItsFirstUseStillGivesATerminal(): nil
     local source = table.concat(
         {
             "local closed: integer = 0",
@@ -6386,7 +6387,7 @@ end
 -- Reading claims ahead of the bodies must not instantiate a generic declaration
 -- before it is filled: the instantiation would keep the half-built members and
 -- supertypes it was made from.
-function M.readingClaimsEarlyLeavesALaterGenericContractIntact()
+function M.readingClaimsEarlyLeavesALaterGenericContractIntact(): nil
     local source = table.concat(
         {
             "local interface Source<T>",
@@ -6413,7 +6414,7 @@ end
 -- `assert` unwrapped, so its affine field moves the same way. The move used to be
 -- refused, because the field was looked for on the declared `P?` rather than on the
 -- record behind the nil.
-function M.aFieldMovesOutOfAnOptionalOwnerOnceItIsNarrowed()
+function M.aFieldMovesOutOfAnOptionalOwnerOnceItIsNarrowed(): nil
     local source = table.concat(
         {
             "local record W is own.Closeable function close(takes self): nil end end",
@@ -6448,7 +6449,7 @@ end
 -- close closed it a second time; the move is now a take that leaves nil behind,
 -- however the field leaves -- a takes argument, a consuming method, a binding, a
 -- return, or another record's construction.
-function M.anOptionalFieldTakenFromASelfClosingRecordIsClosedOnce()
+function M.anOptionalFieldTakenFromASelfClosingRecordIsClosedOnce(): nil
     local source = table.concat(
         {
             "local closed: integer = 0",
@@ -6513,7 +6514,7 @@ end
 -- A field that cannot hold nil has nothing to leave behind, so it cannot move out
 -- of a record whose own cleanup would close it again, and the help says how to let
 -- it. A record closed field by field keeps its per-field moves.
-function M.aRequiredFieldCannotLeaveASelfClosingRecord()
+function M.aRequiredFieldCannotLeaveASelfClosingRecord(): nil
     local source = table.concat(
         {
             "local record W is own.Closeable function close(takes self): nil end end",
@@ -6543,7 +6544,7 @@ end
 -- it cannot be nil. The optional's cleanups used to be rebuilt from the obligation
 -- tree, which keeps the field only as a component, so each became `close` on the
 -- record itself: the scope's end raised "attempt to call method 'close'".
-function M.anOptionalAggregateOwnerClosesItsFields()
+function M.anOptionalAggregateOwnerClosesItsFields(): nil
     local source = table.concat(
         {
             "local closed: integer = 0",
@@ -6589,7 +6590,7 @@ end
 
 -- Reaching through the nil is only for an owner the checker already knows is there:
 -- indexing the optional owner itself is still refused.
-function M.aFieldCannotMoveOutOfAnOwnerThatMayBeNil()
+function M.aFieldCannotMoveOutOfAnOwnerThatMayBeNil(): nil
     local source = table.concat(
         {
             "local record W is own.Closeable function close(takes self): nil end end",
@@ -6609,7 +6610,7 @@ function M.aFieldCannotMoveOutOfAnOwnerThatMayBeNil()
     testAssert.eq(diags[1].code, "NUPP2004")
 end
 
-function M.cancellingAQueuedTaskDropsItsTransferredCaptures()
+function M.cancellingAQueuedTaskDropsItsTransferredCaptures(): nil
     local source = table.concat(
         {
             "local drops = 0",
@@ -6650,7 +6651,7 @@ local CONSUMABLE = table.concat(
     "\n"
 )
 
-function M.takesParameterLeftLiveAtAReturnIsReported()
+function M.takesParameterLeftLiveAtAReturnIsReported(): nil
     testAssert.eq(
         codes(
             CONSUMABLE .. "\n" .. table.concat(
@@ -6668,7 +6669,7 @@ function M.takesParameterLeftLiveAtAReturnIsReported()
     )
 end
 
-function M.takesParameterLeftLiveAtTheBodyEndIsReported()
+function M.takesParameterLeftLiveAtTheBodyEndIsReported(): nil
     testAssert.eq(
         codes(CONSUMABLE .. "\nlocal function sink(takes r: Res): nil print(r.id) end\nsink(open(1))"),
         "NUPP2603"
@@ -6704,7 +6705,7 @@ function M.takesParameterLeftLiveAtTheBodyEndIsReported()
     )
 end
 
-function M.takesParameterDischargedOnOnlySomePathsIsReported()
+function M.takesParameterDischargedOnOnlySomePathsIsReported(): nil
     testAssert.eq(
         codes(
             CONSUMABLE .. "\n" .. table.concat(
@@ -6738,7 +6739,7 @@ function M.takesParameterDischargedOnOnlySomePathsIsReported()
     )
 end
 
-function M.takesParameterDischargedOnEveryPathIsAccepted()
+function M.takesParameterDischargedOnEveryPathIsAccepted(): nil
     assertClean(
         CONSUMABLE .. "\n" .. table.concat(
             {
@@ -6767,7 +6768,7 @@ function M.takesParameterDischargedOnEveryPathIsAccepted()
     )
 end
 
-function M.terminalDefinitionsAreTheEndpointOfTheirParameter()
+function M.terminalDefinitionsAreTheEndpointOfTheirParameter(): nil
     -- A cleanup function's payload names no terminal, and a record's own terminal
     -- method is what the obligation runs: neither body has anything left to
     -- discharge.
@@ -6797,7 +6798,7 @@ end
 -- A non-retaining parameter keeps an owned temporary alive for the full statement,
 -- after which the generator can run its terminal. Other uses still have no sound
 -- place to discharge the temporary and remain diagnostics.
-function M.anOwnedTemporaryLoanedForOneStatementIsAccepted()
+function M.anOwnedTemporaryLoanedForOneStatementIsAccepted(): nil
     local header = CONSUMABLE .. "\n" .. table.concat(
         {
             "local function use(borrows r: Res): nil print(r.id) end",
@@ -6817,7 +6818,7 @@ end
 -- An owner among the results a call spreads into another call's arguments
 -- belongs to its statement, unless the callee hands it back: assert answers
 -- its first argument, and a function taking its argument may return it.
-function M.aSpreadOwnerPassesToTheResultThatReturnsIt()
+function M.aSpreadOwnerPassesToTheResultThatReturnsIt(): nil
     local path = os.tmpname()
     local written = assert(io.open(path, "wb"))
     written:write("contents")
@@ -6858,7 +6859,7 @@ function M.aSpreadOwnerPassesToTheResultThatReturnsIt()
     testAssert.eq(calls, "p|a|b", "each returned owner is closed once, by its holder")
 end
 
-function M.statementOwnedTemporariesRunTheirTerminalsAtCompletion()
+function M.statementOwnedTemporariesRunTheirTerminalsAtCompletion(): nil
     local source = table.concat(
         {
             "local calls = ''",
@@ -6905,7 +6906,7 @@ end
 -- statement runs inside the cleanup region's function, and the name used to be
 -- declared there and lost with it. Each activation keeps its own binding, so a
 -- region reused by a loop or a recursive call never writes another one's.
-function M.aLocalInitializedThroughAStatementOwnedTemporaryIsBound()
+function M.aLocalInitializedThroughAStatementOwnedTemporaryIsBound(): nil
     local source = table.concat(
         {
             "local calls = ''",
@@ -6952,13 +6953,13 @@ function M.aLocalInitializedThroughAStatementOwnedTemporaryIsBound()
     testAssert.eq(calls, "vtpqv1v2v3v1v2v3")
 end
 
-function M.anOwnedTemporaryWithoutANonRetainingLoanIsReported()
+function M.anOwnedTemporaryWithoutANonRetainingLoanIsReported(): nil
     local header = CONSUMABLE .. "\nlocal function use(borrows r: Res): nil print(r.id) end\n"
     testAssert.eq(codes(header .. "print(open(2).id)"), "NUPP2603")
     testAssert.eq(codes(header .. "if open(3) then print('made') end"), "NUPP2603")
 end
 
-function M.aBorrowFromAStatementOwnedTemporaryCannotEscapeTheStatement()
+function M.aBorrowFromAStatementOwnedTemporaryCannotEscapeTheStatement(): nil
     testAssert.eq(
         codes(
             CONSUMABLE
@@ -6969,7 +6970,7 @@ function M.aBorrowFromAStatementOwnedTemporaryCannotEscapeTheStatement()
     )
 end
 
-function M.anOwnedTemporaryThatIsBoundMovedOrReturnedIsAccepted()
+function M.anOwnedTemporaryThatIsBoundMovedOrReturnedIsAccepted(): nil
     assertClean(
         CONSUMABLE .. "\n" .. table.concat(
             {
@@ -7025,7 +7026,7 @@ local PAIR = table.concat(
     "\n"
 )
 
-function M.aFieldMovedInsideALoopIsReportedAtTheBackEdge()
+function M.aFieldMovedInsideALoopIsReportedAtTheBackEdge(): nil
     testAssert.eq(codes(PAIR .. "\nlocal p = pair()\nfor i = 1, 2 do consume(p.left) end"), "NUPP2609")
     testAssert.eq(
         codes(PAIR .. "\nlocal p = pair()\nlocal n = 0\nwhile n < 2 do n = n + 1 consume(p.left) end"),
@@ -7034,7 +7035,7 @@ function M.aFieldMovedInsideALoopIsReportedAtTheBackEdge()
     assertClean(PAIR .. "\nlocal p = pair()\nfor i = 1, 2 do consume(p.left) break end")
 end
 
-function M.aFieldMovedOnSomePathsOfAnAutomaticOwnerIsDroppedConditionally()
+function M.aFieldMovedOnSomePathsOfAnAutomaticOwnerIsDroppedConditionally(): nil
     assertClean(
         PAIR .. "\n" .. table.concat(
             {
@@ -7066,7 +7067,7 @@ function M.aFieldMovedOnSomePathsOfAnAutomaticOwnerIsDroppedConditionally()
     )
 end
 
-function M.aFieldMovedOnSomePathsOfAConsumingParameterIsReported()
+function M.aFieldMovedOnSomePathsOfAConsumingParameterIsReported(): nil
     -- A parameter has no run-time record of which fields it still holds, so the
     -- arms have to agree.
     testAssert.eq(
@@ -7099,7 +7100,7 @@ function M.aFieldMovedOnSomePathsOfAConsumingParameterIsReported()
     )
 end
 
-function M.anOwnedFieldLeftLiveAtAReturnFromATerminalIsReported()
+function M.anOwnedFieldLeftLiveAtAReturnFromATerminalIsReported(): nil
     testAssert.eq(
         codes(
             CONSUMABLE .. "\n" .. table.concat(
@@ -7123,7 +7124,7 @@ function M.anOwnedFieldLeftLiveAtAReturnFromATerminalIsReported()
     )
 end
 
-function M.aFieldDischargedBeforeAReturnFromAConsumingParameterIsAccepted()
+function M.aFieldDischargedBeforeAReturnFromAConsumingParameterIsAccepted(): nil
     assertClean(
         PAIR .. "\n" .. table.concat(
             {
@@ -7143,7 +7144,7 @@ function M.aFieldDischargedBeforeAReturnFromAConsumingParameterIsAccepted()
     )
 end
 
-function M.anOwnedFieldNarrowedToNilAtAReturnNeedsNoDischarge()
+function M.anOwnedFieldNarrowedToNilAtAReturnNeedsNoDischarge(): nil
     assertClean(
         CONSUMABLE .. "\n" .. table.concat(
             {
@@ -7165,7 +7166,7 @@ end
 
 -- An optional consuming parameter that an arm narrows to nil holds nothing on
 -- that arm, so discharging it on the other arm only is not a partial discharge.
-function M.anOptionalConsumingParameterNarrowedToNilIsDischarged()
+function M.anOptionalConsumingParameterNarrowedToNilIsDischarged(): nil
     assertClean(
         CONSUMABLE .. "\n" .. table.concat(
             {
@@ -7195,7 +7196,7 @@ end
 -- A `Res?` local keeps its optionality: nil fills the slot back once the owner
 -- is discharged, and a slot that starts nil takes its first owner without
 -- overwriting anything. A live owner is still never overwritten.
-function M.anOptionalOwnerSlotIsFilledOnceAndClearedAfterDischarge()
+function M.anOptionalOwnerSlotIsFilledOnceAndClearedAfterDischarge(): nil
     assertClean(CONSUMABLE .. "\nlocal a: Res? = open(1)\nown.drop(a)\na = nil")
     testAssert.eq(codes(CONSUMABLE .. "\nlocal a: Res? = open(1)\na = nil"), "NUPP2602")
     -- automaticdestructiontest's anOptionalSlotFilledLaterIsDroppedAtScopeEnd
@@ -7212,7 +7213,7 @@ end
 -- A switch arm that names an owner moves it into the switch's value, so the name
 -- is spent afterwards. automaticdestructiontest's
 -- aSwitchArmHandsItsOwnerToTheBindingOnce runs the binding closing it once.
-function M.aSwitchArmNamingAnOwnerMovesIt()
+function M.aSwitchArmNamingAnOwnerMovesIt(): nil
     testAssert.eq(
         codes(
             CONSUMABLE .. "\n" .. table.concat(
@@ -7238,7 +7239,7 @@ end
 
 -- An implicit global has no declaration, so a leak through it used to be
 -- reported at 0:0; the assignment that made the global is where it belongs.
-function M.aLeakThroughAnImplicitGlobalIsReportedAtTheAssignment()
+function M.aLeakThroughAnImplicitGlobalIsReportedAtTheAssignment(): nil
     local _, diags = checked(
         CONSUMABLE .. "\nlocal function stash(): nil\n   local a = open(1)\n   kept = a\nend\nstash()"
     )
@@ -7252,8 +7253,8 @@ end
 -- capture: not through a return, a table, or an assignment to an outer binding.
 -- It used to bind its type unwrapped, so every escape check keyed on the borrowed
 -- tag let it through and the caller ran it over a closed resource.
-function M.aLocalFunctionCapturingAnOwnerCannotEscapeItsScope()
-    local function escaping(resultType, escape)
+function M.aLocalFunctionCapturingAnOwnerCannotEscapeItsScope(): nil
+    local function escaping(resultType: any, escape: any): any
         return CLOSURE_RESOURCE .. table.concat(
             {
                 "",
@@ -7298,7 +7299,7 @@ end
 -- The borrow a local function holds is still checked at each call rather than held
 -- as a lexical loan, so dropping the owner first and calling afterwards is what is
 -- refused, and a call before the drop is fine.
-function M.aLocalFunctionStillBorrowsItsCaptureAtEachCall()
+function M.aLocalFunctionStillBorrowsItsCaptureAtEachCall(): nil
     assertClean(
         CLOSURE_RESOURCE .. table.concat(
             {
@@ -7337,8 +7338,8 @@ end
 -- `borrows (source)`. The argument path only asked about owners, so a closure over
 -- an owner and a local function reading one landed in a field, and the record was
 -- returned and used after its root was closed.
-function M.aRecordBuiltFromABorrowIsAViewOfItsRoot()
-    local function constructed(field, value)
+function M.aRecordBuiltFromABorrowIsAViewOfItsRoot(): nil
+    local function constructed(field: any, value: any): any
         return CLOSURE_RESOURCE .. table.concat(
             {
                 "",
@@ -7389,7 +7390,7 @@ end
 -- An owning field is discharged by the record's cleanup, so a borrow put there
 -- would be closed by something that never owned it: a double close once the root
 -- is dropped too. No declared relation makes that sound, so it is refused outright.
-function M.aBorrowCannotFillAnOwningRecordField()
+function M.aBorrowCannotFillAnOwningRecordField(): nil
     testAssert.eq(
         codes(
             CLOSURE_RESOURCE .. table.concat(
@@ -7418,8 +7419,8 @@ end
 -- callee does with it cannot be seen, and one that keeps it reads a closed
 -- resource. Only owners were asked about, so a borrows parameter, an any vararg,
 -- and a closure handed to coroutine.create all crossed.
-function M.aBorrowCannotCrossAnAnyParameter()
-    local function crossing(declaration, call)
+function M.aBorrowCannotCrossAnAnyParameter(): nil
+    local function crossing(declaration: any, call: any): any
         return CLOSURE_RESOURCE .. table.concat(
             {
                 "",
@@ -7460,7 +7461,7 @@ end
 -- ahead-of-time wrapper hands its own borrowed parameter to the compiled body
 -- of the same function, which `binding.builderLoader` emits, and it is only
 -- sound because the slot says `borrows` -- an any-typed slot stays refused.
-function M.aBorrowCrossesACallableSlotThatDeclaresBorrows()
+function M.aBorrowCrossesACallableSlotThatDeclaresBorrows(): nil
     assertClean(
         CLOSURE_RESOURCE .. table.concat(
             {
@@ -7500,7 +7501,7 @@ end
 -- Every other route into any reports NUPP2611. A record field typed any was
 -- exempted from the field check, so an owner constructed into one was held by a
 -- record that would never close it.
-function M.anOwnerCannotBeConstructedIntoAnAnyField()
+function M.anOwnerCannotBeConstructedIntoAnAnyField(): nil
     testAssert.eq(
         codes(
             CLOSURE_RESOURCE .. table.concat(
@@ -7523,7 +7524,7 @@ end
 -- never handed an owner, so the promise fits the slot the way `scoped` does. The
 -- other way round stays refused: a plain body may keep what a borrowing caller
 -- handed it.
-function M.aBorrowingFunctionFitsAPlainCallableSlot()
+function M.aBorrowingFunctionFitsAPlainCallableSlot(): nil
     assertClean(
         table.concat(
             {
@@ -7565,7 +7566,7 @@ end
 -- nothing, so a borrow may reach them. They were declared over plain `any`, and
 -- holding a borrow at the any boundary then refused `tostring(view)` and
 -- `rawequal(view, other)` alongside the stores that actually retain.
-function M.aBorrowMayReachThePreludesNonRetainingHelpers()
+function M.aBorrowMayReachThePreludesNonRetainingHelpers(): nil
     assertClean(
         CLOSURE_RESOURCE .. table.concat(
             {
@@ -7589,7 +7590,7 @@ end
 -- A shared call may read through the live exclusive view that supplies its value.
 -- The exclusive loan blocks a competing read through the owner, not a reborrow of
 -- that same view while evaluating a non-retaining argument.
-function M.aSharedArgumentMayReadThroughItsExclusiveView()
+function M.aSharedArgumentMayReadThroughItsExclusiveView(): nil
     assertClean(
         table.concat(
             {
@@ -7624,7 +7625,7 @@ function M.aSharedArgumentMayReadThroughItsExclusiveView()
     )
 end
 
-function M.anExclusiveReceiverCanReborrowItselfForACallback()
+function M.anExclusiveReceiverCanReborrowItselfForACallback(): nil
     assertClean(
         [[
 local interface Output is own.Closeable
@@ -7664,7 +7665,7 @@ end
 -- An owner is introduced by a typed producer or an audited adoption. Annotating a
 -- binding minted one on whatever the initializer was -- a plain table from any --
 -- and the scope exit then ran cleanup on something that was never a resource.
-function M.anAnnotationCannotMintAnOwnerFromAny()
+function M.anAnnotationCannotMintAnOwnerFromAny(): nil
     testAssert.eq(
         codes(
             RESOURCE .. table.concat(
@@ -7701,7 +7702,7 @@ end
 -- assignment path moved the value and forgot the roots, so a rooted owner assigned
 -- to a binding in an outer scope, or returned, outlived a root that lexical
 -- destruction then closed underneath it.
-function M.aRootedOwnerCannotOutliveItsRoot()
+function M.aRootedOwnerCannotOutliveItsRoot(): nil
     testAssert.eq(
         codes(
             LAYERED .. table.concat(
@@ -7759,7 +7760,7 @@ end
 
 -- Assigned to a binding declared after its root, a rooted owner is held on the
 -- same terms a `local` would hold it: the root cannot be dropped first.
-function M.anAssignedRootedOwnerHoldsItsRoot()
+function M.anAssignedRootedOwnerHoldsItsRoot(): nil
     assertClean(
         LAYERED .. table.concat(
             {
@@ -7793,7 +7794,7 @@ end
 
 -- A child span is rooted in the writer it was sliced from, so it cannot be handed
 -- to a binding that outlives that writer either.
-function M.aChildSpanCannotOutliveItsWriter()
+function M.aChildSpanCannotOutliveItsWriter(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -7818,7 +7819,7 @@ end
 -- A callee borrowing the whole record sees every field, including the one that is
 -- gone. A whole move of a partially moved record is refused; the borrow argument
 -- path never asked, so the callee read a closed resource through the borrow.
-function M.aPartiallyMovedRecordCannotBeBorrowedWhole()
+function M.aPartiallyMovedRecordCannotBeBorrowedWhole(): nil
     local PAIR = RESOURCE .. table.concat(
         {
             "",
@@ -7853,7 +7854,7 @@ end
 -- of its own, so the exclusive argument check found nothing to compare against
 -- and let a writer in under a live view of the whole value. The region check now
 -- counts a borrow of the whole root as overlapping every region below it.
-function M.anExclusivePathArgumentIsCheckedAgainstLiveBorrowsOfItsRoot()
+function M.anExclusivePathArgumentIsCheckedAgainstLiveBorrowsOfItsRoot(): nil
     local ROOTED = table.concat(
         {
             "local record Slot",
@@ -7898,7 +7899,7 @@ function M.anExclusivePathArgumentIsCheckedAgainstLiveBorrowsOfItsRoot()
     assertClean(ROOTED .. "\ndo\n   local a = view(root)\n   print(a.one.n)\nend\nexcl(root.one)")
 end
 
-function M.doExpressionCarriesBorrowProvenance()
+function M.doExpressionCarriesBorrowProvenance(): nil
     assertClean(
         RESOURCE .. "\n" .. [[
 local owner = resource_new()
@@ -7936,7 +7937,7 @@ end
     assert(moved:find("NUPP2601", 1, true), moved)
 end
 
-function M.unsafeAnnotationKeepsOwnershipChecksAndOperandGrammar()
+function M.unsafeAnnotationKeepsOwnershipChecksAndOperandGrammar(): nil
     local source = RESOURCE
         .. "\n"
         .. [[
@@ -7970,7 +7971,7 @@ unsafe(1) adopt(2) release(3)
 ]])
 end
 
-function M.unsafeAnnotationsPreserveCleanupAcrossTransfersAndExits()
+function M.unsafeAnnotationsPreserveCleanupAcrossTransfersAndExits(): nil
     local source = [[
 local log = ''
 local record Resource id: string end
@@ -8008,7 +8009,7 @@ return answer, returned, log
     testAssert.eq(log, "aybrd")
 end
 
-function M.columnPointerReborrowsKeepTheirAncestorsAndRejectSiblings()
+function M.columnPointerReborrowsKeepTheirAncestorsAndRejectSiblings(): nil
     local prelude = [[
 local soa = table.Array
 local span = require("bytes.span")
@@ -8046,7 +8047,7 @@ own.drop(xs)
     assert(bad:find("NUPP2602", 1, true), "a pointer keeps its column owner alive: " .. bad)
 end
 
-function M.explicitAffineClaimAndTransparentGenericBound()
+function M.explicitAffineClaimAndTransparentGenericBound(): nil
     local source = [[
 local function releaseId(takes id: integer): nil end
 local function acquireId(): affine(integer, releaseId) return 7 end
@@ -8065,7 +8066,7 @@ local owner: Resource = acquire()
 own.drop(owner)
 ]]
     assertClean(source)
-    local leak = codes(source:gsub("    own.drop%(value%)\n", ""))
+    local leak = codes((source:gsub("    own.drop%(value%)\n", "")))
     assert(leak:find("NUPP2603", 1, true), "a consuming bounded value must be discharged: " .. leak)
     local bad = codes(
         [[
@@ -8080,7 +8081,7 @@ accept(Incidental())
     assert(bad:find("NUPP2116", 1, true), "a compatible method alone is not an Affine claim: " .. bad)
 end
 
-function M.closeableInheritsAffineAndAllowsSuspendingClose()
+function M.closeableInheritsAffineAndAllowsSuspendingClose(): nil
     local source = [[
 local park: function(): nil = nil as any
 local interface Stream is own.Closeable
@@ -8097,7 +8098,7 @@ input:next()
 own.drop(input)
 ]]
     assertClean(source)
-    local bad = codes(source:gsub("own.drop%(input%)", "@nosuspend do own.drop(input) end"))
+    local bad = codes((source:gsub("own.drop%(input%)", "@nosuspend do own.drop(input) end")))
     assert(bad:find("NUPP2701", 1, true), "a suspending close cannot run in a nosuspend region: " .. bad)
     assertClean(
         [[
@@ -8124,7 +8125,7 @@ accept(Incidental())
     assert(bad:find("NUPP2116", 1, true), "close alone must not claim Closeable: " .. bad)
 end
 
-function M.contextualNoSuspendFrameCallback()
+function M.contextualNoSuspendFrameCallback(): nil
     local frame = [[
 local type FrameBody = @nosuspend function(number): boolean
 local interface Window
@@ -8143,7 +8144,7 @@ return animate
     assert(bad:find("NUPP2701", 1, true), "a yielding callback cannot fill a FrameBody slot: " .. bad)
 end
 
-function M.genericForOwnsFreshHeaderValuesForWholeLoop()
+function M.genericForOwnsFreshHeaderValuesForWholeLoop(): nil
     local source = [[
 local events: {string} = {}
 local function releaseStep(takes step: function(integer, integer?): integer?): nil
@@ -8172,7 +8173,7 @@ return table.concat(events, ",")
     testAssert.eq(chunk(), "1,state,step")
 end
 
-function M.genericForBorrowsANamedOwnerAndRejectsOwnedControl()
+function M.genericForBorrowsANamedOwnerAndRejectsOwnedControl(): nil
     local source = [[
 local events: {string} = {}
 local function releaseStep(takes step: function(integer, integer?): integer?): nil
@@ -8207,7 +8208,7 @@ for n in step, nil, acquire() do end
     testAssert.eq(bad, "NUPP2622")
 end
 
-function M.genericForHeaderOwnersCloseOnEveryExit()
+function M.genericForHeaderOwnersCloseOnEveryExit(): nil
     local prelude = [[
 local events: {string} = {}
 local function releaseStep(takes step: function(integer, integer?): integer?): nil
@@ -8224,7 +8225,9 @@ local function acquireStep(): affine(function(integer, integer?): integer?, rele
 end
 local function acquireState(): affine(integer, releaseState) return 7 end
 ]]
-    local cases = {
+    local cases: {
+        any
+    } = {
         {
             name = "exhaustion",
             body = [[
@@ -8289,7 +8292,7 @@ events[#events + 1] = ok and "missed" or "caught"
     end
 end
 
-function M.genericForHeaderOwnerRefusesRawYield()
+function M.genericForHeaderOwnerRefusesRawYield(): nil
     local bad = codes(
         [[
 local function releaseStep(takes step: function(): integer?): nil end
@@ -8304,7 +8307,7 @@ end
     assert(bad:find("NUPP2603", 1, true), "a raw yield must not strand the header owner: " .. bad)
 end
 
-function M.genericForOwnsAnInherentlyAffineCallableRecord()
+function M.genericForOwnsAnInherentlyAffineCallableRecord(): nil
     local got = runGenerated(
         [[
 local events: {string} = {}
@@ -8330,7 +8333,7 @@ return table.concat(events, ",")
     testAssert.eq(got, "1,close")
 end
 
-function M.ownershipIntrinsicsCannotBeStoredAsValues()
+function M.ownershipIntrinsicsCannotBeStoredAsValues(): nil
     for _, expression in ipairs({"own.adopt", "own.release", "own.drop"}) do
         local bad = codes("local intrinsic = " .. expression .. "\nprint(intrinsic)")
         assert(bad ~= "", expression .. " became a first-class value")
@@ -8342,7 +8345,7 @@ end
 -- under that parameter's loan, so a Closeable binder lost its cleanup through the
 -- alias, and a method written against the alias no longer fit the contract the
 -- interface itself spelled.
-function M.anAliasAppliedInAParameterKeepsItsArgumentsOwnership()
+function M.anAliasAppliedInAParameterKeepsItsArgumentsOwnership(): nil
     assertClean(
         table.concat(
             {
@@ -8364,7 +8367,7 @@ function M.anAliasAppliedInAParameterKeepsItsArgumentsOwnership()
     )
 end
 
-function M.lowercaseQualifiedOwnershipKeepsBorrowProvenanceAndRefusals()
+function M.lowercaseQualifiedOwnershipKeepsBorrowProvenanceAndRefusals(): nil
     for _, root in ipairs({"own", "api"}) do
         local prefix = root == "api" and 'local api = require("own")\n' or ""
         local body = RESOURCE
@@ -8377,7 +8380,7 @@ end
         assertClean(prefix .. body:gsub("ROOT", root))
         testAssert.eq(codes(prefix .. body:gsub("ROOT", root):gsub("@unsafe do", "do")), "NUPP2604")
     end
-    local cst = require("nupp.compiler.syntax.cst")
+    local cst = loader("nupp.compiler.syntax.cst")
     testAssert.eq(cst.ownershipIntrinsicName("borrowfrom"), "borrowFrom")
     testAssert.eq(cst.ownershipIntrinsicName("attemptall"), "attemptAll")
     for _, retired in ipairs({"borrowFrom", "attemptAll"}) do
@@ -8401,7 +8404,7 @@ return own.borrowfrom(2, 3), own.attemptall(5)
     testAssert.eq(b, 6)
 end
 
-function M.scalarAdaptersCannotEscapeTheirBuffers()
+function M.scalarAdaptersCannotEscapeTheirBuffers(): nil
     for _, case in ipairs({
         {"ScalarWriter", "buffer:writer():scalar()"},
         {"ScalarReader", "buffer:reader():scalar()"}
@@ -8418,7 +8421,7 @@ function M.scalarAdaptersCannotEscapeTheirBuffers()
     end
 end
 
-function M.consumingFunctionsKeepForeignLoansInOwnedResults()
+function M.consumingFunctionsKeepForeignLoansInOwnedResults(): nil
     testAssert.eq(
         codes(
             [[
@@ -8436,7 +8439,7 @@ end
     )
 end
 
-function M.consumingScalarWritersKeepExclusiveBufferLoans()
+function M.consumingScalarWritersKeepExclusiveBufferLoans(): nil
     local got = codes(
         [[
 local buffer = bytes.Buffer.create()
@@ -8448,7 +8451,7 @@ scalar:writeuint8(1)
     assert(got:find("NUPP2607", 1, true), got)
 end
 
-function M.scalarWriterReborrowsKeepTheirImmediateHolder()
+function M.scalarWriterReborrowsKeepTheirImmediateHolder(): nil
     assertClean(
         [[
 local function append(borrows writer: io.ScalarWriter): nil
@@ -8462,7 +8465,7 @@ writer:writebytes(":"):writeuint8(33)
     )
 end
 
-function M.longScalarWriterChainsKeepTheirImmediateHolder()
+function M.longScalarWriterChainsKeepTheirImmediateHolder(): nil
     assertClean(
         [[
 local buffer = bytes.Buffer.create()
@@ -8473,7 +8476,7 @@ own.drop(writer)
     )
 end
 
-function M.longScalarWriterChainsStillConflictWithAnotherWriter()
+function M.longScalarWriterChainsStillConflictWithAnotherWriter(): nil
     local got = codes(
         [[
 local buffer = bytes.Buffer.create()
@@ -8485,7 +8488,7 @@ scalar:writeuint8(1):writeuint8(2):writeuint8(3)
     assert(got:find("NUPP2607", 1, true), got)
 end
 
-function M.readintoConsumesTheLeaseAndReleasesTheBuffer()
+function M.readintoConsumesTheLeaseAndReleasesTheBuffer(): nil
     local prefix = [[
 local reader = io.Reader.of("abc")
 local buffer = bytes.Buffer.create()
@@ -8508,7 +8511,7 @@ output[1] = 65
     assert(borrowed:find("NUPP2602", 1, true) or borrowed:find("NUPP2607", 1, true), borrowed)
 end
 
-function M.protectedExitResultsKeepUncertainInputDependencies()
+function M.protectedExitResultsKeepUncertainInputDependencies(): nil
     local got = codes(
         [[
 local function wrap(takes writer: io.Writer): affine(debug.log.Sink)
@@ -8524,7 +8527,7 @@ end
     assert(got:find("NUPP2608", 1, true), "the successful protected result keeps its input dependency: " .. got)
 end
 
-function M.refilledOwnedFieldsKeepTheirNewInputDependencies()
+function M.refilledOwnedFieldsKeepTheirNewInputDependencies(): nil
     local got = codes(
         [[
 local record Holder
@@ -8545,7 +8548,7 @@ end
     assert(got:find("NUPP2608", 1, true), "a refilled field keeps the new input's dependency: " .. got)
 end
 
-function M.loopRefillsCanStrengthenDependencyProof()
+function M.loopRefillsCanStrengthenDependencyProof(): nil
     for _, tail in ipairs({"", "continue"}) do
         local prefix = [[
 local function forward(takes sink: debug.log.Sink, replace: boolean): nil
@@ -8564,7 +8567,7 @@ local function forward(takes sink: debug.log.Sink, replace: boolean): nil
     end
 end
 
-function M.installedLogSinksRejectBorrowedWriterDependencies()
+function M.installedLogSinksRejectBorrowedWriterDependencies(): nil
     local prefix = [[
 local function wrap(takes writer: io.Writer): affine(debug.log.Sink)
     return debug.log.writersink(writer)
@@ -8584,7 +8587,7 @@ local function install(): nil
     end
 end
 
-function M.selfContainedRequirementsSurviveGenericAliases()
+function M.selfContainedRequirementsSurviveGenericAliases(): nil
     local prefix = [[
 local ownership = require("own")
 local type Independent<T> = ownership.SelfContained<T>
@@ -8615,7 +8618,7 @@ retain(debug.log.writersink(io.Writer.of(file)))
     )
 end
 
-function M.forwardingRetainedInputsRequiresTheSameContract()
+function M.forwardingRetainedInputsRequiresTheSameContract(): nil
     for _, body in ipairs({
         "local _ = debug.log.setsink(sink)",
         "local alias = sink\nlocal _ = debug.log.setsink(alias)",
@@ -8669,7 +8672,7 @@ end
     )
 end
 
-function M.callableConversionsCannotEraseSelfContainedInputs()
+function M.callableConversionsCannotEraseSelfContainedInputs(): nil
     local got = codes(
         [[
 local install: function(takes next: debug.log.Sink): affine(debug.log.Sink) = debug.log.setsink
@@ -8690,7 +8693,7 @@ own.drop(previous)
     )
 end
 
-function M.erasedAndNarrowedViewsCannotHideSelfContainedInputs()
+function M.erasedAndNarrowedViewsCannotHideSelfContainedInputs(): nil
     local got = codes(
         [[
 local hidden: unknown = debug.log.setsink
@@ -8724,7 +8727,7 @@ local narrowed: {keep: Installer} = full
     )
 end
 
-function M.takingClosuresKeepUncertainInputDependencies()
+function M.takingClosuresKeepUncertainInputDependencies(): nil
     local body = [[
 local function retain(takes action: own.SelfContained<function(): nil>): nil
     action()
@@ -8740,7 +8743,7 @@ end
     assertClean(body:format("own.SelfContained<debug.log.Sink>"))
 end
 
-function M.selfContainedReceiversKeepTheirCallBoundary()
+function M.selfContainedReceiversKeepTheirCallBoundary(): nil
     local prefix = [[
 local record Holder
     sink: debug.log.Sink
@@ -8769,7 +8772,7 @@ holder:install()
     assert(got:find("NUPP2608", 1, true), "a method receiver keeps its dependency check: " .. got)
 end
 
-function M.conditionalReinitializationKeepsUncertainInputDependencies()
+function M.conditionalReinitializationKeepsUncertainInputDependencies(): nil
     local replacement = [[
     own.drop(sink)
     local file = assert(io.tmpfile())
@@ -8800,7 +8803,7 @@ end
     )
 end
 
-function M.optionalSelfContainedInputsKeepTheCallRequirement()
+function M.optionalSelfContainedInputsKeepTheCallRequirement(): nil
     for _, annotation in ipairs({"own.SelfContained<debug.log.Sink>?", "own.SelfContained<debug.log.Sink> | nil"}) do
         local prefix = "local function retain(takes sink: " .. annotation .. [[): nil
     own.drop(sink)
@@ -8825,7 +8828,7 @@ retain(debug.log.writersink(io.Writer.of(file)))
     end
 end
 
-function M.copiedScalarFieldsDoNotBorrowTheirTakingOwner()
+function M.copiedScalarFieldsDoNotBorrowTheirTakingOwner(): nil
     local prefix = [[
 local record Counter is own.Closeable
     count: integer
@@ -8848,7 +8851,7 @@ end
     end
 end
 
-function M.copiedReferenceFieldsKeepTheirTakingOwnerDependencies()
+function M.copiedReferenceFieldsKeepTheirTakingOwnerDependencies(): nil
     for _, fieldType in ipairs({"voidptr", "cstring", "{integer}", "function(): nil"}) do
         local got = codes(
             (
@@ -8871,7 +8874,7 @@ end
     end
 end
 
-function M.managedCellsRequireSelfContainedForwardingInputs()
+function M.managedCellsRequireSelfContainedForwardingInputs(): nil
     local got = codes(
         [[
 local function manage(takes writer: io.Writer): nil

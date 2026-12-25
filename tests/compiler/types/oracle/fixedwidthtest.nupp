@@ -1,13 +1,14 @@
+local loader: any = require
 local testAssert = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
-local program = require("program")
-local fixed = require("nupp.compiler.types.fixedwidth")
-local types = require("nupp.compiler.types")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local program: any = loader("program")
+local fixed: any = loader("nupp.compiler.types.fixedwidth")
+local types: any = loader("nupp.compiler.types")
 local test = require("assert")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 
 -- One environment for the whole suite.
 --
@@ -17,15 +18,15 @@ local HERE = require("helpers.paths").tests
 -- checker suites do.
 local sharedEnv = envMod.new(HERE .. "/..")
 
-local function library()
+local function library(): any
     local mathLibrary = {}
-    require("nupp.compiler.runtime.math").install(mathLibrary)
+    loader("nupp.compiler.runtime.math").install(mathLibrary)
 
     return mathLibrary
 end
 
 -- Checks and runs a fragment, answering what it returns.
-local function run(source, name)
+local function run(source: any, name: any): ...any
     local result = parser.parse(source, name)
     testAssert.eq(#result.errors, 0, "syntax")
     local diagnostics = check.check(result, name, sharedEnv)
@@ -39,15 +40,15 @@ local function run(source, name)
 end
 
 local M = {}
-local checkedTree
+local checkedTree: any
 
-local function diagnosticsFor(source)
+local function diagnosticsFor(source: any): ...any
     local result = parser.parse(source, "fixed-width-diagnostic.nupp")
     testAssert.eq(#result.errors, 0, "diagnostic syntax")
     return check.check(result, "fixed-width-diagnostic.nupp", sharedEnv)
 end
 
-local function errorCodes(source)
+local function errorCodes(source: any): ...any
     local codes = {}
     for _, diagnostic in ipairs(diagnosticsFor(source)) do
         if diagnostic.severity == "error" then
@@ -58,7 +59,7 @@ local function errorCodes(source)
     return table.concat(codes, ",")
 end
 
-function M.surfaceHasFixedStaticResults()
+function M.surfaceHasFixedStaticResults(): nil
     local source = [[
 local si: int32 = math.i32.wrap(0x7fffffff) * 2
 local ui: uint32 = math.u32.wrap(0xffffffff) + 1
@@ -83,7 +84,7 @@ return si, ui, quotient, remainder, shifted, compared, rounded, exponential, flo
     end
 end
 
-function M.valueRefinementsRequireEstablishment()
+function M.valueRefinementsRequireEstablishment(): nil
     testAssert.eq(
         errorCodes(
             [[
@@ -114,7 +115,7 @@ return f, i, u, wide
     )
 end
 
-function M.switchesPreserveEstablishmentSharedByEveryExpressionArm()
+function M.switchesPreserveEstablishmentSharedByEveryExpressionArm(): nil
     checkedTree(
         [[
 local function select(choice: boolean): uint32
@@ -146,7 +147,7 @@ return select
     )
 end
 
-function M.storageOnlyWidthsStayAtPhysicalBoundaries()
+function M.storageOnlyWidthsStayAtPhysicalBoundaries(): nil
     testAssert.eq(
         errorCodes(
             [[
@@ -186,7 +187,7 @@ return read
     )
 end
 
-function M.storageOnlyWidthsCannotHideBehindWritableShapeMembers()
+function M.storageOnlyWidthsCannotHideBehindWritableShapeMembers(): nil
     local field = types.shape({{name = "value", read = types.number, write = types.uint8}})
     testAssert.eq(fixed.storageOnlyValue(field), types.uint8)
 
@@ -199,7 +200,7 @@ function M.storageOnlyWidthsCannotHideBehindWritableShapeMembers()
     testAssert.eq(fixed.storageOnlyValue(indexer), types.int16)
 end
 
-function M.storageOnlyWalkHandlesCyclesAndFreshNominalMembers()
+function M.storageOnlyWalkHandlesCyclesAndFreshNominalMembers(): nil
     local owner = types.nominal("RecursiveWidths", "record")
     owner.fieldOrder = {"self"}
     owner.byname.self = owner
@@ -211,7 +212,7 @@ function M.storageOnlyWalkHandlesCyclesAndFreshNominalMembers()
     testAssert.eq(fixed.storageOnlyValue(owner), nil)
 end
 
-function M.storageOnlyWalkPreservesDepthFirstFieldAndIndexerOrder()
+function M.storageOnlyWalkPreservesDepthFirstFieldAndIndexerOrder(): nil
     local first = types.nominal("FirstWidth", "record")
     first.fieldOrder = {"value"}
     first.byname.value = types.uint8
@@ -241,7 +242,7 @@ function M.storageOnlyWalkPreservesDepthFirstFieldAndIndexerOrder()
     testAssert.eq(fixed.storageOnlyValue(map, {[first.id] = true}), types.int16)
 end
 
-function M.storageOnlyWalkHandlesDeepNominalChains()
+function M.storageOnlyWalkHandlesDeepNominalChains(): nil
     local nextType = types.uint8
     for index = 1, 1500 do
         local owner = types.nominal("DeepWidth" .. index, "record")
@@ -252,7 +253,7 @@ function M.storageOnlyWalkHandlesDeepNominalChains()
     testAssert.eq(fixed.storageOnlyValue(nextType), types.uint8)
 end
 
-function M.recordFactsDoNotSurviveGradualErasure()
+function M.recordFactsDoNotSurviveGradualErasure(): nil
     testAssert.eq(
         errorCodes(
             [[
@@ -285,7 +286,7 @@ return keep
     )
 end
 
-function M.foreignCallableAssertionsDoNotEstablishResults()
+function M.foreignCallableAssertionsDoNotEstablishResults(): nil
     testAssert.eq(
         errorCodes(
             [[
@@ -300,7 +301,7 @@ return value
     )
 end
 
-function M.contextualFunctionResultsConsumeFacts()
+function M.contextualFunctionResultsConsumeFacts(): nil
     testAssert.eq(
         errorCodes(
             [[
@@ -330,7 +331,7 @@ return value
     )
 end
 
-function M.logicalValuesKeepOnlyProvedSelectedWidths()
+function M.logicalValuesKeepOnlyProvedSelectedWidths(): nil
     checkedTree(
         [[
 local function choose(flag: boolean, value: uint32, other: uint32): (uint32, uint32, uint32, uint32)
@@ -365,7 +366,7 @@ return choose
     )
 end
 
-function M.fixedWidthFactsFollowEveryCallResult()
+function M.fixedWidthFactsFollowEveryCallResult(): nil
     checkedTree(
         [[
 local function pair(): (float32, uint32)
@@ -381,7 +382,7 @@ return a, b, forward
     )
 end
 
-function M.assignmentKeepsAFixedWidthValueEstablished()
+function M.assignmentKeepsAFixedWidthValueEstablished(): nil
     -- Assigning narrows the destination, and a narrowed binding shadows its
     -- declaration. The shadow has to carry the establishment fact, or a
     -- fixed-width local would stop being usable as one the moment anything
@@ -404,7 +405,7 @@ return step
     )
 end
 
-function M.assignmentDoesNotInventEstablishment()
+function M.assignmentDoesNotInventEstablishment(): nil
     -- The other half of the same rule: carrying the fact must not become
     -- carrying it regardless of what was assigned.
     testAssert.eq(
@@ -422,7 +423,7 @@ return y
     )
 end
 
-function M.conversionsReturnUnboxedLuaNumbers()
+function M.conversionsReturnUnboxedLuaNumbers(): nil
     local m = library()
     testAssert.eq(m.i32.wrap(2147483648), -2147483648)
     testAssert.eq(m.u32.wrap(-1), 4294967295)
@@ -431,7 +432,7 @@ function M.conversionsReturnUnboxedLuaNumbers()
     testAssert.eq(type(m.u32.wrap(1)), "number")
 end
 
-function M.binary32BitsZerosAndNaNsAreCanonical()
+function M.binary32BitsZerosAndNaNsAreCanonical(): nil
     local f = library().f32
     testAssert.eq(f.tobits(f.frombits(0)), 0, "+0")
     testAssert.eq(f.tobits(f.frombits(0x80000000)), 0x80000000, "-0")
@@ -444,7 +445,7 @@ function M.binary32BitsZerosAndNaNsAreCanonical()
     testAssert.eq(f.tobits(f.max(f.frombits(0), f.frombits(0x80000000))), 0, "max chooses positive zero")
 end
 
-local function withFloatOracle(fn)
+local function withFloatOracle(fn: any): any
     if package.config:sub(1, 1) == "\\" then
         test.suite.skip("the C oracle fixture is POSIX-only")
     end
@@ -454,7 +455,7 @@ local function withFloatOracle(fn)
     end
     local base = os.tmpname()
     os.remove(base)
-    local darwin = (require("nupp.compiler.targetlayout").hostKey() or ""):find("apple-darwin", 1, true) ~= nil
+    local darwin = (loader("nupp.compiler.targetlayout").hostKey() or ""):find("apple-darwin", 1, true) ~= nil
     local source, output = base .. ".c", base .. (darwin and ".dylib" or ".so")
     local file = assert(io.open(source, "wb"))
     file:write(
@@ -520,7 +521,7 @@ uint32_t oracle_fma(uint32_t a, uint32_t b, uint32_t c) {
     end
 end
 
-function M.binary32OperationsMatchAnIndependentCOracle()
+function M.binary32OperationsMatchAnIndependentCOracle(): nil
     withFloatOracle(function(oracle)
         local f = library().f32
         local edges = {
@@ -540,11 +541,11 @@ function M.binary32OperationsMatchAnIndependentCOracle()
             0xff800000,
         }
 
-        local function number(bits)
+        local function number(bits: any): ...any
             return f.frombits(bits)
         end
 
-        local function expected(name, ...)
+        local function expected(name: any, ...): any
             return tonumber(oracle[name](...))
         end
 
@@ -573,7 +574,7 @@ function M.binary32OperationsMatchAnIndependentCOracle()
         end
         math.randomseed(0x32f00d)
 
-        local function randomBits()
+        local function randomBits(): ...any
             return math.random(0, 0xffff) * 65536 + math.random(0, 0xffff)
         end
 
@@ -601,11 +602,11 @@ checkedTree = function(source)
     return result
 end
 
-local function callsIn(result)
-    local cst = require("nupp.compiler.syntax.cst")
+local function callsIn(result: any): any
+    local cst = loader("nupp.compiler.syntax.cst")
     local calls = {}
 
-    local function walk(node)
+    local function walk(node: any): any
         if not node or cst.isToken(node) then
             return
         end
@@ -622,7 +623,7 @@ local function callsIn(result)
     return calls
 end
 
-function M.releasedScalarCallsKeepTheirTypesAndCanonicalAliases()
+function M.releasedScalarCallsKeepTheirTypesAndCanonicalAliases(): nil
     local result = checkedTree(
         [[
 local i32 = math.i32
@@ -660,10 +661,12 @@ return a, b, c, d, same, difference, plain
     assert(not calls[#calls].scalarIntrinsic, "shadowed math remains ordinary code")
 end
 
-function M.releasedScalarFallbackAndFolderAgreeOnWrappingAndShiftCounts()
+function M.releasedScalarFallbackAndFolderAgreeOnWrappingAndShiftCounts(): nil
     local m = library()
-    local folder = require("nupp.compiler.scalarintrinsics")
-    local cases = {
+    local folder = loader("nupp.compiler.scalarintrinsics")
+    local cases: {
+        any
+    } = {
         {"i32", "add", 2147483647, 1, -2147483648},
         {"i32", "sub", -2147483648, 1, 2147483647},
         {"i32", "mul", 2147483647, 2147483647, 1},
@@ -687,13 +690,13 @@ function M.releasedScalarFallbackAndFolderAgreeOnWrappingAndShiftCounts()
         {"u32", "mod", 17, 0, 0},
     }
     for _, row in ipairs(cases) do
-        local identity = assert(folder.forPath("math." .. row[1] .. "." .. row[2]))
+        local identity = assert(folder.forPath("math." .. tostring(row[1]) .. "." .. tostring(row[2])))
         testAssert.eq(m[row[1]][row[2]](row[3], row[4]), row[5], identity .. " runtime")
         testAssert.eq(folder.fold(identity, {row[3], row[4]}), row[5], identity .. " fold")
     end
 end
 
-function M.lowercaseScalarFunctionsKeepIdentityAliasingAndLocalShadows()
+function M.lowercaseScalarFunctionsKeepIdentityAliasingAndLocalShadows(): nil
     local result = checkedTree(
         [[
 local shift = math.u32.rotateleft
@@ -711,7 +714,7 @@ return value, ordinary
     testAssert.eq(ordinary, 5)
 end
 
-function M.lowercaseMathNamespaceFunctionsRetainRuntimeHandles()
+function M.lowercaseMathNamespaceFunctionsRetainRuntimeHandles(): nil
     local m = library()
     testAssert.eq(m.u32.rotateLeft, nil)
     testAssert.eq(m.f32.fromBits, nil)
@@ -724,7 +727,7 @@ function M.lowercaseMathNamespaceFunctionsRetainRuntimeHandles()
     testAssert.eq(type(m.dtangle), "function")
 end
 
-function M.wrapsAndNormalizesAsLuaNumbers()
+function M.wrapsAndNormalizesAsLuaNumbers(): nil
     local m = library()
     testAssert.eq(m.i32.mul(2147483647, 2), -2)
     testAssert.eq(m.u32.mul(4294967295, 2), 4294967294)
@@ -734,7 +737,7 @@ function M.wrapsAndNormalizesAsLuaNumbers()
     testAssert.eq(type(m.u32.mul(3, 7)), "number", "u32 runtime representation")
 end
 
-function M.unsignedDivisionAndRemainderDefineZeroDivisors()
+function M.unsignedDivisionAndRemainderDefineZeroDivisors(): nil
     local m = library()
     testAssert.eq(m.u32.div(4294967295, 65536), 65535)
     testAssert.eq(m.u32.mod(4294967295, 65536), 65535)
@@ -742,7 +745,7 @@ function M.unsignedDivisionAndRemainderDefineZeroDivisors()
     testAssert.eq(m.u32.mod(17, 0), 0)
 end
 
-function M.binary16StorageConversionsAreBitDefined()
+function M.binary16StorageConversionsAreBitDefined(): nil
     local f32 = library().f32
     local decode = {
         [0x0000] = 0x00000000,
@@ -780,7 +783,7 @@ function M.binary16StorageConversionsAreBitDefined()
     end
 end
 
-function M.bfloat16StorageConversionsAreBitDefined()
+function M.bfloat16StorageConversionsAreBitDefined(): nil
     local f32 = library().f32
     local decode = {
         [0x0000] = 0x00000000,
@@ -811,7 +814,7 @@ function M.bfloat16StorageConversionsAreBitDefined()
     end
 end
 
-function M.binary32ExponentialIsPolynomialAndBounded()
+function M.binary32ExponentialIsPolynomialAndBounded(): nil
     local f32 = library().f32
     testAssert.eq(f32.tobits(f32.exp(0.0)), 0x3f800000, "exp zero")
     testAssert.eq(f32.tobits(f32.exp(f32.frombits(0x7fc12345))), 0x7fc00000, "exp NaN")
@@ -824,7 +827,7 @@ function M.binary32ExponentialIsPolynomialAndBounded()
     end
 end
 
-function M.multiplicationKeepsEveryLowProductBit()
+function M.multiplicationKeepsEveryLowProductBit(): nil
     local m = library()
     local values = {0, 1, 65535, 65536, 2147483647, 2147483648, 4294967295, 0x12345678, 0xdeadbeef,}
     for _, left in ipairs(values) do
@@ -840,14 +843,14 @@ function M.multiplicationKeepsEveryLowProductBit()
     end
 end
 
-function M.rotationCountsAreMaskedAndSignednessIsExplicit()
+function M.rotationCountsAreMaskedAndSignednessIsExplicit(): nil
     local m = library()
     testAssert.eq(m.u32.rotateleft(0x80000001, 33), 3)
     testAssert.eq(m.u32.rotateleft(0x80000001, 1), 3)
     testAssert.eq(m.i32.rotateright(1, 1), -2147483648)
 end
 
-function M.conversionsUseTheNamedWidth()
+function M.conversionsUseTheNamedWidth(): nil
     local m = library()
     testAssert.eq(m.i32.fromu32(4294967295), -1)
     testAssert.eq(m.i32.tou32(-1), 4294967295)
@@ -855,7 +858,7 @@ function M.conversionsUseTheNamedWidth()
     testAssert.eq(m.u32.toi32(2147483648), -2147483648)
 end
 
-function M.unsignedBitCountsDefineZeroAndLaneOrderCases()
+function M.unsignedBitCountsDefineZeroAndLaneOrderCases(): nil
     local m = library()
     testAssert.eq(m.u32.popcount(0), 0)
     testAssert.eq(m.u32.popcount(0xffffffff), 32)
@@ -868,7 +871,7 @@ function M.unsignedBitCountsDefineZeroAndLaneOrderCases()
     testAssert.eq(m.u32.leadingzeros(0x40000000), 1)
 end
 
-function M.unsignedWideBitCountsAndPrefixParityCoverEveryBit()
+function M.unsignedWideBitCountsAndPrefixParityCoverEveryBit(): nil
     local u64 = library().u64
     local zero = 0ULL
     local wide = 0x8000000000000005ULL
@@ -882,7 +885,7 @@ function M.unsignedWideBitCountsAndPrefixParityCoverEveryBit()
     assert(u64.prefixxor(1ULL) == 18446744073709551615ULL, "prefix parity of 1")
 end
 
-function M.canonicalSignedIntegersWidenWithoutLosingUnsignedContracts()
+function M.canonicalSignedIntegersWidenWithoutLosingUnsignedContracts(): nil
     -- Signed integers are the canonical integer subtype of number. Unsigned
     -- annotations retain their separate static arithmetic and range contract.
     testAssert.eq(errorCodes("local n: number = 1LL"), "")
@@ -956,7 +959,7 @@ function M.canonicalSignedIntegersWidenWithoutLosingUnsignedContracts()
     )
 end
 
-function M.physicalStoresRefuseLiteralsTheSlotCannotHold()
+function M.physicalStoresRefuseLiteralsTheSlotCannotHold(): nil
     -- a real C store converts to the slot's width, so a literal outside it lands
     -- as a different value: 300 in a byte is 44, 1.9 in an int32 is 1
     local S = table.concat(
@@ -1013,7 +1016,7 @@ end
 -- width's wrapping operation and establish their result; a literal in range
 -- joins in. Mixed widths, a `number` operand, an erased claim, and every
 -- other operator keep LuaJIT's meaning and produce `number`.
-function M.arithmeticBetweenOneFixedWidthWrapsAndEstablishes()
+function M.arithmeticBetweenOneFixedWidthWrapsAndEstablishes(): nil
     testAssert.eq(
         errorCodes(
             table.concat(
@@ -1078,7 +1081,7 @@ function M.arithmeticBetweenOneFixedWidthWrapsAndEstablishes()
     testAssert.eq(plain(4294967295, 1), 4294967296, "integer arithmetic does not")
 end
 
-function M.unsignedBitOperatorsKeepTheirCanonicalRange()
+function M.unsignedBitOperatorsKeepTheirCanonicalRange(): nil
     local source = [[
 local function bits(a: uint32, b: uint32): (uint32, uint32, uint32, uint32, uint32, uint32)
     return a & b, a | b, a ~ b, a << 1, a >> 1, ~a
@@ -1095,7 +1098,7 @@ return bits
     testAssert.eq(f, 0x7ffffffe)
 end
 
-function M.constantShiftsMustFitAnExplicitWidth()
+function M.constantShiftsMustFitAnExplicitWidth(): nil
     for _, kind in ipairs({"int32", "uint32", "uint64"}) do
         local width = (kind == "int32" or kind == "uint32") and 32 or 64
         for _, operator in ipairs({"<<", ">>"}) do
@@ -1141,7 +1144,7 @@ end
 -- `@gpu` body an `int32` accumulator takes it as the wrapping signed add of
 -- two `int32` values. Outside one the mixed widths still
 -- answer `integer`, which the accumulator then refuses.
-function M.aNarrowUnsignedLoadAccumulatesIntoASignedWidthInsideGpu()
+function M.aNarrowUnsignedLoadAccumulatesIntoASignedWidthInsideGpu(): nil
     local body = table.concat(
         {
             'local span = require("bytes.span")',
@@ -1166,7 +1169,7 @@ function M.aNarrowUnsignedLoadAccumulatesIntoASignedWidthInsideGpu()
     testAssert.eq(#check.check(result, "byte-carry.nupp", sharedEnv), 0, "and checks")
     local adds = 0
 
-    local function walk(node, seen)
+    local function walk(node: any, seen: any): any
         if type(node) ~= "table" or seen[node] then
             return
         end
@@ -1183,7 +1186,7 @@ function M.aNarrowUnsignedLoadAccumulatesIntoASignedWidthInsideGpu()
     testAssert.eq(adds, 1, "the operator is annotated as the signed wrapping add")
 end
 
-function M.compoundAssignmentsStoreTheOrdinaryOperatorResult()
+function M.compoundAssignmentsStoreTheOrdinaryOperatorResult(): nil
     for _, row in ipairs({
         {"int64", "integer", "+=", ""},
         {"int64", "number", "+=", "NUPP2001"},
@@ -1216,7 +1219,7 @@ return value
     )
 end
 
-function M.sixtyFourBitIntegersCountLoopsAssignCompoundlyAndRecurse()
+function M.sixtyFourBitIntegersCountLoopsAssignCompoundlyAndRecurse(): nil
     -- Signed counters accept numeric bounds; unsigned counters stay explicit.
     testAssert.eq(errorCodes("local n: int64 = 3\nfor i = 1, n do end"), "")
     testAssert.eq(errorCodes("local n: uint64 = 3\nfor i = 1ULL, n, 1 do end"), "")
@@ -1278,7 +1281,7 @@ function M.sixtyFourBitIntegersCountLoopsAssignCompoundlyAndRecurse()
     testAssert.eq(product, true)
 end
 
-function M.signedLoopsAllowOrdinaryNumericBoundsAndSteps()
+function M.signedLoopsAllowOrdinaryNumericBoundsAndSteps(): nil
     testAssert.eq(
         errorCodes(
             [[
@@ -1298,7 +1301,7 @@ for i = 1LL, 3LL, 1LL do end
     testAssert.eq(errorCodes("for i = 1LL, 3LL do local i = 2LL end"), "")
 end
 
-function M.unsignedFormattingKeepsStaticMagnitudeAndRespectsCalleeBindings()
+function M.unsignedFormattingKeepsStaticMagnitudeAndRespectsCalleeBindings(): nil
     local direct, alias, parens, interpolation, concat, erased, shadowed, reassigned = run(
         [[
 local value: uint64 = 18446744073709551615ULL
@@ -1356,7 +1359,7 @@ return tostring(value)
     )
 end
 
-function M.unsignedFloatArithmeticUsesMagnitudeInBothOperandPositions()
+function M.unsignedFloatArithmeticUsesMagnitudeInBothOperandPositions(): nil
     testAssert.eq(
         run(
             [[
@@ -1386,7 +1389,7 @@ return true
     )
 end
 
-function M.unsignedFloatComparisonsKeepExactIntegersAndNanRules()
+function M.unsignedFloatComparisonsKeepExactIntegersAndNanRules(): nil
     testAssert.eq(
         run(
             [[
@@ -1455,7 +1458,7 @@ return true
     )
 end
 
-function M.unsignedIntegerDivisionAndOrderingReadTheValue()
+function M.unsignedIntegerDivisionAndOrderingReadTheValue(): nil
     testAssert.eq(
         run(
             [[
@@ -1482,7 +1485,7 @@ return true
     )
 end
 
-function M.wideOrderingKeepsOriginalEvaluationOrder()
+function M.wideOrderingKeepsOriginalEvaluationOrder(): nil
     local answer, order = run(
         [[
 local order = ""
@@ -1497,7 +1500,7 @@ return answer, order
     testAssert.eq(order, "LR")
 end
 
-function M.unsignedConversionsReadOperandsOnceInSourceOrder()
+function M.unsignedConversionsReadOperandsOnceInSourceOrder(): nil
     local order, comparison, arithmetic, formatted = run(
         [[
 local order = ""

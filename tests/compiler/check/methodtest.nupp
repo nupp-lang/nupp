@@ -1,15 +1,16 @@
+local loader: any = require
 local testAssert = require("assert")
-local assertions = require("helpers.assertions")
+local assertions: any = loader("helpers.assertions")
 -- Record and struct members, and multi-value return expansion.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local program = require("program")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local program: any = loader("program")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function diagsOf(src, filename)
+local function diagsOf(src: any, filename: any): ...any
     filename = filename or "test.nupp"
     local result = parser.parse(src, filename)
     testAssert.eq(#result.errors, 0, "syntax errors: " .. (result.errors[1] and result.errors[1].msg or ""))
@@ -29,7 +30,7 @@ end)
 -- and keyed by module, and two fragments are different programs.
 local fragments = 0
 
-local function run(src)
+local function run(src: any): ...any
     fragments = fragments + 1
     local name = "methodtest" .. fragments
     local result = parser.parse(src, name .. ".nupp")
@@ -58,7 +59,7 @@ local TASK = table.concat(
 
 local M = {}
 
-function M.recordMethodsTypeAtCallSites()
+function M.recordMethodsTypeAtCallSites(): nil
     assertClean(TASK .. "\nlocal t: Task = Task(title = 'test')\nlocal s: string = t:describe()")
     testAssert.eq(
         diagsOf(TASK .. "\nlocal t: Task = Task(title = 'test')\nlocal n: number = t:describe()"),
@@ -68,7 +69,7 @@ function M.recordMethodsTypeAtCallSites()
     testAssert.eq(diagsOf(TASK .. "\nlocal t: Task = Task(title = 'test')\nt:nosuch()"), "NUPP2004:8")
 end
 
-function M.selfIsBoundInsideMethods()
+function M.selfIsBoundInsideMethods(): nil
     assertClean(TASK)
     -- self carries the record's fields
     testAssert.eq(
@@ -82,7 +83,7 @@ function M.selfIsBoundInsideMethods()
     )
 end
 
-function M.explicitSelfKeepsTheReceiverType()
+function M.explicitSelfKeepsTheReceiverType(): nil
     -- The leading `self` spelling is the method receiver, not an untyped
     -- ordinary parameter. In particular, member lookup must still see R.
     testAssert.eq(
@@ -104,7 +105,7 @@ function M.explicitSelfKeepsTheReceiverType()
     )
 end
 
-function M.inlineFunctionsNeedSelfToBeMethods()
+function M.inlineFunctionsNeedSelfToBeMethods(): nil
     local declaration = table.concat(
         {
             "local interface Greeter",
@@ -161,7 +162,7 @@ function M.inlineFunctionsNeedSelfToBeMethods()
     )
 end
 
-function M.dottedMembersTakeNoReceiver()
+function M.dottedMembersTakeNoReceiver(): nil
     assertClean(
         table.concat(
             {
@@ -178,11 +179,11 @@ function M.dottedMembersTakeNoReceiver()
     )
 end
 
-function M.recordMethodsRunAtRuntime()
+function M.recordMethodsRunAtRuntime(): nil
     testAssert.eq(run(TASK .. table.concat({"", "local t = Task(title = 'ok')", "return t:describe()",}, "\n")), "ok")
 end
 
-function M.structMethodsDispatchThroughMetatype()
+function M.structMethodsDispatchThroughMetatype(): nil
     local src = table.concat(
         {
             "local struct Vec2",
@@ -204,7 +205,7 @@ end
 -- results behind — a function expression whose body calls something does — and
 -- taking those for the expression's own type gave a function the type of
 -- whatever it last called.
-function M.onlyACallExpandsAcrossTargets()
+function M.onlyACallExpandsAcrossTargets(): nil
     local two = table.concat({"local function two(): number, string", "    return 1, 'two'", "end",}, "\n")
     -- the value is the function, not what its body returns
     assertClean(
@@ -239,7 +240,7 @@ function M.onlyACallExpandsAcrossTargets()
 end
 
 -- `new` is an ordinary name, including a callable function binding.
-function M.newStaysAnOrdinaryNameElsewhere()
+function M.newStaysAnOrdinaryNameElsewhere(): nil
     testAssert.eq(
         run(
             table.concat(
@@ -261,7 +262,7 @@ function M.newStaysAnOrdinaryNameElsewhere()
     )
 end
 
-function M.nonCallableDeclarationsUseOrdinaryCallChecks()
+function M.nonCallableDeclarationsUseOrdinaryCallChecks(): nil
     testAssert.eq(
         diagsOf("local interface I function of(): string return 'ok' end end\nlocal invalid = I()"),
         "NUPP2005:2"
@@ -272,7 +273,7 @@ end
 -- A refinement is what `is` compiles to. The values here were never built by
 -- this program, which is the case a stamped metatable cannot answer: a table
 -- off a decoder, or anything an untyped library handed back.
-function M.whereRefinementsDecideIsAtRuntime()
+function M.whereRefinementsDecideIsAtRuntime(): nil
     testAssert.eq(
         run(
             table.concat(
@@ -308,7 +309,7 @@ end
 
 -- An interface has no runtime table to stamp, so `is` on one was NUPP3001 and
 -- could not be compiled at all. A refinement is the answer it can give.
-function M.whereRefinementsGiveAnInterfaceARuntimeIdentity()
+function M.whereRefinementsGiveAnInterfaceARuntimeIdentity(): nil
     testAssert.eq(
         run(
             table.concat(
@@ -332,7 +333,7 @@ end
 
 -- A refinement may read the subject more than once, so a subject that is not a
 -- name is evaluated once and handed to the test.
-function M.aComputedSubjectIsEvaluatedOnce()
+function M.aComputedSubjectIsEvaluatedOnce(): nil
     testAssert.eq(
         run(
             table.concat(
@@ -358,7 +359,7 @@ end
 
 -- `is` under `or` keeps the subject on the right of it, where it is reached only
 -- if the left side was false.
-function M.refinementTestsKeepShortCircuiting()
+function M.refinementTestsKeepShortCircuiting(): nil
     local hit, guarded, reached = run(
         table.concat(
             {
@@ -388,7 +389,7 @@ end
 -- runs against values that are not of the type yet. `?.` is the runtime's own
 -- answer to that, and it reads each step once where a written-out guard read it
 -- twice.
-function M.aRefinementReachesThroughFieldsSafely()
+function M.aRefinementReachesThroughFieldsSafely(): nil
     local decl = table.concat(
         {
             "local record Inner",
@@ -427,7 +428,7 @@ end
 -- declaration — not only one the declaration stamped itself. A constructor that
 -- links back rather than stamping directly, which is how tecs builds its event
 -- instances, produces instances too, and `is` has to say so.
-function M.instancesAreRecognisedThroughTheirPrototype()
+function M.instancesAreRecognisedThroughTheirPrototype(): nil
     testAssert.eq(
         run(
             table.concat(
@@ -468,7 +469,7 @@ function M.instancesAreRecognisedThroughTheirPrototype()
     )
 end
 
-function M.borrowedAnyStillTestsTheRecordAtRuntime()
+function M.borrowedAnyStillTestsTheRecordAtRuntime(): nil
     testAssert.eq(
         run(
             [[
@@ -488,7 +489,7 @@ end
 -- `is` against an interface has no runtime test to run unless the interface
 -- says what one is. When the subject's own type already declares the interface,
 -- there is nothing to run: the declaration answered it.
-function M.aProvenInterfaceNeedsNoTest()
+function M.aProvenInterfaceNeedsNoTest(): nil
     testAssert.eq(
         run(
             table.concat(
@@ -517,7 +518,7 @@ end
 -- is: the field admits that value and nothing else. Reading it off is what lets
 -- a tagged interface answer `is` for a value this program did not build, with
 -- nothing written.
-function M.aTaggedInterfaceDerivesItsOwnTest()
+function M.aTaggedInterfaceDerivesItsOwnTest(): nil
     local decl = table.concat(
         {
             "local interface Circle",
@@ -574,7 +575,7 @@ end
 -- referenced by each declaration that takes it, so an implementor inherits the
 -- behaviour rather than a copy of it, resolved where it is written rather than
 -- looked up at run time.
-function M.interfacesCarryDefaultBodies()
+function M.interfacesCarryDefaultBodies(): nil
     testAssert.eq(
         run(
             table.concat(
@@ -647,7 +648,7 @@ end
 
 -- An override is optional when replacing an interface method, and invalid when
 -- no declared interface supplies the matching slot.
-function M.overridingADefaultIsOptional()
+function M.overridingADefaultIsOptional(): nil
     local iface = table.concat(
         {
             "local interface Greeter",
@@ -721,7 +722,7 @@ end
 -- `is I` is trusted for the members a record leaves to run-time installation, and
 -- for nothing it writes itself: a member the record declares has to fit what the
 -- contract says it is, or I's callers read one thing and the instance holds another.
-function M.aDeclaredMemberMustFitTheClaimedContract()
+function M.aDeclaredMemberMustFitTheClaimedContract(): nil
     local iface = table.concat(
         {"local interface Named", "   name: string", "   describe: function(self): string", "end",},
         "\n"
@@ -785,7 +786,7 @@ function M.aDeclaredMemberMustFitTheClaimedContract()
     )
 end
 
-function M.subtypeMethodOverridesAreOptionalAndCompatible()
+function M.subtypeMethodOverridesAreOptionalAndCompatible(): nil
     local parent = table.concat(
         {"local interface Parent", "   convert: function(self, value: string): string", "end",},
         "\n"
@@ -838,7 +839,7 @@ end
 
 -- An affine contract's terminal consumes its receiver. Implementing it with a
 -- borrowing receiver would run as the terminal without taking anything.
-function M.aTerminalTakesItsReceiverTheWayTheContractSays()
+function M.aTerminalTakesItsReceiverTheWayTheContractSays(): nil
     local iface = table.concat(
         {
             "local interface Closer is own.Affine<self.close>",
@@ -884,7 +885,7 @@ end
 
 -- A generic contract is compared as instantiated: the member's type is fully known
 -- once the argument is written after `is`.
-function M.aGenericContractIsCheckedAsInstantiated()
+function M.aGenericContractIsCheckedAsInstantiated(): nil
     local iface = table.concat({"local interface Sink<T>", "   push: function(self, v: T): nil", "end",}, "\n")
     testAssert.eq(
         diagsOf(
@@ -921,7 +922,7 @@ end
 -- A capability the record withholds is withheld: `@readonly` beside `is I` keeps the
 -- field read-only whatever I grants, and the disagreement is reported rather than
 -- I's write entry grafted over the record's own.
-function M.aReadonlyFieldStaysReadonlyUnderAWritableContract()
+function M.aReadonlyFieldStaysReadonlyUnderAWritableContract(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -962,7 +963,7 @@ end
 
 -- A stored field of a default's name would shadow the default on every instance,
 -- whatever its type. Replacing a default is written as a method.
-function M.aFieldCannotStandWhereADefaultIs()
+function M.aFieldCannotStandWhereADefaultIs(): nil
     local iface = table.concat(
         {
             "local interface Greeter",
@@ -996,7 +997,7 @@ end
 
 -- A struct's layout is closed, so a member no struct field could hold cannot be
 -- installed later either; the claim is refused where a record's would be trusted.
-function M.aStructCannotClaimAFieldItCannotHold()
+function M.aStructCannotClaimAFieldItCannotHold(): nil
     local iface = table.concat({"local interface HasName", "   name: string", "end",}, "\n")
     testAssert.eq(
         diagsOf(iface .. table.concat({"", "local struct S is HasName", "   x: int32", "end",}, "\n")),
@@ -1007,7 +1008,7 @@ end
 
 -- Two interfaces providing the same name are two implementations and no reason
 -- to prefer either, so the declaration has to say which behaviour it means.
-function M.aDefaultInheritedTwiceMustBeChosen()
+function M.aDefaultInheritedTwiceMustBeChosen(): nil
     local ifaces = table.concat(
         {
             "local interface A",
@@ -1051,7 +1052,7 @@ end
 
 -- A constructor initializes the instance through a checked body: a
 -- literal may leave a declared field out, and a constructor may not.
-function M.constructorsRunAndFillEveryField()
+function M.constructorsRunAndFillEveryField(): nil
     testAssert.eq(
         run(
             table.concat(
@@ -1099,7 +1100,7 @@ end
 
 -- A constructor is a function of the instance, so it takes either spelling a
 -- function takes anywhere else. Both reach the same generated body.
-function M.constructorsTakeEitherFunctionSpelling()
+function M.constructorsTakeEitherFunctionSpelling(): nil
     testAssert.eq(
         run(
             table.concat(
@@ -1168,7 +1169,7 @@ function M.constructorsTakeEitherFunctionSpelling()
     )
 end
 
-function M.constructorsRefuseWhatTheyCannotGuarantee()
+function M.constructorsRefuseWhatTheyCannotGuarantee(): nil
     -- a field that cannot hold nil has to be filled
     testAssert.eq(
         diagsOf(
@@ -1257,7 +1258,7 @@ end
 
 -- Distinct parameter packs select distinct bodies, run in callableconstructiontest's
 -- overloadsAgreeWithLuaCalls; the same pack twice is no overload.
-function M.overloadedConstructorsRejectADuplicatePack()
+function M.overloadedConstructorsRejectADuplicatePack(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -1282,7 +1283,7 @@ end
 -- The converting arm stores a value it cast to T itself: `any` is not a T, since
 -- the binder stands for one fixed type the body does not know, so the cast has to
 -- name the binder rather than escape to `any`.
-function M.genericConstructorsRemainOverloadedAfterInstantiation()
+function M.genericConstructorsRemainOverloadedAfterInstantiation(): nil
     testAssert.eq(
         run(
             table.concat(
@@ -1309,7 +1310,7 @@ function M.genericConstructorsRemainOverloadedAfterInstantiation()
     )
 end
 
-function M.constructorResultsMayIntroduceAnAffinePolicy()
+function M.constructorResultsMayIntroduceAnAffinePolicy(): nil
     testAssert.eq(
         run(
             table.concat(
@@ -1340,7 +1341,7 @@ function M.constructorResultsMayIntroduceAnAffinePolicy()
     )
 end
 
-function M.constructorOverloadsSelectTheirResultPolicy()
+function M.constructorOverloadsSelectTheirResultPolicy(): nil
     testAssert.eq(
         run(
             table.concat(
@@ -1369,7 +1370,7 @@ function M.constructorOverloadsSelectTheirResultPolicy()
     )
 end
 
-function M.genericConstructorResultsUseTheInferredInstance()
+function M.genericConstructorResultsUseTheInferredInstance(): nil
     testAssert.eq(
         run(
             table.concat(
@@ -1395,7 +1396,7 @@ function M.genericConstructorResultsUseTheInferredInstance()
     )
 end
 
-function M.constructorResultsKeepTheConstructedRepresentation()
+function M.constructorResultsKeepTheConstructedRepresentation(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -1411,7 +1412,7 @@ function M.constructorResultsKeepTheConstructedRepresentation()
     )
 end
 
-function M.inlineCleanupIdentitiesFollowTheRecordsTypeScope()
+function M.inlineCleanupIdentitiesFollowTheRecordsTypeScope(): nil
     assertClean(
         table.concat(
             {
@@ -1446,7 +1447,7 @@ end
 
 -- Declaring a constructor closes the literal form. Leaving it open beside one
 -- would let every invariant the constructor establishes be walked around.
-function M.aConstructorClosesTheLiteralForm()
+function M.aConstructorClosesTheLiteralForm(): nil
     local decl = table.concat(
         {
             "local record A",
@@ -1466,7 +1467,7 @@ function M.aConstructorClosesTheLiteralForm()
     )
 end
 
-function M.fieldDefaultsSeedDirectConstructionAndConstructors()
+function M.fieldDefaultsSeedDirectConstructionAndConstructors(): nil
     local result = run(
         table.concat(
             {
@@ -1498,7 +1499,7 @@ function M.fieldDefaultsSeedDirectConstructionAndConstructors()
     testAssert.eq(result[6], true)
 end
 
-function M.fieldDefaultsMustBeClosedAndFitTheirFields()
+function M.fieldDefaultsMustBeClosedAndFitTheirFields(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -1520,7 +1521,7 @@ end
 -- A metamethod declaration is a contract, and a metatable literal is where the
 -- value fulfilling it is written. Until it is checked there the contract is
 -- rendered and never read.
-function M.aContractIsHeldToTheValueThatFulfilsIt()
+function M.aContractIsHeldToTheValueThatFulfilsIt(): nil
     local i64 = table.concat(
         {
             "local record I64",
@@ -1542,7 +1543,7 @@ end
 
 -- Where a declaration contracts for nothing, LuaJIT still says what it will do
 -- with the key it reads.
-function M.aKeyWithNoContractIsHeldToWhatLuaJITDoesWithIt()
+function M.aKeyWithNoContractIsHeldToWhatLuaJITDoesWithIt(): nil
     local r = "local record R end\nlocal r = R()\n"
     testAssert.eq(diagsOf(r .. "setmetatable(r, {__mode = 42})"), "NUPP2123:3")
     testAssert.eq(diagsOf(r .. "setmetatable(r, {__gc = 'soon'})"), "NUPP2123:3")
@@ -1555,7 +1556,7 @@ end
 -- The declaration's name holds its runtime table, and calling it builds instances of
 -- it. They are different values and now different types, which is what stops
 -- either standing where the other is wanted.
-function M.aRecordsTableIsNotAnInstanceOfIt()
+function M.aRecordsTableIsNotAnInstanceOfIt(): nil
     local foo = "local record Foo\n   v: integer\nend\n"
     assertClean(
         foo .. table.concat(
@@ -1599,7 +1600,7 @@ end
 -- Now that the table and an instance are different types, `is` between them is
 -- settled without running: a declaration's own table is not one of the values it
 -- stamps, and the test would spend a metatable lookup to say so.
-function M.aTableIsNotAnInstanceAndIsSaysSoWithoutAsking()
+function M.aTableIsNotAnInstanceAndIsSaysSoWithoutAsking(): nil
     local foo = table.concat({"local record Foo", "   v: integer", "end", "local instance = Foo(v = 1)",}, "\n")
     testAssert.eq(
         run(foo .. table.concat({"", "return (instance is Foo and 1 or 0) + (Foo is Foo and 100 or 0)",}, "\n")),
@@ -1609,7 +1610,7 @@ end
 
 -- A metamethod written on an instance puts a function where the operator never
 -- looks. The declaration's table is the metatable, so that is where it belongs.
-function M.aMetamethodOnAnInstanceIsRefused()
+function M.aMetamethodOnAnInstanceIsRefused(): nil
     local i64 = table.concat(
         {"local record I64", "   v: integer", "   metamethod __tostring: function(self): string", "end",},
         "\n"
@@ -1630,7 +1631,7 @@ end
 -- A record's runtime table is the metatable its instances carry, so it is a
 -- `metatable<R>` and the oldest way to write a class in Lua checks. Reaching a
 -- member through the wrapper reaches the record's.
-function M.aRecordsTableHasItsOwnTypeWitness()
+function M.aRecordsTableHasItsOwnTypeWitness(): nil
     local foo = table.concat(
         {
             "local record Foo",
@@ -1665,7 +1666,7 @@ end
 -- A record's runtime table is the metatable its instances carry, so writing a
 -- declared metamethod on it is how a contract is fulfilled. It used to be
 -- refused as a missing field, with the same message a typo got.
-function M.aContractIsInstalledOnTheRecordsOwnTable()
+function M.aContractIsInstalledOnTheRecordsOwnTable(): nil
     local i64 = table.concat(
         {"local record I64", "   v: integer", "   metamethod __tostring: function(self): string", "end",},
         "\n"
@@ -1695,8 +1696,8 @@ end
 -- shares. Its `self` used to be the unapplied declaration, which nothing can be
 -- written as, and a generic literal's inferred `preserves value` was compared
 -- against a contract that never spelled one, so no literal fulfilled it.
-function M.aGenericRecordsContractIsInstalledByALiteral()
-    local function box(contract)
+function M.aGenericRecordsContractIsInstalledByALiteral(): nil
+    local function box(contract: any): any
         return table.concat(
             {"local record Box<T>", "   default: T", "   metamethod __call: " .. contract, "end", ""},
             "\n"
@@ -1752,7 +1753,7 @@ end
 -- `function R.__add(...)` installs a contract exactly as `R.__add = function` does,
 -- so the two spellings answer to one check. The declaration form used to be
 -- stored as an ordinary static member and compared against nothing.
-function M.aDeclaredMetamethodIsHeldToItsContract()
+function M.aDeclaredMetamethodIsHeldToItsContract(): nil
     local box = table.concat(
         {"local record Box<T>", "   default: T", "   metamethod __call: function(self, value: T): T", "end", ""},
         "\n"
@@ -1805,7 +1806,7 @@ function M.aDeclaredMetamethodIsHeldToItsContract()
     testAssert.eq(diagsOf(v .. "function V.__add(a: V, b: integer): V\n   return a\nend"), "NUPP2123:6")
 end
 
-function M.setContractRefusesIncompatibleMetamethodsAndArguments()
+function M.setContractRefusesIncompatibleMetamethodsAndArguments(): nil
     testAssert.eq(
         diagsOf(
             [[
@@ -1843,7 +1844,7 @@ return wrong
     assert(diagnostics:find("NUPP2006:2", 1, true), diagnostics)
 end
 
-function M.setOperatorsRequireMatchingElementTypes()
+function M.setOperatorsRequireMatchingElementTypes(): nil
     local diagnostics = diagsOf(
         [[
 local function wrong(left: table.Set<string>, right: table.Set<integer>): any
@@ -1867,7 +1868,7 @@ end
 
 -- A generic record's own parameters are in scope inside its body only, so a method
 -- defined after it binds them itself. The refusal names the spelling that does.
-function M.anOuterMethodIsToldToBindTheRecordsParameters()
+function M.anOuterMethodIsToldToBindTheRecordsParameters(): nil
     local box = table.concat({"local record Box<T>", "   default: T", "end", ""}, "\n")
     local src = box .. "function Box:get(value: T): T\n   return value\nend\nreturn Box"
     local result = parser.parse(src, "test.nupp")
@@ -1907,7 +1908,7 @@ end
 -- `function Box:m()` on a generic record receives one of Box's values, which is the
 -- declaration applied to its own binders. It used to receive the bare declaration,
 -- which no instance is, so the method could never be called.
-function M.anOuterMethodOnAGenericRecordReceivesAnInstance()
+function M.anOuterMethodOnAGenericRecordReceivesAnInstance(): nil
     testAssert.eq(
         run(
             table.concat(
@@ -1931,7 +1932,7 @@ end
 -- A `metatable<T>` annotation says whose metatable it is as readily as a
 -- parameter does, so the literal under one is held to the same rules wherever
 -- it is written.
-function M.anAnnotatedMetatableIsHeldToTheSameRules()
+function M.anAnnotatedMetatableIsHeldToTheSameRules(): nil
     local i64 = table.concat(
         {"local record I64", "   v: integer", "   metamethod __tostring: function(self): string", "end",},
         "\n"
@@ -1959,7 +1960,7 @@ end
 -- written into one has to be what the declaration said it is. A name the
 -- declaration does not have is an ordinary helper, and one it has that the table
 -- leaves out may still be assigned afterwards.
-function M.anIndexTableIsHeldToTheMembersItStandsIn()
+function M.anIndexTableIsHeldToTheMembersItStandsIn(): nil
     local counter = table.concat(
         {
             "local record Counter",
@@ -1997,7 +1998,7 @@ end
 -- called without. Conformance therefore drops the receiver only from a method,
 -- and refuses to pair a method with a plain field, whose first parameter would
 -- otherwise receive the table.
-function M.aPlainCallableFieldDoesNotSatisfyAMethodMember()
+function M.aPlainCallableFieldDoesNotSatisfyAMethodMember(): nil
     local impl = table.concat(
         {
             "local record Impl",
@@ -2092,7 +2093,7 @@ end
 
 -- Nothing here can see what a function returns, so a computed metatable stays
 -- gradual, which is what the documentation has always promised.
-function M.aComputedMetatableStaysGradual()
+function M.aComputedMetatableStaysGradual(): nil
     assertClean(
         table.concat(
             {
@@ -2113,7 +2114,7 @@ end
 -- A registrar takes its receiver through a bound, so the contract it has to
 -- fulfil is the bound's. Checking it there is what lets the registrar's own body
 -- be wrong rather than only its call sites.
-function M.aBoundedReceiverCarriesItsContractIntoTheRegistrar()
+function M.aBoundedReceiverCarriesItsContractIntoTheRegistrar(): nil
     local event = table.concat(
         {
             "local interface Event",
@@ -2161,7 +2162,7 @@ function M.aBoundedReceiverCarriesItsContractIntoTheRegistrar()
     )
 end
 
-function M.multiValueReturnsInAssignments()
+function M.multiValueReturnsInAssignments(): nil
     local two = table.concat(
         {
             "local function two(): number, string",
@@ -2180,7 +2181,7 @@ end
 -- receiver. Substituting a map that mentions only `self` replaced each with `any`,
 -- so a generic method stopped inferring and its result fit wherever it was put --
 -- silently, because `any` fits everything.
-function M.aGenericMethodStillInfers()
+function M.aGenericMethodStillInfers(): nil
     local mistyped = table.concat(
         {
             "local record Box",
@@ -2212,7 +2213,7 @@ function M.aGenericMethodStillInfers()
     )
 end
 
-function M.aMethodIsNotAPositionalField()
+function M.aMethodIsNotAPositionalField(): nil
     -- A method declared on a record does not take a construction position: one
     -- value past the declared fields is one too many, not a value for the method.
     local result = parser.parse(
@@ -2233,7 +2234,7 @@ function M.aMethodIsNotAPositionalField()
         "test.nupp"
     )
     testAssert.eq(#result.errors, 0, "syntax errors")
-    local found = nil
+    local found: any = nil
     for _, d in ipairs(check.check(result, "test.nupp", env)) do
         if d.code == "NUPP2202" then
             found = d
@@ -2243,7 +2244,7 @@ function M.aMethodIsNotAPositionalField()
     testAssert.eq(found.msg, "too many values (record Pt has 2 fields)", "message")
 end
 
-function M.aConstructorMustFillARecordTypedField()
+function M.aConstructorMustFillARecordTypedField(): nil
     -- A field whose type is another declaration is as much a slot as an integer
     -- one; only a nested declaration, which sits beside the fields, is skipped.
     testAssert.eq(
@@ -2284,8 +2285,8 @@ function M.aConstructorMustFillARecordTypedField()
     )
 end
 
-function M.constructorsInitializeFieldsOnEveryReturningPath()
-    local function source(body)
+function M.constructorsInitializeFieldsOnEveryReturningPath(): nil
+    local function source(body: any): any
         return "local record R\n    x: integer\n    constructor(self, flag: boolean)\n" .. body .. "\n    end\nend"
     end
 
@@ -2323,7 +2324,7 @@ function M.constructorsInitializeFieldsOnEveryReturningPath()
     end
 end
 
-function M.constructorDefaultsAndOptionalFieldsNeedNoFlowAssignment()
+function M.constructorDefaultsAndOptionalFieldsNeedNoFlowAssignment(): nil
     assertClean(
         [[
 local record R
@@ -2337,7 +2338,7 @@ end
     )
 end
 
-function M.earlyConstructorReturnsProduceTheInitializedInstance()
+function M.earlyConstructorReturnsProduceTheInitializedInstance(): nil
     testAssert.eq(
         run(
             [[
@@ -2372,7 +2373,7 @@ return (R()).x
     )
 end
 
-function M.earlyConstructorReturnsRunTheirCleanups()
+function M.earlyConstructorReturnsRunTheirCleanups(): nil
     testAssert.eq(
         run(
             [[
@@ -2404,7 +2405,7 @@ end
 -- two: the statement fills the slot the declaration described. Replacing the entry
 -- unchecked left the declaration saying one thing and every call site held to the
 -- other, which is a declaration that cannot be read.
-function M.aDefinitionIsHeldToWhatTheDeclarationSaidTheMemberIs()
+function M.aDefinitionIsHeldToWhatTheDeclarationSaidTheMemberIs(): nil
     testAssert.eq(
         diagsOf(
             [[
@@ -2438,7 +2439,7 @@ end
 -- Counted rather than compared where the two reach a type through binders that stand
 -- for the same thing without being the same binder. How many values cross the
 -- boundary is still the declaration's to state.
-function M.aDefinitionMayNotAskForMoreThanTheDeclarationPasses()
+function M.aDefinitionMayNotAskForMoreThanTheDeclarationPasses(): nil
     testAssert.eq(
         diagsOf(
             [[
@@ -2475,7 +2476,7 @@ end
 -- What the definition adds beyond the declaration is the definition being precise:
 -- a parameter that admits nil no caller has to pass, a result beyond the ones the
 -- declaration promised, and the ownership a terminal settles.
-function M.aDefinitionMaySayMoreThanItsDeclarationDid()
+function M.aDefinitionMaySayMoreThanItsDeclarationDid(): nil
     assertClean(
         [[
 local record R
@@ -2495,7 +2496,7 @@ end
 -- A field declared `self` is the declaration standing for the value being built, so
 -- construction holds what fills it to that and not to the binder `self` is before it
 -- is bound -- which fits everything and so checked nothing.
-function M.selfTypedFieldsAreCheckedWhereTheValueIsBuilt()
+function M.selfTypedFieldsAreCheckedWhereTheValueIsBuilt(): nil
     testAssert.eq(
         diagsOf([[
 local record Plain
@@ -2524,7 +2525,7 @@ end
 
 -- And carries the construction's type arguments into it, so a generic declaration's
 -- own instantiation is what a `self` field of one accepts.
-function M.selfTypedFieldsTakeTheirOwnInstantiation()
+function M.selfTypedFieldsTakeTheirOwnInstantiation(): nil
     assertClean(
         [[
 local record Node<T>
@@ -2538,7 +2539,7 @@ return head
     )
 end
 
-function M.constructorsCannotReturnAnotherValue()
+function M.constructorsCannotReturnAnotherValue(): nil
     testAssert.eq(diagsOf([[
 local record R
     constructor(self)

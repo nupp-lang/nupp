@@ -1,33 +1,36 @@
-local HERE = require("helpers.paths").absoluteTests
+local loader: any = require
+-- Files as Lua handles them: this suite opens, swaps and closes them freely.
+local io: any = io
+local HERE: any = loader("helpers.paths").absoluteTests
 local ROOT = HERE .. "/.."
 
 local M = {}
 
-local function quote(value)
+local function quote(value: any): any
     return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
 end
 
-local function write(path, text)
+local function write(path: any, text: any): any
     local file = assert(io.open(path, "wb"))
     file:write(text)
     file:close()
 end
 
-local function read(path)
+local function read(path: any): any
     local file = assert(io.open(path, "rb"))
     local text = file:read("*a")
     file:close()
     return text
 end
 
-local function temporary()
+local function temporary(): any
     local path = os.tmpname()
     os.remove(path)
-    assert(require("nupp.compiler.fs").mkdir(path))
+    assert(loader("nupp.compiler.fs").mkdir(path))
     return path
 end
 
-function M.helperSeedsOnlyReusableWorktreeState()
+function M.helperSeedsOnlyReusableWorktreeState(): nil
     local parent = temporary()
     local origin, task, dirtyTask = parent .. "/origin", parent .. "/task", parent .. "/dirty-task"
     assert(
@@ -112,7 +115,7 @@ function M.helperSeedsOnlyReusableWorktreeState()
     assert(not io.open(dirtyTask .. "/build/warn.lua", "rb"), "a dirty origin seeded a top-level source module")
 
     assert(os.execute("git -C " .. quote(origin) .. " checkout -- src/main.nupp") == 0)
-    assert(require("nupp.compiler.fs").mkdir(origin .. "/tests"))
+    assert(loader("nupp.compiler.fs").mkdir(origin .. "/tests"))
     write(origin .. "/tests/deal.lua", "return nil\n")
     write(origin .. "/build/.nupp-complete", "complete after a dirty resource build\n")
     local dirtyResource = parent .. "/dirty-resource"
@@ -127,7 +130,7 @@ function M.helperSeedsOnlyReusableWorktreeState()
     os.execute(("git -C %s worktree remove --force %s >/dev/null 2>&1"):format(quote(origin), quote(dirtyResource)))
     os.execute(("git -C %s worktree remove --force %s >/dev/null 2>&1"):format(quote(origin), quote(task)))
     os.execute(("git -C %s worktree remove --force %s >/dev/null 2>&1"):format(quote(origin), quote(dirtyTask)))
-    require("helpers.scratchdir").remove(parent)
+    loader("helpers.scratchdir").remove(parent)
 end
 
 return M

@@ -1,25 +1,28 @@
-local doc = require("nupp.tools.doc")
-local highlight = require("nupp.tools.doc.highlight")
-local urls = require("nupp.tools.doc.urls")
+local loader: any = require
+-- Files as Lua handles them: this suite opens, swaps and closes them freely.
+local io: any = io
+local doc: any = loader("nupp.tools.doc")
+local highlight: any = loader("nupp.tools.doc.highlight")
+local urls: any = loader("nupp.tools.doc.urls")
 
-local HERE = require("helpers.paths").absoluteTests
+local HERE: any = loader("helpers.paths").absoluteTests
 local NUPP = os.getenv("NUPP_TEST_BIN") or HERE .. "/../bin/nupp"
 
-local function readFile(path)
+local function readFile(path: any): any
     local f = assert(io.open(path, "rb"))
     local text = f:read("*a")
     f:close()
     return text
 end
 
-local function tempProject(files)
+local function tempProject(files: any): any
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     for name, text in pairs(files) do
         local sub = name:match("^(.*)/[^/]+$")
         if sub then
-            assert(require("nupp.compiler.fs").mkdir(dir .. "/" .. sub))
+            assert(loader("nupp.compiler.fs").mkdir(dir .. "/" .. sub))
         end
         local f = assert(io.open(dir .. "/" .. name, "wb"))
         f:write(text)
@@ -29,11 +32,11 @@ local function tempProject(files)
     return dir
 end
 
-local incli = require("helpers.incli")
+local incli: any = loader("helpers.incli")
 
 -- `nupp LINE` from `dir`, in this process: both streams, and with `status` the
 -- exit status appended as `rc=N`, as `2>&1; echo rc=$?` did.
-local function nupp(dir, line, status, env)
+local function nupp(dir: any, line: any, status: any, env: any): any
     local code, _, _, output = incli.run(incli.words(line), {cwd = dir, env = env})
     if status then
         output = output .. "rc=" .. code .. "\n"
@@ -70,24 +73,18 @@ local SOURCE = table.concat(
 
 local M = {}
 
-function M.checkoutMarkdownCopiesTheExactBytes()
-    local render = require("nupp.tools.doc.markdownhost").render
+function M.checkoutMarkdownCopiesTheExactBytes(): nil
+    local render = loader("nupp.tools.doc.markdownhost").render
     assert(render("Term\n: definition\n\na\0b") == "<dl>\n<dt>Term</dt>\n<dd>definition</dd>\n</dl>\n<p>a\0b</p>\n")
 end
 
-local function renderMarkdownItem(out, item)
-    out[#out + 1] = require("nupp.tools.doc.html").markdownHtml(
-        require("nupp.tools.doc.markdown").items({
-            item
-        }),
-        nil,
-        0
-    )
+local function renderMarkdownItem(out: any, item: any): any
+    out[#out + 1] = loader("nupp.tools.doc.html").markdownHtml(loader("nupp.tools.doc.markdown").items({item}), nil, 0)
 end
 
-function M.stableJsonPreservesNestedSentinelsAndRejectsObjectIndexes()
-    local encode = require("nupp.tools.internal.sortedjson").encode
-    local json = require("serde.json")
+function M.stableJsonPreservesNestedSentinelsAndRejectsObjectIndexes(): nil
+    local encode = loader("nupp.tools.internal.sortedjson").encode
+    local json = loader("serde.json")
     local first = {z = json.NULL, a = {object = json.EMPTY_OBJECT, array = json.EMPTY_ARRAY}, n = 1.5}
     local second = {n = 1.5, a = {array = json.EMPTY_ARRAY, object = json.EMPTY_OBJECT}, z = json.NULL}
     local expected = '{"a":{"array":[],"object":{}},"n":1.5,"z":null}'
@@ -103,7 +100,7 @@ function M.stableJsonPreservesNestedSentinelsAndRejectsObjectIndexes()
     end
 end
 
-function M.moduleDocumentationPrecedesItsDeclaration()
+function M.moduleDocumentationPrecedesItsDeclaration(): nil
     for _, source in ipairs({
         "--[[Module description.]]\nmodule example\n",
         "--[=[Module description.]=]\nmodule example\nexport const value = 1\n",
@@ -117,7 +114,7 @@ function M.moduleDocumentationPrecedesItsDeclaration()
     end
 end
 
-function M.moduleDocumentationKeepsNamespaceTagsAttached()
+function M.moduleDocumentationKeepsNamespaceTagsAttached(): nil
     local source = "@!internal\n\n--[[Public description.]]\n--- @namespace public\n"
         .. "module implementation\nexport function value(): integer return 1 end\n"
     local module, errors, projections = doc.extract(source, "src/implementation.nupp", "implementation")
@@ -129,7 +126,7 @@ function M.moduleDocumentationKeepsNamespaceTagsAttached()
     assert(projections[1].text == "Public description.", projections[1].text)
 end
 
-function M.explicitPublicNamespacesSurvivePrivateSourceDirectories()
+function M.explicitPublicNamespacesSurvivePrivateSourceDirectories(): nil
     local dir = tempProject({
         [
             "src/engine/internal/arrays.nupp"
@@ -154,10 +151,10 @@ local function hidden(): nil end
     assert(api:find("Public array factories.", 1, true), api)
     assert(not api:find('id="engine.internal', 1, true), api)
     assert(not api:find('id="table.Array.hidden', 1, true), api)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.moduleDocumentationDoesNotConsumeFollowingComments()
+function M.moduleDocumentationDoesNotConsumeFollowingComments(): nil
     -- This deliberately misplaced block is an implementation comment.
     local source = "module example\n" .. "--[[Implementation note.]]\nexport const value = 1\n"
     local module = assert(doc.extract(source, "src/example.nupp", "example"))
@@ -170,9 +167,9 @@ function M.moduleDocumentationDoesNotConsumeFollowingComments()
     assert(module.text == "Empty module.", module.text)
 end
 
-function M.apiOverviewUsesBalancedColumns()
-    local markdown = require("nupp.tools.doc.markdown")
-    local html = require("nupp.tools.doc.html")
+function M.apiOverviewUsesBalancedColumns(): nil
+    local markdown = loader("nupp.tools.doc.markdown")
+    local html = loader("nupp.tools.doc.html")
     local entries = {}
     for index = 1, 25 do
         entries[index] = "[`item" .. index .. "`](#item" .. index .. ")"
@@ -201,7 +198,7 @@ function M.apiOverviewUsesBalancedColumns()
     )
 end
 
-function M.typeMemberOverviewsShareModuleColumnsAndGroupKinds()
+function M.typeMemberOverviewsShareModuleColumnsAndGroupKinds(): nil
     local module, errors = doc.extract(
         [[
 export record Catalog
@@ -254,7 +251,7 @@ end
     assert(overview:find("[`__call`](#catalog.Catalog.__call)", 1, true), overview)
     assert(not overview:find("<abbr", 1, true), "type member overview still includes kind badges")
     assert(not markdown:find("| Name | Kind | Description |", 1, true), "member overview still uses a table")
-    local rendered = require("nupp.tools.doc.html").markdownHtml(markdown)
+    local rendered = loader("nupp.tools.doc.html").markdownHtml(markdown)
     assert(not rendered:find("<hr%s*/?>"), "type overviews must not add horizontal rules")
     assert(
         rendered:find('class="nuppdoc-overview nuppdoc-overview-2"', 1, true),
@@ -264,7 +261,7 @@ end
     assert(rendered:find('<a href="#catalog.Catalog.__call"><code>__call</code></a>', 1, true), rendered)
 end
 
-function M.typeOverviewsDistinguishReceiverFormsFromStatics()
+function M.typeOverviewsDistinguishReceiverFormsFromStatics(): nil
     local module, errors = doc.extract(
         [[
 module widgets
@@ -304,7 +301,7 @@ end
     for _, item in ipairs(module.items) do
         items[item.name] = item
     end
-    local api = require("nupp.tools.doc.api")
+    local api = loader("nupp.tools.doc.api")
     local expected = {
         named = true,
         typed = true,
@@ -326,7 +323,7 @@ end
         end
     end
     assert(api.isInstanceMethod(items.Native.members[1]))
-    local markdown = require("nupp.tools.doc.markdown").items({items.Widget})
+    local markdown = loader("nupp.tools.doc.markdown").items({items.Widget})
     local overview = assert(markdown:match("#### Members\n\n(::: api%-overview.-\n:::)"), markdown)
     local static = assert(overview:match("%*%*static methods%*%*\n\n(.-)\n\n%*%*instance methods%*%*"), overview)
     local instance = assert(overview:match("%*%*instance methods%*%*\n\n(.-)\n\n%*%*types%*%*"), overview)
@@ -336,12 +333,12 @@ end
     end
     assert(markdown:find("**instance methods**\n\n- [`read`](#widgets.Widget.Nested.read)", 1, true), markdown)
     assert(markdown:find("**static methods**\n\n- [`create`](#widgets.Widget.Nested.create)", 1, true), markdown)
-    local external = require("nupp.tools.doc.markdown").items({items.External})
+    local external = loader("nupp.tools.doc.markdown").items({items.External})
     assert(external:find("**instance methods**\n\n- [`read`](#widgets.External.read)", 1, true), external)
     assert(external:find("**static methods**\n\n- [`create`](#widgets.External.create)", 1, true), external)
 end
 
-function M.extractsStructuredDocsFromTheParserCST()
+function M.extractsStructuredDocsFromTheParserCST(): nil
     local module, errors = doc.extract(SOURCE, "src/math.nupp", "math")
     assert(module, errors and errors[1] and errors[1].msg)
     assert(#errors == 0)
@@ -358,7 +355,7 @@ function M.extractsStructuredDocsFromTheParserCST()
     assert(point.members[1].text == "Horizontal coordinate.")
 end
 
-function M.typeAliasSignaturesOmitCommentsAndIndentFields()
+function M.typeAliasSignaturesOmitCommentsAndIndentFields(): nil
     local module = assert(
         doc.extract(
             [=[
@@ -390,7 +387,7 @@ end
     for _, item in ipairs(module.items) do
         items[item.name] = item
     end
-    local api = require("nupp.tools.doc.api")
+    local api = loader("nupp.tools.doc.api")
     local signature = api.displaySignature(items.Options)
     assert(
         signature == [[type Options = {
@@ -424,7 +421,7 @@ end
     end
 end
 
-function M.recordAndInterfaceOverviewsShowOnlyDeclarationHeaders()
+function M.recordAndInterfaceOverviewsShowOnlyDeclarationHeaders(): nil
     local module, errors = doc.extract(
         [[
 export record Box<T is Value> is Named where true
@@ -460,7 +457,7 @@ export record Empty end
     )
     assert(module, errors and errors[1] and errors[1].msg)
     assert(#errors == 0)
-    local api = require("nupp.tools.doc.api")
+    local api = loader("nupp.tools.doc.api")
     local items = {}
     for _, item in ipairs(module.items) do
         items[item.name] = item
@@ -493,7 +490,7 @@ export record Empty end
     assert(definitions == 1, markdown)
 end
 
-function M.callableModulesDocumentHelpersAndPublishedSuiteMembers()
+function M.callableModulesDocumentHelpersAndPublishedSuiteMembers(): nil
     local source = [[
 module assert
 local suite = {}
@@ -555,7 +552,7 @@ export = setmetatable(callable, {__call = original})
     assert(next(expected) == nil, "a callable helper or nested suite member is missing")
 end
 
-function M.callableTableAliasesUsePublicKeysWithoutChangingTheirContracts()
+function M.callableTableAliasesUsePublicKeysWithoutChangingTheirContracts(): nil
     local source = [[
 module operations
 local type Callable = {map: function(any): any}
@@ -586,7 +583,7 @@ export = setmetatable(callable, {__call = original})
     assert(names.map and names.again and names.bracket and not names._translate)
 end
 
-function M.assignedModuleCallablesKeepTheirLocalOverloadsAndPublicNames()
+function M.assignedModuleCallablesKeepTheirLocalOverloadsAndPublicNames(): nil
     local source = [[
 module operations
 local api = {}
@@ -619,7 +616,7 @@ return api
     assert(names.run and names.again and not names.invoke and not names.hidden)
 end
 
-function M.overloadedMembersKeepEveryContractWithDistinctHtmlAnchors()
+function M.overloadedMembersKeepEveryContractWithDistinctHtmlAnchors(): nil
     local module = assert(
         doc.extract(
             [[
@@ -650,7 +647,7 @@ end
     assert(item.members[2].path == "codec.Codec.encode", "rendering mutated the semantic member path")
 end
 
-function M.qualifiedDeclarationsCompleteSelfAliasesWithoutDuplicatingPublicContracts()
+function M.qualifiedDeclarationsCompleteSelfAliasesWithoutDuplicatingPublicContracts(): nil
     local dir = tempProject({
         [
             "src/package/init.nupp"
@@ -694,7 +691,7 @@ end
 ]],
     })
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "json", output = "api.json"}) == 0)
-    local model = assert(require("testjson").decode(readFile(dir .. "/api.json")))
+    local model = assert(loader("testjson").decode(readFile(dir .. "/api.json")))
     local items = {}
     for _, module in ipairs(model.modules) do
         if module.name == "package" then
@@ -713,10 +710,10 @@ end
     assert(detail.members[1].path == "package.Resource.Status.Detail.code", detail.members[1].path)
     assert(items["package.Resource"].doc.text == "The public resource.")
     assert(items["package.Message"].kind == "interface" and items["package.Message"].members[1].name == "text")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.moduleGroupsAndMemberSummariesKeepDistinctAnchors()
+function M.moduleGroupsAndMemberSummariesKeepDistinctAnchors(): nil
     local module = assert(
         doc.extract([[module types
 export record Node
@@ -724,7 +721,7 @@ export record Node
 end
 ]], "src/types.nupp", "types")
     )
-    local rendered = require("nupp.tools.doc.html").markdownHtml(doc.markdown({module}), {}, 0)
+    local rendered = loader("nupp.tools.doc.html").markdownHtml(doc.markdown({module}), {}, 0)
     local seen = {}
     for id in rendered:gmatch(' id="([^"]+)"') do
         assert(not seen[id], "duplicate anchor " .. id)
@@ -734,11 +731,11 @@ end
     assert(seen["types.Node.members-overview"])
 end
 
-function M.builtinNestedMembersUsePublicPaths()
-    local standard = assert(require("nupp.tools.doc.stdlib").page({path = "api"}))
+function M.builtinNestedMembersUsePublicPaths(): nil
+    local standard = assert(loader("nupp.tools.doc.stdlib").page({path = "api"}))
     local checked = 0
 
-    local function members(item)
+    local function members(item: any): any
         for _, member in ipairs(item.members or {}) do
             local expected = item.path .. "." .. member.name
             assert(member.path == expected, member.path .. " should be " .. expected)
@@ -758,7 +755,7 @@ function M.builtinNestedMembersUsePublicPaths()
     assert(checked > 100, "the builtin member inventory was not checked")
 end
 
-function M.builtinContractsCompleteSourceSelfAliasesOnlyOnce()
+function M.builtinContractsCompleteSourceSelfAliasesOnlyOnce(): nil
     local owned = assert(
         doc.extract(
             [[
@@ -782,7 +779,7 @@ end
             {includePrivate = true}
         )
     )
-    local stdlib = require("nupp.tools.doc.stdlib")
+    local stdlib = loader("nupp.tools.doc.stdlib")
     local modules = {owned}
     local page = {
         path = "api",
@@ -802,7 +799,7 @@ end
     assert(item.signature == "interface resources.Resource", item.signature)
 end
 
-function M.sourceOverloadsKeepTheirSignaturesWhenBuiltinDeclarationsDiffer()
+function M.sourceOverloadsKeepTheirSignaturesWhenBuiltinDeclarationsDiffer(): nil
     local owned = assert(
         doc.extract(
             [[
@@ -836,7 +833,7 @@ function read(handle: any, mode: string?): any end
         annotationItems = {},
         navigation = {globals = {}},
     }
-    require("nupp.tools.doc.stdlib").merge({owned}, page)
+    loader("nupp.tools.doc.stdlib").merge({owned}, page)
     assert(#owned.items == 2, "a builtin signature must not become a third source overload")
     local signatures = {}
     for _, item in ipairs(owned.items) do
@@ -848,7 +845,7 @@ function read(handle: any, mode: string?): any end
     assert(owned.items[1].lua or owned.items[2].lua, "builtin Lua provenance disappeared")
 end
 
-function M.castedFunctionBindingsKeepSourceContractsAndOverloadDetails()
+function M.castedFunctionBindingsKeepSourceContractsAndOverloadDetails(): nil
     local owned = assert(
         doc.extract(
             [[
@@ -883,7 +880,7 @@ local popen: function(cmd: string, mode: string?): File
             {includePrivate = true}
         )
     )
-    require("nupp.tools.doc.stdlib").merge({owned}, {
+    loader("nupp.tools.doc.stdlib").merge({owned}, {
         path = "api",
         title = "API",
         modules = {builtin},
@@ -907,7 +904,7 @@ local popen: function(cmd: string, mode: string?): File
     assert(#items.anonymous.params == 2, "unnamed parameters retain their separate positions")
 end
 
-function M.callableFormsKeepArgumentsResultsAndExamplesTogether()
+function M.callableFormsKeepArgumentsResultsAndExamplesTogether(): nil
     local module = assert(
         doc.extract(
             [[
@@ -963,7 +960,7 @@ export const popen = implementation as(
     assert(not markdown:find("(Process?) | (File?)", 1, true), "result correlation was lost")
     local _, entries = markdown:gsub("::: api%-item io%.popen\n", "")
     assert(entries == 1, "forms became separate API entries")
-    local html = require("nupp.tools.doc.html").markdownHtml(markdown)
+    local html = loader("nupp.tools.doc.html").markdownHtml(markdown)
     assert(html:find('id="io.popen.form-1"', 1, true), html)
     assert(html:find('id="io.popen.form-2"', 1, true), html)
     local _, luaBadges = html:gsub('class="nuppdoc%-kind%-badge nuppdoc%-kind%-Lua"', "")
@@ -973,12 +970,12 @@ export const popen = implementation as(
         assert(not ids[id], "duplicate form anchor " .. id)
         ids[id] = true
     end
-    local model = require("testjson").decode(doc.json({module}))
+    local model = loader("testjson").decode(doc.json({module}))
     local forms = model.modules[1].items[1].forms
     assert(#forms == 2 and forms[1].returns[2].type == "Error?" and forms[2].returns[2].type == "string?")
 end
 
-function M.callableFormsNeedNoTagsAndKeepSharedDefaults()
+function M.callableFormsNeedNoTagsAndKeepSharedDefaults(): nil
     local module = assert(
         doc.extract(
             [[
@@ -1016,8 +1013,8 @@ end
     assert(markdown:find("##### Type parameters", 1, true), markdown)
     local lastForm = assert(markdown:find('id="codec.Decoder.decode.form-2"', 1, true))
     assert(not markdown:sub(lastForm):find("###### Returns", 1, true), "nil-only form acquired a Returns section")
-    local model = require("testjson").decode(doc.json({module}))
-    local record
+    local model = loader("testjson").decode(doc.json({module}))
+    local record: any
     for _, item in ipairs(model.modules[1].items) do
         if item.name == "Decoder" then
             record = item
@@ -1026,7 +1023,7 @@ end
     assert(#record.members[1].forms == 2)
 end
 
-function M.functionDocumentationKeepsCoroutineProtocolsBeforeResults()
+function M.functionDocumentationKeepsCoroutineProtocolsBeforeResults(): nil
     local source = [[
 --- Produces a value and receives its continuation flag.
 function produce(start: number) yields(number, string) resumes(boolean): string
@@ -1046,7 +1043,7 @@ end
 -- An example is the one place a doc comment writes a line that looks like a tag and
 -- is not one, so a fence has to suspend tag parsing rather than eat the annotation
 -- the example exists to show.
-function M.aFencedExampleKeepsAnAnnotationRatherThanReadingItAsATag()
+function M.aFencedExampleKeepsAnAnnotationRatherThanReadingItAsATag(): nil
     local source = table.concat(
         {
             "--- Renders a value.",
@@ -1079,8 +1076,8 @@ function M.aFencedExampleKeepsAnAnnotationRatherThanReadingItAsATag()
     )
 end
 
-function M.tildeDocFencesSuspendTagParsingUntilTheirMatchingCloser()
-    local parsed = require("nupp.compiler.syntax.docblock").parse({
+function M.tildeDocFencesSuspendTagParsingUntilTheirMatchingCloser(): nil
+    local parsed = loader("nupp.compiler.syntax.docblock").parse({
         "Example:",
         "~~~~nupp",
         "@raises string shown, not declared",
@@ -1125,14 +1122,14 @@ local DECLARATIONS = table.concat(
     "\n"
 ) .. "\n"
 
-function M.documentsAFileHeaderLongCommentAsTheModule()
+function M.documentsAFileHeaderLongCommentAsTheModule(): nil
     local module = assert(doc.extract(DECLARATIONS, "src/num.nupp", "num"))
     assert(module.text == "# Numbers\n\nDeclarations for the **number** library.", module.text)
 end
 
-function M.documentsTypedBindingsAsTheFunctionsTheyDeclare()
+function M.documentsTypedBindingsAsTheFunctionsTheyDeclare(): nil
     local module = assert(doc.extract(DECLARATIONS, "src/num.nupp", "num"))
-    local max
+    local max: any
     for _, item in ipairs(module.items) do
         if item.name == "max" then
             max = item
@@ -1146,7 +1143,7 @@ function M.documentsTypedBindingsAsTheFunctionsTheyDeclare()
     assert(max.returns[1].type == "V" and max.returns[1].text == "The largest of them.")
 end
 
-function M.parenthesizedCallablesKeepOverloadsMembersAndPhases()
+function M.parenthesizedCallablesKeepOverloadsMembersAndPhases(): nil
     local module = assert(
         doc.extract(
             [[
@@ -1193,11 +1190,11 @@ end
     end
     assert(members.apply.isFunction and #members.apply.params == 2)
     assert(members.build.isFunction and members.build.comptimeKind == "function")
-    local model = require("testjson").decode(doc.json({module}))
+    local model = loader("testjson").decode(doc.json({module}))
     assert(model.modules[1].items[1].kind == "function")
 end
 
-function M.documentsComptimeCallablesAndTypeHandlesAsCompilerOnly()
+function M.documentsComptimeCallablesAndTypeHandlesAsCompilerOnly(): nil
     local source = table.concat(
         {
             "local normal: function(): nil",
@@ -1243,8 +1240,8 @@ function M.documentsComptimeCallablesAndTypeHandlesAsCompilerOnly()
     assert(members.build.isFunction and members.build.comptimeKind == "function")
     assert(not members.value.isFunction and members.value.comptimeKind == "type")
 
-    local markdownRenderer = require("nupp.tools.doc.markdown")
-    local htmlRenderer = require("nupp.tools.doc.html")
+    local markdownRenderer = loader("nupp.tools.doc.markdown")
+    local htmlRenderer = loader("nupp.tools.doc.html")
     local rendered = htmlRenderer.markdownHtml(markdownRenderer.items({items.Compiler}))
     assert(rendered:find("nuppdoc-kind-comptime-function", 1, true), rendered)
     assert(rendered:find("nuppdoc-kind-comptime-type", 1, true), rendered)
@@ -1288,7 +1285,7 @@ function M.documentsComptimeCallablesAndTypeHandlesAsCompilerOnly()
         end
         index = index + 1
     end
-    local model = require("testjson").decode(text)
+    local model = loader("testjson").decode(text)
     assert(model.schemaVersion == 3)
     local modelItems = {}
     for _, item in ipairs(model.modules[1].items) do
@@ -1298,16 +1295,16 @@ function M.documentsComptimeCallablesAndTypeHandlesAsCompilerOnly()
     assert(modelItems.text.comptimeKind == "type")
 end
 
-function M.documentsFunctionTypedRecordFieldsAsMethods()
+function M.documentsFunctionTypedRecordFieldsAsMethods(): nil
     local module = assert(doc.extract(DECLARATIONS, "src/num.nupp", "num"))
-    local counter
+    local counter: any
     for _, item in ipairs(module.items) do
         if item.name == "Counter" then
             counter = item
         end
     end
     assert(counter, "record missing")
-    local step, count
+    local step: any, count: any
     for _, member in ipairs(counter.members) do
         if member.name == "step" then
             step = member
@@ -1336,7 +1333,7 @@ function M.documentsFunctionTypedRecordFieldsAsMethods()
     assert(markdown:find("#### `count` _field_", 1, true), "field sub-heading missing")
 end
 
-function M.rendersFunctionArgumentsAndReturnsAsDescriptionLists()
+function M.rendersFunctionArgumentsAndReturnsAsDescriptionLists(): nil
     local module = assert(
         doc.extract(
             [[
@@ -1363,7 +1360,7 @@ export function identity(value: string): string return value end
     assert(markdown:find("`string`\n:   The value again.", 1, true), markdown)
 end
 
-function M.argumentAndReturnTypesLinkOnlyDocumentedTypeReferences()
+function M.argumentAndReturnTypesLinkOnlyDocumentedTypeReferences(): nil
     local module = assert(
         doc.extract(
             [[
@@ -1395,7 +1392,7 @@ export function shadowed<Submitted>(...: unpackof Submitted(T)): nil end
     assert(markdown:find("[`Box`](#model.Box)", 1, true), markdown)
     assert(markdown:find("[`Widget`](#model.Widget)", 1, true), markdown)
     assert(markdown:find("[`Box.Nested.Leaf`](#model.Box.Nested.Leaf)", 1, true), markdown)
-    local html = require("nupp.tools.doc.html").markdownHtml(markdown)
+    local html = loader("nupp.tools.doc.html").markdownHtml(markdown)
     for term in html:gmatch("<dt>(.-)</dt>") do
         assert(not term:find("<span", 1, true), "argument and return types must not use syntax highlighting: " .. term)
         assert(term:find('class="nuppdoc-token-type"', 1, true), term)
@@ -1433,7 +1430,7 @@ export function shadowed<Submitted>(...: unpackof Submitted(T)): nil end
     assert(not shadowed:find('href="#model.Submitted"', 1, true), "a generic binder linked to a global declaration")
 end
 
-function M.fieldTypesLinkToDocumentedTypes()
+function M.fieldTypesLinkToDocumentedTypes(): nil
     local module = assert(
         doc.extract(
             [[
@@ -1457,7 +1454,7 @@ end
     assert(label:find("```nupp\nlabel: string\n```", 1, true), label)
 end
 
-function M.argumentTypesResolveImportedAliasesAndPageDepth()
+function M.argumentTypesResolveImportedAliasesAndPageDepth(): nil
     local dir = tempProject({
         ["src/models.nupp"] = "module models\nexport record Widget end\n",
         [
@@ -1472,14 +1469,14 @@ export function first(value: other.Widget): Imported end
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "site", output = "site"}) == 0)
     local page = readFile(dir .. "/site/modules/use/index.html")
     local markdown = readFile(dir .. "/site/modules/use/llms.txt")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     assert(markdown:find("[`other.Widget`](../../modules/models/index.html#models.Widget)", 1, true), markdown)
     assert(markdown:find("[`Imported`](../../modules/models/index.html#models.Widget)", 1, true), markdown)
     local _, count = page:gsub('href="../../modules/models/index.html#models.Widget"', "")
     assert(count >= 2, page)
 end
 
-function M.argumentTypesLinkToTheMostSpecificNamespacePage()
+function M.argumentTypesLinkToTheMostSpecificNamespacePage(): nil
     local parent = assert(doc.extract("export record derive\n    record Info end\nend\n", "src/types.nupp", "types"))
     local nested = assert(doc.extract("export record Info end\n", "src/types/derive.nupp", "types.derive"))
     local consumer = assert(
@@ -1487,7 +1484,7 @@ function M.argumentTypesLinkToTheMostSpecificNamespacePage()
     )
     local links = urls.symbolLinkIndex({parent, nested, consumer})
     assert(links["types.derive.Info"] == "modules/types/derive/index.html#types.derive.Info")
-    local markdown = require(
+    local markdown = loader(
         "nupp.tools.doc.markdown"
     ).render({consumer}, nil, {parent, nested, consumer}, nil, "../../")
     assert(
@@ -1496,7 +1493,7 @@ function M.argumentTypesLinkToTheMostSpecificNamespacePage()
     )
 end
 
-function M.rendersQuotedTypesWithoutDoubleEscaping()
+function M.rendersQuotedTypesWithoutDoubleEscaping(): nil
     local module = assert(
         doc.extract(
             [[
@@ -1516,7 +1513,7 @@ export function choose(option: 'collect' | 'rock & roll'): 'collect' end
     assert(not html:find("&amp;amp;", 1, true), html)
 end
 
-function M.documentsReceiversAndOmitsNilOnlyReturns()
+function M.documentsReceiversAndOmitsNilOnlyReturns(): nil
     local module = assert(
         doc.extract(
             [[
@@ -1549,7 +1546,7 @@ export function callback(): function(): nil end
     assert(members.explicit.params[1].type == "example.Box<T>")
     assert(members.readonly.params[1].type == "const example.Box<T>")
     assert(items.free.params[1].type == "any")
-    local api = require("nupp.tools.doc.api")
+    local api = loader("nupp.tools.doc.api")
     assert(not api.displaySignature(items.free):find(": nil", 1, true))
     assert(api.displaySignature(items.callback):find("function(): nil", 1, true))
     assert(not api.memberSpelling(members.clear):find(": nil", 1, true))
@@ -1559,7 +1556,7 @@ export function callback(): function(): nil end
     local free = markdown:match("<a id=\"example.free\"></a>(.-)\n## ")
         or assert(markdown:match("<a id=\"example.free\"></a>(.*)"))
     assert(not free:find("Returns", 1, true), free)
-    local rendered = require("nupp.tools.doc.html").markdownHtml(require("nupp.tools.doc.markdown").items({items.free}))
+    local rendered = loader("nupp.tools.doc.html").markdownHtml(loader("nupp.tools.doc.markdown").items({items.free}))
     assert(not rendered:find(">Returns<a", 1, true))
 end
 
@@ -1588,23 +1585,23 @@ local NESTED_DECLARATIONS = table.concat(
     "\n"
 ) .. "\n"
 
-function M.documentsNestedTypesAsTheirOwnSubHeadingWithMembers()
+function M.documentsNestedTypesAsTheirOwnSubHeadingWithMembers(): nil
     local module = assert(doc.extract(NESTED_DECLARATIONS, "src/config.nupp", "config"))
-    local config
+    local config: any
     for _, item in ipairs(module.items) do
         if item.name == "Config" then
             config = item
         end
     end
     assert(config, "record missing")
-    local settings
+    local settings: any
     for _, member in ipairs(config.members) do
         if member.name == "Settings" then
             settings = member
         end
     end
     assert(settings and settings.isType, "nested type must document as a type, not a flattened field")
-    local enabled, apply
+    local enabled: any, apply: any
     for _, member in ipairs(settings.members) do
         if member.name == "enabled" then
             enabled = member
@@ -1628,7 +1625,7 @@ function M.documentsNestedTypesAsTheirOwnSubHeadingWithMembers()
         markdown:find('<a id="config.Config.Settings.enabled"></a>', 1, true),
         "nested type's own field anchor missing"
     )
-    local rendered = require("nupp.tools.doc.html").markdownHtml(markdown)
+    local rendered = loader("nupp.tools.doc.html").markdownHtml(markdown)
     for _, member in ipairs({
         {name = "Mode", level = 4},
         {name = "Settings", level = 4},
@@ -1673,16 +1670,16 @@ local ANNOTATED_DECLARATIONS = table.concat(
 -- alone answered nothing, and the member silently lost its prose and every `@param` and
 -- `@return` description while its unannotated siblings kept theirs. Annotations and
 -- parameter modes are both public declaration metadata as well.
-function M.documentsAnnotationsAndParameterModes()
+function M.documentsAnnotationsAndParameterModes(): nil
     local module = assert(doc.extract(ANNOTATED_DECLARATIONS, "src/handle.nupp", "handle"))
-    local handle
+    local handle: any
     for _, item in ipairs(module.items) do
         if item.name == "Handle" then
             handle = item
         end
     end
     assert(handle, "record missing")
-    local close, isReleased
+    local close: any, isReleased: any
     for _, member in ipairs(handle.members) do
         if member.name == "close" then
             close = member
@@ -1714,7 +1711,7 @@ function M.documentsAnnotationsAndParameterModes()
     assert(table.concat(rendered):find('class="nuppdoc-annotation" data-annotation="deprecated">@deprecated', 1, true))
 end
 
-function M.documentsBorrowedResultsWithoutRepeatingTheirSources()
+function M.documentsBorrowedResultsWithoutRepeatingTheirSources(): nil
     local source = table.concat(
         {
             "--- Views a byte range.",
@@ -1736,7 +1733,7 @@ function M.documentsBorrowedResultsWithoutRepeatingTheirSources()
     assert(not markdown:find("Span<uint8> borrows (source)", 1, true), markdown)
 end
 
-function M.documentsDeprecatedMigrationMetadata()
+function M.documentsDeprecatedMigrationMetadata(): nil
     local source = table.concat(
         {
             "--- The compatibility entry point.",
@@ -1756,7 +1753,7 @@ function M.documentsDeprecatedMigrationMetadata()
     assert(markdown:find("replacement=", 1, true), "deprecated replacement is not rendered")
 end
 
-function M.documentsInheritedContractsMetamethodsAndInlineMethods()
+function M.documentsInheritedContractsMetamethodsAndInlineMethods(): nil
     local source = table.concat(
         {
             "--- A callable task.",
@@ -1782,7 +1779,7 @@ function M.documentsInheritedContractsMetamethodsAndInlineMethods()
     assert(task.members[2].params[1].name == "prefix")
 end
 
-function M.typeOverviewsIncludeImplementedContractsWithoutOwnMembers()
+function M.typeOverviewsIncludeImplementedContractsWithoutOwnMembers(): nil
     local module, errors = doc.extract(
         [[
 module contracts
@@ -1826,9 +1823,9 @@ end
     assert(markdown:find("**implements**\n\n- [`Reader<T>`](#contracts.Reader)", 1, true), markdown)
     assert(markdown:find("**implements**\n\n- `External<string>`", 1, true), markdown)
     assert(not markdown:find("](External", 1, true), "an undocumented contract must not become a broken link")
-    local plain = require("nupp.tools.doc.markdown").items({items.Plain})
+    local plain = loader("nupp.tools.doc.markdown").items({items.Plain})
     assert(not plain:find("**implements**", 1, true), plain)
-    local model = require("testjson").decode(doc.json({module}))
+    local model = loader("testjson").decode(doc.json({module}))
     for _, item in ipairs(model.modules[1].items) do
         if item.name == "Task" then
             assert(item.supertypes[2] == "Reader<T>")
@@ -1837,7 +1834,7 @@ end
     end
 end
 
-function M.implementedContractLinksSurvivePrivateAndNestedReexports()
+function M.implementedContractLinksSurvivePrivateAndNestedReexports(): nil
     local dir = tempProject({
         ["src/contracts.nupp"] = [[
 module contracts
@@ -1900,13 +1897,13 @@ end
         ),
         html
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A module's functions are the ones called through the module. A method belongs to
 -- its type, whether the record declared it, the implementation carried the prose, or
 -- the type it extends is one this module never documents.
-function M.documentsMethodImplementationsUnderTheirOwnType()
+function M.documentsMethodImplementationsUnderTheirOwnType(): nil
     local source = table.concat(
         {
             "--- A worker.",
@@ -1945,7 +1942,7 @@ function M.documentsMethodImplementationsUnderTheirOwnType()
     )
     assert(listed["job.spawn"], "a module-level function must stay listed")
     local worker = assert(listed["Worker"], "record missing")
-    local send, stop
+    local send: any, stop: any
     for _, member in ipairs(worker.members) do
         if member.name == "send" then
             send = member
@@ -1964,7 +1961,7 @@ function M.documentsMethodImplementationsUnderTheirOwnType()
     assert(not listed["Elsewhere:extend"], "a method on an unreachable table is not listed")
 end
 
-function M.directTypeExportsOwnTheirOutOfLineMethods()
+function M.directTypeExportsOwnTheirOutOfLineMethods(): nil
     local module = assert(
         doc.extract(
             [[
@@ -1999,7 +1996,7 @@ function unrelated:leak(): nil end
     assert(timer.members[1].instanceMethod)
 end
 
-function M.exportedAssignmentsKeepTheirCheckedSignatures()
+function M.exportedAssignmentsKeepTheirCheckedSignatures(): nil
     local module = assert(
         doc.extract(
             [[
@@ -2045,7 +2042,7 @@ export = api
     assert(flag.kind == "variable" and flag.signature:find("string") and not flag.readOnly)
 end
 
-function M.foldsMethodsWrittenWithAnExplicitReceiverAndHidesAPrivateTypesOwn()
+function M.foldsMethodsWrittenWithAnExplicitReceiverAndHidesAPrivateTypesOwn(): nil
     local source = table.concat(
         {
             "--- A worker.",
@@ -2097,7 +2094,7 @@ function M.foldsMethodsWrittenWithAnExplicitReceiverAndHidesAPrivateTypesOwn()
         "a private type's method must go with the type rather than list as a function"
     )
     local worker = assert(listed["Worker"], "record missing")
-    local stop
+    local stop: any
     for _, member in ipairs(worker.members) do
         if member.name == "stop" then
             stop = member
@@ -2113,7 +2110,7 @@ end
 -- parameter in source. It is still a method at the call site, and the documentation
 -- signature should show that surface rather than make `worker.send(...)` look like the
 -- intended spelling.
-function M.explicitSelfReceiversUseMethodSyntaxInSignatures()
+function M.explicitSelfReceiversUseMethodSyntaxInSignatures(): nil
     local module = assert(
         doc.extract(
             table.concat(
@@ -2142,7 +2139,7 @@ function M.explicitSelfReceiversUseMethodSyntaxInSignatures()
     assert(not markdown:find("function job.Worker.send", 1, true), markdown)
 end
 
-function M.omitsImplementationBodiesFromStructureSignatures()
+function M.omitsImplementationBodiesFromStructureSignatures(): nil
     local source = table.concat(
         {
             "interface Named",
@@ -2164,7 +2161,7 @@ function M.omitsImplementationBodiesFromStructureSignatures()
         "\n"
     )
     local module = assert(doc.extract(source, "src/user.nupp", "user", {includePrivate = true}))
-    local named, user
+    local named: any, user: any
     for _, item in ipairs(module.items) do
         if item.name == "Named" then
             named = item
@@ -2189,7 +2186,7 @@ function M.omitsImplementationBodiesFromStructureSignatures()
     end
 end
 
-function M.documentsDeclarationsWrappedInAnnotations()
+function M.documentsDeclarationsWrappedInAnnotations(): nil
     local source = table.concat(
         {
             "--- Opens an owned handle.",
@@ -2210,7 +2207,7 @@ function M.documentsDeclarationsWrappedInAnnotations()
     assert(open.returns[1].text == "The owned handle.", open.returns[1].text)
 end
 
-function M.hidesPrivateCleanupNamesFromSignatures()
+function M.hidesPrivateCleanupNamesFromSignatures(): nil
     local source = table.concat(
         {
             "--- The library's own terminal.",
@@ -2270,7 +2267,7 @@ function M.hidesPrivateCleanupNamesFromSignatures()
     assert(not newReader.type:find("__destroyReader", 1, true), newReader.type)
 end
 
-function M.namespaceTagSynthesizesModulesFromAShapesFields()
+function M.namespaceTagSynthesizesModulesFromAShapesFields(): nil
     local source = table.concat(
         {
             "--- @public",
@@ -2345,7 +2342,7 @@ function M.namespaceTagSynthesizesModulesFromAShapesFields()
     assert(privateByName["lib.internal"], "private docs must retain a namespace named internal")
 end
 
-function M.namespaceTagsIgnoreWindowsLineEndings()
+function M.namespaceTagsIgnoreWindowsLineEndings(): nil
     local source = table.concat(
         {
             "--- Compiler facilities.",
@@ -2369,12 +2366,12 @@ function M.namespaceTagsIgnoreWindowsLineEndings()
     )
 end
 
-function M.standardTypesApiMarksItsCompilerOnlyValues()
+function M.standardTypesApiMarksItsCompilerOnlyValues(): nil
     local source = readFile(HERE .. "/../vm/prelude/namespaces.nupp")
     local module, errors, extra = doc.extract(source, "vm/prelude/namespaces.nupp", "nupp.prelude")
     assert(module, errors and errors[1] and errors[1].msg)
 
-    local types
+    local types: any
     for _, candidate in ipairs(extra or {}) do
         if candidate.name == "types" then
             types = candidate
@@ -2394,7 +2391,7 @@ function M.standardTypesApiMarksItsCompilerOnlyValues()
     assert(foundFunction, "types.optional lost its @comptime function kind")
 end
 
-function M.constModuleMembersProjectTheirOriginalAliasContracts()
+function M.constModuleMembersProjectTheirOriginalAliasContracts(): nil
     local dir = tempProject({
         [
             "src/facade.nupp"
@@ -2421,7 +2418,7 @@ end
 ]],
     })
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "json", output = "api.json"}) == 0)
-    local model = require("testjson").decode(readFile(dir .. "/api.json"))
+    local model = loader("testjson").decode(readFile(dir .. "/api.json"))
     local items = {}
     for _, module in ipairs(model.modules) do
         assert(module.name == "facade", "the private implementation became public")
@@ -2440,10 +2437,10 @@ end
     local facade = readFile(dir .. "/site/modules/facade/index.html")
     local make = assert(facade:match('<section class="nuppdoc%-api%-item" id="facade%.make">(.-)</section>'))
     assert(make:find("Read-only binding", 1, true), "the public const alias lost its restriction")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.standardTypesPageCombinesBuildersAndRuntimeExports()
+function M.standardTypesPageCombinesBuildersAndRuntimeExports(): nil
     local dir = tempProject({
         ["src/namespaces.nupp"] = readFile(HERE .. "/../vm/prelude/namespaces.nupp"),
         ["src/types/init.nupp"] = readFile(HERE .. "/../src/types/init.nupp"),
@@ -2463,12 +2460,12 @@ function M.standardTypesPageCombinesBuildersAndRuntimeExports()
         assert(api:find('<a id="' .. name .. '"></a>', 1, true), name .. " is absent from the generated reference")
     end
     assert(not api:find('id="types.__', 1, true), "private compiler members leaked into the reference")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- Every item of a public module, with each of its arguments and results, says what
 -- it is.
-local function assertItemsDocumented(module, name)
+local function assertItemsDocumented(module: any, name: any): any
     for _, item in ipairs(module.items) do
         local prefix = name .. "." .. item.name
         assert(item.doc.text ~= "", prefix .. " has no documentation")
@@ -2483,7 +2480,7 @@ end
 
 -- The public JSON module documents its own complete surface; the host declaration is
 -- only an implementation boundary.
-function M.standardJsonApiHasCompleteDocumentation()
+function M.standardJsonApiHasCompleteDocumentation(): nil
     local path = "src/serde/json/init.nupp"
     local source = readFile(HERE .. "/../" .. path)
     local module, errors = doc.extract(source, path, "serde.json")
@@ -2524,7 +2521,7 @@ function M.standardJsonApiHasCompleteDocumentation()
         verified = true,
         verifiedstring = true,
     }
-    local writer
+    local writer: any
     for _, item in ipairs(module.items) do
         local prefix = "serde.json." .. item.name
         local valueMember = expected[item.name]
@@ -2564,7 +2561,7 @@ function M.standardJsonApiHasCompleteDocumentation()
     end
 end
 
-function M.standardTaskApiHasModuleExamples()
+function M.standardTaskApiHasModuleExamples(): nil
     local path = "src/nupp/tasks.nupp"
     local source = readFile(HERE .. "/../" .. path)
     local module, errors = doc.extract(source, path, "nupp.tasks")
@@ -2576,7 +2573,7 @@ end
 
 -- Public I/O, UTF-8 and digest overviews and their implementation declarations
 -- document the same API even when the implementation module is private.
-function M.standardIOApiHasCompleteDocumentation()
+function M.standardIOApiHasCompleteDocumentation(): nil
     local modules = {
         ["src/utf8.nupp"] = {types = {}, functions = {}},
         ["src/nupp/digest/digest.nupp"] = {types = {}, functions = {}},
@@ -2642,7 +2639,7 @@ function M.standardIOApiHasCompleteDocumentation()
     }) do
         local source = assert(readFile(HERE .. "/../" .. entry[1]))
         local module = assert(doc.extract(source, entry[1], entry[2]))
-        local factory
+        local factory: any
         for _, item in ipairs(module.items) do
             if item.name == entry[3] then
                 for _, method in ipairs(item.members or {}) do
@@ -2657,12 +2654,12 @@ function M.standardIOApiHasCompleteDocumentation()
     end
 end
 
-function M.standardReflectApiKeepsItsGraphAndMaterializerTogether()
+function M.standardReflectApiKeepsItsGraphAndMaterializerTogether(): nil
     local source = readFile(HERE .. "/../vm/prelude/namespaces.nupp")
     local module, errors = doc.extract(source, "vm/prelude/namespaces.nupp", "nupp.prelude")
     assert(module, errors and errors[1] and errors[1].msg)
 
-    local reflect
+    local reflect: any
     for _, item in ipairs(module.items) do
         if item.name == "reflect" then
             reflect = item
@@ -2719,7 +2716,7 @@ end
 -- must never reach the documented surface. These used to be invisible by sitting
 -- under nupp.compiler.decls, where the internal root hid them. They sit beside their
 -- modules now, inside the namespace a reader browses, so each has to say so itself.
-function M.hostBoundariesDeclareThemselvesInternal()
+function M.hostBoundariesDeclareThemselvesInternal(): nil
     local boundaries = {
         "src/nupp/workers/native.nupp",
         "src/bytes/_representation.nupp",
@@ -2735,7 +2732,7 @@ function M.hostBoundariesDeclareThemselvesInternal()
     end
 end
 
-function M.standardLibraryBackingRecordsStayInternal()
+function M.standardLibraryBackingRecordsStayInternal(): nil
     local source = readFile(HERE .. "/../vm/prelude/namespaces.nupp")
     local module, errors, extra = doc.extract(source, "vm/prelude/namespaces.nupp", "nupp.prelude")
     assert(module, errors and errors[1] and errors[1].msg)
@@ -2762,7 +2759,7 @@ function M.standardLibraryBackingRecordsStayInternal()
         assert(not item.name:match("Library$"), "nupp." .. item.name .. " leaked its backing record")
     end
 
-    local closeable
+    local closeable: any
     for _, item in ipairs(module.items) do
         if item.name == "Closeable" then
             closeable = item
@@ -2799,7 +2796,7 @@ function M.standardLibraryBackingRecordsStayInternal()
     assert(nestedLibraries == 0, "private docs grew a nested backing record")
 end
 
-function M.namedNamespaceProjectsAPrivateDeclarationContract()
+function M.namedNamespaceProjectsAPrivateDeclarationContract(): nil
     local source = [[
 module nupp.prelude
 --- Shared operations.
@@ -2827,7 +2824,7 @@ export = Namespaces
     assert(private.items[1].name == "PrivateLibrary")
 end
 
-function M.namedNamespaceProjectsAHostTableWithoutPublishingItsImplementation()
+function M.namedNamespaceProjectsAHostTableWithoutPublishingItsImplementation(): nil
     local source = [[
 @!internal
 --- @namespace console
@@ -2863,7 +2860,7 @@ export = implementation
     end
 end
 
-function M.eventsDocumentOperationsOnlyOnTheBus()
+function M.eventsDocumentOperationsOnlyOnTheBus(): nil
     local source = readFile(HERE .. "/../src/events.nupp")
     local module = assert(doc.extract(source, "src/events.nupp", "events"))
     local public = {}
@@ -2898,7 +2895,7 @@ function M.eventsDocumentOperationsOnlyOnTheBus()
     end
 end
 
-function M.hostExtensionPagesKeepTheirContractsAndClockLinks()
+function M.hostExtensionPagesKeepTheirContractsAndClockLinks(): nil
     local fixture = {['guide.md'] = '# Extensions\n\nThe clock is [](os.monotonic).\n'}
     for _, name in ipairs({
         "nupp/runtime/standardio.nupp",
@@ -2915,7 +2912,7 @@ function M.hostExtensionPagesKeepTheirContractsAndClockLinks()
     local config = {include = {"src"}}
     local settings = {sources = {"src"}, pages = {{path = "guide", source = "guide.md", title = "Extensions"}}}
     assert(doc.build(dir, config, settings, {format = "json", output = "api.json"}) == 0)
-    local model = require("testjson").decode(readFile(dir .. "/api.json"))
+    local model = loader("testjson").decode(readFile(dir .. "/api.json"))
     local modules = {}
     for _, module in ipairs(model.modules) do
         assert(not module.name:find("nupp.runtime.standard", 1, true), "the implementation remains private")
@@ -3006,10 +3003,10 @@ function M.hostExtensionPagesKeepTheirContractsAndClockLinks()
     assert(guide:find("modules/os/index.html#os.monotonic", 1, true), "the clock links to its public declaration")
     local osPage = readFile(dir .. "/site/modules/os/index.html")
     assert(osPage:find('id="os.monotonic"', 1, true), "the public clock anchor is missing")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.mathDocumentsRandomWithoutItsBackingTable()
+function M.mathDocumentsRandomWithoutItsBackingTable(): nil
     local sources = {
         "vm/prelude/namespaces.nupp",
         "src/math/internal/random.nupp",
@@ -3018,10 +3015,10 @@ function M.mathDocumentsRandomWithoutItsBackingTable()
     local output = os.tmpname()
     local options = {format = "json", output = output}
     assert(doc.build(HERE .. "/..", {include = {"src"}}, {sources = sources}, options) == 0)
-    local model = require("testjson").decode(readFile(output))
+    local model = loader("testjson").decode(readFile(output))
     os.remove(output)
 
-    local random
+    local random: any
     for _, module in ipairs(model.modules) do
         assert(module.name ~= "math.internal.random")
         for _, item in ipairs(module.items) do
@@ -3044,7 +3041,7 @@ function M.mathDocumentsRandomWithoutItsBackingTable()
     assert(not next(methods), "the generator state is private")
 end
 
-function M.standardMathApiHasCompleteDocumentation()
+function M.standardMathApiHasCompleteDocumentation(): nil
     local source = readFile(HERE .. "/../vm/prelude/namespaces.nupp")
     local module, errors, extra = doc.extract(source, "vm/prelude/namespaces.nupp", "nupp.prelude")
     assert(module, errors and errors[1] and errors[1].msg)
@@ -3084,7 +3081,7 @@ end
 
 -- Public modules claim to document exactly their public surface and may not leak
 -- private storage into it.
-local function assertDocumentedSurface(relativePath, moduleName, expected, recordCheck)
+local function assertDocumentedSurface(relativePath: any, moduleName: any, expected: any, recordCheck: any): any
     local source = readFile(HERE .. "/../" .. relativePath)
     local module, errors = doc.extract(source, relativePath, moduleName)
     assert(module, errors and errors[1] and errors[1].msg)
@@ -3120,7 +3117,7 @@ local function assertDocumentedSurface(relativePath, moduleName, expected, recor
     assert(next(expected) == nil, moduleName .. " is missing part of its public API")
 end
 
-function M.documentsACdefOnlyWhereItReachesAReader()
+function M.documentsACdefOnlyWhereItReachesAReader(): nil
     local plumbing = table.concat(
         {
             "local m = {}",
@@ -3182,7 +3179,7 @@ function M.documentsACdefOnlyWhereItReachesAReader()
     assert(exported["Point"] == "struct", "a returned cdef struct must document")
 end
 
-function M.hidesPrivateMembersFromTheRenderedDeclaration()
+function M.hidesPrivateMembersFromTheRenderedDeclaration(): nil
     local source = table.concat(
         {
             "record Public",
@@ -3203,7 +3200,7 @@ function M.hidesPrivateMembersFromTheRenderedDeclaration()
         "\n"
     )
 
-    local function renderedNames(options)
+    local function renderedNames(options: any): any
         local module = assert(doc.extract(source, "src/public.nupp", "public", options))
         local names = {}
         for _, item in ipairs(module.items) do
@@ -3228,7 +3225,7 @@ function M.hidesPrivateMembersFromTheRenderedDeclaration()
     end
 end
 
-function M.documentsMetamethodsDespiteTheirUnderscoredNames()
+function M.documentsMetamethodsDespiteTheirUnderscoredNames(): nil
     local source = table.concat(
         {
             "--- A point.",
@@ -3244,7 +3241,7 @@ function M.documentsMetamethodsDespiteTheirUnderscoredNames()
         "\n"
     )
     local module = assert(doc.extract(source, "src/point.nupp", "point"))
-    local record
+    local record: any
     for _, item in ipairs(module.items) do
         if item.name == "Point" then
             record = item
@@ -3265,7 +3262,7 @@ end
 
 -- A module is private by its path: a file or directory named `internal` or led by
 -- `_`, or anything beneath an `@!internal` init. Each is documented only on request.
-function M.hidesPrivateModulesUnlessExplicitlyIncluded()
+function M.hidesPrivateModulesUnlessExplicitlyIncluded(): nil
     local dir = tempProject({
         ["src/visible.nupp"] = "function visible(): number return 1 end\n",
         ["src/internal.nupp"] = "function secret(): number return 2 end\n",
@@ -3293,10 +3290,10 @@ function M.hidesPrivateModulesUnlessExplicitlyIncluded()
     for _, name in ipairs(private) do
         assert(complete:find("# `" .. name .. "`", 1, true), name .. "\n" .. complete)
     end
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.markdownMatchesTheNuppdocShape()
+function M.markdownMatchesTheNuppdocShape(): nil
     local module = assert(doc.extract(SOURCE, "src/math.nupp", "math"))
     local markdown = doc.markdown({module}, "Example API")
     assert(markdown:find("# `math`", 1, true))
@@ -3311,7 +3308,7 @@ function M.markdownMatchesTheNuppdocShape()
     assert(markdown:find('<a id="math.Point"></a>', 1, true))
 end
 
-function M.highlightsLjppWithTheNativeLexer()
+function M.highlightsLjppWithTheNativeLexer(): nil
     local html = doc.highlight(
         table.concat(
             {
@@ -3345,8 +3342,8 @@ function M.highlightsLjppWithTheNativeLexer()
     assert(not html:find("<a ", 1, true), html)
 end
 
-function M.highlightsCurrentNuppSyntaxWithTheParser()
-    assert(require("nupp.tools.syntaxstyle").spans("local =", "broken.nupp") == nil)
+function M.highlightsCurrentNuppSyntaxWithTheParser(): nil
+    assert(loader("nupp.tools.syntaxstyle").spans("local =", "broken.nupp") == nil)
     local html = doc.highlight(
         table.concat(
             {
@@ -3374,16 +3371,16 @@ function M.highlightsCurrentNuppSyntaxWithTheParser()
     assert(html:find("nuppdoc-token-type", 1, true), html)
 end
 
-function M.generatedApiPointersResolveWithoutInventingASourceFile()
+function M.generatedApiPointersResolveWithoutInventingASourceFile(): nil
     local page = {source = "docs/learn/language/annotations.md", path = "learn/language/annotations"}
     local pages = {page, {path = "api", title = "API reference", api = true}}
     local markdown = "[`@gpu`](../../api.md#annotation-gpu)"
     local rewritten = urls.rewriteConfiguredPageLinks(markdown, page, pages, "learn/language/annotations/index.html")
     assert(rewritten == "[`@gpu`](../../../api/index.html#annotation-gpu)", rewritten)
-    assert(not pages[2].source, "a generated API pointer pretended to be a handwritten file")
+    assert(not (pages[2] as any).source, "a generated API pointer pretended to be a handwritten file")
 end
 
-function M.highlightsAssociatedTypeAndDirectiveKeywordsWithTheParser()
+function M.highlightsAssociatedTypeAndDirectiveKeywordsWithTheParser(): nil
     local html = doc.highlight(
         table.concat(
             {
@@ -3412,15 +3409,15 @@ function M.highlightsAssociatedTypeAndDirectiveKeywordsWithTheParser()
     assert(not html:find("keyword-nosuspend", 1, true), html)
 end
 
-function M.codeExamplesStayHighlightedWithoutAutomaticLinks()
+function M.codeExamplesStayHighlightedWithoutAutomaticLinks(): nil
     local markdown = table.concat({"```nupp", "local item: Widget = createWidget()", "```", "", "[](Widget)",}, "\n")
-    local html = require("nupp.tools.doc.html").markdownHtml(markdown, {Widget = "#widget", createWidget = "#create"})
+    local html = loader("nupp.tools.doc.html").markdownHtml(markdown, {Widget = "#widget", createWidget = "#create"})
     local code = assert(html:match("<pre>(.-)</pre>"), html)
     assert(code:find("nuppdoc-token-", 1, true), code)
     assert(not code:find("<a ", 1, true), code)
     assert(html:find('href="#widget"', 1, true), "explicit symbol link is missing")
 
-    local details = require(
+    local details = loader(
         "nupp.tools.doc.html"
     ).markdownHtml("#### Arguments\n\n`item` - `Widget`\n:   a widget\n", {Widget = "#widget"}, 0, "example")
     local term = assert(details:match("<dt>(.-)</dt>"), details)
@@ -3430,7 +3427,7 @@ end
 
 -- Lua goes through the compiler's own lexer, which reads it exactly; nothing in
 -- it links, since a Lua name is not a Nupp declaration.
-function M.luaFencesAreHighlightedByTheNuppLexer()
+function M.luaFencesAreHighlightedByTheNuppLexer(): nil
     local html = highlight.codeHtml("local count = 1 -- note\nreturn count .. 'x'", "lua")
     assert(html:find('nuppdoc-token-keyword">local<', 1, true), html)
     assert(html:find('nuppdoc-token-comment">-- note<', 1, true), html)
@@ -3442,7 +3439,7 @@ end
 -- The other languages a document fences are small tables of delimiters and
 -- keywords: enough to colour comments, strings and keywords, and nothing that
 -- would need a grammar. Anything else is escaped text.
-function M.tableDrivenFencesColourTheirTokens()
+function M.tableDrivenFencesColourTheirTokens(): nil
     local shell = highlight.codeHtml('# build it\nif [ -n "$ROOT" ]; then ./bin/nupp build; fi', "bash")
     assert(shell:find('nuppdoc-token-comment"># build it<', 1, true), shell)
     assert(shell:find('keyword-if nuppdoc-token-keyword">if<', 1, true), shell)
@@ -3465,7 +3462,7 @@ function M.tableDrivenFencesColourTheirTokens()
     assert(plain == "&lt;b&gt;bold&lt;/b&gt;", plain)
 end
 
-function M.documentsOnlyPublishedModuleBindings()
+function M.documentsOnlyPublishedModuleBindings(): nil
     local declarations = table.concat(
         {
             "--- The shared limit.",
@@ -3492,7 +3489,7 @@ function M.documentsOnlyPublishedModuleBindings()
     assert(#plain.items == 0, "an ordinary module must keep its locals private")
 end
 
-function M.documentsTheProjectSourcesRatherThanTheWholeTree()
+function M.documentsTheProjectSourcesRatherThanTheWholeTree(): nil
     local dir = tempProject({
         ["nupp.lua"] = "return { include = {\"src\"} }\n",
         ["src/math.nupp"] = SOURCE,
@@ -3505,12 +3502,12 @@ function M.documentsTheProjectSourcesRatherThanTheWholeTree()
     assert(api:find("# `math`", 1, true), api)
     assert(not api:find("copied", 1, true), "documented a hidden directory")
     assert(not api:find("extra", 1, true), "documented outside the include list")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- `scope:spawn(arguments..., f)` is what a caller writes, and the compiler rotates it
 -- into the declaration's callable-first order. The reference prints the call.
-function M.literalComptimeShapesDocumentTheirActualMemberTypes()
+function M.literalComptimeShapesDocumentTheirActualMemberTypes(): nil
     local source = [[
 module contract
 const types = require("types")
@@ -3557,7 +3554,7 @@ export type Task<G> = Handle(G)
     end
 end
 
-function M.coroutineWorkerDocsRetainScopesAndTaskResultPacks()
+function M.coroutineWorkerDocsRetainScopesAndTaskResultPacks(): nil
     local dir = tempProject({["nupp.lua"] = "return {}\n"})
     local root = HERE .. "/.."
     local ok, problem = doc.build(
@@ -3573,7 +3570,7 @@ function M.coroutineWorkerDocsRetainScopesAndTaskResultPacks()
         {format = "json", output = dir .. "/api.json"}
     )
     assert(ok == 0, tostring(problem))
-    local json = require("serde.json")
+    local json = loader("serde.json")
     local model = assert(json.decodevalue(readFile(dir .. "/api.json")))
     local modules = {}
     for _, module in ipairs(model.modules) do
@@ -3605,12 +3602,12 @@ function M.coroutineWorkerDocsRetainScopesAndTaskResultPacks()
     assert(not scope.work.type:find("nupp.", 1, true), "public work signatures must use their exported type names")
     assert(not modules["coroutine.workers"], "the retired worker module is absent")
     assert(not modules["nupp.tasks"] and not modules["nupp.workers.contracts"], "implementation modules stay private")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.reloadDocsDescribeThePublicWatchBoundary()
-    local page = assert(require("nupp.tools.doc.stdlib").page({path = "api"}))
-    local reload, debugModule
+function M.reloadDocsDescribeThePublicWatchBoundary(): nil
+    local page = assert(loader("nupp.tools.doc.stdlib").page({path = "api"}))
+    local reload: any, debugModule: any
     for _, module in ipairs(page.modules) do
         if module.name == "debug" then
             debugModule = module
@@ -3626,7 +3623,7 @@ function M.reloadDocsDescribeThePublicWatchBoundary()
         names[item.name] = item.kind
     end
     assert(names.generation == "function" and names.poll == "function")
-    local pollType
+    local pollType: any
     for _, item in ipairs(reload.items) do
         if item.path == "debug.reload.ReloadPoll" then
             pollType = item
@@ -3638,7 +3635,7 @@ function M.reloadDocsDescribeThePublicWatchBoundary()
     end
 end
 
-function M.aRotatedCallSurfaceIsPrintedInCallOrder()
+function M.aRotatedCallSurfaceIsPrintedInCallOrder(): nil
     local path = HERE .. "/../src/nupp/tasks.nupp"
     local module = assert(doc.extract(readFile(path), path, "nupp.tasks"))
     local members = {}
@@ -3672,13 +3669,13 @@ end
 
 -- What to produce is `--kind`, so every argument is a source path: a leading word
 -- that happens to name a format is a path like any other.
-function M.theKindIsAnOptionAndEveryArgumentIsAPath()
+function M.theKindIsAnOptionAndEveryArgumentIsAPath(): nil
     local dir = tempProject({["nupp.lua"] = "return { include = {\"src\"} }\n", ["src/math.nupp"] = SOURCE})
     local output = nupp(dir, "doc --kind json -o api.json src")
     assert(output == "", output)
     assert(readFile(dir .. "/api.json"):find('"modules"', 1, true), "--kind json writes the JSON model")
 
-    local function status(arguments)
+    local function status(arguments: any): ...any
         return nupp(dir, "doc " .. arguments, true)
     end
 
@@ -3688,13 +3685,13 @@ function M.theKindIsAnOptionAndEveryArgumentIsAPath()
     assert(not io.open(dir .. "/other.json", "rb"), "and no document was written")
     local alias = status("--kind md -o api.md")
     assert(alias:find("rc=2", 1, true), "md is not a kind: " .. alias)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A manifest that is there and does not load is an error, as it is for every other
 -- command, not the same thing as having none: read as absent, it documented the whole
 -- tree under the wrong module names and exited 0.
-function M.aManifestThatDoesNotLoadStopsTheRun()
+function M.aManifestThatDoesNotLoadStopsTheRun(): nil
     for _, manifest in ipairs({"return { include = { \"src\" }, build = 5\n", "return 5\n", "error('boom')\n",}) do
         local dir = tempProject({["nupp.lua"] = manifest, ["src/math.nupp"] = SOURCE})
         local output = nupp(dir, "doc --kind markdown -o api.md", true)
@@ -3702,14 +3699,14 @@ function M.aManifestThatDoesNotLoadStopsTheRun()
         assert(output:find("nupp.lua", 1, true), output)
         assert(not output:find("nupp: nupp:", 1, true), output)
         assert(not io.open(dir .. "/api.md", "rb"), "a broken manifest still wrote documentation")
-        require("helpers.scratchdir").remove(dir)
+        loader("helpers.scratchdir").remove(dir)
     end
 end
 
 -- `doc --all` selected unexported declarations while the manifest's
 -- `includePrivate` selected internal modules, and neither reached the other.
 -- One flag now covers both.
-function M.includePrivateCoversUnexportedDeclarationsAndInternalModules()
+function M.includePrivateCoversUnexportedDeclarationsAndInternalModules(): nil
     local dir = tempProject({
         ["nupp.lua"] = "return {include = {\"src\"}}\n",
         [
@@ -3727,10 +3724,10 @@ function M.includePrivateCoversUnexportedDeclarationsAndInternalModules()
     local completeText = readFile(dir .. "/complete.md")
     assert(completeText:find("unexported", 1, true), complete .. completeText)
     assert(completeText:find("internal.secret", 1, true), completeText)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.hoistsQualifiedTypesOutOfHiddenDeclarationModules()
+function M.hoistsQualifiedTypesOutOfHiddenDeclarationModules(): nil
     local dir = tempProject({
         [
             "src/nupp/init.nupp"
@@ -3761,10 +3758,10 @@ function M.hoistsQualifiedTypesOutOfHiddenDeclarationModules()
         not io.open(dir .. "/site/modules/nupp/compiler/prelude/index.html", "rb"),
         "the hidden declaration module was documented"
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.aNamingConventionIsNotAConstructor()
+function M.aNamingConventionIsNotAConstructor(): nil
     -- A `constructor` declaration documents inside the
     -- record it belongs to. A module function is a function whatever it is named,
     -- so nothing reads `newEngine` as a kind of its own.
@@ -3790,7 +3787,7 @@ function M.aNamingConventionIsNotAConstructor()
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "site", output = "site"}) == 0)
     local page = readFile(dir .. "/site/modules/engine/index.html")
     local markdown = readFile(dir .. "/site/modules/engine.md")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 
     assert(not page:find("Constructors", 1, true), page)
     assert(not markdown:find("Constructors", 1, true), markdown)
@@ -3802,7 +3799,7 @@ function M.aNamingConventionIsNotAConstructor()
     assert(markdown:find("### `makeEngine` _function_", 1, true), markdown)
 end
 
-function M.markdownLinksNestedModulesAndReferences()
+function M.markdownLinksNestedModulesAndReferences(): nil
     local dir = tempProject({
         [
             "src/engine/init.nupp"
@@ -3839,10 +3836,10 @@ function M.markdownLinksNestedModulesAndReferences()
     assert(api:find("[`audio`](#engine.audio)", 1, true), api)
     assert(api:find("[`engine.audio`](#engine.audio), and a run holds one", 1, true), api)
     assert(api:find("[`engine.Engine`](#engine.Engine)", 1, true), api)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.namespaceBackedDeclarationsBelongOnlyToTheirSubmodule()
+function M.namespaceBackedDeclarationsBelongOnlyToTheirSubmodule(): nil
     local dir = tempProject({
         [
             "src/nupp.nupp"
@@ -3887,10 +3884,10 @@ function M.namespaceBackedDeclarationsBelongOnlyToTheirSubmodule()
     assert(nested:find("### `Mode` _type_", 1, true), nested)
     assert(nested:find("### `Widget` _record_", 1, true), nested)
     assert(nested:find("### `create` _function_", 1, true), nested)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.aNamespaceAndTheModuleImplementingItShareOnePage()
+function M.aNamespaceAndTheModuleImplementingItShareOnePage(): nil
     local dir = tempProject({
         [
             "src/types.nupp"
@@ -3941,10 +3938,10 @@ function M.aNamespaceAndTheModuleImplementingItShareOnePage()
     local api = readFile(dir .. "/api.md")
     local _, sections = api:gsub('<a id="types%.derive"></a>', "")
     assert(sections == 1, api)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.docsBuildTargetWritesSiteAndMarkdown()
+function M.docsBuildTargetWritesSiteAndMarkdown(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -3971,11 +3968,11 @@ function M.docsBuildTargetWritesSiteAndMarkdown()
     assert(html:find("nuppdoc-token-keyword", 1, true), "NUPP syntax highlighting missing")
     assert(readFile(dir .. "/site/api.md"):find("# `math`", 1, true))
     assert(readFile(dir .. "/site/assets/style.css"):find("%-%-nuppdoc%-dark%-accent"), "Nuppdoc theme tokens missing")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.jsonDocumentationExposesTheParseOnlyModel()
-    local json = require("testjson")
+function M.jsonDocumentationExposesTheParseOnlyModel(): nil
+    local json = loader("testjson")
     local dir = tempProject({["src/math.nupp"] = SOURCE})
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "json", output = "api.json"}) == 0)
     local model = json.decode(readFile(dir .. "/api.json"))
@@ -3983,13 +3980,13 @@ function M.jsonDocumentationExposesTheParseOnlyModel()
     assert(model.modules[1].name == "math", "module name missing from JSON model")
     assert(model.modules[1].items[1].name == "add", "declaration missing from JSON model")
     assert(model.modules[1].items[1].params[1].name == "left", "parameter missing from JSON model")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A manifest's outDir says where its own format goes. Asking for another format
 -- used to write there anyway, so `nupp doc json` wrote one file over the site
 -- directory and the next docs build could not recreate it.
-function M.anotherFormatDoesNotWriteOverTheConfiguredSite()
+function M.anotherFormatDoesNotWriteOverTheConfiguredSite(): nil
     local dir = tempProject({["src/math.nupp"] = SOURCE})
     local settings = {sources = {"src"}, format = "site", outDir = "site"}
     assert(doc.build(dir, {include = {"src"}}, settings, {}) == 0)
@@ -3997,7 +3994,7 @@ function M.anotherFormatDoesNotWriteOverTheConfiguredSite()
     assert(doc.build(dir, {include = {"src"}}, settings, {format = "json"}) == 0)
     assert(readFile(dir .. "/build/docs.json"), "json did not go to its own default")
     assert(readFile(dir .. "/site/index.html"), "json replaced the configured site")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 local ALIASED_PHASES = table.concat(
@@ -4028,12 +4025,12 @@ local ALIASED_PHASES = table.concat(
     "\n"
 ) .. "\n"
 
-local function aliasModel(files)
-    local json = require("testjson")
+local function aliasModel(files: any): any
+    local json = loader("testjson")
     local dir = tempProject(files)
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "json", output = "api.json"}) == 0)
     local model = json.decode(readFile(dir .. "/api.json"))
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     local byName = {}
     for _, module in ipairs(model.modules) do
         byName[module.name] = module
@@ -4042,7 +4039,7 @@ local function aliasModel(files)
     return byName
 end
 
-function M.affineAliasesLinkToTheGenericWrappedType()
+function M.affineAliasesLinkToTheGenericWrappedType(): nil
     local modules = aliasModel({
         [
             "src/bytes/span.nupp"
@@ -4064,7 +4061,7 @@ export type Writable<T> = affine(Span<T>)
 ]],
     })
     local module = assert(modules["bytes.span"])
-    local writable
+    local writable: any
     for _, item in ipairs(module.items) do
         if item.name == "Writable" then
             writable = item
@@ -4075,7 +4072,7 @@ export type Writable<T> = affine(Span<T>)
     assert(rendered:find("See [`Span`](#bytes.span.Span) for the wrapped type's operations.", 1, true), rendered)
 end
 
-function M.directRequireMemberAliasesKeepFunctionContracts()
+function M.directRequireMemberAliasesKeepFunctionContracts(): nil
     local modules = aliasModel({
         [
             "src/encoding.nupp"
@@ -4101,7 +4098,7 @@ end
     assert(item.doc.text == "Encodes bytes as text.")
 end
 
-function M.ambientNamespaceSelfAliasesKeepTheirDeclarations()
+function M.ambientNamespaceSelfAliasesKeepTheirDeclarations(): nil
     local modules = aliasModel({
         ["src/schema/reflect.nupp"] = [[
 module schema.reflect
@@ -4137,7 +4134,7 @@ end
 -- resolves and a parse of the aliasing file alone cannot describe. The values behind
 -- the name have to reach the reader through it, because the module they are written in
 -- is internal and has no page.
-function M.aModuleAliasConstDocumentsTheNamespaceItPublishes()
+function M.aModuleAliasConstDocumentsTheNamespaceItPublishes(): nil
     local byName = aliasModel({
         ["src/game/internal/phases.nupp"] = ALIASED_PHASES,
         [
@@ -4177,7 +4174,7 @@ function M.aModuleAliasConstDocumentsTheNamespaceItPublishes()
     -- checker rejects. The type the module means to re-export is its own `export type`
     -- alias.
     assert(not byItem.Phase, "a type reached the page through a value binding")
-    local aliasedType = nil
+    local aliasedType: any = nil
     for _, item in ipairs(byName["game"].items) do
         if item.name == "Phase" then
             aliasedType = item
@@ -4186,7 +4183,7 @@ function M.aModuleAliasConstDocumentsTheNamespaceItPublishes()
     assert(aliasedType and aliasedType.kind == "type", "the exported type alias is missing")
 end
 
-function M.privateExportTablesDoNotPublishTypesOnMatchingPublicRoots()
+function M.privateExportTablesDoNotPublishTypesOnMatchingPublicRoots(): nil
     local byName = aliasModel({
         [
             "src/widget/init.nupp"
@@ -4226,7 +4223,7 @@ end
 -- An aliased module the site already shows keeps its one page. The declaration says
 -- what it holds by naming it, which the symbol index links, rather than by being
 -- copied.
-function M.aModuleAliasNamesATargetTheSiteAlreadyDocuments()
+function M.aModuleAliasNamesATargetTheSiteAlreadyDocuments(): nil
     local byName = aliasModel({
         [
             "src/game/phasevalues.nupp"
@@ -4247,7 +4244,7 @@ function M.aModuleAliasNamesATargetTheSiteAlreadyDocuments()
     })
     assert(byName["game.phasevalues"], "the aliased module lost its own page")
     assert(not byName["game.phases"], "a documented module was copied onto a second page")
-    local alias = nil
+    local alias: any = nil
     for _, item in ipairs(byName["game"].items) do
         if item.name == "phases" then
             alias = item
@@ -4257,7 +4254,7 @@ function M.aModuleAliasNamesATargetTheSiteAlreadyDocuments()
     assert(alias.signature == "const phases = game.phasevalues", alias.signature)
 end
 
-function M.aPageDirectoryPublishesEveryDocumentAndGeneratesItsIndex()
+function M.aPageDirectoryPublishesEveryDocumentAndGeneratesItsIndex(): nil
     local dir = tempProject({
         ["src/math.nupp"] = SOURCE,
         [
@@ -4317,14 +4314,14 @@ function M.aPageDirectoryPublishesEveryDocumentAndGeneratesItsIndex()
         "a link between two documents was not rewritten to its route"
     )
     assert(not first:find("title: Proposal process", 1, true), "the frontmatter block was rendered as prose")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A tree of pages, published by being written rather than by being listed. The
 -- manifest names the pattern; every route, title, and place in the navigation is
 -- the file's own, which is what keeps a page added on a Tuesday from being a page
 -- the site quietly never shows.
-function M.aPageTreePublishesEveryFileAtTheRouteItSitsAt()
+function M.aPageTreePublishesEveryFileAtTheRouteItSitsAt(): nil
     local dir = tempProject({
         ["src/math.nupp"] = SOURCE,
         ["docs/index.md"] = "---\norder: 0\n---\n\n# Welcome\n\nThe front page.\n",
@@ -4382,13 +4379,13 @@ function M.aPageTreePublishesEveryFileAtTheRouteItSitsAt()
         tour:find("Next", 1, true) and tour:find("Build system", 1, true),
         "the page order follows `order` rather than the directory listing"
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A collection is a tree the manifest already publishes another way, and a sweep
 -- over the directory holding it must not publish every document a second time at
 -- a route of its own.
-function M.aPageTreeLeavesACollectionToItsOwnEntry()
+function M.aPageTreeLeavesACollectionToItsOwnEntry(): nil
     local dir = tempProject({
         ["src/math.nupp"] = SOURCE,
         ["docs/index.md"] = "# Welcome\n",
@@ -4411,14 +4408,14 @@ function M.aPageTreeLeavesACollectionToItsOwnEntry()
         not io.open(dir .. "/site/adrs/0001-process/index.html", "rb"),
         "the sweep published a collection document a second time"
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A directory names a sidebar section and a page inside it is a link in that
 -- section. The page's own last path segment names the page, so a directory of
 -- four guides must not read as four sections holding one link each -- which is
 -- what it read as while every segment of a route opened a section of its own.
-function M.aPageTreeSectionsDirectoriesRatherThanPages()
+function M.aPageTreeSectionsDirectoriesRatherThanPages(): nil
     local dir = tempProject({
         ["src/math.nupp"] = SOURCE,
         ["docs/index.md"] = "# Welcome\n",
@@ -4462,10 +4459,10 @@ function M.aPageTreeSectionsDirectoriesRatherThanPages()
         select(2, nested:gsub(">Integrations</a>", "")) == 1,
         "the section index was repeated as an entry inside it: " .. sidebar
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.siteBuildRemovesFilesItNoLongerProduces()
+function M.siteBuildRemovesFilesItNoLongerProduces(): nil
     local dir = tempProject({["src/math.nupp"] = SOURCE, ["docs/guide.md"] = "# Guide\n",})
     local config = {include = {"src"}}
     local first = {sources = {"src"}, pages = {{path = "guide/old", title = "Old guide", source = "docs/guide.md"},}}
@@ -4487,14 +4484,14 @@ function M.siteBuildRemovesFilesItNoLongerProduces()
         "the new site lost a current output"
     )
     currentOutput:close()
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- The record of the last build's files is read back from the output directory, which
 -- may have been committed or unpacked from somewhere else. Only its entries strictly
 -- below the output are the site's to remove: not a sibling, not a directory whose name
 -- merely starts with the output's, and not one that climbs back out through `..`.
-function M.siteRemovalStaysInsideItsOutputDirectory()
+function M.siteRemovalStaysInsideItsOutputDirectory(): nil
     local dir = tempProject({
         ["src/math.nupp"] = SOURCE,
         ["victim.txt"] = "SENTINEL\n",
@@ -4523,10 +4520,10 @@ function M.siteRemovalStaysInsideItsOutputDirectory()
         assert(handle, "a recorded path outside the site removed " .. name)
         handle:close()
     end
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.siteMatchesTheNuppdocPageModel()
+function M.siteMatchesTheNuppdocPageModel(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -5105,7 +5102,7 @@ function M.siteMatchesTheNuppdocPageModel()
         legacy:close()
     end
     assert(not legacy, "a module was given a redirect stub")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A generated page heads each declaration with its name and then the one word that
@@ -5113,8 +5110,8 @@ end
 -- one, rather than trailing italics: italics are part of the heading's text, and the
 -- outline and the search index beside the page were listing every declaration as its
 -- name followed by its kind.
-function M.headingKindsRenderAsBadgesAndStayOutOfTheOutline()
-    local html = require("nupp.tools.doc.html")
+function M.headingKindsRenderAsBadgesAndStayOutOfTheOutline(): nil
+    local html = loader("nupp.tools.doc.html")
 
     local rendered = html.markdownHtml("### `string.format` _function_", {})
     assert(rendered:find('<span class="nuppdoc-kind-badge nuppdoc-kind-function">function</span>', 1, true), rendered)
@@ -5145,9 +5142,11 @@ end
 
 -- Markdown is CommonMark, rendered by the VM's provider. These are the cases the
 -- pattern-based renderer before it got wrong, so they are the ones worth pinning.
-function M.markdownIsRenderedAsCommonMark()
-    local html = require("nupp.tools.doc.html")
-    local cases = {
+function M.markdownIsRenderedAsCommonMark(): nil
+    local html = loader("nupp.tools.doc.html")
+    local cases: {
+        any
+    } = {
         {"**a *nested* b**", "<strong>a <em>nested</em> b</strong>"},
         {"a \\*escaped\\* b", "a *escaped* b"},
         {"[l](http://x.com/a(b))", '<a href="http://x.com/a(b)">l</a>'},
@@ -5183,8 +5182,8 @@ end
 
 -- Fenced regions are lifted out before the renderer sees them, which is what keeps
 -- the fence options working: an info string is not something markdown parses.
-function M.fencedBlocksKeepTheirOptions()
-    local html = require("nupp.tools.doc.html")
+function M.fencedBlocksKeepTheirOptions(): nil
+    local html = loader("nupp.tools.doc.html")
     local labeled = html.markdownHtml("```lua [example.lua] :line-numbers=12\nprint(1)\n```", {})
     assert(labeled:find("nuppdoc-labeled-code", 1, true), labeled)
     assert(labeled:find("<figcaption>example.lua</figcaption>", 1, true), labeled)
@@ -5245,8 +5244,8 @@ end
 -- The tab inputs live in their own row, so the panel is no longer its input's
 -- next sibling; the theme has to pair each panel with the input at the same
 -- position, or a tabbed group renders its tabs above nothing at all.
-function M.themePairsCodeGroupPanelsWithTheirTabs()
-    local doc = require("nupp.tools.doc")
+function M.themePairsCodeGroupPanelsWithTheirTabs(): nil
+    local doc = loader("nupp.tools.doc")
     assert(
         doc.theme:find(
             ".nuppdoc-code-group:has(.nuppdoc-code-tabs>input:nth-of-type(1):checked)"
@@ -5266,8 +5265,8 @@ end
 -- Windows checkout hands every page over with CRLF endings. The block is
 -- recognized by exact `---` lines, and a stray carriage return must not cost a
 -- page its route, title, order, and redirects.
-function M.frontmatterSurvivesWindowsLineEndings()
-    local frontmatter = require("nupp.tools.doc.frontmatter")
+function M.frontmatterSurvivesWindowsLineEndings(): nil
+    local frontmatter = loader("nupp.tools.doc.frontmatter")
     local fields, body = frontmatter.parse("---\r\ntitle: Guide\r\nredirects: old/guide\r\n---\r\n\r\nBody\r\n")
     assert(fields.title == "Guide", tostring(fields.title))
     assert(fields.redirects == "old/guide", tostring(fields.redirects))
@@ -5276,8 +5275,8 @@ end
 
 -- The home page's feature cards come through the same endings and keep their fence
 -- language.
-function M.homeFeatureFencesSurviveWindowsLineEndings()
-    local parsed = require(
+function M.homeFeatureFencesSurviveWindowsLineEndings(): nil
+    local parsed = loader(
         "nupp.tools.doc.home"
     ).features(
         table.concat(
@@ -5300,8 +5299,8 @@ end
 
 -- CommonMark has no `:::` containers. The container is lifted out, while its body
 -- goes through the same renderer as the surrounding page.
-function M.aDeepDiveAdmonitionRendersCollapsed()
-    local html = require("nupp.tools.doc.html")
+function M.aDeepDiveAdmonitionRendersCollapsed(): nil
+    local html = loader("nupp.tools.doc.html")
     local out = html.markdownHtml("::: deepdive\nBecause **of this**.\n:::", {})
     assert(out:find('<details class="nuppdoc-admonition nuppdoc-admonition-deepdive">', 1, true), out)
     assert(out:find('<summary class="nuppdoc-admonition-title">Dive deeper</summary>', 1, true), out)
@@ -5321,8 +5320,8 @@ function M.aDeepDiveAdmonitionRendersCollapsed()
     assert(titled:find(">Why the floor is a file name</summary>", 1, true), titled)
 end
 
-function M.admonitionsKeepTheirMarkdown()
-    local html = require("nupp.tools.doc.html")
+function M.admonitionsKeepTheirMarkdown(): nil
+    local html = loader("nupp.tools.doc.html")
     local out = html.markdownHtml(
         table.concat(
             {
@@ -5364,8 +5363,8 @@ end
 
 -- The id is Nupp's slug rather than the renderer's, and each heading keeps the
 -- anchor the stylesheet draws.
-function M.outlinesFollowExplicitHeadingAnchors()
-    local html = require("nupp.tools.doc.html")
+function M.outlinesFollowExplicitHeadingAnchors(): nil
+    local html = loader("nupp.tools.doc.html")
     local source = [[<a id="old-name"></a>
 <a id="stable-name"></a>
 
@@ -5395,8 +5394,8 @@ Body text ends the pending anchor.
     assert(rendered:find('id="old-name"', 1, true), "historical anchors stay available")
 end
 
-function M.headingsKeepTheirAnchors()
-    local html = require("nupp.tools.doc.html")
+function M.headingsKeepTheirAnchors(): nil
+    local html = loader("nupp.tools.doc.html")
     local out = html.markdownHtml("# One `two`\n\nbody", {})
     assert(out:find('id="one-two"', 1, true), out)
     assert(out:find('class="nuppdoc-header-anchor"', 1, true), out)
@@ -5407,9 +5406,9 @@ end
 -- The diagnostic index is generated from the compiler's own table, so it holds a
 -- section for exactly the codes `nupp explain` can answer for and no manifest
 -- lists them.
-function M.diagnosticIndexCoversEveryDocumentedCode()
-    local diagnostics = require("nupp.tools.doc.diagnostics")
-    local explain = require("nupp.tools.explain")
+function M.diagnosticIndexCoversEveryDocumentedCode(): nil
+    local diagnostics = loader("nupp.tools.doc.diagnostics")
+    local explain = loader("nupp.tools.explain")
 
     assert(diagnostics.page(nil) == nil)
 
@@ -5432,8 +5431,8 @@ end
 -- A code with an example pair shows the program that reports it before the rule and
 -- the correction after it, as highlighted text rather than an editor: an index is
 -- searched, and text inside an editor frame is not findable.
-function M.diagnosticSectionsShowBothProgramsAsText()
-    local diagnostics = require("nupp.tools.doc.diagnostics")
+function M.diagnosticSectionsShowBothProgramsAsText(): nil
+    local diagnostics = loader("nupp.tools.doc.diagnostics")
     local page = assert(diagnostics.page({path = "diagnostics"}, {["docs/reference/lints.md"] = true}))
 
     local at = assert(page.markdown:find("#### NUPP2107\n", 1, true))
@@ -5448,8 +5447,8 @@ end
 -- Every link the page writes has somewhere to land: a related code that has no
 -- section is named rather than anchored, and so is a reference the site does not
 -- publish.
-function M.diagnosticIndexOnlyLinksWhatExists()
-    local diagnostics = require("nupp.tools.doc.diagnostics")
+function M.diagnosticIndexOnlyLinksWhatExists(): nil
+    local diagnostics = loader("nupp.tools.doc.diagnostics")
     local page = assert(diagnostics.page({path = "diagnostics"}))
 
     assert(not page.markdown:find("](docs/", 1, true), "linked an unpublished page")
@@ -5468,11 +5467,11 @@ end
 -- The standard library page is generated from the declarations the checker itself
 -- loads, so it holds a section for every library the compiler carries without a
 -- manifest naming one of them.
-function M.annotationsUseTheRegistryAndTheCommonDeclarationModel()
-    local annotationapi = require("nupp.tools.doc.annotationapi")
-    local registry = require("nupp.compiler.annotations").new()
-    local stdlib = require("nupp.tools.doc.stdlib")
-    local json = require("testjson")
+function M.annotationsUseTheRegistryAndTheCommonDeclarationModel(): nil
+    local annotationapi = loader("nupp.tools.doc.annotationapi")
+    local registry = loader("nupp.compiler.annotations").new()
+    local stdlib = loader("nupp.tools.doc.stdlib")
+    local json = loader("testjson")
     local items, count = {}, 0
     local declarations = annotationapi.items()
     for _, item in ipairs(declarations) do
@@ -5497,7 +5496,7 @@ function M.annotationsUseTheRegistryAndTheCommonDeclarationModel()
     assert(members.complete.type == "type?" and members.complete.annotationMember.reference)
     assert(members.name.type == "string | nil" and members.name.annotationMember.optional)
     assert(items["@syntax"].members[1].name == "value" and items["@syntax"].members[1].type == "string")
-    assert(require("nupp.tools.doc.api").displaySignature(items["@gpu"]) == "@gpu")
+    assert(loader("nupp.tools.doc.api").displaySignature(items["@gpu"]) == "@gpu")
     assert(not items["@syntax"].members[1].annotationMember.optional)
     local page = assert(stdlib.page({}))
     assert(#page.navigation.annotations == #declarations)
@@ -5511,14 +5510,14 @@ function M.annotationsUseTheRegistryAndTheCommonDeclarationModel()
     assert(#model.annotations == #declarations)
     assert(model.annotations[1].annotation.fileDirective)
     assert(doc.markdown({}, nil, nil, nil, declarations):find("## `@gpu` _annotation_", 1, true))
-    local rendered = require("nupp.tools.doc.html").markdownHtml(page.markdown, {})
+    local rendered = loader("nupp.tools.doc.html").markdownHtml(page.markdown, {})
     assert(rendered:find('nuppdoc-kind-annotation">Annotation</span>', 1, true), rendered)
     local _, matchingIds = rendered:gsub('id="annotation%-annotation"', "")
     assert(matchingIds == 1, "the canonical annotation anchor collides with its heading")
     assert(rendered:find('id="annotation-gpu"', 1, true), "a distinct explicit declaration anchor was removed")
 end
 
-function M.userAnnotationDefinitionsHaveTheSameDeclarationKind()
+function M.userAnnotationDefinitionsHaveTheSameDeclarationKind(): nil
     local module, errors = doc.extract(
         table.concat(
             {
@@ -5539,7 +5538,7 @@ function M.userAnnotationDefinitionsHaveTheSameDeclarationKind()
         "metadata"
     )
     assert(module and #errors == 0, errors and errors[1] and errors[1].msg)
-    local definition, run
+    local definition: any, run: any
     for _, item in ipairs(module.items) do
         if item.name == "retry" then
             definition = item
@@ -5555,13 +5554,13 @@ function M.userAnnotationDefinitionsHaveTheSameDeclarationKind()
     assert(doc.markdown({module}):find("`retry` _annotation_", 1, true))
 end
 
-function M.exportedTablesUseCanonicalPublicNamesInEveryOutput()
+function M.exportedTablesUseCanonicalPublicNamesInEveryOutput(): nil
     local examples = {{path = "src/io/cli.nupp", name = "io.cli", member = "application", hidden = "cliModule."},}
     for _, example in ipairs(examples) do
         local source = readFile(HERE .. "/../" .. example.path)
         local module, errors = doc.extract(source, example.path, example.name)
         assert(module and #errors == 0, errors and errors[1] and errors[1].msg)
-        local found
+        local found: any
         for _, item in ipairs(module.items) do
             if item.name == example.member then
                 found = item
@@ -5577,9 +5576,9 @@ function M.exportedTablesUseCanonicalPublicNamesInEveryOutput()
     end
 end
 
-function M.annotationReferencePointersUseGeneratedItemsAndProse()
-    local reference = require("nupp.tools.reference")
-    local annotationapi = require("nupp.tools.doc.annotationapi")
+function M.annotationReferencePointersUseGeneratedItemsAndProse(): nil
+    local reference = loader("nupp.tools.reference")
+    local annotationapi = loader("nupp.tools.doc.annotationapi")
     for _, item in ipairs(annotationapi.items()) do
         local pointer = "docs/api.md#" .. item.path
         local sections = reference.pointerSections(pointer)
@@ -5592,12 +5591,12 @@ function M.annotationReferencePointersUseGeneratedItemsAndProse()
     )
 end
 
-function M.generatedDeriveExampleUsesThePublicProvider()
-    local annotationapi = require("nupp.tools.doc.annotationapi")
-    local parser = require("nupp.compiler.syntax.parser")
-    local check = require("helpers.fragment")
-    local env = require("nupp.compiler.project.env").new(HERE .. "/..")
-    local example
+function M.generatedDeriveExampleUsesThePublicProvider(): nil
+    local annotationapi = loader("nupp.tools.doc.annotationapi")
+    local parser = loader("nupp.compiler.syntax.parser")
+    local check = loader("helpers.fragment")
+    local env = loader("nupp.compiler.project.env").new(HERE .. "/..")
+    local example: any
     for _, item in ipairs(annotationapi.items()) do
         if item.name == "@derive" then
             example = item.doc.text:match("```nupp\n(.-)\n```")
@@ -5619,8 +5618,8 @@ function M.generatedDeriveExampleUsesThePublicProvider()
     end
 end
 
-function M.stdlibIndexHoldsTheLibrariesTheCompilerDeclares()
-    local stdlib = require("nupp.tools.doc.stdlib")
+function M.stdlibIndexHoldsTheLibrariesTheCompilerDeclares(): nil
+    local stdlib = loader("nupp.tools.doc.stdlib")
 
     assert(stdlib.page(nil) == nil)
 
@@ -5645,7 +5644,7 @@ function M.stdlibIndexHoldsTheLibrariesTheCompilerDeclares()
         libraries[module.name] = module
     end
     assert(libraries.string.items[1] and libraries.string.path == nil, "no real virtual library module")
-    local format
+    local format: any
     for _, item in ipairs(libraries.string.items) do
         if item.name == "format" then
             format = item
@@ -5656,7 +5655,7 @@ function M.stdlibIndexHoldsTheLibrariesTheCompilerDeclares()
     assert(format.doc.text ~= "" and format.returns[1].type == "string")
     local rendered = doc.markdown({libraries.string})
     assert(
-        rendered:find(require("nupp.tools.doc.api").displaySignature(format), 1, true)
+        rendered:find(loader("nupp.tools.doc.api").displaySignature(format), 1, true)
         and rendered:find(format.doc.text, 1, true),
         "the module page lost the builtin signature or documentation"
     )
@@ -5672,7 +5671,7 @@ function M.stdlibIndexHoldsTheLibrariesTheCompilerDeclares()
     for _, item in ipairs(page.globalItems) do
         globals[item.name] = item
     end
-    local api = require("nupp.tools.doc.api")
+    local api = loader("nupp.tools.doc.api")
     assert(api.displaySignature(globals.dofile) == "function(path: string?): any")
     assert(not globals.dofile.readOnly, "a mutable global was marked read-only")
     assert(globals.ipairs.readOnly, "the const global lost its read-only status")
@@ -5691,8 +5690,8 @@ function M.stdlibIndexHoldsTheLibrariesTheCompilerDeclares()
     assert(not page.markdown:find("### `nupp.", 1, true), "documented a nupp declaration")
 end
 
-function M.callableTypesExposeCallsWithoutTheReceiver()
-    local extract = require("nupp.tools.doc.extract")
+function M.callableTypesExposeCallsWithoutTheReceiver(): nil
+    local extract = loader("nupp.tools.doc.extract")
     assert(extract.callSignature("function<A...>(self, A...): A...") == "function<A...>(A...): A...")
     assert(
         extract.callSignature(
@@ -5704,7 +5703,7 @@ function M.callableTypesExposeCallsWithoutTheReceiver()
             "function(self): number & function(self, upper: number): number"
         ) == "function(): number & function(upper: number): number"
     )
-    local page = assert(require("nupp.tools.doc.stdlib").page({path = "api"}))
+    local page = assert(loader("nupp.tools.doc.stdlib").page({path = "api"}))
     local overview = assert(page.markdown:match("%*%*functions%*%*(.-)%*%*modules%*%*"))
     assert(overview:find("[`assert`]", 1, true) < overview:find("[`collectgarbage`]", 1, true), overview)
     for _, item in ipairs(page.globalItems) do
@@ -5717,7 +5716,7 @@ function M.callableTypesExposeCallsWithoutTheReceiver()
     error("callable assert is missing")
 end
 
-function M.callableModuleExportsShowTheirPublicCall()
+function M.callableModuleExportsShowTheirPublicCall(): nil
     local module, errors = doc.extract(
         [=[
 module counter
@@ -5740,13 +5739,13 @@ export = setmetatable(api, {
     module.name = "parent.counter"
     module.items[1].path = "parent.counter"
     local parent = {name = "parent", text = "", items = {}}
-    local stdlib = require("nupp.tools.doc.stdlib")
+    local stdlib = loader("nupp.tools.doc.stdlib")
     stdlib.merge({parent, module}, assert(stdlib.page({path = "api"})))
     assert(parent.items[1] and parent.items[1].name == "counter", "parent is missing the callable module")
 end
 
-function M.builtinMethodDescriptorsFoldIntoTheirCanonicalPublicType()
-    local stdlib = require("nupp.tools.doc.stdlib")
+function M.builtinMethodDescriptorsFoldIntoTheirCanonicalPublicType(): nil
+    local stdlib = loader("nupp.tools.doc.stdlib")
     local module = assert(
         doc.extract(
             [[
@@ -5768,7 +5767,7 @@ end
     local page = assert(stdlib.page({path = "api"}))
     stdlib.merge({module}, page)
     stdlib.merge({module}, page)
-    local file, other
+    local file: any, other: any
     local declarations = 0
     for _, item in ipairs(module.items) do
         if item.path == "io.File" then
@@ -5805,7 +5804,7 @@ end
     assert(not markdown:find("is io.File", 1, true), markdown)
     local source = readFile(HERE .. "/../src/nupp/runtime/standardio.nupp")
     local actual = assert(doc.extract(source, "src/nupp/runtime/standardio.nupp", "io"))
-    local descriptor
+    local descriptor: any
     for _, item in ipairs(actual.items) do
         if item.path == "io.FileMethods" then
             descriptor = item
@@ -5821,12 +5820,12 @@ end
     end
 end
 
-function M.callableNestedModulesKeepTheirFunctionAndModuleEntries()
-    local stdlib = require("nupp.tools.doc.stdlib")
+function M.callableNestedModulesKeepTheirFunctionAndModuleEntries(): nil
+    local stdlib = loader("nupp.tools.doc.stdlib")
     local page = assert(stdlib.page({path = "api"}))
     local modules = {{name = "math", text = "", items = {}}, {name = "math.random", text = "", items = {}},}
     stdlib.merge(modules, page)
-    local random
+    local random: any
     for _, module in ipairs(modules) do
         if module.name == "math.random" then
             random = module
@@ -5839,7 +5838,7 @@ function M.callableNestedModulesKeepTheirFunctionAndModuleEntries()
     assert(page.markdown:find("[`math.random`](../modules/math/random/index.html)", 1, true), page.markdown)
 end
 
-function M.publicFunctionSignaturesDoNotExposeImplementationBindings()
+function M.publicFunctionSignaturesDoNotExposeImplementationBindings(): nil
     local module = assert(
         doc.extract(
             [[
@@ -5852,14 +5851,14 @@ export = {call = implementation}
         )
     )
     local item = assert(module.items[1])
-    local signature = require("nupp.tools.doc.api").displaySignature(item)
+    local signature = loader("nupp.tools.doc.api").displaySignature(item)
     assert(signature == "function(value: string): string", signature)
     assert(not item.readOnly, "a const implementation does not make the exported field read-only")
 end
 
-function M.tableBuiltinsUseFunctionCategoriesAndLuaBadges()
-    local page = assert(require("nupp.tools.doc.stdlib").page({path = "api"}))
-    local library
+function M.tableBuiltinsUseFunctionCategoriesAndLuaBadges(): nil
+    local page = assert(loader("nupp.tools.doc.stdlib").page({path = "api"}))
+    local library: any
     for _, module in ipairs(page.modules) do
         if module.name == "table" then
             library = module
@@ -5886,7 +5885,7 @@ function M.tableBuiltinsUseFunctionCategoriesAndLuaBadges()
     assert(summary:find("**functions**", 1, true), summary)
     assert(summary:find("**types**", 1, true), summary)
     assert(not summary:find("**values**", 1, true), "table acquired a bogus Values category")
-    local model = require("testjson").decode(doc.json({library}))
+    local model = loader("testjson").decode(doc.json({library}))
     local found = {}
     for _, item in ipairs(model.modules[1].items) do
         found[item.name] = item
@@ -5904,12 +5903,12 @@ function M.tableBuiltinsUseFunctionCategoriesAndLuaBadges()
     assert(rendered:find('id="table.insert"', 1, true) and rendered:find('id="table.move"', 1, true))
     assert(rendered:find('id="table.Set"', 1, true))
     assert(not rendered:find(">Values</h3>", 1, true), "the rendered table page has a bogus Values category")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- Public descriptor types belong to their library pages.
-function M.stdlibTypesBelongToTheirNamespaces()
-    local stdlib = require("nupp.tools.doc.stdlib")
+function M.stdlibTypesBelongToTheirNamespaces(): nil
+    local stdlib = loader("nupp.tools.doc.stdlib")
     local page = assert(stdlib.page({path = "api"}))
     assert(not page.markdown:find("\n## Reflection\n", 1, true), "retired reflection section")
     local libraries = {}
@@ -5921,13 +5920,13 @@ function M.stdlibTypesBelongToTheirNamespaces()
         {"io", "io.File"},
         {"os", "os.DateFields"},
     }) do
-        local rendered = require("nupp.tools.doc").markdown({assert(libraries[contract[1]])})
+        local rendered = loader("nupp.tools.doc").markdown({assert(libraries[contract[1]])})
         for index = 2, #contract do
             assert(rendered:find('<a id="' .. contract[index] .. '"></a>', 1, true), "missing " .. contract[index])
         end
     end
     if libraries.assert then
-        local rendered = require("nupp.tools.doc").markdown({libraries.assert})
+        local rendered = loader("nupp.tools.doc").markdown({libraries.assert})
         assert(not rendered:find('id="assert.Assertion"', 1, true), "assertion type is internal")
     end
     for _, name in ipairs({"Layout", "LayoutField", "LuaFile", "Assertion", "DateFields"}) do
@@ -5936,7 +5935,7 @@ function M.stdlibTypesBelongToTheirNamespaces()
 end
 
 -- A manifest that asks for the page gets it at the route it named.
-function M.stdlibIndexIsWrittenWhereTheManifestAsked()
+function M.stdlibIndexIsWrittenWhereTheManifestAsked(): nil
     local linkedSource = SOURCE .. table.concat(
         {
             "--- An owned handle.",
@@ -6020,15 +6019,15 @@ function M.stdlibIndexIsWrittenWhereTheManifestAsked()
     local dir2 = tempProject({["src/math.nupp"] = SOURCE})
     assert(doc.build(dir2, config, {sources = {"src"}}, {format = "site", output = "site"}) == 0)
     assert(not io.open(dir2 .. "/site/reference/luajit/index.html", "rb"), "a manifest that asked for no page got one")
-    require("helpers.scratchdir").remove(dir)
-    require("helpers.scratchdir").remove(dir2)
+    loader("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir2)
 end
 
 -- A declaration file whose bindings are globals documents each shape-typed one as the
 -- library it is: `strings.format` is what a reader writes, and the file the binding was
 -- declared in is no part of that name. A binding carrying `@namespace` is left alone,
 -- because it names modules an ordinary run documents already.
-function M.shapeTypedGlobalsDocumentAsTheirOwnLibraries()
+function M.shapeTypedGlobalsDocumentAsTheirOwnLibraries(): nil
     local source = table.concat(
         {
             "--- Text handling.",
@@ -6070,8 +6069,8 @@ function M.shapeTypedGlobalsDocumentAsTheirOwnLibraries()
     assert(#namespaces == 1 and namespaces[1].name == "demo.data", "@namespace stopped working")
 end
 
-function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary()
-    local page = assert(require("nupp.tools.doc.stdlib").page({path = "reference/lua"}))
+function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary(): nil
+    local page = assert(loader("nupp.tools.doc.stdlib").page({path = "reference/lua"}))
     local catalog = assert(page.navigation)
     local globals, libraries = {}, {}
     for _, entry in ipairs(catalog.globals) do
@@ -6136,7 +6135,7 @@ function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary()
     assert(not libraries.number and not libraries.int32, "primitive types became runtime namespaces")
     assert(not libraries.lpeg and not libraries.re, "third-party modules became Lua builtins")
 
-    local function anchors(entries)
+    local function anchors(entries: any): any
         for _, entry in ipairs(entries) do
             assert(page.markdown:find('<a id="' .. entry.path .. '"></a>', 1, true), "missing anchor " .. entry.path)
             anchors(entry.items or {})
@@ -6150,8 +6149,8 @@ function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary()
     end
 end
 
-function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch()
-    local function library(name, members)
+function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch(): nil
+    local function library(name: any, members: any): ...any
         local binding = name:match("([^.]+)$")
         local lines = {"module " .. name, "--[[Public operations.]]", "local " .. binding .. " = {}"}
         for _, member in ipairs(members) do
@@ -6265,10 +6264,10 @@ function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch()
     local guide = readFile(dir .. "/site/guide/index.html")
     local guideSidebar = assert(guide:match('<aside class="nuppdoc%-sidebar".-</aside>'))
     assert(not guideSidebar:find('<details open', 1, true), "unrelated API or page branch starts open")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.builtinDeclarationsShareEveryModuleOutputWithOwnedMembers()
+function M.builtinDeclarationsShareEveryModuleOutputWithOwnedMembers(): nil
     local dir = tempProject({
         [
             "src/io/init.nupp"
@@ -6329,7 +6328,7 @@ end
 ]=],
     })
     local settings = {sources = {"src"}, stdlib = {path = "reference/lua"}}
-    local stdlib = require("nupp.tools.doc.stdlib")
+    local stdlib = loader("nupp.tools.doc.stdlib")
     local original, extractions = stdlib.page, 0
     stdlib.page = function(...)
         extractions = extractions + 1
@@ -6413,7 +6412,7 @@ return zone
     local api = readFile(dir .. "/site/api.md")
     assert(api:find('<a id="io.open"></a>', 1, true) and api:find('<a id="io.style"></a>', 1, true))
     assert(doc.build(dir, {include = {"src"}}, settings, {format = "json", output = "modules.json"}) == 0)
-    local decoded = assert(require("testjson").decode(readFile(dir .. "/modules.json")))
+    local decoded = assert(loader("testjson").decode(readFile(dir .. "/modules.json")))
     local modules = {}
     for _, module in ipairs(decoded.modules) do
         modules[module.name] = module
@@ -6426,7 +6425,7 @@ return zone
     assert(names["io.write"].lua == true, "owned implementations must retain their Lua identity")
     assert(names["io.open"].lua == true and not names["io.style"].lua, "Lua identity is based on the exact public path")
 
-    local function luaHeading(text, id)
+    local function luaHeading(text: any, id: any): any
         local section = text:match('id="' .. id:gsub("%.", "%%.") .. '"[^>]*><h%d>(.-)</h%d>')
         return section and section:find('>Lua</span>', 1, true) ~= nil
     end
@@ -6438,7 +6437,7 @@ return zone
     local globalPage = readFile(dir .. "/site/reference/lua/index.html")
     assert(globalPage:find('nuppdoc-kind-Lua">Lua</span>', 1, true), "global Lua function lacks its badge")
     assert(index:find("`print` _[^_]+_ _Lua_"), "Markdown lost Lua provenance")
-    local fileRead
+    local fileRead: any
     for _, item in ipairs(modules.io.items) do
         if item.path == "io.File" then
             for _, member in ipairs(item.members) do
@@ -6449,7 +6448,7 @@ return zone
         end
     end
     assert(fileRead and fileRead.lua == true, "Lua file methods lack provenance")
-    local globalAssert
+    local globalAssert: any
     for _, item in ipairs(modules.assert.items) do
         if item.path == "assert" then
             globalAssert = item
@@ -6459,13 +6458,13 @@ return zone
 
     assert(modules.ffi and not modules["string.buffer"] and not modules.jit and not modules["jit.vmdef"])
     assert(not modules.re and not modules.lpeg and not modules.number)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A route a page used to answer at keeps answering, by way of a stub that names
 -- where the page went. An overview's redirects have to survive being folded onto
 -- the module's own page, which is the one that answers there afterwards.
-function M.aMovedPageLeavesAStubWhereItUsedToAnswer()
+function M.aMovedPageLeavesAStubWhereItUsedToAnswer(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -6519,10 +6518,10 @@ function M.aMovedPageLeavesAStubWhereItUsedToAnswer()
     -- and the pages themselves still answer where they say they do
     assert(readFile(dir .. "/site/guide/index.html"):find("Setup instructions", 1, true))
     assert(readFile(dir .. "/site/modules/math/index.html"):find("Prose above the generated API", 1, true))
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.publicAliasesProjectPrivateDeclarations()
+function M.publicAliasesProjectPrivateDeclarations(): nil
     local dir = tempProject({
         [
             "src/package/init.nupp"
@@ -6551,7 +6550,7 @@ end
     assert(not text:find("private token", 1, true), "a projected alias must preserve member privacy")
     assert(not text:find("# `package.internal.model`", 1, true), "the declaration file remains private")
     assert(not text:find("implementation.Message", 1, true), "the public declaration must not expose the import alias")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A projected declaration is published under the alias's name, so its signature has
@@ -6561,7 +6560,7 @@ end
 -- to the alias. The component here is the case that separates them: its type names a
 -- second declaration spelled exactly the way the alias is, and that one keeps its own
 -- name.
-function M.publicAliasesRenameTheDeclarationHoweverItWasSpelled()
+function M.publicAliasesRenameTheDeclarationHoweverItWasSpelled(): nil
     local dir = tempProject({
         [
             "src/package/init.nupp"
@@ -6624,10 +6623,10 @@ return declared
         "a qualified mention of the projected declaration kept the implementation name"
     )
     assert(not text:find("record declared.Range", 1, true), "the projected declaration exposes the implementation name")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.plainContractsUsePublicNamesForImportedTypes()
+function M.plainContractsUsePublicNamesForImportedTypes(): nil
     local modules = aliasModel({
         [
             "src/api.nupp"
@@ -6654,7 +6653,7 @@ end
 ]],
     })
     local api = assert(modules.api)
-    local file
+    local file: any
     for _, item in ipairs(api.items) do
         if item.name == "File" then
             file = item
@@ -6667,13 +6666,13 @@ end
     end
     local markdown = doc.markdown({api})
     assert(not markdown:find("source1", 1, true), markdown)
-    local html = require("nupp.tools.doc.html").markdownHtml(markdown)
+    local html = loader("nupp.tools.doc.html").markdownHtml(markdown)
     for _, name in ipairs({"Reader", "Writer"}) do
         assert(html:find('href="#api.' .. name .. '"', 1, true), "the public type is not linked: " .. name)
     end
 end
 
-function M.publicAliasSignaturesUseTheirExportedTypeProvenance()
+function M.publicAliasSignaturesUseTheirExportedTypeProvenance(): nil
     local dir = tempProject({
         [
             "src/package/init.nupp"
@@ -6732,7 +6731,7 @@ end
 ]],
     })
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "json", output = "api.json"}) == 0)
-    local model = assert(require("testjson").decode(readFile(dir .. "/api.json")))
+    local model = assert(loader("testjson").decode(readFile(dir .. "/api.json")))
     local items = {}
     for _, module in ipairs(model.modules) do
         assert(not module.name:find("internal", 1, true), "private source became a public module")
@@ -6768,10 +6767,10 @@ end
     assert(submitted.signature == "@comptime function submitted<F>(value: F): typepack", submitted.signature)
     assert(submitted.comptimeKind == "function", "projection lost the compile-time phase")
     assert(submitted.annotations[1] == "@comptime", "projection lost the annotation")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.indexedProviderAliasesKeepTheirDeclaredFunctionContracts()
+function M.indexedProviderAliasesKeepTheirDeclaredFunctionContracts(): nil
     local dir = tempProject({
         [
             "src/api/init.nupp"
@@ -6821,7 +6820,7 @@ end
 ]],
     })
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "json", output = "api.json"}) == 0)
-    local model = assert(require("testjson").decode(readFile(dir .. "/api.json")))
+    local model = assert(loader("testjson").decode(readFile(dir .. "/api.json")))
     local items = {}
     for _, module in ipairs(model.modules) do
         for _, item in ipairs(module.items) do
@@ -6852,10 +6851,10 @@ end
     local unknown = assert(items["api.unknown"])
     assert(unknown.kind == "variable", "an unresolved contract field acquired a callable signature")
     assert(unknown.signature == 'const unknown: contract.Provider.["missing"]', unknown.signature)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.gpuPublicPageExpandsItsExplicitAliases()
+function M.gpuPublicPageExpandsItsExplicitAliases(): nil
     local files = {}
     for _, path in ipairs({
         "init.nupp",
@@ -6902,13 +6901,13 @@ function M.gpuPublicPageExpandsItsExplicitAliases()
         "src/nupp/runtime/browser/webgpu/internal.nupp",
     }) do
         local destination = dir .. "/" .. relative
-        assert(require("nupp.compiler.fs").mkdir(destination:match("^(.*)/[^/]+$")))
+        assert(loader("nupp.compiler.fs").mkdir(destination:match("^(.*)/[^/]+$")))
         local file = assert(io.open(destination, "wb"))
         file:write(readFile(HERE .. "/../" .. relative))
         file:close()
     end
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "json", output = "api.json"}) == 0)
-    local model = require("testjson").decode(readFile(dir .. "/api.json"))
+    local model = loader("testjson").decode(readFile(dir .. "/api.json"))
     for _, module in ipairs(model.modules) do
         local paths = {}
         for _, item in ipairs(module.items) do
@@ -6925,10 +6924,10 @@ function M.gpuPublicPageExpandsItsExplicitAliases()
     for _, module in ipairs(model.modules) do
         assert(module.name ~= "nupp.gpu.contracts", "private GPU contracts must not be a public module")
     end
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.bytesAndIoPagesKeepStorageAndScalarContracts()
+function M.bytesAndIoPagesKeepStorageAndScalarContracts(): nil
     local files = {}
     for _, path in ipairs({
         "bytes/init.nupp",
@@ -6973,10 +6972,10 @@ function M.bytesAndIoPagesKeepStorageAndScalarContracts()
     }) do
         assert(not text:find(hidden, 1, true), "I/O documentation exposes " .. hidden)
     end
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.coroutinePageDocumentsComputedPacksAndWorkerExamples()
+function M.coroutinePageDocumentsComputedPacksAndWorkerExamples(): nil
     local files = {}
     for _, path in ipairs({
         "nupp/runtime/standardcoroutine.nupp",
@@ -7003,10 +7002,10 @@ function M.coroutinePageDocumentsComputedPacksAndWorkerExamples()
             assert(section:find("module example." .. example, 1, true), "missing " .. method .. " example: " .. example)
         end
     end
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.nestedAliasesShowTheirPublicContracts()
+function M.nestedAliasesShowTheirPublicContracts(): nil
     local testAssert = require("assert")
     local dir = tempProject({
         [
@@ -7087,8 +7086,8 @@ export type Process = implementation.Process
 ]],
     })
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "json", output = "api.json"}) == 0)
-    local model = require("testjson").decode(readFile(dir .. "/api.json"))
-    local process
+    local model = loader("testjson").decode(readFile(dir .. "/api.json"))
+    local process: any
     for _, module in ipairs(model.modules) do
         for _, item in ipairs(module.items) do
             if item.path == "api.Process" then
@@ -7113,7 +7112,7 @@ export type Process = implementation.Process
     local markdown = readFile(dir .. "/api.md")
     assert(not markdown:find("shared.Options", 1, true), markdown)
     assert(not markdown:find("shared.Exit", 1, true), markdown)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- Every module the site publishes says something. A page with neither a blurb nor a
@@ -7125,22 +7124,22 @@ end
 --
 -- The namespace index pages are exempt. `nupp.io` is a name the modules beneath it
 -- imply rather than a file anyone wrote, and its page is generated from what it holds.
-function M.everyPublishedModuleSaysWhatItIs()
+function M.everyPublishedModuleSaysWhatItIs(): nil
     local root = HERE .. "/.."
-    local config = assert(require("nupp.tools.build.manifest").load(root))
+    local config = assert(loader("nupp.tools.build.manifest").load(root))
     local settings = assert(doc.manifestSettings(config, "docs"))
     local output = os.tmpname()
     assert(doc.build(root, config, settings, {format = "json", output = output}) == 0)
-    local model = require("testjson").decode(readFile(output))
+    local model = loader("testjson").decode(readFile(output))
     os.remove(output)
 
     local inventory = readFile(root .. "/specs/design/standard-library/nupp-library-inventory.md")
-    local builtin = assert(require("nupp.tools.doc.stdlib").page({path = "reference/lua"}))
-    require("helpers.libraryinventory")(inventory, model.modules, builtin)
+    local builtin = assert(loader("nupp.tools.doc.stdlib").page({path = "reference/lua"}))
+    loader("helpers.libraryinventory")(inventory, model.modules, builtin)
 
     local empty = {}
     assert(
-        not require("testjson").encode(model.modules):find("](nupp.", 1, true),
+        not loader("testjson").encode(model.modules):find("](nupp.", 1, true),
         "public documentation must link to public module names"
     )
     for _, module in ipairs(model.modules) do
@@ -7174,7 +7173,7 @@ local VERSION_SOURCES = {
     ["GPU cost records"] = {"src/nupp/runtime/provider/gpucosts.nupp", "values%.schemaVersion = (%d+)"},
 }
 
-function M.theVersionsRegistryMatchesTheConstants()
+function M.theVersionsRegistryMatchesTheConstants(): nil
     local root = HERE .. "/.."
     -- A Windows checkout carries CRLF line endings; the table is read as text.
     local page = readFile(root .. "/docs/reference/distribution.md"):gsub("\r\n", "\n")
@@ -7198,7 +7197,7 @@ function M.theVersionsRegistryMatchesTheConstants()
     end
 end
 
-function M.omitsVoidReturnsAndKeepsNullableAndMultipleResults()
+function M.omitsVoidReturnsAndKeepsNullableAndMultipleResults(): nil
     for _, case in ipairs({
         {source = "export function finish(): nil end", returns = false},
         {
@@ -7214,16 +7213,16 @@ function M.omitsVoidReturnsAndKeepsNullableAndMultipleResults()
         renderMarkdownItem(rendered, module.items[1])
         local html = table.concat(rendered)
         local markdown = doc.markdown({module})
-        if case.member then
-            html = html:sub(assert(html:find('id="' .. case.member .. '"', 1, true)))
-            markdown = markdown:sub(assert(markdown:find('::: api-item ' .. case.member .. '\n', 1, true)))
+        if (case as any).member then
+            html = html:sub(assert(html:find('id="' .. (case as any).member .. '"', 1, true)))
+            markdown = markdown:sub(assert(markdown:find('::: api-item ' .. (case as any).member .. '\n', 1, true)))
         end
         assert((html:find(">Returns<a", 1, true) ~= nil) == case.returns, html)
         assert((markdown:find(" Returns\n", 1, true) ~= nil) == case.returns, markdown)
     end
 end
 
-function M.documentsGeneratedRecordInputsWithoutMethods()
+function M.documentsGeneratedRecordInputsWithoutMethods(): nil
     local module = assert(
         doc.extract(
             [[
@@ -7252,14 +7251,14 @@ end
             "example"
         )
     )
-    local options
+    local options: any
     for _, item in ipairs(module.items) do
         if item.name == "Options" then
             options = item
         end
     end
     local original = #options.members
-    local constructors = require("nupp.tools.doc.constructors")
+    local constructors = loader("nupp.tools.doc.constructors")
     local members = constructors.members(options, module, constructors.index({module}))
     local ctor = members[1]
     assert(ctor.generatedConstructor and ctor.name == "constructor")
@@ -7285,7 +7284,7 @@ end
     assert(not markdown:find('example.HasValue.constructor', 1, true), "interfaces have no constructor")
 end
 
-function M.documentsCustomConstructorArgumentsAndExamplesAfterTheContract()
+function M.documentsCustomConstructorArgumentsAndExamplesAfterTheContract(): nil
     local module = assert(
         doc.extract(
             [[
@@ -7313,7 +7312,7 @@ end
             "example"
         )
     )
-    local file
+    local file: any
     for _, item in ipairs(module.items) do
         if item.name == "File" then
             file = item
@@ -7340,7 +7339,7 @@ end
     assert(markdown:find('require("example").Box(\n    value\n)', 1, true), markdown)
 end
 
-function M.doesNotInventConstructorsForSealedOrUnknownRecords()
+function M.doesNotInventConstructorsForSealedOrUnknownRecords(): nil
     local module = assert(
         doc.extract(
             [[
@@ -7364,8 +7363,8 @@ end
     assert(not markdown:find('.constructor', 1, true), markdown)
 end
 
-function M.constructorExampleHeadingsInsideFencesAreNotSections()
-    local constructors = require("nupp.tools.doc.constructors")
+function M.constructorExampleHeadingsInsideFencesAreNotSections(): nil
+    local constructors = loader("nupp.tools.doc.constructors")
     local body, examples = constructors.examples('Builds a file.\n\n```nupp\n# Examples\n```\n\nMore details.')
     assert(body == 'Builds a file.\n\n\nMore details.', body)
     assert(examples == '```nupp\n# Examples\n```', examples)
@@ -7377,7 +7376,7 @@ function M.constructorExampleHeadingsInsideFencesAreNotSections()
     assert(authored:find('File()', 1, true), authored)
 end
 
-function M.generatedConstructorsUsePublicAliasPaths()
+function M.generatedConstructorsUsePublicAliasPaths(): nil
     local dir = tempProject({
         [
             "src/package/init.nupp"
@@ -7401,10 +7400,10 @@ end
     assert(text:find('require("package").Options(', 1, true), text)
     assert(text:find('name = name', 1, true), text)
     assert(not text:find('internal.model', 1, true), text)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.wrapsLongConstructorAndFunctionSignatures()
+function M.wrapsLongConstructorAndFunctionSignatures(): nil
     local module = assert(
         doc.extract(
             [[
@@ -7430,8 +7429,8 @@ export function inspect(kind: string, size: integer, modified: number, readonly:
     for _, item in ipairs(module.items) do
         members[item.name] = item
     end
-    local api = require("nupp.tools.doc.api")
-    local constructors = require("nupp.tools.doc.constructors")
+    local api = loader("nupp.tools.doc.api")
+    local constructors = loader("nupp.tools.doc.constructors")
     local generated = constructors.members(members.Info, module, constructors.index({module}))[1]
     local signatures = {
         api.memberSpelling(generated),
@@ -7440,7 +7439,7 @@ export function inspect(kind: string, size: integer, modified: number, readonly:
         api.displaySignature(members.inspect),
     }
     local arguments = "function(\n    kind: string,\n    size: integer,\n    modified: number,\n    readonly: boolean\n)"
-    local parser = require("nupp.compiler.syntax.parser")
+    local parser = loader("nupp.compiler.syntax.parser")
     for _, signature in ipairs(signatures) do
         assert(signature:find(arguments, 1, true), signature)
         assert(markdown:find(signature, 1, true), markdown)
@@ -7456,7 +7455,7 @@ export function inspect(kind: string, size: integer, modified: number, readonly:
     assert(short == "function(value: string): string", short)
 end
 
-function M.publicFacadesIncludePrivateBaseContracts()
+function M.publicFacadesIncludePrivateBaseContracts(): nil
     local modules = aliasModel({
         [
             "src/http/init.nupp"
@@ -7504,7 +7503,7 @@ export interface Closeable
 end
 ]],
     })
-    local client
+    local client: any
     for _, item in ipairs(modules.http.items) do
         if item.name == "Client" then
             client = item

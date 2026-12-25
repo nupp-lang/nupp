@@ -1,30 +1,31 @@
+local loader: any = require
 local testAssert = require("assert")
-local cache = require("nupp.tools.build.cache")
-local fingerprint = require("nupp.compiler.project.fingerprint")
-local fs = require("nupp.compiler.fs")
-local json = require("testjson")
-local parallelcheck = require("nupp.tools.build.parallelcheck")
-local modules = require("nupp.tools.build.modules")
-local process = require("nupp.compiler.process")
-local stable = require("nupp.compiler.stable")
-local store = require("nupp.compiler.project.store")
-local time = require("coroutine")
+local cache: any = loader("nupp.tools.build.cache")
+local fingerprint: any = loader("nupp.compiler.project.fingerprint")
+local fs: any = loader("nupp.compiler.fs")
+local json: any = loader("testjson")
+local parallelcheck: any = loader("nupp.tools.build.parallelcheck")
+local modules: any = loader("nupp.tools.build.modules")
+local process: any = loader("nupp.compiler.process")
+local stable: any = loader("nupp.compiler.stable")
+local store: any = loader("nupp.compiler.project.store")
+local time: any = loader("coroutine")
 
-local HERE = require("helpers.paths").absoluteTests
+local HERE: any = loader("helpers.paths").absoluteTests
 local ROOT = assert(HERE:match("^(.*)/[^/]+$"), "tests directory has no parent")
 local NUPP = ROOT .. "/bin/nupp"
 
-local function write(path, text)
+local function write(path: any, text: any): any
     local directory = path:match("^(.*)/[^/]+$")
     if directory then
-        assert(process.run(process.mkdirCommand(directory)) == 0)
+        assert(fs.mkdir(directory))
     end
     local file = assert(io.open(path, "wb"))
     file:write(text)
     file:close()
 end
 
-local function projectFiles(withErrors)
+local function projectFiles(withErrors: any): any
     local files = {
         ["nupp.lua"] = 'return {include = {"src"}}\n',
         [
@@ -176,10 +177,10 @@ return {value = value}
     return files
 end
 
-local function tempProject(withErrors)
+local function tempProject(withErrors: any): any
     local directory = os.tmpname()
     os.remove(directory)
-    assert(process.run(process.mkdirCommand(directory)) == 0)
+    assert(fs.mkdir(directory))
     for name, text in pairs(projectFiles(withErrors)) do
         write(directory .. "/" .. name, text)
     end
@@ -187,7 +188,7 @@ local function tempProject(withErrors)
     return directory
 end
 
-local function checkState(directory)
+local function checkState(directory: any): ...any
     -- Cache bytes and compiler stamps belong to the selected compiler host.
     -- A VM package uses its plain-data codec rather than LuaJIT string.buffer.
     if os.getenv("NUPP_VM_CLI_IMAGE") or fs.readFile(ROOT .. "/.nupp/vm-cli/current") then
@@ -219,7 +220,7 @@ print(stable(saved))
     return stable(saved)
 end
 
-local function workerPids(path)
+local function workerPids(path: any): any
     local file = io.open(path, "rb")
     if not file then
         return {}
@@ -236,7 +237,7 @@ local function workerPids(path)
     return pids
 end
 
-local function countKeys(values)
+local function countKeys(values: any): any
     local count = 0
     for _ in pairs(values) do
         count = count + 1
@@ -245,7 +246,7 @@ local function countKeys(values)
     return count
 end
 
-local function coldCheck(directory, environment)
+local function coldCheck(directory: any, environment: any): (any, any, any)
     os.remove(directory .. "/build/cache/checks.buf")
     local code, output = process.capture({NUPP, "check", "--json"}, {cwd = directory, env = environment,})
     local decoded, report = pcall(json.decode, output)
@@ -255,32 +256,31 @@ local function coldCheck(directory, environment)
 end
 
 -- Every file a build wrote, by path relative to `build`, caches aside.
-local function buildOutputs(directory)
+local function buildOutputs(directory: any): any
     local outputs = {}
-    local list = assert(
-        io.popen(
-            ("cd '%s/build' && find . -type f -not -path './cache/*' -not -path './.bytecode/*'"):format(directory)
-        )
-    )
-    for path in list:lines() do
-        local file = assert(io.open(directory .. "/build/" .. path, "rb"))
-        outputs[path] = file:read("*a")
-        file:close()
+    local base = fs.normalize(directory .. "/build")
+    for _, path in ipairs(fs.listFiles(base)) do
+        local relative = "." .. path:sub(#base + 1)
+        if not relative:find("^%./cache/") and not relative:find("^%./%.bytecode/") then
+            local file = assert(io.open(path, "rb"))
+            outputs[relative] = file:read("*a")
+            file:close()
+        end
     end
-    list:close()
 
     return outputs
 end
 
 -- A build from nothing but the caches every command keeps, which a check would also
 -- have had: no build state and no artifact.
-local function coldBuild(directory, environment, extra)
-    os.execute(
-        (
-            "cd '%s' && rm -f build/.nupp-state.json build/.nupp-complete && "
-            .. "find build -name '*.lua' -not -path 'build/cache/*' -delete 2>/dev/null"
-        ):format(directory)
-    )
+local function coldBuild(directory: any, environment: any, extra: any): (any, any, any, any)
+    os.remove(directory .. "/build/.nupp-state.json")
+    os.remove(directory .. "/build/.nupp-complete")
+    for _, path in ipairs(fs.listFiles(directory .. "/build")) do
+        if path:match("%.lua$") and not path:find("/build/cache/", 1, true) then
+            os.remove(path)
+        end
+    end
     local argv = {NUPP, "build", "--json"}
     for _, argument in ipairs(extra or {}) do
         argv[#argv + 1] = argument
@@ -304,7 +304,7 @@ end
 
 local M = {}
 
-local function runtimeLinkFixture(path, checked)
+local function runtimeLinkFixture(path: any, checked: any): any
     return {
         inc = {
             env = {runtimeSourceRoots = {"build/cache/runtime-source"}},
@@ -324,7 +324,7 @@ local function runtimeLinkFixture(path, checked)
     }
 end
 
-function M.recursivelyStagedRuntimeSourcesRemainCompilerOwned()
+function M.recursivelyStagedRuntimeSourcesRemainCompilerOwned(): nil
     local context = runtimeLinkFixture("build/cache/runtime-source/assert.nupp", false)
     modules.linkPackagedRuntime("assert", context)
     testAssert.eq(context.packaged.assert, true, "recursively carried source belongs to the compiler")
@@ -332,7 +332,7 @@ function M.recursivelyStagedRuntimeSourcesRemainCompilerOwned()
     testAssert.eq(context.records.assert.compilerRuntime, true)
 end
 
-function M.lateRuntimeLinkingUpdatesAnExistingRecord()
+function M.lateRuntimeLinkingUpdatesAnExistingRecord(): nil
     local context = runtimeLinkFixture("build/cache/runtime-source/assert.nupp", true)
     modules.linkPackagedRuntime("assert", context)
     testAssert.deepeq(context.records.assert, {
@@ -342,7 +342,7 @@ function M.lateRuntimeLinkingUpdatesAnExistingRecord()
     })
 end
 
-function M.authoredSourcesAreNotClaimedAsCompilerRuntime()
+function M.authoredSourcesAreNotClaimedAsCompilerRuntime(): nil
     for _, path in ipairs({"src/assert.nupp", "build/cache/runtime-source-other/assert.nupp"}) do
         local context = runtimeLinkFixture(path, false)
         context.stage = function()
@@ -355,7 +355,7 @@ function M.authoredSourcesAreNotClaimedAsCompilerRuntime()
     end
 end
 
-function M.coldPassesBoundEachRequestAndKeepCatalogOrder()
+function M.coldPassesBoundEachRequestAndKeepCatalogOrder(): nil
     local names, records, sources = {}, {}, {}
     for i = 1, 18 do
         local name = "module" .. i
@@ -380,7 +380,7 @@ function M.coldPassesBoundEachRequestAndKeepCatalogOrder()
     testAssert.eq(nextAt, 1)
 end
 
-function M.workerPolicyKeepsSmallChecksSerialAndCapsAutomaticParallelism()
+function M.workerPolicyKeepsSmallChecksSerialAndCapsAutomaticParallelism(): nil
     testAssert.eq(parallelcheck.plan(63, 1048576, 8, nil).workers, 1, "module floor")
     testAssert.eq(parallelcheck.plan(64, 262143, 8, nil).workers, 1, "byte floor")
     testAssert.eq(parallelcheck.plan(64, 262144, 8, nil).workers, 6, "automatic cap")
@@ -393,7 +393,7 @@ function M.workerPolicyKeepsSmallChecksSerialAndCapsAutomaticParallelism()
     testAssert.eq(parallelcheck.plan(64, 262144, 18, 32, true).workers, 18, "cold core can use every available lane")
 end
 
-local function busiest(modules, place, lanes)
+local function busiest(modules: any, place: any, lanes: any): any
     local loads = {}
     for lane = 1, lanes do
         loads[lane] = 0
@@ -410,7 +410,7 @@ local function busiest(modules, place, lanes)
     return most
 end
 
-function M.coldSupportResumesWithoutRecheckingMovedTrees()
+function M.coldSupportResumesWithoutRecheckingMovedTrees(): nil
     local modules, moved, checked, support, wanted = {}, {}, {}, {}, {}
     for i = 1, 51 do
         local module = {name = "m" .. i}
@@ -424,7 +424,7 @@ function M.coldSupportResumesWithoutRecheckingMovedTrees()
     local included, scanned = {}, {}
     local work = 0
 
-    local function include(name)
+    local function include(name: any): any
         work = work + 1
         testAssert.eq(support[name], nil)
         testAssert.eq(checked[name], nil)
@@ -434,7 +434,7 @@ function M.coldSupportResumesWithoutRecheckingMovedTrees()
         return true
     end
 
-    local function scan(module)
+    local function scan(module: any): any
         work = work + 1
         testAssert.eq(module.definitionsOnly, nil)
         testAssert.eq(#included, 17)
@@ -443,7 +443,7 @@ function M.coldSupportResumesWithoutRecheckingMovedTrees()
         wanted["m" .. (51 - ((#scanned - 1) % 17))] = true
     end
 
-    local advance = require(
+    local advance = loader(
         "nupp.tools.build.catalogsupport"
     ).steps(modules, moved, checked, support, wanted, include, scan)
     repeat
@@ -459,7 +459,7 @@ function M.coldSupportResumesWithoutRecheckingMovedTrees()
     end
 end
 
-function M.coldLoweringMovesModulesOffTheBusiestLane()
+function M.coldLoweringMovesModulesOffTheBusiestLane(): nil
     local anywhere = {true, true, true}
     local modules = {
         {name = "a", owner = 1, cost = 40, movable = anywhere},
@@ -495,8 +495,8 @@ end
 
 -- A checked session over `sources` ({name: {path, reads}}), counting the
 -- interfaces it has to make.
-local function keyedSession(sources)
-    local types = require("nupp.compiler.types")
+local function keyedSession(sources: any): any
+    local types = loader("nupp.compiler.types")
     local session = {made = {}}
     session.project = {
         projectIndex = function()
@@ -534,8 +534,8 @@ end
 -- What the coordinator keys cold pieces by is the same whether it checks
 -- what the workers' checks read itself or takes the workers' facts for it,
 -- and it then checks none of it.
-function M.coldPieceKeysTakeWhatWorkersReadFromTheWorkers()
-    local piecestore = require("nupp.core.piecestore")
+function M.coldPieceKeysTakeWhatWorkersReadFromTheWorkers(): nil
+    local piecestore = loader("nupp.core.piecestore")
     local digest = fingerprint.contentDigest(true)
     local sources = {
         ["pieces.alpha"] = {path = "=alpha.nupp", reads = {}},
@@ -559,7 +559,7 @@ function M.coldPieceKeysTakeWhatWorkersReadFromTheWorkers()
     end
     local asked = {}
 
-    local function request(requests)
+    local function request(requests: any): any
         local answers = {}
         for lane, work in pairs(requests) do
             testAssert.eq(work.kind, "read-facts")
@@ -593,7 +593,7 @@ function M.coldPieceKeysTakeWhatWorkersReadFromTheWorkers()
         return identity() or "core\0test"
     end
 
-    local function keys(read)
+    local function keys(read: any): (any, any, any)
         local coordinator = keyedSession(sources)
         local observed = assert(
             piecestore.observe(ROOT, coordinator.project, plan, true, checked, read),
@@ -641,7 +641,7 @@ function M.coldPieceKeysTakeWhatWorkersReadFromTheWorkers()
     testAssert.deepeq(split["pieces.inner"].reads, {})
 end
 
-function M.parallelChecksMatchSerialRecordsAndDiagnosticsAcrossSchedules()
+function M.parallelChecksMatchSerialRecordsAndDiagnosticsAcrossSchedules(): nil
     local directory = tempProject(true)
     local serialCode, serialReport, serialState = coldCheck(directory, {NUPP_CHECK_JOBS = "1"})
     testAssert.eq(serialCode, 1, "the fixture reports its authored errors")
@@ -663,10 +663,10 @@ function M.parallelChecksMatchSerialRecordsAndDiagnosticsAcrossSchedules()
     assert(os.remove(directory, true))
 end
 
-function M.builtinReadsOrderTheirImplementations()
-    local parser = require("nupp.compiler.syntax.parser")
-    local header = require("nupp.compiler.project.header")
-    local moduleobject = require("nupp.tools.build.moduleobject")
+function M.builtinReadsOrderTheirImplementations(): nil
+    local parser = loader("nupp.compiler.syntax.parser")
+    local header = loader("nupp.compiler.project.header")
+    local moduleobject = loader("nupp.tools.build.moduleobject")
     local path = "builtins.nupp"
     local parsed = parser.parse(
         [[
@@ -690,7 +690,7 @@ local os = require("os")
     assert(not dependencies["nupp.runtime.standardos"], "an unsupported implementation must be omitted")
 end
 
-function M.deprecationDiagnosticsKeepTheDeclarationLocation()
+function M.deprecationDiagnosticsKeepTheDeclarationLocation(): nil
     local directory = os.tmpname()
     os.remove(directory)
     write(directory .. "/nupp.lua", 'return {include = {"src"}}\n')
@@ -725,10 +725,10 @@ export function read(): integer return library.legacy() end
     assert(os.remove(directory, true))
 end
 
-function M.projectAnnotationUsesOrderTheirDefinitions()
-    local parser = require("nupp.compiler.syntax.parser")
-    local header = require("nupp.compiler.project.header")
-    local moduleobject = require("nupp.tools.build.moduleobject")
+function M.projectAnnotationUsesOrderTheirDefinitions(): nil
+    local parser = loader("nupp.compiler.syntax.parser")
+    local header = loader("nupp.compiler.project.header")
+    local moduleobject = loader("nupp.tools.build.moduleobject")
     local definitions = [[
 @annotation(targets = {"field"})
 export record observed
@@ -742,7 +742,7 @@ export record Reader
 end
 ]]
 
-    local function emit(name, source)
+    local function emit(name: any, source: any): ...any
         local path = name .. ".nupp"
         local parsed = parser.parse("module " .. name .. "\n" .. source, path)
         assert(#parsed.errors == 0)
@@ -765,10 +765,10 @@ end
     assert(linked.dependencies[2][1] == 1)
 end
 
-function M.retainedWorkersSeeUnqueuedHeadersBeforeChecking()
-    local moduleobject = require("nupp.tools.build.moduleobject")
-    local temporary = require("helpers.tempproject")
-    local incremental = require("nupp.compiler.project.incremental")
+function M.retainedWorkersSeeUnqueuedHeadersBeforeChecking(): nil
+    local moduleobject = loader("nupp.tools.build.moduleobject")
+    local temporary = loader("helpers.tempproject")
+    local incremental = loader("nupp.compiler.project.incremental")
     local digest = fingerprint.contentDigest(true)
     local source = "module edited\nexport const value = 42\n"
     local root = temporary.create({
@@ -776,7 +776,7 @@ function M.retainedWorkersSeeUnqueuedHeadersBeforeChecking()
         ["src/other.nupp"] = "module other\nexport const old = 1\n",
     })
     local ok, err = pcall(function()
-        local function session(readOnly)
+        local function session(readOnly: any): any
             return incremental.new(root, {
                 cache = true,
                 cacheReadOnly = readOnly,
@@ -811,9 +811,9 @@ function M.retainedWorkersSeeUnqueuedHeadersBeforeChecking()
     assert(ok, err)
 end
 
-function M.retainedModulesCarryDependenciesBetweenQueuedModules()
-    local keptcatalog = require("nupp.core.keptcatalog")
-    local moduleobject = require("nupp.tools.build.moduleobject")
+function M.retainedModulesCarryDependenciesBetweenQueuedModules(): nil
+    local keptcatalog = loader("nupp.core.keptcatalog")
+    local moduleobject = loader("nupp.tools.build.moduleobject")
     local objects = {
         {path = "consumer.nupp", moduleName = "consumer", dependencies = {}},
         {path = "provider.nupp", moduleName = "provider", dependencies = {}},
@@ -846,10 +846,10 @@ function M.retainedModulesCarryDependenciesBetweenQueuedModules()
     testAssert.eq(linked.dependencies[3][2], 2)
 end
 
-function M.documentedRaiseDependenciesFollowParsedAdjacentTags()
-    local parser = require("nupp.compiler.syntax.parser")
-    local header = require("nupp.compiler.project.header")
-    local moduleobject = require("nupp.tools.build.moduleobject")
+function M.documentedRaiseDependenciesFollowParsedAdjacentTags(): nil
+    local parser = loader("nupp.compiler.syntax.parser")
+    local header = loader("nupp.compiler.project.header")
+    local moduleobject = loader("nupp.tools.build.moduleobject")
     local samples = {
         {
             [[export interface Reader
@@ -891,7 +891,7 @@ export function read(): string return '' end]], false},
         #samples + 1
     ] = {"--- @raises documented.errors.Problem when invalid\nlocal read: function(): string, other: string", false,}
     for at, sample in ipairs(samples) do
-        local parsed = parser.parse('module documented.api\n' .. sample[1] .. '\n', 'api.nupp')
+        local parsed = parser.parse('module documented.api\n' .. tostring(sample[1]) .. '\n', 'api.nupp')
         assert(#parsed.errors == 0, 'parse ' .. at)
         local index = {declaredModules = {['documented.errors'] = true, ['documented.api'] = true}}
         local emitted = moduleobject.emit('api.nupp', parsed, header.of('api.nupp', 'documented.api', parsed), index)
@@ -902,7 +902,7 @@ export function read(): string return '' end]], false},
     end
 end
 
-function M.documentedRaiseTypesOrderTheirDeclaringModules()
+function M.documentedRaiseTypesOrderTheirDeclaringModules(): nil
     local directory = os.tmpname()
     os.remove(directory)
     write(directory .. "/nupp.lua", 'return {include = {"src"}}\n')
@@ -944,7 +944,7 @@ end
 -- check with nothing staged, so every record that names such a module was taken
 -- before the move and validated after it: the fingerprint has to say both are the
 -- same carried module or the coordinator checks the project a second time.
-function M.recordsNamingStagedStandardModulesAreReused()
+function M.recordsNamingStagedStandardModulesAreReused(): nil
     local directory = os.tmpname()
     os.remove(directory)
     write(directory .. "/nupp.lua", 'return {include = {"src"}}\n')
@@ -1004,7 +1004,7 @@ end
 -- that check's copy of a standard type, and the second check's copy of the callee
 -- could not unify with it: serially, `newBus()` into a `MessageBus<integer>`
 -- field lost its binder, while a worker, which stages nothing, inferred it.
-function M.aStandardGenericFillsAFieldInEitherSchedule()
+function M.aStandardGenericFillsAFieldInEitherSchedule(): nil
     local directory = os.tmpname()
     os.remove(directory)
     write(directory .. "/nupp.lua", 'return {include = {"src"}}\n')
@@ -1068,7 +1068,7 @@ end
 -- than exporting it. A worker that imports the declaring module instead of checking
 -- it must still know the annotation, or every application it checks is unknown and
 -- the coordinator caches that answer for the next warm check to repeat.
-function M.projectAnnotationsReachEveryWorker()
+function M.projectAnnotationsReachEveryWorker(): nil
     local directory = os.tmpname()
     os.remove(directory)
     write(directory .. "/nupp.lua", 'return {include = {"src"}}\n')
@@ -1149,7 +1149,7 @@ end
 
 -- A build generates in the worker that checked, so what a parallel build writes has
 -- to be what the serial build writes, byte for byte.
-function M.parallelBuildsWriteWhatSerialBuildsWrite()
+function M.parallelBuildsWriteWhatSerialBuildsWrite(): nil
     local directory = tempProject(false)
     local serialCode, serialReport, serialOutputs, serialState = coldBuild(directory, {NUPP_CHECK_JOBS = "1"})
     testAssert.eq(serialCode, 0, "serial build: " .. json.encode(serialReport.diagnostics))
@@ -1163,7 +1163,7 @@ function M.parallelBuildsWriteWhatSerialBuildsWrite()
     assert(os.remove(directory, true))
 end
 
-function M.workerAndInterfaceFailuresFallBackWithoutPublishingPartialState()
+function M.workerAndInterfaceFailuresFallBackWithoutPublishingPartialState(): nil
     local directory = tempProject(false)
     local serialCode, _, serialState = coldCheck(directory, {NUPP_CHECK_JOBS = "1"})
     testAssert.eq(serialCode, 0, "serial fixture")
@@ -1209,9 +1209,9 @@ end
 -- build can carry it, and that reads everything the library reaches. The
 -- answers it has are kept by library, so libraries that reach the same ones
 -- read them once, and each answer is the one a lone question gets.
-function M.aLibraryAModuleMayLoadIsReadOnceForEveryModuleThatReachesIt()
-    local guestbuild = require("nupp.core.guestbuild")
-    local parser = require("nupp.compiler.syntax.parser")
+function M.aLibraryAModuleMayLoadIsReadOnceForEveryModuleThatReachesIt(): nil
+    local guestbuild = loader("nupp.core.guestbuild")
+    local parser = loader("nupp.compiler.syntax.parser")
     local directory = os.tmpname()
     assert(os.remove(directory))
     -- `good` and `shared` reach each other; `bad` reaches them and a host
@@ -1225,7 +1225,7 @@ function M.aLibraryAModuleMayLoadIsReadOnceForEveryModuleThatReachesIt()
     write(directory .. "/src/lib/viabad.nupp", 'local bad = require("lib.bad")\nreturn {}\n')
     write(directory .. "/src/lib/other.nupp", 'local shared = require("lib.shared")\nreturn {}\n')
 
-    local function reached(names, known)
+    local function reached(names: any, known: any): any
         local source = "-- @requires-dynamically " .. names .. "\nreturn {}\n"
         local parsed = parser.parse(source, directory .. "/src/asks.nupp")
         testAssert.eq(#parsed.errors, 0)
@@ -1270,14 +1270,14 @@ function M.aLibraryAModuleMayLoadIsReadOnceForEveryModuleThatReachesIt()
     assert(os.remove(directory, true))
 end
 
-function M.anInterruptedCheckLeavesNoWorkers()
+function M.anInterruptedCheckLeavesNoWorkers(): nil
     if package.config:sub(1, 1) == "\\" then
         return
     end
 
     -- No `--`: dash, which is /bin/sh on Linux, reads it as a pid and refuses
     -- the call. A negative pid after the signal already names a process group.
-    local function kill(signal, pid)
+    local function kill(signal: any, pid: any): ...any
         return os.execute(("kill -%d %d 2>/dev/null"):format(signal, pid))
     end
 

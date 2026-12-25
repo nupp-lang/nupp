@@ -1,15 +1,16 @@
-local fixture = require("helpers.benchprocess")
-local testAssert = fixture.testAssert
-local json = fixture.json
-local HERE = fixture.HERE
-local NUPP = fixture.NUPP
-local TIMEOUT_MS = fixture.TIMEOUT_MS
-local read = fixture.read
-local jsonLines = fixture.jsonLines
-local benchmarkProgram = fixture.benchmarkProgram
-local workspace = fixture.workspace
-local inWorkspace = fixture.inWorkspace
-local evidence = fixture.evidence
+local loader: any = require
+local fixture: any = loader("helpers.benchprocess")
+local testAssert: any = fixture.testAssert
+local json: any = fixture.json
+local HERE: any = fixture.HERE
+local NUPP: any = fixture.NUPP
+local TIMEOUT_MS: any = fixture.TIMEOUT_MS
+local read: any = fixture.read
+local jsonLines: any = fixture.jsonLines
+local benchmarkProgram: any = fixture.benchmarkProgram
+local workspace: any = fixture.workspace
+local inWorkspace: any = fixture.inWorkspace
+local evidence: any = fixture.evidence
 
 local M = {}
 
@@ -17,7 +18,7 @@ local M = {}
 -- be checked from a unit test is that the forks are separate processes, that every fork
 -- of a case counted the same work, and that the permutation actually changes between
 -- rounds rather than being shuffled once and reused.
-function M.replicatedRunKeepsEveryForkAndFixesTheWorkAcrossThem()
+function M.replicatedRunKeepsEveryForkAndFixesTheWorkAcrossThem(): nil
     local working = workspace(true)
     local stdout = working .. "/stdout.json"
     local fixture = benchmarkProgram("bench_protocol")
@@ -34,7 +35,7 @@ function M.replicatedRunKeepsEveryForkAndFixesTheWorkAcrossThem()
     local document = json.decode(read(stdout))
     testAssert.eq(document.forks, 12, "the record says how many processes ran")
     testAssert.eq(document.seed, 4242, "and the seed the permutation came from")
-    testAssert.eq(document.nuppVersion, require("nupp.tools.version").VERSION, "replay uses the same Nupp version")
+    testAssert.eq(document.nuppVersion, loader("nupp.tools.version").VERSION, "replay uses the same Nupp version")
     testAssert.eq(#document.benchmarks, 1, "one benchmark was selected")
 
     local benchmark = document.benchmarks[1]
@@ -63,11 +64,11 @@ function M.replicatedRunKeepsEveryForkAndFixesTheWorkAcrossThem()
         "the interval brackets the score"
     )
 
-    require("helpers.scratchdir").remove(working)
+    loader("helpers.scratchdir").remove(working)
 end
 
-function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch()
-    local fs = require("nupp.compiler.fs")
+function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch(): nil
+    local fs = loader("nupp.compiler.fs")
     local working = workspace()
     local stdout = working .. "/stdout.json"
     local program = working .. "/stamped.bench.nupp"
@@ -111,10 +112,10 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch()
     wrapper:close()
     local platform = os.info().platform
     if platform ~= "windows" then
-        assert(require("nupp.runtime.filesystem").chmod(other, tonumber("755", 8)))
+        assert(loader("nupp.runtime.filesystem").chmod(other, tonumber("755", 8)))
     end
 
-    local function run(against)
+    local function run(against: any): (any, any)
         local command = (
             "%q bench --timeout-ms "
             .. TIMEOUT_MS
@@ -181,7 +182,7 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch()
     assert(os.remove(working, true))
 end
 
-function M.caseListingIsSeparateFromApplicationOutputAndRunnerNIsFixed()
+function M.caseListingIsSeparateFromApplicationOutputAndRunnerNIsFixed(): nil
     local working = workspace()
     local casesOut = working .. "/cases.jsonl"
     local stdout = working .. "/stdout.txt"
@@ -263,7 +264,7 @@ function M.caseListingIsSeparateFromApplicationOutputAndRunnerNIsFixed()
         testAssert.eq(read(baseline), baselineText, "reading a baseline does not rewrite it")
     end
 
-    require("helpers.scratchdir").remove(working)
+    loader("helpers.scratchdir").remove(working)
 end
 
 -- Each selector has to actually select.
@@ -275,12 +276,12 @@ end
 -- accepts its argument and discards it is worse than one that rejects it, so each
 -- dimension is asserted on its own rather than in combination, where another
 -- dimension's filtering can cover for it.
-function M.eachSelectorNarrowsOnItsOwn()
+function M.eachSelectorNarrowsOnItsOwn(): nil
     local working = workspace(true)
     local stdout = working .. "/stdout.txt"
     local fixture = benchmarkProgram("bench_suite")
 
-    local function listed(...)
+    local function listed(...): any
         local flags = table.concat({...}, " ")
         testAssert.eq(
             os.execute(
@@ -346,10 +347,10 @@ function M.eachSelectorNarrowsOnItsOwn()
         assert(name:find("size=1$") ~= nil, "--parameter selected " .. name .. ", which is not that parameter")
     end
 
-    require("helpers.scratchdir").remove(working)
+    loader("helpers.scratchdir").remove(working)
 end
 
-function M.suitesExpandParametersAndRequireOneSelectedPair()
+function M.suitesExpandParametersAndRequireOneSelectedPair(): nil
     local working = workspace()
     local casesOut = working .. "/cases.jsonl"
     local stdout = working .. "/stdout.txt"
@@ -408,13 +409,13 @@ function M.suitesExpandParametersAndRequireOneSelectedPair()
     assert(#measurement.samplesMs >= 3, "raw normalized samples are retained")
     assert(measurement.meanMs ~= nil and measurement.stdevMs ~= nil, "summary statistics are retained")
 
-    require("helpers.scratchdir").remove(working)
+    loader("helpers.scratchdir").remove(working)
 end
 
 -- A pilot answers how many processes a precision would take, and must not answer the
 -- benchmark: reporting a score from five forks is exactly the unearned claim the fork
 -- minimum exists to prevent.
-function M.pilotSizesTheRunWithoutReportingAResult()
+function M.pilotSizesTheRunWithoutReportingAResult(): nil
     local working = workspace(true)
     local stdout = working .. "/stdout.txt"
     local fixture = benchmarkProgram("bench_protocol")
@@ -432,10 +433,10 @@ function M.pilotSizesTheRunWithoutReportingAResult()
     assert(report:find("Coverage") == nil, "a pilot claims no coverage")
     assert(report:find("Winners") == nil, "and declares no winner")
 
-    require("helpers.scratchdir").remove(working)
+    loader("helpers.scratchdir").remove(working)
 end
 
-function M.runnerUsesSpecificFilesAndAppendsMachineReadableHistory()
+function M.runnerUsesSpecificFilesAndAppendsMachineReadableHistory(): nil
     local working = workspace()
     local history = working .. "/history.jsonl"
     local stdout = working .. "/stdout.txt"
@@ -522,10 +523,10 @@ function M.runnerUsesSpecificFilesAndAppendsMachineReadableHistory()
         "a completed score streams before the final table"
     )
 
-    require("helpers.scratchdir").remove(working)
+    loader("helpers.scratchdir").remove(working)
 end
 
-function M.comparisonRecordsRetainBothSidesAndVerdicts()
+function M.comparisonRecordsRetainBothSidesAndVerdicts(): nil
     local working = workspace(true)
     local stdout, history, baseline = working
         .. "/stdout.json", working
@@ -533,7 +534,7 @@ function M.comparisonRecordsRetainBothSidesAndVerdicts()
         .. "/baseline.json"
     local fixture = benchmarkProgram("bench_fixed_records")
 
-    local function run(extra)
+    local function run(extra: any): any
         local command = (
             "%q bench --timeout-ms " .. TIMEOUT_MS .. " --file %q --json %s > %q"
         ):format(NUPP, fixture, extra, stdout)
@@ -593,7 +594,7 @@ function M.comparisonRecordsRetainBothSidesAndVerdicts()
     testAssert.eq(verdict.withheld, "trend-warning", "trend withholding survives serialization")
     testAssert.eq(verdict.interval, nil, "a withheld interval is absent")
     testAssert.eq(verdict.verdict, "inconclusive", "a trend cannot acquire a confident verdict")
-    require("helpers.scratchdir").remove(working)
+    loader("helpers.scratchdir").remove(working)
 end
 
 -- A baseline's schema is checked where it is read. A version three document kept
@@ -601,12 +602,12 @@ end
 -- deterministic counters and every duration verdict against it is inconclusive. A
 -- schema this version does not read is refused, naming both, rather than decoding
 -- as a baseline that matches nothing and passes.
-function M.aBaselineSchemaIsCheckedWhereItIsRead()
+function M.aBaselineSchemaIsCheckedWhereItIsRead(): nil
     local working = workspace(true)
     local stdout, stderr, baseline = working .. "/stdout.json", working .. "/stderr.txt", working .. "/baseline.json"
     local fixture = benchmarkProgram("bench_fixed_records")
 
-    local function run(extra)
+    local function run(extra: any): ...any
         local command = (
             "%q bench --timeout-ms " .. TIMEOUT_MS .. " --file %q --json %s > %q 2> %q"
         ):format(NUPP, fixture, extra, stdout, stderr)
@@ -614,13 +615,13 @@ function M.aBaselineSchemaIsCheckedWhereItIsRead()
         return os.execute(inWorkspace(working, command))
     end
 
-    local function write(document)
+    local function write(document: any): any
         local f = assert(io.open(baseline, "wb"))
         f:write(json.encode(document))
         f:close()
     end
 
-    local function rename(value)
+    local function rename(value: any): ...any
         if type(value) ~= "table" then
             return value
         end
@@ -715,10 +716,10 @@ function M.aBaselineSchemaIsCheckedWhereItIsRead()
     assert(run(compared) ~= 0, "a document without a schema is refused")
     problem = read(stderr)
     assert(problem:find("has schema none", 1, true) ~= nil, problem)
-    require("helpers.scratchdir").remove(working)
+    loader("helpers.scratchdir").remove(working)
 end
 
-function M.gpuCostFilesAreUniqueAcrossForksAndCandidates()
+function M.gpuCostFilesAreUniqueAcrossForksAndCandidates(): nil
     local working = workspace(true)
     local directory, stdout = working .. "/gpu-costs", working .. "/stdout.json"
     local fixture = benchmarkProgram("bench_fixed_records")
@@ -741,7 +742,7 @@ function M.gpuCostFilesAreUniqueAcrossForksAndCandidates()
         end
     end
     testAssert.eq(count, 4, "both forks of both candidates have separate outputs")
-    require("helpers.scratchdir").remove(working)
+    loader("helpers.scratchdir").remove(working)
 end
 
 return M

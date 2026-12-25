@@ -1,27 +1,27 @@
-local fixture = require("helpers.projectfixture")
-local testAssert = fixture.testAssert
-local libraries = require("nupp.compiler.project.libraries")
-local fs = require("nupp.compiler.fs")
-local paths = require("helpers.paths")
-local project = fixture.project
-local process = require("nupp.compiler.process")
-local write = fixture.write
-local read = fixture.read
-local tempProject = fixture.tempProject
-local remove = fixture.remove
+local loader: any = require
+local fixture: any = loader("helpers.projectfixture")
+local testAssert: any = fixture.testAssert
+local libraries: any = loader("nupp.compiler.project.libraries")
+local fs: any = loader("nupp.compiler.fs")
+local paths: any = loader("helpers.paths")
+local project: any = fixture.project
+local process: any = loader("nupp.compiler.process")
+local write: any = fixture.write
+local read: any = fixture.read
+local tempProject: any = fixture.tempProject
+local remove: any = fixture.remove
 
-local hostSystem = require("helpers.projectfixture").hostSystem
-local compiledRuntimeSources = require("helpers.projectfixture").compiledRuntimeSources
+local hostSystem: any = loader("helpers.projectfixture").hostSystem
 
 local M = {}
 
-local function writeWorkspaceFile(path, content)
+local function writeWorkspaceFile(path: any, content: any): any
     local file = assert(io.open(path, "wb"))
     assert(file:write(content))
     assert(file:close())
 end
 
-local function withProjects(manifests, body)
+local function withProjects(manifests: any, body: any): any
     local directory = assert(os.mktempdir("nupp-project-graph-"))
     local root = directory:tostring()
     local ok, problem = pcall(function()
@@ -38,7 +38,7 @@ local function withProjects(manifests, body)
     end
 end
 
-function M.projectDependenciesResolveOnceInDependencyOrder()
+function M.projectDependenciesResolveOnceInDependencyOrder(): nil
     withProjects(
         {
             a = [[return {name = "a", dependencies = {
@@ -69,11 +69,13 @@ function M.projectDependenciesResolveOnceInDependencyOrder()
     )
 end
 
-function M.projectDependencyErrorsNameTheDeclaringManifest()
+function M.projectDependencyErrorsNameTheDeclaringManifest(): nil
     local missing = [[return {name = "a", dependencies = {b = {kind = "project", path = "../b"}}}]]
     local cyclic = [[return {name = "b", dependencies = {a = {kind = "project", path = "../a"}}}]]
     local self = [[return {name = "a", dependencies = {a = {kind = "project", path = "."}}}]]
-    local cases = {
+    local cases: {
+        any
+    } = {
         {manifests = {a = missing}, code = "NUPP0007", text = "which has no nupp.lua"},
         {
             manifests = {a = missing, b = [[return {notAManifestKey = true}]]},
@@ -103,7 +105,7 @@ function M.projectDependencyErrorsNameTheDeclaringManifest()
     end
 end
 
-function M.workspaceChecksReuseDependencyInterfaces()
+function M.workspaceChecksReuseDependencyInterfaces(): nil
     withProjects(
         {
             a = [[return {name = "a", include = {"src"}, dependencies = {b = {kind = "project", path = "../b"}}}]],
@@ -137,7 +139,7 @@ end
             )
             local source = fs.join(c, "src/c.nupp")
 
-            local function revise(value, other)
+            local function revise(value: any, other: any): ...any
                 writeWorkspaceFile(
                     source,
                     (
@@ -155,7 +157,7 @@ end
                 )
             end
 
-            local function checked(compiled, reused)
+            local function checked(compiled: any, reused: any): any
                 local diagnostics, produced = {}, {}
                 local status = project.check(a, {diagnostics = diagnostics, produced = produced})
                 testAssert.eq(status, 0, diagnostics[1] and diagnostics[1].msg)
@@ -176,7 +178,7 @@ end
     )
 end
 
-function M.workspaceImportsRequireADirectProjectDependency()
+function M.workspaceImportsRequireADirectProjectDependency(): nil
     withProjects(
         {
             a = [[return {name = "app", include = {"src"}, dependencies = {b = {kind = "project", path = "../b"}}}]],
@@ -212,7 +214,7 @@ export const value = model.value
             testAssert.eq(refusal.code, "NUPP2103")
             assert(refusal.msg:find('project "model"', 1, true), refusal.msg)
             assert(refusal.notes[1]:find("app reaches model", 1, true), refusal.notes[1])
-            local presented = require("nupp.tools.cli.report").diagnosticValues(diagnostics)
+            local presented = loader("nupp.tools.cli.report").diagnosticValues(diagnostics)
             local edit = presented[1].fixes[1].edits[1]
             local manifest = fs.join(a, "nupp.lua")
             testAssert.eq(fs.canonical(edit.file), fs.canonical(manifest))
@@ -234,7 +236,7 @@ export const value = model.value
 end
 
 -- base-passes: The bootstrap manifest uses no workspace keys yet.
-function M.pinnedCoreCanReadTheBootstrapManifest()
+function M.pinnedCoreCanReadTheBootstrapManifest(): nil
     local config = assert(loadfile(paths.root .. "/nupp.lua"))()
     local tests = config.test or {}
     local needsWorkspaceKeys = config.workspace ~= nil or tests.dependencies ~= nil or tests.helpers ~= nil
@@ -267,7 +269,7 @@ function M.pinnedCoreCanReadTheBootstrapManifest()
     )
 end
 
-function M.manifestValidationRejectsInvalidReferencesAndCycles()
+function M.manifestValidationRejectsInvalidReferencesAndCycles(): nil
     local missing = tempProject({
         [
             "nupp.lua"
@@ -302,7 +304,7 @@ return {
     remove(cyclic)
 end
 
-function M.manifestAcceptsSeveralPkgConfigPackages()
+function M.manifestAcceptsSeveralPkgConfigPackages(): nil
     local valid = tempProject({
         [
             "nupp.lua"
@@ -330,7 +332,7 @@ return {dependencies = {native = {kind = "c", pkgConfig = {"simdjson", ""}}},
     remove(invalid)
 end
 
-function M.manifestValidatesCDependencyLinkage()
+function M.manifestValidatesCDependencyLinkage(): nil
     for _, linkage in ipairs({"shared", "static", "both"}) do
         local valid = tempProject({
             [
@@ -375,7 +377,7 @@ return {dependencies = {native = {kind = "c", staticOutput = "native.a"}},
     remove(strayOutput)
 end
 
-function M.manifestValidatesTypeDependenciesSeparatelyFromTargets()
+function M.manifestValidatesTypeDependenciesSeparatelyFromTargets(): nil
     local valid = tempProject({
         [
             "nupp.lua"
@@ -416,7 +418,7 @@ return {
     remove(invalid)
 end
 
-function M.manifestValidatesTheCompileTimeLayoutTarget()
+function M.manifestValidatesTheCompileTimeLayoutTarget(): nil
     local valid = tempProject({
         ["nupp.lua"] = [[
 return {build = {entries = {"main"},
@@ -442,7 +444,7 @@ return {build = {entries = {"main"}, layoutTarget = "mystery-cpu"}}
     remove(invalid)
 end
 
-function M.manifestValidatesCrossTargetBinaryPlatforms()
+function M.manifestValidatesCrossTargetBinaryPlatforms(): nil
     local validDir = tempProject({
         [
             "nupp.lua"
@@ -455,7 +457,9 @@ function M.manifestValidatesCrossTargetBinaryPlatforms()
     testAssert.eq(#config.build.platforms, 3, "all catalog platforms are retained")
     remove(validDir)
 
-    local cases = {
+    local cases: {
+        any
+    } = {
         {platforms = "{}", message = "must not be empty"},
         {
             platforms = '{"x86_64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"}',
@@ -478,7 +482,7 @@ function M.manifestValidatesCrossTargetBinaryPlatforms()
     end
 end
 
-function M.browserHostsCannotSelectNativeDistributionPlatforms()
+function M.browserHostsCannotSelectNativeDistributionPlatforms(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -501,15 +505,14 @@ function M.browserHostsCannotSelectNativeDistributionPlatforms()
         "a check rejects the resolved host before applying a native layout"
     )
 
-    local root = assert(require("io.internal.path").cwd()):tostring()
-    local status, output = process.capture({root .. "/bin/nupp", "build", "--host", "browser"}, {cwd = dir})
+    local status, _, _, output = loader("helpers.incli").run({"build", "--host", "browser"}, {cwd = dir})
     testAssert.eq(status, 1, "the command-line host override is also rejected\n" .. output)
     assert(output:find('platforms selects native binary hosts', 1, true), output)
-    assert(require("io.internal.files").stat(dir .. "/out") ~= "directory", "rejection writes no build output")
+    assert(loader("io.internal.files").stat(dir .. "/out") ~= "directory", "rejection writes no build output")
     remove(dir)
 end
 
-function M.manifestRestrictsPortablePayloadOutputsToBinaryTargets()
+function M.manifestRestrictsPortablePayloadOutputsToBinaryTargets(): nil
     local validDir = tempProject({
         [
             "nupp.lua"
@@ -531,7 +534,7 @@ function M.manifestRestrictsPortablePayloadOutputsToBinaryTargets()
     remove(invalidDir)
 end
 
-function M.taskDescriptionsUseEffectiveTargetConfiguration()
+function M.taskDescriptionsUseEffectiveTargetConfiguration(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -560,8 +563,8 @@ end
 
 -- The generator reads a dozen keys the build's own validation knows nothing
 -- about, so a misspelling used to configure nothing and say nothing about it.
-function M.aMisspelledDocsKeyIsRejectedWithTheNameItMeant()
-    local function reject(target, wanted)
+function M.aMisspelledDocsKeyIsRejectedWithTheNameItMeant(): nil
+    local function reject(target: any, wanted: any): any
         local dir = tempProject({
             ["nupp.lua"] = "return {include = {\"src\"}, build = {targets = {site = " .. target .. "}}}\n"
         })
@@ -589,8 +592,8 @@ function M.aMisspelledDocsKeyIsRejectedWithTheNameItMeant()
 end
 
 -- Retired keys are not refused by name: each fails as any key nothing reads does.
-function M.retiredManifestKeysFailAsUnknownKeys()
-    local function reject(manifestSource, wanted)
+function M.retiredManifestKeysFailAsUnknownKeys(): nil
+    local function reject(manifestSource: any, wanted: any): any
         local dir = tempProject({["nupp.lua"] = manifestSource})
         local config, err = project.loadManifest(dir)
         testAssert.eq(config, nil, manifestSource)
@@ -630,8 +633,10 @@ function M.retiredManifestKeysFailAsUnknownKeys()
     )
 end
 
-function M.deliverableTargetsStillRequireAnEntry()
-    local cases = {
+function M.deliverableTargetsStillRequireAnEntry(): nil
+    local cases: {
+        [string]: string
+    } = {
         bundle = '{kind = "bundle"}',
         binary = '{kind = "binary", stub = "nupp"}',
         component = '{kind = "component", exports = {"app.run"}}',
@@ -647,8 +652,8 @@ end
 
 -- `fmt` gets the same treatment as any other manifest table: a typo names
 -- itself rather than configuring nothing.
-function M.fmtManifestKeyIsValidated()
-    local function loadFmt(fmt)
+function M.fmtManifestKeyIsValidated(): nil
+    local function loadFmt(fmt: any): (any, any)
         local dir = tempProject({["nupp.lua"] = 'return {include = {"src"}, fmt = ' .. fmt .. '}\n'})
         local config, err = project.loadManifest(dir)
         remove(dir)
@@ -671,10 +676,10 @@ end
 
 -- A package names the edition its modules are written in, and one that names
 -- none is edition 1.
-function M.editionManifestKeyIsValidated()
-    local edition = require("nupp.compiler.edition")
+function M.editionManifestKeyIsValidated(): nil
+    local edition = loader("nupp.compiler.edition")
 
-    local function load(extra)
+    local function load(extra: any): (any, any)
         local dir = tempProject({["nupp.lua"] = 'return {include = {"src"}' .. extra .. '}\n'})
         local config, err = project.loadManifest(dir)
         remove(dir)
@@ -697,7 +702,7 @@ end
 
 -- A docs target is still a build target, so what any target takes belongs on
 -- one too. This project's declares the rocks `nupp doc` renders with.
-function M.aDocsTargetKeepsTheKeysEveryTargetTakes()
+function M.aDocsTargetKeepsTheKeysEveryTargetTakes(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -723,8 +728,8 @@ return {
     remove(dir)
 end
 
-function M.nativeFeatureOverridesAreValidatedAndReported()
-    local function load(features)
+function M.nativeFeatureOverridesAreValidatedAndReported(): nil
+    local function load(features: any): (any, any, any)
         local dir = tempProject({
             [
                 "nupp.lua"
@@ -758,7 +763,7 @@ return {include = {"src"}, build = {targets = {app = {
     )
 end
 
-function M.manifestValidatesReloadComponents()
+function M.manifestValidatesReloadComponents(): nil
     local valid = tempProject({
         [
             "nupp.lua"
@@ -804,7 +809,7 @@ return {build = {kind = "component", entries = {"main"}, reload = true, aot = "r
     remove(compiled)
 end
 
-function M.guestLibrariesWaitForAnImport()
+function M.guestLibrariesWaitForAnImport(): nil
     local count = 0
     local root = fixture.tempProject({["scripts/toolchain.pins"] = "OPENSSL_VERSION=1\n"})
     local config = {_guestLibraryRoot = root}
@@ -855,16 +860,16 @@ function M.guestLibrariesWaitForAnImport()
     fixture.remove(root)
 end
 
-function M.guestSslFindsItsCryptoDependencyInThePinnedLayout()
+function M.guestSslFindsItsCryptoDependencyInThePinnedLayout(): nil
     local root = fs.absolute(fixture.tempProject({}))
     local windows = package.config:sub(1, 1) == "\\"
     local directory = windows and "bin" or "lib"
 
-    local function shared(base)
+    local function shared(base: any): any
         return windows and "lib" .. base .. "-3-x64.dll" or libraries.filename(base)
     end
 
-    local function path(base)
+    local function path(base: any): ...any
         return fs.join(fs.join(root, directory), shared(base))
     end
 
@@ -892,13 +897,13 @@ function M.guestSslFindsItsCryptoDependencyInThePinnedLayout()
     fixture.remove(root)
 end
 
-function M.libraryFilenamesFollowTheSelectedTarget()
+function M.libraryFilenamesFollowTheSelectedTarget(): nil
     testAssert.eq(libraries.filename("tecs-physics", "x86_64-pc-windows-gnu"), "tecs-physics.dll")
     testAssert.eq(libraries.filename("tecs-physics", "aarch64-apple-darwin"), "libtecs-physics.dylib")
     testAssert.eq(libraries.filename("tecs-physics", "aarch64-unknown-linux-gnu"), "libtecs-physics.so")
 end
 
-function M.searchesAreManifestRelativeAndNeverUseAnOldStagedCopy()
+function M.searchesAreManifestRelativeAndNeverUseAnOldStagedCopy(): nil
     local file = libraries.filename("physics")
     local root = fixture.tempProject({
         ["nupp.lua"] = "return {}",
@@ -917,7 +922,7 @@ function M.searchesAreManifestRelativeAndNeverUseAnOldStagedCopy()
     fixture.remove(root)
 end
 
-function M.exactOverridesDoNotSilentlyFallBack()
+function M.exactOverridesDoNotSilentlyFallBack(): nil
     local file = libraries.filename("physics")
     local root = fixture.tempProject({
         ["nupp.lua"] = "return {}",
@@ -948,7 +953,7 @@ function M.exactOverridesDoNotSilentlyFallBack()
     fixture.remove(root)
 end
 
-function M.producerRecordsKeepTheirActualNamesAndSharedChildren()
+function M.producerRecordsKeepTheirActualNamesAndSharedChildren(): nil
     local root = fixture.tempProject({
         ["nupp.lua"] = "return {}",
         ["native/custom-name.dylib"] = "parent",
@@ -988,11 +993,11 @@ function M.producerRecordsKeepTheirActualNamesAndSharedChildren()
     fixture.remove(root)
 end
 
-function M.projectResolutionReadsCompletedNativeDependencyRecords()
+function M.projectResolutionReadsCompletedNativeDependencyRecords(): nil
     local root = fixture.tempProject({["nupp.lua"] = "return {}", ["native/custom.so"] = "library",})
     fixture.write(
         root .. "/build/.nupp-state.json",
-        require("serde.json").encodevalue({
+        loader("serde.json").encodevalue({
             dependencies = {physics = {usage = "target", output = fs.absolute(root .. "/native/custom.so")},}
         })
     )
@@ -1001,7 +1006,7 @@ function M.projectResolutionReadsCompletedNativeDependencyRecords()
     fixture.remove(root)
 end
 
-function M.missingUnusedLibrariesRemainDeclarative()
+function M.missingUnusedLibrariesRemainDeclarative(): nil
     local root = fixture.tempProject({["nupp.lua"] = "return {}"})
     local plan = libraries.resolve(root, {libraries = {unused = {search = {"not-built"}}}})
     assert(plan.bindings.unused.error:find("not-built", 1, true), plan.bindings.unused.error)
@@ -1017,9 +1022,9 @@ function M.missingUnusedLibrariesRemainDeclarative()
     fixture.remove(root)
 end
 
-function M.checkedCdefIdentityUsesTheResolvedLibrary()
-    local parser = require("nupp.compiler.syntax.parser")
-    local env = require("nupp.compiler.project.env")
+function M.checkedCdefIdentityUsesTheResolvedLibrary(): nil
+    local parser = loader("nupp.compiler.syntax.parser")
+    local env = loader("nupp.compiler.project.env")
     local root = fixture.tempProject({["nupp.lua"] = "return {}"})
     local configured = env.new(root, {
         cache = false,
@@ -1029,7 +1034,7 @@ function M.checkedCdefIdentityUsesTheResolvedLibrary()
     })
     local result = parser.parse([[cdef function step(): int32 from '\112hysics'
 return step]], "main.nupp")
-    local diagnostics = require("helpers.fragment").check(result, "main.nupp", configured)
+    local diagnostics = loader("helpers.fragment").check(result, "main.nupp", configured)
     testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
     local declaration = result.root[1][1]
     testAssert.eq(declaration.nativeLibraryName, "physics")
@@ -1041,14 +1046,14 @@ return step]], "main.nupp")
     })
     static.targetProfile = {target = "without-loader", dynamicLoader = false}
     local linked = parser.parse([[cdef function step(): int32 from "physics"]], "linked.nupp")
-    testAssert.eq(#require("helpers.fragment").check(linked, "linked.nupp", static), 0)
+    testAssert.eq(#loader("helpers.fragment").check(linked, "linked.nupp", static), 0)
     local literal = parser.parse([[cdef function step(): int32 from "<default>"]], "literal.nupp")
-    local refused = require("helpers.fragment").check(literal, "literal.nupp", static)
+    local refused = loader("helpers.fragment").check(literal, "literal.nupp", static)
     testAssert.eq(refused[1] and refused[1].code, "NUPP2904", "a literal loader name is not a static binding")
     fixture.remove(root)
 end
 
-function M.manifestsValidateLogicalLibraryNamesAndCompanions()
+function M.manifestsValidateLogicalLibraryNamesAndCompanions(): nil
     local good = fixture.tempProject({
         [
             "nupp.lua"
@@ -1076,9 +1081,9 @@ function M.manifestsValidateLogicalLibraryNamesAndCompanions()
     end
 end
 
-function M.nativeForeignDescriptorsUseResolvedIdentitiesAndRejectMissingInputs()
-    local parser = require("nupp.compiler.syntax.parser")
-    local tagged = require("nupp.compiler.vm.taggedforeign")
+function M.nativeForeignDescriptorsUseResolvedIdentitiesAndRejectMissingInputs(): nil
+    local parser = loader("nupp.compiler.syntax.parser")
+    local tagged = loader("nupp.compiler.vm.taggedforeign")
     local root = fixture.tempProject({["nupp.lua"] = "return {}"})
     for _, problem in ipairs({false, "missing physical library"}) do
         local env = fixture.compilerEnv.new(root, {
@@ -1095,7 +1100,7 @@ function M.nativeForeignDescriptorsUseResolvedIdentitiesAndRejectMissingInputs()
             }
         })
         local parsed = parser.parse('cdef function step(): int32 from "physics"\nreturn step()\n', "main.nupp")
-        local diagnostics = require("helpers.fragment").check(parsed, "main.nupp", env)
+        local diagnostics = loader("helpers.fragment").check(parsed, "main.nupp", env)
         testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
         local call = parsed.root[1][2].exprs[1]
         local ok, descriptor = pcall(tagged.descriptor, call, call.obj.inferredType)
@@ -1111,17 +1116,17 @@ end
 
 -- `from "<default>"` spelled out is the loader's default library, as a `cdef
 -- function` without `from` is, and never a logical library to resolve.
-function M.aLiteralDefaultLibraryNameIsStillALoaderName()
+function M.aLiteralDefaultLibraryNameIsStillALoaderName(): nil
     local source = 'cdef function step(): int32 from "<default>"\nreturn step()\n'
     local root = fixture.tempProject({["nupp.lua"] = 'return {include = {"src"}}', ["src/main.nupp"] = source})
     local path = root .. "/src/main.nupp"
-    local parsed = require("nupp.compiler.syntax.parser").parse(source, path)
+    local parsed = loader("nupp.compiler.syntax.parser").parse(source, path)
     local env = fixture.compilerEnv.new(root, {cache = false})
-    local diagnostics = require("helpers.fragment").check(parsed, path, env)
+    local diagnostics = loader("helpers.fragment").check(parsed, path, env)
     fixture.remove(root)
     testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
     local call = parsed.root[1][2].exprs[1]
-    local descriptor = require("nupp.compiler.vm.taggedforeign").descriptor(call, call.obj.inferredType)
+    local descriptor = loader("nupp.compiler.vm.taggedforeign").descriptor(call, call.obj.inferredType)
     testAssert.eq(descriptor, "i\0\0step", "the call names the loader's default library")
 end
 

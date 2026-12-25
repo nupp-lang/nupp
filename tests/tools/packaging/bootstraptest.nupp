@@ -5,9 +5,10 @@
 -- `scripts/toolchain stage0-image` fetches and verifies against the digest
 -- pinned in `scripts/toolchain.pins`. The image is not in the tree, so these
 -- cases ask the toolchain for it rather than reading a file.
-local HERE = require("helpers.paths").absoluteTests
+local loader: any = require
+local HERE: any = loader("helpers.paths").absoluteTests
 local ROOT = HERE .. "/.."
-local fromShell = require("nupp.compiler.fs").fromShell
+local fromShell: any = loader("nupp.compiler.fs").fromShell
 
 local M = {}
 
@@ -15,7 +16,7 @@ local M = {}
 -- inherits -- is cleared for the toolchain these cases ask.
 local NO_VM_CLI = "NUPP_VM_CLI_IMAGE= NUPP_VM_BINARY="
 
-local function readFile(path)
+local function readFile(path: any): any
     local file = io.open(fromShell(path), "rb")
     if not file then
         return nil
@@ -26,7 +27,7 @@ local function readFile(path)
     return source
 end
 
-local function capture(command)
+local function capture(command: any): (any, any)
     local p = assert(io.popen(command))
     local out = p:read("*a")
     local ok = p:close()
@@ -36,7 +37,7 @@ end
 -- The digest is what authenticates the image, so it is the one thing about the
 -- bootstrap that is committed. A pin whose digest does not describe the file the
 -- toolchain installed means one of them moved without the other.
-function M.thePinnedDigestDescribesTheFetchedImage()
+function M.thePinnedDigestDescribesTheFetchedImage(): nil
     local pins = assert(readFile(ROOT .. "/scripts/toolchain.pins"))
     local pinned = pins:match("\nSTAGE0_IMAGE_SHA256=(%x+)")
     assert(pinned and #pinned == 64, "scripts/toolchain.pins carries no stage-zero image digest")
@@ -51,13 +52,13 @@ end
 
 -- A tree holding a copy of the scripts, with a toolchain cache of its own, so a
 -- case can plant what the toolchain finds there.
-local function stageZeroTree()
+local function stageZeroTree(): (any, any, any)
     local dir = os.tmpname()
     os.remove(dir)
     assert(os.execute(("mkdir -p '%s/toolchain'"):format(dir)) == 0)
     assert(os.execute(("cp -R '%s/scripts' '%s/scripts'"):format(ROOT, dir)) == 0)
 
-    local function plant(path, text)
+    local function plant(path: any, text: any): any
         local file = assert(io.open(dir .. "/" .. path, "wb"))
         file:write(text)
         file:close()
@@ -70,7 +71,7 @@ end
 
 -- The cached image went in verified, and was then believed for being there. A
 -- disk that damaged it afterwards got the damage run as the compiler.
-function M.aDamagedCachedStageZeroImageIsFetchedAgain()
+function M.aDamagedCachedStageZeroImageIsFetchedAgain(): nil
     local dir, plant, env = stageZeroTree()
     local pins = assert(readFile(dir .. "/scripts/toolchain.pins"))
     local tag = assert(pins:match("\nSTAGE0_IMAGE_TAG=(%S+)"), "no stage-zero image is pinned")
@@ -102,7 +103,7 @@ function M.aDamagedCachedStageZeroImageIsFetchedAgain()
     assert(out:find("fetching it again", 1, true), "the damage was not reported: " .. out)
     assert(readFile(cached) == planted, "the cached stage-zero image is still damaged")
 
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- Every resource the compiler carries is embedded verbatim, so a checkout that
@@ -111,7 +112,7 @@ end
 -- from the tag by anyone who rebuilds it. Windows is where that happens.
 -- `.gitattributes` has to name every embedded resource, so this asks git the
 -- same question the checkout will.
-function M.embeddedResourcesHaveOneCheckoutSpelling()
+function M.embeddedResourcesHaveOneCheckoutSpelling(): nil
     local manifest = assert(loadfile(ROOT .. "/nupp.lua"))()
     local resources = manifest.build.targets[manifest.selfHost.target].resources
     local tracked = {}
@@ -159,7 +160,7 @@ end
 -- A resource the manifest names but the tree no longer has is skipped by the
 -- bundle without a word, and leaves the completed test build's key unreadable:
 -- three retired declarations kept every `nupp test` from reusing its runner.
-function M.everyNamedResourceIsInTheTree()
+function M.everyNamedResourceIsInTheTree(): nil
     local targets = assert(loadfile(ROOT .. "/nupp.lua"))().build.targets
     local missing = {}
     for name, target in pairs(targets) do
@@ -179,7 +180,7 @@ function M.everyNamedResourceIsInTheTree()
     assert(#missing == 0, "resources the tree does not have: " .. table.concat(missing, ", "))
 end
 
-function M.nativeCompilerResourcesCarryTheCliTestHarness()
+function M.nativeCompilerResourcesCarryTheCliTestHarness(): nil
     local targets = assert(loadfile(ROOT .. "/nupp.lua"))().build.targets
     for _, name in ipairs({"dist", "testRunner"}) do
         local target = assert(targets[name])
@@ -205,8 +206,8 @@ local SHARED_CORE = {
 
 -- The runner's sources name the trees beside the native core one by one, so a
 -- tree added to src has to join them for a suite to load its modules.
-function M.theTestRunnerCarriesEverySourceButTheNativeCore()
-    local glob = require("nupp.compiler.shellsyntax").glob
+function M.theTestRunnerCarriesEverySourceButTheNativeCore(): nil
+    local glob = loader("nupp.compiler.shellsyntax").glob
     local matchers = {}
     for _, source in ipairs(assert(loadfile(ROOT .. "/nupp.lua"))().build.targets.testRunner.sources) do
         matchers[#matchers + 1] = glob(source)
@@ -247,7 +248,7 @@ end
 local windows = package.config:sub(1, 1) == "\\"
 local RUNTIME_FILE = windows and "runtime.exe" or "runtime"
 
-local function coreHost()
+local function coreHost(): ...any
     local host = capture(("sh '%s/scripts/stage0-runtime' --host"):format(ROOT)):match("^(%S+)")
     if host == "unsupported" then
         require("assert").suite.skip("the native core is unavailable on this host")
@@ -256,7 +257,7 @@ local function coreHost()
     return assert(host)
 end
 
-local function runtimeStub(directory, catalog)
+local function runtimeStub(directory: any, catalog: any): any
     local host = coreHost()
     local path = directory .. "/" .. RUNTIME_FILE
     assert(os.execute(("mkdir -p '%s'"):format(directory)) == 0)
@@ -273,13 +274,13 @@ end
 
 -- A packaged stand-in seed, and a toolchain cache of its own to install it in;
 -- with `library`, the compiler carries lib/libnuppffi beside it.
-local function packagedSeed(library)
+local function packagedSeed(library: any): (any, any, any, any, any)
     coreHost()
     local dir = os.tmpname()
     os.remove(dir)
     assert(os.execute(("mkdir -p '%s/pair'"):format(dir)) == 0)
 
-    local function plant(path, text)
+    local function plant(path: any, text: any): any
         local file = assert(io.open(dir .. "/" .. path, "wb"))
         file:write(text)
         file:close()
@@ -294,12 +295,12 @@ local function packagedSeed(library)
             assert(os.execute(("cd '%s/pair/lib' && ln -s libnuppffi libnuppffi.alias"):format(dir)) == 0)
         end
     end
-    local seed, problem = require(
+    local seed, problem = loader(
         "nupp.tools.vm.packaging"
     ).coreSeed(ROOT, runtime, dir .. "/pair/compiler.bundle", "test", dir .. "/seed")
     assert(seed, problem)
 
-    local function install(archive, digest)
+    local function install(archive: any, digest: any): ...any
         return capture(
             (
                 "%s NUPP_TOOLCHAIN_DIR='%s/toolchain' NUPP_HOST_OFFLINE=1 sh '%s/scripts/toolchain' core-seed-install '%s' %s 2>&1"
@@ -308,7 +309,7 @@ local function packagedSeed(library)
     end
 
     -- The seed's archive rebuilt with `change` applied to its files.
-    local function repacked(change)
+    local function repacked(change: any): (any, any)
         local unpacked = dir .. "/unpacked"
         assert(
             os.execute(
@@ -337,7 +338,7 @@ end
 -- walks a directory in inode order, so a copy made after `runtime.exe` exists
 -- failed with "File exists" in some runs and not others. The probe copy has
 -- to come before either directory gains `runtime.exe`, whatever the host.
-function M.theSeedProbeIsCopiedBeforeRuntimeExeExists()
+function M.theSeedProbeIsCopiedBeforeRuntimeExeExists(): nil
     local script = assert(readFile(ROOT .. "/scripts/toolchain"))
     local body = assert(script:match("\ncore_seed_install%(%) {\n(.-)\n}\n"), "core_seed_install is gone")
     local probe = assert(body:find('cp -RP "$seed_staged/." "$seed_probe/"', 1, true), "the probe copy is gone")
@@ -345,7 +346,7 @@ function M.theSeedProbeIsCopiedBeforeRuntimeExeExists()
     assert(probe < first, "the probe is copied after runtime.exe exists")
 end
 
-function M.aPackagedCoreSeedKeepsItsLibraryAlias()
+function M.aPackagedCoreSeedKeepsItsLibraryAlias(): nil
     if package.config:sub(1, 1) == "\\" then
         require("assert").suite.skip("symbolic link creation is not available on this test host")
     end
@@ -355,14 +356,14 @@ function M.aPackagedCoreSeedKeepsItsLibraryAlias()
     assert(readFile(installed .. "/lib/libnuppffi.alias") == "a library\n")
 end
 
-function M.aPackagedCoreSeedInstallsColdAndRuns()
+function M.aPackagedCoreSeedInstallsColdAndRuns(): nil
     local dir, seed, install, _, runtime = packagedSeed()
     local sum = assert(readFile(seed.archive .. ".sha256"))
     assert(sum:match("^(%x+)") == seed.sha256, "the archive's digest is not beside it: " .. sum)
     assert(seed.archive:match("/nupp%-core%-seed%-[%w_-]+%-test%.tar%.gz$"), seed.archive)
     local listing = capture(("tar -tzf '%s'"):format(seed.archive))
     assert(listing == "NOTICE.md\ncompiler.bundle\nmanifest.json\nruntime\n", listing)
-    local again = require(
+    local again = loader(
         "nupp.tools.vm.packaging"
     ).coreSeed(ROOT, runtime, dir .. "/pair/compiler.bundle", "test", dir .. "/seed")
     assert(again == nil, "a packaged seed archive was replaced")
@@ -373,11 +374,11 @@ function M.aPackagedCoreSeedInstallsColdAndRuns()
     assert(readFile(installed .. "/compiler.bundle") == readFile(dir .. "/pair/compiler.bundle"))
     assert(readFile(installed .. "/manifest.json"):find('"format": "nupp-core-seed-1"', 1, true))
     assert(install("/nonexistent", seed.sha256) == out, "the installed seed is not reused from the cache")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A compiler that loads libffi relative to itself takes it into its seed.
-function M.aCoreSeedCarriesTheLibrariesBesideItsCompiler()
+function M.aCoreSeedCarriesTheLibrariesBesideItsCompiler(): nil
     local dir, seed, install = packagedSeed(true)
     local listing = capture(("tar -tzf '%s'"):format(seed.archive))
     assert(listing == "NOTICE.md\ncompiler.bundle\nlib/libnuppffi\nmanifest.json\nruntime\n", listing)
@@ -385,19 +386,19 @@ function M.aCoreSeedCarriesTheLibrariesBesideItsCompiler()
     local installed = out:match("([^\n]+)\n?$")
     assert(installed == dir .. "/toolchain/core-seed/" .. seed.sha256, "the seed did not install: " .. out)
     assert(readFile(installed .. "/lib/libnuppffi") == "a library\n", "the library did not install beside it")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- scripts/core-cli keeps its generations in a store worktrees share, by the
 -- compiler sources each was built from: a checkout with the same sources
 -- selects one with no build, and only sources no generation was built from
 -- build. The build here is a stand-in that counts itself.
-function M.coreCompilerGenerationsAreSharedBySources()
+function M.coreCompilerGenerationsAreSharedBySources(): nil
     coreHost()
     local dir = os.tmpname()
     os.remove(dir)
 
-    local function plant(path, text, mode)
+    local function plant(path: any, text: any, mode: any): any
         assert(os.execute(("mkdir -p \"$(dirname '%s/%s')\""):format(dir, path)) == 0)
         local file = assert(io.open(dir .. "/" .. path, "wb"))
         file:write(text)
@@ -453,7 +454,7 @@ function M.coreCompilerGenerationsAreSharedBySources()
         assert(os.execute(("git -C '%s/%s' init -q"):format(dir, checkout)) == 0)
     end
 
-    local function cli(checkout, arguments)
+    local function cli(checkout: any, arguments: any): ...any
         local command = "scripts/core-cli"
         if arguments:sub(1, 4) == "run " then
             command, arguments = "bin/nupp", arguments:sub(5)
@@ -470,7 +471,7 @@ function M.coreCompilerGenerationsAreSharedBySources()
         )
     end
 
-    local function builds()
+    local function builds(): any
         return tonumber(readFile(dir .. "/builds") or "0")
     end
 
@@ -482,7 +483,7 @@ function M.coreCompilerGenerationsAreSharedBySources()
         plant("lib/shared.so", library)
         plant("notices/test license.txt", notice)
         cli("a", ("install '%s' '%s/seed.bundle'"):format(runtime, dir))
-        local digest = require("nupp.compiler.hash").sha256
+        local digest = loader("nupp.compiler.hash").sha256
         local key = digest(
             table.concat(
                 {
@@ -617,7 +618,7 @@ function M.coreCompilerGenerationsAreSharedBySources()
         assert(broken:find("running the last one that did", 1, true), broken)
         assert(builds() == 13, "only the builder tried")
     end)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     assert(ok, problem)
 end
 
@@ -626,12 +627,12 @@ end
 -- the seed lowered, by its older sources' lowering, and the installed
 -- compiler is the second stage. The first stays the builder. The build is a
 -- stand-in that names its builder.
-local function buildASecondStage(pinned, handoff, repair)
+local function buildASecondStage(pinned: any, handoff: any, repair: any): any
     coreHost()
     local dir = os.tmpname()
     os.remove(dir)
 
-    local function plant(path, text, mode)
+    local function plant(path: any, text: any, mode: any): any
         assert(os.execute(("mkdir -p \"$(dirname '%s/%s')\""):format(dir, path)) == 0)
         local file = assert(io.open(dir .. "/" .. path, "wb"))
         file:write(text)
@@ -686,7 +687,7 @@ local function buildASecondStage(pinned, handoff, repair)
         local cli = checkout .. "/.nupp/core-cli"
         local environment = ("%s NUPP_CORE_CLI_STORE= NUPP_CACHE_HOME='%s/cache'"):format(NO_VM_CLI, dir)
         local seed = dir .. "/seed/compiler.bundle"
-        local out
+        local out: any
         if handoff then
             -- A seed-built compiler may be missing a new operation. Let it
             -- build its replacement without ever selecting it for programs.
@@ -708,7 +709,7 @@ local function buildASecondStage(pinned, handoff, repair)
             assert(accepted, result)
             local generation = cli .. "/" .. assert(readFile(cli .. "/current")):match("%x+")
             assert(readFile(generation .. "/compiler.bundle") == "NUPPCORE built by NUPPCORE seed")
-            local digest = require("nupp.compiler.hash").sha256
+            local digest = loader("nupp.compiler.hash").sha256
             assert(readFile(generation .. "/builder") == "core " .. digest(readFile(runtime) .. readFile(seed)) .. "\n")
             local _, count = assert(readFile(dir .. "/builders")):gsub("\n", "")
             assert(count == 3, "each handoff builds exactly one stage")
@@ -842,19 +843,19 @@ local function buildASecondStage(pinned, handoff, repair)
             assert(readFile(cli .. "/builder") == nil, "an unpinned install has no pinned builder")
         end
     end)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     assert(ok, problem)
 end
 
-function M.aCoreSeedArchiveWithAnotherDigestIsRefused()
+function M.aCoreSeedArchiveWithAnotherDigestIsRefused(): nil
     local dir, seed, install = packagedSeed()
     local out = install(seed.archive, string.rep("0", 64))
     assert(out:find("refusing to unpack it", 1, true), out)
     assert(readFile(dir .. "/toolchain/core-seed/" .. string.rep("0", 64) .. "/runtime") == nil)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.aCoreSeedArchiveWithAnUnnamedEntryIsRefused()
+function M.aCoreSeedArchiveWithAnUnnamedEntryIsRefused(): nil
     local dir, _, install, repacked = packagedSeed()
     local archive, digest = repacked(function(unpacked)
         local file = assert(io.open(unpacked .. "/extra", "wb"))
@@ -863,10 +864,10 @@ function M.aCoreSeedArchiveWithAnUnnamedEntryIsRefused()
     end)
     local out = install(archive, digest)
     assert(out:find("holds unexpected entries", 1, true), out)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.aCoreSeedItsManifestDoesNotDescribeIsRefused()
+function M.aCoreSeedItsManifestDoesNotDescribeIsRefused(): nil
     local dir, _, install, repacked = packagedSeed()
     local archive, digest = repacked(function(unpacked)
         local file = assert(io.open(unpacked .. "/compiler.bundle", "ab"))
@@ -875,12 +876,12 @@ function M.aCoreSeedItsManifestDoesNotDescribeIsRefused()
     end)
     local out = install(archive, digest)
     assert(out:find("not the ones its manifest names", 1, true), out)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- Once the pins list a host in STAGE0_CORE_HOSTS, its stage zero is the core
 -- seed, and the VM seed is not fetched in its place.
-function M.aFlippedHostsStageZeroIsNeverTheVmSeed()
+function M.aFlippedHostsStageZeroIsNeverTheVmSeed(): nil
     coreHost()
     local dir, plant, env = stageZeroTree()
     local host = capture(("sh '%s/scripts/stage0-runtime' --host"):format(dir)):match("^(%S+)")
@@ -894,22 +895,22 @@ function M.aFlippedHostsStageZeroIsNeverTheVmSeed()
     local out, ok = capture(("%s '%s/scripts/toolchain' stage0-seed 2>&1"):format(env, dir))
     assert(not ok, "a flipped host with no core seed pinned found a stage zero: " .. out)
     assert(out:find("no core seed is pinned", 1, true), out)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.anExternalBuilderOnlySelectsACompatibleResult()
+function M.anExternalBuilderOnlySelectsACompatibleResult(): nil
     buildASecondStage(true, true)
 end
 
-function M.aRepairKeepsPiecesUnderTheNextEditsBuilder()
+function M.aRepairKeepsPiecesUnderTheNextEditsBuilder(): nil
     buildASecondStage(true, false, true)
 end
 
-function M.aColdCoreBootstrapBuildsASecondStage()
+function M.aColdCoreBootstrapBuildsASecondStage(): nil
     buildASecondStage(true)
 end
 
-function M.anInstalledCoreBuildsARequestedSecondStageWithoutAPin()
+function M.anInstalledCoreBuildsARequestedSecondStageWithoutAPin(): nil
     buildASecondStage(false)
 end
 

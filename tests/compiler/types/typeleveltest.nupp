@@ -1,19 +1,21 @@
+local loader: any = require
+local globals: any = _G
 local testAssert = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local cst = require("nupp.compiler.syntax.cst")
-local program = require("program")
-local fmt = require("nupp.tools.fmt")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
-local types = require("nupp.compiler.types")
-local generics = require("nupp.compiler.types.generics")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local cst: any = loader("nupp.compiler.syntax.cst")
+local program: any = loader("program")
+local fmt: any = loader("nupp.tools.fmt")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local types: any = loader("nupp.compiler.types")
+local generics: any = loader("nupp.compiler.types.generics")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local diagnosticRun = 0
 
-local function diagnostics(source)
+local function diagnostics(source: any): ...any
     diagnosticRun = diagnosticRun + 1
     env.loaded = {}
     local filename = ("typelevel-%d.nupp"):format(diagnosticRun)
@@ -23,7 +25,7 @@ local function diagnostics(source)
     return check.check(parsed, filename, env)
 end
 
-local function codes(source)
+local function codes(source: any): ...any
     local out = {}
     for j, diagnostic in ipairs(diagnostics(source)) do
         out[j] = diagnostic.code
@@ -32,12 +34,12 @@ local function codes(source)
     return table.concat(out, " ")
 end
 
-local function clean(source)
+local function clean(source: any): any
     testAssert.eq(codes(source), "", "expected clean check for:\n" .. source)
 end
 
 -- Checks a source clean and runs it, answering what it returns.
-local function run(source, name)
+local function run(source: any, name: any): ...any
     env.loaded = {}
     local parsed = parser.parse(source, name .. ".nupp")
     testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].msg or ""))
@@ -47,7 +49,7 @@ local function run(source, name)
     return program.run(parsed, name, name .. ".nupp")
 end
 
-local function oneDiagnostic(source, code, message)
+local function oneDiagnostic(source: any, code: any, message: any): any
     local found = diagnostics(source)
     testAssert.eq(#found, 1, "one diagnostic for:\n" .. source)
     testAssert.eq(found[1].code, code)
@@ -56,7 +58,7 @@ local function oneDiagnostic(source, code, message)
     end
 end
 
-local function typeDump(typeSource)
+local function typeDump(typeSource: any): (any, any)
     local parsed = parser.parse("local value: " .. typeSource, "test.nupp")
     testAssert.eq(#parsed.errors, 0)
     local declaration = parsed.root.blocks[1].stats[1]
@@ -68,7 +70,7 @@ end
 
 local M = {}
 
-function M.integerLiteralIdentitiesPreserveTheWholeSignedDomain()
+function M.integerLiteralIdentitiesPreserveTheWholeSignedDomain(): nil
     for _, pair in ipairs({
         {"9007199254740992", "9007199254740993"},
         {"9223372036854775806", "9223372036854775807"},
@@ -92,7 +94,7 @@ function M.integerLiteralIdentitiesPreserveTheWholeSignedDomain()
     )
 end
 
-function M.arithmeticRequiresAConcreteFloatOperandToInferFloat()
+function M.arithmeticRequiresAConcreteFloatOperandToInferFloat(): nil
     for _, operator in ipairs({"+", "-", "*", "%", "//"}) do
         for _, expression in ipairs({"value " .. operator .. " 1", "1 " .. operator .. " value"}) do
             local source = "local function calculate(value: number): number local result = "
@@ -115,7 +117,7 @@ function M.arithmeticRequiresAConcreteFloatOperandToInferFloat()
     end
 end
 
-function M.genericArithmeticPreservesIntegerAndFloatSubtypes()
+function M.genericArithmeticPreservesIntegerAndFloatSubtypes(): nil
     testAssert.eq(
         run(
             [[
@@ -131,7 +133,7 @@ return tostring(math.type(calculate(2))) .. "|" .. tostring(math.type(calculate(
     )
 end
 
-function M.workerSignaturePacksUseThePublicCoroutineNamespace()
+function M.workerSignaturePacksUseThePublicCoroutineNamespace(): nil
     clean(
         [[
 local function accept(...: unpackof coroutine.Submitted(function(integer, string): nil)): nil
@@ -144,7 +146,7 @@ local values: table.Array.Token = table.Array.bytes(1)
     )
 end
 
-function M.closedComptimeTypeFunctionsConstructTypes()
+function M.closedComptimeTypeFunctionsConstructTypes(): nil
     clean(
         table.concat(
             {
@@ -175,7 +177,7 @@ function M.closedComptimeTypeFunctionsConstructTypes()
     )
 end
 
-function M.closedComptimeTypeFunctionsUseScalarControlFlowAndInspection()
+function M.closedComptimeTypeFunctionsUseScalarControlFlowAndInspection(): nil
     clean(
         table.concat(
             {
@@ -208,7 +210,7 @@ function M.closedComptimeTypeFunctionsUseScalarControlFlowAndInspection()
     )
 end
 
-function M.closedComptimeTypeFunctionsReportApplicationFailures()
+function M.closedComptimeTypeFunctionsReportApplicationFailures(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -243,12 +245,12 @@ function M.closedComptimeTypeFunctionsReportApplicationFailures()
     )
 end
 
-function M.compilerOnlyTypeHandlesCannotEnterRuntimeSignatures()
+function M.compilerOnlyTypeHandlesCannotEnterRuntimeSignatures(): nil
     testAssert.eq(codes("local function identity(T: type): type return T end"), "NUPP2421 NUPP2421")
     testAssert.eq(codes("local value: type = nil as any"), "NUPP2421")
 end
 
-function M.openComptimeTypeCallsCloseAfterGenericInference()
+function M.openComptimeTypeCallsCloseAfterGenericInference(): nil
     clean(
         table.concat(
             {
@@ -283,7 +285,7 @@ function M.openComptimeTypeCallsCloseAfterGenericInference()
     )
 end
 
-function M.openScalarTypeCallsCloseAfterConstInference()
+function M.openScalarTypeCallsCloseAfterConstInference(): nil
     clean(
         table.concat(
             {
@@ -301,7 +303,7 @@ function M.openScalarTypeCallsCloseAfterConstInference()
     )
 end
 
-function M.scalarTypeFunctionsKeepIntegerConstDomainsDistinctFromFractions()
+function M.scalarTypeFunctionsKeepIntegerConstDomainsDistinctFromFractions(): nil
     local declaration = [[
 @comptime local function Literal(value: integer): type
     return types.literal(value)
@@ -312,7 +314,7 @@ end
     testAssert.eq(codes(declaration .. "local value: Literal('1') = 1\nreturn value"):match("NUPP2421"), "NUPP2421")
 end
 
-function M.comptimeTypeFunctionsPreserveExistingNominalIdentity()
+function M.comptimeTypeFunctionsPreserveExistingNominalIdentity(): nil
     clean(
         table.concat(
             {
@@ -328,7 +330,7 @@ function M.comptimeTypeFunctionsPreserveExistingNominalIdentity()
     )
 end
 
-function M.comptimeTypeFunctionsPreserveNestedNominalReferences()
+function M.comptimeTypeFunctionsPreserveNestedNominalReferences(): nil
     clean(
         table.concat(
             {
@@ -344,7 +346,7 @@ function M.comptimeTypeFunctionsPreserveNestedNominalReferences()
     )
 end
 
-function M.comptimeTypeAliasesNameReusableDescriptorShapes()
+function M.comptimeTypeAliasesNameReusableDescriptorShapes(): nil
     clean(
         table.concat(
             {
@@ -369,7 +371,7 @@ function M.comptimeTypeAliasesNameReusableDescriptorShapes()
     )
 end
 
-function M.comptimeReadsNominalFieldsThroughTheTypesAPI()
+function M.comptimeReadsNominalFieldsThroughTheTypesAPI(): nil
     clean(
         table.concat(
             {
@@ -393,7 +395,7 @@ function M.comptimeReadsNominalFieldsThroughTheTypesAPI()
     )
 end
 
-function M.constrainedOpenTypeCallsExposeOnlyTheirDeclaredBound()
+function M.constrainedOpenTypeCallsExposeOnlyTheirDeclaredBound(): nil
     clean(
         table.concat(
             {
@@ -424,7 +426,7 @@ function M.constrainedOpenTypeCallsExposeOnlyTheirDeclaredBound()
     )
 end
 
-function M.comptimeTypePackResultsExpandThroughUnpackof()
+function M.comptimeTypePackResultsExpandThroughUnpackof(): nil
     clean(
         table.concat(
             {
@@ -458,7 +460,7 @@ function M.comptimeTypePackResultsExpandThroughUnpackof()
     )
 end
 
-function M.comptimeTypeFunctionsAcceptTypePackArguments()
+function M.comptimeTypeFunctionsAcceptTypePackArguments(): nil
     clean(
         table.concat(
             {
@@ -490,7 +492,7 @@ function M.comptimeTypeFunctionsAcceptTypePackArguments()
     )
 end
 
-function M.finiteTypeOperatorSyntaxRoundTrips()
+function M.finiteTypeOperatorSyntaxRoundTrips(): nil
     local dump, text = typeDump("writeof Cell.[\"value\"]")
     testAssert.eq(dump, "(twriteof writeof (tmember (tname Cell) . [ (tliteral \"value\") ]))")
     testAssert.eq(text, "local value: writeof Cell.[\"value\"]")
@@ -511,7 +513,7 @@ function M.finiteTypeOperatorSyntaxRoundTrips()
     testAssert.eq(dump, "(ttuple { (tname string) , unpackof (tname Tail) })")
 end
 
-function M.computedPackSyntaxFormatsIdempotently()
+function M.computedPackSyntaxFormatsIdempotently(): nil
     local source = table.concat(
         {
             "local function apply<F is string>(...:unpackof Args<F>):nil",
@@ -541,7 +543,7 @@ function M.computedPackSyntaxFormatsIdempotently()
     testAssert.eq(twice, once)
 end
 
-function M.keyAndIndexedMemberOperatorsRespectCapabilities()
+function M.keyAndIndexedMemberOperatorsRespectCapabilities(): nil
     clean(
         table.concat(
             {
@@ -562,7 +564,7 @@ function M.keyAndIndexedMemberOperatorsRespectCapabilities()
     )
 end
 
-function M.mappedShapesReduceAfterGenericSubstitution()
+function M.mappedShapesReduceAfterGenericSubstitution(): nil
     clean(
         table.concat(
             {
@@ -579,12 +581,12 @@ function M.mappedShapesReduceAfterGenericSubstitution()
     )
 end
 
-function M.broadAndMissingMemberReductionsReportLocally()
+function M.broadAndMissingMemberReductionsReportLocally(): nil
     testAssert.eq(codes("local value: {@readonly [K in string]: K}"), "NUPP2130")
     testAssert.eq(codes("local value: {name: string}.['missing']"), "NUPP2130")
 end
 
-function M.finiteReducerCancellationIsBounded()
+function M.finiteReducerCancellationIsBounded(): nil
     local deep = types.string
     for _ = 1, 40 do
         deep = types.array(deep)
@@ -600,7 +602,7 @@ function M.finiteReducerCancellationIsBounded()
     testAssert.eq(polls, 1, "the finite reducer polls its cancellation control")
 end
 
-function M.constParametersSizeArraysWithoutRuntimeSpecialization()
+function M.constParametersSizeArraysWithoutRuntimeSpecialization(): nil
     clean(
         table.concat(
             {
@@ -615,7 +617,7 @@ function M.constParametersSizeArraysWithoutRuntimeSpecialization()
     )
 end
 
-function M.constFunctionInferenceRequiresIdenticalKnownValues()
+function M.constFunctionInferenceRequiresIdenticalKnownValues(): nil
     clean(
         table.concat(
             {
@@ -649,7 +651,7 @@ function M.constFunctionInferenceRequiresIdenticalKnownValues()
     )
 end
 
-function M.constInferenceSeparatesIntegersThatShareADecimalSpelling()
+function M.constInferenceSeparatesIntegersThatShareADecimalSpelling(): nil
     -- `tostring` on a LuaJIT number is %.14g, so these two admitted integers
     -- share a spelling. Interning a literal under that spelling gave them one
     -- type, and a const parameter then agreed with itself across both.
@@ -676,7 +678,7 @@ function M.constInferenceSeparatesIntegersThatShareADecimalSpelling()
     )
 end
 
-function M.numericLiteralAndMemberIndexSyntaxStayDistinct()
+function M.numericLiteralAndMemberIndexSyntaxStayDistinct(): nil
     clean(
         table.concat(
             {
@@ -692,7 +694,7 @@ function M.numericLiteralAndMemberIndexSyntaxStayDistinct()
     )
 end
 
-function M.computedTypesExpandIntoCallablePacks()
+function M.computedTypesExpandIntoCallablePacks(): nil
     clean(
         table.concat(
             {
@@ -766,7 +768,7 @@ function M.computedTypesExpandIntoCallablePacks()
     assert(failure[1].msg:match("^computed contract failed"), "the authored message begins the diagnostic")
 end
 
-function M.stringFormatDerivesArgumentsFromLiteralFormats()
+function M.stringFormatDerivesArgumentsFromLiteralFormats(): nil
     clean(
         table.concat(
             {
@@ -850,7 +852,7 @@ function M.stringFormatDerivesArgumentsFromLiteralFormats()
     )
 end
 
-function M.formatArgumentsIsReusableByUserFormattingWrappers()
+function M.formatArgumentsIsReusableByUserFormattingWrappers(): nil
     clean(
         table.concat(
             {
@@ -893,8 +895,8 @@ function M.formatArgumentsIsReusableByUserFormattingWrappers()
     )
 end
 
-function M.luaDebugFormatLoweringAnalyzesTheFormat()
-    local luaFormat = require("nupp.compiler.check.luaformat")
+function M.luaDebugFormatLoweringAnalyzesTheFormat(): nil
+    local luaFormat = loader("nupp.compiler.check.luaformat")
     local parsed, why = luaFormat.analyze("%-+#09.2f %q %% %d %?")
     testAssert.eq(why, nil)
     testAssert.eq(parsed and parsed.format, "%-+#09.2f %q %% %d %s")
@@ -905,7 +907,7 @@ function M.luaDebugFormatLoweringAnalyzesTheFormat()
     testAssert.eq(invalid, 'invalid string.format directive starting at "%..f"')
 end
 
-function M.osDateDerivesItsResultFromALiteralFormat()
+function M.osDateDerivesItsResultFromALiteralFormat(): nil
     clean(
         table.concat(
             {
@@ -941,7 +943,7 @@ function M.osDateDerivesItsResultFromALiteralFormat()
     )
 end
 
-function M.luaPatternsDeriveLiteralCaptureResults()
+function M.luaPatternsDeriveLiteralCaptureResults(): nil
     clean(
         table.concat(
             {
@@ -1005,7 +1007,7 @@ function M.luaPatternsDeriveLiteralCaptureResults()
     )
 end
 
-function M.comptimeTypeLibraryDoesNotLeakIntoRuntimeCode()
+function M.comptimeTypeLibraryDoesNotLeakIntoRuntimeCode(): nil
     clean(
         table.concat(
             {
@@ -1051,7 +1053,7 @@ function M.comptimeTypeLibraryDoesNotLeakIntoRuntimeCode()
     )
 end
 
-function M.compilerOnlyNamespaceAliasesKeepRuntimeRefusals()
+function M.compilerOnlyNamespaceAliasesKeepRuntimeRefusals(): nil
     oneDiagnostic(
         "local library = require('types')\nlocal leaked = library.string",
         "NUPP2421",
@@ -1070,7 +1072,7 @@ local value: types.formatarguments("%d")
     )
 end
 
-function M.templateConstructionAndOneSegmentExtractionAreFinite()
+function M.templateConstructionAndOneSegmentExtractionAreFinite(): nil
     clean(
         table.concat(
             {
@@ -1089,7 +1091,7 @@ function M.templateConstructionAndOneSegmentExtractionAreFinite()
     )
 end
 
-function M.mappedRemappingBuildsDependentEventAdapters()
+function M.mappedRemappingBuildsDependentEventAdapters(): nil
     clean(
         table.concat(
             {
@@ -1113,7 +1115,7 @@ function M.mappedRemappingBuildsDependentEventAdapters()
     )
 end
 
-function M.remapCollisionsReportAtTheOperator()
+function M.remapCollisionsReportAtTheOperator(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -1128,7 +1130,7 @@ function M.remapCollisionsReportAtTheOperator()
     )
 end
 
-function M.removedTypeProgrammingSyntaxHasNoSpecialCst()
+function M.removedTypeProgrammingSyntaxHasNoSpecialCst(): nil
     local parsed = parser.parse("local value: typeerror<'broken'>", "removed.nupp")
     testAssert.eq(#parsed.errors, 0)
     assert(not cst.dump(parsed.root):find("ttypeerror", 1, true), "typeerror is now an ordinary generic type name")
@@ -1136,7 +1138,7 @@ function M.removedTypeProgrammingSyntaxHasNoSpecialCst()
     assert(#matched.errors > 0, "type-level match and infer are no longer grammar")
 end
 
-function M.templateProductsHaveABoundedDiagnostic()
+function M.templateProductsHaveABoundedDiagnostic(): nil
     local left, right = {}, {}
     for j = 1, 17 do
         left[j] = ("'l%d'"):format(j)
@@ -1153,7 +1155,7 @@ function M.templateProductsHaveABoundedDiagnostic()
     testAssert.eq(codes(source), "NUPP2132")
 end
 
-function M.boundsIntersectionsAndIndexersShareTheMemberVocabulary()
+function M.boundsIntersectionsAndIndexersShareTheMemberVocabulary(): nil
     clean(
         table.concat(
             {
@@ -1167,12 +1169,12 @@ function M.boundsIntersectionsAndIndexersShareTheMemberVocabulary()
     )
 end
 
-function M.constArithmeticErrorsStayAtTheTypeBoundary()
+function M.constArithmeticErrorsStayAtTheTypeBoundary(): nil
     testAssert.eq(codes("local huge: float[9007199254740991 + 1]"), "NUPP2131")
     testAssert.eq(codes("local divided: float[4 // 0]"), "NUPP2131")
 end
 
-function M.constExpressionsAcceptNumericSeparators()
+function M.constExpressionsAcceptNumericSeparators(): nil
     clean(
         table.concat(
             {
@@ -1185,7 +1187,7 @@ function M.constExpressionsAcceptNumericSeparators()
     )
 end
 
-function M.constArgumentsParticipateInNominalIdentity()
+function M.constArgumentsParticipateInNominalIdentity(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -1201,7 +1203,7 @@ function M.constArgumentsParticipateInNominalIdentity()
     )
 end
 
-function M.concreteSubgraphsAreRecognizedOncePerRefresh()
+function M.concreteSubgraphsAreRecognizedOncePerRefresh(): nil
     local child = types.nominal("ConcreteMemberChild", "record")
     local element = types.typevar("T", "concrete-member-child")
     child.typeParams = {element}
@@ -1238,7 +1240,7 @@ function M.concreteSubgraphsAreRecognizedOncePerRefresh()
     assert(ok, problem)
 end
 
-function M.sharedGenericSubstitutionsCompleteOncePerRefresh()
+function M.sharedGenericSubstitutionsCompleteOncePerRefresh(): nil
     local declaration = types.nominal("SharedSubstitutionSurface", "record")
     local parameter = types.typevar("T", "shared-substitution-surface")
     declaration.typeParams = {parameter}
@@ -1276,7 +1278,7 @@ function M.sharedGenericSubstitutionsCompleteOncePerRefresh()
     assert(ok, problem)
 end
 
-function M.distinctGenericFunctionsShareTheirSubstitutedPacks()
+function M.distinctGenericFunctionsShareTheirSubstitutedPacks(): nil
     local declaration = types.nominal("SharedPackSurface", "record")
     local parameter = types.typevar("T", "shared-pack-surface")
     declaration.typeParams = {parameter}
@@ -1306,7 +1308,7 @@ function M.distinctGenericFunctionsShareTheirSubstitutedPacks()
     assert(instance.byname.noYield.noYield and instance.byname.never.noreturn and instance.byname.foreign.foreign)
 end
 
-function M.oneGenericRefreshKeepsDistinctArgumentMapsSeparate()
+function M.oneGenericRefreshKeepsDistinctArgumentMapsSeparate(): nil
     local child = types.nominal("DistinctMapChild", "record")
     local element = types.typevar("T", "distinct-map-child")
     child.typeParams = {element}
@@ -1323,7 +1325,7 @@ function M.oneGenericRefreshKeepsDistinctArgumentMapsSeparate()
     assert(instance.byname.left ~= instance.byname.right, "one walk must preserve distinct nominal arguments")
 end
 
-function M.unrelatedSubstitutionKeepsOpenNominalArgumentsUnchanged()
+function M.unrelatedSubstitutionKeepsOpenNominalArgumentsUnchanged(): nil
     local declaration = types.nominal("UnchangedApplication", "record")
     local element = types.typevar("Element", "unchanged-application:element")
     element.default = types.string
@@ -1374,7 +1376,7 @@ function M.unrelatedSubstitutionKeepsOpenNominalArgumentsUnchanged()
     testAssert.eq(materialized.packArgs[1].tail.kind, "unknown", "unmapped pack arguments still materialize")
 end
 
-function M.explicitRefreshReachesAnUnchangedOpenChild()
+function M.explicitRefreshReachesAnUnchangedOpenChild(): nil
     local parent = types.nominal("UnchangedChildParent", "record")
     local child = types.nominal("UnchangedChild", "record")
     local parentParameter = types.typevar("T", "unchanged-child-parent")
@@ -1394,7 +1396,7 @@ function M.explicitRefreshReachesAnUnchangedOpenChild()
     testAssert.eq(openChild.byname.get.rets[1], childParameter)
 end
 
-function M.unchangedReservedApplicationsStillComplete()
+function M.unchangedReservedApplicationsStillComplete(): nil
     for _, nested in ipairs({false, true}) do
         local child = types.nominal("ReservedUnchangedChild", "record")
         local parameter = types.typevar("T", "reserved-unchanged-child:" .. tostring(nested))
@@ -1403,7 +1405,7 @@ function M.unchangedReservedApplicationsStillComplete()
         child.byname.value = parameter
         child.byname.get = types.func({}, {parameter})
         local unrelated = types.typevar("Other", "reserved-unchanged-parent:" .. tostring(nested))
-        local completed
+        local completed: any
         if nested then
             local parent = types.nominal("ReservedUnchangedParent", "record")
             parent.typeParams, parent.byname.child = {unrelated}, reserved
@@ -1417,7 +1419,7 @@ function M.unchangedReservedApplicationsStillComplete()
     end
 end
 
-function M.genericMemberIdentitiesIgnoreHashIterationOrder()
+function M.genericMemberIdentitiesIgnoreHashIterationOrder(): nil
     local declaration = types.nominal("OrderedSurface", "record")
     local argument = types.nominal("OrderedArgument", "record")
     local parameter = types.typevar("T", "ordered-surface-test")
@@ -1433,12 +1435,12 @@ function M.genericMemberIdentitiesIgnoreHashIterationOrder()
 
     -- Force the source maps to enumerate backwards; relying on one process's
     -- hash seed would let a nondeterministic compiler pass this regression.
-    local originalPairs = pairs
-    _G.pairs = function(value)
+    local originalPairs: any = pairs
+    globals.pairs = function(value)
         if not watched[value] then
             return originalPairs(value)
         end
-        local names, index = {"zeta", "alpha"}, 0
+        local names: {string}, index: integer = {"zeta", "alpha"}, 0
 
         return function()
             index = index + 1
@@ -1449,7 +1451,7 @@ function M.genericMemberIdentitiesIgnoreHashIterationOrder()
         end
     end
     local ok, instance = pcall(generics.instantiate, declaration, {[parameter] = argument})
-    _G.pairs = originalPairs
+    globals.pairs = originalPairs
     assert(ok, instance)
     for _, surface in ipairs(surfaces) do
         local members = instance[surface]
@@ -1461,7 +1463,7 @@ function M.genericMemberIdentitiesIgnoreHashIterationOrder()
     end
 end
 
-function M.recursiveGenericMethodsRefreshEachInstanceOncePerWalk()
+function M.recursiveGenericMethodsRefreshEachInstanceOncePerWalk(): nil
     -- Issue #15: each separately bound method contributes another open Handle<T>.
     -- A stack-only recursion guard expands every path between those instances.
     local source = {"local record Handle<T>", "    id: integer"}
@@ -1486,7 +1488,7 @@ function M.recursiveGenericMethodsRefreshEachInstanceOncePerWalk()
     assert(ok, problem)
 end
 
-function M.sharedGenericMembersRefreshAgainAfterDeclarationChanges()
+function M.sharedGenericMembersRefreshAgainAfterDeclarationChanges(): nil
     local parent = types.nominal("SharedParent", "record")
     local child = types.nominal("SharedChild", "record")
     local parentParameter = types.typevar("T", "shared-parent-test")
@@ -1523,7 +1525,7 @@ function M.sharedGenericMembersRefreshAgainAfterDeclarationChanges()
     testAssert.eq(other.byname.left.byname.get.rets[1], types.number)
 end
 
-function M.sharedGenericSignatureSubstitutionUsesOneRefreshWalk()
+function M.sharedGenericSignatureSubstitutionUsesOneRefreshWalk(): nil
     local count = 16
     local parameter = types.typevar("Element", "shared-signature-refresh")
     local declarations, open = {}, {}
@@ -1592,7 +1594,7 @@ function M.sharedGenericSignatureSubstitutionUsesOneRefreshWalk()
     end
 end
 
-function M.failedSubstitutionsRestoreEnclosingRefreshScope()
+function M.failedSubstitutionsRestoreEnclosingRefreshScope(): nil
     local parameter = types.typevar("Element", "failed-substitution-refresh")
     local first, nested = types.nominal("SubstitutionOuter", "record"), types.nominal("SubstitutionInner", "record")
     local trigger, failure = types.nominal(
@@ -1636,7 +1638,7 @@ function M.failedSubstitutionsRestoreEnclosingRefreshScope()
     testAssert.eq(generics.rebind(open[first], bindings).byname.afterFailure, types.boolean)
 end
 
-function M.typeComputationAndConstBindersErase()
+function M.typeComputationAndConstBindersErase(): nil
     local source = table.concat(
         {
             "local function field<const Name: string>(name: Name): Name",
@@ -1651,7 +1653,7 @@ function M.typeComputationAndConstBindersErase()
     testAssert.eq(run(source, "erase"), "ok")
 end
 
-function M.comptimeCallsInAnnotationPositionErase()
+function M.comptimeCallsInAnnotationPositionErase(): nil
     local source = table.concat(
         {
             "@comptime local function Optional(T: type): type",
@@ -1669,7 +1671,7 @@ end
 
 -- A parameter with a default may be left out of an application, and the
 -- declaration is what says what it then means.
-function M.aDefaultedTypeParameterMayBeLeftOut()
+function M.aDefaultedTypeParameterMayBeLeftOut(): nil
     clean(
         table.concat(
             {
@@ -1687,7 +1689,7 @@ function M.aDefaultedTypeParameterMayBeLeftOut()
     )
 end
 
-function M.aDefaultedConstParameterMayBeLeftOut()
+function M.aDefaultedConstParameterMayBeLeftOut(): nil
     clean(
         table.concat(
             {
@@ -1706,7 +1708,7 @@ end
 
 -- A written argument still decides the position, so a default changes nothing
 -- about an application that supplies one.
-function M.aWrittenArgumentOverridesTheDefault()
+function M.aWrittenArgumentOverridesTheDefault(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -1727,14 +1729,14 @@ end
 
 -- Leaving an argument out has to mean the last position, or it would say
 -- nothing about which one was left out.
-function M.aParameterWithoutADefaultCannotFollowOneWithIt()
+function M.aParameterWithoutADefaultCannotFollowOneWithIt(): nil
     testAssert.eq(
         codes(table.concat({"local record Bad<A = string, B>", "   left: A", "   right: B", "end",}, "\n")),
         "NUPP2121"
     )
 end
 
-function M.aGenericPackParameterCannotHaveADefault()
+function M.aGenericPackParameterCannotHaveADefault(): nil
     testAssert.eq(
         codes(table.concat({"local record Bad<A... = string>", "   value: integer", "end",}, "\n")),
         "NUPP2121"
@@ -1755,7 +1757,7 @@ local FUNCTION_CONST = table.concat(
     "\n"
 )
 
-function M.aConstFunctionParameterNamesADeclaration()
+function M.aConstFunctionParameterNamesADeclaration(): nil
     clean(
         FUNCTION_CONST .. table.concat(
             {
@@ -1772,7 +1774,7 @@ end
 
 -- The whole point of putting it in the type: two applications naming different
 -- functions are different types, so a terminal cannot be swapped silently.
-function M.constFunctionArgumentsDistinguishTypes()
+function M.constFunctionArgumentsDistinguishTypes(): nil
     testAssert.eq(
         codes(
             FUNCTION_CONST .. table.concat(
@@ -1789,7 +1791,7 @@ function M.constFunctionArgumentsDistinguishTypes()
     )
 end
 
-function M.aConstFunctionArgumentMustNameAFunction()
+function M.aConstFunctionArgumentMustNameAFunction(): nil
     testAssert.eq(
         codes(
             FUNCTION_CONST .. table.concat(
@@ -1807,7 +1809,7 @@ function M.aConstFunctionArgumentMustNameAFunction()
     )
 end
 
-function M.aConstFunctionArgumentMustBeDeclared()
+function M.aConstFunctionArgumentMustBeDeclared(): nil
     testAssert.eq(
         codes(
             FUNCTION_CONST .. table.concat(
@@ -1821,7 +1823,7 @@ end
 
 -- Hoisting builds the binder and binding reuses that same object, so a domain only
 -- one of them knew was silently replaced by whatever the other settled on.
-function M.aConstFunctionDomainSurvivesHoisting()
+function M.aConstFunctionDomainSurvivesHoisting(): nil
     clean(
         table.concat(
             {
@@ -1852,7 +1854,7 @@ local AFFINE_TYPES = table.concat(
 -- A borrowed parameter names the representation it borrows, whether it spells a
 -- closeable generic declaration directly or through an alias of it, so one fits
 -- wherever the other is wanted.
-function M.anAliasOfACloseableGenericBorrowsTheSameRepresentation()
+function M.anAliasOfACloseableGenericBorrowsTheSameRepresentation(): nil
     clean(
         [[
 local m = {}
@@ -1879,7 +1881,7 @@ return m, direct
     )
 end
 
-function M.usersCanDeclareGenericAffineTypes()
+function M.usersCanDeclareGenericAffineTypes(): nil
     clean(
         AFFINE_TYPES .. table.concat(
             {
@@ -1895,7 +1897,7 @@ function M.usersCanDeclareGenericAffineTypes()
     )
 end
 
-function M.transparentAffineAliasesWithTheSameTerminalInterchange()
+function M.transparentAffineAliasesWithTheSameTerminalInterchange(): nil
     clean(
         AFFINE_TYPES .. table.concat(
             {
@@ -1910,7 +1912,7 @@ function M.transparentAffineAliasesWithTheSameTerminalInterchange()
     )
 end
 
-function M.transparentAffineAliasesRetainTerminalIdentity()
+function M.transparentAffineAliasesRetainTerminalIdentity(): nil
     testAssert.eq(
         codes(
             AFFINE_TYPES .. table.concat(
@@ -1927,7 +1929,7 @@ function M.transparentAffineAliasesRetainTerminalIdentity()
     )
 end
 
-function M.terminalLessAffineTypesAreExplicitAndCannotBeDropped()
+function M.terminalLessAffineTypesAreExplicitAndCannotBeDropped(): nil
     testAssert.eq(
         codes(
             table.concat(
@@ -1944,7 +1946,7 @@ function M.terminalLessAffineTypesAreExplicitAndCannotBeDropped()
     )
 end
 
-function M.comptimeCanConstructAffineTypesFromFunctionIdentity()
+function M.comptimeCanConstructAffineTypesFromFunctionIdentity(): nil
     clean(
         table.concat(
             {
@@ -1961,7 +1963,7 @@ function M.comptimeCanConstructAffineTypesFromFunctionIdentity()
     )
 end
 
-function M.affineConstructorAddsNoRuntimeRepresentation()
+function M.affineConstructorAddsNoRuntimeRepresentation(): nil
     local source = table.concat(
         {
             "local calls = 0",
@@ -1994,7 +1996,7 @@ local TUPLE_QUERY = table.concat(
     "\n"
 )
 
-function M.aComputedTailTypesAnUnannotatedCallbackParameter()
+function M.aComputedTailTypesAnUnannotatedCallbackParameter(): nil
     clean(
         TUPLE_QUERY .. table.concat(
             {"", "each(function(entity, position, velocity): nil", "   position.x = position.x + velocity.dx", "end)",},
@@ -2003,7 +2005,7 @@ function M.aComputedTailTypesAnUnannotatedCallbackParameter()
     )
 end
 
-function M.aComputedTailCarriesFieldsIntoTheCallbackBody()
+function M.aComputedTailCarriesFieldsIntoTheCallbackBody(): nil
     testAssert.eq(
         codes(
             TUPLE_QUERY .. table.concat(
@@ -2019,7 +2021,7 @@ end
 -- parameter list is held to: an extra parameter is refused unless nil is what its
 -- type already admits, so one left untyped passes where one written as a string
 -- does not.
-function M.aComputedTailCountsTheCallbackParameters()
+function M.aComputedTailCountsTheCallbackParameters(): nil
     testAssert.eq(
         codes(TUPLE_QUERY .. table.concat({"", "each(function(entity, a, b, c: string, d): nil", "end)",}, "\n")),
         "NUPP2006"
@@ -2027,7 +2029,7 @@ function M.aComputedTailCountsTheCallbackParameters()
     clean(TUPLE_QUERY .. table.concat({"", "each(function(entity, a, b, c, d): nil", "end)",}, "\n"))
 end
 
-function M.aComputedTailComparesAWrittenCallbackParameter()
+function M.aComputedTailComparesAWrittenCallbackParameter(): nil
     testAssert.eq(
         codes(
             TUPLE_QUERY .. table.concat(
@@ -2039,7 +2041,7 @@ function M.aComputedTailComparesAWrittenCallbackParameter()
     )
 end
 
-function M.comptimeReadsTheHeadOfAPack()
+function M.comptimeReadsTheHeadOfAPack(): nil
     clean(
         table.concat(
             {
@@ -2058,7 +2060,7 @@ function M.comptimeReadsTheHeadOfAPack()
     )
 end
 
-function M.comptimeReadsTheArgumentsOfAGenericApplication()
+function M.comptimeReadsTheArgumentsOfAGenericApplication(): nil
     clean(
         table.concat(
             {
@@ -2079,7 +2081,7 @@ function M.comptimeReadsTheArgumentsOfAGenericApplication()
     )
 end
 
-function M.aTypeWithNoArgumentsHasNone()
+function M.aTypeWithNoArgumentsHasNone(): nil
     oneDiagnostic(
         table.concat(
             {
@@ -2099,7 +2101,7 @@ function M.aTypeWithNoArgumentsHasNone()
     )
 end
 
-function M.comptimeComparesNominalDeclarationFamilies()
+function M.comptimeComparesNominalDeclarationFamilies(): nil
     clean(
         table.concat(
             {
@@ -2127,7 +2129,7 @@ function M.comptimeComparesNominalDeclarationFamilies()
     )
 end
 
-function M.lowercaseFormatargumentsKeepsItsExistingCheckedSignature()
+function M.lowercaseFormatargumentsKeepsItsExistingCheckedSignature(): nil
     local member = env.globals.types.t.byname.formatarguments
     testAssert.eq(member.tag, "func")
     testAssert.eq(#member.params, 1)
@@ -2138,9 +2140,9 @@ function M.lowercaseFormatargumentsKeepsItsExistingCheckedSignature()
     testAssert.eq(env.globals.types.t.byname.formatArguments, nil, "the old public name is absent")
 end
 
-function M.retiredComptimeModuleNamesAreNotAliases()
+function M.retiredComptimeModuleNamesAreNotAliases(): nil
     local state, values = {}, {}
-    require("nupp.compiler.comptime.materialize.providers").installEvaluator(state, values)
+    loader("nupp.compiler.comptime.materialize.providers").installEvaluator(state, values)
     for _, names in ipairs({
         {"nonExhaustive", "nonexhaustive"},
         {"sameNominal", "samenominal"},
@@ -2158,7 +2160,7 @@ function M.retiredComptimeModuleNamesAreNotAliases()
     testAssert.ne(codes('local type Status = "ready" | types.nonExhaustive()'), "")
 end
 
-function M.lowercaseBuilderNamesPreserveTypeIdentityDuringBootstrap()
+function M.lowercaseBuilderNamesPreserveTypeIdentityDuringBootstrap(): nil
     clean(
         [[
 local record Cell<T>
@@ -2194,7 +2196,7 @@ return cell, text
     )
 end
 
-function M.comptimeTypeCachesPreserveNominalIdentity()
+function M.comptimeTypeCachesPreserveNominalIdentity(): nil
     clean(
         table.concat(
             {
@@ -2260,7 +2262,7 @@ local PACK_QUERY = table.concat(
     "\n"
 )
 
-function M.aTypeFunctionTakesAGenericPackArgument()
+function M.aTypeFunctionTakesAGenericPackArgument(): nil
     clean(
         PACK_QUERY .. table.concat(
             {
@@ -2274,7 +2276,7 @@ function M.aTypeFunctionTakesAGenericPackArgument()
     )
 end
 
-function M.aPackDerivedFromTheArgumentsReachesTheCallbackBody()
+function M.aPackDerivedFromTheArgumentsReachesTheCallbackBody(): nil
     testAssert.eq(
         codes(
             PACK_QUERY .. table.concat(
@@ -2291,7 +2293,7 @@ function M.aPackDerivedFromTheArgumentsReachesTheCallbackBody()
     )
 end
 
-function M.aComputedIteratorResultPackTypesGenericForBindings()
+function M.aComputedIteratorResultPackTypesGenericForBindings(): nil
     clean(
         PACK_QUERY .. table.concat(
             {
@@ -2311,7 +2313,7 @@ function M.aComputedIteratorResultPackTypesGenericForBindings()
     )
 end
 
-function M.aComputedIteratorResultPackReachesTheLoopBody()
+function M.aComputedIteratorResultPackReachesTheLoopBody(): nil
     testAssert.eq(
         codes(
             PACK_QUERY .. table.concat(
@@ -2332,7 +2334,7 @@ function M.aComputedIteratorResultPackReachesTheLoopBody()
     )
 end
 
-function M.computedIteratorModesMakeBindingsIterationScopedBorrows()
+function M.computedIteratorModesMakeBindingsIterationScopedBorrows(): nil
     testAssert.eq(
         codes(
             PACK_QUERY .. table.concat(
@@ -2364,7 +2366,7 @@ function M.computedIteratorModesMakeBindingsIterationScopedBorrows()
     )
 end
 
-function M.comptimeCountsThePackItWasPassed()
+function M.comptimeCountsThePackItWasPassed(): nil
     clean(
         table.concat(
             {
@@ -2386,7 +2388,7 @@ end
 -- bound implies it. An unbounded one stands for anything, and the old permissive
 -- typevar relation used to let it through, so `wrap(3)` built a `Reg<integer>` whose
 -- method then read a field no integer has.
-function M.aTypeParameterArgumentNeedsABoundThatImpliesTheBound()
+function M.aTypeParameterArgumentNeedsABoundThatImpliesTheBound(): nil
     local body = table.concat(
         {
             "local interface Named",
@@ -2455,7 +2457,7 @@ end
 
 -- A default is checked against the bound beside it where it is declared, since
 -- every application relying on it would otherwise be refused instead.
-function M.aDefaultTypeArgumentIsCheckedAgainstItsBoundWhereDeclared()
+function M.aDefaultTypeArgumentIsCheckedAgainstItsBoundWhereDeclared(): nil
     local body = table.concat(
         {"local interface Named", "   name: string", "end", "local record P is Named", "   name: string", "end",},
         "\n"
@@ -2468,7 +2470,7 @@ function M.aDefaultTypeArgumentIsCheckedAgainstItsBoundWhereDeclared()
     )
 end
 
-function M.expectedResultInfersANullaryGenericConstructor()
+function M.expectedResultInfersANullaryGenericConstructor(): nil
     clean(
         table.concat(
             {
@@ -2485,7 +2487,7 @@ function M.expectedResultInfersANullaryGenericConstructor()
     )
 end
 
-function M.simdSpeciesIdentityIsInvariantAndComparisonsReturnMasks()
+function M.simdSpeciesIdentityIsInvariantAndComparisonsReturnMasks(): nil
     clean(
         table.concat(
             {
@@ -2533,7 +2535,7 @@ function M.simdSpeciesIdentityIsInvariantAndComparisonsReturnMasks()
     )
 end
 
-function M.simdMaskEqualityReturnsLaneMasksAndRejectsOrdering()
+function M.simdMaskEqualityReturnsLaneMasksAndRejectsOrdering(): nil
     local prefix = [[
 local simd = require("simd")
 local left: simd.Mask<uint8, simd.Fixed<3>> = nil as any
@@ -2558,7 +2560,7 @@ local result = left == other
     )
 end
 
-function M.narrowStorageWidthsAreValidOnlyInsideCompilerOwnedSimdFamilies()
+function M.narrowStorageWidthsAreValidOnlyInsideCompilerOwnedSimdFamilies(): nil
     clean(
         table.concat(
             {
@@ -2580,7 +2582,7 @@ function M.narrowStorageWidthsAreValidOnlyInsideCompilerOwnedSimdFamilies()
     testAssert.eq(codes("local value: uint8 = 1\nreturn value\n"), "NUPP2012")
 end
 
-function M.simdHorizontalContractsPreserveTheirNestedIntrinsicIdentity()
+function M.simdHorizontalContractsPreserveTheirNestedIntrinsicIdentity(): nil
     clean(
         table.concat(
             {
@@ -2609,7 +2611,7 @@ function M.simdHorizontalContractsPreserveTheirNestedIntrinsicIdentity()
     )
 end
 
-function M.exactReducerLifecycleAndTypesAreChecked()
+function M.exactReducerLifecycleAndTypesAreChecked(): nil
     local source = [[
 local simd = require("simd")
 @gpu
@@ -2625,7 +2627,7 @@ return total
     clean(source)
     local bad = source:gsub("fold:add%(seed%)", "if i > 2 then fold:add(seed) end")
     clean(bad)
-    testAssert.eq(codes(source:gsub("fold:add%(seed%)", "fold:add(true)")), "NUPP2006")
+    testAssert.eq(codes((source:gsub("fold:add%(seed%)", "fold:add(true)"))), "NUPP2006")
     clean(
         [[
 local simd = require("simd")
@@ -2637,7 +2639,7 @@ return minimum, flag, count
     )
 end
 
-function M.floatingReducerStateIsPrivateToTheSimdModule()
+function M.floatingReducerStateIsPrivateToTheSimdModule(): nil
     testAssert.eq(
         codes([[
 local simd = require("simd")
@@ -2660,7 +2662,7 @@ return sum:value()
 end
 
 -- Every reducer a constructor answers is a type the caller can write down.
-function M.everyFloatingReducerNamesItsType()
+function M.everyFloatingReducerNamesItsType(): nil
     local lines = {'local simd = require("simd")'}
     for _, name in ipairs({
         "OrderedSum",
@@ -2685,7 +2687,7 @@ end
 
 -- One verb contributes to every reducer, and each one is a `simd.Reducer` of
 -- what it answers.
-function M.everyReducerContributesThroughAddAndIsAReducer()
+function M.everyReducerContributesThroughAddAndIsAReducer(): nil
     clean(
         [[
 local simd = require("simd")
@@ -2723,7 +2725,7 @@ end
 
 -- An integer reducer is selected by its element's type, which its array witness
 -- names; a written type argument and the witness have to agree.
-function M.integerReducersAreSelectedByTheirElementType()
+function M.integerReducersAreSelectedByTheirElementType(): nil
     clean(
         [[
 local array = table.Array
@@ -2759,7 +2761,7 @@ return simd.reducer.xorbits(array.float, 0)
 end
 
 -- The ordering policy leads the name, as it does in `orderedSum`.
-function M.theOrderedPrefixSumNamesItsPolicyFirst()
+function M.theOrderedPrefixSumNamesItsPolicyFirst(): nil
     local source = [[
 local simd = require("simd")
 local value: simd.Vector<float32, simd.Fixed<4>> = nil as any
@@ -2770,7 +2772,7 @@ return prefix
     testAssert.eq(codes((source:gsub("NAME", "prefixSumOrdered"))), "NUPP2004")
 end
 
-function M.reducerLifecyclesAreCheckedWithoutTargetLowering()
+function M.reducerLifecyclesAreCheckedWithoutTargetLowering(): nil
     clean(
         table.concat(
             {
@@ -2818,7 +2820,7 @@ end
 -- A default body lives on the interface's table and reaches only a declaration
 -- that names the interface with `is`, so a shape has to carry the member itself:
 -- one that does not is refused, wherever the interface is wanted.
-function M.aShapeMustCarryAnInterfacesDefaultMember()
+function M.aShapeMustCarryAnInterfacesDefaultMember(): nil
     local body = table.concat(
         {
             "local interface Named",
@@ -2850,7 +2852,7 @@ end
 -- A value the checker cannot prove is refused where it would enter a constrained
 -- type, and `types.admit` is how the source says it meant it. The destination
 -- supplies the type, so nothing names it twice.
-function M.admissionIsWrittenWhereProofRunsOut()
+function M.admissionIsWrittenWhereProofRunsOut(): nil
     local alias = "local type Small = types.range(integer, 0, 10)\n"
     clean(alias .. "local function of(v: integer): Small\n    return types.admit(v)\nend\nprint(of(1))")
     clean(alias .. "local v: integer = 1\nlocal x: Small = types.admit(v)\nprint(x)")
@@ -2871,7 +2873,7 @@ end
 
 -- An unprovable value is tested where it is admitted, against both bounds and the
 -- integer base, and the value is read exactly once.
-function M.admissionTestsWhatProofLeaves()
+function M.admissionTestsWhatProofLeaves(): nil
     local alias = "local type Small = types.range(integer, 0, 10)\n"
     local admitted, high, fraction, reads = run(
         alias .. table.concat(
@@ -2899,7 +2901,7 @@ end
 
 -- A refused admission is raised as `error(message, 2)` raises it: at the call
 -- of the function holding the admission, on every runtime.
-function M.aRefusedAdmissionNamesItsCaller()
+function M.aRefusedAdmissionNamesItsCaller(): nil
     local problem = run(
         table.concat(
             {
@@ -2920,7 +2922,7 @@ function M.aRefusedAdmissionNamesItsCaller()
     testAssert.eq(problem:match("[^/\\]+$"), "admission-caller.nupp:6: value is not established as Small")
 end
 
-function M.admissionUsesTheTypesBindingAndRejectsRetiredNames()
+function M.admissionUsesTheTypesBindingAndRejectsRetiredNames(): nil
     clean(
         [[
 local types = {admit = function(value: integer): string return tostring(value) end}
@@ -2944,7 +2946,7 @@ end
 -- One constraint is one type however it was reached: written in a type, returned
 -- from a @comptime function, or substituted into a generic alias. That is the whole
 -- reason the builder and the resolver share a constructor.
-function M.aConstraintBuiltAtComptimeIsTheOneWrittenInAType()
+function M.aConstraintBuiltAtComptimeIsTheOneWrittenInAType(): nil
     local built = table.concat(
         {
             "@comptime local function Between(T: type, low: integer, high: integer): type",
@@ -2970,8 +2972,8 @@ function M.aConstraintBuiltAtComptimeIsTheOneWrittenInAType()
     )
 end
 
-function M.computedConstraintsKeepExactIntegerBounds()
-    local function generated(kind, base)
+function M.computedConstraintsKeepExactIntegerBounds(): nil
+    local function generated(kind: any, base: any): any
         return table.concat(
             {
                 "@comptime local function Wide(): type",
@@ -2991,7 +2993,7 @@ end
 -- one: `{T}` assigns to `{@readonly [integer]: T}` and `{a: A, b: B}` to
 -- `{@readonly [string]: A | B}`. Unification did not follow, so iterating either
 -- bound neither key nor value and the loop variables were `any`.
-function M.pairsBindsItsKeyAndValueOverAnArrayOrAShape()
+function M.pairsBindsItsKeyAndValueOverAnArrayOrAShape(): nil
     clean(
         table.concat(
             {
@@ -3039,7 +3041,7 @@ end
 -- A type parameter inference cannot reach is written instead. The `<` alone cannot
 -- say whether a generic call or a comparison pair was meant, so the reading commits
 -- only when the list closes with `>` immediately followed by `(`.
-function M.aCallMaySupplyItsTypeArgumentsInWriting()
+function M.aCallMaySupplyItsTypeArgumentsInWriting(): nil
     local pick = "local function pick<T>(): T?\n    return nil\nend\n"
     clean(pick .. "local a: integer? = pick<integer>()\nprint(a)")
     clean(pick .. "local b: string? = pick<string>()\nprint(b)")
@@ -3054,7 +3056,7 @@ end
 
 -- The parser already recorded a method call's type arguments and nothing read them,
 -- so writing one type-checked and still produced `any`.
-function M.aMethodCallMaySupplyItsTypeArgumentsInWriting()
+function M.aMethodCallMaySupplyItsTypeArgumentsInWriting(): nil
     local holder = table.concat(
         {
             "local record Holder",
@@ -3073,7 +3075,7 @@ end
 
 -- `as` is erased, so it may say a value is one of these but cannot make it one. A
 -- constraint is exactly the claim that has to be established.
-function M.anErasedCastCannotManufactureAConstraint()
+function M.anErasedCastCannotManufactureAConstraint(): nil
     local alias = "local type Small = types.range(integer, 0, 10)\n"
     testAssert.eq(
         codes(alias .. "local function of(v: integer): Small\n    return v as Small\nend\nprint(of(1))"),
@@ -3085,7 +3087,7 @@ end
 
 -- `as` is erased, so a cast of a call last in a list keeps every result of the
 -- call, on the core as on the VM: only parentheses close a call's results.
-function M.aCastCallLastInAListKeepsEveryResult()
+function M.aCastCallLastInAListKeepsEveryResult(): nil
     local a, b, counted, packed, closed = run(
         [[
 local function two(): (integer, string)
@@ -3113,10 +3115,10 @@ end
 -- A written admission is a comparison and a raise, so a noraise region forbids one
 -- and a noalloc region does not mind it. A proved admission is erased and so is
 -- neither. Constrained positions a write reaches are refused rather than erased.
-function M.admissionCarriesExactlyTheEffectsItLeft()
+function M.admissionCarriesExactlyTheEffectsItLeft(): nil
     local alias = "local type Small = types.range(integer, 0, 10)\n"
 
-    local function body(region, value)
+    local function body(region: any, value: any): any
         return alias .. table.concat(
             {
                 "local function of(v: integer): Small",
@@ -3152,7 +3154,7 @@ end
 -- A constrained type is a union member like any other, so it has to be seen as
 -- itself where a union is expected rather than widened to its base first. `is`
 -- narrowing a base-typed value is the shape that asks: `Short` reaching `Short?`.
-function M.aConstrainedTypeReachesAUnionAsItself()
+function M.aConstrainedTypeReachesAUnionAsItself(): nil
     local alias = "local type Short = types.len(string, 1, 4)\n"
     clean(
         alias .. table.concat(
@@ -3174,19 +3176,19 @@ function M.aConstrainedTypeReachesAUnionAsItself()
     clean(box .. "local function put(b: Box, v: string): nil\n    b.text = types.admit(v)\nend\nprint(put)")
 end
 
-function M.integerAliasesShareTheCanonicalRangeDomain()
-    local constrain = require("nupp.compiler.types.constrain")
+function M.integerAliasesShareTheCanonicalRangeDomain(): nil
+    local constrain = loader("nupp.compiler.types.constrain")
     assert(constrain.admits(types.integer, false))
     assert(constrain.admits(types.int64, false))
     assert(not constrain.admits(types.float, false))
     local small = assert(constrain.build(types.integer, -10, 10, false))
-    assert(require("nupp.compiler.types.relations").isA(small, types.integer))
+    assert(loader("nupp.compiler.types.relations").isA(small, types.integer))
     assert(constrain.build(small, -5, 5, false))
     assert(not constrain.build(types.int64, 10, 0, false))
     assert(not constrain.build(types.int64, -9007199254740992, 0, false))
 end
 
-function M.completedGenericRefreshValidatesSourceTargetAndAllBindings()
+function M.completedGenericRefreshValidatesSourceTargetAndAllBindings(): nil
     local declaration = types.nominal("ValidatedRefresh", "record")
     local parameter = types.typevar("T", "validated-refresh:parameter")
     local free = types.typevar("Free", "validated-refresh:free")
@@ -3208,7 +3210,7 @@ function M.completedGenericRefreshValidatesSourceTargetAndAllBindings()
         testAssert.eq(generics.instantiate(declaration, bindings), instance)
         testAssert.eq(visits, 1, "unchanged completed applications reuse their fill")
 
-        local function changed(mutate)
+        local function changed(mutate: any): any
             local before = visits
             mutate(instance)
             testAssert.eq(generics.instantiate(declaration, bindings), instance)
@@ -3271,7 +3273,7 @@ function M.completedGenericRefreshValidatesSourceTargetAndAllBindings()
     assert(ok, problem)
 end
 
-function M.completedGenericRefreshValidatesTransitiveAndSupertypeDependencies()
+function M.completedGenericRefreshValidatesTransitiveAndSupertypeDependencies(): nil
     local parameter = types.typevar("T", "validated-transitive-refresh")
     local leaf = types.nominal("ValidatedLeaf", "interface")
     local middle = types.nominal("ValidatedMiddle", "interface")
@@ -3304,7 +3306,7 @@ function M.completedGenericRefreshValidatesTransitiveAndSupertypeDependencies()
     testAssert.eq(concreteMiddle.supertypes[1], concreteLeaf)
 end
 
-function M.aMidFillFailureRestoresTheEnclosingDependencyCollector()
+function M.aMidFillFailureRestoresTheEnclosingDependencyCollector(): nil
     local parameter = types.typevar("T", "mid-fill-failure")
     local parent, child, bad = types.nominal(
         "MidFillParent",
@@ -3346,7 +3348,7 @@ function M.aMidFillFailureRestoresTheEnclosingDependencyCollector()
     testAssert.eq(generics.instantiate(bad, bindings).byname.broken.params[1], types.string)
 end
 
-function M.canonicalTypeNamesWorkInRealTypePositions()
+function M.canonicalTypeNamesWorkInRealTypePositions(): nil
     clean(
         [[
 @comptime local function Bool(): type return types.bool end
@@ -3371,7 +3373,7 @@ return flag, nothing, object, word, predicate
     )
 end
 
-function M.canonicalMetadataKeysAreDeclaredAndPrecedingKeysAreRefused()
+function M.canonicalMetadataKeysAreDeclaredAndPrecedingKeysAreRefused(): nil
     clean(
         [[
 @comptime local function Recipe(info: types.derive.Info, field: types.derive.Field): string
@@ -3429,7 +3431,7 @@ return value
     end
 end
 
-function M.canonicalAliasMemberKeepsItsExclusiveCallbackContract()
+function M.canonicalAliasMemberKeepsItsExclusiveCallbackContract(): nil
     clean(
         [[
 local record Value
@@ -3453,7 +3455,7 @@ end
     )
 end
 
-function M.cachedGenericApplicationsRefreshLateDefaultImplementations()
+function M.cachedGenericApplicationsRefreshLateDefaultImplementations(): nil
     local declaration = types.nominal("LateDefaults", "interface")
     local parameter = types.typevar("T", "late-defaults")
     declaration.typeParams = {parameter}
@@ -3471,7 +3473,7 @@ function M.cachedGenericApplicationsRefreshLateDefaultImplementations()
     end
 end
 
-function M.cachedGenericParentsRefreshTransitiveDefaultImplementations()
+function M.cachedGenericParentsRefreshTransitiveDefaultImplementations(): nil
     local child = types.nominal("LateChildDefaults", "interface")
     local element = types.typevar("Element", "late-child-defaults")
     child.typeParams = {element}

@@ -1,25 +1,28 @@
 -- The runner is itself a command-line program. Exercise a fresh copy so this
 -- test can observe exactly what a person sees, without recursing into this
 -- repository's own suite.
+local loader: any = require
+-- Files as Lua handles them: this suite opens, swaps and closes them freely.
+local io: any = io
 local test = require("assert")
-local M = {}
+local M: {[string]: any} = {}
 
 local ROOT = debug.getinfo(1, "S").source:match("^@(.+)/tests/")
 if not ROOT then
-    ROOT = (assert(require("io.internal.path").cwd()):tostring():gsub("\\", "/"))
+    ROOT = (assert(loader("io.internal.path").cwd()):tostring():gsub("\\", "/"))
 end
 ROOT = ROOT:gsub("\\", "/")
 -- Started as processes: the subject is the runner and its workers.
-local NUPP = require("helpers.nuppcommand").unless(os.getenv("NUPP_TEST_BIN"))
+local NUPP: any = loader("helpers.nuppcommand").unless(os.getenv("NUPP_TEST_BIN"))
 
-local function read(path)
+local function read(path: any): any
     local f = assert(io.open(path, "rb"))
     local text = f:read("*a")
     f:close()
     return text
 end
 
-local function write(path, text)
+local function write(path: any, text: any): any
     local f = assert(io.open(path, "wb"))
     f:write(text)
     f:close()
@@ -34,14 +37,14 @@ local RUNNER = ROOT .. "/build/nupp-test"
 -- than building one (project.test), so the runner a person runs is that
 -- command: a script that starts it, put in place by rename so a shard never
 -- starts a half-written one.
-local function coreRunner()
+local function coreRunner(): any
     local script = ROOT .. "/build/nupp-test-core"
     -- Staged beside it: from a temporary directory on another volume `mv` is
     -- a copy, which is not atomic, and complains that it cannot keep that
     -- directory's group.
     local scratch = os.tmpname()
     os.remove(scratch)
-    local staged = script .. "." .. scratch:match("[^/\\]+$")
+    local staged = script .. "." .. (scratch:match("[^/\\]+$") or "")
     write(staged, ("#!/bin/sh\nexec %s test --internal-runner \"$@\"\n"):format(NUPP))
     assert(os.execute(("chmod +x %q && mv -f %q %q"):format(staged, staged, script)) == 0, "cannot stage " .. script)
 
@@ -58,7 +61,7 @@ do
 end
 
 -- base-passes: the shell setup is in tests/run.lua and moves with the test files.
-function M.windowsShellRemainsAvailableWhenASuiteReplacesPopen()
+function M.windowsShellRemainsAvailableWhenASuiteReplacesPopen(): nil
     local source = read(ROOT .. "/tests/run.lua")
     local first = assert(source:find("-- The suites predate Windows support", 1, true))
     local last = assert(source:find("local caseDefinitions", first, true))
@@ -76,9 +79,9 @@ function M.windowsShellRemainsAvailableWhenASuiteReplacesPopen()
     os.remove(temporary)
     local packageMock = {config = "\\", loaded = {}}
     local processIo = {open = io.open}
-    local received
+    local received: any
     local closes = 0
-    local executed
+    local executed: any
     local args = {
         getenv = function(name)
             return name == "NUPP_BASH" and "C:/Program Files/Git/bin/bash.exe" or nil
@@ -93,7 +96,7 @@ function M.windowsShellRemainsAvailableWhenASuiteReplacesPopen()
         end,
     }
 
-    local function standardPopen(command, mode)
+    local function standardPopen(command: any, mode: any): any
         received = {command, mode}
         return {
             read = function()
@@ -106,7 +109,7 @@ function M.windowsShellRemainsAvailableWhenASuiteReplacesPopen()
         }
     end
 
-    local function standardIo(name)
+    local function standardIo(name: any): any
         test.eq(name, "nupp.runtime.standardio")
         processIo.popen = standardPopen
         return {popen = standardPopen}
@@ -135,8 +138,8 @@ end
 
 -- The suite's records as data. Decoded here rather than through the runner's
 -- own codec, which only a running runner preloads.
-local function decode(text)
-    local json = require("serde.json")
+local function decode(text: any): any
+    local json = loader("serde.json")
     local value, reason = json.decodevalue(text, json.NULL)
     if reason ~= nil then
         error(reason, 2)
@@ -148,7 +151,7 @@ end
 -- Standard output goes to a file rather than a pipe, so the runner sees an
 -- ordinary file-backed stream on every platform; `runJson` leaves standard
 -- error out of the document because progress marks belong there.
-local function runRedirected(dir, args, stderr)
+local function runRedirected(dir: any, args: any, stderr: any): any
     local outputPath = os.tmpname()
     local command = (
         "cd %q && NUPP_TEST_BUILD=%q %q %s >%q %s"
@@ -160,20 +163,20 @@ local function runRedirected(dir, args, stderr)
     return (output:gsub("\r\n", "\n"))
 end
 
-local function run(dir, args)
+local function run(dir: any, args: any): ...any
     return runRedirected(dir, args, "2>&1")
 end
 
-local function runJson(dir, args)
+local function runJson(dir: any, args: any): ...any
     return runRedirected(dir, args, "2>/dev/null")
 end
 
 -- A temporary project holding a copy of the runner, for a case to add suites to.
-local function copiedRunner()
+local function copiedRunner(): any
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/build"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/build"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
 
     return dir
@@ -192,7 +195,7 @@ end
 -- characters that are magic in one.
 local EXIT = "@@nupp_test_exit:"
 
-local function capturedRun(command)
+local function capturedRun(command: any): (any, any)
     local pipe = assert(io.popen(("%s; printf '%s%%d@@\\n' $?"):format(command, EXIT)))
     local output = pipe:read("*a") or ""
     pipe:close()
@@ -202,14 +205,14 @@ local function capturedRun(command)
     return output, {command = command, output = output, status = status}
 end
 
-local function runRepositoryRunner(args)
+local function runRepositoryRunner(args: any): ...any
     return capturedRun(("cd %q && %q %s 2>&1"):format(ROOT, RUNNER, args))
 end
 
 -- What the named invocations did, whole. Summarising here would drop exactly the
 -- part a report that went missing is hiding in, and a byte count separates output
 -- that was never written from output that was written and lost in capture.
-local function evidence(...)
+local function evidence(...): ...any
     local parts = {}
     for index = 1, select("#", ...) do
         local invocation = select(index, ...)
@@ -221,10 +224,10 @@ local function evidence(...)
     return table.concat(parts)
 end
 
-function M.discoversNestedLuaAndNuppSuitesWithoutRunningFixtures()
+function M.discoversNestedLuaAndNuppSuitesWithoutRunningFixtures(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    local fs = require("nupp.compiler.fs")
+    local fs = loader("nupp.compiler.fs")
     assert(fs.mkdir(dir .. "/tests/stdlib/table"))
     assert(fs.mkdir(dir .. "/tests/compiler/check"))
     assert(fs.mkdir(dir .. "/src"))
@@ -264,7 +267,7 @@ return M
             ("cd %q && %s test --jobs=%d --json 2>/dev/null"):format(dir, NUPP, jobs)
         )
         test.eq(invocation.status, 0, "nested suites failed" .. evidence(invocation))
-        local report = require("testjson").decode(output)
+        local report = loader("testjson").decode(output)
         test.eq(report.total, 3)
         test.eq(report.passed, 3)
         local records = {}
@@ -281,12 +284,12 @@ return M
             test.matches(read(dir .. "/build/.nupp-test-times.json"), '"nestedluatest"', "timings are persisted")
         end
     end
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.rejectsDuplicateSuiteBasenamesAcrossDirectoriesAndLanguages()
+function M.rejectsDuplicateSuiteBasenamesAcrossDirectoriesAndLanguages(): nil
     local dir = copiedRunner()
-    local fs = require("nupp.compiler.fs")
+    local fs = loader("nupp.compiler.fs")
     assert(fs.mkdir(dir .. "/tests/compiler"))
     assert(fs.mkdir(dir .. "/tests/stdlib"))
     write(dir .. "/tests/compiler/duplicatetest.lua", "return {}\n")
@@ -302,12 +305,12 @@ function M.rejectsDuplicateSuiteBasenamesAcrossDirectoriesAndLanguages()
         test.matches(output, "stdlib/duplicatetest%." .. extension)
         os.remove(duplicate)
     end
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.classifiesNestedSuitesFromTheirActualSources()
+function M.classifiesNestedSuitesFromTheirActualSources(): nil
     local dir = copiedRunner()
-    local fs = require("nupp.compiler.fs")
+    local fs = loader("nupp.compiler.fs")
     local deeper = dir .. "/tests/nested/deeper"
     assert(fs.mkdir(deeper))
     write(deeper .. "/puretest.lua", "return {passes = function() end}\n")
@@ -316,14 +319,14 @@ function M.classifiesNestedSuitesFromTheirActualSources()
     test.eq(run(dir, "--lane=shared --list-suites"), "puretest\n")
     test.eq(run(dir, "--lane=shell --list-suites"), "shelltest\n")
     test.eq(run(dir, "--lane=isolated --list-suites"), "isolatedtest\n")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.bundledRunnerCarriesStructuredCasesFixturesAndExactReruns()
+function M.bundledRunnerCarriesStructuredCasesFixturesAndExactReruns(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/src"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/src"))
     write(dir .. "/nupp.lua", 'return {include = {"src"}, build = {entries = {"main"}}}\n')
     write(dir .. "/src/main.nupp", "return true\n")
     local fixtureKey = "runner-" .. (dir:match("([^/\\]+)$") or "fixture"):gsub("[^A-Za-z0-9._-]", "-")
@@ -657,21 +660,21 @@ end}
         )
     end)
     test.matches(tostring(control), "must not contain control characters")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.bundledRunnerRecoversStaleFixtureLeasesAndKeepsFreshOnes()
+function M.bundledRunnerRecoversStaleFixtureLeasesAndKeepsFreshOnes(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
-    local digest = require("nupp.compiler.project.fingerprint").contentDigest(true)
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    local digest = loader("nupp.compiler.project.fingerprint").contentDigest(true)
 
-    local function fixtureSlot(key)
+    local function fixtureSlot(key: any): any
         return dir .. "/build/test-fixtures/fixture-" .. digest("nupp-test-fixture\0" .. key)
     end
 
-    assert(require("nupp.compiler.fs").mkdir(fixtureSlot("wrong-shape")))
-    assert(require("nupp.compiler.fs").mkdir(fixtureSlot("malformed")))
+    assert(loader("nupp.compiler.fs").mkdir(fixtureSlot("wrong-shape")))
+    assert(loader("nupp.compiler.fs").mkdir(fixtureSlot("malformed")))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
 
     write(
@@ -715,7 +718,7 @@ return {
     test.eq(io.open(fixtureSlot("invalid-stale") .. ".lock", "rb"), nil)
     local fresh = assert(io.open(fixtureSlot("fresh-fixture") .. ".lock", "rb"))
     fresh:close()
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A fixture's lock names the process producing it, and the wait follows that
@@ -725,20 +728,20 @@ end
 -- however alive its holder. Now a live holder is waited on whatever its age, and
 -- one that has exited without publishing is reclaimed at once rather than after
 -- ten minutes.
-function M.fixtureWaitsFollowTheProducerNotTheClock()
+function M.fixtureWaitsFollowTheProducerNotTheClock(): nil
     if package.config:sub(1, 1) == "\\" then
         return test.suite.skip("the holders here are POSIX background processes")
     end
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
-    local digest = require("nupp.compiler.project.fingerprint").contentDigest(true)
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    local digest = loader("nupp.compiler.project.fingerprint").contentDigest(true)
 
-    local function fixtureSlot(key)
+    local function fixtureSlot(key: any): any
         return dir .. "/build/test-fixtures/fixture-" .. digest("nupp-test-fixture\0" .. key)
     end
 
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/build/test-fixtures"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/build/test-fixtures"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
 
     -- A process that has exited: its id names nobody by the time a lock does.
@@ -785,7 +788,7 @@ return {
             ):format(dir .. "/release", dir .. "/live.pid")
         ) == 0
     )
-    local live = tonumber(read(dir .. "/live.pid"):match("%d+"))
+    local live: any = tonumber(read(dir .. "/live.pid"):match("%d+"))
     write(fixtureSlot("live-holder") .. ".lock", ("%d %d\n"):format(os.time() - 16 * 60, live))
 
     local output, invocation = capturedRun(
@@ -799,18 +802,18 @@ return {
     test.eq(report.passed, 2)
     test.eq(io.open(fixtureSlot("live-holder") .. ".lock", "rb"), nil)
     test.eq(io.open(fixtureSlot("exited-holder") .. ".lock", "rb"), nil)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A temporary name a case makes into a directory, and fills, goes with the run
 -- that handed it out. Only the empty ones used to: a populated project at such a
 -- name outlived every run, and runs left some forty thousand of them behind until
 -- a fixpoint failed for want of a unique temporary name.
-function M.aTemporaryDirectoryACaseFillsIsRemovedWithItsRun()
+function M.aTemporaryDirectoryACaseFillsIsRemovedWithItsRun(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/build"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/build"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
 
     write(
@@ -837,17 +840,17 @@ end}
     local left = io.open(made .. "/src/deeper/main.nupp", "rb")
     if left then
         left:close()
-        require("helpers.scratchdir").remove(made)
+        loader("helpers.scratchdir").remove(made)
     end
     test.eq(left, nil, made .. " outlived the run that handed it out")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.exactCasesAreValidatedBeforeHooksOrCasesRun()
+function M.exactCasesAreValidatedBeforeHooksOrCasesRun(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/build"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/build"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
 
     write(
@@ -895,14 +898,14 @@ return {
     )
     test.eq(invalid.status, 1, "an invalid handwritten case name was accepted" .. evidence(invalid))
     test.matches(invalidOutput, "case whose name is not a non%-empty string")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.failureReportRerunsTheWholeSuiteForLifecycleHookFailures()
+function M.failureReportRerunsTheWholeSuiteForLifecycleHookFailures(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/build"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/build"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
 
     write(
@@ -942,12 +945,12 @@ return {
     test.eq(report.total, 1)
     test.eq(report.tests[1].id, "hookreruntest/caseRunsAfterRepair")
     test.eq(read(dir .. "/case-ran"), "yes")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A suite that does not load used to end its worker, and with it every suite
 -- queued after it: it fails alone, as one `<load>` record a rerun takes whole.
-function M.aSuiteThatDoesNotLoadFailsAlone()
+function M.aSuiteThatDoesNotLoadFailsAlone(): nil
     local dir = copiedRunner()
     write(dir .. "/tests/aloadtest.lua", 'error("suite load sentinel")\n')
     write(dir .. "/tests/bafterloadtest.lua", "return {runs = function() end}\n")
@@ -967,13 +970,13 @@ function M.aSuiteThatDoesNotLoadFailsAlone()
     test.eq(byId["aloadtest/<load>"].status, "failed")
     test.matches(byId["aloadtest/<load>"].failure.message, "suite load sentinel")
     test.eq(byId["bafterloadtest/runs"].status, "passed")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.invalidStructuredMetadataFailsOneCaseWithoutBreakingJson()
+function M.invalidStructuredMetadataFailsOneCaseWithoutBreakingJson(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
 
     write(
@@ -995,13 +998,13 @@ end}
     test.eq(report.failed, 1)
     test.matches(report.tests[1].failure.message, "metadata is not JSON%-compatible")
     test.eq(report.tests[1].capabilities, nil)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.shellingFailureStaysInsideItsTestOnAProcessWorker()
+function M.shellingFailureStaysInsideItsTestOnAProcessWorker(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
 
     write(
@@ -1040,13 +1043,13 @@ return M
     test.eq(report.passed, 2, "the worker continued to the next test")
     test.matches(records["shellingtest/fails"].failure.message, "the shell command failed as intended")
     test.eq(records["shellingtest/runsAfterTheFailure"].status, "passed")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.processAndSharedWorkersRunAtTheSameTime()
+function M.processAndSharedWorkersRunAtTheSameTime(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
 
     local shellMarker = dir .. "/shell-ready"
@@ -1056,7 +1059,7 @@ function M.processAndSharedWorkersRunAtTheSameTime()
     -- worker can take several seconds to boot on a loaded machine. The wait ends when
     -- the marker appears, so the bound costs nothing when the lanes overlap. `os.clock`
     -- is CPU time across every thread of the process, not elapsed time.
-    local function suite(marker, other, shell)
+    local function suite(marker: any, other: any, shell: any): any
         return (
             [=[
 local M = {}
@@ -1120,11 +1123,11 @@ return M
         end
     end
     test(reportedLanes.isolated and reportedLanes.shared and reportedLanes.shell)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- base-passes: test strength copies the new scheduler in tests/run.lua over the base.
-function M.fullQueuesTakeTurnsWithinTheWorkerLimit()
+function M.fullQueuesTakeTurnsWithinTheWorkerLimit(): nil
     local dir = copiedRunner()
     local suite = "return {runs = function() %s end}\n"
     for i = 1, 2 do
@@ -1146,11 +1149,11 @@ function M.fullQueuesTakeTurnsWithinTheWorkerLimit()
     test.eq(workers.shared, 2)
     test.eq(workers.shell, 2)
     test(lastShared <= firstShell, "both shared workers finish before two shell workers start")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- base-passes: it tests the runner's own lane restore, which lives in tests/
-function M.aLaneKeepsTheHandleRegistriesOfTheModulesItKeeps()
+function M.aLaneKeepsTheHandleRegistriesOfTheModulesItKeeps(): nil
     -- A Nupp lane keeps the modules a piece loaded, so it has to keep the
     -- handle registries they made too: discarding one after the piece that
     -- made it left the next piece's handles unknown to `io.type` and
@@ -1182,14 +1185,14 @@ return M
     local report = decode(output)
     test.eq(invocation.status, 0, "every piece found its handles" .. evidence(invocation))
     test.eq(report.passed, 3)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- base-passes: the shared-lane code moves with tests/run.lua.
-function M.aSharedProcessKeepsModulesAndTheirPublishedGlobals()
+function M.aSharedProcessKeepsModulesAndTheirPublishedGlobals(): nil
     local dir = copiedRunner()
     local queue = dir .. "/queue"
-    assert(require("nupp.compiler.fs").mkdir(queue))
+    assert(loader("nupp.compiler.fs").mkdir(queue))
     write(dir .. "/tests/lanekept.lua", [[
 local M = {loads = 0}
 M.output = function() end
@@ -1225,14 +1228,14 @@ end}
             "cd %q && NUPP_TEST_SHARED_LANE=1 NUPP_TEST_BUILD=build %q --json --queue=%q 2>/dev/null"
         ):format(dir, RUNNER, queue)
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     test.eq(invocation.status, 0, evidence(invocation))
     test.eq(decode(output).passed, 2, output)
 end
 
-function M.aNuppSuiteLoadsCarriedAndCheckedProjectModules()
+function M.aNuppSuiteLoadsCarriedAndCheckedProjectModules(): nil
     local dir = copiedRunner()
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/src"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/src"))
     write(dir .. "/nupp.lua", 'return {include = {"src"}}\n')
     write(
         dir .. "/src/createvalue.lua",
@@ -1271,15 +1274,15 @@ return {loadsEvents = loadsEvents, refusesAnUncheckedProjectModule = refusesAnUn
 ]]
     )
     local output, invocation = capturedRun(("cd %q && %s test --json 2>/dev/null"):format(dir, NUPP))
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     test.eq(invocation.status, 0, evidence(invocation))
     test.eq(decode(output).passed, 2, output)
 end
 
-function M.nestedRunnerTemporaryNamesStayProcessDistinct()
+function M.nestedRunnerTemporaryNamesStayProcessDistinct(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
 
     write(
@@ -1296,7 +1299,7 @@ end}
 
     local cache = dir .. "/shard-7"
 
-    local function invoke(output)
+    local function invoke(output: any): any
         local command = (
             "cd %q && NUPP_TEST_TEMP_OUTPUT=%q NUPP_CACHE_DIR=%q NUPP_TEST_BUILD=%q "
             .. "%q tempnametest --jobs=1 --json 2>/dev/null"
@@ -1313,11 +1316,11 @@ end}
     test(read(first) ~= read(second), "separate runner processes reserve distinct temporary names")
     test.eq(io.open(read(first), "rb"), nil, "a runner removes unused temporary reservations on exit")
     test.eq(io.open(read(second), "rb"), nil, "each runner cleans its own temporary reservations")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- Two small suites in a copied runner, of one case and two.
-local function twoSuites()
+local function twoSuites(): any
     local dir = copiedRunner()
     write(dir .. "/tests/onecasetest.lua", "return {only = function() end}\n")
     write(dir .. "/tests/twocasetest.lua", "return {first = function() end, second = function() end}\n")
@@ -1325,16 +1328,16 @@ local function twoSuites()
     return dir
 end
 
-function M.namingSeveralSuitesRunsEveryOneOfThem()
+function M.namingSeveralSuitesRunsEveryOneOfThem(): nil
     -- Each name used to overwrite the one before it, so `nupp test a b` ran only `b`
     -- and reported a count that looked like an answer.
     local dir = twoSuites()
     test.matches(run(dir, "onecasetest twocasetest --jobs=1 --timings=0"), "3 tests, 3 passed")
     test.matches(run(dir, "twocasetest onecasetest --jobs=1 --timings=0"), "3 tests, 3 passed")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.aNameMatchingNoSuiteIsAFailure()
+function M.aNameMatchingNoSuiteIsAFailure(): nil
     -- Discovering nothing and reporting it green is the shape of this that hurts:
     -- a typo in a suite name reads exactly like a suite that passed.
     local out, missing = runRepositoryRunner("nosuchsuitetest --timings=0")
@@ -1345,7 +1348,7 @@ end
 -- A report fed to --rerun is read by a later runner than the one that wrote it.
 -- One of another schema version is refused, naming both, rather than read as
 -- though its records meant what this runner's do.
-function M.aRerunRefusesAReportOfAnotherSchemaVersion()
+function M.aRerunRefusesAReportOfAnotherSchemaVersion(): nil
     local path = os.tmpname()
     for _, case in ipairs({
         {'"schemaVersion":0,', "is a test report of schema version 0"},
@@ -1363,7 +1366,7 @@ function M.aRerunRefusesAReportOfAnotherSchemaVersion()
     os.remove(path)
 end
 
-function M.unknownRunnerOptionIsRejectedBeforeDiscovery()
+function M.unknownRunnerOptionIsRejectedBeforeDiscovery(): nil
     local output, invocation = runRepositoryRunner(
         "--exact=simdobligationtest/nativeMatrixEvidenceMigratesIntoCompactObligations --timings=0"
     )
@@ -1376,7 +1379,7 @@ function M.unknownRunnerOptionIsRejectedBeforeDiscovery()
 end
 
 -- base-passes: test strength copies the new lane rules in tests/run.lua over the base.
-function M.processStateSuitesUseTheFreshProcessLane()
+function M.processStateSuitesUseTheFreshProcessLane(): nil
     local suites = "fixedwidthtest pegraphstagetest hostfacadestest pathtest"
     local isolated, isolatedRun = runRepositoryRunner(suites .. " --scope=all --lane=isolated --list-suites")
     test.eq(isolatedRun.status, 0, "isolated lane listing failed" .. evidence(isolatedRun))
@@ -1390,11 +1393,11 @@ function M.processStateSuitesUseTheFreshProcessLane()
     test.eq(shell:find("fixedwidthtest", 1, true), nil, "fixed-width runtime checks do not reuse a shell process")
 end
 
-function M.caseSlicesDetermineShellWorkerCount()
+function M.caseSlicesDetermineShellWorkerCount(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/build"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/build"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
 
     write(
@@ -1427,10 +1430,10 @@ return M
     -- than the eight allowed.
     test.matches(output, "2 shell suites across 5 process workers")
     test.matches(output, "5 tests, 5 passed")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.oneMeasuredIsolatedSuiteFillsItsWorkers()
+function M.oneMeasuredIsolatedSuiteFillsItsWorkers(): nil
     local dir = copiedRunner()
     write(
         dir .. "/tests/bundletest.lua",
@@ -1457,23 +1460,23 @@ return {alpha = function() end, beta = function() end, gamma = function() end, d
     local serial = decode(runJson(dir, "bundletest --lane=isolated --jobs=1 --json"))
     test.eq(#serial.shards, 0, "one job stays serial")
     test.eq(serial.passed, 4)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.runnerColorsOnlyWhenAskedDownAPipe()
+function M.runnerColorsOnlyWhenAskedDownAPipe(): nil
     local dir = twoSuites()
     local colored = run(dir, "onecasetest --jobs=1 --timings=0 --color=always")
     test(colored:find("\27[", 1, true), "--color=always paints runner output: " .. colored)
 
     local plain = run(dir, "onecasetest --jobs=1 --timings=0 --no-color")
     test.eq(plain:find("\27[", 1, true), nil, "--no-color keeps redirected runner output plain: " .. plain)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A runner's progress descriptor belongs to that runner process. A nested runner
 -- a case starts must not inherit it, or its marks escape the case's capture and
 -- land in the outer progress line.
-function M.nestedRunnersDoNotInheritTheProgressDescriptor()
+function M.nestedRunnersDoNotInheritTheProgressDescriptor(): nil
     local dir = copiedRunner()
     write(dir .. "/tests/innertest.lua", [[
 local M = {}
@@ -1507,10 +1510,10 @@ return M
     local result = read(output)
     test(status == 0, "the outer runner failed after launching its nested runner: " .. result)
     test.matches(result, "1 tests, 1 passed, 0 skipped, 0 failed")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.hidesPassingOutputUnlessVerbose()
+function M.hidesPassingOutputUnlessVerbose(): nil
     local dir = copiedRunner()
     write(
         dir .. "/tests/noisytest.lua",
@@ -1556,17 +1559,17 @@ return M
     local verbose = run(dir, "--jobs=1 --verbose")
     test.matches(verbose, "ordinary output")
     test.matches(verbose, "diagnostic output")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- The second suite cannot finish until it sees the first suite's failure on
 -- stderr. Checking the final report alone would pass even if diagnostics stayed
 -- hidden behind a slow worker's final JSON pipe.
-function M.reportsFailuresBeforeTheNextSuiteFinishes()
+function M.reportsFailuresBeforeTheNextSuiteFinishes(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/build"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/build"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
 
     local errors = dir .. "/failures.log"
@@ -1640,12 +1643,12 @@ end}
             test.matches(output, "2 tests, 1 passed, 0 skipped, 1 failed")
         end
     end
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.internalNuppSuitesKeepTheirPackageNamespace()
+function M.internalNuppSuitesKeepTheirPackageNamespace(): nil
     local dir = copiedRunner()
-    local fs = require("nupp.compiler.fs")
+    local fs = loader("nupp.compiler.fs")
     assert(fs.mkdir(dir .. "/src/nupp"))
     assert(fs.mkdir(dir .. "/tests/nupp/test"))
     write(dir .. "/nupp.lua", 'return {include = {"src"}}\n')
@@ -1686,7 +1689,7 @@ end
 -- as long as it does is looking for. A suite costs more than its cases: this one
 -- sleeps in `beforeAll`, so a report that only added the cases up would say the
 -- suite was free.
-function M.reportsWhereTheTimeWent()
+function M.reportsWhereTheTimeWent(): nil
     local dir = copiedRunner()
     write(
         dir .. "/tests/slowtest.lua",
@@ -1752,17 +1755,17 @@ return M
     -- Asked for none, and the report is gone; the run still measured it.
     local quiet = run(dir, "--jobs=1 --timings=0")
     test.eq(quiet:find("slowest suites", 1, true), nil, "--timings=0 asks for no report")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- Slices are packed by what a case last cost, not by where it sits in the list.
 -- One heavy case among cheap ones belongs on its own: the alternative is a slice
 -- that carries it plus a share of the rest, which is the run's floor plus extra.
-function M.slicesASuiteByWhatItsCasesCost()
+function M.slicesASuiteByWhatItsCasesCost(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/build"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/build"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
 
     write(
@@ -1789,17 +1792,17 @@ return M
     test.eq(#first.tests, 1, "the heavy case is a slice on its own")
     test.eq(first.tests[1].name, "heavy")
     test.eq(#second.tests, 3, "the cheap cases share the other slice")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- Who runs what is decided while the run is happening. Two workers pointed at one
 -- queue divide it between them and neither runs a piece twice, which is what makes
 -- an estimate that was wrong cost the difference rather than the whole imbalance.
-function M.workersDivideAQueueBetweenThem()
+function M.workersDivideAQueueBetweenThem(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests/nested"))
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/queue"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests/nested"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/queue"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
 
     for _, name in ipairs({"alpha", "beta", "gamma", "delta"}) do
@@ -1827,14 +1830,14 @@ function M.workersDivideAQueueBetweenThem()
     for _, spec in ipairs(order) do
         assert(seen[spec], spec .. " was never claimed")
     end
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.processQueueRestoresModuleGlobalsBetweenPieces()
+function M.processQueueRestoresModuleGlobalsBetweenPieces(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests/templater"))
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/queue"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests/templater"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/queue"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
     -- Modules that publish themselves as globals and read each other through
     -- them at call time, as Lua 5.1's `module` makes them: a piece that kept the
@@ -1874,7 +1877,7 @@ return M
     local report = decode(output)
     test.eq(report.total, 2, "both queue pieces ran")
     test.eq(report.passed, 2, output)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- The queue hands one process several suites in turn, so what a piece leaves
@@ -1885,11 +1888,11 @@ end
 -- loader injected. Deterministic by construction -- the order file fixes which
 -- piece runs first -- so this either holds or it does not, whatever the machine
 -- is doing.
-function M.processQueueLeavesNoPieceStateForTheNextOne()
+function M.processQueueLeavesNoPieceStateForTheNextOne(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/queue"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/queue"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
 
     write(dir .. "/tests/lanevictim.lua", "return {loadedBy = \"the first piece\"}\n")
@@ -1928,14 +1931,14 @@ return M
     local report = decode(output)
     test.eq(report.total, 2, "both queue pieces ran" .. "\n" .. output)
     test.eq(report.passed, 2, output)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.isolatedQueuePiecesRunInFreshProcesses()
+function M.isolatedQueuePiecesRunInFreshProcesses(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/build"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/build"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
 
     write(
@@ -1968,7 +1971,7 @@ end}
     -- The isolated lane's supervisor, started as a run hands it its queue: it
     -- claims each piece in turn and runs it in a process of its own. Run with
     -- `--jobs=1` instead, the VM runner keeps both suites in its own process.
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/queue"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/queue"))
     write(dir .. "/queue/order", "isolationmutatortest\nisolationobservetest\n")
     write(dir .. "/queue/piece-1", "isolationmutatortest\n")
     write(dir .. "/queue/piece-2", "isolationobservetest\n")
@@ -1982,22 +1985,22 @@ end}
     test.eq(report.total, 2, "the supervisor aggregated both child reports")
     test.eq(report.passed, 2)
     test.eq(#report.claimed, 2, "the supervisor dynamically claimed both pieces")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- One word to the shell, whatever it holds: nothing in it is expanded.
-local function shellWord(text)
+local function shellWord(text: any): any
     return "'" .. text:gsub("'", "'\\''") .. "'"
 end
 
 -- A copied runner in a temporary directory, with one suite in it and a second
 -- that passes. A lone process-isolated suite runs in the runner's own process;
 -- two are handed to workers, which is the path under test.
-local function runnerProject(suite, source)
+local function runnerProject(suite: any, source: any): any
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/build"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/build"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
 
     write(dir .. "/tests/" .. suite .. ".lua", source)
@@ -2028,7 +2031,7 @@ local function linger()
 end
 ]]
 
-local function lingeringPid(dir)
+local function lingeringPid(dir: any): any
     local file = io.open(dir .. "/lingering.pid", "rb")
     if not file then
         return nil
@@ -2039,11 +2042,11 @@ local function lingeringPid(dir)
     return pid
 end
 
-local function alive(pid)
+local function alive(pid: any): any
     return os.execute(("kill -0 %d 2>/dev/null"):format(pid)) == 0
 end
 
-local function awaitExit(pid, seconds)
+local function awaitExit(pid: any, seconds: any): any
     for _ = 1, seconds * 10 do
         if not alive(pid) then
             return true
@@ -2058,7 +2061,7 @@ end
 -- process used to outlive the whole run: two of them spun at a full core each
 -- for days, and one holding a worker's output would have kept the runner
 -- waiting for a report forever.
-function M.aProcessACaseLeavesRunningEndsWithItsWorker()
+function M.aProcessACaseLeavesRunningEndsWithItsWorker(): nil
     if package.config:sub(1, 1) == "\\" then
         return test.suite.skip("process groups are POSIX")
     end
@@ -2081,13 +2084,13 @@ return {leavesAProcessRunning = linger}
     test.eq(decode(output).passed, 2)
     test(pid, "the case never reported its process")
     test(ended, "pid " .. tostring(pid) .. " outlived the worker whose case started it")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- And when the runner itself is killed on its own -- as a timeout wrapper does,
 -- leaving its workers with nobody to report to -- they end, and what their cases
 -- started ends with them.
-function M.workersEndWhenTheirRunnerIsKilled()
+function M.workersEndWhenTheirRunnerIsKilled(): nil
     if package.config:sub(1, 1) == "\\" then
         return test.suite.skip("process groups are POSIX")
     end
@@ -2124,8 +2127,8 @@ end}
         end
         os.execute("sleep 0.1")
     end
-    local runner = tonumber(read(dir .. "/runner.pid"):match("%d+"))
-    local pid
+    local runner: any = tonumber(read(dir .. "/runner.pid"):match("%d+"))
+    local pid: any
     for _ = 1, 1200 do
         pid = lingeringPid(dir)
         if pid or not alive(runner) then
@@ -2140,7 +2143,7 @@ end}
     end
     test(pid, "the case never reported its process")
     test(ended, "pid " .. tostring(pid) .. " outlived the runner that was killed")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A lone suite runs in the runner's own process, with no worker to end what its
@@ -2150,7 +2153,7 @@ end
 -- process group of its own and ends it once its starter is gone: the shell that
 -- started it directly, or the command it was told to watch, which may have a
 -- shell of its own between the two.
-function M.aRunnerEndsWhatItStartedWhenItsCommandIsKilled()
+function M.aRunnerEndsWhatItStartedWhenItsCommandIsKilled(): nil
     if package.config:sub(1, 1) == "\\" then
         return test.suite.skip("process groups are POSIX")
     end
@@ -2175,8 +2178,8 @@ end}
                 ):format(dir, shellWord(command))
             ) == 0
         )
-        local started = tonumber(read(dir .. "/command.pid"):match("%d+"))
-        local pid
+        local started: any = tonumber(read(dir .. "/command.pid"):match("%d+"))
+        local pid: any
         for _ = 1, 1200 do
             pid = lingeringPid(dir)
             if pid or not alive(started) then
@@ -2192,14 +2195,14 @@ end}
         os.execute("pkill -KILL -f " .. string.format("%q", dir) .. " 2>/dev/null")
         test(pid, shape .. ": the case never reported its process")
         test(ended, shape .. ": pid " .. tostring(pid) .. " outlived the command that started its runner")
-        require("helpers.scratchdir").remove(dir)
+        loader("helpers.scratchdir").remove(dir)
     end
 end
 
 -- Hooks run in order around every case, and teardown still runs when a case, a
 -- per-case hook or the suite's own setup fails. One run of four suites, each
 -- tracing what it ran to a file of its own.
-function M.runsLifecycleHooksAndTheirTeardowns()
+function M.runsLifecycleHooksAndTheirTeardowns(): nil
     local dir = copiedRunner()
     local suites = {
         lifecycletest = [[
@@ -2248,7 +2251,7 @@ end
     local output = run(dir, "--jobs=1 --timings=0")
     test.eq(output:find("lifecycletest /", 1, true), nil, "the suite whose hooks pass has no failure: " .. output)
 
-    local function trace(name)
+    local function trace(name: any): ...any
         return read(dir .. "/" .. name .. ".trace")
     end
 
@@ -2266,19 +2269,19 @@ end
     test.eq(trace("setupcasefailtest"), "beforeEach\nafterEach\nafterAll\n")
     test.matches(output, "setup failure")
     test.eq(trace("setupfailtest"), "beforeAll\nafterAll\n")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
-function M.scopesKeepDeliveryExplicitAndRejectUnassignedSuites()
+function M.scopesKeepDeliveryExplicitAndRejectUnassignedSuites(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
     local path = dir .. "/tests/run.lua"
     write(path, read(ROOT .. "/tests/run.lua"))
     write(dir .. "/tests/unittest.lua", "return {passes = function() end}\n")
     write(dir .. "/tests/shiptest.lua", "return {ships = function() end}\n")
     write(dir .. "/tests/groups.lua", 'return {}, {scopes = {unittest = "unit", shiptest = "delivery"}}\n')
-    local json = require("testjson")
+    local json = loader("testjson")
     local ordinary = json.decode(runJson(dir, "--jobs=1 --fresh --json"))
     test.eq(ordinary.total, 1)
     test.eq(ordinary.tests[1].scope, "unit")
@@ -2291,16 +2294,16 @@ function M.scopesKeepDeliveryExplicitAndRejectUnassignedSuites()
     test.matches(run(dir, "--list-suites"), "shiptest has no valid scope")
     os.remove(dir .. "/tests/groups.lua")
     test.eq(json.decode(runJson(dir, "--jobs=1 --json")).total, 2)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A scope glob claims the suites no name does, and one matching nothing is
 -- refused rather than quietly scoping nothing. A group's `!name` takes a
 -- suite its glob matched back out, and only one the group holds.
-function M.scopeGlobsAndGroupExclusionsHoldTheirMembers()
+function M.scopeGlobsAndGroupExclusionsHoldTheirMembers(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
     write(dir .. "/tests/unittest.lua", "return {passes = function() end}\n")
     write(dir .. "/tests/peonetest.lua", "return {passes = function() end}\n")
@@ -2309,7 +2312,7 @@ function M.scopeGlobsAndGroupExclusionsHoldTheirMembers()
         dir .. "/tests/groups.lua",
         'return {}, {scopes = {unittest = "unit", petwotest = "delivery"}, scopeGlobs = {["pe*test"] = "component"}}\n'
     )
-    local json = require("testjson")
+    local json = loader("testjson")
     local component = json.decode(runJson(dir, "--scope=component --jobs=1 --fresh --json"))
     test.eq(component.total, 1)
     test.eq(component.tests[1].scope, "component")
@@ -2328,17 +2331,17 @@ function M.scopeGlobsAndGroupExclusionsHoldTheirMembers()
     )
     test.eq(run(dir, "--scope=all --group=pe --list-suites"):match("^%s*(.-)%s*$"), "peonetest")
     test.matches(run(dir, "--group=stray --list-suites"), "excludes unittest, which it does not hold")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A suite or case tests/groups.lua requires of one runtime is reported as not
 -- executed, with its reason, on the other, and a held-back suite is never
 -- loaded. Whichever runtime runs this, exactly one side of each pair runs, and
 -- here the side that runs fails, to show that it did.
-function M.runtimeRequirementsHoldBackWhatTheEngineCannotRun()
+function M.runtimeRequirementsHoldBackWhatTheEngineCannotRun(): nil
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir .. "/tests"))
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
     write(dir .. "/tests/run.lua", read(ROOT .. "/tests/run.lua"))
     write(dir .. "/tests/vmonlytest.lua", 'error("a held-back suite was loaded")\n')
     write(dir .. "/tests/coreonlytest.lua", 'error("a held-back suite was loaded")\n')
@@ -2355,7 +2358,7 @@ function M.runtimeRequirementsHoldBackWhatTheEngineCannotRun()
         .. "['mixedtest/vmcase'] = {runtime = 'vm', reason = 'vm case'}, "
         .. "['mixedtest/corecase'] = {runtime = 'core', reason = 'core case'}}}\n"
     )
-    local json = require("testjson")
+    local json = loader("testjson")
     local report = json.decode(runJson(dir, "--jobs=1 --fresh --json"))
     local byId = {}
     for _, record in ipairs(report.tests) do
@@ -2379,7 +2382,7 @@ function M.runtimeRequirementsHoldBackWhatTheEngineCannotRun()
         .. "gonetest = {runtime = 'vm', reason = 'stale'}}}\n"
     )
     test.matches(run(dir, "--list-suites"), "gonetest, which names no suite")
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 return M

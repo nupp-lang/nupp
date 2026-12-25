@@ -1,20 +1,23 @@
 -- Exercises framed JSON-RPC against LSP sessions and the stdio server.
-local json = require("testjson")
+local loader: any = require
+-- Files as Lua handles them: this suite opens, swaps and closes them freely.
+local io: any = io
+local json: any = loader("testjson")
 local test = require("assert")
 
-local HERE = require("helpers.paths").tests
-local NUPP = require("helpers.nuppcommand").command
-local incli = require("helpers.incli")
-local inlsp = require("helpers.inlsp")
-local scratchdir = require("helpers.scratchdir")
+local HERE: any = loader("helpers.paths").tests
+local NUPP: any = loader("helpers.nuppcommand").command
+local incli: any = loader("helpers.incli")
+local inlsp: any = loader("helpers.inlsp")
+local scratchdir: any = loader("helpers.scratchdir")
 
 -- The URI the server answers with for a path. RFC 8089 gives a Windows drive
 -- path a leading slash, so `C:/x` is `file:///C:/x`, not `file://C:/x`.
-local function fileUri(path)
+local function fileUri(path: any): any
     return "file://" .. (path:match("^[A-Za-z]:[/\\]") and "/" or "") .. path
 end
 
-local function assertContains(haystack, needle, label)
+local function assertContains(haystack: any, needle: any, label: any): any
     if not haystack:find(needle, 1, true) then
         error(("%s: %q not found in output:\n%s"):format(label or "missing", needle, haystack:sub(1, 2000)), 2)
     end
@@ -47,15 +50,15 @@ end
 -- to be. Every session sharing it is the point: one workspace, initialized as
 -- many times as there are cases, answering about documents that cannot collide
 -- because each case names its own.
-local scratch = nil
+local scratch: any = nil
 
-local function scratchRoot()
+local function scratchRoot(): any
     if scratch then
         return scratch
     end
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write('return {include = {"."}}\n')
     manifest:close()
@@ -64,17 +67,17 @@ local function scratchRoot()
     return dir
 end
 
-local function frame(msg)
+local function frame(msg: any): any
     local body = json.encode(msg)
     return "Content-Length: " .. #body .. "\r\n\r\n" .. body
 end
 
 -- Semantic transcripts use the server's framing and a fresh session in this
 -- process. The real stdio cases below exercise the relay and process boundary.
-local function runSession(messages, rootDir)
-    local frames = require("nupp.tools.lsp.transport").new()
+local function runSession(messages: any, rootDir: any): ...any
+    local frames = loader("nupp.tools.lsp.transport").new()
     local output = {}
-    local currentId
+    local currentId: any
     local host = {
         cancellation = {},
         pump = function()
@@ -87,7 +90,7 @@ local function runSession(messages, rootDir)
         clearCancelled = frames.clearCancelled,
         documentVersion = frames.documentVersion,
     }
-    local session = require("nupp.tools.lsp").newSession(
+    local session = loader("nupp.tools.lsp").newSession(
         rootDir or scratchRoot(),
         function(message)
             output[#output + 1] = frame(message)
@@ -110,7 +113,7 @@ local function runSession(messages, rootDir)
     return table.concat(output)
 end
 
-local function serveRaw(input, rootDir)
+local function serveRaw(input: any, rootDir: any): (any, any, any)
     -- A process: the subject is the stdio server, its relay child and framing.
     local infile, outfile, errfile = os.tmpname(), os.tmpname(), os.tmpname()
     local f = assert(io.open(infile, "wb"))
@@ -128,7 +131,7 @@ local function serveRaw(input, rootDir)
     return out, errors, status
 end
 
-local function runStdioSession(messages, rootDir)
+local function runStdioSession(messages: any, rootDir: any): any
     local input = {}
     for _, message in ipairs(messages) do
         input[#input + 1] = frame(message)
@@ -160,7 +163,7 @@ end
 -- sends a request the server does not implement and waits for the error it
 -- answers with: a round trip proves every message ahead of it has been handled,
 -- and an unknown method is the cheapest one that touches no state.
-local function runLiveSession(steps, rootDir)
+local function runLiveSession(steps: any, rootDir: any): any
     -- In this process (`helpers.inlsp`) the order is the list's: a burst of
     -- messages is one segment the transport holds whole, and a function step
     -- runs once every message ahead of it has been answered. The sync request
@@ -169,7 +172,7 @@ local function runLiveSession(steps, rootDir)
     local segments, burst = {}, {}
     local syncId = 90000
 
-    local function flush()
+    local function flush(): any
         if #burst > 0 then
             segments[#segments + 1] = table.concat(burst)
             burst = {}
@@ -192,7 +195,7 @@ local function runLiveSession(steps, rootDir)
     return out
 end
 
-local function decodeMessages(output)
+local function decodeMessages(output: any): any
     local messages = {}
     local pos = 1
     while pos <= #output do
@@ -200,15 +203,15 @@ local function decodeMessages(output)
         if not headerStart then
             break
         end
-        local body = output:sub(bodyStart, bodyStart + tonumber(len) - 1)
+        local body = output:sub(bodyStart, bodyStart + (tonumber(len) as number) - 1)
         messages[#messages + 1] = json.decode(body)
-        pos = bodyStart + tonumber(len)
+        pos = bodyStart + (tonumber(len) as number)
     end
 
     return messages
 end
 
-local function responseWithId(output, id)
+local function responseWithId(output: any, id: any): any
     for _, msg in ipairs(decodeMessages(output)) do
         if msg.id == id then
             return msg
@@ -217,16 +220,16 @@ local function responseWithId(output, id)
     error("response id " .. tostring(id) .. " not found", 2)
 end
 
-local function makeDir()
+local function makeDir(): any
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     return dir
 end
 
-local function writeInto(dir, name, text)
+local function writeInto(dir: any, name: any, text: any): any
     local parent = dir .. "/" .. (name:match("^(.*)/[^/]+$") or ".")
-    assert(require("nupp.compiler.fs").mkdir(parent))
+    assert(loader("nupp.compiler.fs").mkdir(parent))
     local file = assert(io.open(dir .. "/" .. name, "wb"))
     file:write(text)
     file:close()
@@ -239,7 +242,7 @@ end
 -- lets a cancellation or a newer edit arrive partway through an answer at all.
 -- Here `onPump` is that socket: it is called from the same points, and what it
 -- does is what the client is taken to have sent.
-local function stubHost()
+local function stubHost(): any
     local host = {cancellation = {}, currentId = nil}
     local cancelled, versions = {}, {}
     host.pump = function()
@@ -272,8 +275,8 @@ end
 -- One session in this process. The stdio server is this session behind a pipe,
 -- and a test that has to be partway through a request cannot be on the far side
 -- of one.
-local function inProcessSession(rootDir, host)
-    local lsp = require("nupp.tools.lsp")
+local function inProcessSession(rootDir: any, host: any): any
+    local lsp = loader("nupp.tools.lsp")
     local emitted = {}
     local session = lsp.newSession(
         rootDir,
@@ -283,13 +286,13 @@ local function inProcessSession(rootDir, host)
         host
     )
 
-    local function dispatch(message)
+    local function dispatch(message: any): any
         host.currentId = message.id
         session.dispatch(message)
         host.currentId = nil
     end
 
-    local function answer(id)
+    local function answer(id: any): any
         for index = #emitted, 1, -1 do
             if emitted[index].id == id then
                 return emitted[index]
@@ -305,7 +308,7 @@ end
 -- document, and the files using it are on disk and have never been checked.
 local SHARED = "local shared = {}\n\nfunction shared.value(): integer\n" .. "   return 1\nend\n\nreturn shared\n"
 
-local function projectUsingShared()
+local function projectUsingShared(): any
     local dir = makeDir()
     writeInto(dir, "shared.nupp", SHARED)
     for index = 1, 4 do
@@ -322,7 +325,7 @@ end
 -- The declaration of `value`, which is what both requests below are about.
 local SHARED_POSITION = {line = 2, character = 16}
 
-local function diagnosticsFor(output, uri)
+local function diagnosticsFor(output: any, uri: any): any
     local diagnostics = {}
     for _, message in ipairs(decodeMessages(output)) do
         if message.method == "textDocument/publishDiagnostics" and message.params and message.params.uri == uri then
@@ -333,13 +336,13 @@ local function diagnosticsFor(output, uri)
     return diagnostics
 end
 
-local M = {}
+local M: {[string]: any} = {}
 
 -- The bare group answers like every other group, with its help, rather than
 -- starting a server that waits on stdin; serving is `lsp serve [ROOT]`, spelled
 -- one way.
-function M.bareLspPrintsHelpAndServingIsSpelledServe()
-    local function run(arguments)
+function M.bareLspPrintsHelpAndServingIsSpelledServe(): nil
+    local function run(arguments: any): any
         local code, _, _, both = incli.run(incli.words(arguments))
 
         return both .. "__exit__:" .. code
@@ -354,8 +357,8 @@ function M.bareLspPrintsHelpAndServingIsSpelledServe()
     assert(rooted:find("__exit__:2", 1, true), "a root belongs to lsp serve: " .. rooted)
 end
 
-function M.readerRejectsATruncatedFrame()
-    local lsp = require("nupp.tools.lsp")
+function M.readerRejectsATruncatedFrame(): nil
+    local lsp = loader("nupp.tools.lsp")
     local originalInput, originalOutput = io.stdin, io.stdout
     local reads = {"Content-Length: 4\r", "", "{}"}
     local emitted = ""
@@ -378,9 +381,9 @@ function M.readerRejectsATruncatedFrame()
     test.eq(emitted, "")
 end
 
-function M.syntaxTreeSpansAreHalfOpen()
-    local parser = require("nupp.compiler.syntax.parser")
-    local tree = require("nupp.tools.lsp.tree")
+function M.syntaxTreeSpansAreHalfOpen(): nil
+    local parser = loader("nupp.compiler.syntax.parser")
+    local tree = loader("nupp.tools.lsp.tree")
     local parsed = parser.parse("local function inside(): integer\n   return 1\nend\nlocal outside = 2\n", "tree.nupp")
     assert(#parsed.errors == 0, "tree fixture parses")
     local stat = parsed.root.blocks[1].stats[1]
@@ -393,7 +396,7 @@ function M.syntaxTreeSpansAreHalfOpen()
 
     parsed = parser.parse("local value = comptime do\n   return 1\nend\nlocal outside = 2\n", "tree.nupp")
     assert(#parsed.errors == 0, "comptime fixture parses")
-    local comptime
+    local comptime: any
     tree.walkNodes(parsed.root, function(node)
         if node.kind == "comptimeExpr" then
             comptime = node
@@ -407,11 +410,11 @@ end
 -- which made a request asking for thousands of them quadratic in the file. The
 -- answer has to stay the one the scan gave, over every line and every width of
 -- character.
-function M.positionsAgreeWithAScanFromTheStart()
-    local text = require("nupp.tools.lsp.text")
+function M.positionsAgreeWithAScanFromTheStart(): nil
+    local text = loader("nupp.tools.lsp.text")
     local source = "local a = 1\n-- \195\169t\195\169 \240\159\152\128 wide\n\nreturn a\n"
 
-    local function scanned(offset)
+    local function scanned(offset: any): (any, any, any)
         local line, character, pos = 0, 0, 1
         while pos < offset and pos <= #source do
             if source:byte(pos) == 10 then
@@ -464,8 +467,8 @@ end
 -- splits the line at every one of them, and a position that did not would land
 -- a diagnostic on the wrong line. Each of the three is one line break, and a
 -- position past a line's end stops at the break rather than running into it.
-function M.aLoneCarriageReturnEndsALine()
-    local text = require("nupp.tools.lsp.text")
+function M.aLoneCarriageReturnEndsALine(): nil
+    local text = loader("nupp.tools.lsp.text")
     local source = "local s = \"a\"\r\nprint(s)\rlocal y = \"b\"\nreturn y\r"
     local y = source:find("y", 1, true)
     local at = text.positionAtOffset(source, y)
@@ -493,7 +496,7 @@ function M.aLoneCarriageReturnEndsALine()
 
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local uri = fileUri(dir .. "/cronly.nupp")
     local out = runSession(
         {
@@ -515,10 +518,10 @@ function M.aLoneCarriageReturnEndsALine()
         },
         dir
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     local published = diagnosticsFor(out, uri)
     local last = published[#published] or {}
-    local found = nil
+    local found: any = nil
     for _, diagnostic in ipairs(last) do
         if diagnostic.code == "NUPP2001" then
             found = diagnostic
@@ -535,9 +538,11 @@ end
 -- with an empty authority, with `localhost`, or with no authority at all. Each
 -- names the same absolute path. Another authority is a host, which a path can
 -- only name as a UNC share.
-function M.fileUrisOfEveryLocalSpellingNameTheSamePath()
-    local text = require("nupp.tools.lsp.text")
-    local cases = {
+function M.fileUrisOfEveryLocalSpellingNameTheSamePath(): nil
+    local text = loader("nupp.tools.lsp.text")
+    local cases: {
+        any
+    } = {
         {"file:///p/main.nupp", "/p/main.nupp"},
         {"file:/p/main.nupp", "/p/main.nupp"},
         {"file://localhost/p/main.nupp", "/p/main.nupp"},
@@ -580,11 +585,11 @@ end
 -- document sitting under the project directory but outside every include root
 -- it declares. It lives under `build`, which no other suite reads and `nupp
 -- clean` removes.
-function M.anAbsolutePathUnderARelativeRootReusesItsGraph()
+function M.anAbsolutePathUnderARelativeRootReusesItsGraph(): nil
     local pwd = assert(io.popen("pwd")):read("*l")
     local relative = "build/lsp-root-probe"
     local dir = pwd .. "/" .. relative
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     writeInto(dir, "nupp.lua", 'return {include = {"src"}}\n')
     writeInto(dir, "src/inside.nupp", "local inside = {}\n\nreturn inside\n")
     writeInto(dir, "probe.nupp", "local value = 1\nreturn value\n")
@@ -606,17 +611,17 @@ function M.anAbsolutePathUnderARelativeRootReusesItsGraph()
         params = {textDocument = {uri = uri}, position = {line = 1, character = 8}}
     })
     local answer = client.answer(2)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     assert(
         answer.result and answer.result.root == relative,
         "the relative root answers for its absolute paths: " .. json.encode(answer)
     )
 end
 
-function M.projectExportDefinitionAndCompletion()
+function M.projectExportDefinitionAndCompletion(): nil
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(require("nupp.compiler.fs").mkdir(projectDir))
+    assert(loader("nupp.compiler.fs").mkdir(projectDir))
     local modelPath = projectDir .. "/model.nupp"
     local modelFile = assert(io.open(modelPath, "wb"))
     modelFile:write("local record ProjectRecord\n   id: uint32\nend\n")
@@ -661,7 +666,7 @@ function M.projectExportDefinitionAndCompletion()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local location = responseWithId(out, 10).result
     assert(location.uri == fileUri(modelPath), "project definition URI")
@@ -673,7 +678,7 @@ function M.projectExportDefinitionAndCompletion()
     assert(labels.ProjectRecord, "exported type completion")
 end
 
-function M.comptimeHoverAndCompletionExposeOnlyEvaluatorState()
+function M.comptimeHoverAndCompletionExposeOnlyEvaluatorState(): nil
     local projectDir = makeDir()
     local path = projectDir .. "/main.nupp"
     local uri = fileUri(path)
@@ -724,7 +729,7 @@ function M.comptimeHoverAndCompletionExposeOnlyEvaluatorState()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local hover = responseWithId(out, 10).result
     assertContains(hover.contents.value, "comptime: \"4\"", "comptime result type")
@@ -742,7 +747,7 @@ function M.comptimeHoverAndCompletionExposeOnlyEvaluatorState()
     assert(members.concat, "allowlisted library members remain available")
 end
 
-function M.comptimeTypeIntrinsicsCompleteOnTheirCanonicalNamespaces()
+function M.comptimeTypeIntrinsicsCompleteOnTheirCanonicalNamespaces(): nil
     local projectDir = makeDir()
     local path = projectDir .. "/main.nupp"
     local uri = fileUri(path)
@@ -787,7 +792,7 @@ function M.comptimeTypeIntrinsicsCompleteOnTheirCanonicalNamespaces()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local members = {}
     for _, item in ipairs(responseWithId(out, 10).result) do
@@ -820,7 +825,7 @@ function M.comptimeTypeIntrinsicsCompleteOnTheirCanonicalNamespaces()
     )
 end
 
-function M.queuedRequestsCanBeCancelledWhileComptimeIsInFlight()
+function M.queuedRequestsCanBeCancelledWhileComptimeIsInFlight(): nil
     local projectDir = makeDir()
     local path = projectDir .. "/main.nupp"
     local uri = fileUri(path)
@@ -845,7 +850,7 @@ function M.queuedRequestsCanBeCancelledWhileComptimeIsInFlight()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
     assert(responseWithId(out, 10).error.code == -32800, "queued request is answered as cancelled")
 end
 
@@ -853,7 +858,7 @@ end
 -- than waiting it out. References run over every project file that spells the
 -- name, so the answer is made of module checks, and each one is a point the
 -- session can be told to stop at.
-function M.compilerWorkStopsAtACheckpointWhenTheRequestIsCancelled()
+function M.compilerWorkStopsAtACheckpointWhenTheRequestIsCancelled(): nil
     local dir = projectUsingShared()
     local uri = fileUri(dir .. "/shared.nupp")
     local host = stubHost()
@@ -865,7 +870,7 @@ function M.compilerWorkStopsAtACheckpointWhenTheRequestIsCancelled()
         params = {textDocument = {uri = uri, languageId = "nupp", version = 1, text = SHARED}}
     })
 
-    local function references(id)
+    local function references(id: any): ...any
         client.dispatch({
             jsonrpc = "2.0",
             id = id,
@@ -882,7 +887,7 @@ function M.compilerWorkStopsAtACheckpointWhenTheRequestIsCancelled()
     local cancelled = references(10)
     host.onPump = nil
     local completed = references(11)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 
     assert(
         cancelled.error and cancelled.error.code == -32800,
@@ -898,7 +903,7 @@ end
 -- stale: its positions are measured against text the client has already
 -- replaced. The protocol has a code for exactly that, and the client asks
 -- again against the text it now has.
-function M.anAnswerOvertakenByAnEditIsDiscarded()
+function M.anAnswerOvertakenByAnEditIsDiscarded(): nil
     local dir = projectUsingShared()
     local uri = fileUri(dir .. "/shared.nupp")
     local host = stubHost()
@@ -911,7 +916,7 @@ function M.anAnswerOvertakenByAnEditIsDiscarded()
         params = {textDocument = {uri = uri, languageId = "nupp", version = 1, text = SHARED}}
     })
 
-    local function references(id)
+    local function references(id: any): ...any
         client.dispatch({
             jsonrpc = "2.0",
             id = id,
@@ -928,7 +933,7 @@ function M.anAnswerOvertakenByAnEditIsDiscarded()
     local overtaken = references(10)
     host.onPump = nil
     local current = references(11)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 
     assert(
         overtaken.error and overtaken.error.code == -32801,
@@ -943,7 +948,7 @@ end
 -- The name of a `local function` is where a reader hovers first, and it names
 -- the same function every call of it does. The checker leaves a placeholder on
 -- that one token before the body is checked; the answer is the declaration's.
-function M.hoverOnALocalFunctionNameShowsItsSignature()
+function M.hoverOnALocalFunctionNameShowsItsSignature(): nil
     local projectDir = makeDir()
     local uri = fileUri(projectDir .. "/main.nupp")
     local source = "local function greet(name: string): string\n    return \"hi \" .. name\nend\n\n"
@@ -979,7 +984,7 @@ function M.hoverOnALocalFunctionNameShowsItsSignature()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local signature = "function(name: string): string"
     assertContains(responseWithId(out, 10).result.contents.value, signature, "hover on the declaration")
@@ -987,7 +992,7 @@ function M.hoverOnALocalFunctionNameShowsItsSignature()
     test.eq(responseWithId(out, 12).result.type, signature)
 end
 
-function M.hoverAndInspectExposeAutomaticCleanup()
+function M.hoverAndInspectExposeAutomaticCleanup(): nil
     local projectDir = makeDir()
     local path = projectDir .. "/owner.nupp"
     local uri = fileUri(path)
@@ -1034,7 +1039,7 @@ function M.hoverAndInspectExposeAutomaticCleanup()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local hover = responseWithId(out, 10).result
     assertContains(hover.contents.value, "handle: Handle", "hover leads with the ordinary representation")
@@ -1059,10 +1064,10 @@ function M.hoverAndInspectExposeAutomaticCleanup()
     )
 end
 
-function M.republishesDependentDiagnostics()
+function M.republishesDependentDiagnostics(): nil
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(require("nupp.compiler.fs").mkdir(projectDir))
+    assert(loader("nupp.compiler.fs").mkdir(projectDir))
     local modelUri = fileUri(projectDir .. "/model.nupp")
     local consumerUri = fileUri(projectDir .. "/consumer.nupp")
     local consumer = table.concat(
@@ -1116,7 +1121,7 @@ function M.republishesDependentDiagnostics()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local diagnostics = diagnosticsFor(out, consumerUri)
     assert(#diagnostics == 3, "consumer diagnostics published on open and two interface changes")
@@ -1125,7 +1130,7 @@ function M.republishesDependentDiagnostics()
     assert(#diagnostics[3] == 0, "dependent diagnostic clears when export is restored")
 end
 
-function M.diagnosticsLifecycle()
+function M.diagnosticsLifecycle(): nil
     local root = scratchRoot()
     local uri = fileUri(root .. "/lifecycle-demo.nupp")
     local out = runStdioSession({
@@ -1178,7 +1183,7 @@ end
 -- URI is one folder. Counted as two, every module was provided by two files and
 -- the first diagnostic anywhere was NUPP1002. The URI is the directory's real
 -- path, which is what the server's working directory resolves `.` to.
-function M.theLaunchRootAndTheClientFolderAreOneFolder()
+function M.theLaunchRootAndTheClientFolderAreOneFolder(): nil
     local made = makeDir()
     -- Git Bash's `pwd -P` prints an MSYS path (/c/...) that io.open cannot open;
     -- `pwd -W` prints the Windows one, and fails elsewhere.
@@ -1211,13 +1216,13 @@ function M.theLaunchRootAndTheClientFolderAreOneFolder()
         input[#input + 1] = frame(message)
     end
     local out = inlsp.serve(".", {table.concat(input)}, {cwd = dir})
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
     local published = diagnosticsFor(out, uri)
     assert(#published > 0, "diagnostics published for the opened file:\n" .. out)
     assert(#published[#published] == 0, "one folder, no duplicate providers:\n" .. json.encode(published[#published]))
 end
 
-function M.syntaxErrorsPublished()
+function M.syntaxErrorsPublished(): nil
     local uri = fileUri(scratchRoot() .. "/broken.nupp")
     local out = runSession({
         {jsonrpc = "2.0", id = 1, method = "initialize", params = {}},
@@ -1242,7 +1247,7 @@ end
 -- `/tmp/demo.nupp` against a session rooted at this repository, and paid for
 -- the repository to say so. The contract is worth keeping and the price is not,
 -- so it is asserted here on purpose against two small directories.
-function M.aDocumentOutsideTheWorkspaceIsStillChecked()
+function M.aDocumentOutsideTheWorkspaceIsStillChecked(): nil
     local outside = makeDir()
     local uri = fileUri(outside .. "/stray.nupp")
     local out = runSession({
@@ -1270,7 +1275,7 @@ function M.aDocumentOutsideTheWorkspaceIsStillChecked()
         {jsonrpc = "2.0", id = 2, method = "shutdown"},
         {jsonrpc = "2.0", method = "exit"},
     })
-    require("helpers.scratchdir").remove(outside)
+    loader("helpers.scratchdir").remove(outside)
 
     local published = diagnosticsFor(out, uri)
     assert(#published >= 2, "a document outside the workspace is published at all: " .. tostring(#published))
@@ -1281,7 +1286,7 @@ function M.aDocumentOutsideTheWorkspaceIsStillChecked()
     assert(#published[#published] == 0, "and rechecked when it changes")
 end
 
-function M.crossFileDiagnosticsPublishRelatedInformation()
+function M.crossFileDiagnosticsPublishRelatedInformation(): nil
     local projectDir = makeDir()
     writeInto(projectDir, "nupp.lua", 'return {include = {"."}}\n')
     writeInto(projectDir, "a.nupp", "global record Shared end\n")
@@ -1313,10 +1318,10 @@ function M.crossFileDiagnosticsPublishRelatedInformation()
     assert(diagnostic and diagnostic.code == "NUPP2102", "ambiguous type is published")
     assert(#(diagnostic.relatedInformation or {}) == 2, "both declarations reach LSP related information")
     assert(diagnostic.message:find("help:", 1, true), "LSP message preserves repair help")
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 end
 
-function M.definitionLocations()
+function M.definitionLocations(): nil
     local uri = fileUri(scratchRoot() .. "/definition-demo.nupp")
     local source = table.concat(
         {
@@ -1336,7 +1341,9 @@ function M.definitionLocations()
         },
         "\n"
     )
-    local messages = {
+    local messages: {
+        any
+    } = {
         {jsonrpc = "2.0", id = 1, method = "initialize", params = {}},
         {
             jsonrpc = "2.0",
@@ -1344,7 +1351,9 @@ function M.definitionLocations()
             params = {textDocument = {uri = uri, languageId = "nupp", version = 1, text = source}}
         },
     }
-    local requests = {
+    local requests: {
+        any
+    } = {
         {id = 10, line = 3, character = 10, wantLine = 0, wantChar = 13},
         {id = 11, line = 5, character = 10, wantLine = 4, wantChar = 22},
         {id = 12, line = 5, character = 12, wantLine = 1, wantChar = 3},
@@ -1377,7 +1386,7 @@ function M.definitionLocations()
     end
 end
 
-function M.countedByReferencesThePhysicalCountParameter()
+function M.countedByReferencesThePhysicalCountParameter(): nil
     local root = scratchRoot()
     local uri = fileUri(root .. "/counted-by-demo.nupp")
     local source = table.concat(
@@ -1421,7 +1430,7 @@ function M.countedByReferencesThePhysicalCountParameter()
     )
 end
 
-function M.renamingAnUnaliasedBindingPatternPreservesItsField()
+function M.renamingAnUnaliasedBindingPatternPreservesItsField(): nil
     local root = scratchRoot()
     local uri = fileUri(root .. "/binding-pattern-rename.nupp")
     local source = table.concat(
@@ -1465,7 +1474,7 @@ function M.renamingAnUnaliasedBindingPatternPreservesItsField()
     assert(replacements.horizontal, "the local use takes the new name")
 end
 
-function M.languageFeaturesAndCdefTooling()
+function M.languageFeaturesAndCdefTooling(): nil
     local root = scratchRoot()
     local uri = fileUri(root .. "/tooling-demo.nupp")
     local formatUri = fileUri(root .. "/format-demo.nupp")
@@ -1487,7 +1496,9 @@ function M.languageFeaturesAndCdefTooling()
         },
         "\n"
     )
-    local messages = {
+    local messages: {
+        any
+    } = {
         {jsonrpc = "2.0", id = 1, method = "initialize", params = {}},
         {
             jsonrpc = "2.0",
@@ -1639,8 +1650,8 @@ end
 -- Opens each source in one session and decodes its full semantic tokens: for
 -- every document, the kind named at each `line:character` and the lines that
 -- carry any token at all.
-local function semanticTokensOf(documents)
-    local messages = {{jsonrpc = "2.0", id = 1, method = "initialize", params = {}}}
+local function semanticTokensOf(documents: any): any
+    local messages: {any} = {{jsonrpc = "2.0", id = 1, method = "initialize", params = {}}}
     for index, document in ipairs(documents) do
         local uri = fileUri(scratchRoot() .. "/" .. document.name)
         messages[
@@ -1682,7 +1693,7 @@ end
 
 -- Contextual keywords, annotations and comments, each where a TextMate grammar
 -- cannot tell them apart from the identifiers and text around them.
-function M.keywordsAnnotationsAndCommentsHaveTheirSemanticKinds()
+function M.keywordsAnnotationsAndCommentsHaveTheirSemanticKinds(): nil
     local decoded = semanticTokensOf({
         {
             name = "contracts.nupp",
@@ -1805,7 +1816,7 @@ function M.keywordsAnnotationsAndCommentsHaveTheirSemanticKinds()
     end
 end
 
-function M.packBindersHaveTypeParameterEditorSemantics()
+function M.packBindersHaveTypeParameterEditorSemantics(): nil
     local root = scratchRoot()
     local uri = fileUri(root .. "/pack-tooling.nupp")
     local source = "local function forward<A...>(...: A...): A... return ... end\n"
@@ -1875,7 +1886,7 @@ function M.packBindersHaveTypeParameterEditorSemantics()
     )
 end
 
-function M.constEditorSemantics()
+function M.constEditorSemantics(): nil
     local uri = fileUri(scratchRoot() .. "/const-demo.nupp")
     local source = "const answer: integer = 42\nlocal copy = answer\n"
     local out = runSession({
@@ -1919,7 +1930,7 @@ function M.constEditorSemantics()
     assert(semanticAt["1:13"].modifiers == 2, "const use is readonly")
 end
 
-function M.deprecatedApisReachHoverCompletionAndSemanticTokens()
+function M.deprecatedApisReachHoverCompletionAndSemanticTokens(): nil
     local uri = fileUri(scratchRoot() .. "/deprecated-demo.nupp")
     local source = table.concat(
         {
@@ -1958,7 +1969,7 @@ function M.deprecatedApisReachHoverCompletionAndSemanticTokens()
     assertContains(hover.contents.value, "**Deprecated.** kept for compatibility", "deprecated hover reason")
     assertContains(hover.contents.value, "Use `current` instead.", "deprecated hover replacement")
 
-    local legacy
+    local legacy: any
     for _, item in ipairs(responseWithId(out, 11).result) do
         if item.label == "legacy" then
             legacy = item
@@ -1987,8 +1998,10 @@ end
 -- same holds for an expression annotation and, one level down, for a built-in
 -- annotation's own member (`value` on `@syntax`), which has no field declaration
 -- either.
-function M.builtinAnnotationHoverLinksToDocsWithNoFabricatedDefinition()
-    local cases = {
+function M.builtinAnnotationHoverLinksToDocsWithNoFabricatedDefinition(): nil
+    local cases: {
+        any
+    } = {
         {
             name = "gpu-demo.nupp",
             source = "@gpu\nlocal function double(x: integer): integer\n    return x * 2\nend\nreturn double\n",
@@ -2011,7 +2024,7 @@ function M.builtinAnnotationHoverLinksToDocsWithNoFabricatedDefinition()
             link = "https://nupp.org/api#annotation-syntax",
         },
     }
-    local messages = {{jsonrpc = "2.0", id = 1, method = "initialize", params = {}}}
+    local messages: {any} = {{jsonrpc = "2.0", id = 1, method = "initialize", params = {}}}
     for index, case in ipairs(cases) do
         local uri = fileUri(scratchRoot() .. "/" .. case.name)
         local at = {textDocument = {uri = uri}, position = case.position}
@@ -2046,7 +2059,7 @@ function M.builtinAnnotationHoverLinksToDocsWithNoFabricatedDefinition()
     end
 end
 
-function M.annotationTypeReferencesHaveDefinitions()
+function M.annotationTypeReferencesHaveDefinitions(): nil
     local uri = fileUri(scratchRoot() .. "/annotation-ref-demo.nupp")
     local source = table.concat(
         {
@@ -2087,7 +2100,7 @@ function M.annotationTypeReferencesHaveDefinitions()
     )
 end
 
-function M.namedTerminalsHaveDefinitions()
+function M.namedTerminalsHaveDefinitions(): nil
     local uri = fileUri(scratchRoot() .. "/own-ref-demo.nupp")
     local source = table.concat(
         {
@@ -2129,10 +2142,10 @@ end
 -- and its docblock comes back on hover. A docblock sits on the token that opens
 -- the declaration, not on the name a definition points at, so hover has to read
 -- that file's tokens rather than the ones of the document being edited.
-function M.qualifiedMembersNavigateAcrossFiles()
+function M.qualifiedMembersNavigateAcrossFiles(): nil
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(require("nupp.compiler.fs").mkdir(projectDir))
+    assert(loader("nupp.compiler.fs").mkdir(projectDir))
     local shapesPath = projectDir .. "/shapes.nupp"
     local shapes = table.concat(
         {
@@ -2180,7 +2193,7 @@ function M.qualifiedMembersNavigateAcrossFiles()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local location = responseWithId(out, 10).result
     assert(location, "qualified member definition missing")
@@ -2199,10 +2212,10 @@ end
 -- A build refuses a module used without requiring it, because the program does
 -- not work. An editor says the same thing more quietly: a file being typed into
 -- is half-written, and the require is usually the next thing the author adds.
-function M.reportsAMissingRequireGentlyWhileEditing()
+function M.reportsAMissingRequireGentlyWhileEditing(): nil
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(require("nupp.compiler.fs").mkdir(projectDir))
+    assert(loader("nupp.compiler.fs").mkdir(projectDir))
     local modPath = projectDir .. "/mathutil.nupp"
     local modFile = assert(io.open(modPath, "wb"))
     modFile:write(
@@ -2233,7 +2246,7 @@ function M.reportsAMissingRequireGentlyWhileEditing()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local published = diagnosticsFor(out, uri)
     local last = published[#published]
@@ -2245,10 +2258,10 @@ end
 
 -- Renaming a member renames the member, not the table it sits on: the edits
 -- land on the last segment at the declaration and at every use of it.
-function M.renamesTheMemberAndNotItsTable()
+function M.renamesTheMemberAndNotItsTable(): nil
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(require("nupp.compiler.fs").mkdir(projectDir))
+    assert(loader("nupp.compiler.fs").mkdir(projectDir))
     local uri = fileUri(projectDir .. "/shapes.nupp")
     local source = "local shapes = {}\n\nrecord shapes.Point\n   x: number\nend\n"
         .. "\nlocal p: shapes.Point = shapes.Point(x = 1)\n\nreturn shapes\n"
@@ -2272,7 +2285,7 @@ function M.renamesTheMemberAndNotItsTable()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local edits = responseWithId(out, 10).result.changes[uri]
     assert(edits and #edits > 0, "rename produced no edits")
@@ -2290,11 +2303,11 @@ end
 -- `first` to `second` below leaves both calls running the second function. Each
 -- such rename is refused; renames into a name bound only somewhere unrelated go
 -- through.
-function M.refusesARenameThatWouldRebindAName()
+function M.refusesARenameThatWouldRebindAName(): nil
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(require("nupp.compiler.fs").mkdir(projectDir))
-    local cases = {
+    assert(loader("nupp.compiler.fs").mkdir(projectDir))
+    local cases: {any} = {
         -- the later declaration captures the renamed one's use
         {
             name = "silent.nupp",
@@ -2346,7 +2359,7 @@ function M.refusesARenameThatWouldRebindAName()
             refused = false,
         },
     }
-    local messages = {{jsonrpc = "2.0", id = 1, method = "initialize", params = {}}}
+    local messages: {any} = {{jsonrpc = "2.0", id = 1, method = "initialize", params = {}}}
     for index, case in ipairs(cases) do
         case.uri = fileUri(projectDir .. "/" .. case.name)
         messages[
@@ -2372,7 +2385,7 @@ function M.refusesARenameThatWouldRebindAName()
     messages[#messages + 1] = {jsonrpc = "2.0", id = 2, method = "shutdown"}
     messages[#messages + 1] = {jsonrpc = "2.0", method = "exit"}
     local out = runSession(messages, projectDir)
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     for index, case in ipairs(cases) do
         local response = responseWithId(out, 10 + index)
@@ -2390,13 +2403,13 @@ end
 -- A rename reaches the project, not the tabs. A file that uses the symbol but
 -- is not open is still a file the rename has to edit: skipping it would leave
 -- the project broken with nothing said, which is worse than refusing outright.
-function M.renamesAcrossFilesTheEditorHasNotOpened()
+function M.renamesAcrossFilesTheEditorHasNotOpened(): nil
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(require("nupp.compiler.fs").mkdir(projectDir))
+    assert(loader("nupp.compiler.fs").mkdir(projectDir))
     local declaration = "global record Point\n   x: number\nend\n"
 
-    local function writeFile(name, text)
+    local function writeFile(name: any, text: any): any
         local file = assert(io.open(projectDir .. "/" .. name, "wb"))
         file:write(text)
         file:close()
@@ -2452,7 +2465,7 @@ function M.renamesAcrossFilesTheEditorHasNotOpened()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local edited = {}
     for uri, edits in pairs(responseWithId(out, 10).result.changes) do
@@ -2478,10 +2491,10 @@ end
 -- Renaming a name from the bundled prelude is refused rather than half-done:
 -- this session cannot rewrite where it is declared, so a rename could only
 -- reach the uses, and a rename that reaches only the uses breaks them.
-function M.refusesToRenameASymbolTheProjectDoesNotDeclare()
+function M.refusesToRenameASymbolTheProjectDoesNotDeclare(): nil
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(require("nupp.compiler.fs").mkdir(projectDir))
+    assert(loader("nupp.compiler.fs").mkdir(projectDir))
     local uri = fileUri(projectDir .. "/use.nupp")
     local source = "local text: string = tostring(1)\n"
     local out = runSession(
@@ -2509,7 +2522,7 @@ function M.refusesToRenameASymbolTheProjectDoesNotDeclare()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     assert(responseWithId(out, 10).error, "the rename is refused")
     assert(
@@ -2526,7 +2539,7 @@ end
 
 -- After a required module's dot: the types it declares and the plain members it
 -- carries, by the names they are written under there.
-function M.completionAfterAModuleDotOffersOnlyItsMembers()
+function M.completionAfterAModuleDotOffersOnlyItsMembers(): nil
     local projectDir = makeDir()
     writeInto(
         projectDir,
@@ -2589,7 +2602,7 @@ function M.completionAfterAModuleDotOffersOnlyItsMembers()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local labels, byName = {}, {}
     for _, item in ipairs(responseWithId(out, 10).result) do
@@ -2625,7 +2638,7 @@ end
 
 -- After a record's dot: its fields. After its colon, only what can be called,
 -- because a colon sends a message.
-function M.completionAfterAValueDotOffersItsFields()
+function M.completionAfterAValueDotOffersItsFields(): nil
     local projectDir = makeDir()
     local source = table.concat(
         {
@@ -2686,7 +2699,7 @@ function M.completionAfterAValueDotOffersItsFields()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local fields = {}
     for _, item in ipairs(responseWithId(out, 10).result) do
@@ -2705,7 +2718,7 @@ function M.completionAfterAValueDotOffersItsFields()
     assert(not sendable.x and not sendable.y, "and not the fields, which cannot be")
 end
 
-function M.completionFiltersLexicalScopesAndBuildsCallableSnippets()
+function M.completionFiltersLexicalScopesAndBuildsCallableSnippets(): nil
     local projectDir = makeDir()
     local source = table.concat(
         {
@@ -2737,7 +2750,7 @@ function M.completionFiltersLexicalScopesAndBuildsCallableSnippets()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local byName = {}
     for _, item in ipairs(responseWithId(out, 10).result) do
@@ -2749,7 +2762,7 @@ function M.completionFiltersLexicalScopesAndBuildsCallableSnippets()
     assert(byName.top.insertTextFormat == 2, "callable completion is not a snippet")
 end
 
-function M.completionOffersCdefMembersAndRequirePaths()
+function M.completionOffersCdefMembersAndRequirePaths(): nil
     local projectDir = makeDir()
     writeInto(projectDir, "lib/math.nupp", "return {}\n")
     local source = table.concat(
@@ -2798,7 +2811,7 @@ function M.completionOffersCdefMembersAndRequirePaths()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local cMembers = {}
     for _, item in ipairs(responseWithId(out, 10).result) do
@@ -2818,7 +2831,7 @@ end
 -- And only names a reader could write there: a member is reached through the
 -- table it was declared on, so its bare name is not one of them; in its own file
 -- it is offered as the path it was declared under, and elsewhere not at all.
-function M.completionInATypePositionOffersOnlyTypes()
+function M.completionInATypePositionOffersOnlyTypes(): nil
     local projectDir = makeDir()
     local source = table.concat(
         {
@@ -2876,7 +2889,7 @@ function M.completionInATypePositionOffersOnlyTypes()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local labels, seen = {}, {}
     for _, item in ipairs(responseWithId(out, 10).result) do
@@ -2908,17 +2921,17 @@ end
 -- definition could hang from — but it still means one place, and every request
 -- that asks where a name comes from has to say so.
 
-local function withFiles(files, callback)
+local function withFiles(files: any, callback: any): any
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(require("nupp.compiler.fs").mkdir(projectDir))
+    assert(loader("nupp.compiler.fs").mkdir(projectDir))
     for name, text in pairs(files) do
         local file = assert(io.open(projectDir .. "/" .. name, "wb"))
         file:write(text)
         file:close()
     end
     local ok, result = pcall(callback, projectDir)
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
     if not ok then
         error(result, 0)
     end
@@ -2949,9 +2962,9 @@ local UTIL = table.concat(
 -- most the module ever said about it. References and rename run over the
 -- project, the same way they do for a typed declaration: a use in a file nobody
 -- opened is a use the rename has to reach.
-function M.plainModuleMembersNavigateAndRenameAcrossTheProject()
+function M.plainModuleMembersNavigateAndRenameAcrossTheProject(): nil
     local use = 'local util = require("util")\n\nlocal y = util.double(3)\n'
-    local useUri = nil
+    local useUri: any = nil
     local out = withFiles(
         {
             ["util.nupp"] = UTIL,
@@ -3113,7 +3126,7 @@ end
 -- A second folder is part of the project the moment the client names it, and
 -- brings the include paths its own nupp.lua declares — a folder whose sources
 -- sit under `src` is unreadable without them.
-function M.initializeAdoptsTheClientsWorkspaceFolders()
+function M.initializeAdoptsTheClientsWorkspaceFolders(): nil
     local rootDir = makeDir()
     local otherDir = makeDir()
     writeInto(otherDir, "nupp.lua", 'return { include = { "src" } }\n')
@@ -3171,7 +3184,7 @@ end
 -- takes them back out. Both republish, because a file can be clean under one
 -- set of folders and not under another and the editor cannot know the ground
 -- moved.
-function M.workspaceFolderChangesAreAppliedToTheOpenSession()
+function M.workspaceFolderChangesAreAppliedToTheOpenSession(): nil
     local rootDir = makeDir()
     local otherDir = makeDir()
     writeInto(
@@ -3245,7 +3258,7 @@ end
 -- folders open in one window are two projects, so the same file must not be
 -- checked differently depending on which of them the server happened to be
 -- launched against.
-function M.eachFolderIsReadUnderItsOwnConfiguration()
+function M.eachFolderIsReadUnderItsOwnConfiguration(): nil
     local rootDir = makeDir()
     local otherDir = makeDir()
     writeInto(rootDir, "nupp.lua", 'return { lints = { exhaustiveness = "off" } }\n')
@@ -3299,7 +3312,7 @@ function M.eachFolderIsReadUnderItsOwnConfiguration()
     )
     os.execute("rm -rf '" .. rootDir .. "' '" .. otherDir .. "'")
 
-    local function codes(uri)
+    local function codes(uri: any): any
         local published = diagnosticsFor(out, uri)
         local found = {}
         for _, diagnostic in ipairs(published[#published] or {}) do
@@ -3316,7 +3329,7 @@ end
 -- Which folder answered travels with the answer. The same name can be declared
 -- in two projects and read under two configurations, and a caller comparing
 -- answers has to be able to tell them apart.
-function M.answersSayWhichFolderTheyCameFrom()
+function M.answersSayWhichFolderTheyCameFrom(): nil
     local rootDir = makeDir()
     local otherDir = makeDir()
     local source = "local other = {}\n\nrecord other.Only\n   n: integer\nend\n" .. "\nreturn other\n"
@@ -3369,7 +3382,7 @@ end
 
 -- A watched file created on disk joins the project, so a rename reaches it
 -- without the editor ever opening it.
-function M.watchedFileCreationJoinsTheProject()
+function M.watchedFileCreationJoinsTheProject(): nil
     local rootDir = makeDir()
     local declaration = "global record Point\n   x: number\nend\n"
     writeInto(rootDir, "model.nupp", declaration)
@@ -3405,7 +3418,7 @@ function M.watchedFileCreationJoinsTheProject()
         },
         rootDir
     )
-    require("helpers.scratchdir").remove(rootDir)
+    loader("helpers.scratchdir").remove(rootDir)
 
     assert(#responseWithId(out, 10).result == 0, "a file that does not exist yet is nobody's reference")
     assert(#responseWithId(out, 11).result == 1, "and once created it is a file the rename would have to edit")
@@ -3413,10 +3426,10 @@ end
 
 -- A watched file changed on disk is re-read, and an open dependent is
 -- rechecked against it rather than against the text the server first saw.
-function M.watchedFileChangeRechecksOpenDependents()
+function M.watchedFileChangeRechecksOpenDependents(): nil
     local rootDir = makeDir()
 
-    local function writeModel(typeName)
+    local function writeModel(typeName: any): any
         writeInto(
             rootDir,
             "model.nupp",
@@ -3451,7 +3464,7 @@ function M.watchedFileChangeRechecksOpenDependents()
         },
         rootDir
     )
-    require("helpers.scratchdir").remove(rootDir)
+    loader("helpers.scratchdir").remove(rootDir)
 
     local published = diagnosticsFor(out, uri)
     assert(#published >= 2, "the open dependent is republished")
@@ -3461,7 +3474,7 @@ end
 
 -- A watched file deleted leaves the project, and the module it provided stops
 -- resolving rather than resolving to a file that is gone.
-function M.watchedFileDeletionLeavesTheProject()
+function M.watchedFileDeletionLeavesTheProject(): nil
     local rootDir = makeDir()
     writeInto(
         rootDir,
@@ -3493,7 +3506,7 @@ function M.watchedFileDeletionLeavesTheProject()
         },
         rootDir
     )
-    require("helpers.scratchdir").remove(rootDir)
+    loader("helpers.scratchdir").remove(rootDir)
 
     local published = diagnosticsFor(out, uri)
     assert(#published >= 2, "the open dependent is republished")
@@ -3503,7 +3516,7 @@ end
 
 -- A watcher event about a file outside the project, or one with a URI the
 -- server cannot read, is ignored rather than crashing the session.
-function M.watchedFileEventsOutsideTheProjectAreIgnored()
+function M.watchedFileEventsOutsideTheProjectAreIgnored(): nil
     local rootDir = makeDir()
     local use = "local x: number = 1\nreturn x\n"
     writeInto(rootDir, "use.nupp", use)
@@ -3538,7 +3551,7 @@ function M.watchedFileEventsOutsideTheProjectAreIgnored()
         },
         rootDir
     )
-    require("helpers.scratchdir").remove(rootDir)
+    loader("helpers.scratchdir").remove(rootDir)
 
     assert(not responseWithId(out, 10).error, "the session survives events it has nothing to do with")
     local published = diagnosticsFor(out, uri)
@@ -3552,7 +3565,7 @@ end
 -- that costs the client every cursor, fold and mark in it to replace lines that
 -- came through untouched.
 
-local function decodeSemantic(data)
+local function decodeSemantic(data: any): any
     local tokens, line, character = {}, 0, 0
     for index = 1, #data, 5 do
         line = line + data[index]
@@ -3565,7 +3578,7 @@ end
 
 -- A delta says what changed, and applying it to what the client already had
 -- reproduces exactly what a full request would have answered.
-function M.semanticTokenDeltasDescribeOnlyWhatChanged()
+function M.semanticTokenDeltasDescribeOnlyWhatChanged(): nil
     local projectDir = makeDir()
     local before = "local a = 1\nlocal b = 2\nlocal c = 3\n"
     local after = "local a = 1\nlocal b = 22\nlocal c = 3\n"
@@ -3613,7 +3626,7 @@ function M.semanticTokenDeltasDescribeOnlyWhatChanged()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local first = responseWithId(out, 10).result
     assert(first.resultId == "1", "the first answer is a revision to ask about")
@@ -3654,7 +3667,7 @@ end
 -- A range request answers for the lines asked about, encoded as its own list:
 -- the protocol counts each token from the one before it, so a slice of an
 -- encoded answer is not the answer for a slice.
-function M.semanticTokensForARangeAreEncodedFromTheRange()
+function M.semanticTokensForARangeAreEncodedFromTheRange(): nil
     local projectDir = makeDir()
     local source = "local a = 1\nlocal b = 2\nlocal c = 3\nlocal d = 4\n"
     local uri = fileUri(projectDir .. "/lines.nupp")
@@ -3680,7 +3693,7 @@ function M.semanticTokensForARangeAreEncodedFromTheRange()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local tokens = decodeSemantic(responseWithId(out, 10).result.data)
     assert(#tokens > 0, "the range has tokens in it")
@@ -3696,7 +3709,7 @@ end
 -- Formatting answers with the lines that changed. Two edits far apart stay two
 -- edits: a client applying one whole-document rewrite loses everything it knows
 -- about the lines between them.
-function M.formattingAnswersWithTheLinesThatChanged()
+function M.formattingAnswersWithTheLinesThatChanged(): nil
     local projectDir = makeDir()
     local lines = {"local a   = 1"}
     for _ = 1, 12 do
@@ -3735,7 +3748,7 @@ function M.formattingAnswersWithTheLinesThatChanged()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local edits = responseWithId(out, 10).result
     assert(#edits == 2, "two lines changed far apart, so two edits: " .. tostring(#edits))
@@ -3755,7 +3768,7 @@ end
 
 -- Format-on-save uses the same formatter as `nupp fmt`, so a manifest that
 -- turns method-call parenthesization off reaches the editor too.
-function M.formattingHonorsAManifestThatTurnsMethodParensOff()
+function M.formattingHonorsAManifestThatTurnsMethodParensOff(): nil
     local projectDir = makeDir()
     writeInto(projectDir, "nupp.lua", 'return { fmt = { methodParens = false } }\n')
     local source = "obj:m{a = 1}\n"
@@ -3779,7 +3792,7 @@ function M.formattingHonorsAManifestThatTurnsMethodParensOff()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local edits = responseWithId(out, 10).result
     assert(#edits == 0, "the manifest's default leaves the sugar formatted, so nothing to edit")
@@ -3788,7 +3801,7 @@ end
 -- A whole-document formatter cannot reformat half a run of lines, so a run
 -- reaching past the selection is not offered: formatting a selection must not
 -- rewrite the lines around it.
-function M.rangeFormattingRefusesEditsThatReachPastTheSelection()
+function M.rangeFormattingRefusesEditsThatReachPastTheSelection(): nil
     local projectDir = makeDir()
     local source = "local a   = 1\nlocal b   = 2\n"
     local uri = fileUri(projectDir .. "/pair.nupp")
@@ -3827,7 +3840,7 @@ function M.rangeFormattingRefusesEditsThatReachPastTheSelection()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     assert(#responseWithId(out, 10).result == 0, "a run reaching past the selection is not offered")
     assert(#responseWithId(out, 11).result == 1, "and is offered once the selection covers it")
@@ -3867,11 +3880,13 @@ local OUTLINE = table.concat(
     "\n"
 ) .. "\n"
 
-local function outlineSession(requests, drive)
+local function outlineSession(requests: any, drive: any): any
     local projectDir = makeDir()
     writeInto(projectDir, "shapes.nupp", OUTLINE)
     local uri = fileUri(projectDir .. "/shapes.nupp")
-    local messages = {
+    local messages: {
+        any
+    } = {
         {jsonrpc = "2.0", id = 1, method = "initialize", params = {}},
         {
             jsonrpc = "2.0",
@@ -3885,14 +3900,14 @@ local function outlineSession(requests, drive)
     messages[#messages + 1] = {jsonrpc = "2.0", id = 2, method = "shutdown"}
     messages[#messages + 1] = {jsonrpc = "2.0", method = "exit"}
     local out = (drive or runSession)(messages, projectDir)
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     return out
 end
 
 -- Every declaration, under the name a reader would search for: a qualified one
 -- is its path, because `Point` alone is not what the file calls it.
-function M.documentSymbolsOutlineWhatTheFileDeclares()
+function M.documentSymbolsOutlineWhatTheFileDeclares(): nil
     local out = outlineSession(function(uri)
         return {
             {jsonrpc = "2.0", id = 10, method = "textDocument/documentSymbol", params = {textDocument = {uri = uri}}}
@@ -3925,7 +3940,7 @@ end
 -- functions are rarely exported declarations: a `local function` returned in a
 -- table, or a `function m.f` member. A search that names one finds it in any
 -- project file that spells it.
-function M.workspaceSymbolsFindDeclarationsAcrossTheProject()
+function M.workspaceSymbolsFindDeclarationsAcrossTheProject(): nil
     local projectDir = makeDir()
     writeInto(projectDir, "shapes.nupp", OUTLINE)
     writeInto(
@@ -3954,7 +3969,7 @@ function M.workspaceSymbolsFindDeclarationsAcrossTheProject()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local found = {}
     for _, symbol in ipairs(responseWithId(out, 10).result) do
@@ -3981,7 +3996,7 @@ end
 
 -- Highlighting a name marks every occurrence of that one binding in this file,
 -- and nothing that merely spells the same.
-function M.documentHighlightsMarkOneBinding()
+function M.documentHighlightsMarkOneBinding(): nil
     local out = outlineSession(function(uri)
         return {
             {
@@ -4002,7 +4017,7 @@ end
 
 -- A block folds from where it opens to the line before it closes, so a
 -- collapsed block still reads as a block rather than as a missing one.
-function M.foldingRangesCoverBlocks()
+function M.foldingRangesCoverBlocks(): nil
     local out = outlineSession(function(uri)
         return {{jsonrpc = "2.0", id = 10, method = "textDocument/foldingRange", params = {textDocument = {uri = uri}}}}
     end)
@@ -4018,7 +4033,7 @@ end
 
 -- Expanding a selection walks back up the tree, each range containing the one
 -- it came from.
-function M.selectionRangesExpandOutward()
+function M.selectionRangesExpandOutward(): nil
     local out = outlineSession(function(uri)
         return {
             {
@@ -4047,7 +4062,7 @@ function M.selectionRangesExpandOutward()
 end
 
 -- The input relay may observe cancellation before the queued request reaches dispatch.
-function M.cancellationBeforeAQueuedRequestPreventsItsWork()
+function M.cancellationBeforeAQueuedRequestPreventsItsWork(): nil
     local out = outlineSession(
         function(uri)
             return {
@@ -4073,14 +4088,14 @@ end
 
 -- Code actions ---------------------------------------------------------------
 
-local function tempProject()
+local function tempProject(): any
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(require("nupp.compiler.fs").mkdir(projectDir))
+    assert(loader("nupp.compiler.fs").mkdir(projectDir))
     return projectDir
 end
 
-local function writeFile(path, text)
+local function writeFile(path: any, text: any): any
     local file = assert(io.open(path, "wb"))
     file:write(text)
     file:close()
@@ -4088,7 +4103,7 @@ end
 
 -- Where `needle` starts, so a test says what it is pointing at instead of
 -- counting lines that move whenever the fixture around them does.
-local function positionOf(source, needle)
+local function positionOf(source: any, needle: any): any
     local at = assert(source:find(needle, 1, true), "fixture has no " .. needle)
     local line, from = 0, 1
     while true do
@@ -4102,7 +4117,10 @@ local function positionOf(source, needle)
     return {line = line, character = at - from}
 end
 
-local function offsetAt(text, position)
+local function offsetAt(text: string, position: {
+    line: integer,
+    character: integer
+}): number
     local offset, line = 1, 0
     while line < position.line do
         local newline = text:find("\n", offset, true)
@@ -4115,7 +4133,7 @@ local function offsetAt(text, position)
     return offset + position.character
 end
 
-function M.generatedMembersHaveEditorIdentityAndProvenance()
+function M.generatedMembersHaveEditorIdentityAndProvenance(): nil
     local projectDir = tempProject()
     local providerFile = assert(io.open(HERE .. "/fixtures/deriveeditor.nupp", "rb"))
     local providerSource = providerFile:read("*a")
@@ -4137,7 +4155,7 @@ return inspected, kind, fields, shown
     writeFile(projectDir .. "/model.nupp", source)
     local uri = fileUri(projectDir .. "/model.nupp")
 
-    local function at(needle, advance)
+    local function at(needle: any, advance: any): any
         local position = positionOf(source, needle)
         position.character = position.character + (advance or 0)
         return position
@@ -4221,7 +4239,7 @@ return inspected, kind, fields, shown
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local hoverResponse = responseWithId(out, 10)
     assert(hoverResponse.result, "generated hover failed: " .. json.encode(hoverResponse))
@@ -4258,7 +4276,7 @@ return inspected, kind, fields, shown
     assert(instance.debug and instance.inspect, "instance completion offers generated instance members")
     assertContains(static.kind.documentation, "@derive(provider.derive)", "completion provenance")
 
-    local model
+    local model: any
     for _, symbol in ipairs(responseWithId(out, 18).result) do
         if symbol.name == "Model" then
             model = symbol
@@ -4291,7 +4309,7 @@ end
 -- Applies one action's edits to `source`. Every edit is measured against the
 -- original document, so applying them back to front needs no bookkeeping —
 -- which is also the property that makes the edits safe to hand a client.
-local function applied(source, action, uri)
+local function applied(source: any, action: any, uri: any): ...any
     local edits = {}
     for _, edit in ipairs(action.edit.changes[uri]) do
         edits[#edits + 1] = edit
@@ -4310,7 +4328,7 @@ local function applied(source, action, uri)
     return text
 end
 
-local function actionNamed(actions, title)
+local function actionNamed(actions: any, title: any): any
     for _, action in ipairs(actions or {}) do
         if action.title == title then
             return action
@@ -4326,10 +4344,18 @@ end
 -- Opens `source`, asks for the code actions at one position, then reopens the
 -- document with a chosen action applied so its diagnostics can be asserted. A
 -- rewrite that leaves the file checking clean is the only proof that matters.
-local function codeActionSession(projectDir, name, source, position, applyTitle)
+local function codeActionSession(
+    projectDir: any,
+    name: any,
+    source: any,
+    position: any,
+    applyTitle: any
+): (any, any, any, any)
     local path = projectDir .. "/" .. name
     local uri = fileUri(path)
-    local messages = {
+    local messages: {
+        any
+    } = {
         {jsonrpc = "2.0", id = 1, method = "initialize", params = {}},
         {
             jsonrpc = "2.0",
@@ -4376,7 +4402,7 @@ local function codeActionSession(projectDir, name, source, position, applyTitle)
     return actions, uri, rewritten, published[#published]
 end
 
-function M.codeActionConvertsAPlainModuleTable()
+function M.codeActionConvertsAPlainModuleTable(): nil
     local source = "module sample\nlocal api = {}\nfunction api.answer(): integer return 42 end\nexport = api\n"
     local actions = codeActionSession(scratchRoot(), "sample.nupp", source, {line = 0, character = 0})
     local action = actionNamed(actions, "Convert module table to direct exports")
@@ -4386,7 +4412,7 @@ function M.codeActionConvertsAPlainModuleTable()
     assert(not rewritten:find("export =", 1, true))
 end
 
-function M.codeActionRewritesElseIf()
+function M.codeActionRewritesElseIf(): nil
     local projectDir = tempProject()
     local source = table.concat(
         {
@@ -4413,7 +4439,7 @@ function M.codeActionRewritesElseIf()
         positionOf(source, "else -- try"),
         "write `elseif`"
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     assert(#actions == 1, "the nested branch has one direct rewrite")
     assert(actions[1].kind == "quickfix", "the rewrite is a diagnostic quick fix")
@@ -4428,10 +4454,10 @@ end
 
 -- Formatting leaves module paths alone; the `inline-module-path` lint's fix is
 -- where an editor gets the import, offered at any one of the paths it rewrites.
-function M.codeActionImportsInlineModulePaths()
+function M.codeActionImportsInlineModulePaths(): nil
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
-    assert(require("nupp.compiler.fs").mkdir(projectDir .. "/app"))
+    assert(loader("nupp.compiler.fs").mkdir(projectDir .. "/app"))
     writeFile(
         projectDir .. "/app/files.nupp",
         "module app.files\n\nexport function read(path: string): string\n    return path\nend\n"
@@ -4444,7 +4470,7 @@ function M.codeActionImportsInlineModulePaths()
         positionOf(source, 'app.files.read("b")'),
         "import module paths"
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     assert(#actions == 1 and actions[1].kind == "quickfix", "one quick fix for the path under the cursor")
     assert(actions[1].diagnostics[1].code == "NUPP2520", "the action carries the lint's diagnostic")
@@ -4460,7 +4486,7 @@ end
 -- Lua would have made it a global. Every way out the message names is a fix,
 -- and none of them is preferred over the others: which one is right is what
 -- the author knows and the checker does not.
-function M.codeActionOffersEveryVisibilityADeclarationCouldHave()
+function M.codeActionOffersEveryVisibilityADeclarationCouldHave(): nil
     local projectDir = tempProject()
     local source = "--- A module of shapes.\nlocal shapes = {}\n\n"
         .. "record Point\n    x: number\nend\n\nreturn shapes\n"
@@ -4471,7 +4497,7 @@ function M.codeActionOffersEveryVisibilityADeclarationCouldHave()
         {line = 3, character = 8},
         "attach it to shapes"
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     local titles = {}
     for _, action in ipairs(actions) do
@@ -4494,7 +4520,7 @@ end
 -- A qualified name that also carries a modifier says where it lives twice.
 -- Dropping the modifier is the fix; dropping the table instead would move the
 -- declaration, which is a different program, so it is not offered as an edit.
-function M.codeActionDropsTheModifierThatSaysItTwice()
+function M.codeActionDropsTheModifierThatSaysItTwice(): nil
     local projectDir = tempProject()
     local source = "local shapes = {}\n\nlocal record shapes.Point\n" .. "    x: number\nend\n\nreturn shapes\n"
     local actions, _, rewritten, diagnostics = codeActionSession(
@@ -4504,7 +4530,7 @@ function M.codeActionDropsTheModifierThatSaysItTwice()
         positionOf(source, "Point"),
         "drop `local`"
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     assert(#actions == 1, "one fix, and it is not a choice between two programs")
     assert(actions[1].diagnostics[1].code == "NUPP2119", "the fix carries the diagnostic it discharges")
@@ -4515,7 +4541,7 @@ end
 -- The fix for a module used without requiring it writes the require where the
 -- file already keeps them, not above the header comment the first statement
 -- carries as trivia.
-function M.codeActionAddsTheMissingRequire()
+function M.codeActionAddsTheMissingRequire(): nil
     local projectDir = tempProject()
     writeFile(
         projectDir .. "/mathutil.nupp",
@@ -4532,7 +4558,7 @@ function M.codeActionAddsTheMissingRequire()
         {line = 3, character = 20},
         "require(\"mathutil\")"
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     assert(#actions == 1, "one module of that name, one fix")
     assert(actions[1].diagnostics[1].code == "NUPP2120", "the fix carries the diagnostic it discharges")
@@ -4547,7 +4573,7 @@ end
 
 -- An unqualified type name a project module exports is spelled through that
 -- module. When the file already requires it, qualifying is the whole edit.
-function M.codeActionQualifiesATypeThroughItsModule()
+function M.codeActionQualifiesATypeThroughItsModule(): nil
     local projectDir = tempProject()
     writeFile(
         projectDir .. "/shapes.nupp",
@@ -4561,7 +4587,7 @@ function M.codeActionQualifiesATypeThroughItsModule()
         {line = 2, character = 10},
         "use geometry.Point"
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     assert(#actions == 1, "the module is already required, so there is one fix")
     assert(actions[1].diagnostics[1].code == "NUPP2101", "the fix carries the diagnostic it discharges")
@@ -4571,7 +4597,7 @@ end
 
 -- When nothing requires the module yet, qualifying and requiring are one fix:
 -- either edit alone leaves the file broken.
-function M.codeActionRequiresAndQualifiesTogether()
+function M.codeActionRequiresAndQualifiesTogether(): nil
     local projectDir = tempProject()
     writeFile(
         projectDir .. "/shapes.nupp",
@@ -4585,7 +4611,7 @@ function M.codeActionRequiresAndQualifiesTogether()
         {line = 0, character = 10},
         "require(\"shapes\") and use shapes.Point"
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     assert(
         #actions == 1 and #actions[1].edit.changes[uri] == 2,
@@ -4599,7 +4625,7 @@ end
 -- What a client is told at `initialize` before it has opened anything: it can
 -- send folder changes, it can ask for code actions of the kinds named before
 -- anything is wrong with a file, and it can ask for the artifacts listed.
-function M.initializeAdvertisesFoldersActionsAndArtifacts()
+function M.initializeAdvertisesFoldersActionsAndArtifacts(): nil
     local out = runSession({
         {jsonrpc = "2.0", id = 1, method = "initialize", params = {}},
         {jsonrpc = "2.0", id = 2, method = "shutdown"},
@@ -4649,7 +4675,14 @@ local ARTIFACT_SOURCE = table.concat(
 ) .. "\n"
 
 --- Opens `source` as `name` and asks one artifact question about it.
-local function artifactSession(projectDir, name, source, method, params, clientOptions)
+local function artifactSession(
+    projectDir: any,
+    name: any,
+    source: any,
+    method: any,
+    params: any,
+    clientOptions: any
+): (any, any, any)
     local uri = fileUri(projectDir .. "/" .. name)
     local request = {textDocument = {uri = uri}}
     for key, value in pairs(params or {}) do
@@ -4678,7 +4711,7 @@ end
 -- which is exactly what an editor still on an older extension would see. So the
 -- capability is the client's to ask for, by naming the command, and a client
 -- that said nothing gets none, even if it asks for them anyway.
-function M.codeLensesAreEmptyForAClientThatNamedNoCommand()
+function M.codeLensesAreEmptyForAClientThatNamedNoCommand(): nil
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
     local lenses, _, capabilities = artifactSession(
@@ -4688,18 +4721,18 @@ function M.codeLensesAreEmptyForAClientThatNamedNoCommand()
         "textDocument/codeLens",
         {}
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
     test.eq(capabilities.codeLensProvider, nil)
     test.eq(#lenses, 0)
 end
 
-function M.artifactDiscoveryNamesTheFunctionTheCursorIsIn()
+function M.artifactDiscoveryNamesTheFunctionTheCursorIsIn(): nil
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
     local result = artifactSession(projectDir, "inspect.nupp", ARTIFACT_SOURCE, "nupp/artifacts", {
         position = positionOf(ARTIFACT_SOURCE, "total = total")
     })
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
     local kinds = {}
     for _, entry in ipairs(result.artifacts) do
         kinds[entry.kind] = entry
@@ -4712,13 +4745,13 @@ end
 
 -- Outside any function there is still a file to inspect, so discovery answers
 -- with the kinds and no enclosing function rather than with nothing.
-function M.artifactDiscoveryOutsideAFunctionStillOffersTheFile()
+function M.artifactDiscoveryOutsideAFunctionStillOffersTheFile(): nil
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
     local result = artifactSession(projectDir, "outside.nupp", ARTIFACT_SOURCE, "nupp/artifacts", {
         position = positionOf(ARTIFACT_SOURCE, "return scale")
     })
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
     assert(#result.artifacts > 0, "the file's artifacts are still offered")
     test.eq(result["function"], nil)
 end
@@ -4726,11 +4759,11 @@ end
 -- The image maps its rows back to the source lines they came from. A client
 -- synchronizes a cursor on that mapping, so it is asserted here and not only
 -- documented.
-function M.theImageArtifactMapsItsRowsToSourceLines()
+function M.theImageArtifactMapsItsRowsToSourceLines(): nil
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
     local result = artifactSession(projectDir, "lowered.nupp", ARTIFACT_SOURCE, "nupp/artifact", {kind = "image"})
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
     assert(result.available, "the file lowers: " .. json.encode(result.unavailable or {}))
     test.eq(result.kind, "image")
     test.eq(result.languageId, "nupp-image")
@@ -4746,12 +4779,12 @@ end
 
 -- Resolution reads the buffer, not the file. The disk here says one thing and
 -- the editor another, and the artifact has to be the editor's.
-function M.artifactsLowerTheBufferRatherThanTheFileOnDisk()
+function M.artifactsLowerTheBufferRatherThanTheFileOnDisk(): nil
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
     writeFile(projectDir .. "/unsaved.nupp", "return 'onDisk'\n")
     local result = artifactSession(projectDir, "unsaved.nupp", "return 'inBuffer'\n", "nupp/artifact", {kind = "image"})
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
     assert(result.available, "the buffer lowers")
     assertContains(result.text, "inBuffer", "the buffer's text is what was lowered")
     assert(not result.text:find("onDisk", 1, true), "the file on disk is not what was lowered")
@@ -4759,7 +4792,7 @@ end
 
 -- The bytecode is the same lowering laid out against the buffer, so it reads the
 -- buffer too, and says which backend lowered it.
-function M.theBytecodeArtifactListsTheBufferOnTheCore()
+function M.theBytecodeArtifactListsTheBufferOnTheCore(): nil
     local projectDir = scratchdir.make()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
     writeFile(projectDir .. "/unsaved.nupp", "return 'onDisk'\n")
@@ -4779,24 +4812,24 @@ end
 
 -- A file that checks can still fail to lower, and a client that has to guess
 -- from an empty document shows an empty document.
-function M.anUnresolvableArtifactSaysWhyRatherThanComingBackEmpty()
+function M.anUnresolvableArtifactSaysWhyRatherThanComingBackEmpty(): nil
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
     local result = artifactSession(projectDir, "broken.nupp", "local value: integer = \n", "nupp/artifact", {
         kind = "image"
     })
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
     test.eq(result.available, false)
     test.eq(result.unavailable.reason, "not-lowered")
     assert(result.unavailable.detail, "an unavailable artifact says what stopped it")
     test.eq(result.text, nil)
 end
 
-function M.anUnknownArtifactKindIsRefusedByName()
+function M.anUnknownArtifactKindIsRefusedByName(): nil
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
     local result = artifactSession(projectDir, "kind.nupp", ARTIFACT_SOURCE, "nupp/artifact", {kind = "wgsl"})
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
     test.eq(result.available, false)
     test.eq(result.unavailable.reason, "unknown-kind")
 end
@@ -4804,7 +4837,7 @@ end
 -- One lens per function rather than one per artifact kind: most kinds do not
 -- apply to most functions, and a row of dead buttons is worse than a menu. Each
 -- carries the client's own command, not one this server invented.
-function M.codeLensesOfferOneInspectPerFunction()
+function M.codeLensesOfferOneInspectPerFunction(): nil
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
     local source = ARTIFACT_SOURCE:gsub(
@@ -4814,7 +4847,7 @@ function M.codeLensesOfferOneInspectPerFunction()
     local lenses, _, capabilities = artifactSession(projectDir, "lenses.nupp", source, "textDocument/codeLens", {}, {
         artifacts = {inspectCommand = "demo.inspect"}
     })
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
     assert(capabilities.codeLensProvider, "a client that named a command is offered lenses")
     local names = {}
     for _, lens in ipairs(lenses) do
@@ -4842,7 +4875,7 @@ end
 --- A value written the same way whichever server produced it. Two runs encode
 --- the same object with their keys in whatever order their tables happened to
 --- hash, so the encoders cannot be compared and the values have to be.
-local function canonical(value)
+local function canonical(value: any): any
     if type(value) ~= "table" then
         if value == json.NULL then
             return "null"
@@ -4866,7 +4899,7 @@ end
 --- The last diagnostics published for `uri`, as a comparable string. What
 --- matters is where the server ended up, not how many times it said so: a
 --- burst legitimately publishes more often than a single edit does.
-local function settledDiagnostics(out, uri)
+local function settledDiagnostics(out: any, uri: any): ...any
     local published = diagnosticsFor(out, uri)
     local last = published[#published]
     if not last then
@@ -4887,7 +4920,7 @@ end
 
 --- Runs one recording, either as the burst it records or as the single edit it
 --- ends at, and returns what the server said at the end of it.
-local function playRecording(recording, mode)
+local function playRecording(recording: any, mode: any): (any, any)
     local projectDir = makeDir()
     for name, text in pairs(recording.files) do
         writeInto(projectDir, name, text)
@@ -4897,7 +4930,7 @@ local function playRecording(recording, mode)
         return fileUri(projectDir .. "/" .. name)
     end
 
-    local messages = {{jsonrpc = "2.0", id = 1, method = "initialize", params = {}},}
+    local messages: {any} = {{jsonrpc = "2.0", id = 1, method = "initialize", params = {}},}
     for _, name in ipairs(recording.open) do
         local text = name == recording.document and (mode == "settled" and final or recording.states[1])
             or recording.files[name]
@@ -4999,12 +5032,12 @@ local function playRecording(recording, mode)
             "the server raised while replaying: " .. canonical(message.error)
         )
     end
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
 
     return table.concat(settled, "\n\n"), table.concat(answers, "\n")
 end
 
-local function replayRecording(name)
+local function replayRecording(name: any): any
     local recording = dofile(HERE .. "/tools/lsp/sessions/" .. name .. ".lua")
     local burstDiagnostics, burstAnswers = playRecording(recording, "burst")
     local settledDiags, settledAnswers = playRecording(recording, "settled")
@@ -5044,10 +5077,10 @@ do
     end
 end
 
-function M.plansAnnotatedLuaWithoutClaimingTheLuaDocument()
+function M.plansAnnotatedLuaWithoutClaimingTheLuaDocument(): nil
     local projectDir = os.tmpname()
     os.remove(projectDir)
-    assert(require("nupp.compiler.fs").mkdir(projectDir))
+    assert(loader("nupp.compiler.fs").mkdir(projectDir))
     local uri = fileUri(projectDir .. "/legacy.lua")
     local source = "---@param value integer\n---@return integer\n"
         .. "local function keep(value) return value end\nreturn keep\n"
@@ -5065,7 +5098,7 @@ function M.plansAnnotatedLuaWithoutClaimingTheLuaDocument()
         },
         projectDir
     )
-    require("helpers.scratchdir").remove(projectDir)
+    loader("helpers.scratchdir").remove(projectDir)
     local result = responseWithId(out, 10).result
     assert(result and result.ok, "migration request failed")
     assert(result.destinationUri:match("legacy%.nupp$"))
@@ -5075,7 +5108,7 @@ end
 -- A long-bracket comment documents its declaration like a `---` run does, and
 -- its delimiters are markup rather than prose: `--[[` and `]]` spell the
 -- comment, so hover shows what is between them and neither bracket.
-function M.blockCommentDocsHoverWithoutTheirDelimiters()
+function M.blockCommentDocsHoverWithoutTheirDelimiters(): nil
     local root = scratchRoot()
     local uri = fileUri(root .. "/block-docs.nupp")
     local source = table.concat(
@@ -5120,7 +5153,7 @@ end
 -- The vararg tail is one more parameter label in the signature, so a cursor
 -- past the fixed parameters highlights it rather than sticking on the last
 -- fixed one.
-function M.signatureHelpHighlightsTheVarargTail()
+function M.signatureHelpHighlightsTheVarargTail(): nil
     local root = scratchRoot()
     local uri = fileUri(root .. "/vararg-signature.nupp")
     local source = table.concat(
@@ -5160,7 +5193,7 @@ end
 
 -- Full-document sync applies changes in order, so when one didChange carries
 -- several, the document is the last full text in the list.
-function M.aDidChangeBurstAppliesTheLastFullText()
+function M.aDidChangeBurstAppliesTheLastFullText(): nil
     local uri = fileUri(scratchRoot() .. "/burst.nupp")
     local out = runSession({
         {jsonrpc = "2.0", id = 1, method = "initialize", params = {}},
@@ -5193,7 +5226,7 @@ function M.aDidChangeBurstAppliesTheLastFullText()
     )
 end
 
-function M.artifactDiscoveryNamesGpuKernel()
+function M.artifactDiscoveryNamesGpuKernel(): nil
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
     local answer = artifactSession(
@@ -5218,7 +5251,7 @@ end
 -- client sends is untrusted, and the dispatcher guards every handler so one bad
 -- message cannot end a session; these are the messages that used to end it
 -- before any handler ran.
-function M.aCancellationWithoutAnIdLeavesTheServerRunning()
+function M.aCancellationWithoutAnIdLeavesTheServerRunning(): nil
     local input = {frame({jsonrpc = "2.0", id = 1, method = "initialize", params = {}})}
     for _, params in ipairs({{}, 5, "x", {id = json.NULL}}) do
         input[#input + 1] = frame({jsonrpc = "2.0", method = "$/cancelRequest", params = params})
@@ -5233,7 +5266,7 @@ end
 -- A frame is read whole before it is decoded, so a length nobody could send is
 -- one the server cannot skip past. It stops, says why, and says it failed: a
 -- clean exit would tell the client the session ended on purpose.
-function M.anOversizedFrameEndsTheServerWithAFailure()
+function M.anOversizedFrameEndsTheServerWithAFailure(): nil
     for _, length in ipairs({"99999999999999999999", "4000000000"}) do
         local out, err, status = serveRaw(
             frame({
@@ -5254,7 +5287,7 @@ end
 -- `initialize`, nothing but `exit` after `shutdown`, an `exit` that did not
 -- follow `shutdown` is a failure, and a frame that is not a message is answered
 -- with the error for it rather than dropped.
-function M.theServerFollowsTheProtocolLifecycle()
+function M.theServerFollowsTheProtocolLifecycle(): nil
     local out, err, status = serveRaw(
         table.concat({
             frame({
@@ -5302,11 +5335,11 @@ end
 -- What the transport records as it reads, rather than as the session handles:
 -- the newest version of each document, whatever order they arrive in, and every
 -- frame of a chunk even when one of them is not a message.
-function M.theTransportKeepsTheNewestVersionAndEveryFrame()
-    local transport = require("nupp.tools.lsp.transport")
+function M.theTransportKeepsTheNewestVersionAndEveryFrame(): nil
+    local transport = loader("nupp.tools.lsp.transport")
     local t = transport.new()
 
-    local function change(version)
+    local function change(version: any): any
         return frame({
             jsonrpc = "2.0",
             method = "textDocument/didChange",
