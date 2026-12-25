@@ -668,7 +668,6 @@ stdlib/warn
 tools
 tools/coverage
 tools/lsp
-tools/packaging/bundle/signature
 tools/toolchain/progress/cli
 tools/toolchain/progress/reporter
 ]]
@@ -812,6 +811,7 @@ enable("repository", [[
 nupp/compiler
 nupp/digest
 nupp/serde/yaml
+nupp/tools/build
 nupp/tools/cli
 nupp/tools/template
 nupp/compiler/queries
@@ -906,7 +906,6 @@ local processes = {
         bundleprovidertest = "exit codes",
         bundleschedulertest = "exit codes",
         bundlescopetest = "exit codes",
-        bundlesignaturetest = "exit codes",
         bundletest = "exit codes",
         bundlethreadtest = "exit codes",
         hotreloadtest = "exit codes",

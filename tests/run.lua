@@ -3033,7 +3033,6 @@ local PROCESS_ISOLATED = {
     bundlecomponenttest = true,
     bundlebootstraptest = true,
     bundleprovidertest = true,
-    bundlesignaturetest = true,
     bundlepayloadtest = true,
     bundleworkertest = true,
     bundleschedulertest = true,
