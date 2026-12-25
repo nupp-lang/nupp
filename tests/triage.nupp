@@ -111,7 +111,7 @@ clitest                       | port        | -                     | the tools:
 compilerbackendtest           | keep        | -                     | the compiler: compression facade requires its catalog backend; backend prerequisite does not change import effects
 compressiondifferentialtest   | port        | -                     | the standard library: Differential compression coverage
 compressionnativeprovidertest | keep        | -                     | independent block kinds match the facade at one byte boundaries; independent stream vectors match whole value decompress
-compressionprovidertest       | port        | -                     | the standard library: compression names use canonical keys only; decoder eof can fill more than one output span
+compressionprovidertest       | keep        | -                     | the standard library: compression names use canonical keys only; decoder eof can fill more than one output span
 compressiontest               | keep        | -                     | root namespace retains factory references; builtin formats round trip binary input
 comptimetest                  | port        | -                     | comptime and derive: interns structurally distinct types apart; flattens optional into the union it names; drop the process starts a direct call can replace
 conformancebytecodetest       | keep        | -                     | the typed bytecode contract, a case or more for each of its sections
@@ -181,7 +181,7 @@ eventstest                    | keep        | -                     | events: ad
 examplestest                  | port        | -                     | the tools: Every Nupp example the documentation shows, checked as the program it claims to be; drop the process starts a direct call can replace
 exhausttest                   | port        | -                     | the checker: a failing arm does not hide the dispatch; a dispatch missing a member is reported
 explaintest                   | port        | -                     | the tools: The worked examples in the diagnostic catalogue, compiled; drop the process starts a direct call can replace
-ffitest                       | port        | -                     | integration: new returns the type it was given; a fieldless cdef struct is never allocated
+ffitest                       | keep        | -                     | integration: new returns the type it was given; a fieldless cdef struct is never allocated
 fieldcodecmaterializetest     | port        | -                     | comptime and derive: materializes a keyed record codec from reflection; passes reflection through a typed comptime helper
 filecomponenttest             | keep        | -                     | the standard library: builds files and line readers in a cold project
 filestest                     | port        | -                     | the standard library: directories are created with their parents; stat rejects non boolean link flags; drop the process starts a direct call can replace
@@ -197,7 +197,7 @@ fmttest                       | port        | -                     | the tools:
 fmttreetest                   | port        | -                     | the tools: every source is formatted, in four parts
 fmttypetest                   | port        | -                     | the tools: supertypes stay on the declaration line; several supertypes still fit on one line
 fmtwidthtest                  | port        | -                     | the tools: internal inner annotation stays tight and at file scope; indent is four spaces
-functioncleanuptest           | port        | -                     | the compiler: Owners released by `affine` cleanups, as a program runs: each case notes the calls it makes, so the order owners are released in is what is held
+functioncleanuptest           | keep        | -                     | the compiler: Owners released by `affine` cleanups, as a program runs: each case notes the calls it makes, so the order owners are released in is what is held
 ]==],
     -- g to p
     [==[
@@ -379,7 +379,7 @@ reifiablerecordtest           | port        | -                     | the checke
 resultliststest               | keep        | -                     | integration: A call last in a list gives every result it has, whichever call it is: a table constructor, an argument list, a return, an assignment and a generic for take all of pcall's, xpcall's and select's as they take a function's
 runnertest                    | port        | -                     | the tools: The runner is itself a command-line program; keeps the process starts that test exit codes
 runtimereflectiontest         | port        | -                     | lowering: construction keeps stored callbacks and omits methods; records expose type witnesses and lazy descriptors
-runtimetest                   | port        | -                     | integration: cli run loads a carried root without a compiled library; cli run checks cycle modules again in either require order; drop the process starts a direct call can replace
+runtimetest                   | keep        | -                     | integration: cli run loads a carried root without a compiled library; cli run checks cycle modules again in either require order
 s0allocationtest              | keep        | -                     | The owned backend's register allocator and the checker that proves its allocations (nupp.compiler.s0.allocate, allocationcheck)
 s0arm64test                   | keep        | -                     | The owned backend's ARM64 assembler: golden encodings, refused operands and the register sets (nupp.compiler.s0.arm64, arm64target)
 s0framepairtest               | keep        | -                     | The owned backend's sequencing of independent frame copies on block edges
@@ -393,7 +393,7 @@ sdlbindingstest               | keep        | -                     | the standa
 sdlgamepadtest                | keep        | -                     | the standard library: io.gamepad on the SDL3 provider, against a live SDL3 library: the gamepad subsystem starts with no video subsystem, and SDL3's gamepad events, pushed into its queue, become slots and typed events
 sdlpumptest                   | keep        | -                     | the standard library: The windowless pump of the SDL runtime module, against a live SDL3 library: the events subsystem with no video, a user event pushed into the queue, and the tasks that share the main thread's scheduler
 sdlruntimetest                | keep        | -                     | the standard library: The SDL runtime module: routing, the lifecycle keeper, and, where NUPP_SDL3_LIBRARY names SDL3, a pump of the events subsystem with no video
-sdlwindowtest                 | port        | -                     | the standard library: The SDL3 window provider
+sdlwindowtest                 | keep        | -                     | the standard library: The SDL3 window provider
 selfhosttest                  | port        | -                     | integration: private record fields belong to their canonical module; forward generic nominals preserve their applications
 sendabletest                  | port        | -                     | the checker: accepts a member of a module; refuses a private function
 serdecontracttest             | port        | -                     | the standard library: the serde contract package's programs run and its negative fixtures are refused; keeps the process starts a fresh runtime needs
@@ -402,7 +402,7 @@ sharedcachetest               | retire-with | stencil-tier          | keys the s
 sharedservertest              | port        | -                     | the tools: The sharing pilot's disposable server, with CLI, LSP and MCP clients at once
 sharedstatetest               | port        | -                     | the tools: The sharing pilot's correctness gate: every answer the shared server gives after an edit, a change on disk, a cancellation or a restart is the answer a fresh one-shot run gives for the same bytes; drop the process starts a direct call can replace
 shellsyntaxtest               | keep        | -                     | the compiler: shell words preserve quoting and empty arguments; depfiles preserve escaped paths and continuations
-simdapiidentitytest           | port        | -                     | integration: final module keeps vector storage and native boundaries; call aliases keep semantic identity and shadowing
+simdapiidentitytest           | keep        | -                     | integration: final module keeps vector storage and native boundaries; call aliases keep semantic identity and shadowing
 simdfixedlanestest            | port        | -                     | integration: A fixed species: `simd.species(array.float, 4)` is four lanes wherever the kernel runs
 simdreducertest               | port        | -                     | integration: Independent reducer contracts: a level-at-a-time tree, never the runtime's online partial stack, decides the expected association
 snapshotrecordtest            | keep        | -                     | record graphs keep methods typed references and cycles; table graphs preserve shared and protected metatables
@@ -419,7 +419,7 @@ sqliteheadertest              | port        | -                     | the tools:
 standardostest                | port        | -                     | the standard library: file operations remain usable without a clock provider; preserves the host table and caches immutable system info
 standardtabletest             | keep        | -                     | the standard library: keeps the host table and existing move; forced absence preserves overlap destination and missing values
 stdlibtest                    | port        | -                     | integration: digest finalization consumes but checksum reads do not; every standard owner closes through own drop alone; drop the process starts a direct call can replace
-storetest                     | port        | -                     | the standard library: Behavioral tests for types keys and stores, and the checker fixtures that hold a key to its value type
+storetest                     | keep        | -                     | the standard library: Behavioral tests for types keys and stores, and the checker fixtures that hold a key to its value type
 streamadapterstest            | keep        | -                     | round trips every c scalar; moves raw bytes and tracks the cursor
 stringbuffernamespacetest     | keep        | -                     | the standard library: the retired namespace is not declared; the canonical buffer works without a require
 structpooltest                | keep        | -                     | table.Pool: zero-filled struct rows leased from pages that never move
