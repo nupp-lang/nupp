@@ -65,7 +65,7 @@ graph TD
     - A file with no `module` line exports with `export` and gets grouped cycle checking.
     - The 321 files without a `module` line still check, run and pass their suites.
   - [ ] `modules-return-value` Accept `return value` as the module value
-    - `export = value` reports a fix that writes `return value`.
+    - `return value` ends a file that has a `module` line or erased exports, and is its module value.
   - [ ] `modules-global-plumbing` Remove the project-global index
     - `resolveProjectType`, `resolveProjectValue`, the header's global entries and `NUPP2102`/`NUPP2104` are gone, with their tests.
 - [ ] `modules-drop-lines` Remove module lines and reserve `cdef` (**PHASE**)
@@ -73,5 +73,6 @@ graph TD
     - The pinned seed builds a `src` file that has no `module` line.
   - [ ] `modules-delete-lines` Delete every `module` line and refuse new ones
     - `nupp check` offers the deletion as a fix.
+    - `export = value` reports a fix that writes `return value`.
   - [ ] `cdef-reserve` Rename `ffi.cdef` to `ffi.declare` and reserve `cdef`
     - The checker reads `ffi.declare` blocks the way it read `ffi.cdef` ones, `pcall(ffi.declare, ...)` included.

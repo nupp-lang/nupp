@@ -962,8 +962,8 @@ export function install(c: state.Checker): state.StatHandlers
     end
 
     handlers.returnStmt = function(stat: cst.ReturnStmt)
-        if c.result.declaredModuleName and #c.retStack == 0 then
-            c.diag("NUPP1002", stat, "a declared module exports declarations and has no top-level return")
+        if c.result.declaredModuleName and #c.retStack == 0 and stat ~= cst.moduleReturn(c.result.root) then
+            c.diag("NUPP1002", stat, "a module returns its value once, at the end of the file")
             return
         end
         local annotatedPack = c.retPackStack[#c.retPackStack]
@@ -1280,7 +1280,9 @@ export function install(c: state.Checker): state.StatHandlers
             -- table said its own surface and is left alone.
             local returned = stat.exprs and stat.exprs[1]
             local returnedName = returned and returned.kind == "name" and returned.token or nil
-            if c.moduleType == T.table_
+            if c.moduleType and c.moduleType.tag == "array" and cst.arrayExportLocal(c.result.root) then
+                c.moduleTypeFromFields = true
+            elseif c.moduleType == T.table_
                 and not c.moduleLocalAnnotated
                 and returnedName
                 and returnedName.text == c.moduleLocal

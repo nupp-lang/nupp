@@ -1021,17 +1021,15 @@ return use
     },
     {
         code = "NUPP2143",
-        summary = "An export carrying a runtime value sits beside `export =`",
+        summary = "An export carrying a runtime value sits beside a returned module value",
         rule = "A module either exports its declarations, and the compiler builds the "
-        .. "table, or it names its value with `export =`, and that value is the module. "
+        .. "table, or it returns its value, or writes `export = value`, and that value is the module. "
         .. "A declaration that carries a runtime value cannot do both: there is no table "
         .. "of the compiler's for it to land on, and the named value is the author's to "
         .. "fill. Put it on that value instead. An interface or type alias is erased and "
         .. "stays legal beside one, because it contributes a type and no value.",
-        wrong = "module geom.shapes\n\nlocal shapes = {}\n\n"
-        .. "export record Point\n    x: number\nend\n\nexport = shapes\n",
-        right = "module geom.shapes\n\nlocal shapes = {}\n\n"
-        .. "record shapes.Point\n    x: number\nend\n\nexport = shapes\n",
+        wrong = "local shapes = {}\n\n" .. "export record Point\n    x: number\nend\n\nreturn shapes\n",
+        right = "local shapes = {}\n\n" .. "record shapes.Point\n    x: number\nend\n\nreturn shapes\n",
         related = {"NUPP2119"},
         docs = "docs/learn/language/modules.md#migrating-a-table-shaped-module",
     },
@@ -1943,26 +1941,6 @@ ENTRIES[
     right = "local count = 1\ncount = 2\nreturn count\n",
     related = {"NUPP2001", "NUPP2602"},
     docs = "docs/learn/language/types/primitives.md#const",
-}
-
-ENTRIES[
-    #ENTRIES + 1
-] = {
-    code = "NUPP2102",
-    summary = "Two project globals declare the same type name",
-    rule = "A `global` declaration is reachable project-wide with no `require`, so globals share one flat namespace across every file. When two files each declare a global type of the same name, an unqualified use of that name cannot know which declaration it means, and both declaring locations are reported. This is inherently a whole-project condition: within the file that declares a name, its own declaration is already in scope directly and this check is not reached, so a single isolated file cannot exhibit it on its own.",
-    related = {"NUPP2104", "NUPP2101"},
-    docs = "docs/reference/diagnostics.md#nupp2102",
-}
-
-ENTRIES[
-    #ENTRIES + 1
-] = {
-    code = "NUPP2104",
-    summary = "Two project globals declare the same value name",
-    rule = "A `global record` or `global struct` declaration puts a value in `_G` as well as a type in the project's global type namespace. When two files each declare a global of the same name whose value side collides, an unqualified use of that name as a value cannot know which declaration it means, and both declaring locations are reported. Like NUPP2102, this is a whole-project condition: a file that declares the name resolves its own declaration directly and never reaches this check, so a single isolated file cannot exhibit it on its own.",
-    related = {"NUPP2102", "NUPP2120"},
-    docs = "docs/reference/diagnostics.md#nupp2104",
 }
 
 ENTRIES[
