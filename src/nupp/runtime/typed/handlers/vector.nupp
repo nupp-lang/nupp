@@ -266,7 +266,7 @@ export function splatF32x4(
 ): uint64
     local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
     local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
-    local value = narrowFloat64(slots.readFloat(frame, floats, fieldB(pc)))
+    local value = narrowFloat64(native.bits(slots.readFloat(frame, floats, fieldB(pc))))
     native.store32(out, 0, value)
     native.store32(out, 4, value)
     native.store32(out, 8, value)
@@ -398,7 +398,7 @@ export function insertF32x4(
     local high = native.load64(source, 8)
     native.store64(out, 0, low)
     native.store64(out, 8, high)
-    native.store32(out, at, narrowFloat64(value))
+    native.store32(out, at, narrowFloat64(native.bits(value)))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
@@ -500,7 +500,12 @@ export function laneF32x4(
     local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
     local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
     local at = (fieldD(pc) & 3) * 4
-    slots.writeFloat(frame, floats, fieldA(pc), widenFloat32(native.word(native.load32(source, at)) & 0xffffffffULL))
+    slots.writeFloat(
+        frame,
+        floats,
+        fieldA(pc),
+        native.fromBits(widenFloat32(native.word(native.load32(source, at)) & 0xffffffffULL))
+    )
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
